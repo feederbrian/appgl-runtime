@@ -1279,6 +1279,36 @@ extern "C" void APIENTRY glTexCoordPointer(GLint size,
     (void)ctx->setLegacyClientArrayPointer(GL_TEXTURE_COORD_ARRAY, size, type, stride, pointer);
 }
 
+extern "C" void APIENTRY glNormalPointer(GLenum type,
+                                         GLsizei stride,
+                                         const void* pointer) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    (void)ctx->setLegacyClientArrayPointer(GL_NORMAL_ARRAY, 3, type, stride, pointer);
+}
+
+extern "C" void APIENTRY glIndexPointer(GLenum type,
+                                        GLsizei stride,
+                                        const void* pointer) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    (void)ctx->setLegacyClientArrayPointer(GL_INDEX_ARRAY, 1, type, stride, pointer);
+}
+
+extern "C" void APIENTRY glFogCoordPointer(GLenum type,
+                                           GLsizei stride,
+                                           const void* pointer) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    (void)ctx->setLegacyClientArrayPointer(GL_FOG_COORD_ARRAY, 1, type, stride, pointer);
+}
+
 extern "C" void APIENTRY glEnableClientState(GLenum array) {
     auto* ctx = immediateContext();
     if (ctx == nullptr) {

@@ -329,14 +329,6 @@ extern "C" void APIENTRY glFeedbackBuffer(GLsizei size, GLenum type, GLfloat *bu
     return;
 }
 
-extern "C" void APIENTRY glFogCoordPointer(GLenum type, GLsizei stride, const void *pointer) {
-    (void)type;
-    (void)stride;
-    (void)pointer;
-    appgl::Runtime::shared().recordFixedFunctionStub("glFogCoordPointer");
-    return;
-}
-
 extern "C" void APIENTRY glFogCoordd(GLdouble coord) {
     (void)coord;
     appgl::Runtime::shared().recordFixedFunctionStub("glFogCoordd");
@@ -551,14 +543,6 @@ extern "C" void APIENTRY glGetnSeparableFilter(GLenum target, GLenum format, GLe
 extern "C" void APIENTRY glIndexMask(GLuint mask) {
     (void)mask;
     appgl::Runtime::shared().recordFixedFunctionStub("glIndexMask");
-    return;
-}
-
-extern "C" void APIENTRY glIndexPointer(GLenum type, GLsizei stride, const void *pointer) {
-    (void)type;
-    (void)stride;
-    (void)pointer;
-    appgl::Runtime::shared().recordFixedFunctionStub("glIndexPointer");
     return;
 }
 
@@ -981,14 +965,6 @@ extern "C" void APIENTRY glNormalP3uiv(GLenum type, const GLuint *coords) {
     (void)type;
     (void)coords;
     appgl::Runtime::shared().recordFixedFunctionStub("glNormalP3uiv");
-    return;
-}
-
-extern "C" void APIENTRY glNormalPointer(GLenum type, GLsizei stride, const void *pointer) {
-    (void)type;
-    (void)stride;
-    (void)pointer;
-    appgl::Runtime::shared().recordFixedFunctionStub("glNormalPointer");
     return;
 }
 

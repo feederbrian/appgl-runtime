@@ -135,6 +135,7 @@ enum class TextureViewClass {
 
 bool isDepthFormat(GLenum internalFormat);
 bool isStencilFormat(GLenum internalFormat);
+bool isASTCCompressedInternalFormat(GLenum internalFormat);
 CompressedBlockInfo compressedBlockInfoForInternalFormat(GLenum internalFormat);
 bool isSRGBTextureFormat(GLenum internalFormat);
 TextureViewClass textureViewClassForInternalFormat(GLenum internalFormat);

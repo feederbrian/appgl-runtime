@@ -402,6 +402,10 @@ bool GLContext::texImage(
         border = 0;
     }
     const GLenum internalFormatEnum = static_cast<GLenum>(internalformat);
+    if (!proxyTextureTarget && isASTCCompressedInternalFormat(internalFormatEnum)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     const GLenum storageInternalFormatEnum =
         appglGenericCompressedFallbackInternalFormat(
             internalFormatEnum == GL_DEPTH_STENCIL
@@ -1076,6 +1080,10 @@ bool GLContext::copyTexImage2DImpl(
     }
     if (isLegacyCompatComponentCountInternalFormat(internalformat)) {
         pushError(GL_INVALID_ENUM);
+        return false;
+    }
+    if (isASTCCompressedInternalFormat(internalformat)) {
+        pushError(GL_INVALID_OPERATION);
         return false;
     }
     if (level < 0 || width < 0 || height < 0) {
@@ -2273,6 +2281,14 @@ bool GLContext::texSubImage(
     // test_non_power_of_two()/test_small_mipmap_level() must stay
     // GL_NO_ERROR, which is what the edge-clamp clauses below preserve.
     if (isCompressedInternalFormat(image.desc.internalFormat)) {
+        // KHR_texture_compression_astc_ldr keeps ASTC out of the legacy
+        // TexImage*/TexSubImage* accepted-format tables. Upload ASTC through
+        // glCompressedTexImage*, but reject ordinary TexSubImage into an ASTC
+        // level instead of treating it like the S3TC whole-block update path.
+        if (isASTCCompressedInternalFormat(image.desc.internalFormat)) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
         const CompressedBlockInfo subBlock =
             compressedBlockInfoForInternalFormat(image.desc.internalFormat);
         if (subBlock.width > 1 || subBlock.height > 1) {
@@ -2662,6 +2678,11 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
     }
     const int cubeFace = Impl::cubeFaceIndexForTarget(target);
     const GLenum effectiveTarget = cubeFace >= 0 ? GL_TEXTURE_CUBE_MAP : target;
+    if (isASTCCompressedInternalFormat(internalformat) &&
+        effectiveTarget == GL_TEXTURE_3D) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     if (impl_->frameGraph != nullptr) {
         impl_->frameGraph->flushParallelEncodeBoundary();
     }
@@ -4258,7 +4279,9 @@ bool GLContext::generateMipmap(GLenum target) {
             internalFormat == GL_DEPTH_STENCIL ||
             internalFormat == GL_DEPTH24_STENCIL8 ||
             internalFormat == GL_DEPTH32F_STENCIL8;
-        if (Impl::isIntegerInternalFormat(internalFormat) || packedDepthStencil) {
+        if (Impl::isIntegerInternalFormat(internalFormat) ||
+            packedDepthStencil ||
+            isASTCCompressedInternalFormat(internalFormat)) {
             pushError(GL_INVALID_OPERATION);
             return false;
         }

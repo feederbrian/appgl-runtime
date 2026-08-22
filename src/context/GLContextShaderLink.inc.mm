@@ -4003,6 +4003,14 @@ bool GLContext::linkProgram(GLuint program) {
         entry.referencedBy = 0x01; // vertex
         programObject->resourceInputs.push_back(std::move(entry));
     }
+    struct ApiBoundFragmentOutput {
+        std::string name;
+        GLint location = -1;
+        GLint locationIndex = 0;
+        GLint arraySize = 1;
+    };
+    std::vector<ApiBoundFragmentOutput> apiBoundFragmentOutputs;
+
     // Fragment outputs: populate from fragment shader declared outputs.
     for (GLuint shaderId : programObject->attachedShaders) {
         GLShaderObject* shaderObject = impl_->objects->shaders().get(shaderId);
@@ -4029,7 +4037,9 @@ bool GLContext::linkProgram(GLuint program) {
                 // this point.
                 GLint location = -1;
                 auto bindIt = programObject->requestedFragDataLocations.find(output.name);
-                if (bindIt != programObject->requestedFragDataLocations.end()) {
+                const bool hasApiLocationBinding =
+                    bindIt != programObject->requestedFragDataLocations.end();
+                if (hasApiLocationBinding) {
                     location = static_cast<GLint>(bindIt->second);
                 } else if (output.explicitLocation >= 0) {
                     location = output.explicitLocation;
@@ -4054,7 +4064,82 @@ bool GLContext::linkProgram(GLuint program) {
                 if (location + consumed > nextOutputLoc) {
                     nextOutputLoc = location + consumed;
                 }
+                if (hasApiLocationBinding) {
+                    // The declared-output scanner is intentionally light
+                    // weight and can see the same output name in inactive
+                    // preprocessor branches (Piglit's draw-buffers helper
+                    // declares `frag_out_1` in both sides of a
+                    // DUAL_SRC_BLEND conditional). Link validation should
+                    // reason about the user-visible output once, not count
+                    // scanner duplicates as aliases.
+                    const bool alreadyTracked = std::any_of(
+                        apiBoundFragmentOutputs.begin(),
+                        apiBoundFragmentOutputs.end(),
+                        [&](const ApiBoundFragmentOutput& prior) {
+                            return prior.name == entry.name;
+                        });
+                    if (!alreadyTracked) {
+                        apiBoundFragmentOutputs.push_back({
+                            entry.name,
+                            entry.location,
+                            entry.locationIndex,
+                            consumed
+                        });
+                    }
+                }
                 programObject->resourceOutputs.push_back(std::move(entry));
+            }
+        }
+    }
+    {
+        GLint maxDrawBuffers = 0;
+        if (impl_->capabilities != nullptr) {
+            (void)impl_->capabilities->queryInteger(
+                GL_MAX_DRAW_BUFFERS, &maxDrawBuffers);
+        }
+        auto failFragOutputLink = [&](std::string reason) {
+            programObject->linkLog = std::move(reason);
+            programObject->linked = false;
+            Runtime::shared().recordShaderTranslation({
+                programTag, "link", "", "", "", programObject->linkLog, "", false
+            });
+            restorePriorExecutableForFailedRelink();
+            return false;
+        };
+        for (const auto& output : apiBoundFragmentOutputs) {
+            if (output.location < 0) {
+                continue;
+            }
+            const GLint consumed = std::max<GLint>(1, output.arraySize);
+            if (maxDrawBuffers <= 0 ||
+                output.location >= maxDrawBuffers ||
+                consumed > maxDrawBuffers - output.location) {
+                return failFragOutputLink(
+                    "fragment output '" + output.name +
+                    "' exceeds GL_MAX_DRAW_BUFFERS");
+            }
+        }
+        for (std::size_t i = 0; i < apiBoundFragmentOutputs.size(); ++i) {
+            const auto& a = apiBoundFragmentOutputs[i];
+            if (a.location < 0) {
+                continue;
+            }
+            const GLint aConsumed = std::max<GLint>(1, a.arraySize);
+            const GLint aEnd = a.location + aConsumed;
+            for (std::size_t j = i + 1; j < apiBoundFragmentOutputs.size(); ++j) {
+                const auto& b = apiBoundFragmentOutputs[j];
+                if (b.location < 0 ||
+                    a.name == b.name ||
+                    a.locationIndex != b.locationIndex) {
+                    continue;
+                }
+                const GLint bConsumed = std::max<GLint>(1, b.arraySize);
+                const GLint bEnd = b.location + bConsumed;
+                if (a.location < bEnd && b.location < aEnd) {
+                    return failFragOutputLink(
+                        "fragment outputs '" + a.name + "' and '" +
+                        b.name + "' alias the same location");
+                }
             }
         }
     }

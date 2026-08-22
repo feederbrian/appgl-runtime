@@ -437,6 +437,49 @@ bool isLegacySecondaryColorArrayParameter(GLenum pname) {
            pname == GL_SECONDARY_COLOR_ARRAY_STRIDE;
 }
 
+bool isLegacyClientArrayScalarPname(GLenum pname) {
+    switch (pname) {
+        case GL_VERTEX_ARRAY:
+        case GL_VERTEX_ARRAY_SIZE:
+        case GL_VERTEX_ARRAY_TYPE:
+        case GL_VERTEX_ARRAY_STRIDE:
+        case GL_VERTEX_ARRAY_BUFFER_BINDING:
+        case GL_COLOR_ARRAY:
+        case GL_COLOR_ARRAY_SIZE:
+        case GL_COLOR_ARRAY_TYPE:
+        case GL_COLOR_ARRAY_STRIDE:
+        case GL_COLOR_ARRAY_BUFFER_BINDING:
+        case GL_EDGE_FLAG_ARRAY:
+        case GL_EDGE_FLAG_ARRAY_STRIDE:
+        case GL_EDGE_FLAG_ARRAY_BUFFER_BINDING:
+        case GL_INDEX_ARRAY:
+        case GL_INDEX_ARRAY_TYPE:
+        case GL_INDEX_ARRAY_STRIDE:
+        case GL_INDEX_ARRAY_BUFFER_BINDING:
+        case GL_NORMAL_ARRAY:
+        case GL_NORMAL_ARRAY_TYPE:
+        case GL_NORMAL_ARRAY_STRIDE:
+        case GL_NORMAL_ARRAY_BUFFER_BINDING:
+        case GL_TEXTURE_COORD_ARRAY:
+        case GL_TEXTURE_COORD_ARRAY_SIZE:
+        case GL_TEXTURE_COORD_ARRAY_TYPE:
+        case GL_TEXTURE_COORD_ARRAY_STRIDE:
+        case GL_TEXTURE_COORD_ARRAY_BUFFER_BINDING:
+        case GL_FOG_COORD_ARRAY:
+        case GL_FOG_COORD_ARRAY_TYPE:
+        case GL_FOG_COORD_ARRAY_STRIDE:
+        case GL_FOG_COORD_ARRAY_BUFFER_BINDING:
+        case GL_SECONDARY_COLOR_ARRAY:
+        case GL_SECONDARY_COLOR_ARRAY_SIZE:
+        case GL_SECONDARY_COLOR_ARRAY_TYPE:
+        case GL_SECONDARY_COLOR_ARRAY_STRIDE:
+        case GL_SECONDARY_COLOR_ARRAY_BUFFER_BINDING:
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool isIntegerConvertibleQueryPname(GLenum pname) {
     switch (pname) {
         case GL_FRAMEBUFFER_SRGB_CAPABLE_EXT:
@@ -558,6 +601,14 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
     GLint compatAdmissionValue = 0;
     if (queryCompatAdmissionInteger(impl_->compatPolicy, pname, &compatAdmissionValue)) {
         *data = compatAdmissionValue != 0 ? GL_TRUE : GL_FALSE;
+        return true;
+    }
+    if (isLegacyClientArrayScalarPname(pname)) {
+        GLint integerValue = 0;
+        if (!queryInteger(pname, &integerValue)) {
+            return false;
+        }
+        *data = integerValue != 0 ? GL_TRUE : GL_FALSE;
         return true;
     }
     if (isLegacySecondaryColorArrayParameter(pname)) {
@@ -1558,6 +1609,14 @@ bool GLContext::queryFloat(GLenum pname, GLfloat* data) {
         *data = static_cast<GLfloat>(compatAdmissionValue);
         return true;
     }
+    if (isLegacyClientArrayScalarPname(pname)) {
+        GLint integerValue = 0;
+        if (!queryInteger(pname, &integerValue)) {
+            return false;
+        }
+        *data = static_cast<GLfloat>(integerValue);
+        return true;
+    }
     if (isLegacySecondaryColorArrayParameter(pname)) {
         GLint integerValue = 0;
         if (!queryInteger(pname, &integerValue)) {
@@ -1669,6 +1728,14 @@ bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
     GLint compatAdmissionValue = 0;
     if (queryCompatAdmissionInteger(impl_->compatPolicy, pname, &compatAdmissionValue)) {
         *data = static_cast<GLdouble>(compatAdmissionValue);
+        return true;
+    }
+    if (isLegacyClientArrayScalarPname(pname)) {
+        GLint integerValue = 0;
+        if (!queryInteger(pname, &integerValue)) {
+            return false;
+        }
+        *data = static_cast<GLdouble>(integerValue);
         return true;
     }
     if (isLegacySecondaryColorArrayParameter(pname)) {
