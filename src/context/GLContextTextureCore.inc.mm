@@ -335,6 +335,35 @@ static bool appglTextureSubImageFormatMatchesStorage(GLenum internalFormat,
     return false;
 }
 
+static GLenum appglGenericCompressedFallbackInternalFormat(GLenum internalFormat) {
+    // GL_ARB_texture_compression §3.8.1: generic compressed internal
+    // formats are never stored directly. If the implementation does not
+    // choose a specific compressed format, it stores the corresponding base
+    // internal format and GL_TEXTURE_COMPRESSED reports false.
+    switch (internalFormat) {
+        case GL_COMPRESSED_ALPHA:
+            return GL_ALPHA;
+        case GL_COMPRESSED_LUMINANCE:
+            return GL_LUMINANCE;
+        case GL_COMPRESSED_LUMINANCE_ALPHA:
+            return GL_LUMINANCE_ALPHA;
+        case GL_COMPRESSED_INTENSITY:
+            return GL_INTENSITY;
+        case GL_COMPRESSED_RED:
+            return GL_RED;
+        case GL_COMPRESSED_RG:
+            return GL_RG;
+        case GL_COMPRESSED_RGB:
+        case GL_COMPRESSED_SRGB:
+            return GL_RGB;
+        case GL_COMPRESSED_RGBA:
+        case GL_COMPRESSED_SRGB_ALPHA:
+            return GL_RGBA;
+        default:
+            return internalFormat;
+    }
+}
+
 bool GLContext::texImage(
     GLenum target,
     GLint level,
@@ -374,9 +403,10 @@ bool GLContext::texImage(
     }
     const GLenum internalFormatEnum = static_cast<GLenum>(internalformat);
     const GLenum storageInternalFormatEnum =
-        internalFormatEnum == GL_DEPTH_STENCIL
-            ? GL_DEPTH24_STENCIL8
-            : internalFormatEnum;
+        appglGenericCompressedFallbackInternalFormat(
+            internalFormatEnum == GL_DEPTH_STENCIL
+                ? GL_DEPTH24_STENCIL8
+                : internalFormatEnum);
     const bool compatComponentCountInternalFormat =
         appglCompatProfileEnabled() &&
         isLegacyCompatComponentCountInternalFormat(internalFormatEnum);

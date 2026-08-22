@@ -2119,6 +2119,23 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                     default: return 0;
                 }
             }();
+            GLenum sizePname = GL_TEXTURE_RED_SIZE;
+            switch (pname) {
+                case GL_TEXTURE_RED_TYPE:   sizePname = GL_TEXTURE_RED_SIZE; break;
+                case GL_TEXTURE_GREEN_TYPE: sizePname = GL_TEXTURE_GREEN_SIZE; break;
+                case GL_TEXTURE_BLUE_TYPE:  sizePname = GL_TEXTURE_BLUE_SIZE; break;
+                case GL_TEXTURE_ALPHA_TYPE: sizePname = GL_TEXTURE_ALPHA_SIZE; break;
+                default: break;
+            }
+            GLint channelBits = 0;
+            if (!getTextureLevelParameteriv(texture, level, sizePname,
+                                            &channelBits, requestTarget)) {
+                return false;
+            }
+            if (channelBits <= 0) {
+                *params = GL_NONE;
+                return true;
+            }
             // Determine how many channels this format provides.
             auto match = [fmt](std::initializer_list<GLenum> lst) {
                 for (GLenum f : lst) if (f == fmt) return true;
@@ -2149,6 +2166,20 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                 return true;
             }
             *params = componentType(fmt);
+            return true;
+        }
+        case GL_TEXTURE_LUMINANCE_TYPE:
+        case GL_TEXTURE_INTENSITY_TYPE: {
+            const GLenum sizePname = (pname == GL_TEXTURE_LUMINANCE_TYPE)
+                ? GL_TEXTURE_LUMINANCE_SIZE
+                : GL_TEXTURE_INTENSITY_SIZE;
+            GLint channelBits = 0;
+            if (!getTextureLevelParameteriv(texture, level, sizePname,
+                                            &channelBits, requestTarget)) {
+                return false;
+            }
+            *params = (channelBits > 0) ? componentType(desc.internalFormat)
+                                        : GL_NONE;
             return true;
         }
         case GL_TEXTURE_DEPTH_TYPE: {

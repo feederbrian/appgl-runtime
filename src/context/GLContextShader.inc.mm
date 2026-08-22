@@ -519,6 +519,21 @@ static bool doubleUniformMatrixShape(GLenum type, GLint& cols, GLint& rows) {
     }
 }
 
+static bool floatUniformMatrixShape(GLenum type, GLint& cols, GLint& rows) {
+    switch (type) {
+        case GL_FLOAT_MAT2:   cols = 2; rows = 2; return true;
+        case GL_FLOAT_MAT3:   cols = 3; rows = 3; return true;
+        case GL_FLOAT_MAT4:   cols = 4; rows = 4; return true;
+        case GL_FLOAT_MAT2x3: cols = 2; rows = 3; return true;
+        case GL_FLOAT_MAT3x2: cols = 3; rows = 2; return true;
+        case GL_FLOAT_MAT2x4: cols = 2; rows = 4; return true;
+        case GL_FLOAT_MAT4x2: cols = 4; rows = 2; return true;
+        case GL_FLOAT_MAT3x4: cols = 3; rows = 4; return true;
+        case GL_FLOAT_MAT4x3: cols = 4; rows = 3; return true;
+        default: return false;
+    }
+}
+
 static bool uniformWriteCountFits(const UniformSlotRef& ref, GLsizei count) {
     const GLint remaining = std::max<GLint>(ref.arraySize - ref.elementIndex, 1);
     return count <= remaining;
@@ -799,6 +814,14 @@ bool GLContext::setUniformMatrixForProgram(GLuint program, GLint location, GLint
     UniformSlotRef ref = resolveUniformSlot(object, *impl_->objects, location);
     if (ref.inactiveExplicitNoop) return true;
     if (ref.slot == nullptr) { pushError(GL_INVALID_OPERATION); return false; }
+    GLint expectedCols = 0;
+    GLint expectedRows = 0;
+    if (!floatUniformMatrixShape(ref.type, expectedCols, expectedRows) ||
+        rows != expectedCols || cols != expectedRows ||
+        !uniformWriteCountFits(ref, count)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     GLProgramUniformValue* slot = ref.slot;
     if (recordDisplayListProgramUniformMatrix(program,
                                               location,

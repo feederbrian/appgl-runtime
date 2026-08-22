@@ -119,6 +119,12 @@
 #ifndef GL_TEXTURE_INTENSITY_SIZE
 #define GL_TEXTURE_INTENSITY_SIZE 0x8061
 #endif
+#ifndef GL_TEXTURE_LUMINANCE_TYPE
+#define GL_TEXTURE_LUMINANCE_TYPE 0x8C14
+#endif
+#ifndef GL_TEXTURE_INTENSITY_TYPE
+#define GL_TEXTURE_INTENSITY_TYPE 0x8C15
+#endif
 #ifndef GL_SLUMINANCE8
 #define GL_SLUMINANCE8 0x8C47
 #endif
@@ -835,6 +841,23 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
                 case GL_TEXTURE_ALPHA_TYPE: channelIdx = 3; break;
                 default: break;
             }
+            auto channelSizeForTypeQuery = [&](int channel) -> GLint {
+                GLint bits = 0;
+                GLenum sizePname = GL_TEXTURE_RED_SIZE;
+                switch (channel) {
+                    case 0: sizePname = GL_TEXTURE_RED_SIZE; break;
+                    case 1: sizePname = GL_TEXTURE_GREEN_SIZE; break;
+                    case 2: sizePname = GL_TEXTURE_BLUE_SIZE; break;
+                    case 3: sizePname = GL_TEXTURE_ALPHA_SIZE; break;
+                    default: return 0;
+                }
+                glGetTexLevelParameteriv(target, level, sizePname, &bits);
+                return bits;
+            };
+            if (channelSizeForTypeQuery(channelIdx) <= 0) {
+                *params = GL_NONE;
+                break;
+            }
             auto match = [fmt](std::initializer_list<GLenum> lst) {
                 for (GLenum f : lst) if (f == fmt) return true;
                 return false;
@@ -867,6 +890,55 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
                 *params = 0;
                 break;
             }
+            if (fmt == GL_R32F || fmt == GL_RG32F || fmt == GL_RGB32F || fmt == GL_RGBA32F
+                || fmt == GL_R16F || fmt == GL_RG16F || fmt == GL_RGB16F || fmt == GL_RGBA16F
+                || fmt == GL_R11F_G11F_B10F || fmt == GL_RGB9_E5
+                || fmt == GL_ALPHA16F_ARB || fmt == GL_ALPHA32F_ARB
+                || fmt == GL_LUMINANCE16F_ARB || fmt == GL_LUMINANCE32F_ARB
+                || fmt == GL_LUMINANCE_ALPHA16F_ARB || fmt == GL_LUMINANCE_ALPHA32F_ARB
+                || fmt == GL_INTENSITY16F_ARB || fmt == GL_INTENSITY32F_ARB) {
+                *params = GL_FLOAT;
+            } else if (fmt == GL_R8I || fmt == GL_RG8I || fmt == GL_RGB8I || fmt == GL_RGBA8I
+                || fmt == GL_R16I || fmt == GL_RG16I || fmt == GL_RGB16I || fmt == GL_RGBA16I
+                || fmt == GL_R32I || fmt == GL_RG32I || fmt == GL_RGB32I || fmt == GL_RGBA32I
+                || fmt == GL_ALPHA8I_EXT || fmt == GL_ALPHA16I_EXT || fmt == GL_ALPHA32I_EXT
+                || fmt == GL_LUMINANCE8I_EXT || fmt == GL_LUMINANCE16I_EXT || fmt == GL_LUMINANCE32I_EXT
+                || fmt == GL_INTENSITY8I_EXT || fmt == GL_INTENSITY16I_EXT || fmt == GL_INTENSITY32I_EXT
+                || fmt == GL_LUMINANCE_ALPHA8I_EXT || fmt == GL_LUMINANCE_ALPHA16I_EXT || fmt == GL_LUMINANCE_ALPHA32I_EXT) {
+                *params = GL_INT;
+            } else if (fmt == GL_R8UI || fmt == GL_RG8UI || fmt == GL_RGB8UI || fmt == GL_RGBA8UI
+                || fmt == GL_R16UI || fmt == GL_RG16UI || fmt == GL_RGB16UI || fmt == GL_RGBA16UI
+                || fmt == GL_R32UI || fmt == GL_RG32UI || fmt == GL_RGB32UI || fmt == GL_RGBA32UI
+                || fmt == GL_RGB10_A2UI
+                || fmt == GL_ALPHA8UI_EXT || fmt == GL_ALPHA16UI_EXT || fmt == GL_ALPHA32UI_EXT
+                || fmt == GL_LUMINANCE8UI_EXT || fmt == GL_LUMINANCE16UI_EXT || fmt == GL_LUMINANCE32UI_EXT
+                || fmt == GL_INTENSITY8UI_EXT || fmt == GL_INTENSITY16UI_EXT || fmt == GL_INTENSITY32UI_EXT
+                || fmt == GL_LUMINANCE_ALPHA8UI_EXT || fmt == GL_LUMINANCE_ALPHA16UI_EXT || fmt == GL_LUMINANCE_ALPHA32UI_EXT) {
+                *params = GL_UNSIGNED_INT;
+            } else if (fmt == GL_R8_SNORM || fmt == GL_RG8_SNORM || fmt == GL_RGB8_SNORM || fmt == GL_RGBA8_SNORM
+                || fmt == GL_R16_SNORM || fmt == GL_RG16_SNORM || fmt == GL_RGB16_SNORM || fmt == GL_RGBA16_SNORM
+                || fmt == GL_COMPRESSED_SIGNED_RED_RGTC1 || fmt == GL_COMPRESSED_SIGNED_RG_RGTC2) {
+                *params = GL_SIGNED_NORMALIZED;
+            } else {
+                *params = GL_UNSIGNED_NORMALIZED;
+            }
+            break;
+        }
+        case GL_TEXTURE_LUMINANCE_TYPE:
+        case GL_TEXTURE_INTENSITY_TYPE: {
+            GLint bits = 0;
+            glGetTexLevelParameteriv(
+                target,
+                level,
+                pname == GL_TEXTURE_LUMINANCE_TYPE
+                    ? GL_TEXTURE_LUMINANCE_SIZE
+                    : GL_TEXTURE_INTENSITY_SIZE,
+                &bits);
+            if (bits <= 0) {
+                *params = GL_NONE;
+                break;
+            }
+            const GLenum fmt = desc.internalFormat;
             if (fmt == GL_R32F || fmt == GL_RG32F || fmt == GL_RGB32F || fmt == GL_RGBA32F
                 || fmt == GL_R16F || fmt == GL_RG16F || fmt == GL_RGB16F || fmt == GL_RGBA16F
                 || fmt == GL_R11F_G11F_B10F || fmt == GL_RGB9_E5
