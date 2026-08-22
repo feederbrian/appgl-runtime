@@ -986,6 +986,100 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         *data = integerMode ? GL_TRUE : GL_FALSE;
         return true;
     }
+    if (pname == GL_RED_BITS || pname == GL_GREEN_BITS ||
+        pname == GL_BLUE_BITS || pname == GL_ALPHA_BITS) {
+        const GLuint fbName = impl_->state->boundReadFramebuffer();
+        if (fbName == 0) {
+            *data = 8;
+            return true;
+        }
+
+        GLint bits = 0;
+        if (const GLFramebufferObject* fb =
+                impl_->objects->framebuffers().get(fbName)) {
+            const GLFramebufferAttachment* att =
+                fb->readBuffer != GL_NONE
+                    ? impl_->framebufferAttachment(*fb, fb->readBuffer)
+                    : nullptr;
+            const auto info = att != nullptr
+                ? impl_->framebufferAttachmentInfo(*att)
+                : GLContext::Impl::AttachmentInfo{};
+            if (info.complete && isColorFormat(info.internalFormat)) {
+                const bool alphaOnly =
+                    info.internalFormat == GL_ALPHA ||
+                    info.internalFormat == GL_ALPHA4 ||
+                    info.internalFormat == GL_ALPHA8 ||
+                    info.internalFormat == GL_ALPHA12 ||
+                    info.internalFormat == GL_ALPHA16 ||
+                    info.internalFormat == GL_ALPHA16F_ARB ||
+                    info.internalFormat == GL_ALPHA32F_ARB ||
+                    info.internalFormat == GL_ALPHA8I_EXT ||
+                    info.internalFormat == GL_ALPHA8UI_EXT ||
+                    info.internalFormat == GL_ALPHA16I_EXT ||
+                    info.internalFormat == GL_ALPHA16UI_EXT ||
+                    info.internalFormat == GL_ALPHA32I_EXT ||
+                    info.internalFormat == GL_ALPHA32UI_EXT;
+                const bool redOnly =
+                    info.internalFormat == GL_R8 ||
+                    info.internalFormat == GL_R8_SNORM ||
+                    info.internalFormat == GL_R16 ||
+                    info.internalFormat == GL_R16_SNORM ||
+                    info.internalFormat == GL_R16F ||
+                    info.internalFormat == GL_R32F ||
+                    info.internalFormat == GL_R8I ||
+                    info.internalFormat == GL_R8UI ||
+                    info.internalFormat == GL_R16I ||
+                    info.internalFormat == GL_R16UI ||
+                    info.internalFormat == GL_R32I ||
+                    info.internalFormat == GL_R32UI;
+                const bool redGreenOnly =
+                    info.internalFormat == GL_RG ||
+                    info.internalFormat == GL_RG8 ||
+                    info.internalFormat == GL_RG8_SNORM ||
+                    info.internalFormat == GL_RG16 ||
+                    info.internalFormat == GL_RG16_SNORM ||
+                    info.internalFormat == GL_RG16F ||
+                    info.internalFormat == GL_RG32F ||
+                    info.internalFormat == GL_RG8I ||
+                    info.internalFormat == GL_RG8UI ||
+                    info.internalFormat == GL_RG16I ||
+                    info.internalFormat == GL_RG16UI ||
+                    info.internalFormat == GL_RG32I ||
+                    info.internalFormat == GL_RG32UI;
+                const bool rgbOnly =
+                    info.internalFormat == GL_RGB ||
+                    info.internalFormat == GL_RGB4 ||
+                    info.internalFormat == GL_RGB5 ||
+                    info.internalFormat == GL_RGB8 ||
+                    info.internalFormat == GL_RGB16 ||
+                    info.internalFormat == GL_RGB16F ||
+                    info.internalFormat == GL_RGB32F ||
+                    info.internalFormat == GL_RGB8I ||
+                    info.internalFormat == GL_RGB8UI ||
+                    info.internalFormat == GL_RGB16I ||
+                    info.internalFormat == GL_RGB16UI ||
+                    info.internalFormat == GL_RGB32I ||
+                    info.internalFormat == GL_RGB32UI ||
+                    info.internalFormat == GL_SRGB ||
+                    info.internalFormat == GL_SRGB8;
+                if (pname == GL_ALPHA_BITS) {
+                    bits = (alphaOnly || (!redOnly && !redGreenOnly && !rgbOnly))
+                        ? 8
+                        : 0;
+                } else if (alphaOnly) {
+                    bits = 0;
+                } else if (pname == GL_BLUE_BITS) {
+                    bits = (redOnly || redGreenOnly) ? 0 : 8;
+                } else if (pname == GL_GREEN_BITS) {
+                    bits = redOnly ? 0 : 8;
+                } else {
+                    bits = 8;
+                }
+            }
+        }
+        *data = bits;
+        return true;
+    }
     if (pname == GL_DEPTH_BITS || pname == GL_STENCIL_BITS) {
         const GLuint fbName = impl_->state->boundReadFramebuffer();
         if (fbName == 0) {

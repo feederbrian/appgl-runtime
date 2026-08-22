@@ -2903,6 +2903,35 @@ bool GLContext::texStorage(
     GLsizei height,
     GLsizei depth
 ) {
+    auto isTextureStorageSizedInternalFormat = [](GLenum format) -> bool {
+        switch (format) {
+            case GL_RED:
+            case GL_RG:
+            case GL_RGB:
+            case GL_RGBA:
+            case GL_ALPHA:
+            case GL_LUMINANCE:
+            case GL_LUMINANCE_ALPHA:
+            case GL_INTENSITY:
+            case GL_DEPTH_COMPONENT:
+            case GL_DEPTH_STENCIL:
+            case GL_STENCIL_INDEX:
+            case GL_COMPRESSED_ALPHA:
+            case GL_COMPRESSED_LUMINANCE:
+            case GL_COMPRESSED_LUMINANCE_ALPHA:
+            case GL_COMPRESSED_INTENSITY:
+            case GL_COMPRESSED_RED:
+            case GL_COMPRESSED_RG:
+            case GL_COMPRESSED_RGB:
+            case GL_COMPRESSED_RGBA:
+            case GL_COMPRESSED_SRGB:
+            case GL_COMPRESSED_SRGB_ALPHA:
+                return false;
+            default:
+                return true;
+        }
+    };
+
     if (!isTextureTarget(target)) {
         pushError(GL_INVALID_ENUM);
         return false;
@@ -2988,7 +3017,8 @@ bool GLContext::texStorage(
             return false;
         }
     }
-    if (!isSupportedInternalTextureFormat(*impl_->capabilities, internalformat)) {
+    if (!isTextureStorageSizedInternalFormat(internalformat) ||
+        !isSupportedInternalTextureFormat(*impl_->capabilities, internalformat)) {
         pushError(GL_INVALID_ENUM);
         return false;
     }
@@ -3068,6 +3098,13 @@ bool GLContext::texStorage(
         ? depth : (allocateSparse && target == GL_TEXTURE_CUBE_MAP ? 6 : 1);
     object->desc.levels = levels;
     object->desc.immutable = true;
+    const GLint maxImmutableLevel = std::max<GLint>(0, levels - 1);
+    object->params.baseLevel =
+        std::clamp(object->params.baseLevel, 0, maxImmutableLevel);
+    object->params.maxLevel =
+        std::clamp(object->params.maxLevel,
+                   object->params.baseLevel,
+                   maxImmutableLevel);
     if (allocateSparse) {
         extensions::sparse_texture::setSparseLevels(
             extensionContext,
@@ -3752,6 +3789,17 @@ bool GLContext::texParameterInteger(GLenum target, GLenum pname, const GLint* pa
     if (!setTextureParameterInteger(object->params, pname, params)) {
         pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
         return false;
+    }
+    if (object->desc.immutable && object->desc.levels > 0 &&
+        (pname == GL_TEXTURE_BASE_LEVEL || pname == GL_TEXTURE_MAX_LEVEL)) {
+        const GLint maxImmutableLevel =
+            std::max<GLint>(0, static_cast<GLint>(object->desc.levels) - 1);
+        object->params.baseLevel =
+            std::clamp(object->params.baseLevel, 0, maxImmutableLevel);
+        object->params.maxLevel =
+            std::clamp(object->params.maxLevel,
+                       object->params.baseLevel,
+                       maxImmutableLevel);
     }
     // Phase 8X Group 4d follow-up⁷ — the filter/wrap/lod/compare state
     // on the texture now feeds an MTLSamplerState cached on the object

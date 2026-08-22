@@ -41,6 +41,27 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
         }
         return GL_INVALID_OPERATION;
     };
+    const auto clampDepth01 = [](GLfloat value) -> GLfloat {
+        return value < 0.0f ? 0.0f : (value > 1.0f ? 1.0f : value);
+    };
+    const auto applyDepthPixelTransfer = [&](GLfloat value) -> GLfloat {
+        return clampDepth01(value * impl_->pixelTransferDepthScale +
+                            impl_->pixelTransferDepthBias);
+    };
+    const auto applyStencilPixelTransfer = [&](std::uint8_t value) -> std::uint8_t {
+        if (!impl_->pixelTransferMapStencil) {
+            return value;
+        }
+        const GLfloat mapped =
+            impl_->compatStencilMapValue(static_cast<std::size_t>(value));
+        if (!std::isfinite(mapped) || mapped <= 0.0f) {
+            return 0;
+        }
+        if (mapped >= 255.0f) {
+            return 255;
+        }
+        return static_cast<std::uint8_t>(mapped + 0.5f);
+    };
 
     // GL 4.6 §18.3.1: when GL_PIXEL_PACK_BUFFER is bound, `pixels` is
     // a BYTE OFFSET into the bound PBO, and offset 0 is perfectly
@@ -281,9 +302,6 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
                 return false;
             }
 
-            auto clamp01 = [](float v) {
-                return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
-            };
             const std::size_t dstPixelBytes = bytesPerPixel(format, type);
             const auto& packStore = impl_->state->pixelStore();
             const bool packSwapBytes = (packStore.packSwapBytes == GL_TRUE);
@@ -305,9 +323,10 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
                         std::uint8_t* dst = outBytes
                             + static_cast<std::size_t>(row) * dstRowBytes
                             + static_cast<std::size_t>(col) * dstPixelBytes;
-                        const float d = depthStage[i];
+                        const float d = applyDepthPixelTransfer(depthStage[i]);
                         const std::uint32_t stencilSlot =
-                            static_cast<std::uint32_t>(stencilStage[i]);
+                            static_cast<std::uint32_t>(
+                                applyStencilPixelTransfer(stencilStage[i]));
                         std::memcpy(dst, &d, 4);
                         std::memcpy(dst + 4, &stencilSlot, 4);
                         if (packSwapBytes) {
@@ -325,12 +344,14 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
                         std::uint8_t* dst = outBytes
                             + static_cast<std::size_t>(row) * dstRowBytes
                             + static_cast<std::size_t>(col) * dstPixelBytes;
-                        const float d = clamp01(depthStage[i]);
+                        const float d = applyDepthPixelTransfer(depthStage[i]);
                         const std::uint32_t depth24 =
                             Impl::packReadbackBits(static_cast<double>(d),
                                                    0x00FFFFFFu, false);
                         const std::uint32_t packed =
-                            (depth24 << 8) | static_cast<std::uint32_t>(stencilStage[i]);
+                            (depth24 << 8) |
+                            static_cast<std::uint32_t>(
+                                applyStencilPixelTransfer(stencilStage[i]));
                         std::memcpy(dst, &packed, 4);
                         if (packSwapBytes) {
                             Impl::swapPixelStoreBytes(dst, dstPixelBytes);
@@ -381,7 +402,7 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
                         // value, high bytes are zero. All scalar GL types
                         // at bpc >= 2 read the stencil as its LSB.
                         std::memset(slot, 0, dstPixelBytes);
-                        slot[0] = stage[i];
+                        slot[0] = applyStencilPixelTransfer(stage[i]);
                         if (packSwapBytes) {
                             Impl::swapPixelStoreBytes(slot, dstPixelBytes);
                         }
@@ -401,16 +422,13 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
                     pushError(GL_INVALID_FRAMEBUFFER_OPERATION);
                     return false;
                 }
-                auto clamp01 = [](float v) {
-                    return v < 0.0f ? 0.0f : (v > 1.0f ? 1.0f : v);
-                };
                 for (GLsizei row = 0; row < height; ++row) {
                     for (GLsizei col = 0; col < width; ++col) {
                         const std::size_t i =
                             static_cast<std::size_t>(row) *
                             static_cast<std::size_t>(width) +
                             static_cast<std::size_t>(col);
-                        const float d = clamp01(stage[i]);
+                        const float d = applyDepthPixelTransfer(stage[i]);
                         std::uint8_t* out = outBytes
                             + static_cast<std::size_t>(row) * dstRowBytes
                             + static_cast<std::size_t>(col) * dstPixelBytes;
@@ -927,9 +945,10 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
                     std::uint8_t* dst = dest +
                         static_cast<std::size_t>(row) * dstRowBytes +
                         static_cast<std::size_t>(col) * dstPixelBytes;
-                    const GLfloat depth = depthStage[i];
+                    const GLfloat depth = applyDepthPixelTransfer(depthStage[i]);
                     const std::uint32_t stencilSlot =
-                        static_cast<std::uint32_t>(stencilStage[i]);
+                        static_cast<std::uint32_t>(
+                            applyStencilPixelTransfer(stencilStage[i]));
                     std::memcpy(dst, &depth, sizeof(depth));
                     std::memcpy(dst + sizeof(depth), &stencilSlot,
                                 sizeof(stencilSlot));
@@ -949,14 +968,15 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
                         static_cast<std::size_t>(row) * dstRowBytes +
                         static_cast<std::size_t>(col) * dstPixelBytes;
                     const GLfloat clampedDepth =
-                        std::clamp(depthStage[i], 0.0f, 1.0f);
+                        applyDepthPixelTransfer(depthStage[i]);
                     const std::uint32_t depth24 =
                         Impl::packReadbackBits(
                             static_cast<double>(clampedDepth),
                             0x00ffffffu, false);
                     const std::uint32_t packed =
                         (depth24 << 8) |
-                        static_cast<std::uint32_t>(stencilStage[i]);
+                        static_cast<std::uint32_t>(
+                            applyStencilPixelTransfer(stencilStage[i]));
                     std::memcpy(dst, &packed, sizeof(packed));
                     if (packSwapBytes) {
                         Impl::swapPixelStoreBytes(dst, dstPixelBytes);
@@ -966,7 +986,11 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
         }
         return true;
     }
-    if (format == GL_DEPTH_COMPONENT && type == GL_FLOAT) {
+    if (format == GL_DEPTH_COMPONENT &&
+        (type == GL_UNSIGNED_BYTE || type == GL_BYTE ||
+         type == GL_UNSIGNED_SHORT || type == GL_SHORT ||
+         type == GL_UNSIGNED_INT || type == GL_INT ||
+         type == GL_FLOAT || type == GL_HALF_FLOAT)) {
         std::vector<GLfloat> depthStage(
             static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
         if (!impl_->copyDefaultFramebufferDepthPixels(
@@ -975,7 +999,8 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
             return false;
         }
         const auto& packStore = impl_->state->pixelStore();
-        const std::size_t dstPixelBytes = sizeof(GLfloat);
+        const std::size_t dstPixelBytes =
+            std::max<std::size_t>(bytesPerComponent(type), 1);
         const std::size_t dstRowStridePixels = packStore.packRowLength > 0
             ? static_cast<std::size_t>(packStore.packRowLength)
             : static_cast<std::size_t>(width);
@@ -985,11 +1010,84 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
             + static_cast<std::size_t>(packStore.packSkipRows) * dstRowBytes
             + static_cast<std::size_t>(packStore.packSkipPixels) * dstPixelBytes;
         for (GLsizei row = 0; row < height; ++row) {
-            std::memcpy(dest + static_cast<std::size_t>(row) * dstRowBytes,
-                        depthStage.data() +
-                            static_cast<std::size_t>(row) *
-                            static_cast<std::size_t>(width),
-                        static_cast<std::size_t>(width) * dstPixelBytes);
+            for (GLsizei col = 0; col < width; ++col) {
+                const std::size_t i =
+                    static_cast<std::size_t>(row) *
+                    static_cast<std::size_t>(width) +
+                    static_cast<std::size_t>(col);
+                const GLfloat d = applyDepthPixelTransfer(depthStage[i]);
+                std::uint8_t* out = dest +
+                    static_cast<std::size_t>(row) * dstRowBytes +
+                    static_cast<std::size_t>(col) * dstPixelBytes;
+                switch (type) {
+                    case GL_UNSIGNED_BYTE: {
+                        const std::uint8_t v =
+                            static_cast<std::uint8_t>(d * 255.0f + 0.5f);
+                        std::memcpy(out, &v, sizeof(v));
+                        break;
+                    }
+                    case GL_BYTE: {
+                        const std::int8_t v =
+                            static_cast<std::int8_t>(d * 127.0f + 0.5f);
+                        std::memcpy(out, &v, sizeof(v));
+                        break;
+                    }
+                    case GL_UNSIGNED_SHORT: {
+                        const std::uint16_t v =
+                            static_cast<std::uint16_t>(d * 65535.0f + 0.5f);
+                        std::memcpy(out, &v, sizeof(v));
+                        break;
+                    }
+                    case GL_SHORT: {
+                        const std::int16_t v =
+                            static_cast<std::int16_t>(d * 32767.0f + 0.5f);
+                        std::memcpy(out, &v, sizeof(v));
+                        break;
+                    }
+                    case GL_UNSIGNED_INT: {
+                        const std::uint32_t v = static_cast<std::uint32_t>(
+                            static_cast<double>(d) * 4294967295.0 + 0.5);
+                        std::memcpy(out, &v, sizeof(v));
+                        break;
+                    }
+                    case GL_INT: {
+                        const std::int32_t v = static_cast<std::int32_t>(
+                            static_cast<double>(d) * 2147483647.0 + 0.5);
+                        std::memcpy(out, &v, sizeof(v));
+                        break;
+                    }
+                    case GL_FLOAT:
+                        std::memcpy(out, &d, sizeof(d));
+                        break;
+                    case GL_HALF_FLOAT: {
+                        std::uint32_t f;
+                        std::memcpy(&f, &d, sizeof(f));
+                        const std::uint32_t sign = (f >> 16) & 0x8000;
+                        const std::int32_t exp =
+                            static_cast<std::int32_t>((f >> 23) & 0xFF) -
+                            127 + 15;
+                        const std::uint32_t mant = f & 0x7FFFFF;
+                        std::uint16_t h;
+                        if (exp <= 0) {
+                            h = static_cast<std::uint16_t>(sign);
+                        } else if (exp >= 31) {
+                            h = static_cast<std::uint16_t>(sign | 0x7C00);
+                        } else {
+                            h = static_cast<std::uint16_t>(
+                                sign |
+                                (static_cast<std::uint32_t>(exp) << 10) |
+                                (mant >> 13));
+                        }
+                        std::memcpy(out, &h, sizeof(h));
+                        break;
+                    }
+                    default:
+                        break;
+                }
+                if (packStore.packSwapBytes == GL_TRUE) {
+                    Impl::swapPixelStoreBytes(out, dstPixelBytes);
+                }
+            }
         }
         return true;
     }
@@ -1026,7 +1124,7 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
                     static_cast<std::size_t>(row) * dstRowBytes +
                     static_cast<std::size_t>(col) * dstPixelBytes;
                 std::memset(slot, 0, dstPixelBytes);
-                slot[0] = stencilStage[i];
+                slot[0] = applyStencilPixelTransfer(stencilStage[i]);
                 if (packStore.packSwapBytes == GL_TRUE) {
                     Impl::swapPixelStoreBytes(slot, dstPixelBytes);
                 }

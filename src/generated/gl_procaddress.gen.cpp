@@ -1019,6 +1019,9 @@ void APIENTRY glTextureImage3DEXT(GLuint texture, GLenum target, GLint level, GL
 void APIENTRY glTextureSubImage1DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLsizei width, GLenum format, GLenum type, const void *pixels);
 void APIENTRY glTextureSubImage2DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *pixels);
 void APIENTRY glTextureSubImage3DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glTextureStorage1DEXT(GLuint texture, GLenum target, GLsizei levels, GLenum internalformat, GLsizei width);
+void APIENTRY glTextureStorage2DEXT(GLuint texture, GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height);
+void APIENTRY glTextureStorage3DEXT(GLuint texture, GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth);
 void APIENTRY glCopyTextureImage1DEXT(GLuint texture, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLint border);
 void APIENTRY glCopyTextureImage2DEXT(GLuint texture, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLsizei height, GLint border);
 void APIENTRY glCopyTextureSubImage1DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint x, GLint y, GLsizei width);
@@ -2567,9 +2570,12 @@ const ProcEntry kProcTable[] = {
     {"glTextureParameteriv", reinterpret_cast<AppGLProc>(&::glTextureParameteriv)},
     {"glTextureParameterivEXT", reinterpret_cast<AppGLProc>(&::glTextureParameterivEXT)},
     {"glTextureStorage1D", reinterpret_cast<AppGLProc>(&::glTextureStorage1D)},
+    {"glTextureStorage1DEXT", reinterpret_cast<AppGLProc>(&::glTextureStorage1DEXT)},
     {"glTextureStorage2D", reinterpret_cast<AppGLProc>(&::glTextureStorage2D)},
+    {"glTextureStorage2DEXT", reinterpret_cast<AppGLProc>(&::glTextureStorage2DEXT)},
     {"glTextureStorage2DMultisample", reinterpret_cast<AppGLProc>(&::glTextureStorage2DMultisample)},
     {"glTextureStorage3D", reinterpret_cast<AppGLProc>(&::glTextureStorage3D)},
+    {"glTextureStorage3DEXT", reinterpret_cast<AppGLProc>(&::glTextureStorage3DEXT)},
     {"glTextureStorage3DMultisample", reinterpret_cast<AppGLProc>(&::glTextureStorage3DMultisample)},
     {"glTextureSubImage1D", reinterpret_cast<AppGLProc>(&::glTextureSubImage1D)},
     {"glTextureSubImage1DEXT", reinterpret_cast<AppGLProc>(&::glTextureSubImage1DEXT)},

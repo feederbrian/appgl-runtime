@@ -152,6 +152,18 @@
 #ifndef GL_STENCIL_BITS
 #define GL_STENCIL_BITS 0x0D57
 #endif
+#ifndef GL_RED_BITS
+#define GL_RED_BITS 0x0D52
+#endif
+#ifndef GL_GREEN_BITS
+#define GL_GREEN_BITS 0x0D53
+#endif
+#ifndef GL_BLUE_BITS
+#define GL_BLUE_BITS 0x0D54
+#endif
+#ifndef GL_ALPHA_BITS
+#define GL_ALPHA_BITS 0x0D55
+#endif
 #ifndef GL_NAME_STACK_DEPTH
 #define GL_NAME_STACK_DEPTH 0x0D70
 #endif
@@ -199,6 +211,9 @@
 #endif
 #ifndef GL_PIXEL_MAP_I_TO_A
 #define GL_PIXEL_MAP_I_TO_A 0x0C75
+#endif
+#ifndef GL_PIXEL_MAP_S_TO_S
+#define GL_PIXEL_MAP_S_TO_S 0x0C71
 #endif
 #ifndef GL_MAP_STENCIL
 #define GL_MAP_STENCIL 0x0D11
@@ -12891,6 +12906,10 @@ struct GLContext::Impl {
         if (mapsize < 0 || values == nullptr) {
             return false;
         }
+        if (map == GL_PIXEL_MAP_S_TO_S) {
+            pixelMapStencilToStencil.assign(values, values + mapsize);
+            return true;
+        }
         std::size_t channel = 4;
         switch (map) {
             case GL_PIXEL_MAP_I_TO_R:
@@ -12921,6 +12940,14 @@ struct GLContext::Impl {
             return 1.0f;
         }
         return index == 0u ? 0.0f : 1.0f;
+    }
+
+    GLfloat compatStencilMapValue(std::size_t index) const {
+        if (!pixelMapStencilToStencil.empty()) {
+            return pixelMapStencilToStencil[
+                std::min(index, pixelMapStencilToStencil.size() - 1u)];
+        }
+        return static_cast<GLfloat>(index);
     }
 
     bool buildColorIndexBitmapUpload(GLsizei width,
@@ -36468,12 +36495,16 @@ struct GLContext::Impl {
     std::array<ImageBinding, kMaxImageUnits> imageBindings{};
     std::array<GLfloat, 4> pixelTransferColorScale{{1.0f, 1.0f, 1.0f, 1.0f}};
     std::array<GLfloat, 4> pixelTransferColorBias{{0.0f, 0.0f, 0.0f, 0.0f}};
+    GLfloat pixelTransferDepthScale = 1.0f;
+    GLfloat pixelTransferDepthBias = 0.0f;
+    bool pixelTransferMapStencil = false;
     std::array<std::vector<GLfloat>, 4> pixelMapIndexToRGBA{{
         std::vector<GLfloat>{0.0f, 1.0f},
         std::vector<GLfloat>{0.0f, 1.0f},
         std::vector<GLfloat>{0.0f, 1.0f},
         std::vector<GLfloat>{1.0f, 1.0f},
     }};
+    std::vector<GLfloat> pixelMapStencilToStencil{0.0f, 1.0f};
 
     GLContext* owner = nullptr;
     std::string vendorString = "AppGL";
@@ -36979,11 +37010,18 @@ bool GLContext::pixelTransferCompat(GLenum pname, GLfloat param) {
             impl_->pixelTransferColorBias[3] = param;
             return true;
         case GL_MAP_COLOR:
+            return true;
         case GL_MAP_STENCIL:
+            impl_->pixelTransferMapStencil = (param != 0.0f);
+            return true;
         case GL_INDEX_SHIFT:
         case GL_INDEX_OFFSET:
+            return true;
         case GL_DEPTH_SCALE:
+            impl_->pixelTransferDepthScale = param;
+            return true;
         case GL_DEPTH_BIAS:
+            impl_->pixelTransferDepthBias = param;
             return true;
         default:
             pushError(GL_INVALID_ENUM, "glPixelTransfer",

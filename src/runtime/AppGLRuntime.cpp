@@ -1378,20 +1378,41 @@ bool isValidLegacyUploadInternalFormat(GLenum internalFormat) {
     }
 }
 
-bool isValidStorageInternalFormat(GLContext* context, GLenum internalFormat) {
-    // Permissive validator used by glTexStorage* / glTexBufferRange — the
-    // internal-format set here is anything the capabilities format table
-    // registers (Phase 8X Landing C 3b: float / packed / integer /
-    // compressed / sRGB / depth formats), plus the unsized named color
-    // aliases that GL 4.6 still accepts on allocation entry points.
+bool isSizedStorageInternalFormat(GLenum internalFormat) {
     switch (internalFormat) {
         case GL_RED:
         case GL_RG:
         case GL_RGB:
         case GL_RGBA:
-            return true;
+        case GL_ALPHA:
+        case GL_LUMINANCE:
+        case GL_LUMINANCE_ALPHA:
+        case GL_INTENSITY:
+        case GL_DEPTH_COMPONENT:
+        case GL_DEPTH_STENCIL:
+        case GL_STENCIL_INDEX:
+        case GL_COMPRESSED_ALPHA:
+        case GL_COMPRESSED_LUMINANCE:
+        case GL_COMPRESSED_LUMINANCE_ALPHA:
+        case GL_COMPRESSED_INTENSITY:
+        case GL_COMPRESSED_RED:
+        case GL_COMPRESSED_RG:
+        case GL_COMPRESSED_RGB:
+        case GL_COMPRESSED_RGBA:
+        case GL_COMPRESSED_SRGB:
+        case GL_COMPRESSED_SRGB_ALPHA:
+            return false;
         default:
-            break;
+            return true;
+    }
+}
+
+bool isValidStorageInternalFormat(GLContext* context, GLenum internalFormat) {
+    // TexStorage* requires a sized internal format. Generic compressed
+    // requests are valid for TexImage* because the driver may pick a storage
+    // scheme, but immutable storage needs an exact layout up front.
+    if (!isSizedStorageInternalFormat(internalFormat)) {
+        return false;
     }
     if (context == nullptr) {
         return false;

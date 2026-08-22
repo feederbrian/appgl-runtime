@@ -3034,6 +3034,12 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         return false;
     }
 
+    const bool depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
+    const bool stencilTestEnabled = impl_->state->isEnabled(GL_STENCIL_TEST);
+    const bool colorDrawPixelsNeedsDefaultDepthStencil =
+        colorDrawPixels &&
+        impl_->state->boundDrawFramebuffer() == 0 &&
+        (depthTestEnabled || stencilTestEnabled);
     if (format == GL_DEPTH_COMPONENT ||
         format == GL_STENCIL_INDEX ||
         format == GL_DEPTH_STENCIL) {
@@ -3045,6 +3051,9 @@ bool GLContext::drawPixelsCompat(GLsizei width,
     } else {
         impl_->ensureDefaultFramebufferShadow();
         impl_->materializeDefaultFbShadowClear();
+        if (colorDrawPixelsNeedsDefaultDepthStencil) {
+            impl_->ensureDefaultFramebufferDepthStencilShadow();
+        }
     }
 	    auto applyBlend = [&](std::uint8_t rgba[4], std::size_t offset) {
 	        if (!blendEnabled) {
@@ -3091,9 +3100,55 @@ bool GLContext::drawPixelsCompat(GLsizei width,
 	            default:          return true;
 	        }
     };
-        const auto& stencilFace = impl_->state->stencilState().front;
-        const std::uint8_t stencilWriteMask =
-            static_cast<std::uint8_t>(stencilFace.writeMask & 0xffu);
+	        const auto& stencilFace = impl_->state->stencilState().front;
+	        const std::uint8_t stencilWriteMask =
+	            static_cast<std::uint8_t>(stencilFace.writeMask & 0xffu);
+    auto stencilValuePasses = [&](std::uint8_t current) {
+        const GLuint mask = stencilFace.valueMask & 0xffu;
+        const GLuint ref = static_cast<GLuint>(stencilFace.ref) & 0xffu;
+        const GLuint value = static_cast<GLuint>(current) & 0xffu;
+        const GLuint maskedRef = ref & mask;
+        const GLuint maskedValue = value & mask;
+        switch (stencilFace.func) {
+            case GL_NEVER:    return false;
+            case GL_LESS:     return maskedRef < maskedValue;
+            case GL_LEQUAL:   return maskedRef <= maskedValue;
+            case GL_GREATER:  return maskedRef > maskedValue;
+            case GL_GEQUAL:   return maskedRef >= maskedValue;
+            case GL_EQUAL:    return maskedRef == maskedValue;
+            case GL_NOTEQUAL: return maskedRef != maskedValue;
+            case GL_ALWAYS:
+            default:          return true;
+        }
+    };
+    auto applyStencilOp = [&](std::uint8_t current, GLenum op) {
+        const std::uint8_t ref =
+            static_cast<std::uint8_t>(stencilFace.ref & 0xff);
+        switch (op) {
+            case GL_KEEP:
+                return current;
+            case GL_ZERO:
+                return static_cast<std::uint8_t>(0);
+            case GL_REPLACE:
+                return ref;
+            case GL_INCR:
+                return current == 0xffu
+                    ? current
+                    : static_cast<std::uint8_t>(current + 1u);
+            case GL_DECR:
+                return current == 0u
+                    ? current
+                    : static_cast<std::uint8_t>(current - 1u);
+            case GL_INCR_WRAP:
+                return static_cast<std::uint8_t>(current + 1u);
+            case GL_DECR_WRAP:
+                return static_cast<std::uint8_t>(current - 1u);
+            case GL_INVERT:
+                return static_cast<std::uint8_t>(~current);
+            default:
+                return current;
+        }
+    };
     GLint touchedMinX = std::numeric_limits<GLint>::max();
     GLint touchedMinY = std::numeric_limits<GLint>::max();
     GLint touchedMaxX = std::numeric_limits<GLint>::min();
@@ -3223,13 +3278,68 @@ bool GLContext::drawPixelsCompat(GLsizei width,
                         noteTouched(dstX, dstY);
                         continue;
                     }
-                    if (dstX >= impl_->defaultFramebufferShadowWidth ||
-                        dstY >= impl_->defaultFramebufferShadowHeight) {
-                        continue;
+	                    if (dstX >= impl_->defaultFramebufferShadowWidth ||
+	                        dstY >= impl_->defaultFramebufferShadowHeight) {
+	                        continue;
+	                    }
+                    if (colorDrawPixelsNeedsDefaultDepthStencil) {
+                        if (dstX >= impl_->defaultFramebufferDepthStencilShadowWidth ||
+                            dstY >= impl_->defaultFramebufferDepthStencilShadowHeight) {
+                            continue;
+                        }
+                        const std::size_t dsOffset =
+                            static_cast<std::size_t>(dstY) *
+                            static_cast<std::size_t>(
+                                impl_->defaultFramebufferDepthStencilShadowWidth) +
+                            static_cast<std::size_t>(dstX);
+                        if (stencilTestEnabled &&
+                            !stencilValuePasses(
+                                impl_->defaultFramebufferStencil8[dsOffset])) {
+                            const std::uint8_t updated = applyStencilOp(
+                                impl_->defaultFramebufferStencil8[dsOffset],
+                                stencilFace.fail);
+                            impl_->defaultFramebufferStencil8[dsOffset] =
+                                static_cast<std::uint8_t>(
+                                    (impl_->defaultFramebufferStencil8[dsOffset] &
+                                     ~stencilWriteMask) |
+                                    (updated & stencilWriteMask));
+                            noteTouched(dstX, dstY);
+                            continue;
+                        }
+                        const GLfloat incomingDepth = std::clamp(
+                            impl_->fixedFunctionRasterPosition[2],
+                            0.0f,
+                            1.0f);
+                        const bool depthPassed =
+                            !depthTestEnabled ||
+                            depthPasses(
+                                incomingDepth,
+                                impl_->defaultFramebufferDepth32[dsOffset]);
+                        if (stencilTestEnabled) {
+                            const std::uint8_t updated = applyStencilOp(
+                                impl_->defaultFramebufferStencil8[dsOffset],
+                                depthPassed
+                                    ? stencilFace.depthPass
+                                    : stencilFace.depthFail);
+                            impl_->defaultFramebufferStencil8[dsOffset] =
+                                static_cast<std::uint8_t>(
+                                    (impl_->defaultFramebufferStencil8[dsOffset] &
+                                     ~stencilWriteMask) |
+                                    (updated & stencilWriteMask));
+                        }
+                        if (!depthPassed) {
+                            noteTouched(dstX, dstY);
+                            continue;
+                        }
+                        if (depthTestEnabled &&
+                            impl_->state->depthState().writeMask != GL_FALSE) {
+                            impl_->defaultFramebufferDepth32[dsOffset] =
+                                incomingDepth;
+                        }
                     }
-                    std::uint8_t rgba[4];
-                    readColor(pixel, rgba);
-                    sampleCurrentTexture2D(rgba);
+	                    std::uint8_t rgba[4];
+	                    readColor(pixel, rgba);
+	                    sampleCurrentTexture2D(rgba);
                     const std::size_t offset =
                         (static_cast<std::size_t>(dstY) *
                          static_cast<std::size_t>(impl_->defaultFramebufferShadowWidth) +
@@ -3370,9 +3480,17 @@ bool GLContext::drawPixelsCompat(GLsizei width,
                 }
             }
         }
-    } else {
-        impl_->defaultFramebufferShadowValid = true;
-    }
+	    } else {
+	        impl_->defaultFramebufferShadowValid = true;
+        if (colorDrawPixelsNeedsDefaultDepthStencil) {
+            if (depthTestEnabled) {
+                impl_->defaultFramebufferDepthShadowValid = true;
+            }
+            if (stencilTestEnabled) {
+                impl_->defaultFramebufferStencilShadowValid = true;
+            }
+        }
+	    }
     return true;
 }
 
@@ -3996,6 +4114,159 @@ bool GLContext::copyPixelsCompat(GLint x,
                     minX, minY, uploadWidth, uploadHeight,
                     copyDepth ? depthUpload.data() : nullptr,
                     copyDepth, stencilValue, copyStencil);
+            }
+        }
+        return true;
+    }
+
+    if (type == GL_STENCIL &&
+        impl_->state->boundReadFramebuffer() != 0 &&
+        impl_->state->boundDrawFramebuffer() == 0) {
+        GLFramebufferObject* readFbo =
+            impl_->objects->framebuffers().get(
+                impl_->state->boundReadFramebuffer());
+        if (readFbo == nullptr) {
+            return false;
+        }
+        GLFramebufferAttachment* srcStencilAttachment =
+            impl_->framebufferAttachment(*readFbo, GL_STENCIL_ATTACHMENT);
+        if (srcStencilAttachment == nullptr) {
+            return true;
+        }
+        const auto srcStencilInfo =
+            impl_->framebufferAttachmentInfo(*srcStencilAttachment);
+        if (!srcStencilInfo.complete ||
+            !isStencilFormat(srcStencilInfo.internalFormat)) {
+            return true;
+        }
+
+        const std::size_t pixelCount =
+            static_cast<std::size_t>(width) *
+            static_cast<std::size_t>(height);
+        std::vector<std::uint8_t> sourceStencil(pixelCount, 0);
+        if (!impl_->readStencilAttachmentPixels(
+                *srcStencilAttachment, x, y, width, height,
+                sourceStencil.data())) {
+            return true;
+        }
+
+        impl_->ensureDefaultFramebufferDepthStencilShadow();
+        auto insideScissor = [&](GLint dstX, GLint dstY) -> bool {
+            if (!impl_->state->isEnabled(GL_SCISSOR_TEST)) {
+                return true;
+            }
+            const auto& sc = impl_->state->scissor();
+            return dstX >= sc.x && dstY >= sc.y &&
+                   dstX < sc.x + sc.width &&
+                   dstY < sc.y + sc.height;
+        };
+
+        const auto& stencilFace = impl_->state->stencilState().front;
+        const std::uint8_t stencilWriteMask =
+            static_cast<std::uint8_t>(stencilFace.writeMask & 0xffu);
+        GLint touchedMinX = std::numeric_limits<GLint>::max();
+        GLint touchedMinY = std::numeric_limits<GLint>::max();
+        GLint touchedMaxX = std::numeric_limits<GLint>::min();
+        GLint touchedMaxY = std::numeric_limits<GLint>::min();
+        auto noteTouched = [&](GLint dstX, GLint dstY) {
+            touchedMinX = std::min(touchedMinX, dstX);
+            touchedMinY = std::min(touchedMinY, dstY);
+            touchedMaxX = std::max(touchedMaxX, dstX);
+            touchedMaxY = std::max(touchedMaxY, dstY);
+        };
+
+        const GLfloat baseX = impl_->fixedFunctionRasterPosition[0];
+        const GLfloat baseY = impl_->fixedFunctionRasterPosition[1];
+        for (GLsizei srcY = 0; srcY < height; ++srcY) {
+            GLint y0 = 0;
+            GLint y1 = 0;
+            appglPixelZoomSpan(baseY + static_cast<GLfloat>(srcY) * zoomY,
+                               baseY + static_cast<GLfloat>(srcY + 1) * zoomY,
+                               y0,
+                               y1);
+            y0 = std::max<GLint>(y0, 0);
+            y1 = std::min<GLint>(
+                y1,
+                impl_->defaultFramebufferDepthStencilShadowHeight);
+            if (y0 >= y1) {
+                continue;
+            }
+            for (GLsizei srcX = 0; srcX < width; ++srcX) {
+                GLint x0 = 0;
+                GLint x1 = 0;
+                appglPixelZoomSpan(baseX + static_cast<GLfloat>(srcX) * zoomX,
+                                   baseX + static_cast<GLfloat>(srcX + 1) * zoomX,
+                                   x0,
+                                   x1);
+                x0 = std::max<GLint>(x0, 0);
+                x1 = std::min<GLint>(
+                    x1,
+                    impl_->defaultFramebufferDepthStencilShadowWidth);
+                if (x0 >= x1) {
+                    continue;
+                }
+                const std::size_t srcOffset =
+                    static_cast<std::size_t>(srcY) *
+                    static_cast<std::size_t>(width) +
+                    static_cast<std::size_t>(srcX);
+                for (GLint dstY = y0; dstY < y1; ++dstY) {
+                    for (GLint dstX = x0; dstX < x1; ++dstX) {
+                        if (!insideScissor(dstX, dstY)) {
+                            continue;
+                        }
+                        const std::size_t dstOffset =
+                            static_cast<std::size_t>(dstY) *
+                            static_cast<std::size_t>(
+                                impl_->defaultFramebufferDepthStencilShadowWidth) +
+                            static_cast<std::size_t>(dstX);
+                        impl_->defaultFramebufferStencil8[dstOffset] =
+                            static_cast<std::uint8_t>(
+                                (impl_->defaultFramebufferStencil8[dstOffset] &
+                                 ~stencilWriteMask) |
+                                (sourceStencil[srcOffset] & stencilWriteMask));
+                        noteTouched(dstX, dstY);
+                    }
+                }
+            }
+        }
+
+        const bool touchedPixels = touchedMinX <= touchedMaxX &&
+                                  touchedMinY <= touchedMaxY;
+        if (!touchedPixels) {
+            return true;
+        }
+        impl_->defaultFramebufferStencilShadowValid = true;
+        if (impl_->frameGraph != nullptr) {
+            const GLint minX = touchedMinX;
+            const GLint minY = touchedMinY;
+            const GLsizei uploadWidth = touchedMaxX - touchedMinX + 1;
+            const GLsizei uploadHeight = touchedMaxY - touchedMinY + 1;
+            const std::size_t firstOffset =
+                static_cast<std::size_t>(minY) *
+                static_cast<std::size_t>(
+                    impl_->defaultFramebufferDepthStencilShadowWidth) +
+                static_cast<std::size_t>(minX);
+            std::uint8_t stencilValue =
+                impl_->defaultFramebufferStencil8[firstOffset];
+            bool uniformStencil = true;
+            for (GLsizei row = 0; row < uploadHeight && uniformStencil; ++row) {
+                for (GLsizei col = 0; col < uploadWidth; ++col) {
+                    const std::size_t offset =
+                        static_cast<std::size_t>(minY + row) *
+                        static_cast<std::size_t>(
+                            impl_->defaultFramebufferDepthStencilShadowWidth) +
+                        static_cast<std::size_t>(minX + col);
+                    if (impl_->defaultFramebufferStencil8[offset] !=
+                        stencilValue) {
+                        uniformStencil = false;
+                        break;
+                    }
+                }
+            }
+            if (uniformStencil) {
+                (void)impl_->frameGraph->writeDefaultDepthStencilRegion(
+                    minX, minY, uploadWidth, uploadHeight,
+                    nullptr, false, stencilValue, true);
             }
         }
         return true;

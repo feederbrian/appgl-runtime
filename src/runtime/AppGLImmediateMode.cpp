@@ -745,6 +745,54 @@ void appglTextureSubImage3DEXTExecute(appgl::GLContext& context,
                               height, depth, format, type, pixels);
 }
 
+void appglTextureStorage1DEXTExecute(appgl::GLContext& context,
+                                     GLuint texture,
+                                     GLenum target,
+                                     GLsizei levels,
+                                     GLenum internalformat,
+                                     GLsizei width) {
+    ScopedTextureBindingRestore binding(&context, target, texture,
+                                        "glTextureStorage1DEXT");
+    if (!binding.valid()) {
+        return;
+    }
+    (void)context.texStorage(appglExtDsaBindingTarget(target), levels,
+                             internalformat, width, 1, 1);
+}
+
+void appglTextureStorage2DEXTExecute(appgl::GLContext& context,
+                                     GLuint texture,
+                                     GLenum target,
+                                     GLsizei levels,
+                                     GLenum internalformat,
+                                     GLsizei width,
+                                     GLsizei height) {
+    ScopedTextureBindingRestore binding(&context, target, texture,
+                                        "glTextureStorage2DEXT");
+    if (!binding.valid()) {
+        return;
+    }
+    (void)context.texStorage(appglExtDsaBindingTarget(target), levels,
+                             internalformat, width, height, 1);
+}
+
+void appglTextureStorage3DEXTExecute(appgl::GLContext& context,
+                                     GLuint texture,
+                                     GLenum target,
+                                     GLsizei levels,
+                                     GLenum internalformat,
+                                     GLsizei width,
+                                     GLsizei height,
+                                     GLsizei depth) {
+    ScopedTextureBindingRestore binding(&context, target, texture,
+                                        "glTextureStorage3DEXT");
+    if (!binding.valid()) {
+        return;
+    }
+    (void)context.texStorage(appglExtDsaBindingTarget(target), levels,
+                             internalformat, width, height, depth);
+}
+
 void appglCopyTextureImage1DEXTExecute(appgl::GLContext& context,
                                        GLuint texture,
                                        GLenum target,
@@ -2510,6 +2558,60 @@ extern "C" void APIENTRY glTextureSubImage3DEXT(GLuint texture, GLenum target,
     appglTextureSubImage3DEXTExecute(*ctx, texture, target, level, xoffset,
                                      yoffset, zoffset, width, height, depth,
                                      format, type, pixels);
+}
+
+extern "C" void APIENTRY glTextureStorage1DEXT(GLuint texture, GLenum target,
+                                               GLsizei levels,
+                                               GLenum internalformat,
+                                               GLsizei width) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglTextureStorage1DEXTExecute(replayCtx, texture, target,
+                    levels, internalformat, width);
+            })) {
+        return;
+    }
+    appglTextureStorage1DEXTExecute(*ctx, texture, target, levels,
+                                    internalformat, width);
+}
+
+extern "C" void APIENTRY glTextureStorage2DEXT(GLuint texture, GLenum target,
+                                               GLsizei levels,
+                                               GLenum internalformat,
+                                               GLsizei width,
+                                               GLsizei height) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglTextureStorage2DEXTExecute(replayCtx, texture, target,
+                    levels, internalformat, width, height);
+            })) {
+        return;
+    }
+    appglTextureStorage2DEXTExecute(*ctx, texture, target, levels,
+                                    internalformat, width, height);
+}
+
+extern "C" void APIENTRY glTextureStorage3DEXT(GLuint texture, GLenum target,
+                                               GLsizei levels,
+                                               GLenum internalformat,
+                                               GLsizei width,
+                                               GLsizei height,
+                                               GLsizei depth) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglTextureStorage3DEXTExecute(replayCtx, texture, target,
+                    levels, internalformat, width, height, depth);
+            })) {
+        return;
+    }
+    appglTextureStorage3DEXTExecute(*ctx, texture, target, levels,
+                                    internalformat, width, height, depth);
 }
 
 extern "C" void APIENTRY glCopyTextureImage1DEXT(GLuint texture, GLenum target,
