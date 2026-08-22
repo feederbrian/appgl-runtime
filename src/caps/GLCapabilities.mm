@@ -146,6 +146,36 @@
 #ifndef GL_MAX_TEXTURE_UNITS
 #define GL_MAX_TEXTURE_UNITS 0x84E2
 #endif
+#ifndef GL_AUX_BUFFERS
+#define GL_AUX_BUFFERS 0x0C00
+#endif
+#ifndef GL_MAX_LIST_NESTING
+#define GL_MAX_LIST_NESTING 0x0B31
+#endif
+#ifndef GL_MAX_EVAL_ORDER
+#define GL_MAX_EVAL_ORDER 0x0D30
+#endif
+#ifndef GL_MAX_LIGHTS
+#define GL_MAX_LIGHTS 0x0D31
+#endif
+#ifndef GL_MAX_PIXEL_MAP_TABLE
+#define GL_MAX_PIXEL_MAP_TABLE 0x0D34
+#endif
+#ifndef GL_MAX_ATTRIB_STACK_DEPTH
+#define GL_MAX_ATTRIB_STACK_DEPTH 0x0D35
+#endif
+#ifndef GL_MAX_MODELVIEW_STACK_DEPTH
+#define GL_MAX_MODELVIEW_STACK_DEPTH 0x0D36
+#endif
+#ifndef GL_MAX_PROJECTION_STACK_DEPTH
+#define GL_MAX_PROJECTION_STACK_DEPTH 0x0D38
+#endif
+#ifndef GL_MAX_TEXTURE_STACK_DEPTH
+#define GL_MAX_TEXTURE_STACK_DEPTH 0x0D39
+#endif
+#ifndef GL_MAX_CLIENT_ATTRIB_STACK_DEPTH
+#define GL_MAX_CLIENT_ATTRIB_STACK_DEPTH 0x0D3B
+#endif
 
 namespace appgl {
 
@@ -990,6 +1020,22 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     // that floor in the immediate fixed-function path.
     integerLimits_[GL_MAX_TEXTURE_COORDS] = 8;
     integerLimits_[GL_MAX_TEXTURE_UNITS] = 2;
+
+    // GL 1.x/2.x compatibility-profile state-table limits. Piglit's
+    // `gl-2.1/minmax` and `gl-3.0/minmax` rows still query these through
+    // glGetIntegerv even when the fixed-function feature is only emulated
+    // enough for compatibility tests. Publish conservative spec floors so
+    // the queries do not raise GL_INVALID_ENUM.
+    integerLimits_[GL_MAX_LIGHTS] = 8;
+    integerLimits_[GL_MAX_MODELVIEW_STACK_DEPTH] = 32;
+    integerLimits_[GL_MAX_PROJECTION_STACK_DEPTH] = 2;
+    integerLimits_[GL_MAX_TEXTURE_STACK_DEPTH] = 2;
+    integerLimits_[GL_MAX_PIXEL_MAP_TABLE] = 32;
+    integerLimits_[GL_MAX_LIST_NESTING] = 64;
+    integerLimits_[GL_MAX_EVAL_ORDER] = 8;
+    integerLimits_[GL_MAX_ATTRIB_STACK_DEPTH] = 16;
+    integerLimits_[GL_MAX_CLIENT_ATTRIB_STACK_DEPTH] = 16;
+    integerLimits_[GL_AUX_BUFFERS] = 0;
 
     // Phase 8X Group 4d follow-up⁶ — fixed-function display list index.
     // GL_LIST_INDEX (0x0B33) is queried every frame by Recoil's steady-
