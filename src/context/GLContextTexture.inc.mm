@@ -131,6 +131,81 @@ bool GLContext::clearTexImage(GLuint texture, GLint level, GLenum format, GLenum
         impl_->clearTextureLazyFboCanonicalClear(img);
         return true;
     };
+    auto clearMultisampleColorRegionFromShadow =
+        [&](GLTextureImageLevel& img,
+            GLint clearLevel,
+            GLint regionX,
+            GLint regionY,
+            GLint firstSlice,
+            GLsizei sliceCount,
+            GLsizei regionWidth,
+            GLsizei regionHeight) -> bool {
+            if (impl_->frameGraph == nullptr ||
+                !isColorFormat(img.desc.internalFormat) ||
+                Impl::isIntegerInternalFormat(img.desc.internalFormat) ||
+                (tex->target != GL_TEXTURE_2D_MULTISAMPLE &&
+                 tex->target != GL_TEXTURE_2D_MULTISAMPLE_ARRAY) ||
+                regionWidth <= 0 || regionHeight <= 0 || sliceCount <= 0) {
+                return false;
+            }
+            if (tex->metalTexture == nullptr &&
+                !impl_->replaceMetalTexture(*tex, texture)) {
+                return false;
+            }
+            if (tex->metalTexture == nullptr) {
+                return false;
+            }
+            const GLsizei imageWidth =
+                std::max<GLsizei>(img.desc.width, 1);
+            const GLsizei imageHeight =
+                std::max<GLsizei>(img.desc.height, 1);
+            const GLsizei imageDepth =
+                std::max<GLsizei>(img.desc.depth, 1);
+            if (regionX < 0 || regionY < 0 ||
+                firstSlice < 0 ||
+                regionX + regionWidth > imageWidth ||
+                regionY + regionHeight > imageHeight ||
+                firstSlice + sliceCount > imageDepth) {
+                return false;
+            }
+            const GLint metalRegionY =
+                imageHeight - (regionY + regionHeight);
+            const std::size_t required =
+                rgba8ByteCount(imageWidth, imageHeight, imageDepth);
+            if (img.rgba8.size() < required) {
+                return false;
+            }
+            const std::size_t srcOffset =
+                ((static_cast<std::size_t>(firstSlice) *
+                  static_cast<std::size_t>(imageHeight) +
+                  static_cast<std::size_t>(regionY)) *
+                  static_cast<std::size_t>(imageWidth) +
+                  static_cast<std::size_t>(regionX)) * 4u;
+            if (srcOffset + 4u > img.rgba8.size()) {
+                return false;
+            }
+            const float rgbaF[4] = {
+                static_cast<float>(img.rgba8[srcOffset + 0]) / 255.0f,
+                static_cast<float>(img.rgba8[srcOffset + 1]) / 255.0f,
+                static_cast<float>(img.rgba8[srcOffset + 2]) / 255.0f,
+                static_cast<float>(img.rgba8[srcOffset + 3]) / 255.0f,
+            };
+            for (GLsizei slice = 0; slice < sliceCount; ++slice) {
+                if (!impl_->frameGraph->clearMultisampleTextureColorRegion(
+                        tex->metalTexture,
+                        static_cast<std::uint32_t>(
+                            std::max<GLint>(clearLevel, 0)),
+                        static_cast<std::uint32_t>(firstSlice + slice),
+                        regionX,
+                        metalRegionY,
+                        regionWidth,
+                        regionHeight,
+                        rgbaF)) {
+                    return false;
+                }
+            }
+            return true;
+        };
     // If level is -1, clear all defined levels to zero.
     if (level < 0) {
         for (auto& [lvl, img] : tex->levels) {
@@ -155,6 +230,33 @@ bool GLContext::clearTexImage(GLuint texture, GLint level, GLenum format, GLenum
         }
         tex->colorShadowAuthoritative = true;
         tex->depthStencilShadowAuthoritative = true;
+        if (tex->target == GL_TEXTURE_2D_MULTISAMPLE ||
+            tex->target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY) {
+            bool wroteAllMsLevels = true;
+            for (auto& [lvl, img] : tex->levels) {
+                if (!img.defined ||
+                    !isColorFormat(img.desc.internalFormat)) {
+                    continue;
+                }
+                if (!clearMultisampleColorRegionFromShadow(
+                        img, lvl,
+                        0, 0, 0,
+                        std::max<GLsizei>(img.desc.depth, 1),
+                        img.desc.width,
+                        img.desc.height)) {
+                    wroteAllMsLevels = false;
+                    break;
+                }
+            }
+            if (wroteAllMsLevels) {
+                impl_->markGpuResourceWrites({
+                    {Impl::GpuResourceAccess::Kind::Texture,
+                     texture,
+                     kProducerClearWrite}
+                });
+                return true;
+            }
+        }
         if (tex->metalTexture != nullptr) {
             if (impl_->replaceMetalTexture(*tex, texture)) {
                 impl_->finishLazyFboCanonicalClearTextureCpuShadowWrite(
@@ -194,23 +296,38 @@ bool GLContext::clearTexImage(GLuint texture, GLint level, GLenum format, GLenum
         return false;
     }
     it->second.generatedMipLevel = false;
+    const GLsizei clearImageFullDepth = it->second.desc.depth;
+    const GLint clearImageZBase = viewLayerCount > 0 ? viewLayerBase : 0;
+    const GLsizei clearImageZCount = viewLayerCount > 0
+        ? std::min<GLsizei>(
+              viewLayerCount,
+              std::max<GLsizei>(clearImageFullDepth - clearImageZBase, 0))
+        : clearImageFullDepth;
     {
-        const GLsizei fullDepth = it->second.desc.depth;
-        const GLint zBase = viewLayerCount > 0 ? viewLayerBase : 0;
-        const GLsizei zCount = viewLayerCount > 0
-            ? std::min<GLsizei>(viewLayerCount,
-                                std::max<GLsizei>(fullDepth - zBase, 0))
-            : fullDepth;
         fillLevelWithClearValue_T(impl_.get(), *tex, it->second,
-                                0, 0, zBase,
+                                0, 0, clearImageZBase,
                                 it->second.desc.width,
                                 it->second.desc.height,
-                                zCount,
+                                clearImageZCount,
                                 format, type, data);
     }
     tex->colorShadowAuthoritative = true;
     if (!isColorFormat(internalFormat)) {
         tex->depthStencilShadowAuthoritative = true;
+    }
+    if (clearMultisampleColorRegionFromShadow(
+            it->second,
+            level,
+            0, 0, clearImageZBase,
+            clearImageZCount,
+            it->second.desc.width,
+            it->second.desc.height)) {
+        impl_->markGpuResourceWrites({
+            {Impl::GpuResourceAccess::Kind::Texture,
+             texture,
+             kProducerClearWrite}
+        });
+        return true;
     }
     if (tex->metalTexture != nullptr) {
         if (impl_->replaceMetalTexture(*tex, texture)) {
@@ -371,6 +488,81 @@ bool GLContext::clearTexSubImage(GLuint texture, GLint level,
         impl_->clearTextureLazyFboCanonicalClear(img);
         return true;
     };
+    auto clearMultisampleColorRegionFromShadow =
+        [&](GLTextureImageLevel& img,
+            GLint clearLevel,
+            GLint regionX,
+            GLint regionY,
+            GLint firstSlice,
+            GLsizei sliceCount,
+            GLsizei regionWidth,
+            GLsizei regionHeight) -> bool {
+            if (impl_->frameGraph == nullptr ||
+                !isColorFormat(img.desc.internalFormat) ||
+                Impl::isIntegerInternalFormat(img.desc.internalFormat) ||
+                (tex->target != GL_TEXTURE_2D_MULTISAMPLE &&
+                 tex->target != GL_TEXTURE_2D_MULTISAMPLE_ARRAY) ||
+                regionWidth <= 0 || regionHeight <= 0 || sliceCount <= 0) {
+                return false;
+            }
+            if (tex->metalTexture == nullptr &&
+                !impl_->replaceMetalTexture(*tex, texture)) {
+                return false;
+            }
+            if (tex->metalTexture == nullptr) {
+                return false;
+            }
+            const GLsizei imageWidth =
+                std::max<GLsizei>(img.desc.width, 1);
+            const GLsizei imageHeight =
+                std::max<GLsizei>(img.desc.height, 1);
+            const GLsizei imageDepth =
+                std::max<GLsizei>(img.desc.depth, 1);
+            if (regionX < 0 || regionY < 0 ||
+                firstSlice < 0 ||
+                regionX + regionWidth > imageWidth ||
+                regionY + regionHeight > imageHeight ||
+                firstSlice + sliceCount > imageDepth) {
+                return false;
+            }
+            const GLint metalRegionY =
+                imageHeight - (regionY + regionHeight);
+            const std::size_t required =
+                rgba8ByteCount(imageWidth, imageHeight, imageDepth);
+            if (img.rgba8.size() < required) {
+                return false;
+            }
+            const std::size_t srcOffset =
+                ((static_cast<std::size_t>(firstSlice) *
+                  static_cast<std::size_t>(imageHeight) +
+                  static_cast<std::size_t>(regionY)) *
+                  static_cast<std::size_t>(imageWidth) +
+                  static_cast<std::size_t>(regionX)) * 4u;
+            if (srcOffset + 4u > img.rgba8.size()) {
+                return false;
+            }
+            const float rgbaF[4] = {
+                static_cast<float>(img.rgba8[srcOffset + 0]) / 255.0f,
+                static_cast<float>(img.rgba8[srcOffset + 1]) / 255.0f,
+                static_cast<float>(img.rgba8[srcOffset + 2]) / 255.0f,
+                static_cast<float>(img.rgba8[srcOffset + 3]) / 255.0f,
+            };
+            for (GLsizei slice = 0; slice < sliceCount; ++slice) {
+                if (!impl_->frameGraph->clearMultisampleTextureColorRegion(
+                        tex->metalTexture,
+                        static_cast<std::uint32_t>(
+                            std::max<GLint>(clearLevel, 0)),
+                        static_cast<std::uint32_t>(firstSlice + slice),
+                        regionX,
+                        metalRegionY,
+                        regionWidth,
+                        regionHeight,
+                        rgbaF)) {
+                    return false;
+                }
+            }
+            return true;
+        };
     if (!impl_->materializeTextureMipShadowFromMetal(
             *tex,
             level,
@@ -420,6 +612,24 @@ bool GLContext::clearTexSubImage(GLuint texture, GLint level,
     tex->colorShadowAuthoritative = true;
     if (!isColorFormat(internalFormat)) {
         tex->depthStencilShadowAuthoritative = true;
+    }
+    if (!cubeFaceRouted &&
+        !targets.empty() &&
+        clearMultisampleColorRegionFromShadow(
+            *targets.front().first,
+            level,
+            xoffset,
+            yoffset,
+            targets.front().second,
+            depth,
+            width,
+            height)) {
+        impl_->markGpuResourceWrites({
+            {Impl::GpuResourceAccess::Kind::Texture,
+             texture,
+             kProducerClearWrite}
+        });
+        return true;
     }
     if (tex->metalTexture != nullptr) {
         if (impl_->replaceMetalTexture(*tex, texture)) {

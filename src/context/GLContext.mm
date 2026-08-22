@@ -26832,6 +26832,41 @@ struct GLContext::Impl {
                     ? clearRegionPixels *
                           static_cast<std::uint64_t>(image.nativeBpp)
                     : 0u);
+            if (isMSColorTexture &&
+                clearScissorActive &&
+                fullColorMask &&
+                frameGraph != nullptr &&
+                texture->metalTexture != nullptr &&
+                !isIntegerInternalFormat(clearInternalFormat) &&
+                textureViewFormatMatchesStorage) {
+                const float rgbaF[4] = {
+                    textureColor[0], textureColor[1],
+                    textureColor[2], textureColor[3]
+                };
+                bool wroteMetal = true;
+                for (GLsizei layer = firstLayer; layer < lastLayer; ++layer) {
+                    if (!frameGraph->clearMultisampleTextureColorRegion(
+                            texture->metalTexture,
+                            static_cast<std::uint32_t>(
+                                std::max<GLint>(resolved.level, 0)),
+                            static_cast<std::uint32_t>(
+                                std::max<GLint>(layer, 0)),
+                            scissorMinX,
+                            scissorMinY,
+                            scissorMaxX - scissorMinX,
+                            scissorMaxY - scissorMinY,
+                            rgbaF)) {
+                        wroteMetal = false;
+                        break;
+                    }
+                }
+                if (wroteMetal) {
+                    recordClearCallOnce(textureClearBytes);
+                    invalidateTextureColorShadow(*texture);
+                    finalizeClearSizingPartition();
+                    return true;
+                }
+            }
             if (fboClearGpuOnlyColorEnabled() &&
                 textureFullCoverage &&
                 fullColorMask &&

@@ -6946,6 +6946,13 @@ struct MetalFrameGraph::Impl {
             releaseOwnedObjCObject(entry.second);
         }
         depthStencilUploadPSOCache.clear();
+        releaseOwnedObjCObject(multisampleColorRegionClearLibrary);
+        releaseOwnedObjCObject(multisampleColorRegionClearVertexFn);
+        releaseOwnedObjCObject(multisampleColorRegionClearFragmentFn);
+        for (auto& entry : multisampleColorRegionClearPSOCache) {
+            releaseOwnedObjCObject(entry.second);
+        }
+        multisampleColorRegionClearPSOCache.clear();
         releaseOwnedObjCObject(reusablePassDescriptor);
         releaseOwnedObjCObject(pipelineArchive);
         releaseOwnedObjCObject(layer);
@@ -20628,6 +20635,168 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
             false, false, true, nullptr, 0.0f, stencil);
     }
 
+    bool ensureMultisampleColorRegionClearLibrary() {
+        if (multisampleColorRegionClearLibrary != nil) {
+            return true;
+        }
+        NSString* source = @R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+
+struct AppGLMSColorRegionClearVSOut {
+    float4 position [[position]];
+};
+
+vertex AppGLMSColorRegionClearVSOut appgl_ms_color_region_clear_vs(
+    uint vertexID [[vertex_id]]) {
+    constexpr float2 positions[3] = {
+        float2(-1.0, -1.0),
+        float2( 3.0, -1.0),
+        float2(-1.0,  3.0)
+    };
+    AppGLMSColorRegionClearVSOut out;
+    out.position = float4(positions[vertexID], 0.0, 1.0);
+    return out;
+}
+
+fragment float4 appgl_ms_color_region_clear_fs(
+    constant float4& color [[buffer(0)]]) {
+    return color;
+}
+
+)MSL";
+        NSError* error = nil;
+        multisampleColorRegionClearLibrary =
+            [device newLibraryWithSource:source options:nil error:&error];
+        if (multisampleColorRegionClearLibrary == nil) {
+            NSLog(@"[AppGL] MS color region clear library build failed: %@",
+                  error);
+            return false;
+        }
+        multisampleColorRegionClearVertexFn =
+            [multisampleColorRegionClearLibrary
+                newFunctionWithName:@"appgl_ms_color_region_clear_vs"];
+        multisampleColorRegionClearFragmentFn =
+            [multisampleColorRegionClearLibrary
+                newFunctionWithName:@"appgl_ms_color_region_clear_fs"];
+        return multisampleColorRegionClearVertexFn != nil &&
+               multisampleColorRegionClearFragmentFn != nil;
+    }
+
+    id<MTLRenderPipelineState> multisampleColorRegionClearPipelineState(
+        MTLPixelFormat format,
+        NSUInteger sampleCount) {
+        if (!ensureMultisampleColorRegionClearLibrary()) {
+            return nil;
+        }
+        if (multisampleColorRegionClearFragmentFn == nil) {
+            return nil;
+        }
+        const std::uint64_t key =
+            static_cast<std::uint64_t>(format) |
+            (static_cast<std::uint64_t>(sampleCount) << 32);
+        auto it = multisampleColorRegionClearPSOCache.find(key);
+        if (it != multisampleColorRegionClearPSOCache.end()) {
+            return it->second;
+        }
+
+        MTLRenderPipelineDescriptor* desc =
+            [[MTLRenderPipelineDescriptor alloc] init];
+        ScopedOwnedObjCObject descRelease(desc);
+        desc.vertexFunction = multisampleColorRegionClearVertexFn;
+        desc.fragmentFunction = multisampleColorRegionClearFragmentFn;
+        desc.rasterSampleCount = sampleCount;
+        desc.colorAttachments[0].pixelFormat = format;
+
+        NSError* error = nil;
+        id<MTLRenderPipelineState> state =
+            [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (state == nil) {
+            NSLog(@"[AppGL] MS color region clear PSO build failed: %@",
+                  error);
+            return nil;
+        }
+        multisampleColorRegionClearPSOCache[key] = state;
+        return state;
+    }
+
+    bool clearMultisampleTextureColorRegion(void* texVoid,
+                                            std::uint32_t level,
+                                            std::uint32_t slice,
+                                            GLint x,
+                                            GLint y,
+                                            GLsizei width,
+                                            GLsizei height,
+                                            const float rgba[4]) {
+        if (texVoid == nullptr || rgba == nullptr ||
+            device == nil || commandQueue == nil ||
+            width <= 0 || height <= 0 || x < 0 || y < 0) {
+            return false;
+        }
+        id<MTLTexture> tex = (__bridge id<MTLTexture>)texVoid;
+        if (tex == nil || tex.sampleCount <= 1 ||
+            level >= tex.mipmapLevelCount ||
+            slice >= std::max<NSUInteger>(tex.arrayLength, 1u) ||
+            x + width > static_cast<GLint>(tex.width) ||
+            y + height > static_cast<GLint>(tex.height)) {
+            return false;
+        }
+        id<MTLRenderPipelineState> pso =
+            multisampleColorRegionClearPipelineState(
+                tex.pixelFormat,
+                tex.sampleCount);
+        if (pso == nil) {
+            return false;
+        }
+
+        materializePendingFboClearsForTexture(texVoid);
+        flushForReadback();
+        auto lease = makeCommandBufferDrainingAutorelease(
+            AppGLCommandReason::RenderbufferMirror);
+        id<MTLCommandBuffer> cmd = lease.get();
+        if (cmd == nil) {
+            return false;
+        }
+        attachErrorHandler(cmd, @"msColorRegionClear");
+
+        MTLRenderPassDescriptor* pass = getReusablePassDescriptor();  // ADV-4
+        pass.colorAttachments[0].texture = tex;
+        pass.colorAttachments[0].level = static_cast<NSUInteger>(level);
+        pass.colorAttachments[0].slice = static_cast<NSUInteger>(slice);
+        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+
+        id<MTLRenderCommandEncoder> enc =
+            [cmd renderCommandEncoderWithDescriptor:pass];
+        if (enc == nil) {
+            return false;
+        }
+        [enc setRenderPipelineState:pso];
+        [enc setViewport:(MTLViewport){
+            0.0, 0.0,
+            static_cast<double>(tex.width),
+            static_cast<double>(tex.height),
+            0.0, 1.0
+        }];
+        [enc setScissorRect:(MTLScissorRect){
+            static_cast<NSUInteger>(x),
+            static_cast<NSUInteger>(y),
+            static_cast<NSUInteger>(width),
+            static_cast<NSUInteger>(height)
+        }];
+        [enc setFragmentBytes:rgba length:sizeof(float) * 4u atIndex:0];
+        [enc setCullMode:MTLCullModeNone];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle
+                vertexStart:0
+                vertexCount:3];
+        [enc endEncoding];
+
+        const bool completed =
+            lease.commitAndWait(AppGLCommandReason::RenderbufferMirror);
+        resetCachedEncoderState();
+        return completed;
+    }
+
     bool ensureDepthStencilUploadLibrary() {
         if (depthStencilUploadLibrary != nil) {
             return true;
@@ -27118,6 +27287,12 @@ fragment AppGLDSUploadFSOut appgl_ds_upload_fs(
         for (const auto& entry : depthStencilUploadPSOCache) {
             addRenderPipeline(entry.second);
         }
+        addLibrary(multisampleColorRegionClearLibrary);
+        addFunction(multisampleColorRegionClearVertexFn);
+        addFunction(multisampleColorRegionClearFragmentFn);
+        for (const auto& entry : multisampleColorRegionClearPSOCache) {
+            addRenderPipeline(entry.second);
+        }
         for (const auto& bucket : mslLibraryCache) {
             for (const auto& entry : bucket.second) {
                 addLibrary(entry.library);
@@ -27516,6 +27691,11 @@ private:
     id<MTLFunction> depthStencilUploadFragmentFn = nil;
     std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
         depthStencilUploadPSOCache;
+    id<MTLLibrary> multisampleColorRegionClearLibrary = nil;
+    id<MTLFunction> multisampleColorRegionClearVertexFn = nil;
+    id<MTLFunction> multisampleColorRegionClearFragmentFn = nil;
+    std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
+        multisampleColorRegionClearPSOCache;
     std::vector<std::uint8_t> headlessReadbackRGBA;
     GLsizei drawableWidth = 1;
     GLsizei drawableHeight = 1;
@@ -31312,6 +31492,19 @@ bool MetalFrameGraph::clearLayeredTextureColor(void* tex, std::uint32_t arrayLen
                                                std::uint32_t level,
                                                std::uint32_t slice) {
     return impl_->clearLayeredTextureColor(tex, arrayLength, rgba, level, slice);
+}
+
+bool MetalFrameGraph::clearMultisampleTextureColorRegion(
+    void* tex,
+    std::uint32_t level,
+    std::uint32_t slice,
+    GLint x,
+    GLint y,
+    GLsizei width,
+    GLsizei height,
+    const float rgba[4]) {
+    return impl_->clearMultisampleTextureColorRegion(
+        tex, level, slice, x, y, width, height, rgba);
 }
 
 bool MetalFrameGraph::clearTextureDepth(void* tex, std::uint32_t level, std::uint32_t slice,

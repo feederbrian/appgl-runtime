@@ -1435,6 +1435,13 @@ public:
     bool clearLayeredTextureStencil(void* tex, std::uint32_t arrayLength, std::uint32_t stencil);
     bool clearLayeredTextureColor(void* tex, std::uint32_t arrayLength, const float rgba[4],
                                   std::uint32_t level = 0, std::uint32_t slice = 0);
+    // Draws a solid color into a rectangular region of a multisample color
+    // texture. `x/y` are Metal texture coordinates (top-left origin).
+    bool clearMultisampleTextureColorRegion(void* tex, std::uint32_t level,
+                                            std::uint32_t slice,
+                                            GLint x, GLint y,
+                                            GLsizei width, GLsizei height,
+                                            const float rgba[4]);
     bool clearTextureDepth(void* tex, std::uint32_t level, std::uint32_t slice,
                            std::uint32_t arrayLength, float depth);
     bool clearTextureStencil(void* tex, std::uint32_t level, std::uint32_t slice,
