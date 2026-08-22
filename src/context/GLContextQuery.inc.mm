@@ -206,6 +206,11 @@ bool isExtDsaTextureEnableIndexedTarget(GLenum target) {
         case GL_TEXTURE_2D:
         case GL_TEXTURE_3D:
         case GL_TEXTURE_CUBE_MAP:
+        case GL_TEXTURE_RECTANGLE:
+        case GL_TEXTURE_GEN_S:
+        case GL_TEXTURE_GEN_T:
+        case GL_TEXTURE_GEN_R:
+        case GL_TEXTURE_GEN_Q:
             return true;
         default:
             return false;
@@ -353,7 +358,7 @@ bool GLContext::queryBooleanIndexed(GLenum target, GLuint index, GLboolean* data
             pushError(GL_INVALID_VALUE);
             return false;
         }
-        const bool enabled = impl_->state->isEnabled(target);
+        const bool enabled = impl_->state->isTextureEnableIndexed(target, index);
         *data = enabled ? GL_TRUE : GL_FALSE;
         return true;
     }
@@ -1233,6 +1238,15 @@ bool GLContext::queryIntegerIndexed(GLenum pname, GLuint index, GLint* data) {
     if (data == nullptr) {
         pushError(GL_INVALID_VALUE);
         return false;
+    }
+    if (isExtDsaTextureEnableIndexedTarget(pname)) {
+        if (static_cast<GLint64>(index) >=
+            queryIndexedTextureEnableLimit(impl_->capabilities.get())) {
+            pushError(GL_INVALID_VALUE);
+            return false;
+        }
+        *data = impl_->state->isTextureEnableIndexed(pname, index) ? 1 : 0;
+        return true;
     }
     // GL 4.3+ separated-format per-binding-point VAO state (§10.3.8).
     // `GL_VERTEX_BINDING_{STRIDE,DIVISOR,BUFFER,OFFSET}` are indexed by

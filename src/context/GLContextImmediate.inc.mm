@@ -1047,6 +1047,41 @@ void GLContext::setTexEnvFloatCompat(GLenum target, GLenum pname, const GLfloat*
     if (params == nullptr) {
         return;
     }
+    const GLuint activeUnit = impl_->state != nullptr
+        ? impl_->state->activeTextureUnit()
+        : 0u;
+    auto& env = activeUnit < impl_->texEnvUnits.size()
+        ? impl_->texEnvUnits[activeUnit]
+        : impl_->texEnv;
+    auto syncActiveEnv = [&]() {
+        if (activeUnit < impl_->texEnvUnits.size()) {
+            impl_->texEnv = env;
+        }
+    };
+
+    if (target == GL_TEXTURE_FILTER_CONTROL) {
+        if (pname != GL_TEXTURE_LOD_BIAS) {
+            pushError(GL_INVALID_ENUM, "glTexEnv", "pname is invalid for GL_TEXTURE_FILTER_CONTROL");
+            return;
+        }
+        env.lodBias = params[0];
+        syncActiveEnv();
+        return;
+    }
+    if (target == GL_POINT_SPRITE) {
+        if (pname != GL_COORD_REPLACE) {
+            pushError(GL_INVALID_ENUM, "glTexEnv", "pname is invalid for GL_POINT_SPRITE");
+            return;
+        }
+        const GLenum value = static_cast<GLenum>(params[0]);
+        if (value != GL_TRUE && value != GL_FALSE) {
+            pushError(GL_INVALID_ENUM, "glTexEnv", "GL_COORD_REPLACE value is invalid");
+            return;
+        }
+        env.coordReplace = static_cast<GLboolean>(value);
+        syncActiveEnv();
+        return;
+    }
     if (target != GL_TEXTURE_ENV) {
         pushError(GL_INVALID_ENUM, "glTexEnv", "target is invalid");
         return;
@@ -1057,8 +1092,11 @@ void GLContext::setTexEnvFloatCompat(GLenum target, GLenum pname, const GLfloat*
             case GL_REPLACE:
             case GL_MODULATE:
             case GL_ADD:
+            case GL_ADD_SIGNED:
             case GL_SUBTRACT:
             case GL_INTERPOLATE:
+            case GL_DOT3_RGB:
+            case GL_DOT3_RGBA:
                 dst = enumValue;
                 return true;
             default:
@@ -1068,18 +1106,18 @@ void GLContext::setTexEnvFloatCompat(GLenum target, GLenum pname, const GLfloat*
         }
     };
     auto setSource = [&](std::array<GLenum, 3>& dst, std::size_t index) {
-        switch (enumValue) {
-            case GL_TEXTURE:
-            case GL_CONSTANT:
-            case GL_PRIMARY_COLOR:
-            case GL_PREVIOUS:
-                dst[index] = enumValue;
-                return true;
-            default:
-                pushError(GL_INVALID_ENUM, "glTexEnv",
-                          "texture combine source is invalid");
-                return false;
+        if (enumValue == GL_TEXTURE ||
+            enumValue == GL_CONSTANT ||
+            enumValue == GL_PRIMARY_COLOR ||
+            enumValue == GL_PREVIOUS ||
+            (enumValue >= GL_TEXTURE0 &&
+             enumValue < GL_TEXTURE0 + MatrixStateMirror::kMaxTextureUnits)) {
+            dst[index] = enumValue;
+            return true;
         }
+        pushError(GL_INVALID_ENUM, "glTexEnv",
+                  "texture combine source is invalid");
+        return false;
     };
     auto setOperandRGB = [&](std::array<GLenum, 3>& dst, std::size_t index) {
         switch (enumValue) {
@@ -1116,7 +1154,8 @@ void GLContext::setTexEnvFloatCompat(GLenum target, GLenum pname, const GLfloat*
                 case GL_BLEND:
                 case GL_ADD:
                 case GL_COMBINE:
-                    impl_->texEnv.mode = enumValue;
+                    env.mode = enumValue;
+                    syncActiveEnv();
                     return;
                 default:
                     pushError(GL_INVALID_ENUM, "glTexEnv",
@@ -1124,56 +1163,135 @@ void GLContext::setTexEnvFloatCompat(GLenum target, GLenum pname, const GLfloat*
                     return;
             }
         case GL_COMBINE_RGB:
-            (void)setCombineMode(impl_->texEnv.combineRGB);
+            if (setCombineMode(env.combineRGB)) syncActiveEnv();
             return;
         case GL_COMBINE_ALPHA:
-            (void)setCombineMode(impl_->texEnv.combineAlpha);
+            if (setCombineMode(env.combineAlpha)) syncActiveEnv();
             return;
         case GL_SOURCE0_RGB:
-            (void)setSource(impl_->texEnv.sourceRGB, 0u);
+            if (setSource(env.sourceRGB, 0u)) syncActiveEnv();
             return;
         case GL_SOURCE1_RGB:
-            (void)setSource(impl_->texEnv.sourceRGB, 1u);
+            if (setSource(env.sourceRGB, 1u)) syncActiveEnv();
             return;
         case GL_SOURCE2_RGB:
-            (void)setSource(impl_->texEnv.sourceRGB, 2u);
+            if (setSource(env.sourceRGB, 2u)) syncActiveEnv();
             return;
         case GL_SOURCE0_ALPHA:
-            (void)setSource(impl_->texEnv.sourceAlpha, 0u);
+            if (setSource(env.sourceAlpha, 0u)) syncActiveEnv();
             return;
         case GL_SOURCE1_ALPHA:
-            (void)setSource(impl_->texEnv.sourceAlpha, 1u);
+            if (setSource(env.sourceAlpha, 1u)) syncActiveEnv();
             return;
         case GL_SOURCE2_ALPHA:
-            (void)setSource(impl_->texEnv.sourceAlpha, 2u);
+            if (setSource(env.sourceAlpha, 2u)) syncActiveEnv();
             return;
         case GL_OPERAND0_RGB:
-            (void)setOperandRGB(impl_->texEnv.operandRGB, 0u);
+            if (setOperandRGB(env.operandRGB, 0u)) syncActiveEnv();
             return;
         case GL_OPERAND1_RGB:
-            (void)setOperandRGB(impl_->texEnv.operandRGB, 1u);
+            if (setOperandRGB(env.operandRGB, 1u)) syncActiveEnv();
             return;
         case GL_OPERAND2_RGB:
-            (void)setOperandRGB(impl_->texEnv.operandRGB, 2u);
+            if (setOperandRGB(env.operandRGB, 2u)) syncActiveEnv();
             return;
         case GL_OPERAND0_ALPHA:
-            (void)setOperandAlpha(impl_->texEnv.operandAlpha, 0u);
+            if (setOperandAlpha(env.operandAlpha, 0u)) syncActiveEnv();
             return;
         case GL_OPERAND1_ALPHA:
-            (void)setOperandAlpha(impl_->texEnv.operandAlpha, 1u);
+            if (setOperandAlpha(env.operandAlpha, 1u)) syncActiveEnv();
             return;
         case GL_OPERAND2_ALPHA:
-            (void)setOperandAlpha(impl_->texEnv.operandAlpha, 2u);
+            if (setOperandAlpha(env.operandAlpha, 2u)) syncActiveEnv();
             return;
         case GL_TEXTURE_ENV_COLOR:
-            impl_->texEnv.color[0] = params[0];
-            impl_->texEnv.color[1] = params[1];
-            impl_->texEnv.color[2] = params[2];
-            impl_->texEnv.color[3] = params[3];
+            env.color[0] = params[0];
+            env.color[1] = params[1];
+            env.color[2] = params[2];
+            env.color[3] = params[3];
+            syncActiveEnv();
             return;
         default:
+            pushError(GL_INVALID_ENUM, "glTexEnv", "pname is invalid");
             return;
     }
+}
+
+bool GLContext::getTexEnvFloatCompat(GLenum target, GLenum pname, GLfloat* params) {
+    if (params == nullptr) {
+        pushError(GL_INVALID_VALUE, "glGetTexEnv", "params is null");
+        return false;
+    }
+    const GLuint activeUnit = impl_->state != nullptr
+        ? impl_->state->activeTextureUnit()
+        : 0u;
+    const auto& env = activeUnit < impl_->texEnvUnits.size()
+        ? impl_->texEnvUnits[activeUnit]
+        : impl_->texEnv;
+    if (target == GL_TEXTURE_FILTER_CONTROL) {
+        if (pname != GL_TEXTURE_LOD_BIAS) {
+            pushError(GL_INVALID_ENUM, "glGetTexEnv", "pname is invalid for GL_TEXTURE_FILTER_CONTROL");
+            return false;
+        }
+        params[0] = env.lodBias;
+        return true;
+    }
+    if (target == GL_POINT_SPRITE) {
+        if (pname != GL_COORD_REPLACE) {
+            pushError(GL_INVALID_ENUM, "glGetTexEnv", "pname is invalid for GL_POINT_SPRITE");
+            return false;
+        }
+        params[0] = static_cast<GLfloat>(env.coordReplace);
+        return true;
+    }
+    if (target != GL_TEXTURE_ENV) {
+        pushError(GL_INVALID_ENUM, "glGetTexEnv", "target is invalid");
+        return false;
+    }
+    switch (pname) {
+        case GL_TEXTURE_ENV_MODE: params[0] = static_cast<GLfloat>(env.mode); return true;
+        case GL_COMBINE_RGB: params[0] = static_cast<GLfloat>(env.combineRGB); return true;
+        case GL_COMBINE_ALPHA: params[0] = static_cast<GLfloat>(env.combineAlpha); return true;
+        case GL_SOURCE0_RGB: params[0] = static_cast<GLfloat>(env.sourceRGB[0]); return true;
+        case GL_SOURCE1_RGB: params[0] = static_cast<GLfloat>(env.sourceRGB[1]); return true;
+        case GL_SOURCE2_RGB: params[0] = static_cast<GLfloat>(env.sourceRGB[2]); return true;
+        case GL_SOURCE0_ALPHA: params[0] = static_cast<GLfloat>(env.sourceAlpha[0]); return true;
+        case GL_SOURCE1_ALPHA: params[0] = static_cast<GLfloat>(env.sourceAlpha[1]); return true;
+        case GL_SOURCE2_ALPHA: params[0] = static_cast<GLfloat>(env.sourceAlpha[2]); return true;
+        case GL_OPERAND0_RGB: params[0] = static_cast<GLfloat>(env.operandRGB[0]); return true;
+        case GL_OPERAND1_RGB: params[0] = static_cast<GLfloat>(env.operandRGB[1]); return true;
+        case GL_OPERAND2_RGB: params[0] = static_cast<GLfloat>(env.operandRGB[2]); return true;
+        case GL_OPERAND0_ALPHA: params[0] = static_cast<GLfloat>(env.operandAlpha[0]); return true;
+        case GL_OPERAND1_ALPHA: params[0] = static_cast<GLfloat>(env.operandAlpha[1]); return true;
+        case GL_OPERAND2_ALPHA: params[0] = static_cast<GLfloat>(env.operandAlpha[2]); return true;
+        case GL_TEXTURE_ENV_COLOR:
+            params[0] = env.color[0];
+            params[1] = env.color[1];
+            params[2] = env.color[2];
+            params[3] = env.color[3];
+            return true;
+        default:
+            pushError(GL_INVALID_ENUM, "glGetTexEnv", "pname is invalid");
+            return false;
+    }
+}
+
+bool GLContext::getTexEnvIntegerCompat(GLenum target, GLenum pname, GLint* params) {
+    if (params == nullptr) {
+        pushError(GL_INVALID_VALUE, "glGetTexEnv", "params is null");
+        return false;
+    }
+    GLfloat values[4] = {};
+    if (!getTexEnvFloatCompat(target, pname, values)) {
+        return false;
+    }
+    params[0] = static_cast<GLint>(values[0]);
+    if (pname == GL_TEXTURE_ENV_COLOR) {
+        params[1] = static_cast<GLint>(values[1]);
+        params[2] = static_cast<GLint>(values[2]);
+        params[3] = static_cast<GLint>(values[3]);
+    }
+    return true;
 }
 
 void GLContext::setTexGenFloatCompat(GLenum coord, GLenum pname, const GLfloat* params) {
@@ -1193,27 +1311,124 @@ void GLContext::setTexGenFloatCompat(GLenum coord, GLenum pname, const GLfloat* 
         pushError(GL_INVALID_ENUM, "glTexGen", "coord is invalid");
         return;
     }
-    auto& dst = impl_->texGen[static_cast<std::size_t>(coordIndex)];
+    const GLuint activeUnit = impl_->state != nullptr
+        ? impl_->state->activeTextureUnit()
+        : 0u;
+    auto& gen = activeUnit < impl_->texGenUnits.size()
+        ? impl_->texGenUnits[activeUnit]
+        : impl_->texGen;
+    auto& dst = gen[static_cast<std::size_t>(coordIndex)];
+    auto syncActiveGen = [&]() {
+        if (activeUnit < impl_->texGenUnits.size()) {
+            impl_->texGen = gen;
+        }
+    };
     switch (pname) {
         case GL_TEXTURE_GEN_MODE:
             dst.mode = static_cast<GLenum>(params[0]);
+            syncActiveGen();
             return;
         case GL_OBJECT_PLANE:
             dst.objectPlane[0] = params[0];
             dst.objectPlane[1] = params[1];
             dst.objectPlane[2] = params[2];
             dst.objectPlane[3] = params[3];
+            syncActiveGen();
             return;
         case GL_EYE_PLANE:
             dst.eyePlane[0] = params[0];
             dst.eyePlane[1] = params[1];
             dst.eyePlane[2] = params[2];
             dst.eyePlane[3] = params[3];
+            syncActiveGen();
             return;
         default:
             pushError(GL_INVALID_ENUM, "glTexGen", "pname is invalid");
             return;
     }
+}
+
+bool GLContext::getTexGenFloatCompat(GLenum coord, GLenum pname, GLfloat* params) {
+    if (params == nullptr) {
+        pushError(GL_INVALID_VALUE, "glGetTexGen", "params is null");
+        return false;
+    }
+    const auto coordIndex = [&]() -> int {
+        switch (coord) {
+            case GL_S: return 0;
+            case GL_T: return 1;
+            case GL_R: return 2;
+            case GL_Q: return 3;
+            default: return -1;
+        }
+    }();
+    if (coordIndex < 0) {
+        pushError(GL_INVALID_ENUM, "glGetTexGen", "coord is invalid");
+        return false;
+    }
+    const GLuint activeUnit = impl_->state != nullptr
+        ? impl_->state->activeTextureUnit()
+        : 0u;
+    const auto& gen = activeUnit < impl_->texGenUnits.size()
+        ? impl_->texGenUnits[activeUnit]
+        : impl_->texGen;
+    const auto& src = gen[static_cast<std::size_t>(coordIndex)];
+    switch (pname) {
+        case GL_TEXTURE_GEN_MODE:
+            params[0] = static_cast<GLfloat>(src.mode);
+            return true;
+        case GL_OBJECT_PLANE:
+            params[0] = src.objectPlane[0];
+            params[1] = src.objectPlane[1];
+            params[2] = src.objectPlane[2];
+            params[3] = src.objectPlane[3];
+            return true;
+        case GL_EYE_PLANE:
+            params[0] = src.eyePlane[0];
+            params[1] = src.eyePlane[1];
+            params[2] = src.eyePlane[2];
+            params[3] = src.eyePlane[3];
+            return true;
+        default:
+            pushError(GL_INVALID_ENUM, "glGetTexGen", "pname is invalid");
+            return false;
+    }
+}
+
+bool GLContext::getTexGenIntegerCompat(GLenum coord, GLenum pname, GLint* params) {
+    if (params == nullptr) {
+        pushError(GL_INVALID_VALUE, "glGetTexGen", "params is null");
+        return false;
+    }
+    GLfloat values[4] = {};
+    if (!getTexGenFloatCompat(coord, pname, values)) {
+        return false;
+    }
+    params[0] = static_cast<GLint>(values[0]);
+    if (pname == GL_OBJECT_PLANE || pname == GL_EYE_PLANE) {
+        params[1] = static_cast<GLint>(values[1]);
+        params[2] = static_cast<GLint>(values[2]);
+        params[3] = static_cast<GLint>(values[3]);
+    }
+    return true;
+}
+
+bool GLContext::getTexGenDoubleCompat(GLenum coord, GLenum pname, GLdouble* params) {
+    if (params == nullptr) {
+        pushError(GL_INVALID_VALUE, "glGetTexGen", "params is null");
+        return false;
+    }
+    GLfloat values[4] = {};
+    if (!getTexGenFloatCompat(coord, pname, values)) {
+        return false;
+    }
+    params[0] = static_cast<GLdouble>(values[0]);
+    if (pname == GL_OBJECT_PLANE || pname == GL_EYE_PLANE) {
+        params[1] = static_cast<GLdouble>(values[1]);
+        params[2] = static_cast<GLdouble>(values[2]);
+        params[3] = static_cast<GLdouble>(values[3]);
+    }
+    return true;
 }
 
 void GLContext::setAccumClearCompat(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha) {
@@ -7735,6 +7950,11 @@ void GLContext::callListCompat(GLuint list) {
                         break;
                 }
                 break;
+            case Impl::DisplayListCommand::Kind::Callback:
+                if (command.callback) {
+                    command.callback(*this);
+                }
+                break;
         }
     }
     --state.replayDepth;
@@ -8015,6 +8235,19 @@ bool GLContext::recordDisplayListClearBufferfi(GLenum buffer,
     command.first = drawbuffer;
     command.values[0] = depth;
     command.uniformInts.push_back(stencil);
+    impl_->displayLists.compileCommands.push_back(std::move(command));
+    return !impl_->displayLists.compileAndExecute;
+}
+
+bool GLContext::recordDisplayListCallback(std::function<void(GLContext&)> callback) {
+    if (!impl_->displayLists.compiling || impl_->displayLists.replaying ||
+        !callback) {
+        return false;
+    }
+
+    Impl::DisplayListCommand command;
+    command.kind = Impl::DisplayListCommand::Kind::Callback;
+    command.callback = std::move(callback);
     impl_->displayLists.compileCommands.push_back(std::move(command));
     return !impl_->displayLists.compileAndExecute;
 }

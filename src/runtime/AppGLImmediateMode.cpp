@@ -175,6 +175,36 @@
 #ifndef GL_TEXTURE_ENV_COLOR
 #define GL_TEXTURE_ENV_COLOR 0x2201
 #endif
+#ifndef GL_TEXTURE_FILTER_CONTROL
+#define GL_TEXTURE_FILTER_CONTROL 0x8500
+#endif
+#ifndef GL_COORD_REPLACE
+#define GL_COORD_REPLACE 0x8862
+#endif
+#ifndef GL_TEXTURE_LOD_BIAS
+#define GL_TEXTURE_LOD_BIAS 0x8501
+#endif
+#ifndef GL_LUMINANCE
+#define GL_LUMINANCE 0x1909
+#endif
+#ifndef GL_LUMINANCE_ALPHA
+#define GL_LUMINANCE_ALPHA 0x190A
+#endif
+#ifndef GL_INTENSITY
+#define GL_INTENSITY 0x8049
+#endif
+#ifndef GL_COMBINE
+#define GL_COMBINE 0x8570
+#endif
+#ifndef GL_ADD_SIGNED
+#define GL_ADD_SIGNED 0x8574
+#endif
+#ifndef GL_DOT3_RGB
+#define GL_DOT3_RGB 0x86AE
+#endif
+#ifndef GL_DOT3_RGBA
+#define GL_DOT3_RGBA 0x86AF
+#endif
 #ifndef GL_S
 #define GL_S 0x2000
 #endif
@@ -189,6 +219,12 @@
 #endif
 #ifndef GL_TEXTURE_GEN_MODE
 #define GL_TEXTURE_GEN_MODE 0x2500
+#endif
+#ifndef GL_OBJECT_PLANE
+#define GL_OBJECT_PLANE 0x2501
+#endif
+#ifndef GL_EYE_PLANE
+#define GL_EYE_PLANE 0x2502
 #endif
 #ifndef GL_ACCUM_BUFFER_BIT
 #define GL_ACCUM_BUFFER_BIT 0x00000200
@@ -231,6 +267,195 @@ const void* offsetAsPointer(GLintptr offset) {
     return reinterpret_cast<const void*>(
         static_cast<std::uintptr_t>(offset));
 }
+
+GLenum appglExtDsaBindingTarget(GLenum target) {
+    switch (target) {
+        case GL_TEXTURE_CUBE_MAP_POSITIVE_X:
+        case GL_TEXTURE_CUBE_MAP_NEGATIVE_X:
+        case GL_TEXTURE_CUBE_MAP_POSITIVE_Y:
+        case GL_TEXTURE_CUBE_MAP_NEGATIVE_Y:
+        case GL_TEXTURE_CUBE_MAP_POSITIVE_Z:
+        case GL_TEXTURE_CUBE_MAP_NEGATIVE_Z:
+            return GL_TEXTURE_CUBE_MAP;
+        default:
+            return target;
+    }
+}
+
+bool appglExtDsaIsProxyTextureTarget(GLenum target) {
+    switch (target) {
+        case GL_PROXY_TEXTURE_1D:
+        case GL_PROXY_TEXTURE_2D:
+        case GL_PROXY_TEXTURE_3D:
+        case GL_PROXY_TEXTURE_1D_ARRAY:
+        case GL_PROXY_TEXTURE_2D_ARRAY:
+        case GL_PROXY_TEXTURE_RECTANGLE:
+        case GL_PROXY_TEXTURE_CUBE_MAP:
+        case GL_PROXY_TEXTURE_CUBE_MAP_ARRAY:
+        case GL_PROXY_TEXTURE_2D_MULTISAMPLE:
+        case GL_PROXY_TEXTURE_2D_MULTISAMPLE_ARRAY:
+            return true;
+        default:
+            return false;
+    }
+}
+
+std::size_t appglExtDsaComponentCount(GLenum format) {
+    switch (format) {
+        case GL_RED:
+        case GL_GREEN:
+        case GL_BLUE:
+        case GL_ALPHA:
+        case GL_LUMINANCE:
+        case GL_INTENSITY:
+        case GL_DEPTH_COMPONENT:
+        case GL_STENCIL_INDEX:
+        case GL_RED_INTEGER:
+        case GL_GREEN_INTEGER:
+        case GL_BLUE_INTEGER:
+            return 1;
+        case GL_RG:
+        case GL_LUMINANCE_ALPHA:
+        case GL_RG_INTEGER:
+        case GL_DEPTH_STENCIL:
+            return 2;
+        case GL_RGB:
+        case GL_BGR:
+        case GL_RGB_INTEGER:
+        case GL_BGR_INTEGER:
+            return 3;
+        case GL_RGBA:
+        case GL_BGRA:
+        case GL_RGBA_INTEGER:
+        case GL_BGRA_INTEGER:
+            return 4;
+        default:
+            return 0;
+    }
+}
+
+std::size_t appglExtDsaTypeSize(GLenum type) {
+    switch (type) {
+        case GL_BYTE:
+        case GL_UNSIGNED_BYTE:
+            return 1;
+        case GL_SHORT:
+        case GL_UNSIGNED_SHORT:
+        case GL_HALF_FLOAT:
+            return 2;
+        case GL_INT:
+        case GL_UNSIGNED_INT:
+        case GL_FLOAT:
+            return 4;
+        case GL_DOUBLE:
+            return 8;
+        default:
+            return 0;
+    }
+}
+
+std::vector<std::uint8_t> appglExtDsaCapturePixels(GLenum format,
+                                                   GLenum type,
+                                                   GLsizei width,
+                                                   GLsizei height,
+                                                   GLsizei depth,
+                                                   const void* pixels) {
+    if (pixels == nullptr || width <= 0 || height <= 0 || depth <= 0) {
+        return {};
+    }
+    const std::size_t components = appglExtDsaComponentCount(format);
+    const std::size_t typeSize = appglExtDsaTypeSize(type);
+    if (components == 0 || typeSize == 0) {
+        return {};
+    }
+    const std::size_t byteCount =
+        static_cast<std::size_t>(width) *
+        static_cast<std::size_t>(height) *
+        static_cast<std::size_t>(depth) *
+        components * typeSize;
+    const auto* first = static_cast<const std::uint8_t*>(pixels);
+    return std::vector<std::uint8_t>(first, first + byteCount);
+}
+
+std::size_t appglExtDsaTexParameterElementCount(GLenum pname) {
+    return (pname == GL_TEXTURE_BORDER_COLOR ||
+            pname == GL_TEXTURE_SWIZZLE_RGBA)
+        ? 4u
+        : 1u;
+}
+
+std::size_t appglExtDsaTexEnvElementCount(GLenum pname) {
+    return pname == GL_TEXTURE_ENV_COLOR ? 4u : 1u;
+}
+
+std::size_t appglExtDsaTexGenElementCount(GLenum pname) {
+    return (pname == GL_OBJECT_PLANE || pname == GL_EYE_PLANE) ? 4u : 1u;
+}
+
+class ScopedActiveTextureUnitRestore {
+public:
+    ScopedActiveTextureUnitRestore(appgl::GLContext* context, GLenum texture)
+        : context_(context),
+          previous_(context != nullptr ? context->state().activeTextureUnit() : 0u) {
+        if (context_ != nullptr) {
+            valid_ = context_->activeTexture(texture);
+        }
+    }
+
+    ~ScopedActiveTextureUnitRestore() {
+        if (context_ != nullptr && valid_) {
+            (void)context_->activeTexture(GL_TEXTURE0 + previous_);
+        }
+    }
+
+    bool valid() const { return valid_; }
+
+    ScopedActiveTextureUnitRestore(const ScopedActiveTextureUnitRestore&) = delete;
+    ScopedActiveTextureUnitRestore& operator=(const ScopedActiveTextureUnitRestore&) = delete;
+
+private:
+    appgl::GLContext* context_ = nullptr;
+    GLuint previous_ = 0;
+    bool valid_ = false;
+};
+
+class ScopedTextureBindingRestore {
+public:
+    ScopedTextureBindingRestore(appgl::GLContext* context,
+                                GLenum target,
+                                GLuint texture,
+                                const char* functionName)
+        : context_(context),
+          target_(appglExtDsaBindingTarget(target)),
+          previous_(context != nullptr ? context->state().boundTexture(target_) : 0u) {
+        if (context_ == nullptr) {
+            return;
+        }
+        if (texture == 0) {
+            context_->pushError(GL_INVALID_OPERATION, functionName,
+                                "texture name 0 is invalid for named EXT DSA texture command");
+            return;
+        }
+        valid_ = context_->bindTexture(target_, texture);
+    }
+
+    ~ScopedTextureBindingRestore() {
+        if (context_ != nullptr && valid_) {
+            (void)context_->bindTexture(target_, previous_);
+        }
+    }
+
+    bool valid() const { return valid_; }
+
+    ScopedTextureBindingRestore(const ScopedTextureBindingRestore&) = delete;
+    ScopedTextureBindingRestore& operator=(const ScopedTextureBindingRestore&) = delete;
+
+private:
+    appgl::GLContext* context_ = nullptr;
+    GLenum target_ = 0;
+    GLuint previous_ = 0;
+    bool valid_ = false;
+};
 
 class ScopedVaoArrayBufferState {
 public:
@@ -368,6 +593,272 @@ bool isTextureCoordIntegerPname(GLenum pname) {
         default:
             return false;
     }
+}
+
+void appglTextureImage1DEXTExecute(appgl::GLContext& context,
+                                   GLuint texture,
+                                   GLenum target,
+                                   GLint level,
+                                   GLint internalformat,
+                                   GLsizei width,
+                                   GLint border,
+                                   GLenum format,
+                                   GLenum type,
+                                   const void* pixels) {
+    if (appglExtDsaIsProxyTextureTarget(target)) {
+        if (texture != 0) {
+            context.pushError(GL_INVALID_OPERATION, "glTextureImage1DEXT",
+                              "proxy target requires texture name 0");
+            return;
+        }
+        (void)context.texImage(target, level, internalformat, width, 1, 1,
+                               border, format, type, pixels);
+        return;
+    }
+    ScopedTextureBindingRestore binding(&context, target, texture,
+                                        "glTextureImage1DEXT");
+    if (!binding.valid()) {
+        return;
+    }
+    (void)context.texImage(target, level, internalformat, width, 1, 1,
+                           border, format, type, pixels);
+}
+
+void appglTextureImage2DEXTExecute(appgl::GLContext& context,
+                                   GLuint texture,
+                                   GLenum target,
+                                   GLint level,
+                                   GLint internalformat,
+                                   GLsizei width,
+                                   GLsizei height,
+                                   GLint border,
+                                   GLenum format,
+                                   GLenum type,
+                                   const void* pixels) {
+    if (appglExtDsaIsProxyTextureTarget(target)) {
+        if (texture != 0) {
+            context.pushError(GL_INVALID_OPERATION, "glTextureImage2DEXT",
+                              "proxy target requires texture name 0");
+            return;
+        }
+        (void)context.texImage(target, level, internalformat, width, height, 1,
+                               border, format, type, pixels);
+        return;
+    }
+    ScopedTextureBindingRestore binding(&context, target, texture,
+                                        "glTextureImage2DEXT");
+    if (!binding.valid()) {
+        return;
+    }
+    (void)context.texImage(target, level, internalformat, width, height, 1,
+                           border, format, type, pixels);
+}
+
+void appglTextureImage3DEXTExecute(appgl::GLContext& context,
+                                   GLuint texture,
+                                   GLenum target,
+                                   GLint level,
+                                   GLint internalformat,
+                                   GLsizei width,
+                                   GLsizei height,
+                                   GLsizei depth,
+                                   GLint border,
+                                   GLenum format,
+                                   GLenum type,
+                                   const void* pixels) {
+    if (appglExtDsaIsProxyTextureTarget(target)) {
+        if (texture != 0) {
+            context.pushError(GL_INVALID_OPERATION, "glTextureImage3DEXT",
+                              "proxy target requires texture name 0");
+            return;
+        }
+        (void)context.texImage(target, level, internalformat, width, height,
+                               depth, border, format, type, pixels);
+        return;
+    }
+    ScopedTextureBindingRestore binding(&context, target, texture,
+                                        "glTextureImage3DEXT");
+    if (!binding.valid()) {
+        return;
+    }
+    (void)context.texImage(target, level, internalformat, width, height, depth,
+                           border, format, type, pixels);
+}
+
+void appglTextureSubImage1DEXTExecute(appgl::GLContext& context,
+                                      GLuint texture,
+                                      GLenum target,
+                                      GLint level,
+                                      GLint xoffset,
+                                      GLsizei width,
+                                      GLenum format,
+                                      GLenum type,
+                                      const void* pixels) {
+    ScopedTextureBindingRestore binding(&context, target, texture,
+                                        "glTextureSubImage1DEXT");
+    if (!binding.valid()) {
+        return;
+    }
+    (void)context.texSubImage(target, level, xoffset, 0, 0, width, 1, 1,
+                              format, type, pixels);
+}
+
+void appglTextureSubImage2DEXTExecute(appgl::GLContext& context,
+                                      GLuint texture,
+                                      GLenum target,
+                                      GLint level,
+                                      GLint xoffset,
+                                      GLint yoffset,
+                                      GLsizei width,
+                                      GLsizei height,
+                                      GLenum format,
+                                      GLenum type,
+                                      const void* pixels) {
+    ScopedTextureBindingRestore binding(&context, target, texture,
+                                        "glTextureSubImage2DEXT");
+    if (!binding.valid()) {
+        return;
+    }
+    (void)context.texSubImage(target, level, xoffset, yoffset, 0, width,
+                              height, 1, format, type, pixels);
+}
+
+void appglTextureSubImage3DEXTExecute(appgl::GLContext& context,
+                                      GLuint texture,
+                                      GLenum target,
+                                      GLint level,
+                                      GLint xoffset,
+                                      GLint yoffset,
+                                      GLint zoffset,
+                                      GLsizei width,
+                                      GLsizei height,
+                                      GLsizei depth,
+                                      GLenum format,
+                                      GLenum type,
+                                      const void* pixels) {
+    ScopedTextureBindingRestore binding(&context, target, texture,
+                                        "glTextureSubImage3DEXT");
+    if (!binding.valid()) {
+        return;
+    }
+    (void)context.texSubImage(target, level, xoffset, yoffset, zoffset, width,
+                              height, depth, format, type, pixels);
+}
+
+void appglCopyTextureImage1DEXTExecute(appgl::GLContext& context,
+                                       GLuint texture,
+                                       GLenum target,
+                                       GLint level,
+                                       GLenum internalformat,
+                                       GLint x,
+                                       GLint y,
+                                       GLsizei width,
+                                       GLint border) {
+    ScopedTextureBindingRestore binding(&context, target, texture,
+                                        "glCopyTextureImage1DEXT");
+    if (!binding.valid()) {
+        return;
+    }
+    (void)context.copyTexImage1D(target, level, internalformat, x, y, width,
+                                 border);
+}
+
+void appglCopyTextureImage2DEXTExecute(appgl::GLContext& context,
+                                       GLuint texture,
+                                       GLenum target,
+                                       GLint level,
+                                       GLenum internalformat,
+                                       GLint x,
+                                       GLint y,
+                                       GLsizei width,
+                                       GLsizei height,
+                                       GLint border) {
+    ScopedTextureBindingRestore binding(&context, target, texture,
+                                        "glCopyTextureImage2DEXT");
+    if (!binding.valid()) {
+        return;
+    }
+    (void)context.copyTexImage2D(target, level, internalformat, x, y, width,
+                                 height, border);
+}
+
+void appglCopyTextureSubImage1DEXTExecute(appgl::GLContext& context,
+                                          GLuint texture,
+                                          GLenum target,
+                                          GLint level,
+                                          GLint xoffset,
+                                          GLint x,
+                                          GLint y,
+                                          GLsizei width) {
+    ScopedTextureBindingRestore binding(&context, target, texture,
+                                        "glCopyTextureSubImage1DEXT");
+    if (!binding.valid()) {
+        return;
+    }
+    (void)context.copyTexSubImage1D(target, level, xoffset, x, y, width);
+}
+
+void appglCopyTextureSubImage2DEXTExecute(appgl::GLContext& context,
+                                          GLuint texture,
+                                          GLenum target,
+                                          GLint level,
+                                          GLint xoffset,
+                                          GLint yoffset,
+                                          GLint x,
+                                          GLint y,
+                                          GLsizei width,
+                                          GLsizei height) {
+    ScopedTextureBindingRestore binding(&context, target, texture,
+                                        "glCopyTextureSubImage2DEXT");
+    if (!binding.valid()) {
+        return;
+    }
+    (void)context.copyTexSubImage2D(target, level, xoffset, yoffset, x, y,
+                                    width, height);
+}
+
+void appglCopyTextureSubImage3DEXTExecute(appgl::GLContext& context,
+                                          GLuint texture,
+                                          GLenum target,
+                                          GLint level,
+                                          GLint xoffset,
+                                          GLint yoffset,
+                                          GLint zoffset,
+                                          GLint x,
+                                          GLint y,
+                                          GLsizei width,
+                                          GLsizei height) {
+    ScopedTextureBindingRestore binding(&context, target, texture,
+                                        "glCopyTextureSubImage3DEXT");
+    if (!binding.valid()) {
+        return;
+    }
+    (void)context.copyTexSubImage3D(target, level, xoffset, yoffset, zoffset,
+                                    x, y, width, height);
+}
+
+template <typename Fn>
+void appglWithTextureBinding(appgl::GLContext& context,
+                             GLuint texture,
+                             GLenum target,
+                             const char* functionName,
+                             Fn&& fn) {
+    ScopedTextureBindingRestore binding(&context, target, texture, functionName);
+    if (!binding.valid()) {
+        return;
+    }
+    fn();
+}
+
+template <typename Fn>
+void appglWithActiveTexture(appgl::GLContext& context,
+                            GLenum texunit,
+                            Fn&& fn) {
+    ScopedActiveTextureUnitRestore active(&context, texunit);
+    if (!active.valid()) {
+        return;
+    }
+    fn();
 }
 
 }  // namespace
@@ -1573,7 +2064,36 @@ extern "C" void APIENTRY glTexEnvfv(GLenum target, GLenum pname, const GLfloat* 
     if (ctx == nullptr) {
         return;
     }
+    const std::size_t count = appglExtDsaTexEnvElementCount(pname);
+    std::vector<GLfloat> captured;
+    if (params != nullptr) {
+        captured.assign(params, params + count);
+    }
+    if (ctx->recordDisplayListCallback(
+            [target, pname, captured](appgl::GLContext& replayCtx) {
+                replayCtx.setTexEnvFloatCompat(
+                    target, pname,
+                    captured.empty() ? nullptr : captured.data());
+            })) {
+        return;
+    }
     ctx->setTexEnvFloatCompat(target, pname, params);
+}
+
+extern "C" void APIENTRY glGetTexEnvfv(GLenum target, GLenum pname, GLfloat* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    (void)ctx->getTexEnvFloatCompat(target, pname, params);
+}
+
+extern "C" void APIENTRY glGetTexEnviv(GLenum target, GLenum pname, GLint* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    (void)ctx->getTexEnvIntegerCompat(target, pname, params);
 }
 
 extern "C" void APIENTRY glTexEnvf(GLenum target, GLenum pname, GLfloat param) {
@@ -1614,7 +2134,44 @@ extern "C" void APIENTRY glTexGenfv(GLenum coord, GLenum pname, const GLfloat* p
     if (ctx == nullptr) {
         return;
     }
+    const std::size_t count = appglExtDsaTexGenElementCount(pname);
+    std::vector<GLfloat> captured;
+    if (params != nullptr) {
+        captured.assign(params, params + count);
+    }
+    if (ctx->recordDisplayListCallback(
+            [coord, pname, captured](appgl::GLContext& replayCtx) {
+                replayCtx.setTexGenFloatCompat(
+                    coord, pname,
+                    captured.empty() ? nullptr : captured.data());
+            })) {
+        return;
+    }
     ctx->setTexGenFloatCompat(coord, pname, params);
+}
+
+extern "C" void APIENTRY glGetTexGenfv(GLenum coord, GLenum pname, GLfloat* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    (void)ctx->getTexGenFloatCompat(coord, pname, params);
+}
+
+extern "C" void APIENTRY glGetTexGeniv(GLenum coord, GLenum pname, GLint* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    (void)ctx->getTexGenIntegerCompat(coord, pname, params);
+}
+
+extern "C" void APIENTRY glGetTexGendv(GLenum coord, GLenum pname, GLdouble* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    (void)ctx->getTexGenDoubleCompat(coord, pname, params);
 }
 
 extern "C" void APIENTRY glTexGenf(GLenum coord, GLenum pname, GLfloat param) {
@@ -1676,6 +2233,1134 @@ extern "C" void APIENTRY glTexGeni(GLenum coord, GLenum pname, GLint param) {
         static_cast<GLfloat>(param),
     };
     glTexGenfv(coord, pname, values);
+}
+
+extern "C" void APIENTRY glTextureParameterfEXT(GLuint texture,
+                                                GLenum target,
+                                                GLenum pname,
+                                                GLfloat param) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [texture, target, pname, param](appgl::GLContext& replayCtx) {
+                appglWithTextureBinding(replayCtx, texture, target,
+                    "glTextureParameterfEXT",
+                    [&]() { (void)replayCtx.texParameterFloat(target, pname, &param); });
+            })) {
+        return;
+    }
+    appglWithTextureBinding(*ctx, texture, target, "glTextureParameterfEXT",
+        [&]() { (void)ctx->texParameterFloat(target, pname, &param); });
+}
+
+extern "C" void APIENTRY glTextureParameterfvEXT(GLuint texture,
+                                                 GLenum target,
+                                                 GLenum pname,
+                                                 const GLfloat* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    const std::size_t count = appglExtDsaTexParameterElementCount(pname);
+    std::vector<GLfloat> captured;
+    if (params != nullptr) captured.assign(params, params + count);
+    if (ctx->recordDisplayListCallback(
+            [texture, target, pname, captured](appgl::GLContext& replayCtx) {
+                appglWithTextureBinding(replayCtx, texture, target,
+                    "glTextureParameterfvEXT",
+                    [&]() { (void)replayCtx.texParameterFloat(
+                        target, pname, captured.empty() ? nullptr : captured.data()); });
+            })) {
+        return;
+    }
+    appglWithTextureBinding(*ctx, texture, target, "glTextureParameterfvEXT",
+        [&]() { (void)ctx->texParameterFloat(target, pname, params); });
+}
+
+extern "C" void APIENTRY glTextureParameteriEXT(GLuint texture,
+                                                GLenum target,
+                                                GLenum pname,
+                                                GLint param) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [texture, target, pname, param](appgl::GLContext& replayCtx) {
+                appglWithTextureBinding(replayCtx, texture, target,
+                    "glTextureParameteriEXT",
+                    [&]() { (void)replayCtx.texParameterInteger(target, pname, &param); });
+            })) {
+        return;
+    }
+    appglWithTextureBinding(*ctx, texture, target, "glTextureParameteriEXT",
+        [&]() { (void)ctx->texParameterInteger(target, pname, &param); });
+}
+
+extern "C" void APIENTRY glTextureParameterivEXT(GLuint texture,
+                                                 GLenum target,
+                                                 GLenum pname,
+                                                 const GLint* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    const std::size_t count = appglExtDsaTexParameterElementCount(pname);
+    std::vector<GLint> captured;
+    if (params != nullptr) captured.assign(params, params + count);
+    if (ctx->recordDisplayListCallback(
+            [texture, target, pname, captured](appgl::GLContext& replayCtx) {
+                appglWithTextureBinding(replayCtx, texture, target,
+                    "glTextureParameterivEXT",
+                    [&]() { (void)replayCtx.texParameterInteger(
+                        target, pname, captured.empty() ? nullptr : captured.data()); });
+            })) {
+        return;
+    }
+    appglWithTextureBinding(*ctx, texture, target, "glTextureParameterivEXT",
+        [&]() { (void)ctx->texParameterInteger(target, pname, params); });
+}
+
+extern "C" void APIENTRY glTextureParameterIivEXT(GLuint texture,
+                                                  GLenum target,
+                                                  GLenum pname,
+                                                  const GLint* params) {
+    glTextureParameterivEXT(texture, target, pname, params);
+}
+
+extern "C" void APIENTRY glTextureParameterIuivEXT(GLuint texture,
+                                                   GLenum target,
+                                                   GLenum pname,
+                                                   const GLuint* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    const std::size_t count = appglExtDsaTexParameterElementCount(pname);
+    std::vector<GLuint> captured;
+    if (params != nullptr) captured.assign(params, params + count);
+    if (ctx->recordDisplayListCallback(
+            [texture, target, pname, captured](appgl::GLContext& replayCtx) {
+                appglWithTextureBinding(replayCtx, texture, target,
+                    "glTextureParameterIuivEXT",
+                    [&]() { (void)replayCtx.texParameterUnsignedInteger(
+                        target, pname, captured.empty() ? nullptr : captured.data()); });
+            })) {
+        return;
+    }
+    appglWithTextureBinding(*ctx, texture, target, "glTextureParameterIuivEXT",
+        [&]() { (void)ctx->texParameterUnsignedInteger(target, pname, params); });
+}
+
+extern "C" void APIENTRY glGetTextureParameterfvEXT(GLuint texture,
+                                                    GLenum target,
+                                                    GLenum pname,
+                                                    GLfloat* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithTextureBinding(*ctx, texture, target, "glGetTextureParameterfvEXT",
+        [&]() { (void)ctx->getTexParameterFloat(target, pname, params); });
+}
+
+extern "C" void APIENTRY glGetTextureParameterivEXT(GLuint texture,
+                                                    GLenum target,
+                                                    GLenum pname,
+                                                    GLint* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithTextureBinding(*ctx, texture, target, "glGetTextureParameterivEXT",
+        [&]() { (void)ctx->getTexParameterInteger(target, pname, params); });
+}
+
+extern "C" void APIENTRY glGetTextureParameterIivEXT(GLuint texture,
+                                                     GLenum target,
+                                                     GLenum pname,
+                                                     GLint* params) {
+    glGetTextureParameterivEXT(texture, target, pname, params);
+}
+
+extern "C" void APIENTRY glGetTextureParameterIuivEXT(GLuint texture,
+                                                      GLenum target,
+                                                      GLenum pname,
+                                                      GLuint* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithTextureBinding(*ctx, texture, target, "glGetTextureParameterIuivEXT",
+        [&]() { (void)ctx->getTexParameterUnsignedInteger(target, pname, params); });
+}
+
+extern "C" void APIENTRY glTextureImage1DEXT(GLuint texture, GLenum target,
+                                             GLint level, GLint internalformat,
+                                             GLsizei width, GLint border,
+                                             GLenum format, GLenum type,
+                                             const void* pixels) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto captured = appglExtDsaCapturePixels(format, type, width, 1, 1, pixels);
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglTextureImage1DEXTExecute(replayCtx, texture, target, level,
+                    internalformat, width, border, format, type,
+                    captured.empty() ? nullptr : captured.data());
+            })) {
+        return;
+    }
+    appglTextureImage1DEXTExecute(*ctx, texture, target, level, internalformat,
+                                  width, border, format, type, pixels);
+}
+
+extern "C" void APIENTRY glTextureImage2DEXT(GLuint texture, GLenum target,
+                                             GLint level, GLint internalformat,
+                                             GLsizei width, GLsizei height,
+                                             GLint border, GLenum format,
+                                             GLenum type, const void* pixels) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto captured = appglExtDsaCapturePixels(format, type, width, height, 1,
+                                             pixels);
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglTextureImage2DEXTExecute(replayCtx, texture, target, level,
+                    internalformat, width, height, border, format, type,
+                    captured.empty() ? nullptr : captured.data());
+            })) {
+        return;
+    }
+    appglTextureImage2DEXTExecute(*ctx, texture, target, level, internalformat,
+                                  width, height, border, format, type, pixels);
+}
+
+extern "C" void APIENTRY glTextureImage3DEXT(GLuint texture, GLenum target,
+                                             GLint level, GLint internalformat,
+                                             GLsizei width, GLsizei height,
+                                             GLsizei depth, GLint border,
+                                             GLenum format, GLenum type,
+                                             const void* pixels) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto captured = appglExtDsaCapturePixels(format, type, width, height,
+                                             depth, pixels);
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglTextureImage3DEXTExecute(replayCtx, texture, target, level,
+                    internalformat, width, height, depth, border, format, type,
+                    captured.empty() ? nullptr : captured.data());
+            })) {
+        return;
+    }
+    appglTextureImage3DEXTExecute(*ctx, texture, target, level, internalformat,
+                                  width, height, depth, border, format, type,
+                                  pixels);
+}
+
+extern "C" void APIENTRY glTextureSubImage1DEXT(GLuint texture, GLenum target,
+                                                GLint level, GLint xoffset,
+                                                GLsizei width, GLenum format,
+                                                GLenum type,
+                                                const void* pixels) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto captured = appglExtDsaCapturePixels(format, type, width, 1, 1, pixels);
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglTextureSubImage1DEXTExecute(replayCtx, texture, target,
+                    level, xoffset, width, format, type,
+                    captured.empty() ? nullptr : captured.data());
+            })) {
+        return;
+    }
+    appglTextureSubImage1DEXTExecute(*ctx, texture, target, level, xoffset,
+                                     width, format, type, pixels);
+}
+
+extern "C" void APIENTRY glTextureSubImage2DEXT(GLuint texture, GLenum target,
+                                                GLint level, GLint xoffset,
+                                                GLint yoffset, GLsizei width,
+                                                GLsizei height, GLenum format,
+                                                GLenum type,
+                                                const void* pixels) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto captured = appglExtDsaCapturePixels(format, type, width, height, 1,
+                                             pixels);
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglTextureSubImage2DEXTExecute(replayCtx, texture, target,
+                    level, xoffset, yoffset, width, height, format, type,
+                    captured.empty() ? nullptr : captured.data());
+            })) {
+        return;
+    }
+    appglTextureSubImage2DEXTExecute(*ctx, texture, target, level, xoffset,
+                                     yoffset, width, height, format, type,
+                                     pixels);
+}
+
+extern "C" void APIENTRY glTextureSubImage3DEXT(GLuint texture, GLenum target,
+                                                GLint level, GLint xoffset,
+                                                GLint yoffset, GLint zoffset,
+                                                GLsizei width, GLsizei height,
+                                                GLsizei depth, GLenum format,
+                                                GLenum type,
+                                                const void* pixels) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto captured = appglExtDsaCapturePixels(format, type, width, height,
+                                             depth, pixels);
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglTextureSubImage3DEXTExecute(replayCtx, texture, target,
+                    level, xoffset, yoffset, zoffset, width, height, depth,
+                    format, type, captured.empty() ? nullptr : captured.data());
+            })) {
+        return;
+    }
+    appglTextureSubImage3DEXTExecute(*ctx, texture, target, level, xoffset,
+                                     yoffset, zoffset, width, height, depth,
+                                     format, type, pixels);
+}
+
+extern "C" void APIENTRY glCopyTextureImage1DEXT(GLuint texture, GLenum target,
+                                                 GLint level,
+                                                 GLenum internalformat,
+                                                 GLint x, GLint y,
+                                                 GLsizei width,
+                                                 GLint border) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglCopyTextureImage1DEXTExecute(replayCtx, texture, target,
+                    level, internalformat, x, y, width, border);
+            })) {
+        return;
+    }
+    appglCopyTextureImage1DEXTExecute(*ctx, texture, target, level,
+                                      internalformat, x, y, width, border);
+}
+
+extern "C" void APIENTRY glCopyTextureImage2DEXT(GLuint texture, GLenum target,
+                                                 GLint level,
+                                                 GLenum internalformat,
+                                                 GLint x, GLint y,
+                                                 GLsizei width,
+                                                 GLsizei height,
+                                                 GLint border) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglCopyTextureImage2DEXTExecute(replayCtx, texture, target,
+                    level, internalformat, x, y, width, height, border);
+            })) {
+        return;
+    }
+    appglCopyTextureImage2DEXTExecute(*ctx, texture, target, level,
+                                      internalformat, x, y, width, height,
+                                      border);
+}
+
+extern "C" void APIENTRY glCopyTextureSubImage1DEXT(GLuint texture,
+                                                    GLenum target, GLint level,
+                                                    GLint xoffset, GLint x,
+                                                    GLint y, GLsizei width) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglCopyTextureSubImage1DEXTExecute(replayCtx, texture,
+                    target, level, xoffset, x, y, width);
+            })) {
+        return;
+    }
+    appglCopyTextureSubImage1DEXTExecute(*ctx, texture, target, level,
+                                         xoffset, x, y, width);
+}
+
+extern "C" void APIENTRY glCopyTextureSubImage2DEXT(GLuint texture,
+                                                    GLenum target, GLint level,
+                                                    GLint xoffset,
+                                                    GLint yoffset, GLint x,
+                                                    GLint y, GLsizei width,
+                                                    GLsizei height) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglCopyTextureSubImage2DEXTExecute(replayCtx, texture,
+                    target, level, xoffset, yoffset, x, y, width, height);
+            })) {
+        return;
+    }
+    appglCopyTextureSubImage2DEXTExecute(*ctx, texture, target, level,
+                                         xoffset, yoffset, x, y, width,
+                                         height);
+}
+
+extern "C" void APIENTRY glCopyTextureSubImage3DEXT(GLuint texture,
+                                                    GLenum target, GLint level,
+                                                    GLint xoffset,
+                                                    GLint yoffset,
+                                                    GLint zoffset, GLint x,
+                                                    GLint y, GLsizei width,
+                                                    GLsizei height) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglCopyTextureSubImage3DEXTExecute(replayCtx, texture,
+                    target, level, xoffset, yoffset, zoffset, x, y, width,
+                    height);
+            })) {
+        return;
+    }
+    appglCopyTextureSubImage3DEXTExecute(*ctx, texture, target, level,
+                                         xoffset, yoffset, zoffset, x, y,
+                                         width, height);
+}
+
+extern "C" void APIENTRY glGetTextureImageEXT(GLuint texture, GLenum target,
+                                              GLint level, GLenum format,
+                                              GLenum type, void* pixels) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    (void)ctx->getTextureImage(texture, level, format, type, 0, pixels, target);
+}
+
+extern "C" void APIENTRY glGetTextureLevelParameterfvEXT(GLuint texture,
+                                                         GLenum target,
+                                                         GLint level,
+                                                         GLenum pname,
+                                                         GLfloat* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    GLint value = 0;
+    if (ctx->getTextureLevelParameteriv(texture, level, pname, &value,
+                                        target) &&
+        params != nullptr) {
+        params[0] = static_cast<GLfloat>(value);
+    }
+}
+
+extern "C" void APIENTRY glGetTextureLevelParameterivEXT(GLuint texture,
+                                                         GLenum target,
+                                                         GLint level,
+                                                         GLenum pname,
+                                                         GLint* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    (void)ctx->getTextureLevelParameteriv(texture, level, pname, params,
+                                          target);
+}
+
+extern "C" void APIENTRY glBindMultiTextureEXT(GLenum texunit,
+                                               GLenum target,
+                                               GLuint texture) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.bindTexture(
+                        appglExtDsaBindingTarget(target), texture);
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->bindTexture(appglExtDsaBindingTarget(target), texture);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexEnvfvEXT(GLenum texunit,
+                                            GLenum target,
+                                            GLenum pname,
+                                            const GLfloat* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    const std::size_t count = appglExtDsaTexEnvElementCount(pname);
+    std::vector<GLfloat> captured;
+    if (params != nullptr) captured.assign(params, params + count);
+    if (ctx->recordDisplayListCallback(
+            [texunit, target, pname, captured](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    replayCtx.setTexEnvFloatCompat(
+                        target, pname,
+                        captured.empty() ? nullptr : captured.data());
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        ctx->setTexEnvFloatCompat(target, pname, params);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexEnvfEXT(GLenum texunit,
+                                           GLenum target,
+                                           GLenum pname,
+                                           GLfloat param) {
+    const GLfloat values[4] = {param, param, param, param};
+    glMultiTexEnvfvEXT(texunit, target, pname, values);
+}
+
+extern "C" void APIENTRY glMultiTexEnvivEXT(GLenum texunit,
+                                            GLenum target,
+                                            GLenum pname,
+                                            const GLint* params) {
+    if (params == nullptr) return;
+    const std::size_t count = appglExtDsaTexEnvElementCount(pname);
+    GLfloat values[4] = {};
+    for (std::size_t i = 0; i < count; ++i) {
+        values[i] = static_cast<GLfloat>(params[i]);
+    }
+    glMultiTexEnvfvEXT(texunit, target, pname, values);
+}
+
+extern "C" void APIENTRY glMultiTexEnviEXT(GLenum texunit,
+                                           GLenum target,
+                                           GLenum pname,
+                                           GLint param) {
+    const GLfloat values[4] = {
+        static_cast<GLfloat>(param),
+        static_cast<GLfloat>(param),
+        static_cast<GLfloat>(param),
+        static_cast<GLfloat>(param),
+    };
+    glMultiTexEnvfvEXT(texunit, target, pname, values);
+}
+
+extern "C" void APIENTRY glGetMultiTexEnvfvEXT(GLenum texunit,
+                                               GLenum target,
+                                               GLenum pname,
+                                               GLfloat* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->getTexEnvFloatCompat(target, pname, params);
+    });
+}
+
+extern "C" void APIENTRY glGetMultiTexEnvivEXT(GLenum texunit,
+                                               GLenum target,
+                                               GLenum pname,
+                                               GLint* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->getTexEnvIntegerCompat(target, pname, params);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexGenfvEXT(GLenum texunit,
+                                            GLenum coord,
+                                            GLenum pname,
+                                            const GLfloat* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    const std::size_t count = appglExtDsaTexGenElementCount(pname);
+    std::vector<GLfloat> captured;
+    if (params != nullptr) captured.assign(params, params + count);
+    if (ctx->recordDisplayListCallback(
+            [texunit, coord, pname, captured](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    replayCtx.setTexGenFloatCompat(
+                        coord, pname,
+                        captured.empty() ? nullptr : captured.data());
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        ctx->setTexGenFloatCompat(coord, pname, params);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexGenfEXT(GLenum texunit,
+                                           GLenum coord,
+                                           GLenum pname,
+                                           GLfloat param) {
+    const GLfloat values[4] = {param, param, param, param};
+    glMultiTexGenfvEXT(texunit, coord, pname, values);
+}
+
+extern "C" void APIENTRY glMultiTexGendvEXT(GLenum texunit,
+                                            GLenum coord,
+                                            GLenum pname,
+                                            const GLdouble* params) {
+    if (params == nullptr) return;
+    const std::size_t count = appglExtDsaTexGenElementCount(pname);
+    GLfloat values[4] = {};
+    for (std::size_t i = 0; i < count; ++i) {
+        values[i] = static_cast<GLfloat>(params[i]);
+    }
+    glMultiTexGenfvEXT(texunit, coord, pname, values);
+}
+
+extern "C" void APIENTRY glMultiTexGendEXT(GLenum texunit,
+                                           GLenum coord,
+                                           GLenum pname,
+                                           GLdouble param) {
+    const GLfloat values[4] = {
+        static_cast<GLfloat>(param),
+        static_cast<GLfloat>(param),
+        static_cast<GLfloat>(param),
+        static_cast<GLfloat>(param),
+    };
+    glMultiTexGenfvEXT(texunit, coord, pname, values);
+}
+
+extern "C" void APIENTRY glMultiTexGenivEXT(GLenum texunit,
+                                            GLenum coord,
+                                            GLenum pname,
+                                            const GLint* params) {
+    if (params == nullptr) return;
+    const std::size_t count = appglExtDsaTexGenElementCount(pname);
+    GLfloat values[4] = {};
+    for (std::size_t i = 0; i < count; ++i) {
+        values[i] = static_cast<GLfloat>(params[i]);
+    }
+    glMultiTexGenfvEXT(texunit, coord, pname, values);
+}
+
+extern "C" void APIENTRY glMultiTexGeniEXT(GLenum texunit,
+                                           GLenum coord,
+                                           GLenum pname,
+                                           GLint param) {
+    const GLfloat values[4] = {
+        static_cast<GLfloat>(param),
+        static_cast<GLfloat>(param),
+        static_cast<GLfloat>(param),
+        static_cast<GLfloat>(param),
+    };
+    glMultiTexGenfvEXT(texunit, coord, pname, values);
+}
+
+extern "C" void APIENTRY glGetMultiTexGenfvEXT(GLenum texunit,
+                                               GLenum coord,
+                                               GLenum pname,
+                                               GLfloat* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->getTexGenFloatCompat(coord, pname, params);
+    });
+}
+
+extern "C" void APIENTRY glGetMultiTexGenivEXT(GLenum texunit,
+                                               GLenum coord,
+                                               GLenum pname,
+                                               GLint* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->getTexGenIntegerCompat(coord, pname, params);
+    });
+}
+
+extern "C" void APIENTRY glGetMultiTexGendvEXT(GLenum texunit,
+                                               GLenum coord,
+                                               GLenum pname,
+                                               GLdouble* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->getTexGenDoubleCompat(coord, pname, params);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexCoordPointerEXT(GLenum texunit,
+                                                   GLint size,
+                                                   GLenum type,
+                                                   GLsizei stride,
+                                                   const void* pointer) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->setLegacyClientArrayPointer(
+            GL_TEXTURE_COORD_ARRAY, size, type, stride, pointer);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexParameterfEXT(GLenum texunit,
+                                                 GLenum target,
+                                                 GLenum pname,
+                                                 GLfloat param) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.texParameterFloat(target, pname, &param);
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->texParameterFloat(target, pname, &param);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexParameterfvEXT(GLenum texunit,
+                                                  GLenum target,
+                                                  GLenum pname,
+                                                  const GLfloat* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    const std::size_t count = appglExtDsaTexParameterElementCount(pname);
+    std::vector<GLfloat> captured;
+    if (params != nullptr) captured.assign(params, params + count);
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.texParameterFloat(
+                        target, pname,
+                        captured.empty() ? nullptr : captured.data());
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->texParameterFloat(target, pname, params);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexParameteriEXT(GLenum texunit,
+                                                 GLenum target,
+                                                 GLenum pname,
+                                                 GLint param) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.texParameterInteger(target, pname, &param);
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->texParameterInteger(target, pname, &param);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexParameterivEXT(GLenum texunit,
+                                                  GLenum target,
+                                                  GLenum pname,
+                                                  const GLint* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    const std::size_t count = appglExtDsaTexParameterElementCount(pname);
+    std::vector<GLint> captured;
+    if (params != nullptr) captured.assign(params, params + count);
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.texParameterInteger(
+                        target, pname,
+                        captured.empty() ? nullptr : captured.data());
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->texParameterInteger(target, pname, params);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexParameterIivEXT(GLenum texunit,
+                                                   GLenum target,
+                                                   GLenum pname,
+                                                   const GLint* params) {
+    glMultiTexParameterivEXT(texunit, target, pname, params);
+}
+
+extern "C" void APIENTRY glMultiTexParameterIuivEXT(GLenum texunit,
+                                                    GLenum target,
+                                                    GLenum pname,
+                                                    const GLuint* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    const std::size_t count = appglExtDsaTexParameterElementCount(pname);
+    std::vector<GLuint> captured;
+    if (params != nullptr) captured.assign(params, params + count);
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.texParameterUnsignedInteger(
+                        target, pname,
+                        captured.empty() ? nullptr : captured.data());
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->texParameterUnsignedInteger(target, pname, params);
+    });
+}
+
+extern "C" void APIENTRY glGetMultiTexParameterfvEXT(GLenum texunit,
+                                                     GLenum target,
+                                                     GLenum pname,
+                                                     GLfloat* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->getTexParameterFloat(target, pname, params);
+    });
+}
+
+extern "C" void APIENTRY glGetMultiTexParameterivEXT(GLenum texunit,
+                                                     GLenum target,
+                                                     GLenum pname,
+                                                     GLint* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->getTexParameterInteger(target, pname, params);
+    });
+}
+
+extern "C" void APIENTRY glGetMultiTexParameterIivEXT(GLenum texunit,
+                                                      GLenum target,
+                                                      GLenum pname,
+                                                      GLint* params) {
+    glGetMultiTexParameterivEXT(texunit, target, pname, params);
+}
+
+extern "C" void APIENTRY glGetMultiTexParameterIuivEXT(GLenum texunit,
+                                                       GLenum target,
+                                                       GLenum pname,
+                                                       GLuint* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->getTexParameterUnsignedInteger(target, pname, params);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexImage1DEXT(GLenum texunit, GLenum target,
+                                              GLint level,
+                                              GLint internalformat,
+                                              GLsizei width, GLint border,
+                                              GLenum format, GLenum type,
+                                              const void* pixels) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto captured = appglExtDsaCapturePixels(format, type, width, 1, 1, pixels);
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.texImage(target, level, internalformat,
+                        width, 1, 1, border, format, type,
+                        captured.empty() ? nullptr : captured.data());
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->texImage(target, level, internalformat, width, 1, 1,
+                            border, format, type, pixels);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexImage2DEXT(GLenum texunit, GLenum target,
+                                              GLint level,
+                                              GLint internalformat,
+                                              GLsizei width, GLsizei height,
+                                              GLint border, GLenum format,
+                                              GLenum type,
+                                              const void* pixels) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto captured = appglExtDsaCapturePixels(format, type, width, height, 1,
+                                             pixels);
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.texImage(target, level, internalformat,
+                        width, height, 1, border, format, type,
+                        captured.empty() ? nullptr : captured.data());
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->texImage(target, level, internalformat, width, height, 1,
+                            border, format, type, pixels);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexImage3DEXT(GLenum texunit, GLenum target,
+                                              GLint level,
+                                              GLint internalformat,
+                                              GLsizei width, GLsizei height,
+                                              GLsizei depth, GLint border,
+                                              GLenum format, GLenum type,
+                                              const void* pixels) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto captured = appglExtDsaCapturePixels(format, type, width, height,
+                                             depth, pixels);
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.texImage(target, level, internalformat,
+                        width, height, depth, border, format, type,
+                        captured.empty() ? nullptr : captured.data());
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->texImage(target, level, internalformat, width, height,
+                            depth, border, format, type, pixels);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexSubImage1DEXT(GLenum texunit,
+                                                 GLenum target, GLint level,
+                                                 GLint xoffset,
+                                                 GLsizei width,
+                                                 GLenum format, GLenum type,
+                                                 const void* pixels) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto captured = appglExtDsaCapturePixels(format, type, width, 1, 1, pixels);
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.texSubImage(target, level, xoffset, 0, 0,
+                        width, 1, 1, format, type,
+                        captured.empty() ? nullptr : captured.data());
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->texSubImage(target, level, xoffset, 0, 0, width, 1, 1,
+                               format, type, pixels);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexSubImage2DEXT(GLenum texunit,
+                                                 GLenum target, GLint level,
+                                                 GLint xoffset,
+                                                 GLint yoffset,
+                                                 GLsizei width,
+                                                 GLsizei height,
+                                                 GLenum format, GLenum type,
+                                                 const void* pixels) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto captured = appglExtDsaCapturePixels(format, type, width, height, 1,
+                                             pixels);
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.texSubImage(target, level, xoffset,
+                        yoffset, 0, width, height, 1, format, type,
+                        captured.empty() ? nullptr : captured.data());
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->texSubImage(target, level, xoffset, yoffset, 0, width,
+                               height, 1, format, type, pixels);
+    });
+}
+
+extern "C" void APIENTRY glMultiTexSubImage3DEXT(GLenum texunit,
+                                                 GLenum target, GLint level,
+                                                 GLint xoffset,
+                                                 GLint yoffset,
+                                                 GLint zoffset,
+                                                 GLsizei width,
+                                                 GLsizei height,
+                                                 GLsizei depth,
+                                                 GLenum format, GLenum type,
+                                                 const void* pixels) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto captured = appglExtDsaCapturePixels(format, type, width, height,
+                                             depth, pixels);
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.texSubImage(target, level, xoffset,
+                        yoffset, zoffset, width, height, depth, format, type,
+                        captured.empty() ? nullptr : captured.data());
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->texSubImage(target, level, xoffset, yoffset, zoffset,
+                               width, height, depth, format, type, pixels);
+    });
+}
+
+extern "C" void APIENTRY glCopyMultiTexImage1DEXT(GLenum texunit,
+                                                  GLenum target, GLint level,
+                                                  GLenum internalformat,
+                                                  GLint x, GLint y,
+                                                  GLsizei width,
+                                                  GLint border) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.copyTexImage1D(target, level,
+                        internalformat, x, y, width, border);
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->copyTexImage1D(target, level, internalformat, x, y, width,
+                                  border);
+    });
+}
+
+extern "C" void APIENTRY glCopyMultiTexImage2DEXT(GLenum texunit,
+                                                  GLenum target, GLint level,
+                                                  GLenum internalformat,
+                                                  GLint x, GLint y,
+                                                  GLsizei width,
+                                                  GLsizei height,
+                                                  GLint border) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.copyTexImage2D(target, level,
+                        internalformat, x, y, width, height, border);
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->copyTexImage2D(target, level, internalformat, x, y, width,
+                                  height, border);
+    });
+}
+
+extern "C" void APIENTRY glCopyMultiTexSubImage1DEXT(GLenum texunit,
+                                                     GLenum target,
+                                                     GLint level,
+                                                     GLint xoffset,
+                                                     GLint x, GLint y,
+                                                     GLsizei width) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.copyTexSubImage1D(target, level, xoffset,
+                                                      x, y, width);
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->copyTexSubImage1D(target, level, xoffset, x, y, width);
+    });
+}
+
+extern "C" void APIENTRY glCopyMultiTexSubImage2DEXT(GLenum texunit,
+                                                     GLenum target,
+                                                     GLint level,
+                                                     GLint xoffset,
+                                                     GLint yoffset,
+                                                     GLint x, GLint y,
+                                                     GLsizei width,
+                                                     GLsizei height) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.copyTexSubImage2D(target, level, xoffset,
+                        yoffset, x, y, width, height);
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->copyTexSubImage2D(target, level, xoffset, yoffset, x, y,
+                                     width, height);
+    });
+}
+
+extern "C" void APIENTRY glCopyMultiTexSubImage3DEXT(GLenum texunit,
+                                                     GLenum target,
+                                                     GLint level,
+                                                     GLint xoffset,
+                                                     GLint yoffset,
+                                                     GLint zoffset,
+                                                     GLint x, GLint y,
+                                                     GLsizei width,
+                                                     GLsizei height) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (ctx->recordDisplayListCallback(
+            [=](appgl::GLContext& replayCtx) {
+                appglWithActiveTexture(replayCtx, texunit, [&]() {
+                    (void)replayCtx.copyTexSubImage3D(target, level, xoffset,
+                        yoffset, zoffset, x, y, width, height);
+                });
+            })) {
+        return;
+    }
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        (void)ctx->copyTexSubImage3D(target, level, xoffset, yoffset, zoffset,
+                                     x, y, width, height);
+    });
+}
+
+extern "C" void APIENTRY glGetMultiTexImageEXT(GLenum texunit,
+                                               GLenum target,
+                                               GLint level,
+                                               GLenum format,
+                                               GLenum type,
+                                               void* pixels) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        const GLuint texture =
+            ctx->state().boundTexture(appglExtDsaBindingTarget(target));
+        (void)ctx->getTextureImage(texture, level, format, type, 0, pixels,
+                                   target);
+    });
+}
+
+extern "C" void APIENTRY glGetMultiTexLevelParameterfvEXT(GLenum texunit,
+                                                          GLenum target,
+                                                          GLint level,
+                                                          GLenum pname,
+                                                          GLfloat* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        const GLuint texture =
+            ctx->state().boundTexture(appglExtDsaBindingTarget(target));
+        GLint value = 0;
+        if (ctx->getTextureLevelParameteriv(texture, level, pname, &value,
+                                            target) &&
+            params != nullptr) {
+            params[0] = static_cast<GLfloat>(value);
+        }
+    });
+}
+
+extern "C" void APIENTRY glGetMultiTexLevelParameterivEXT(GLenum texunit,
+                                                          GLenum target,
+                                                          GLint level,
+                                                          GLenum pname,
+                                                          GLint* params) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        const GLuint texture =
+            ctx->state().boundTexture(appglExtDsaBindingTarget(target));
+        (void)ctx->getTextureLevelParameteriv(texture, level, pname, params,
+                                              target);
+    });
 }
 
 // ── glVertex* ────────────────────────────────────────────────────────

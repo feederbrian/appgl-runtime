@@ -20,6 +20,12 @@ bool GLContext::activeTexture(GLenum texture) {
     if (unit < impl_->legacyTexCoordArrays.size()) {
         impl_->legacyTexCoordArray = impl_->legacyTexCoordArrays[unit];
     }
+    if (unit < impl_->texEnvUnits.size()) {
+        impl_->texEnv = impl_->texEnvUnits[unit];
+    }
+    if (unit < impl_->texGenUnits.size()) {
+        impl_->texGen = impl_->texGenUnits[unit];
+    }
     return true;
 }
 

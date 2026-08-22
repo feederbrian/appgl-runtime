@@ -1002,6 +1002,71 @@ void APIENTRY glMaxShaderCompilerThreadsARB(GLuint count);
 void APIENTRY glMaxShaderCompilerThreadsKHR(GLuint count);
 void APIENTRY glNamedBufferDataEXT(GLuint buffer, GLsizeiptr size, const void *data, GLenum usage);
 void APIENTRY glGetNamedBufferPointervEXT(GLuint buffer, GLenum pname, void **params);
+void APIENTRY glBindMultiTextureEXT(GLenum texunit, GLenum target, GLuint texture);
+void APIENTRY glTextureParameterfEXT(GLuint texture, GLenum target, GLenum pname, GLfloat param);
+void APIENTRY glTextureParameterfvEXT(GLuint texture, GLenum target, GLenum pname, const GLfloat *params);
+void APIENTRY glTextureParameteriEXT(GLuint texture, GLenum target, GLenum pname, GLint param);
+void APIENTRY glTextureParameterivEXT(GLuint texture, GLenum target, GLenum pname, const GLint *params);
+void APIENTRY glTextureParameterIivEXT(GLuint texture, GLenum target, GLenum pname, const GLint *params);
+void APIENTRY glTextureParameterIuivEXT(GLuint texture, GLenum target, GLenum pname, const GLuint *params);
+void APIENTRY glGetTextureParameterfvEXT(GLuint texture, GLenum target, GLenum pname, GLfloat *params);
+void APIENTRY glGetTextureParameterivEXT(GLuint texture, GLenum target, GLenum pname, GLint *params);
+void APIENTRY glGetTextureParameterIivEXT(GLuint texture, GLenum target, GLenum pname, GLint *params);
+void APIENTRY glGetTextureParameterIuivEXT(GLuint texture, GLenum target, GLenum pname, GLuint *params);
+void APIENTRY glTextureImage1DEXT(GLuint texture, GLenum target, GLint level, GLint internalformat, GLsizei width, GLint border, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glTextureImage2DEXT(GLuint texture, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glTextureImage3DEXT(GLuint texture, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glTextureSubImage1DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLsizei width, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glTextureSubImage2DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glTextureSubImage3DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glCopyTextureImage1DEXT(GLuint texture, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLint border);
+void APIENTRY glCopyTextureImage2DEXT(GLuint texture, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLsizei height, GLint border);
+void APIENTRY glCopyTextureSubImage1DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint x, GLint y, GLsizei width);
+void APIENTRY glCopyTextureSubImage2DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height);
+void APIENTRY glCopyTextureSubImage3DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLint x, GLint y, GLsizei width, GLsizei height);
+void APIENTRY glGetTextureImageEXT(GLuint texture, GLenum target, GLint level, GLenum format, GLenum type, void *pixels);
+void APIENTRY glGetTextureLevelParameterfvEXT(GLuint texture, GLenum target, GLint level, GLenum pname, GLfloat *params);
+void APIENTRY glGetTextureLevelParameterivEXT(GLuint texture, GLenum target, GLint level, GLenum pname, GLint *params);
+void APIENTRY glMultiTexEnvfEXT(GLenum texunit, GLenum target, GLenum pname, GLfloat param);
+void APIENTRY glMultiTexEnvfvEXT(GLenum texunit, GLenum target, GLenum pname, const GLfloat *params);
+void APIENTRY glMultiTexEnviEXT(GLenum texunit, GLenum target, GLenum pname, GLint param);
+void APIENTRY glMultiTexEnvivEXT(GLenum texunit, GLenum target, GLenum pname, const GLint *params);
+void APIENTRY glGetMultiTexEnvfvEXT(GLenum texunit, GLenum target, GLenum pname, GLfloat *params);
+void APIENTRY glGetMultiTexEnvivEXT(GLenum texunit, GLenum target, GLenum pname, GLint *params);
+void APIENTRY glMultiTexGenfEXT(GLenum texunit, GLenum coord, GLenum pname, GLfloat param);
+void APIENTRY glMultiTexGenfvEXT(GLenum texunit, GLenum coord, GLenum pname, const GLfloat *params);
+void APIENTRY glMultiTexGendEXT(GLenum texunit, GLenum coord, GLenum pname, GLdouble param);
+void APIENTRY glMultiTexGendvEXT(GLenum texunit, GLenum coord, GLenum pname, const GLdouble *params);
+void APIENTRY glMultiTexGeniEXT(GLenum texunit, GLenum coord, GLenum pname, GLint param);
+void APIENTRY glMultiTexGenivEXT(GLenum texunit, GLenum coord, GLenum pname, const GLint *params);
+void APIENTRY glGetMultiTexGenfvEXT(GLenum texunit, GLenum coord, GLenum pname, GLfloat *params);
+void APIENTRY glGetMultiTexGenivEXT(GLenum texunit, GLenum coord, GLenum pname, GLint *params);
+void APIENTRY glGetMultiTexGendvEXT(GLenum texunit, GLenum coord, GLenum pname, GLdouble *params);
+void APIENTRY glMultiTexCoordPointerEXT(GLenum texunit, GLint size, GLenum type, GLsizei stride, const void *pointer);
+void APIENTRY glMultiTexParameterfEXT(GLenum texunit, GLenum target, GLenum pname, GLfloat param);
+void APIENTRY glMultiTexParameterfvEXT(GLenum texunit, GLenum target, GLenum pname, const GLfloat *params);
+void APIENTRY glMultiTexParameteriEXT(GLenum texunit, GLenum target, GLenum pname, GLint param);
+void APIENTRY glMultiTexParameterivEXT(GLenum texunit, GLenum target, GLenum pname, const GLint *params);
+void APIENTRY glMultiTexParameterIivEXT(GLenum texunit, GLenum target, GLenum pname, const GLint *params);
+void APIENTRY glMultiTexParameterIuivEXT(GLenum texunit, GLenum target, GLenum pname, const GLuint *params);
+void APIENTRY glGetMultiTexParameterfvEXT(GLenum texunit, GLenum target, GLenum pname, GLfloat *params);
+void APIENTRY glGetMultiTexParameterivEXT(GLenum texunit, GLenum target, GLenum pname, GLint *params);
+void APIENTRY glGetMultiTexParameterIivEXT(GLenum texunit, GLenum target, GLenum pname, GLint *params);
+void APIENTRY glGetMultiTexParameterIuivEXT(GLenum texunit, GLenum target, GLenum pname, GLuint *params);
+void APIENTRY glMultiTexImage1DEXT(GLenum texunit, GLenum target, GLint level, GLint internalformat, GLsizei width, GLint border, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glMultiTexImage2DEXT(GLenum texunit, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glMultiTexImage3DEXT(GLenum texunit, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glMultiTexSubImage1DEXT(GLenum texunit, GLenum target, GLint level, GLint xoffset, GLsizei width, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glMultiTexSubImage2DEXT(GLenum texunit, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glMultiTexSubImage3DEXT(GLenum texunit, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glCopyMultiTexImage1DEXT(GLenum texunit, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLint border);
+void APIENTRY glCopyMultiTexImage2DEXT(GLenum texunit, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLsizei height, GLint border);
+void APIENTRY glCopyMultiTexSubImage1DEXT(GLenum texunit, GLenum target, GLint level, GLint xoffset, GLint x, GLint y, GLsizei width);
+void APIENTRY glCopyMultiTexSubImage2DEXT(GLenum texunit, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height);
+void APIENTRY glCopyMultiTexSubImage3DEXT(GLenum texunit, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLint x, GLint y, GLsizei width, GLsizei height);
+void APIENTRY glGetMultiTexImageEXT(GLenum texunit, GLenum target, GLint level, GLenum format, GLenum type, void *pixels);
+void APIENTRY glGetMultiTexLevelParameterfvEXT(GLenum texunit, GLenum target, GLint level, GLenum pname, GLfloat *params);
+void APIENTRY glGetMultiTexLevelParameterivEXT(GLenum texunit, GLenum target, GLint level, GLenum pname, GLint *params);
 void APIENTRY glEnableClientStateIndexedEXT(GLenum array, GLuint index);
 void APIENTRY glDisableClientStateIndexedEXT(GLenum array, GLuint index);
 void APIENTRY glEnableClientStateiEXT(GLenum array, GLuint index);
@@ -1046,6 +1111,71 @@ void APIENTRY glMatrixLoadTransposefEXT(GLenum mode, const GLfloat *m);
 void APIENTRY glMatrixLoadTransposedEXT(GLenum mode, const GLdouble *m);
 void APIENTRY glMatrixMultTransposefEXT(GLenum mode, const GLfloat *m);
 void APIENTRY glMatrixMultTransposedEXT(GLenum mode, const GLdouble *m);
+void APIENTRY glBindMultiTextureEXT(GLenum texunit, GLenum target, GLuint texture);
+void APIENTRY glTextureParameterfEXT(GLuint texture, GLenum target, GLenum pname, GLfloat param);
+void APIENTRY glTextureParameterfvEXT(GLuint texture, GLenum target, GLenum pname, const GLfloat *params);
+void APIENTRY glTextureParameteriEXT(GLuint texture, GLenum target, GLenum pname, GLint param);
+void APIENTRY glTextureParameterivEXT(GLuint texture, GLenum target, GLenum pname, const GLint *params);
+void APIENTRY glTextureParameterIivEXT(GLuint texture, GLenum target, GLenum pname, const GLint *params);
+void APIENTRY glTextureParameterIuivEXT(GLuint texture, GLenum target, GLenum pname, const GLuint *params);
+void APIENTRY glGetTextureParameterfvEXT(GLuint texture, GLenum target, GLenum pname, GLfloat *params);
+void APIENTRY glGetTextureParameterivEXT(GLuint texture, GLenum target, GLenum pname, GLint *params);
+void APIENTRY glGetTextureParameterIivEXT(GLuint texture, GLenum target, GLenum pname, GLint *params);
+void APIENTRY glGetTextureParameterIuivEXT(GLuint texture, GLenum target, GLenum pname, GLuint *params);
+void APIENTRY glTextureImage1DEXT(GLuint texture, GLenum target, GLint level, GLint internalformat, GLsizei width, GLint border, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glTextureImage2DEXT(GLuint texture, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glTextureImage3DEXT(GLuint texture, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glTextureSubImage1DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLsizei width, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glTextureSubImage2DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glTextureSubImage3DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glCopyTextureImage1DEXT(GLuint texture, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLint border);
+void APIENTRY glCopyTextureImage2DEXT(GLuint texture, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLsizei height, GLint border);
+void APIENTRY glCopyTextureSubImage1DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint x, GLint y, GLsizei width);
+void APIENTRY glCopyTextureSubImage2DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height);
+void APIENTRY glCopyTextureSubImage3DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLint x, GLint y, GLsizei width, GLsizei height);
+void APIENTRY glGetTextureImageEXT(GLuint texture, GLenum target, GLint level, GLenum format, GLenum type, void *pixels);
+void APIENTRY glGetTextureLevelParameterfvEXT(GLuint texture, GLenum target, GLint level, GLenum pname, GLfloat *params);
+void APIENTRY glGetTextureLevelParameterivEXT(GLuint texture, GLenum target, GLint level, GLenum pname, GLint *params);
+void APIENTRY glMultiTexEnvfEXT(GLenum texunit, GLenum target, GLenum pname, GLfloat param);
+void APIENTRY glMultiTexEnvfvEXT(GLenum texunit, GLenum target, GLenum pname, const GLfloat *params);
+void APIENTRY glMultiTexEnviEXT(GLenum texunit, GLenum target, GLenum pname, GLint param);
+void APIENTRY glMultiTexEnvivEXT(GLenum texunit, GLenum target, GLenum pname, const GLint *params);
+void APIENTRY glGetMultiTexEnvfvEXT(GLenum texunit, GLenum target, GLenum pname, GLfloat *params);
+void APIENTRY glGetMultiTexEnvivEXT(GLenum texunit, GLenum target, GLenum pname, GLint *params);
+void APIENTRY glMultiTexGenfEXT(GLenum texunit, GLenum coord, GLenum pname, GLfloat param);
+void APIENTRY glMultiTexGenfvEXT(GLenum texunit, GLenum coord, GLenum pname, const GLfloat *params);
+void APIENTRY glMultiTexGendEXT(GLenum texunit, GLenum coord, GLenum pname, GLdouble param);
+void APIENTRY glMultiTexGendvEXT(GLenum texunit, GLenum coord, GLenum pname, const GLdouble *params);
+void APIENTRY glMultiTexGeniEXT(GLenum texunit, GLenum coord, GLenum pname, GLint param);
+void APIENTRY glMultiTexGenivEXT(GLenum texunit, GLenum coord, GLenum pname, const GLint *params);
+void APIENTRY glGetMultiTexGenfvEXT(GLenum texunit, GLenum coord, GLenum pname, GLfloat *params);
+void APIENTRY glGetMultiTexGenivEXT(GLenum texunit, GLenum coord, GLenum pname, GLint *params);
+void APIENTRY glGetMultiTexGendvEXT(GLenum texunit, GLenum coord, GLenum pname, GLdouble *params);
+void APIENTRY glMultiTexCoordPointerEXT(GLenum texunit, GLint size, GLenum type, GLsizei stride, const void *pointer);
+void APIENTRY glMultiTexParameterfEXT(GLenum texunit, GLenum target, GLenum pname, GLfloat param);
+void APIENTRY glMultiTexParameterfvEXT(GLenum texunit, GLenum target, GLenum pname, const GLfloat *params);
+void APIENTRY glMultiTexParameteriEXT(GLenum texunit, GLenum target, GLenum pname, GLint param);
+void APIENTRY glMultiTexParameterivEXT(GLenum texunit, GLenum target, GLenum pname, const GLint *params);
+void APIENTRY glMultiTexParameterIivEXT(GLenum texunit, GLenum target, GLenum pname, const GLint *params);
+void APIENTRY glMultiTexParameterIuivEXT(GLenum texunit, GLenum target, GLenum pname, const GLuint *params);
+void APIENTRY glGetMultiTexParameterfvEXT(GLenum texunit, GLenum target, GLenum pname, GLfloat *params);
+void APIENTRY glGetMultiTexParameterivEXT(GLenum texunit, GLenum target, GLenum pname, GLint *params);
+void APIENTRY glGetMultiTexParameterIivEXT(GLenum texunit, GLenum target, GLenum pname, GLint *params);
+void APIENTRY glGetMultiTexParameterIuivEXT(GLenum texunit, GLenum target, GLenum pname, GLuint *params);
+void APIENTRY glMultiTexImage1DEXT(GLenum texunit, GLenum target, GLint level, GLint internalformat, GLsizei width, GLint border, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glMultiTexImage2DEXT(GLenum texunit, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLint border, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glMultiTexImage3DEXT(GLenum texunit, GLenum target, GLint level, GLint internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glMultiTexSubImage1DEXT(GLenum texunit, GLenum target, GLint level, GLint xoffset, GLsizei width, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glMultiTexSubImage2DEXT(GLenum texunit, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glMultiTexSubImage3DEXT(GLenum texunit, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glCopyMultiTexImage1DEXT(GLenum texunit, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLint border);
+void APIENTRY glCopyMultiTexImage2DEXT(GLenum texunit, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLsizei height, GLint border);
+void APIENTRY glCopyMultiTexSubImage1DEXT(GLenum texunit, GLenum target, GLint level, GLint xoffset, GLint x, GLint y, GLsizei width);
+void APIENTRY glCopyMultiTexSubImage2DEXT(GLenum texunit, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint x, GLint y, GLsizei width, GLsizei height);
+void APIENTRY glCopyMultiTexSubImage3DEXT(GLenum texunit, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLint x, GLint y, GLsizei width, GLsizei height);
+void APIENTRY glGetMultiTexImageEXT(GLenum texunit, GLenum target, GLint level, GLenum format, GLenum type, void *pixels);
+void APIENTRY glGetMultiTexLevelParameterfvEXT(GLenum texunit, GLenum target, GLint level, GLenum pname, GLfloat *params);
+void APIENTRY glGetMultiTexLevelParameterivEXT(GLenum texunit, GLenum target, GLint level, GLenum pname, GLint *params);
 }  // extern "C"
 
 namespace {
@@ -1101,6 +1231,7 @@ const ProcEntry kProcTable[] = {
     {"glBindFramebufferEXT", reinterpret_cast<AppGLProc>(&::glBindFramebufferEXT)},
     {"glBindImageTexture", reinterpret_cast<AppGLProc>(&::glBindImageTexture)},
     {"glBindImageTextures", reinterpret_cast<AppGLProc>(&::glBindImageTextures)},
+    {"glBindMultiTextureEXT", reinterpret_cast<AppGLProc>(&::glBindMultiTextureEXT)},
     {"glBindProgramPipeline", reinterpret_cast<AppGLProc>(&::glBindProgramPipeline)},
     {"glBindRenderbuffer", reinterpret_cast<AppGLProc>(&::glBindRenderbuffer)},
     {"glBindRenderbufferEXT", reinterpret_cast<AppGLProc>(&::glBindRenderbufferEXT)},
@@ -1263,6 +1394,11 @@ const ProcEntry kProcTable[] = {
     {"glCopyImageSubData", reinterpret_cast<AppGLProc>(&::glCopyImageSubData)},
     {"glCopyImageSubDataEXT", reinterpret_cast<AppGLProc>(&::glCopyImageSubDataEXT)},
     {"glCopyImageSubDataOES", reinterpret_cast<AppGLProc>(&::glCopyImageSubDataOES)},
+    {"glCopyMultiTexImage1DEXT", reinterpret_cast<AppGLProc>(&::glCopyMultiTexImage1DEXT)},
+    {"glCopyMultiTexImage2DEXT", reinterpret_cast<AppGLProc>(&::glCopyMultiTexImage2DEXT)},
+    {"glCopyMultiTexSubImage1DEXT", reinterpret_cast<AppGLProc>(&::glCopyMultiTexSubImage1DEXT)},
+    {"glCopyMultiTexSubImage2DEXT", reinterpret_cast<AppGLProc>(&::glCopyMultiTexSubImage2DEXT)},
+    {"glCopyMultiTexSubImage3DEXT", reinterpret_cast<AppGLProc>(&::glCopyMultiTexSubImage3DEXT)},
     {"glCopyNamedBufferSubData", reinterpret_cast<AppGLProc>(&::glCopyNamedBufferSubData)},
     {"glCopyPixels", reinterpret_cast<AppGLProc>(&::glCopyPixels)},
     {"glCopyTexImage1D", reinterpret_cast<AppGLProc>(&::glCopyTexImage1D)},
@@ -1275,9 +1411,14 @@ const ProcEntry kProcTable[] = {
     {"glCopyTexSubImage2DEXT", reinterpret_cast<AppGLProc>(&::glCopyTexSubImage2DEXT)},
     {"glCopyTexSubImage3D", reinterpret_cast<AppGLProc>(&::glCopyTexSubImage3D)},
     {"glCopyTexSubImage3DEXT", reinterpret_cast<AppGLProc>(&::glCopyTexSubImage3DEXT)},
+    {"glCopyTextureImage1DEXT", reinterpret_cast<AppGLProc>(&::glCopyTextureImage1DEXT)},
+    {"glCopyTextureImage2DEXT", reinterpret_cast<AppGLProc>(&::glCopyTextureImage2DEXT)},
     {"glCopyTextureSubImage1D", reinterpret_cast<AppGLProc>(&::glCopyTextureSubImage1D)},
+    {"glCopyTextureSubImage1DEXT", reinterpret_cast<AppGLProc>(&::glCopyTextureSubImage1DEXT)},
     {"glCopyTextureSubImage2D", reinterpret_cast<AppGLProc>(&::glCopyTextureSubImage2D)},
+    {"glCopyTextureSubImage2DEXT", reinterpret_cast<AppGLProc>(&::glCopyTextureSubImage2DEXT)},
     {"glCopyTextureSubImage3D", reinterpret_cast<AppGLProc>(&::glCopyTextureSubImage3D)},
+    {"glCopyTextureSubImage3DEXT", reinterpret_cast<AppGLProc>(&::glCopyTextureSubImage3DEXT)},
     {"glCreateBuffers", reinterpret_cast<AppGLProc>(&::glCreateBuffers)},
     {"glCreateFramebuffers", reinterpret_cast<AppGLProc>(&::glCreateFramebuffers)},
     {"glCreateProgram", reinterpret_cast<AppGLProc>(&::glCreateProgram)},
@@ -1575,6 +1716,18 @@ const ProcEntry kProcTable[] = {
     {"glGetMapiv", reinterpret_cast<AppGLProc>(&::glGetMapiv)},
     {"glGetMaterialfv", reinterpret_cast<AppGLProc>(&::glGetMaterialfv)},
     {"glGetMaterialiv", reinterpret_cast<AppGLProc>(&::glGetMaterialiv)},
+    {"glGetMultiTexEnvfvEXT", reinterpret_cast<AppGLProc>(&::glGetMultiTexEnvfvEXT)},
+    {"glGetMultiTexEnvivEXT", reinterpret_cast<AppGLProc>(&::glGetMultiTexEnvivEXT)},
+    {"glGetMultiTexGendvEXT", reinterpret_cast<AppGLProc>(&::glGetMultiTexGendvEXT)},
+    {"glGetMultiTexGenfvEXT", reinterpret_cast<AppGLProc>(&::glGetMultiTexGenfvEXT)},
+    {"glGetMultiTexGenivEXT", reinterpret_cast<AppGLProc>(&::glGetMultiTexGenivEXT)},
+    {"glGetMultiTexImageEXT", reinterpret_cast<AppGLProc>(&::glGetMultiTexImageEXT)},
+    {"glGetMultiTexLevelParameterfvEXT", reinterpret_cast<AppGLProc>(&::glGetMultiTexLevelParameterfvEXT)},
+    {"glGetMultiTexLevelParameterivEXT", reinterpret_cast<AppGLProc>(&::glGetMultiTexLevelParameterivEXT)},
+    {"glGetMultiTexParameterIivEXT", reinterpret_cast<AppGLProc>(&::glGetMultiTexParameterIivEXT)},
+    {"glGetMultiTexParameterIuivEXT", reinterpret_cast<AppGLProc>(&::glGetMultiTexParameterIuivEXT)},
+    {"glGetMultiTexParameterfvEXT", reinterpret_cast<AppGLProc>(&::glGetMultiTexParameterfvEXT)},
+    {"glGetMultiTexParameterivEXT", reinterpret_cast<AppGLProc>(&::glGetMultiTexParameterivEXT)},
     {"glGetMultisamplefv", reinterpret_cast<AppGLProc>(&::glGetMultisamplefv)},
     {"glGetMultisamplefvNV", reinterpret_cast<AppGLProc>(&::glGetMultisamplefvNV)},
     {"glGetNamedBufferParameteri64v", reinterpret_cast<AppGLProc>(&::glGetNamedBufferParameteri64v)},
@@ -1670,12 +1823,19 @@ const ProcEntry kProcTable[] = {
     {"glGetTexParameterfv", reinterpret_cast<AppGLProc>(&::glGetTexParameterfv)},
     {"glGetTexParameteriv", reinterpret_cast<AppGLProc>(&::glGetTexParameteriv)},
     {"glGetTextureImage", reinterpret_cast<AppGLProc>(&::glGetTextureImage)},
+    {"glGetTextureImageEXT", reinterpret_cast<AppGLProc>(&::glGetTextureImageEXT)},
     {"glGetTextureLevelParameterfv", reinterpret_cast<AppGLProc>(&::glGetTextureLevelParameterfv)},
+    {"glGetTextureLevelParameterfvEXT", reinterpret_cast<AppGLProc>(&::glGetTextureLevelParameterfvEXT)},
     {"glGetTextureLevelParameteriv", reinterpret_cast<AppGLProc>(&::glGetTextureLevelParameteriv)},
+    {"glGetTextureLevelParameterivEXT", reinterpret_cast<AppGLProc>(&::glGetTextureLevelParameterivEXT)},
     {"glGetTextureParameterIiv", reinterpret_cast<AppGLProc>(&::glGetTextureParameterIiv)},
+    {"glGetTextureParameterIivEXT", reinterpret_cast<AppGLProc>(&::glGetTextureParameterIivEXT)},
     {"glGetTextureParameterIuiv", reinterpret_cast<AppGLProc>(&::glGetTextureParameterIuiv)},
+    {"glGetTextureParameterIuivEXT", reinterpret_cast<AppGLProc>(&::glGetTextureParameterIuivEXT)},
     {"glGetTextureParameterfv", reinterpret_cast<AppGLProc>(&::glGetTextureParameterfv)},
+    {"glGetTextureParameterfvEXT", reinterpret_cast<AppGLProc>(&::glGetTextureParameterfvEXT)},
     {"glGetTextureParameteriv", reinterpret_cast<AppGLProc>(&::glGetTextureParameteriv)},
+    {"glGetTextureParameterivEXT", reinterpret_cast<AppGLProc>(&::glGetTextureParameterivEXT)},
     {"glGetTextureSubImage", reinterpret_cast<AppGLProc>(&::glGetTextureSubImage)},
     {"glGetTransformFeedbackVarying", reinterpret_cast<AppGLProc>(&::glGetTransformFeedbackVarying)},
     {"glGetTransformFeedbackVaryingEXT", reinterpret_cast<AppGLProc>(&::glGetTransformFeedbackVaryingEXT)},
@@ -1957,6 +2117,29 @@ const ProcEntry kProcTable[] = {
     {"glMultiTexCoordP3uiv", reinterpret_cast<AppGLProc>(&::glMultiTexCoordP3uiv)},
     {"glMultiTexCoordP4ui", reinterpret_cast<AppGLProc>(&::glMultiTexCoordP4ui)},
     {"glMultiTexCoordP4uiv", reinterpret_cast<AppGLProc>(&::glMultiTexCoordP4uiv)},
+    {"glMultiTexCoordPointerEXT", reinterpret_cast<AppGLProc>(&::glMultiTexCoordPointerEXT)},
+    {"glMultiTexEnvfEXT", reinterpret_cast<AppGLProc>(&::glMultiTexEnvfEXT)},
+    {"glMultiTexEnvfvEXT", reinterpret_cast<AppGLProc>(&::glMultiTexEnvfvEXT)},
+    {"glMultiTexEnviEXT", reinterpret_cast<AppGLProc>(&::glMultiTexEnviEXT)},
+    {"glMultiTexEnvivEXT", reinterpret_cast<AppGLProc>(&::glMultiTexEnvivEXT)},
+    {"glMultiTexGendEXT", reinterpret_cast<AppGLProc>(&::glMultiTexGendEXT)},
+    {"glMultiTexGendvEXT", reinterpret_cast<AppGLProc>(&::glMultiTexGendvEXT)},
+    {"glMultiTexGenfEXT", reinterpret_cast<AppGLProc>(&::glMultiTexGenfEXT)},
+    {"glMultiTexGenfvEXT", reinterpret_cast<AppGLProc>(&::glMultiTexGenfvEXT)},
+    {"glMultiTexGeniEXT", reinterpret_cast<AppGLProc>(&::glMultiTexGeniEXT)},
+    {"glMultiTexGenivEXT", reinterpret_cast<AppGLProc>(&::glMultiTexGenivEXT)},
+    {"glMultiTexImage1DEXT", reinterpret_cast<AppGLProc>(&::glMultiTexImage1DEXT)},
+    {"glMultiTexImage2DEXT", reinterpret_cast<AppGLProc>(&::glMultiTexImage2DEXT)},
+    {"glMultiTexImage3DEXT", reinterpret_cast<AppGLProc>(&::glMultiTexImage3DEXT)},
+    {"glMultiTexParameterIivEXT", reinterpret_cast<AppGLProc>(&::glMultiTexParameterIivEXT)},
+    {"glMultiTexParameterIuivEXT", reinterpret_cast<AppGLProc>(&::glMultiTexParameterIuivEXT)},
+    {"glMultiTexParameterfEXT", reinterpret_cast<AppGLProc>(&::glMultiTexParameterfEXT)},
+    {"glMultiTexParameterfvEXT", reinterpret_cast<AppGLProc>(&::glMultiTexParameterfvEXT)},
+    {"glMultiTexParameteriEXT", reinterpret_cast<AppGLProc>(&::glMultiTexParameteriEXT)},
+    {"glMultiTexParameterivEXT", reinterpret_cast<AppGLProc>(&::glMultiTexParameterivEXT)},
+    {"glMultiTexSubImage1DEXT", reinterpret_cast<AppGLProc>(&::glMultiTexSubImage1DEXT)},
+    {"glMultiTexSubImage2DEXT", reinterpret_cast<AppGLProc>(&::glMultiTexSubImage2DEXT)},
+    {"glMultiTexSubImage3DEXT", reinterpret_cast<AppGLProc>(&::glMultiTexSubImage3DEXT)},
     {"glNamedBufferData", reinterpret_cast<AppGLProc>(&::glNamedBufferData)},
     {"glNamedBufferDataEXT", reinterpret_cast<AppGLProc>(&::glNamedBufferDataEXT)},
     {"glNamedBufferPageCommitmentARB", reinterpret_cast<AppGLProc>(&::glNamedBufferPageCommitmentARB)},
@@ -2367,21 +2550,33 @@ const ProcEntry kProcTable[] = {
     {"glTextureBarrier", reinterpret_cast<AppGLProc>(&::glTextureBarrier)},
     {"glTextureBuffer", reinterpret_cast<AppGLProc>(&::glTextureBuffer)},
     {"glTextureBufferRange", reinterpret_cast<AppGLProc>(&::glTextureBufferRange)},
+    {"glTextureImage1DEXT", reinterpret_cast<AppGLProc>(&::glTextureImage1DEXT)},
+    {"glTextureImage2DEXT", reinterpret_cast<AppGLProc>(&::glTextureImage2DEXT)},
+    {"glTextureImage3DEXT", reinterpret_cast<AppGLProc>(&::glTextureImage3DEXT)},
     {"glTexturePageCommitmentEXT", reinterpret_cast<AppGLProc>(&::glTexturePageCommitmentEXT)},
     {"glTextureParameterIiv", reinterpret_cast<AppGLProc>(&::glTextureParameterIiv)},
+    {"glTextureParameterIivEXT", reinterpret_cast<AppGLProc>(&::glTextureParameterIivEXT)},
     {"glTextureParameterIuiv", reinterpret_cast<AppGLProc>(&::glTextureParameterIuiv)},
+    {"glTextureParameterIuivEXT", reinterpret_cast<AppGLProc>(&::glTextureParameterIuivEXT)},
     {"glTextureParameterf", reinterpret_cast<AppGLProc>(&::glTextureParameterf)},
+    {"glTextureParameterfEXT", reinterpret_cast<AppGLProc>(&::glTextureParameterfEXT)},
     {"glTextureParameterfv", reinterpret_cast<AppGLProc>(&::glTextureParameterfv)},
+    {"glTextureParameterfvEXT", reinterpret_cast<AppGLProc>(&::glTextureParameterfvEXT)},
     {"glTextureParameteri", reinterpret_cast<AppGLProc>(&::glTextureParameteri)},
+    {"glTextureParameteriEXT", reinterpret_cast<AppGLProc>(&::glTextureParameteriEXT)},
     {"glTextureParameteriv", reinterpret_cast<AppGLProc>(&::glTextureParameteriv)},
+    {"glTextureParameterivEXT", reinterpret_cast<AppGLProc>(&::glTextureParameterivEXT)},
     {"glTextureStorage1D", reinterpret_cast<AppGLProc>(&::glTextureStorage1D)},
     {"glTextureStorage2D", reinterpret_cast<AppGLProc>(&::glTextureStorage2D)},
     {"glTextureStorage2DMultisample", reinterpret_cast<AppGLProc>(&::glTextureStorage2DMultisample)},
     {"glTextureStorage3D", reinterpret_cast<AppGLProc>(&::glTextureStorage3D)},
     {"glTextureStorage3DMultisample", reinterpret_cast<AppGLProc>(&::glTextureStorage3DMultisample)},
     {"glTextureSubImage1D", reinterpret_cast<AppGLProc>(&::glTextureSubImage1D)},
+    {"glTextureSubImage1DEXT", reinterpret_cast<AppGLProc>(&::glTextureSubImage1DEXT)},
     {"glTextureSubImage2D", reinterpret_cast<AppGLProc>(&::glTextureSubImage2D)},
+    {"glTextureSubImage2DEXT", reinterpret_cast<AppGLProc>(&::glTextureSubImage2DEXT)},
     {"glTextureSubImage3D", reinterpret_cast<AppGLProc>(&::glTextureSubImage3D)},
+    {"glTextureSubImage3DEXT", reinterpret_cast<AppGLProc>(&::glTextureSubImage3DEXT)},
     {"glTextureView", reinterpret_cast<AppGLProc>(&::glTextureView)},
     {"glTextureViewEXT", reinterpret_cast<AppGLProc>(&::glTextureViewEXT)},
     {"glTextureViewOES", reinterpret_cast<AppGLProc>(&::glTextureViewOES)},

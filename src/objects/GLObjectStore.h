@@ -291,6 +291,7 @@ struct GLTextureParameters {
     // both knobs but CTS samplers_defaults / textures_defaults still
     // query them for a full default round-trip.
     GLfloat lodBias = 0.0f;
+    GLfloat priority = 1.0f;
     GLfloat maxAnisotropy = 1.0f;
     GLint reductionMode = GL_WEIGHTED_AVERAGE_ARB;
 };

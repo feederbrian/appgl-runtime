@@ -124,6 +124,7 @@ struct GLAlphaTestState {
 
 struct GLTextureUnitState {
     std::unordered_map<GLenum, GLuint> bindings;
+    std::unordered_set<GLenum> enabledCaps;
     GLuint sampler = 0;
 };
 
@@ -298,6 +299,8 @@ public:
     void enable(GLenum cap);
     void disable(GLenum cap);
     bool isEnabled(GLenum cap) const;
+    void setTextureEnableIndexed(GLenum cap, GLuint unit, bool enabled);
+    bool isTextureEnableIndexed(GLenum cap, GLuint unit) const;
 
     bool queryBoolean(GLenum pname, GLboolean* out) const;
     bool queryInteger(GLenum pname, GLint* out) const;

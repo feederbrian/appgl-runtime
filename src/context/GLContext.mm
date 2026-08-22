@@ -317,6 +317,18 @@
 #ifndef GL_TEXTURE_ENV_COLOR
 #define GL_TEXTURE_ENV_COLOR 0x2201
 #endif
+#ifndef GL_TEXTURE_FILTER_CONTROL
+#define GL_TEXTURE_FILTER_CONTROL 0x8500
+#endif
+#ifndef GL_TEXTURE_LOD_BIAS
+#define GL_TEXTURE_LOD_BIAS 0x8501
+#endif
+#ifndef GL_POINT_SPRITE
+#define GL_POINT_SPRITE 0x8861
+#endif
+#ifndef GL_COORD_REPLACE
+#define GL_COORD_REPLACE 0x8862
+#endif
 #ifndef GL_COMBINE
 #define GL_COMBINE 0x8570
 #endif
@@ -389,8 +401,17 @@
 #ifndef GL_SUBTRACT
 #define GL_SUBTRACT 0x84E7
 #endif
+#ifndef GL_ADD_SIGNED
+#define GL_ADD_SIGNED 0x8574
+#endif
 #ifndef GL_INTERPOLATE
 #define GL_INTERPOLATE 0x8575
+#endif
+#ifndef GL_DOT3_RGB
+#define GL_DOT3_RGB 0x86AE
+#endif
+#ifndef GL_DOT3_RGBA
+#define GL_DOT3_RGBA 0x86AF
 #endif
 #ifndef GL_MODULATE
 #define GL_MODULATE 0x2100
@@ -610,6 +631,9 @@ static bool appglHotpathInvariantHoistSubflagEnabled(const char* name) {
 #endif
 #ifndef GL_CLAMP
 #define GL_CLAMP 0x2900
+#endif
+#ifndef GL_TEXTURE_PRIORITY
+#define GL_TEXTURE_PRIORITY 0x8066
 #endif
 
 // GL_DEPTH_TEXTURE_MODE is a compat-profile glTexParameteri pname that
@@ -8737,6 +8761,9 @@ bool setTextureParameterInteger(GLTextureParameters& params, GLenum pname, const
         case GL_TEXTURE_LOD_BIAS:
             params.lodBias = static_cast<GLfloat>(values[0]);
             return true;
+        case GL_TEXTURE_PRIORITY:
+            params.priority = std::clamp(static_cast<GLfloat>(values[0]), 0.0f, 1.0f);
+            return true;
         case GL_TEXTURE_MAX_ANISOTROPY:
             params.maxAnisotropy = static_cast<GLfloat>(values[0]);
             return true;
@@ -8761,6 +8788,9 @@ bool setTextureParameterFloat(GLTextureParameters& params, GLenum pname, const G
             return true;
         case GL_TEXTURE_LOD_BIAS:
             params.lodBias = values[0];
+            return true;
+        case GL_TEXTURE_PRIORITY:
+            params.priority = std::clamp(values[0], 0.0f, 1.0f);
             return true;
         case GL_TEXTURE_MAX_ANISOTROPY:
             params.maxAnisotropy = values[0];
@@ -8869,6 +8899,9 @@ bool getTextureParameterInteger(const GLTextureParameters& params, GLenum pname,
         case GL_TEXTURE_LOD_BIAS:
             values[0] = static_cast<GLint>(params.lodBias);
             return true;
+        case GL_TEXTURE_PRIORITY:
+            values[0] = static_cast<GLint>(params.priority);
+            return true;
         case GL_TEXTURE_MAX_ANISOTROPY:
             values[0] = static_cast<GLint>(params.maxAnisotropy);
             return true;
@@ -8901,6 +8934,10 @@ bool getTextureParameterFloat(const GLTextureParameters& params, GLenum pname, G
     }
     if (pname == GL_TEXTURE_LOD_BIAS) {
         values[0] = params.lodBias;
+        return true;
+    }
+    if (pname == GL_TEXTURE_PRIORITY) {
+        values[0] = params.priority;
         return true;
     }
     if (pname == GL_TEXTURE_MAX_ANISOTROPY) {
@@ -35825,6 +35862,7 @@ struct GLContext::Impl {
             UseProgramStages,
             UniformBlockBinding,
             ClearBuffer,
+            Callback,
         };
         Kind kind = Kind::Clear;
         GLenum enumValue = 0;
@@ -35857,6 +35895,7 @@ struct GLContext::Impl {
         std::vector<GLuint> uniformUInts;
         std::vector<GLdouble> uniformDoubles;
         std::vector<ImmediateModeVertex> drawVertices;
+        std::function<void(GLContext&)> callback;
     };
     struct DisplayListObject {
         std::vector<DisplayListCommand> commands;
@@ -35940,9 +35979,13 @@ struct GLContext::Impl {
         std::array<GLenum, 3> operandRGB = {GL_SRC_COLOR, GL_SRC_COLOR, GL_SRC_ALPHA};
         std::array<GLenum, 3> operandAlpha = {GL_SRC_ALPHA, GL_SRC_ALPHA, GL_SRC_ALPHA};
         float color[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float lodBias = 0.0f;
+        GLboolean coordReplace = GL_FALSE;
     };
     std::array<FixedFunctionTexGenCoord, 4> texGen{};
+    std::array<std::array<FixedFunctionTexGenCoord, 4>, MatrixStateMirror::kMaxTextureUnits> texGenUnits{};
     FixedFunctionTexEnvState texEnv;
+    std::array<FixedFunctionTexEnvState, MatrixStateMirror::kMaxTextureUnits> texEnvUnits{};
     std::array<std::array<double, 4>, 8> clipPlanes{};
     float accumClearColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     // GL 4.2 — image load/store unit bindings.

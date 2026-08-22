@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <source_location>
 #include <string>
@@ -737,6 +738,7 @@ public:
     bool recordDisplayListClearBufferiv(GLenum buffer, GLint drawbuffer, const GLint* value);
     bool recordDisplayListClearBufferuiv(GLenum buffer, GLint drawbuffer, const GLuint* value);
     bool recordDisplayListClearBufferfi(GLenum buffer, GLint drawbuffer, GLfloat depth, GLint stencil);
+    bool recordDisplayListCallback(std::function<void(GLContext&)> callback);
     bool recordDisplayListClientArrayDraw(GLenum mode, GLint first, GLsizei count, const void* indices, GLenum indexType, const char* debugLabel);
     bool recordDisplayListUseProgramStages(GLuint pipeline, GLbitfield stages, GLuint program);
     bool recordDisplayListUniformBlockBinding(GLuint program, GLuint uniformBlockIndex, GLuint uniformBlockBinding);
@@ -760,7 +762,12 @@ public:
     void setNormalCompat(GLfloat x, GLfloat y, GLfloat z);
     void setClipPlaneCompat(GLenum plane, const GLdouble* equation);
     void setTexEnvFloatCompat(GLenum target, GLenum pname, const GLfloat* params);
+    bool getTexEnvFloatCompat(GLenum target, GLenum pname, GLfloat* params);
+    bool getTexEnvIntegerCompat(GLenum target, GLenum pname, GLint* params);
     void setTexGenFloatCompat(GLenum coord, GLenum pname, const GLfloat* params);
+    bool getTexGenFloatCompat(GLenum coord, GLenum pname, GLfloat* params);
+    bool getTexGenIntegerCompat(GLenum coord, GLenum pname, GLint* params);
+    bool getTexGenDoubleCompat(GLenum coord, GLenum pname, GLdouble* params);
     void setAccumClearCompat(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha);
     bool accumCompat(GLenum op, GLfloat value);
     bool bitmapCompat(GLsizei width, GLsizei height, GLfloat xorig, GLfloat yorig, GLfloat xmove, GLfloat ymove, const GLubyte* bitmap);

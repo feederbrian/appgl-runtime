@@ -27,6 +27,18 @@
 #ifndef GL_CLIENT_ACTIVE_TEXTURE
 #define GL_CLIENT_ACTIVE_TEXTURE 0x84E1
 #endif
+#ifndef GL_TEXTURE_GEN_S
+#define GL_TEXTURE_GEN_S 0x0C60
+#endif
+#ifndef GL_TEXTURE_GEN_T
+#define GL_TEXTURE_GEN_T 0x0C61
+#endif
+#ifndef GL_TEXTURE_GEN_R
+#define GL_TEXTURE_GEN_R 0x0C62
+#endif
+#ifndef GL_TEXTURE_GEN_Q
+#define GL_TEXTURE_GEN_Q 0x0C63
+#endif
 // R1.0-c item #14 — compat antialiasing/stipple state. See the matching
 // allowlist entries in AppGLRuntime.cpp (isValidEnableCap / isValidHintTarget).
 #ifndef GL_POINT_SMOOTH
@@ -130,6 +142,23 @@ void writeBoolean4(Destination* out, const std::array<GLboolean, 4>& values) {
     out[1] = static_cast<Destination>(values[1]);
     out[2] = static_cast<Destination>(values[2]);
     out[3] = static_cast<Destination>(values[3]);
+}
+
+bool isTextureUnitEnableCap(GLenum cap) {
+    switch (cap) {
+        case GL_TEXTURE_1D:
+        case GL_TEXTURE_2D:
+        case GL_TEXTURE_3D:
+        case GL_TEXTURE_CUBE_MAP:
+        case GL_TEXTURE_RECTANGLE:
+        case GL_TEXTURE_GEN_S:
+        case GL_TEXTURE_GEN_T:
+        case GL_TEXTURE_GEN_R:
+        case GL_TEXTURE_GEN_Q:
+            return true;
+        default:
+            return false;
+    }
 }
 
 template <typename Destination>
@@ -1195,6 +1224,9 @@ std::uint32_t dirtyBitsForCap(GLenum cap) {
 void GLStateTracker::enable(GLenum cap) {
     const bool wasEnabled = enabledCaps_.contains(cap);
     enabledCaps_.insert(cap);
+    if (isTextureUnitEnableCap(cap)) {
+        textureUnits_[activeTextureUnit_].enabledCaps.insert(cap);
+    }
     if (!wasEnabled) {
         if (cap == GL_ALPHA_TEST) {
             markDirty(DirtyBit::Program);
@@ -1211,7 +1243,21 @@ void GLStateTracker::enable(GLenum cap) {
 
 void GLStateTracker::disable(GLenum cap) {
     const bool wasEnabled = enabledCaps_.contains(cap);
-    enabledCaps_.erase(cap);
+    if (isTextureUnitEnableCap(cap)) {
+        textureUnits_[activeTextureUnit_].enabledCaps.erase(cap);
+        bool anyUnitEnabled = false;
+        for (const auto& unit : textureUnits_) {
+            if (unit.enabledCaps.contains(cap)) {
+                anyUnitEnabled = true;
+                break;
+            }
+        }
+        if (!anyUnitEnabled) {
+            enabledCaps_.erase(cap);
+        }
+    } else {
+        enabledCaps_.erase(cap);
+    }
     if (wasEnabled) {
         if (cap == GL_ALPHA_TEST) {
             markDirty(DirtyBit::Program);
@@ -1234,6 +1280,37 @@ bool GLStateTracker::isEnabled(GLenum cap) const {
         return indexedScissorTest_[0];
     }
     return enabledCaps_.contains(cap);
+}
+
+void GLStateTracker::setTextureEnableIndexed(GLenum cap, GLuint unit, bool enabled) {
+    if (!isTextureUnitEnableCap(cap) || unit >= textureUnits_.size()) {
+        return;
+    }
+    if (enabled) {
+        textureUnits_[unit].enabledCaps.insert(cap);
+        enabledCaps_.insert(cap);
+    } else {
+        textureUnits_[unit].enabledCaps.erase(cap);
+        bool anyUnitEnabled = false;
+        for (const auto& textureUnit : textureUnits_) {
+            if (textureUnit.enabledCaps.contains(cap)) {
+                anyUnitEnabled = true;
+                break;
+            }
+        }
+        if (!anyUnitEnabled) {
+            enabledCaps_.erase(cap);
+        }
+    }
+    bumpDomain(kDomainTexture);
+    markDirty(DirtyBit::Program);
+}
+
+bool GLStateTracker::isTextureEnableIndexed(GLenum cap, GLuint unit) const {
+    if (!isTextureUnitEnableCap(cap) || unit >= textureUnits_.size()) {
+        return false;
+    }
+    return textureUnits_[unit].enabledCaps.contains(cap);
 }
 
 void GLStateTracker::setScissorTestIndexed(GLuint index, bool enabled) {

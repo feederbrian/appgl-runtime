@@ -435,46 +435,6 @@ extern "C" void APIENTRY glGetPolygonStipple(GLubyte *mask) {
     return;
 }
 
-extern "C" void APIENTRY glGetTexEnvfv(GLenum target, GLenum pname, GLfloat *params) {
-    (void)target;
-    (void)pname;
-    (void)params;
-    appgl::Runtime::shared().recordFixedFunctionStub("glGetTexEnvfv");
-    return;
-}
-
-extern "C" void APIENTRY glGetTexEnviv(GLenum target, GLenum pname, GLint *params) {
-    (void)target;
-    (void)pname;
-    (void)params;
-    appgl::Runtime::shared().recordFixedFunctionStub("glGetTexEnviv");
-    return;
-}
-
-extern "C" void APIENTRY glGetTexGendv(GLenum coord, GLenum pname, GLdouble *params) {
-    (void)coord;
-    (void)pname;
-    (void)params;
-    appgl::Runtime::shared().recordFixedFunctionStub("glGetTexGendv");
-    return;
-}
-
-extern "C" void APIENTRY glGetTexGenfv(GLenum coord, GLenum pname, GLfloat *params) {
-    (void)coord;
-    (void)pname;
-    (void)params;
-    appgl::Runtime::shared().recordFixedFunctionStub("glGetTexGenfv");
-    return;
-}
-
-extern "C" void APIENTRY glGetTexGeniv(GLenum coord, GLenum pname, GLint *params) {
-    (void)coord;
-    (void)pname;
-    (void)params;
-    appgl::Runtime::shared().recordFixedFunctionStub("glGetTexGeniv");
-    return;
-}
-
 extern "C" void APIENTRY glGetnColorTable(GLenum target, GLenum format, GLenum type, GLsizei bufSize, void *table) {
     (void)target;
     (void)format;

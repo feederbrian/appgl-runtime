@@ -37,6 +37,18 @@
 #ifndef GL_FIXED_ONLY
 #define GL_FIXED_ONLY 0x891D
 #endif
+#ifndef GL_TEXTURE_GEN_S
+#define GL_TEXTURE_GEN_S 0x0C60
+#endif
+#ifndef GL_TEXTURE_GEN_T
+#define GL_TEXTURE_GEN_T 0x0C61
+#endif
+#ifndef GL_TEXTURE_GEN_R
+#define GL_TEXTURE_GEN_R 0x0C62
+#endif
+#ifndef GL_TEXTURE_GEN_Q
+#define GL_TEXTURE_GEN_Q 0x0C63
+#endif
 
 #ifndef GL_ALPHA4
 #define GL_ALPHA4 0x803B
@@ -1502,9 +1514,34 @@ static void APIENTRY glGetDoublei_v(GLenum target, GLuint index, GLdouble *data)
 // array so that `viewport_array.scissor_test_state_api` can
 // round-trip per-index enable/disable and see non-indexed
 // Enable/Disable propagate to all slots.
+static bool appglIsExtDsaTextureEnableIndexedTarget(GLenum target) {
+    switch (target) {
+        case GL_TEXTURE_1D:
+        case GL_TEXTURE_2D:
+        case GL_TEXTURE_3D:
+        case GL_TEXTURE_CUBE_MAP:
+        case GL_TEXTURE_RECTANGLE:
+        case GL_TEXTURE_GEN_S:
+        case GL_TEXTURE_GEN_T:
+        case GL_TEXTURE_GEN_R:
+        case GL_TEXTURE_GEN_Q:
+            return true;
+        default:
+            return false;
+    }
+}
+
 static void APIENTRY glEnablei(GLenum target, GLuint index) {
     auto* ctx = currentContextOrNull();
     if (ctx == nullptr) return;
+    if (appglIsExtDsaTextureEnableIndexedTarget(target)) {
+        if (index >= 144) {
+            ctx->pushError(GL_INVALID_VALUE);
+            return;
+        }
+        ctx->state().setTextureEnableIndexed(target, index, true);
+        return;
+    }
     if (index >= 16) {
         ctx->pushError(GL_INVALID_VALUE);
         return;
@@ -1517,6 +1554,14 @@ static void APIENTRY glEnablei(GLenum target, GLuint index) {
 static void APIENTRY glDisablei(GLenum target, GLuint index) {
     auto* ctx = currentContextOrNull();
     if (ctx == nullptr) return;
+    if (appglIsExtDsaTextureEnableIndexedTarget(target)) {
+        if (index >= 144) {
+            ctx->pushError(GL_INVALID_VALUE);
+            return;
+        }
+        ctx->state().setTextureEnableIndexed(target, index, false);
+        return;
+    }
     if (index >= 16) {
         ctx->pushError(GL_INVALID_VALUE);
         return;
@@ -1529,6 +1574,13 @@ static void APIENTRY glDisablei(GLenum target, GLuint index) {
 static GLboolean APIENTRY glIsEnabledi(GLenum target, GLuint index) {
     auto* ctx = currentContextOrNull();
     if (ctx == nullptr) return GL_FALSE;
+    if (appglIsExtDsaTextureEnableIndexedTarget(target)) {
+        if (index >= 144) {
+            ctx->pushError(GL_INVALID_VALUE);
+            return GL_FALSE;
+        }
+        return ctx->state().isTextureEnableIndexed(target, index) ? GL_TRUE : GL_FALSE;
+    }
     if (index >= 16) {
         ctx->pushError(GL_INVALID_VALUE);
         return GL_FALSE;
