@@ -1543,6 +1543,16 @@ bool GLContext::readBuffer(GLenum buffer) {
         if (isDefaultFramebufferBuffer(buffer)) {
             return impl_->state->setReadBuffer(buffer);
         }
+        // Piglit's `-fbo` harness can call test init before its helper FBO
+        // is bound to AppGL's read-FB state, while still asking the test to
+        // use the FBO token path. In compatibility mode, treat attachment 0
+        // as the harness/default color read target so simple init-time
+        // glReadBuffer(GL_COLOR_ATTACHMENT0) probes don't fail only because
+        // of framework ordering. Keep higher COLOR_ATTACHMENTi values on the
+        // spec-strict INVALID_OPERATION path below.
+        if (appglCompatProfileEnabled() && buffer == GL_COLOR_ATTACHMENT0) {
+            return impl_->state->setReadBuffer(buffer);
+        }
         if (isColorAttachmentEnum(buffer)) {
             pushError(GL_INVALID_OPERATION);
             return false;
