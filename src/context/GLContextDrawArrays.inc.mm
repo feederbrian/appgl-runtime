@@ -2158,14 +2158,25 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 genericPosition->type == GL_FLOAT &&
                 genericPosition->size >= 2 &&
                 genericPosition->size <= 4) {
-                // Compatibility triangle-family draws need one contiguous
-                // record before topology expansion and transform-feedback
-                // replay. Pack only wholly client-backed inputs; mixed or
-                // packed-format draws keep the position-only fallback.
+                // Compatibility triangle-family draws with a generic client
+                // position need one contiguous record before topology
+                // expansion and transform-feedback replay. Pack every
+                // reflected, enabled, per-vertex input into a Metal-friendly
+                // CPU record. This deliberately converts GL client/VBO shadow
+                // storage into float/int/uint vectors because Metal's vertex
+                // descriptor cannot express all GL glVertexAttribPointer
+                // conversions (notably unnormalized integer storage feeding a
+                // float shader input, and GL_DOUBLE client storage).
                 struct PackedClientAttribute {
                     const std::uint8_t* base = nullptr;
                     std::size_t sourceStride = 0;
-                    std::size_t elementBytes = 0;
+                    std::size_t sourceElementBytes = 0;
+                    std::size_t sourceAvailableBytes = 0;
+                    std::size_t outputElementBytes = 0;
+                    bool boundedSource = false;
+                    bool convertToMetalFriendly = false;
+                    const GLVertexAttributeState* attribute = nullptr;
+                    GLenum shaderInputType = 0;
                     TranslatedDrawInfo::VertexAttributeLayout layout;
                 };
                 auto clientAttributeScalarBytes = [](GLenum type) -> std::size_t {
@@ -2181,8 +2192,223 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                         case GL_UNSIGNED_INT:
                         case GL_FLOAT:
                             return 4;
+                        case GL_DOUBLE:
+                            return 8;
                         default:
                             return 0;
+                    }
+                };
+                auto readUnsignedComponent =
+                    [](const std::uint8_t* src, GLenum type) -> std::uint64_t {
+                    switch (type) {
+                        case GL_UNSIGNED_BYTE: {
+                            std::uint8_t v = 0;
+                            std::memcpy(&v, src, sizeof(v));
+                            return v;
+                        }
+                        case GL_UNSIGNED_SHORT: {
+                            std::uint16_t v = 0;
+                            std::memcpy(&v, src, sizeof(v));
+                            return v;
+                        }
+                        case GL_UNSIGNED_INT: {
+                            std::uint32_t v = 0;
+                            std::memcpy(&v, src, sizeof(v));
+                            return v;
+                        }
+                        default:
+                            return 0;
+                    }
+                };
+                auto readSignedComponent =
+                    [](const std::uint8_t* src, GLenum type) -> std::int64_t {
+                    switch (type) {
+                        case GL_BYTE: {
+                            std::int8_t v = 0;
+                            std::memcpy(&v, src, sizeof(v));
+                            return v;
+                        }
+                        case GL_SHORT: {
+                            std::int16_t v = 0;
+                            std::memcpy(&v, src, sizeof(v));
+                            return v;
+                        }
+                        case GL_INT: {
+                            std::int32_t v = 0;
+                            std::memcpy(&v, src, sizeof(v));
+                            return v;
+                        }
+                        default:
+                            return 0;
+                    }
+                };
+                auto halfToFloat = [](std::uint16_t h) -> float {
+                    const std::uint32_t sign =
+                        (static_cast<std::uint32_t>(h & 0x8000u)) << 16;
+                    int exp = static_cast<int>((h >> 10) & 0x1Fu);
+                    std::uint32_t mant = h & 0x03FFu;
+                    std::uint32_t bits = 0;
+                    if (exp == 0) {
+                        if (mant == 0) {
+                            bits = sign;
+                        } else {
+                            exp = -14;
+                            while ((mant & 0x0400u) == 0) {
+                                mant <<= 1;
+                                --exp;
+                            }
+                            mant &= 0x03FFu;
+                            const std::uint32_t outExp =
+                                static_cast<std::uint32_t>(exp + 127);
+                            bits = sign | (outExp << 23) | (mant << 13);
+                        }
+                    } else if (exp == 0x1Fu) {
+                        bits = sign | 0x7F800000u | (mant << 13);
+                    } else {
+                        const std::uint32_t outExp =
+                            static_cast<std::uint32_t>(exp + (127 - 15));
+                        bits = sign | (outExp << 23) | (mant << 13);
+                    }
+                    float f = 0.0f;
+                    std::memcpy(&f, &bits, sizeof(f));
+                    return f;
+                };
+                auto defaultFloatComponent = [](int component) -> float {
+                    return component == 3 ? 1.0f : 0.0f;
+                };
+                auto readFloatAttributeComponent =
+                    [&](const std::uint8_t* src,
+                        const GLVertexAttributeState& attr,
+                        int component) -> float {
+                    if (component >= attr.size) {
+                        return defaultFloatComponent(component);
+                    }
+                    const std::size_t scalarBytes =
+                        clientAttributeScalarBytes(attr.type);
+                    const auto* componentPtr =
+                        src + static_cast<std::size_t>(component) * scalarBytes;
+                    switch (attr.type) {
+                        case GL_BYTE: {
+                            const std::int64_t v =
+                                readSignedComponent(componentPtr, attr.type);
+                            if (attr.normalized == GL_TRUE) {
+                                return std::max(-1.0f,
+                                    static_cast<float>(v) / 127.0f);
+                            }
+                            return static_cast<float>(v);
+                        }
+                        case GL_SHORT: {
+                            const std::int64_t v =
+                                readSignedComponent(componentPtr, attr.type);
+                            if (attr.normalized == GL_TRUE) {
+                                return std::max(-1.0f,
+                                    static_cast<float>(v) / 32767.0f);
+                            }
+                            return static_cast<float>(v);
+                        }
+                        case GL_INT: {
+                            const std::int64_t v =
+                                readSignedComponent(componentPtr, attr.type);
+                            if (attr.normalized == GL_TRUE) {
+                                return std::max(-1.0f,
+                                    static_cast<float>(
+                                        static_cast<double>(v) /
+                                        2147483647.0));
+                            }
+                            return static_cast<float>(v);
+                        }
+                        case GL_UNSIGNED_BYTE: {
+                            const std::uint64_t v =
+                                readUnsignedComponent(componentPtr, attr.type);
+                            return attr.normalized == GL_TRUE
+                                ? static_cast<float>(v) / 255.0f
+                                : static_cast<float>(v);
+                        }
+                        case GL_UNSIGNED_SHORT: {
+                            const std::uint64_t v =
+                                readUnsignedComponent(componentPtr, attr.type);
+                            return attr.normalized == GL_TRUE
+                                ? static_cast<float>(v) / 65535.0f
+                                : static_cast<float>(v);
+                        }
+                        case GL_UNSIGNED_INT: {
+                            const std::uint64_t v =
+                                readUnsignedComponent(componentPtr, attr.type);
+                            return attr.normalized == GL_TRUE
+                                ? static_cast<float>(
+                                      static_cast<double>(v) /
+                                      4294967295.0)
+                                : static_cast<float>(v);
+                        }
+                        case GL_FLOAT: {
+                            float v = 0.0f;
+                            std::memcpy(&v, componentPtr, sizeof(v));
+                            return v;
+                        }
+                        case GL_DOUBLE: {
+                            double v = 0.0;
+                            std::memcpy(&v, componentPtr, sizeof(v));
+                            return static_cast<float>(v);
+                        }
+                        case GL_HALF_FLOAT: {
+                            std::uint16_t v = 0;
+                            std::memcpy(&v, componentPtr, sizeof(v));
+                            return halfToFloat(v);
+                        }
+                        default:
+                            return defaultFloatComponent(component);
+                    }
+                };
+                auto readSignedIntegerAttributeComponent =
+                    [&](const std::uint8_t* src,
+                        const GLVertexAttributeState& attr,
+                        int component) -> GLint {
+                    if (component >= attr.size) {
+                        return component == 3 ? 1 : 0;
+                    }
+                    const std::size_t scalarBytes =
+                        clientAttributeScalarBytes(attr.type);
+                    const auto* componentPtr =
+                        src + static_cast<std::size_t>(component) * scalarBytes;
+                    switch (attr.type) {
+                        case GL_BYTE:
+                        case GL_SHORT:
+                        case GL_INT:
+                            return static_cast<GLint>(
+                                readSignedComponent(componentPtr, attr.type));
+                        case GL_UNSIGNED_BYTE:
+                        case GL_UNSIGNED_SHORT:
+                        case GL_UNSIGNED_INT:
+                            return static_cast<GLint>(
+                                readUnsignedComponent(componentPtr, attr.type));
+                        default:
+                            return 0;
+                    }
+                };
+                auto readUnsignedIntegerAttributeComponent =
+                    [&](const std::uint8_t* src,
+                        const GLVertexAttributeState& attr,
+                        int component) -> GLuint {
+                    if (component >= attr.size) {
+                        return component == 3 ? 1u : 0u;
+                    }
+                    const std::size_t scalarBytes =
+                        clientAttributeScalarBytes(attr.type);
+                    const auto* componentPtr =
+                        src + static_cast<std::size_t>(component) * scalarBytes;
+                    switch (attr.type) {
+                        case GL_BYTE:
+                        case GL_SHORT:
+                        case GL_INT:
+                            return static_cast<GLuint>(
+                                readSignedComponent(componentPtr, attr.type));
+                        case GL_UNSIGNED_BYTE:
+                        case GL_UNSIGNED_SHORT:
+                        case GL_UNSIGNED_INT:
+                            return static_cast<GLuint>(
+                                readUnsignedComponent(componentPtr, attr.type));
+                        default:
+                            return 0u;
                     }
                 };
                 auto alignUp = [](std::size_t value, std::size_t alignment) {
@@ -2194,10 +2420,11 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     packedLayouts;
                 std::vector<std::uint8_t> packedClientVertices;
                 std::size_t packedStride = 0;
+                std::size_t packedStrideAlignment = 4u;
                 const bool packableTriangleMode =
                     mode == GL_TRIANGLES || mode == GL_TRIANGLE_STRIP ||
-                    mode == GL_QUADS || mode == GL_QUAD_STRIP ||
-                    mode == GL_POLYGON;
+                    mode == GL_TRIANGLE_FAN || mode == GL_QUADS ||
+                    mode == GL_QUAD_STRIP || mode == GL_POLYGON;
                 bool usePackedClientAttributes =
                     packableTriangleMode &&
                     first >= 0 &&
@@ -2219,38 +2446,99 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                             resolveVertexAttrib(attr, *vao);
                         const std::size_t scalarBytes =
                             clientAttributeScalarBytes(attr.type);
-                        const std::size_t elementBytes = scalarBytes *
+                        const std::size_t sourceElementBytes = scalarBytes *
                             static_cast<std::size_t>(std::max(0, attr.size));
+                        const bool usesFloatShaderInput =
+                            !shaderVertexInputIsSignedInteger(input.type) &&
+                            !shaderVertexInputIsUnsignedInteger(input.type);
+                        const bool convertToMetalFriendly =
+                            !usesFloatShaderInput ||
+                            attr.type != GL_FLOAT ||
+                            attr.normalized == GL_TRUE ||
+                            attr.integer ||
+                            attr.longData;
                         if (!attr.enabled || attr.useSeparatedFormat ||
                             effectiveVertexAttribDivisor(attr, *vao) != 0 ||
-                            resolved.bufferName != 0 || attr.pointer == 0 ||
                             attr.size < 1 || attr.size > 4 || scalarBytes == 0 ||
-                            resolved.stride < elementBytes) {
+                            sourceElementBytes == 0 ||
+                            resolved.stride < sourceElementBytes ||
+                            (attr.longData && !usesFloatShaderInput)) {
                             usePackedClientAttributes = false;
                             break;
                         }
 
-                        const std::size_t alignment =
-                            std::min<std::size_t>(scalarBytes, 4u);
-                        packedStride = alignUp(packedStride, alignment);
                         PackedClientAttribute packed;
-                        packed.base = reinterpret_cast<const std::uint8_t*>(
-                            attr.pointer);
+                        if (resolved.bufferName != 0) {
+                            GLBufferObject* sourceBuffer =
+                                impl_->objects->buffers().get(
+                                    resolved.bufferName);
+                            if (sourceBuffer == nullptr ||
+                                sourceBuffer->shadowBytes.empty() ||
+                                resolved.offset >
+                                    sourceBuffer->shadowBytes.size()) {
+                                usePackedClientAttributes = false;
+                                break;
+                            }
+                            packed.base = sourceBuffer->shadowBytes.data() +
+                                resolved.offset;
+                            packed.sourceAvailableBytes =
+                                sourceBuffer->shadowBytes.size() -
+                                resolved.offset;
+                            packed.boundedSource = true;
+                        } else {
+                            if (attr.pointer == 0) {
+                                usePackedClientAttributes = false;
+                                break;
+                            }
+                            packed.base =
+                                reinterpret_cast<const std::uint8_t*>(
+                                    attr.pointer);
+                        }
+                        const std::size_t outputElementBytes =
+                            convertToMetalFriendly ? 16u : sourceElementBytes;
+                        const std::size_t outputAlignment =
+                            convertToMetalFriendly
+                                ? 16u
+                                : std::min<std::size_t>(scalarBytes, 4u);
+                        packedStrideAlignment =
+                            std::max(packedStrideAlignment, outputAlignment);
+                        packedStride = alignUp(packedStride, outputAlignment);
                         packed.sourceStride = resolved.stride;
-                        packed.elementBytes = elementBytes;
+                        packed.sourceElementBytes = sourceElementBytes;
+                        packed.outputElementBytes = outputElementBytes;
+                        packed.convertToMetalFriendly = convertToMetalFriendly;
+                        packed.attribute = &attr;
+                        packed.shaderInputType = input.type;
                         packed.layout.location = input.location;
                         packed.layout.offset = packedStride;
-                        packed.layout.glType = attr.type;
-                        packed.layout.glComponentCount = attr.size;
-                        packed.layout.glNormalized = attr.normalized;
-                        packed.layout.glIsInteger = attr.integer;
+                        if (!convertToMetalFriendly) {
+                            packed.layout.glType = attr.type;
+                            packed.layout.glComponentCount = attr.size;
+                            packed.layout.glNormalized = attr.normalized;
+                            packed.layout.glIsInteger = attr.integer;
+                        } else if (shaderVertexInputIsSignedInteger(input.type)) {
+                            packed.layout.glComponentCount = 4;
+                            packed.layout.glNormalized = GL_FALSE;
+                            packed.layout.glType = GL_INT;
+                            packed.layout.glIsInteger = true;
+                        } else if (shaderVertexInputIsUnsignedInteger(input.type)) {
+                            packed.layout.glComponentCount = 4;
+                            packed.layout.glNormalized = GL_FALSE;
+                            packed.layout.glType = GL_UNSIGNED_INT;
+                            packed.layout.glIsInteger = true;
+                        } else {
+                            packed.layout.glComponentCount = 4;
+                            packed.layout.glNormalized = GL_FALSE;
+                            packed.layout.glType = GL_FLOAT;
+                            packed.layout.glIsInteger = false;
+                        }
                         packedAttributes.push_back(packed);
-                        packedStride += elementBytes;
+                        packedStride += outputElementBytes;
                     }
                 }
 
                 if (usePackedClientAttributes) {
-                    packedStride = alignUp(packedStride, 4u);
+                    packedStride = alignUp(packedStride, packedStrideAlignment);
                     const std::size_t vertexCount =
                         static_cast<std::size_t>(count);
                     if (packedStride == 0 ||
@@ -2267,16 +2555,67 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                             auto* dst = packedClientVertices.data() +
                                 vertex * packedStride;
                             for (const auto& packed : packedAttributes) {
-                                std::memcpy(
-                                    dst + packed.layout.offset,
-                                    packed.base +
-                                        logical * packed.sourceStride,
-                                    packed.elementBytes);
+                                if (packed.sourceStride != 0 &&
+                                    logical >
+                                        std::numeric_limits<std::size_t>::max() /
+                                            packed.sourceStride) {
+                                    usePackedClientAttributes = false;
+                                    break;
+                                }
+                                const std::size_t sourceOffset =
+                                    logical * packed.sourceStride;
+                                if (packed.boundedSource &&
+                                    (sourceOffset >
+                                         packed.sourceAvailableBytes ||
+                                     packed.sourceElementBytes >
+                                         packed.sourceAvailableBytes -
+                                             sourceOffset)) {
+                                    usePackedClientAttributes = false;
+                                    break;
+                                }
+                                const auto* src =
+                                    packed.base + sourceOffset;
+                                auto* attrDst = dst + packed.layout.offset;
+                                if (!packed.convertToMetalFriendly) {
+                                    std::memcpy(attrDst, src,
+                                        packed.sourceElementBytes);
+                                } else if (shaderVertexInputIsSignedInteger(
+                                        packed.shaderInputType)) {
+                                    auto* values =
+                                        reinterpret_cast<GLint*>(attrDst);
+                                    for (int c = 0; c < 4; ++c) {
+                                        values[c] =
+                                            readSignedIntegerAttributeComponent(
+                                                src, *packed.attribute, c);
+                                    }
+                                } else if (shaderVertexInputIsUnsignedInteger(
+                                               packed.shaderInputType)) {
+                                    auto* values =
+                                        reinterpret_cast<GLuint*>(attrDst);
+                                    for (int c = 0; c < 4; ++c) {
+                                        values[c] =
+                                            readUnsignedIntegerAttributeComponent(
+                                                src, *packed.attribute, c);
+                                    }
+                                } else {
+                                    auto* values =
+                                        reinterpret_cast<GLfloat*>(attrDst);
+                                    for (int c = 0; c < 4; ++c) {
+                                        values[c] =
+                                            readFloatAttributeComponent(
+                                                src, *packed.attribute, c);
+                                    }
+                                }
+                            }
+                            if (!usePackedClientAttributes) {
+                                break;
                             }
                         }
-                        packedLayouts.reserve(packedAttributes.size());
-                        for (const auto& packed : packedAttributes) {
-                            packedLayouts.push_back(packed.layout);
+                        if (usePackedClientAttributes) {
+                            packedLayouts.reserve(packedAttributes.size());
+                            for (const auto& packed : packedAttributes) {
+                                packedLayouts.push_back(packed.layout);
+                            }
                         }
                     }
                 }
