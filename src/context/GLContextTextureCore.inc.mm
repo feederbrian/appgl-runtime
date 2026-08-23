@@ -3866,6 +3866,7 @@ bool GLContext::texParameterInteger(GLenum target, GLenum pname, const GLint* pa
         pname == GL_TEXTURE_SWIZZLE_B || pname == GL_TEXTURE_SWIZZLE_A ||
         pname == GL_TEXTURE_SWIZZLE_RGBA ||
         pname == GL_DEPTH_STENCIL_TEXTURE_MODE ||
+        pname == GL_DEPTH_TEXTURE_MODE ||
         pname == GL_TEXTURE_BASE_LEVEL ||
         pname == GL_TEXTURE_MAX_LEVEL) {
         object->swizzleDirty = true;
@@ -4051,9 +4052,13 @@ bool GLContext::texParameterFloat(GLenum target, GLenum pname, const GLfloat* pa
     // fields (lod clamps, border color) so the cached sampler must
     // rebuild on the next draw.
     object->samplerDirty = true;
-    if (pname == GL_TEXTURE_BASE_LEVEL ||
+    if (pname == GL_DEPTH_TEXTURE_MODE ||
+        pname == GL_TEXTURE_BASE_LEVEL ||
         pname == GL_TEXTURE_MAX_LEVEL) {
         object->swizzleDirty = true;
+    }
+    if (pname == GL_TEXTURE_BASE_LEVEL ||
+        pname == GL_TEXTURE_MAX_LEVEL) {
         const GLuint textureName = impl_->state != nullptr
             ? impl_->state->boundTexture(target)
             : 0u;

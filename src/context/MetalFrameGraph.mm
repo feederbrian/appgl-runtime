@@ -19237,12 +19237,11 @@ static float4 appgl_immediate_expand_combine_sample(
     constexpr uint kBaseLuminance = 2u;
     constexpr uint kBaseIntensity = 4u;
     constexpr uint kBaseRGB = 5u;
-    const float depth = sample.r;
     switch (textureState.baseClass) {
-        case kBaseAlpha: return float4(1.0f, 1.0f, 1.0f, depth);
-        case kBaseLuminance: return float4(depth, depth, depth, 1.0f);
-        case kBaseIntensity: return float4(depth);
-        case kBaseRGB: return float4(depth, 0.0f, 0.0f, 1.0f);
+        case kBaseAlpha: return float4(0.0f, 0.0f, 0.0f, sample.a);
+        case kBaseLuminance: return float4(sample.r, sample.r, sample.r, 1.0f);
+        case kBaseIntensity: return float4(sample.r);
+        case kBaseRGB: return float4(sample.r, 0.0f, 0.0f, 1.0f);
         default: return sample;
     }
 }

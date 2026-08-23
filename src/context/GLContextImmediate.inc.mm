@@ -2438,7 +2438,8 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         std::uint8_t out[4] = {};
         appglImmediateApplyTextureEnv(
             impl_->texEnv.mode,
-            appglImmediateTextureBaseClass(image.desc.internalFormat),
+            appglImmediateTextureBaseClass(image.desc.internalFormat,
+                                           &texture->params),
             rgba,
             texel,
             envColor,
@@ -7893,20 +7894,215 @@ void GLContext::endImmediate() {
         info.scissorHeight = sc.height;
     }
 
+    auto paintImmediateDepthFilledRectToShadow = [&]() -> bool {
+        if (!appglCompatProfileEnabled() ||
+            impl_->state->boundDrawFramebuffer() != 0 ||
+            drawMode != GL_TRIANGLES ||
+            drawVerts == nullptr ||
+            drawCount < 3 ||
+            impl_->state->isEnabled(GL_STENCIL_TEST) ||
+            polygonOffsetEnabledForBatch ||
+            !impl_->state->isEnabled(GL_DEPTH_TEST)) {
+            return false;
+        }
+        if (impl_->state->depthState().writeMask == GL_FALSE) {
+            return impl_->defaultFramebufferDepthShadowValid;
+        }
+        impl_->ensureDefaultFramebufferDepthStencilShadow();
+        if (!impl_->defaultFramebufferDepthShadowValid ||
+            impl_->defaultFramebufferDepth32.empty()) {
+            return false;
+        }
+        const auto& vp = impl_->state->viewport();
+        if (vp.width <= 0 || vp.height <= 0) {
+            return false;
+        }
+        const auto& dr = impl_->state->depthRange();
+        struct WindowVertex {
+            float x = 0.0f;
+            float y = 0.0f;
+            float z = 0.0f;
+            bool ok = false;
+        };
+        auto toWindow = [&](const Impl::ImmediateModeVertex& src) {
+            WindowVertex out;
+            float clip[4] = {};
+            for (int row = 0; row < 4; ++row) {
+                clip[row] =
+                    drawMvp.m[0 * 4 + row] * src.position[0] +
+                    drawMvp.m[1 * 4 + row] * src.position[1] +
+                    drawMvp.m[2 * 4 + row] * src.position[2] +
+                    drawMvp.m[3 * 4 + row] * src.position[3];
+            }
+            if (clip[3] == 0.0f ||
+                !std::isfinite(clip[0]) ||
+                !std::isfinite(clip[1]) ||
+                !std::isfinite(clip[2]) ||
+                !std::isfinite(clip[3])) {
+                return out;
+            }
+            const float invW = 1.0f / clip[3];
+            const float ndcX = clip[0] * invW;
+            const float ndcY = clip[1] * invW;
+            const float ndcZ = clip[2] * invW;
+            const GLenum clipDepthMode = impl_->state->clipDepthMode();
+            const float zClipMin =
+                clipDepthMode == GL_ZERO_TO_ONE ? 0.0f : -1.0f;
+            if (ndcZ < zClipMin || ndcZ > 1.0f) {
+                return out;
+            }
+            const double normalizedDepth =
+                clipDepthMode == GL_ZERO_TO_ONE
+                    ? static_cast<double>(ndcZ)
+                    : (static_cast<double>(ndcZ) + 1.0) * 0.5;
+            out.x = static_cast<float>(vp.x) +
+                (ndcX + 1.0f) * 0.5f *
+                static_cast<float>(vp.width);
+            out.y = appglClipControlWindowY(impl_->state->clipOrigin(),
+                                            vp.y,
+                                            vp.height,
+                                            ndcY);
+            out.z = static_cast<float>(
+                static_cast<double>(dr.nearValue) +
+                normalizedDepth *
+                    static_cast<double>(dr.farValue - dr.nearValue));
+            out.ok = true;
+            return out;
+        };
+        auto depthPasses = [&](GLfloat incoming, GLfloat current) {
+            switch (impl_->state->depthState().func) {
+                case GL_NEVER:    return false;
+                case GL_LESS:     return incoming < current;
+                case GL_LEQUAL:   return incoming <= current;
+                case GL_GREATER:  return incoming > current;
+                case GL_GEQUAL:   return incoming >= current;
+                case GL_EQUAL:    return incoming == current;
+                case GL_NOTEQUAL: return incoming != current;
+                case GL_ALWAYS:
+                default:          return true;
+            }
+        };
+        auto insideScissor = [&](GLint x, GLint y) {
+            if (!impl_->state->isEnabled(GL_SCISSOR_TEST)) {
+                return true;
+            }
+            const auto& sc = impl_->state->scissor();
+            return x >= sc.x && y >= sc.y &&
+                   x < sc.x + sc.width &&
+                   y < sc.y + sc.height;
+        };
+        auto edge = [](const WindowVertex& a,
+                       const WindowVertex& b,
+                       float x,
+                       float y) {
+            return (x - a.x) * (b.y - a.y) -
+                   (y - a.y) * (b.x - a.x);
+        };
+
+        bool touched = false;
+        for (std::size_t i = 0; i + 2 < drawCount; i += 3) {
+            const WindowVertex a = toWindow(drawVerts[i + 0]);
+            const WindowVertex b = toWindow(drawVerts[i + 1]);
+            const WindowVertex c = toWindow(drawVerts[i + 2]);
+            if (!a.ok || !b.ok || !c.ok) {
+                return false;
+            }
+            const float area = edge(a, b, c.x, c.y);
+            if (std::fabs(area) <= 1.0e-6f) {
+                continue;
+            }
+            const float minTriX = std::min({a.x, b.x, c.x});
+            const float maxTriX = std::max({a.x, b.x, c.x});
+            const float minTriY = std::min({a.y, b.y, c.y});
+            const float maxTriY = std::max({a.y, b.y, c.y});
+            GLint px0 = std::max<GLint>(
+                0, static_cast<GLint>(std::floor(minTriX)));
+            GLint px1 = std::min<GLint>(
+                impl_->defaultFramebufferDepthStencilShadowWidth,
+                static_cast<GLint>(std::ceil(maxTriX)));
+            GLint py0 = std::max<GLint>(
+                0, static_cast<GLint>(std::floor(minTriY)));
+            GLint py1 = std::min<GLint>(
+                impl_->defaultFramebufferDepthStencilShadowHeight,
+                static_cast<GLint>(std::ceil(maxTriY)));
+            if (px0 >= px1 || py0 >= py1) {
+                continue;
+            }
+            const std::uint64_t areaPixels =
+                static_cast<std::uint64_t>(px1 - px0) *
+                static_cast<std::uint64_t>(py1 - py0);
+            if (areaPixels > 65536u) {
+                return false;
+            }
+            for (GLint y = py0; y < py1; ++y) {
+                for (GLint x = px0; x < px1; ++x) {
+                    if (!insideScissor(x, y)) {
+                        continue;
+                    }
+                    const float sampleX = static_cast<float>(x) + 0.5f;
+                    const float sampleY = static_cast<float>(y) + 0.5f;
+                    const float ea = edge(b, c, sampleX, sampleY);
+                    const float eb = edge(c, a, sampleX, sampleY);
+                    const float ec = edge(a, b, sampleX, sampleY);
+                    const bool inside = area > 0.0f
+                        ? (ea >= -1.0e-5f &&
+                           eb >= -1.0e-5f &&
+                           ec >= -1.0e-5f)
+                        : (ea <= 1.0e-5f &&
+                           eb <= 1.0e-5f &&
+                           ec <= 1.0e-5f);
+                    if (!inside) {
+                        continue;
+                    }
+                    const float wa = ea / area;
+                    const float wb = eb / area;
+                    const float wc = ec / area;
+                    const GLfloat incomingDepth = std::clamp(
+                        a.z * wa + b.z * wb + c.z * wc,
+                        0.0f,
+                        1.0f);
+                    const std::size_t offset =
+                        static_cast<std::size_t>(y) *
+                        static_cast<std::size_t>(
+                            impl_->defaultFramebufferDepthStencilShadowWidth) +
+                        static_cast<std::size_t>(x);
+                    if (depthPasses(incomingDepth,
+                                    impl_->defaultFramebufferDepth32[offset])) {
+                        impl_->defaultFramebufferDepth32[offset] = incomingDepth;
+                        touched = true;
+                    }
+                }
+            }
+        }
+        if (touched) {
+            impl_->defaultFramebufferDepthShadowValid = true;
+        }
+        return touched;
+    };
+
     if (!impl_->materializeLazyFboCanonicalClearsForDrawFramebuffer()) {
         return;
     }
     const bool ok = impl_->frameGraph->encodeImmediateModeDraw(info);
     bool filledRectShadowPainted = false;
+    bool depthRectShadowPainted = false;
     if (ok) {
         impl_->markBoundDrawFramebufferWrites();
         filledRectShadowPainted = paintImmediateFilledRectToShadow();
+        if (impl_->state->boundDrawFramebuffer() == 0 &&
+            !filledRectShadowPainted) {
+            depthRectShadowPainted = paintImmediateDepthFilledRectToShadow();
+        }
     }
     if (ok && impl_->state->boundDrawFramebuffer() == 0 &&
         !logicOpLineShadowPainted &&
         !lineStippleShadowPainted &&
         !filledRectShadowPainted) {
-        impl_->invalidateDefaultFramebufferShadow();
+        impl_->defaultFramebufferShadowValid = false;
+        impl_->defaultFramebufferStencilShadowValid = false;
+        if (!depthRectShadowPainted) {
+            impl_->defaultFramebufferDepthShadowValid = false;
+        }
     }
     if (!ok) {
         emitDebugMessage(
@@ -10454,7 +10650,9 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                     probeSampleYFlip, source.data(), source.size(),
                     impl_->matrixState.modelViewProjection()) != nullptr;
             };
-            if ((mode != GL_TRIANGLE_STRIP && mode != GL_TRIANGLE_FAN) ||
+            if ((mode != GL_TRIANGLE_STRIP &&
+                 mode != GL_TRIANGLE_FAN &&
+                 mode != GL_QUADS) ||
                 source.size() != 4 ||
                 fillVertices.empty() ||
                 !lineVertices.empty() ||
