@@ -3126,6 +3126,68 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
             });
             return {true, true};
         };
+    const auto tryBptcMetalDecodedReadback =
+        [&]() -> std::pair<bool, bool> {
+            const GLTextureImageLevel* image = levelImageForReadback();
+            if (image == nullptr ||
+                !isCompressedInternalFormat(image->desc.internalFormat) ||
+                image->compressedData.empty() ||
+                obj->target != GL_TEXTURE_2D ||
+                format == GL_DEPTH_COMPONENT ||
+                format == GL_DEPTH_STENCIL ||
+                format == GL_STENCIL_INDEX) {
+                return {false, false};
+            }
+
+            const std::size_t dstPixelBytes = bytesPerPixel(format, type);
+            if (dstPixelBytes == 0) {
+                pushError(GL_INVALID_ENUM);
+                return {true, false};
+            }
+
+            GLTextureImageLevel decoded;
+            if (!impl_->decodeBptcTextureLevelForGetTexImage(
+                    *obj, level, decoded)) {
+                return {false, false};
+            }
+
+            void* dst = pixels;
+            if (packPBOBound) {
+                const std::size_t requiredBytes =
+                    packRequiredBytesForReadback(decoded.desc, dstPixelBytes);
+                if (bufSize > 0 &&
+                    static_cast<std::size_t>(bufSize) < requiredBytes) {
+                    pushError(GL_INVALID_OPERATION);
+                    return {true, false};
+                }
+                auto [packDest, packOk] = impl_->resolvePackPBO(
+                    pixels,
+                    std::max<std::size_t>(requiredBytes, 1),
+                    std::max<std::size_t>(bytesPerComponent(type), 1));
+                if (!packOk) {
+                    pushError(GL_INVALID_OPERATION);
+                    return {true, false};
+                }
+                dst = packDest;
+            }
+
+            if (!copySimpleTextureLevelShadow(*obj,
+                                              decoded,
+                                              format,
+                                              type,
+                                              bufSize,
+                                              impl_->state->pixelStore(),
+                                              dst,
+                                              false)) {
+                return {false, false};
+            }
+            impl_->drainPendingGpuProducers({
+                {Impl::GpuResourceAccess::Kind::Texture,
+                 texture,
+                 kProducerAll},
+            });
+            return {true, true};
+        };
     const auto legacyCompressedGetTexImageNoErrorFallback =
         [](GLenum internalFormat, GLenum textureTarget) -> bool {
             if (textureTarget != GL_TEXTURE_RECTANGLE) {
@@ -3223,6 +3285,14 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
                 materializeLevel,
                 Impl::TextureMipShadowMaterializeConsumer::GetTextureImage);
         };
+
+    {
+        auto [compressedHandled, compressedOk] =
+            tryBptcMetalDecodedReadback();
+        if (compressedHandled) {
+            return compressedOk;
+        }
+    }
 
     {
         auto [compressedHandled, compressedOk] =

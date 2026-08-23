@@ -9782,6 +9782,17 @@ struct GLContext::Impl {
             entry.second = nil;
         }
         integerMsaaColorResolvePSOCache.clear();
+        releaseOwnedMetalObject(bptcReadbackLibrary);
+        bptcReadbackLibrary = nil;
+        releaseOwnedMetalObject(bptcReadbackVertexFn);
+        bptcReadbackVertexFn = nil;
+        releaseOwnedMetalObject(bptcReadbackFragmentFn);
+        bptcReadbackFragmentFn = nil;
+        for (auto& entry : bptcReadbackPSOCache) {
+            releaseOwnedMetalObject(entry.second);
+            entry.second = nil;
+        }
+        bptcReadbackPSOCache.clear();
         for (auto& entry : incompleteSampledColorTextures) {
             releaseRetainedMetalObject(entry.second);
         }
@@ -31577,6 +31588,295 @@ fragment AppGLIntegerMSAAResolveU4Out appgl_integer_msaa_resolve_u4_fs(
         return true;
     }
 
+    static bool bptcGetTexImageGpuDecodeFormat(GLenum internalFormat,
+                                               MTLPixelFormat& outFormat,
+                                               std::size_t& outBpp) {
+        switch (internalFormat) {
+            case GL_COMPRESSED_RGBA_BPTC_UNORM:
+                outFormat = MTLPixelFormatRGBA8Unorm;
+                outBpp = 4u;
+                return true;
+            case GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT:
+            case GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT:
+                outFormat = MTLPixelFormatRGBA16Float;
+                outBpp = 8u;
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    bool ensureBptcReadbackLibrary() {
+        if (bptcReadbackLibrary != nil) {
+            return true;
+        }
+        NSString* source = @R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+
+struct AppGLBptcReadbackVSOut {
+    float4 position [[position]];
+};
+
+struct AppGLBptcReadbackParams {
+    uint width;
+    uint height;
+    uint level;
+};
+
+vertex AppGLBptcReadbackVSOut appgl_bptc_readback_vs(
+    uint vertexID [[vertex_id]])
+{
+    constexpr float2 positions[3] = {
+        float2(-1.0, -1.0),
+        float2( 3.0, -1.0),
+        float2(-1.0,  3.0)
+    };
+    AppGLBptcReadbackVSOut out;
+    out.position = float4(positions[vertexID], 0.0, 1.0);
+    return out;
+}
+
+fragment float4 appgl_bptc_readback_fs(
+    AppGLBptcReadbackVSOut in [[stage_in]],
+    texture2d<float, access::sample> src [[texture(0)]],
+    sampler srcSampler [[sampler(0)]],
+    constant AppGLBptcReadbackParams& params [[buffer(0)]])
+{
+    const uint x = min(uint(in.position.x), params.width - 1u);
+    const uint y = min(uint(in.position.y), params.height - 1u);
+    const float2 uv = (float2(x, y) + 0.5) /
+        float2(params.width, params.height);
+    return src.sample(srcSampler, uv, level(float(params.level)));
+}
+)MSL";
+        NSError* error = nil;
+        bptcReadbackLibrary =
+            [device newLibraryWithSource:source options:nil error:&error];
+        if (bptcReadbackLibrary == nil) {
+            NSLog(@"[AppGL] BPTC readback library build failed: %@", error);
+            return false;
+        }
+        bptcReadbackVertexFn =
+            [bptcReadbackLibrary newFunctionWithName:@"appgl_bptc_readback_vs"];
+        bptcReadbackFragmentFn =
+            [bptcReadbackLibrary newFunctionWithName:@"appgl_bptc_readback_fs"];
+        return bptcReadbackVertexFn != nil && bptcReadbackFragmentFn != nil;
+    }
+
+    id<MTLRenderPipelineState> bptcReadbackPipelineState(
+        MTLPixelFormat dstFormat) {
+        if (!ensureBptcReadbackLibrary()) {
+            return nil;
+        }
+        const std::uint64_t key = static_cast<std::uint64_t>(dstFormat);
+        auto it = bptcReadbackPSOCache.find(key);
+        if (it != bptcReadbackPSOCache.end()) {
+            return it->second;
+        }
+
+        MTLRenderPipelineDescriptor* desc =
+            [[MTLRenderPipelineDescriptor alloc] init];
+        ScopedOwnedMetalObject descRelease(desc);
+        desc.vertexFunction = bptcReadbackVertexFn;
+        desc.fragmentFunction = bptcReadbackFragmentFn;
+        desc.rasterSampleCount = 1;
+        desc.colorAttachments[0].pixelFormat = dstFormat;
+
+        NSError* error = nil;
+        id<MTLRenderPipelineState> state =
+            [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (state == nil) {
+            NSLog(@"[AppGL] BPTC readback PSO build failed: %@", error);
+            return nil;
+        }
+        bptcReadbackPSOCache[key] = state;
+        return state;
+    }
+
+    bool decodeBptcTextureLevelForGetTexImage(
+        const GLTextureObject& object,
+        GLint level,
+        GLTextureImageLevel& outImage) {
+        if (device == nil || commandQueue == nil ||
+            object.target != GL_TEXTURE_2D ||
+            object.metalTexture == nullptr || level < 0) {
+            return false;
+        }
+        const auto levelIt = object.levels.find(level);
+        if (levelIt == object.levels.end() ||
+            !levelIt->second.defined ||
+            levelIt->second.compressedData.empty()) {
+            return false;
+        }
+        const GLTextureImageLevel& image = levelIt->second;
+        MTLPixelFormat dstFormat = MTLPixelFormatInvalid;
+        std::size_t dstBpp = 0;
+        if (!bptcGetTexImageGpuDecodeFormat(
+                image.desc.internalFormat, dstFormat, dstBpp)) {
+            return false;
+        }
+        id<MTLTexture> src = (__bridge id<MTLTexture>)object.metalTexture;
+        if (src == nil ||
+            static_cast<NSUInteger>(level) >=
+                nonZeroMipLevelCount(src.mipmapLevelCount)) {
+            return false;
+        }
+        const NSUInteger width = static_cast<NSUInteger>(
+            std::max<GLsizei>(image.desc.width, 1));
+        const NSUInteger height = static_cast<NSUInteger>(
+            std::max<GLsizei>(image.desc.height, 1));
+        id<MTLRenderPipelineState> pso = bptcReadbackPipelineState(dstFormat);
+        if (pso == nil) {
+            return false;
+        }
+
+        MTLTextureDescriptor* texDesc = [[MTLTextureDescriptor alloc] init];
+        ScopedOwnedMetalObject texDescRelease(texDesc);
+        texDesc.textureType = MTLTextureType2D;
+        texDesc.pixelFormat = dstFormat;
+        texDesc.width = width;
+        texDesc.height = height;
+        texDesc.depth = 1;
+        texDesc.arrayLength = 1;
+        texDesc.mipmapLevelCount = 1;
+        texDesc.sampleCount = 1;
+        texDesc.usage = MTLTextureUsageRenderTarget | MTLTextureUsageShaderRead;
+        texDesc.storageMode = MTLStorageModePrivate;
+        id<MTLTexture> decoded = [device newTextureWithDescriptor:texDesc];
+        ScopedOwnedMetalObject decodedRelease(decoded);
+        if (decoded == nil) {
+            return false;
+        }
+
+        MTLSamplerDescriptor* samplerDesc = [[MTLSamplerDescriptor alloc] init];
+        ScopedOwnedMetalObject samplerDescRelease(samplerDesc);
+        samplerDesc.minFilter = MTLSamplerMinMagFilterNearest;
+        samplerDesc.magFilter = MTLSamplerMinMagFilterNearest;
+        samplerDesc.mipFilter = MTLSamplerMipFilterNearest;
+        samplerDesc.sAddressMode = MTLSamplerAddressModeClampToEdge;
+        samplerDesc.tAddressMode = MTLSamplerAddressModeClampToEdge;
+        id<MTLSamplerState> sampler =
+            [device newSamplerStateWithDescriptor:samplerDesc];
+        ScopedOwnedMetalObject samplerRelease(sampler);
+        if (sampler == nil) {
+            return false;
+        }
+
+        auto lease = makeCommandBuffer(AppGLCommandReason::FlushForReadback);
+        id<MTLCommandBuffer> cmd = lease.get();
+        if (cmd == nil) {
+            return false;
+        }
+        MTLRenderPassDescriptor* pass =
+            [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = decoded;
+        pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLRenderCommandEncoder> enc =
+            [cmd renderCommandEncoderWithDescriptor:pass];
+        if (enc == nil) {
+            return false;
+        }
+        struct ReadbackParams {
+            std::uint32_t width;
+            std::uint32_t height;
+            std::uint32_t level;
+        };
+        const ReadbackParams params = {
+            static_cast<std::uint32_t>(width),
+            static_cast<std::uint32_t>(height),
+            static_cast<std::uint32_t>(level),
+        };
+        [enc setRenderPipelineState:pso];
+        [enc setViewport:(MTLViewport){
+            0.0, 0.0,
+            static_cast<double>(width),
+            static_cast<double>(height),
+            0.0, 1.0
+        }];
+        [enc setScissorRect:(MTLScissorRect){0, 0, width, height}];
+        [enc setFragmentTexture:src atIndex:0];
+        [enc setFragmentSamplerState:sampler atIndex:0];
+        [enc setFragmentBytes:&params length:sizeof(params) atIndex:0];
+        [enc setCullMode:MTLCullModeNone];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle
+                vertexStart:0
+                vertexCount:3];
+        [enc endEncoding];
+
+        const NSUInteger tightBytesPerRow = width * dstBpp;
+        const NSUInteger stagingBytesPerRow = static_cast<NSUInteger>(
+            alignByteCount(static_cast<std::size_t>(tightBytesPerRow), 256));
+        const NSUInteger stagingBytes = stagingBytesPerRow * height;
+        id<MTLBuffer> staging =
+            [device newBufferWithLength:std::max<NSUInteger>(stagingBytes, 1)
+                                options:MTLResourceStorageModeShared];
+        ScopedOwnedMetalObject stagingRelease(staging);
+        if (staging == nil) {
+            return false;
+        }
+        id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+        if (blit == nil) {
+            return false;
+        }
+        MTLRegion region = MTLRegionMake2D(0, 0, width, height);
+        [blit copyFromTexture:decoded
+                  sourceSlice:0
+                  sourceLevel:0
+                 sourceOrigin:region.origin
+                   sourceSize:region.size
+                     toBuffer:staging
+            destinationOffset:0
+       destinationBytesPerRow:stagingBytesPerRow
+     destinationBytesPerImage:stagingBytes];
+        [blit endEncoding];
+        if (!lease.commitAndWait(AppGLCommandReason::FlushForReadback)) {
+            return false;
+        }
+
+        outImage = image;
+        outImage.compressedData.clear();
+        outImage.exactReadbackData.clear();
+        outImage.exactReadbackBpp = 0;
+        outImage.rawUploadData.clear();
+        outImage.rawUploadBpp = 0;
+        outImage.mipShadowEvicted = false;
+        outImage.mipShadowEvictedRgba8Bytes = 0;
+        outImage.mipShadowEvictedNativeBytes = 0;
+        const auto* srcBytes =
+            static_cast<const std::uint8_t*>([staging contents]);
+        const std::size_t tightBytes =
+            static_cast<std::size_t>(tightBytesPerRow) *
+            static_cast<std::size_t>(height);
+        if (dstFormat == MTLPixelFormatRGBA8Unorm) {
+            outImage.rgba8.assign(tightBytes, 0);
+            for (NSUInteger row = 0; row < height; ++row) {
+                std::memcpy(outImage.rgba8.data() + row * tightBytesPerRow,
+                            srcBytes + row * stagingBytesPerRow,
+                            tightBytesPerRow);
+            }
+            outImage.nativeData = outImage.rgba8;
+            outImage.nativeBpp = 4u;
+        } else {
+            outImage.rgba8.clear();
+            outImage.nativeData.assign(tightBytes, 0);
+            for (NSUInteger row = 0; row < height; ++row) {
+                std::memcpy(outImage.nativeData.data() +
+                                row * tightBytesPerRow,
+                            srcBytes + row * stagingBytesPerRow,
+                            tightBytesPerRow);
+            }
+            outImage.nativeBpp = dstBpp;
+        }
+        outImage.desc.sourceFormat = GL_RGBA;
+        outImage.desc.sourceType = dstFormat == MTLPixelFormatRGBA8Unorm
+            ? GL_UNSIGNED_BYTE
+            : GL_HALF_FLOAT;
+        clearTextureLazyFboCanonicalClear(outImage);
+        return true;
+    }
+
     // Phase A blit: nearest-only, integer-clamped CPU copy between attached images.
     // Scaling and linear filtering land alongside the Metal compute path in a later
     // group; for the bootstrap-bridge surface we just need a correct 1:1 copy that
@@ -35413,6 +35713,11 @@ fragment AppGLIntegerMSAAResolveU4Out appgl_integer_msaa_resolve_u4_fs(
     id<MTLFunction> integerMsaaColorResolveUnsigned4Fn = nil;
     std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
         integerMsaaColorResolvePSOCache;
+    id<MTLLibrary> bptcReadbackLibrary = nil;
+    id<MTLFunction> bptcReadbackVertexFn = nil;
+    id<MTLFunction> bptcReadbackFragmentFn = nil;
+    std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
+        bptcReadbackPSOCache;
     std::unique_ptr<MetalCommandSubmission> commandSubmission;
     std::unique_ptr<MetalFrameGraph> frameGraph;
     std::unique_ptr<GLCapabilities> capabilities;
