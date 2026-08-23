@@ -1310,6 +1310,8 @@ const ProcEntry kProcTable[] = {
     {"glClearBufferiv", reinterpret_cast<AppGLProc>(&::glClearBufferiv)},
     {"glClearBufferuiv", reinterpret_cast<AppGLProc>(&::glClearBufferuiv)},
     {"glClearColor", reinterpret_cast<AppGLProc>(&::glClearColor)},
+    {"glClearColorIiEXT", reinterpret_cast<AppGLProc>(&::glClearColorIiEXT)},
+    {"glClearColorIuiEXT", reinterpret_cast<AppGLProc>(&::glClearColorIuiEXT)},
     {"glClearDepth", reinterpret_cast<AppGLProc>(&::glClearDepth)},
     {"glClearDepthf", reinterpret_cast<AppGLProc>(&::glClearDepthf)},
     {"glClearDepthfOES", reinterpret_cast<AppGLProc>(&::glClearDepthfOES)},

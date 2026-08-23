@@ -22,6 +22,8 @@ class MemoryPressureObserver;
 
 namespace impl {
 void APIENTRY glClearColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha);
+void APIENTRY glClearColorIiEXT(GLint red, GLint green, GLint blue, GLint alpha);
+void APIENTRY glClearColorIuiEXT(GLuint red, GLuint green, GLuint blue, GLuint alpha);
 void APIENTRY glClear(GLbitfield mask);
 void APIENTRY glClearDepth(GLdouble depth);
 void APIENTRY glClearStencil(GLint stencil);

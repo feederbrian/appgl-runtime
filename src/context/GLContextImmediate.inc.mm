@@ -5415,7 +5415,10 @@ void GLContext::endImmediate() {
         impl_->immediate.edgeFlags.clear();
         return;
     }
-    if (impl_->state->boundDrawFramebuffer() != 0) {
+    const bool immediateTargetsIntegerColorAttachment = [&]() {
+        if (impl_->state->boundDrawFramebuffer() == 0) {
+            return false;
+        }
         const GLFramebufferObject* drawFb =
             impl_->objects->framebuffers().get(impl_->state->boundDrawFramebuffer());
         if (drawFb != nullptr) {
@@ -5441,21 +5444,24 @@ void GLContext::endImmediate() {
                     }
                 }
                 if (Impl::isIntegerInternalFormat(internalFormat)) {
-                    impl_->immediate.vertices.clear();
-                    impl_->immediate.materialSnapshots.clear();
-    impl_->immediate.edgeFlags.clear();
-                    pushError(GL_INVALID_OPERATION, "glEnd",
-                              "immediate-mode color draw cannot target integer color attachment");
-                    return;
+                    return true;
                 }
             }
         }
-    }
+        return false;
+    }();
 
     const GLenum mode = impl_->immediate.mode;
     auto& captured = impl_->immediate.vertices;
     auto& capturedMaterials = impl_->immediate.materialSnapshots;
     if (captured.empty()) {
+        if (immediateTargetsIntegerColorAttachment) {
+            impl_->immediate.vertices.clear();
+            impl_->immediate.materialSnapshots.clear();
+            impl_->immediate.edgeFlags.clear();
+            pushError(GL_INVALID_OPERATION, "glEnd",
+                      "immediate-mode color draw cannot target integer color attachment");
+        }
         return;
     }
 
@@ -7707,6 +7713,14 @@ void GLContext::endImmediate() {
             drawCount,
             sizeof(Impl::ImmediateModeVertex),
             "glEnd-immediate-translated")) {
+        return;
+    }
+    if (immediateTargetsIntegerColorAttachment) {
+        impl_->immediate.vertices.clear();
+        impl_->immediate.materialSnapshots.clear();
+        impl_->immediate.edgeFlags.clear();
+        pushError(GL_INVALID_OPERATION, "glEnd",
+                  "immediate-mode color draw cannot target integer color attachment");
         return;
     }
 

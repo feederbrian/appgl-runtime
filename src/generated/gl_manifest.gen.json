@@ -5921,6 +5921,24 @@
       "notes": ""
     },
     {
+      "name": "glClearColorIiEXT",
+      "subsystem": "context and state",
+      "introducedVersion": "GL_EXT_texture_integer",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glClearColorIuiEXT",
+      "subsystem": "context and state",
+      "introducedVersion": "GL_EXT_texture_integer",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
       "name": "glBindBufferOffsetEXT",
       "subsystem": "buffers and memory",
       "introducedVersion": "GL_EXT_transform_feedback",

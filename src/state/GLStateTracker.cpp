@@ -820,16 +820,95 @@ GLuint GLStateTracker::maxShaderCompilerThreads() const {
 }
 
 void GLStateTracker::setClearColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha) {
-    if (clear_.color[0] == red && clear_.color[1] == green && clear_.color[2] == blue && clear_.color[3] == alpha) {
+    if (clear_.colorType == GLClearColorType::Float &&
+        clear_.color[0] == red && clear_.color[1] == green &&
+        clear_.color[2] == blue && clear_.color[3] == alpha) {
         return;
     }
     clear_.color[0] = red;
     clear_.color[1] = green;
     clear_.color[2] = blue;
     clear_.color[3] = alpha;
+    clear_.colorType = GLClearColorType::Float;
     // Clear values are baked into the next render-pass load action, which lives
     // on the framebuffer descriptor. Mark the framebuffer dirty so the frame graph
     // rebuilds its load-action set on the next clear/draw.
+    markDirty(DirtyBit::Framebuffer);
+}
+
+void GLStateTracker::setClearColorI(GLint red, GLint green, GLint blue, GLint alpha) {
+    if (clear_.colorType == GLClearColorType::SignedInteger &&
+        clear_.colorI[0] == red && clear_.colorI[1] == green &&
+        clear_.colorI[2] == blue && clear_.colorI[3] == alpha) {
+        return;
+    }
+    clear_.colorI[0] = red;
+    clear_.colorI[1] = green;
+    clear_.colorI[2] = blue;
+    clear_.colorI[3] = alpha;
+    clear_.colorUI[0] = static_cast<GLuint>(red);
+    clear_.colorUI[1] = static_cast<GLuint>(green);
+    clear_.colorUI[2] = static_cast<GLuint>(blue);
+    clear_.colorUI[3] = static_cast<GLuint>(alpha);
+    clear_.color[0] = static_cast<GLfloat>(red);
+    clear_.color[1] = static_cast<GLfloat>(green);
+    clear_.color[2] = static_cast<GLfloat>(blue);
+    clear_.color[3] = static_cast<GLfloat>(alpha);
+    clear_.colorType = GLClearColorType::SignedInteger;
+    markDirty(DirtyBit::Framebuffer);
+}
+
+void GLStateTracker::setClearColorUI(GLuint red, GLuint green, GLuint blue, GLuint alpha) {
+    if (clear_.colorType == GLClearColorType::UnsignedInteger &&
+        clear_.colorUI[0] == red && clear_.colorUI[1] == green &&
+        clear_.colorUI[2] == blue && clear_.colorUI[3] == alpha) {
+        return;
+    }
+    clear_.colorUI[0] = red;
+    clear_.colorUI[1] = green;
+    clear_.colorUI[2] = blue;
+    clear_.colorUI[3] = alpha;
+    clear_.colorI[0] = static_cast<GLint>(red);
+    clear_.colorI[1] = static_cast<GLint>(green);
+    clear_.colorI[2] = static_cast<GLint>(blue);
+    clear_.colorI[3] = static_cast<GLint>(alpha);
+    clear_.color[0] = static_cast<GLfloat>(red);
+    clear_.color[1] = static_cast<GLfloat>(green);
+    clear_.color[2] = static_cast<GLfloat>(blue);
+    clear_.color[3] = static_cast<GLfloat>(alpha);
+    clear_.colorType = GLClearColorType::UnsignedInteger;
+    markDirty(DirtyBit::Framebuffer);
+}
+
+void GLStateTracker::restoreClearColorState(const GLClearState& clear) {
+    if (clear_.colorType == clear.colorType &&
+        clear_.color[0] == clear.color[0] &&
+        clear_.color[1] == clear.color[1] &&
+        clear_.color[2] == clear.color[2] &&
+        clear_.color[3] == clear.color[3] &&
+        clear_.colorI[0] == clear.colorI[0] &&
+        clear_.colorI[1] == clear.colorI[1] &&
+        clear_.colorI[2] == clear.colorI[2] &&
+        clear_.colorI[3] == clear.colorI[3] &&
+        clear_.colorUI[0] == clear.colorUI[0] &&
+        clear_.colorUI[1] == clear.colorUI[1] &&
+        clear_.colorUI[2] == clear.colorUI[2] &&
+        clear_.colorUI[3] == clear.colorUI[3]) {
+        return;
+    }
+    clear_.color[0] = clear.color[0];
+    clear_.color[1] = clear.color[1];
+    clear_.color[2] = clear.color[2];
+    clear_.color[3] = clear.color[3];
+    clear_.colorI[0] = clear.colorI[0];
+    clear_.colorI[1] = clear.colorI[1];
+    clear_.colorI[2] = clear.colorI[2];
+    clear_.colorI[3] = clear.colorI[3];
+    clear_.colorUI[0] = clear.colorUI[0];
+    clear_.colorUI[1] = clear.colorUI[1];
+    clear_.colorUI[2] = clear.colorUI[2];
+    clear_.colorUI[3] = clear.colorUI[3];
+    clear_.colorType = clear.colorType;
     markDirty(DirtyBit::Framebuffer);
 }
 

@@ -5516,6 +5516,44 @@ void APIENTRY glClearColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat alp
     );
 }
 
+void APIENTRY glClearColorIiEXT(GLint red, GLint green, GLint blue, GLint alpha) {
+    auto* context = requireCurrentContext("glClearColorIiEXT");
+    if (context == nullptr) {
+        return;
+    }
+    context->setClearColorI(red, green, blue, alpha);
+    Runtime::shared().coverageStore().markSmokeTested(
+        FunctionId::glClearColorIiEXT,
+        kPhaseAStateTestId,
+        "EXT_texture_integer signed integer clear-color state is live."
+    );
+    Runtime::shared().refreshCurrentContextClaimedVersion();
+    Runtime::shared().recordBootstrapTrace(
+        "glClearColorIiEXT(" + std::to_string(red) + ", " +
+        std::to_string(green) + ", " + std::to_string(blue) + ", " +
+        std::to_string(alpha) + ")"
+    );
+}
+
+void APIENTRY glClearColorIuiEXT(GLuint red, GLuint green, GLuint blue, GLuint alpha) {
+    auto* context = requireCurrentContext("glClearColorIuiEXT");
+    if (context == nullptr) {
+        return;
+    }
+    context->setClearColorUI(red, green, blue, alpha);
+    Runtime::shared().coverageStore().markSmokeTested(
+        FunctionId::glClearColorIuiEXT,
+        kPhaseAStateTestId,
+        "EXT_texture_integer unsigned integer clear-color state is live."
+    );
+    Runtime::shared().refreshCurrentContextClaimedVersion();
+    Runtime::shared().recordBootstrapTrace(
+        "glClearColorIuiEXT(" + std::to_string(red) + ", " +
+        std::to_string(green) + ", " + std::to_string(blue) + ", " +
+        std::to_string(alpha) + ")"
+    );
+}
+
 void APIENTRY glClear(GLbitfield mask) {
     auto* context = requireCurrentContext("glClear");
     if (context == nullptr) {

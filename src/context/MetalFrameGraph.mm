@@ -5419,6 +5419,35 @@ static int mslIntegerVectorComponentCount(const std::string& type) {
     return 0;
 }
 
+static int integerColorFormatComponentCount(MTLPixelFormat fmt) {
+    switch (fmt) {
+        case MTLPixelFormatR8Sint:
+        case MTLPixelFormatR8Uint:
+        case MTLPixelFormatR16Sint:
+        case MTLPixelFormatR16Uint:
+        case MTLPixelFormatR32Sint:
+        case MTLPixelFormatR32Uint:
+            return 1;
+        case MTLPixelFormatRG8Sint:
+        case MTLPixelFormatRG8Uint:
+        case MTLPixelFormatRG16Sint:
+        case MTLPixelFormatRG16Uint:
+        case MTLPixelFormatRG32Sint:
+        case MTLPixelFormatRG32Uint:
+            return 2;
+        case MTLPixelFormatRGBA8Sint:
+        case MTLPixelFormatRGBA8Uint:
+        case MTLPixelFormatRGBA16Sint:
+        case MTLPixelFormatRGBA16Uint:
+        case MTLPixelFormatRGBA32Sint:
+        case MTLPixelFormatRGBA32Uint:
+        case MTLPixelFormatRGB10A2Uint:
+            return 4;
+        default:
+            return 0;
+    }
+}
+
 static const char* integerVectorTypeForTarget(const std::string& currentType,
                                               MTLPixelFormat targetFormat) {
     const bool wantsUnsigned = isUnsignedIntegerColorFormat(targetFormat);
@@ -5426,38 +5455,10 @@ static const char* integerVectorTypeForTarget(const std::string& currentType,
     if (!wantsUnsigned && !wantsSigned) {
         return nullptr;
     }
-    auto componentCount = [](MTLPixelFormat fmt) -> int {
-        switch (fmt) {
-            case MTLPixelFormatR8Sint:
-            case MTLPixelFormatR8Uint:
-            case MTLPixelFormatR16Sint:
-            case MTLPixelFormatR16Uint:
-            case MTLPixelFormatR32Sint:
-            case MTLPixelFormatR32Uint:
-                return 1;
-            case MTLPixelFormatRG8Sint:
-            case MTLPixelFormatRG8Uint:
-            case MTLPixelFormatRG16Sint:
-            case MTLPixelFormatRG16Uint:
-            case MTLPixelFormatRG32Sint:
-            case MTLPixelFormatRG32Uint:
-                return 2;
-            case MTLPixelFormatRGBA8Sint:
-            case MTLPixelFormatRGBA8Uint:
-            case MTLPixelFormatRGBA16Sint:
-            case MTLPixelFormatRGBA16Uint:
-            case MTLPixelFormatRGBA32Sint:
-            case MTLPixelFormatRGBA32Uint:
-            case MTLPixelFormatRGB10A2Uint:
-                return 4;
-            default:
-                return 0;
-        }
-    };
     static const char* kSignedTypes[] = {"", "int", "int2", "int3", "int4"};
     static const char* kUnsignedTypes[] =
         {"", "uint", "uint2", "uint3", "uint4"};
-    const int targetComponents = componentCount(targetFormat);
+    const int targetComponents = integerColorFormatComponentCount(targetFormat);
     const int currentComponents =
         mslIntegerVectorComponentCount(currentType);
     if (targetComponents > 0 && targetComponents < 5 &&
@@ -5482,6 +5483,35 @@ static const char* mslIntegerVectorSwizzle(int components) {
         case 3: return "xyz";
         default: return "";
     }
+}
+
+static std::string integerOutputSourceSwizzleForTarget(
+    const std::string& originalType,
+    const std::string& replacementType,
+    MTLPixelFormat targetFormat,
+    TranslatedDrawInfo::FboColorAlphaMode alphaMode) {
+    const int originalComponents =
+        mslIntegerVectorComponentCount(originalType);
+    const int replacementComponents =
+        mslIntegerVectorComponentCount(replacementType);
+    if (originalComponents <= replacementComponents ||
+        originalComponents <= 0 ||
+        replacementComponents <= 0) {
+        return {};
+    }
+
+    const int targetComponents = integerColorFormatComponentCount(targetFormat);
+    if (alphaMode == TranslatedDrawInfo::FboColorAlphaMode::Stored) {
+        if (targetComponents == 1 && originalComponents >= 4) {
+            return "w";
+        }
+        if (targetComponents == 2 && originalComponents >= 4 &&
+            replacementComponents == 2) {
+            return "xw";
+        }
+    }
+
+    return mslIntegerVectorSwizzle(replacementComponents);
 }
 
 static bool wrapMslOutputAssignments(std::string& msl,
@@ -5608,8 +5638,11 @@ static bool rewriteFragmentMSLForColorOutputABI(
                 std::string sourceSwizzle;
                 if (originalComponents > replacementComponents &&
                     replacementComponents > 0) {
-                    sourceSwizzle =
-                        mslIntegerVectorSwizzle(replacementComponents);
+                    sourceSwizzle = integerOutputSourceSwizzleForTarget(
+                        originalType,
+                        replacement,
+                        colorFormats[loc],
+                        info.fboColorAlphaModes[loc]);
                 }
                 outputCasts.push_back({
                     fieldName,
@@ -5658,6 +5691,14 @@ static bool rewriteFragmentMSLForColorOutputABI(
                                            colorFormats[loc]);
             const std::string targetType =
                 convertedType != nullptr ? convertedType : fragColorOutputType;
+            const std::string sourceSwizzle =
+                convertedType != nullptr
+                    ? integerOutputSourceSwizzleForTarget(
+                        fragColorOutputType,
+                        targetType,
+                        colorFormats[loc],
+                        info.fboColorAlphaModes[loc])
+                    : std::string();
             const std::string targetName =
                 "appgl_FragColor_broadcast_" + std::to_string(loc);
             fields.append("    ")
@@ -5673,8 +5714,11 @@ static bool rewriteFragmentMSLForColorOutputABI(
             if (convertedType != nullptr) {
                 copies.append(targetType)
                     .append("(out.")
-                    .append(fragColorOutputName)
-                    .append(")");
+                    .append(fragColorOutputName);
+                if (!sourceSwizzle.empty()) {
+                    copies.append(".").append(sourceSwizzle);
+                }
+                copies.append(")");
             } else {
                 copies.append("out.")
                     .append(fragColorOutputName);

@@ -5874,6 +5874,24 @@ extern "C" void APIENTRY glPolygonOffsetClamp(GLfloat factor, GLfloat units, GLf
     appgl::unimplementedReturn<void>(appgl::FunctionId::glPolygonOffsetClamp, "glPolygonOffsetClamp");
 }
 
+extern "C" void APIENTRY glClearColorIiEXT(GLint red, GLint green, GLint blue, GLint alpha) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearColorIiEXT, "glClearColorIiEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glClearColorIiEXT) {
+        fn(red, green, blue, alpha);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glClearColorIiEXT, "glClearColorIiEXT");
+}
+
+extern "C" void APIENTRY glClearColorIuiEXT(GLuint red, GLuint green, GLuint blue, GLuint alpha) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glClearColorIuiEXT, "glClearColorIuiEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glClearColorIuiEXT) {
+        fn(red, green, blue, alpha);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glClearColorIuiEXT, "glClearColorIuiEXT");
+}
+
 extern "C" void APIENTRY glBindBufferOffsetEXT(GLenum target, GLuint index, GLuint buffer, GLintptr offset) {
     appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindBufferOffsetEXT, "glBindBufferOffsetEXT");
     if (auto fn = appgl::Runtime::shared().dispatch().glBindBufferOffsetEXT) {

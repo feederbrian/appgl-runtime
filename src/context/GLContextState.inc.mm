@@ -22,6 +22,14 @@ void GLContext::setClearColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat 
     impl_->state->setClearColor(red, green, blue, alpha);
 }
 
+void GLContext::setClearColorI(GLint red, GLint green, GLint blue, GLint alpha) {
+    impl_->state->setClearColorI(red, green, blue, alpha);
+}
+
+void GLContext::setClearColorUI(GLuint red, GLuint green, GLuint blue, GLuint alpha) {
+    impl_->state->setClearColorUI(red, green, blue, alpha);
+}
+
 void GLContext::setClearDepth(GLdouble depth) {
     impl_->state->setClearDepth(depth);
 }

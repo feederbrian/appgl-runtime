@@ -12718,6 +12718,51 @@ struct GLContext::Impl {
         }
     }
 
+    static bool packLegacyIntegerBaseStorageLanes(GLenum internalFormat,
+                                                  GLfloat rgba[4]) {
+        switch (internalFormat) {
+            case GL_ALPHA8I_EXT:
+            case GL_ALPHA8UI_EXT:
+            case GL_ALPHA16I_EXT:
+            case GL_ALPHA16UI_EXT:
+            case GL_ALPHA32I_EXT:
+            case GL_ALPHA32UI_EXT:
+                rgba[0] = rgba[3];
+                rgba[1] = 0.0f;
+                rgba[2] = 0.0f;
+                rgba[3] = 1.0f;
+                return true;
+            case GL_LUMINANCE_ALPHA8I_EXT:
+            case GL_LUMINANCE_ALPHA8UI_EXT:
+            case GL_LUMINANCE_ALPHA16I_EXT:
+            case GL_LUMINANCE_ALPHA16UI_EXT:
+            case GL_LUMINANCE_ALPHA32I_EXT:
+            case GL_LUMINANCE_ALPHA32UI_EXT:
+                rgba[1] = rgba[3];
+                rgba[2] = 0.0f;
+                rgba[3] = 1.0f;
+                return true;
+            case GL_LUMINANCE8I_EXT:
+            case GL_LUMINANCE8UI_EXT:
+            case GL_LUMINANCE16I_EXT:
+            case GL_LUMINANCE16UI_EXT:
+            case GL_LUMINANCE32I_EXT:
+            case GL_LUMINANCE32UI_EXT:
+            case GL_INTENSITY8I_EXT:
+            case GL_INTENSITY8UI_EXT:
+            case GL_INTENSITY16I_EXT:
+            case GL_INTENSITY16UI_EXT:
+            case GL_INTENSITY32I_EXT:
+            case GL_INTENSITY32UI_EXT:
+                rgba[1] = 0.0f;
+                rgba[2] = 0.0f;
+                rgba[3] = 1.0f;
+                return true;
+            default:
+                return false;
+        }
+    }
+
     static void canonicalizeFboStorageRGBA8(GLenum internalFormat, std::uint8_t rgba[4]) {
         switch (compatUploadBaseForInternalFormat(internalFormat)) {
             case CompatUploadBase::Red:
@@ -26087,22 +26132,81 @@ struct GLContext::Impl {
     template <typename IntT>
     bool clearColorAttachmentIntImpl(const GLFramebufferAttachment& attachment,
                                       const IntT value[4]) {
-        auto integerComponentCount = [](GLenum internalFormat) -> std::size_t {
+        auto rgbIntegerFormatUsesRgbaNativeStorage =
+            [](GLenum internalFormat, std::size_t nativeBpp) -> bool {
             switch (internalFormat) {
+                case GL_RGB8I: case GL_RGB8UI:
+                case GL_RGB16I: case GL_RGB16UI:
+                case GL_RGB32I: case GL_RGB32UI:
+                    return nativeBpp == 4 || nativeBpp == 8 || nativeBpp == 16;
+                default:
+                    return false;
+            }
+        };
+        auto integerComponentCount =
+            [&](GLenum internalFormat, std::size_t nativeBpp) -> std::size_t {
+            switch (internalFormat) {
+                case GL_ALPHA8I_EXT: case GL_ALPHA8UI_EXT:
+                case GL_ALPHA16I_EXT: case GL_ALPHA16UI_EXT:
+                case GL_ALPHA32I_EXT: case GL_ALPHA32UI_EXT:
+                case GL_LUMINANCE8I_EXT: case GL_LUMINANCE8UI_EXT:
+                case GL_LUMINANCE16I_EXT: case GL_LUMINANCE16UI_EXT:
+                case GL_LUMINANCE32I_EXT: case GL_LUMINANCE32UI_EXT:
+                case GL_INTENSITY8I_EXT: case GL_INTENSITY8UI_EXT:
+                case GL_INTENSITY16I_EXT: case GL_INTENSITY16UI_EXT:
+                case GL_INTENSITY32I_EXT: case GL_INTENSITY32UI_EXT:
                 case GL_R8I: case GL_R8UI: case GL_R16I: case GL_R16UI:
                 case GL_R32I: case GL_R32UI:
                     return 1;
+                case GL_LUMINANCE_ALPHA8I_EXT:
+                case GL_LUMINANCE_ALPHA8UI_EXT:
+                case GL_LUMINANCE_ALPHA16I_EXT:
+                case GL_LUMINANCE_ALPHA16UI_EXT:
+                case GL_LUMINANCE_ALPHA32I_EXT:
+                case GL_LUMINANCE_ALPHA32UI_EXT:
                 case GL_RG8I: case GL_RG8UI: case GL_RG16I: case GL_RG16UI:
                 case GL_RG32I: case GL_RG32UI:
                     return 2;
                 case GL_RGB8I: case GL_RGB8UI: case GL_RGB16I: case GL_RGB16UI:
                 case GL_RGB32I: case GL_RGB32UI:
-                    return 3;
+                    return rgbIntegerFormatUsesRgbaNativeStorage(
+                        internalFormat, nativeBpp)
+                        ? 4
+                        : 3;
                 case GL_RGB10_A2UI:
-                    return 4;
+                    return 3;
                 default:
                     return 4;
             }
+        };
+        auto integerStorageSourceComponent =
+            [](GLenum internalFormat, std::size_t storageComponent) -> std::size_t {
+            switch (internalFormat) {
+                case GL_ALPHA8I_EXT:
+                case GL_ALPHA8UI_EXT:
+                case GL_ALPHA16I_EXT:
+                case GL_ALPHA16UI_EXT:
+                case GL_ALPHA32I_EXT:
+                case GL_ALPHA32UI_EXT:
+                    return 3;
+                case GL_LUMINANCE_ALPHA8I_EXT:
+                case GL_LUMINANCE_ALPHA8UI_EXT:
+                case GL_LUMINANCE_ALPHA16I_EXT:
+                case GL_LUMINANCE_ALPHA16UI_EXT:
+                case GL_LUMINANCE_ALPHA32I_EXT:
+                case GL_LUMINANCE_ALPHA32UI_EXT:
+                    return storageComponent == 1 ? 3 : 0;
+                default:
+                    return storageComponent;
+            }
+        };
+        auto integerStorageDefaultComponentOne =
+            [&](GLenum internalFormat,
+                std::size_t nativeBpp,
+                std::size_t storageComponent) -> bool {
+            return rgbIntegerFormatUsesRgbaNativeStorage(
+                       internalFormat, nativeBpp) &&
+                   storageComponent == 3;
         };
         auto buildIntegerPattern =
             [&](GLenum internalFormat,
@@ -26140,7 +26244,7 @@ struct GLContext::Impl {
                 return true;
             }
             const std::size_t components =
-                integerComponentCount(internalFormat);
+                integerComponentCount(internalFormat, nativeBpp);
             if (components == 0 || nativeBpp % components != 0) {
                 return false;
             }
@@ -26149,10 +26253,17 @@ struct GLContext::Impl {
                 return false;
             }
             for (std::size_t c = 0; c < components && c < 4; ++c) {
-                const std::uint64_t v = std::numeric_limits<IntT>::is_signed
+                const std::size_t srcComponent =
+                    std::min<std::size_t>(
+                        integerStorageSourceComponent(internalFormat, c), 3);
+                const std::uint64_t v =
+                    integerStorageDefaultComponentOne(
+                        internalFormat, nativeBpp, c)
+                    ? 1ull
+                    : (std::numeric_limits<IntT>::is_signed
                     ? static_cast<std::uint64_t>(
-                        static_cast<long long>(value[c]))
-                    : static_cast<std::uint64_t>(value[c]);
+                        static_cast<long long>(value[srcComponent]))
+                    : static_cast<std::uint64_t>(value[srcComponent]));
                 for (std::size_t b = 0; b < bytesPerComponent; ++b) {
                     pattern[c * bytesPerComponent + b] =
                         static_cast<std::uint8_t>((v >> (b * 8)) & 0xFFu);
@@ -26220,10 +26331,14 @@ struct GLContext::Impl {
         const GLsizei sourceWidth = std::max<GLsizei>(image.desc.width, 1);
         const GLsizei sourceHeight = texture->target == GL_TEXTURE_1D
             ? 1 : std::max<GLsizei>(image.desc.height, 1);
-        const GLsizei sourceDepth = texture->target == GL_TEXTURE_3D
-            ? std::max<GLsizei>(image.desc.depth, 1) : 1;
-        const GLsizei firstLayer = attachment.layered ? 0 : attachment.layer;
-        const GLsizei lastLayer = attachment.layered ? sourceDepth : firstLayer + 1;
+        const GLsizei sourceDepth =
+            textureFramebufferLayerCount(*texture, image);
+        const GLsizei firstLayer = attachment.layered
+            ? 0
+            : textureFramebufferLayerIndex(*texture, attachment);
+        const GLsizei lastLayer = attachment.multiview
+            ? firstLayer + std::max<GLsizei>(attachment.numViews, 0)
+            : attachment.layered ? sourceDepth : firstLayer + 1;
         if (firstLayer < 0 || firstLayer >= sourceDepth || lastLayer > sourceDepth) {
             return false;
         }
@@ -26554,6 +26669,8 @@ struct GLContext::Impl {
                 color[0], color[1], color[2], color[3]
             };
             canonicalizeFboStorageRGBAF(clearInternalFormat, textureColor);
+            (void)packLegacyIntegerBaseStorageLanes(
+                clearInternalFormat, textureColor);
             setTextureLevelFramebufferYFlipped(
                 *texture,
                 resolved.level,
@@ -27155,6 +27272,8 @@ struct GLContext::Impl {
                 color[0], color[1], color[2], color[3]
             };
             canonicalizeFboStorageRGBAF(
+                renderbuffer->internalFormat, renderbufferColor);
+            (void)packLegacyIntegerBaseStorageLanes(
                 renderbuffer->internalFormat, renderbufferColor);
             if (minX >= maxX || minY >= maxY) {
                 recordF1Classifier(
@@ -28698,11 +28817,52 @@ struct GLContext::Impl {
                     continue;
                 }
                 const GLFramebufferAttachment* attachment = framebufferAttachment(*framebuffer, buffer);
-                if (attachment != nullptr &&
-                    !clearColorAttachment(*attachment,
-                                          state->clearState().color,
-                                          true)) {
-                    return false;
+                if (attachment != nullptr) {
+                    const GLClearState& clear = state->clearState();
+                    bool cleared = false;
+                    appgl::GLStateTracker::IndexedScissorEntry scarr[
+                        appgl::TranslatedDrawInfo::kMaxDrawViewports];
+                    std::size_t scgot = 0;
+                    state->getScissorArray(
+                        scarr,
+                        appgl::TranslatedDrawInfo::kMaxDrawViewports,
+                        &scgot);
+                    const bool clearScissorActive =
+                        scgot > 0 &&
+                        (scarr[0].enabled ||
+                         state->isEnabled(GL_SCISSOR_TEST));
+                    const GLBlendState& blendForMask =
+                        state->blendState();
+                    const bool fullColorMask =
+                        blendForMask.colorMask[0] != GL_FALSE &&
+                        blendForMask.colorMask[1] != GL_FALSE &&
+                        blendForMask.colorMask[2] != GL_FALSE &&
+                        blendForMask.colorMask[3] != GL_FALSE;
+                    const AttachmentInfo attachmentInfo =
+                        framebufferAttachmentInfo(*attachment);
+                    if (attachmentInfo.complete &&
+                        !clearScissorActive &&
+                        fullColorMask &&
+                        isIntegerInternalFormat(attachmentInfo.internalFormat)) {
+                        switch (clear.colorType) {
+                            case GLClearColorType::SignedInteger:
+                                cleared = clearColorAttachmentInt(
+                                    *attachment, clear.colorI);
+                                break;
+                            case GLClearColorType::UnsignedInteger:
+                                cleared = clearColorAttachmentUInt(
+                                    *attachment, clear.colorUI);
+                                break;
+                            case GLClearColorType::Float:
+                                break;
+                        }
+                    }
+                    if (!cleared &&
+                        !clearColorAttachment(*attachment,
+                                              clear.color,
+                                              true)) {
+                        return false;
+                    }
                 }
                 if (attachment != nullptr) {
                     appendAttachmentWrite(clearWrites, *attachment,
@@ -33176,9 +33336,13 @@ struct GLContext::Impl {
         // compare flags that as a mismatch.
         const bool formatIsGreen = (format == GL_GREEN || format == GL_GREEN_INTEGER);
         const bool formatIsBlue  = (format == GL_BLUE  || format == GL_BLUE_INTEGER);
-        const bool formatIsAlpha = (format == GL_ALPHA);
-        const bool formatIsLuminance = (format == GL_LUMINANCE);
-        const bool formatIsLuminanceAlpha = (format == GL_LUMINANCE_ALPHA);
+        const bool formatIsAlpha =
+            (format == GL_ALPHA || format == GL_ALPHA_INTEGER_EXT);
+        const bool formatIsLuminance =
+            (format == GL_LUMINANCE || format == GL_LUMINANCE_INTEGER_EXT);
+        const bool formatIsLuminanceAlpha =
+            (format == GL_LUMINANCE_ALPHA ||
+             format == GL_LUMINANCE_ALPHA_INTEGER_EXT);
         // Helper: return the `i`-th GL component (per format's component
         // order) drawn from `vals[]` (which is in RGBA order). Used by
         // the packed-type encoders below.
@@ -33271,6 +33435,41 @@ struct GLContext::Impl {
                     vals[3] = a;
                     break;
                 }
+                case GL_ALPHA8I_EXT:
+                case GL_ALPHA8UI_EXT:
+                case GL_ALPHA16I_EXT:
+                case GL_ALPHA16UI_EXT:
+                case GL_ALPHA32I_EXT:
+                case GL_ALPHA32UI_EXT: {
+                    const double a = vals[0];
+                    vals[0] = 0.0;
+                    vals[1] = 0.0;
+                    vals[2] = 0.0;
+                    vals[3] = a;
+                    break;
+                }
+                case GL_LUMINANCE_ALPHA8I_EXT:
+                case GL_LUMINANCE_ALPHA8UI_EXT:
+                case GL_LUMINANCE_ALPHA16I_EXT:
+                case GL_LUMINANCE_ALPHA16UI_EXT:
+                case GL_LUMINANCE_ALPHA32I_EXT:
+                case GL_LUMINANCE_ALPHA32UI_EXT: {
+                    const double l = vals[0];
+                    const double a = vals[1];
+                    vals[0] = l;
+                    vals[1] = 0.0;
+                    vals[2] = 0.0;
+                    vals[3] = a;
+                    break;
+                }
+                case GL_RGB8I:
+                case GL_RGB8UI:
+                case GL_RGB16I:
+                case GL_RGB16UI:
+                case GL_RGB32I:
+                case GL_RGB32UI:
+                    vals[3] = 1.0;
+                    break;
                 default:
                     break;
             }

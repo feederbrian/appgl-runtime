@@ -491,6 +491,18 @@ MANUAL_EXTENSION_COMMANDS = [
 # GLCapabilities::initializeExtensions() and kAppGLExtensionList.
 EXTRA_EXTENSION_COMMANDS = [
     (
+        "glClearColorIiEXT",
+        "void",
+        "GLint red, GLint green, GLint blue, GLint alpha",
+        "GL_EXT_texture_integer",
+    ),
+    (
+        "glClearColorIuiEXT",
+        "void",
+        "GLuint red, GLuint green, GLuint blue, GLuint alpha",
+        "GL_EXT_texture_integer",
+    ),
+    (
         "glBindBufferOffsetEXT",
         "void",
         "GLenum target, GLuint index, GLuint buffer, GLintptr offset",

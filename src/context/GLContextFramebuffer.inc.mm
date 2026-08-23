@@ -2096,10 +2096,7 @@ bool GLContext::clearNamedFramebufferfv(GLuint framebuffer, GLenum buffer, GLint
             const GLClearState previousClear = impl_->state->clearState();
             impl_->state->setClearColor(value[0], value[1], value[2], value[3]);
             impl_->applyDefaultFramebufferColorClear();
-            impl_->state->setClearColor(previousClear.color[0],
-                                        previousClear.color[1],
-                                        previousClear.color[2],
-                                        previousClear.color[3]);
+            impl_->state->restoreClearColorState(previousClear);
             return true;
         }
         return true;

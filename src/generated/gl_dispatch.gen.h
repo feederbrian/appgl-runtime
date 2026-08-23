@@ -663,6 +663,8 @@ struct GLDispatchTable {
     PFNGLMULTIDRAWARRAYSINDIRECTCOUNTPROC glMultiDrawArraysIndirectCount = nullptr;
     PFNGLMULTIDRAWELEMENTSINDIRECTCOUNTPROC glMultiDrawElementsIndirectCount = nullptr;
     PFNGLPOLYGONOFFSETCLAMPPROC glPolygonOffsetClamp = nullptr;
+    PFNGLCLEARCOLORIIEXTPROC glClearColorIiEXT = nullptr;
+    PFNGLCLEARCOLORIUIEXTPROC glClearColorIuiEXT = nullptr;
     PFNGLBINDBUFFEROFFSETEXTPROC glBindBufferOffsetEXT = nullptr;
     PFNGLBUFFERPAGECOMMITMENTARBPROC glBufferPageCommitmentARB = nullptr;
     PFNGLNAMEDBUFFERPAGECOMMITMENTARBPROC glNamedBufferPageCommitmentARB = nullptr;

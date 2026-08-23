@@ -6,6 +6,8 @@ namespace appgl {
 
 void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage) {
     dispatch.glClearColor = &impl::glClearColor;
+    dispatch.glClearColorIiEXT = &impl::glClearColorIiEXT;
+    dispatch.glClearColorIuiEXT = &impl::glClearColorIuiEXT;
     dispatch.glDrawBuffer = &impl::glDrawBuffer;
     dispatch.glClear = &impl::glClear;
     dispatch.glClearDepth = &impl::glClearDepth;
@@ -441,6 +443,10 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
                              "GL_OVR_multiview framebuffer attachment entry point delegates to layered FBO routing.");
 
     coverage.markImplemented(FunctionId::glClearColor, "Bootstrap clear-color plumbing is live.");
+    coverage.markImplemented(FunctionId::glClearColorIiEXT,
+                             "EXT_texture_integer signed integer clear-color state is live.");
+    coverage.markImplemented(FunctionId::glClearColorIuiEXT,
+                             "EXT_texture_integer unsigned integer clear-color state is live.");
     coverage.markImplemented(FunctionId::glDrawBuffer, "Single draw-buffer state tracking is live.");
     coverage.markImplemented(FunctionId::glClear, "Bootstrap Metal clear path is live.");
     coverage.markImplemented(FunctionId::glClearDepth, "Default framebuffer depth clear state is live.");

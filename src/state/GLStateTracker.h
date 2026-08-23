@@ -43,8 +43,17 @@ struct GLDepthRangeState {
     GLdouble farValue = 1.0;
 };
 
+enum class GLClearColorType {
+    Float,
+    SignedInteger,
+    UnsignedInteger,
+};
+
 struct GLClearState {
     GLfloat color[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    GLint colorI[4] = {0, 0, 0, 0};
+    GLuint colorUI[4] = {0u, 0u, 0u, 0u};
+    GLClearColorType colorType = GLClearColorType::Float;
     GLdouble depth = 1.0;
     GLint stencil = 0;
 };
@@ -249,6 +258,9 @@ public:
     GLuint maxShaderCompilerThreads() const;
 
     void setClearColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha);
+    void setClearColorI(GLint red, GLint green, GLint blue, GLint alpha);
+    void setClearColorUI(GLuint red, GLuint green, GLuint blue, GLuint alpha);
+    void restoreClearColorState(const GLClearState& clear);
     void setClearDepth(GLdouble depth);
     void setClearStencil(GLint stencil);
     const GLClearState& clearState() const;

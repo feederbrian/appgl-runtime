@@ -57,6 +57,8 @@ public:
     GLContext& operator=(const GLContext&) = delete;
 
     void setClearColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha);
+    void setClearColorI(GLint red, GLint green, GLint blue, GLint alpha);
+    void setClearColorUI(GLuint red, GLuint green, GLuint blue, GLuint alpha);
     void setClearDepth(GLdouble depth);
     void setClearStencil(GLint stencil);
     void clear(GLbitfield mask);
