@@ -6794,6 +6794,80 @@ MTLPixelFormat metalRenderbufferFormat(GLenum internalFormat) {
     }
 }
 
+static bool metalPixelFormatIsIntegerColor(MTLPixelFormat format) {
+    switch (format) {
+        case MTLPixelFormatR8Sint:
+        case MTLPixelFormatR8Uint:
+        case MTLPixelFormatR16Sint:
+        case MTLPixelFormatR16Uint:
+        case MTLPixelFormatR32Sint:
+        case MTLPixelFormatR32Uint:
+        case MTLPixelFormatRG8Sint:
+        case MTLPixelFormatRG8Uint:
+        case MTLPixelFormatRG16Sint:
+        case MTLPixelFormatRG16Uint:
+        case MTLPixelFormatRG32Sint:
+        case MTLPixelFormatRG32Uint:
+        case MTLPixelFormatRGBA8Sint:
+        case MTLPixelFormatRGBA8Uint:
+        case MTLPixelFormatRGBA16Sint:
+        case MTLPixelFormatRGBA16Uint:
+        case MTLPixelFormatRGBA32Sint:
+        case MTLPixelFormatRGBA32Uint:
+        case MTLPixelFormatRGB10A2Uint:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static bool metalPixelFormatIsUnsignedIntegerColor(MTLPixelFormat format) {
+    switch (format) {
+        case MTLPixelFormatR8Uint:
+        case MTLPixelFormatR16Uint:
+        case MTLPixelFormatR32Uint:
+        case MTLPixelFormatRG8Uint:
+        case MTLPixelFormatRG16Uint:
+        case MTLPixelFormatRG32Uint:
+        case MTLPixelFormatRGBA8Uint:
+        case MTLPixelFormatRGBA16Uint:
+        case MTLPixelFormatRGBA32Uint:
+        case MTLPixelFormatRGB10A2Uint:
+            return true;
+        default:
+            return false;
+    }
+}
+
+static int metalIntegerColorComponentCount(MTLPixelFormat format) {
+    switch (format) {
+        case MTLPixelFormatR8Sint:
+        case MTLPixelFormatR8Uint:
+        case MTLPixelFormatR16Sint:
+        case MTLPixelFormatR16Uint:
+        case MTLPixelFormatR32Sint:
+        case MTLPixelFormatR32Uint:
+            return 1;
+        case MTLPixelFormatRG8Sint:
+        case MTLPixelFormatRG8Uint:
+        case MTLPixelFormatRG16Sint:
+        case MTLPixelFormatRG16Uint:
+        case MTLPixelFormatRG32Sint:
+        case MTLPixelFormatRG32Uint:
+            return 2;
+        case MTLPixelFormatRGBA8Sint:
+        case MTLPixelFormatRGBA8Uint:
+        case MTLPixelFormatRGBA16Sint:
+        case MTLPixelFormatRGBA16Uint:
+        case MTLPixelFormatRGBA32Sint:
+        case MTLPixelFormatRGBA32Uint:
+        case MTLPixelFormatRGB10A2Uint:
+            return 4;
+        default:
+            return 0;
+    }
+}
+
 bool isSupportedRenderbufferFormat(GLenum internalFormat) {
     if (metalRenderbufferFormat(internalFormat) != MTLPixelFormatInvalid) {
         return true;
@@ -9687,6 +9761,27 @@ struct GLContext::Impl {
     ~Impl() {
         dumpProfilesOnce();
         unregisterProfileContext(this);
+        releaseOwnedMetalObject(integerMsaaColorResolveLibrary);
+        integerMsaaColorResolveLibrary = nil;
+        releaseOwnedMetalObject(integerMsaaColorResolveVertexFn);
+        integerMsaaColorResolveVertexFn = nil;
+        releaseOwnedMetalObject(integerMsaaColorResolveSigned1Fn);
+        integerMsaaColorResolveSigned1Fn = nil;
+        releaseOwnedMetalObject(integerMsaaColorResolveSigned2Fn);
+        integerMsaaColorResolveSigned2Fn = nil;
+        releaseOwnedMetalObject(integerMsaaColorResolveSigned4Fn);
+        integerMsaaColorResolveSigned4Fn = nil;
+        releaseOwnedMetalObject(integerMsaaColorResolveUnsigned1Fn);
+        integerMsaaColorResolveUnsigned1Fn = nil;
+        releaseOwnedMetalObject(integerMsaaColorResolveUnsigned2Fn);
+        integerMsaaColorResolveUnsigned2Fn = nil;
+        releaseOwnedMetalObject(integerMsaaColorResolveUnsigned4Fn);
+        integerMsaaColorResolveUnsigned4Fn = nil;
+        for (auto& entry : integerMsaaColorResolvePSOCache) {
+            releaseOwnedMetalObject(entry.second);
+            entry.second = nil;
+        }
+        integerMsaaColorResolvePSOCache.clear();
         for (auto& entry : incompleteSampledColorTextures) {
             releaseRetainedMetalObject(entry.second);
         }
@@ -31164,6 +31259,324 @@ struct GLContext::Impl {
         return false;
     }
 
+    bool ensureIntegerMsaaColorResolveLibrary() {
+        if (integerMsaaColorResolveLibrary != nil) {
+            return true;
+        }
+        NSString* source = @R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+
+struct AppGLIntegerMSAAResolveVSOut {
+    float4 position [[position]];
+};
+
+struct AppGLIntegerMSAAResolveParams {
+    uint width;
+    uint height;
+    uint flipY;
+};
+
+struct AppGLIntegerMSAAResolveS1Out {
+    int color [[color(0)]];
+};
+
+struct AppGLIntegerMSAAResolveS2Out {
+    int2 color [[color(0)]];
+};
+
+struct AppGLIntegerMSAAResolveS4Out {
+    int4 color [[color(0)]];
+};
+
+struct AppGLIntegerMSAAResolveU1Out {
+    uint color [[color(0)]];
+};
+
+struct AppGLIntegerMSAAResolveU2Out {
+    uint2 color [[color(0)]];
+};
+
+struct AppGLIntegerMSAAResolveU4Out {
+    uint4 color [[color(0)]];
+};
+
+vertex AppGLIntegerMSAAResolveVSOut appgl_integer_msaa_resolve_vs(
+    uint vertexID [[vertex_id]])
+{
+    constexpr float2 positions[3] = {
+        float2(-1.0, -1.0),
+        float2( 3.0, -1.0),
+        float2(-1.0,  3.0)
+    };
+    AppGLIntegerMSAAResolveVSOut out;
+    out.position = float4(positions[vertexID], 0.0, 1.0);
+    return out;
+}
+
+fragment AppGLIntegerMSAAResolveS1Out appgl_integer_msaa_resolve_s1_fs(
+    AppGLIntegerMSAAResolveVSOut in [[stage_in]],
+    texture2d_ms<int, access::read> src [[texture(0)]],
+    constant AppGLIntegerMSAAResolveParams& params [[buffer(0)]])
+{
+    const uint x = min(uint(in.position.x), params.width - 1u);
+    const uint dstY = min(uint(in.position.y), params.height - 1u);
+    const uint y = params.flipY != 0u
+        ? params.height - 1u - dstY
+        : dstY;
+    AppGLIntegerMSAAResolveS1Out out;
+    out.color = src.read(uint2(x, y), 0).x;
+    return out;
+}
+
+fragment AppGLIntegerMSAAResolveS2Out appgl_integer_msaa_resolve_s2_fs(
+    AppGLIntegerMSAAResolveVSOut in [[stage_in]],
+    texture2d_ms<int, access::read> src [[texture(0)]],
+    constant AppGLIntegerMSAAResolveParams& params [[buffer(0)]])
+{
+    const uint x = min(uint(in.position.x), params.width - 1u);
+    const uint dstY = min(uint(in.position.y), params.height - 1u);
+    const uint y = params.flipY != 0u
+        ? params.height - 1u - dstY
+        : dstY;
+    AppGLIntegerMSAAResolveS2Out out;
+    out.color = src.read(uint2(x, y), 0).xy;
+    return out;
+}
+
+fragment AppGLIntegerMSAAResolveS4Out appgl_integer_msaa_resolve_s4_fs(
+    AppGLIntegerMSAAResolveVSOut in [[stage_in]],
+    texture2d_ms<int, access::read> src [[texture(0)]],
+    constant AppGLIntegerMSAAResolveParams& params [[buffer(0)]])
+{
+    const uint x = min(uint(in.position.x), params.width - 1u);
+    const uint dstY = min(uint(in.position.y), params.height - 1u);
+    const uint y = params.flipY != 0u
+        ? params.height - 1u - dstY
+        : dstY;
+    AppGLIntegerMSAAResolveS4Out out;
+    out.color = src.read(uint2(x, y), 0);
+    return out;
+}
+
+fragment AppGLIntegerMSAAResolveU1Out appgl_integer_msaa_resolve_u1_fs(
+    AppGLIntegerMSAAResolveVSOut in [[stage_in]],
+    texture2d_ms<uint, access::read> src [[texture(0)]],
+    constant AppGLIntegerMSAAResolveParams& params [[buffer(0)]])
+{
+    const uint x = min(uint(in.position.x), params.width - 1u);
+    const uint dstY = min(uint(in.position.y), params.height - 1u);
+    const uint y = params.flipY != 0u
+        ? params.height - 1u - dstY
+        : dstY;
+    AppGLIntegerMSAAResolveU1Out out;
+    out.color = src.read(uint2(x, y), 0).x;
+    return out;
+}
+
+fragment AppGLIntegerMSAAResolveU2Out appgl_integer_msaa_resolve_u2_fs(
+    AppGLIntegerMSAAResolveVSOut in [[stage_in]],
+    texture2d_ms<uint, access::read> src [[texture(0)]],
+    constant AppGLIntegerMSAAResolveParams& params [[buffer(0)]])
+{
+    const uint x = min(uint(in.position.x), params.width - 1u);
+    const uint dstY = min(uint(in.position.y), params.height - 1u);
+    const uint y = params.flipY != 0u
+        ? params.height - 1u - dstY
+        : dstY;
+    AppGLIntegerMSAAResolveU2Out out;
+    out.color = src.read(uint2(x, y), 0).xy;
+    return out;
+}
+
+fragment AppGLIntegerMSAAResolveU4Out appgl_integer_msaa_resolve_u4_fs(
+    AppGLIntegerMSAAResolveVSOut in [[stage_in]],
+    texture2d_ms<uint, access::read> src [[texture(0)]],
+    constant AppGLIntegerMSAAResolveParams& params [[buffer(0)]])
+{
+    const uint x = min(uint(in.position.x), params.width - 1u);
+    const uint dstY = min(uint(in.position.y), params.height - 1u);
+    const uint y = params.flipY != 0u
+        ? params.height - 1u - dstY
+        : dstY;
+    AppGLIntegerMSAAResolveU4Out out;
+    out.color = src.read(uint2(x, y), 0);
+    return out;
+}
+)MSL";
+        NSError* error = nil;
+        integerMsaaColorResolveLibrary =
+            [device newLibraryWithSource:source options:nil error:&error];
+        if (integerMsaaColorResolveLibrary == nil) {
+            NSLog(@"[AppGL] integer MSAA color resolve library build failed: %@",
+                  error);
+            return false;
+        }
+        integerMsaaColorResolveVertexFn =
+            [integerMsaaColorResolveLibrary
+                newFunctionWithName:@"appgl_integer_msaa_resolve_vs"];
+        integerMsaaColorResolveSigned1Fn =
+            [integerMsaaColorResolveLibrary
+                newFunctionWithName:@"appgl_integer_msaa_resolve_s1_fs"];
+        integerMsaaColorResolveSigned2Fn =
+            [integerMsaaColorResolveLibrary
+                newFunctionWithName:@"appgl_integer_msaa_resolve_s2_fs"];
+        integerMsaaColorResolveSigned4Fn =
+            [integerMsaaColorResolveLibrary
+                newFunctionWithName:@"appgl_integer_msaa_resolve_s4_fs"];
+        integerMsaaColorResolveUnsigned1Fn =
+            [integerMsaaColorResolveLibrary
+                newFunctionWithName:@"appgl_integer_msaa_resolve_u1_fs"];
+        integerMsaaColorResolveUnsigned2Fn =
+            [integerMsaaColorResolveLibrary
+                newFunctionWithName:@"appgl_integer_msaa_resolve_u2_fs"];
+        integerMsaaColorResolveUnsigned4Fn =
+            [integerMsaaColorResolveLibrary
+                newFunctionWithName:@"appgl_integer_msaa_resolve_u4_fs"];
+        return integerMsaaColorResolveVertexFn != nil &&
+               integerMsaaColorResolveSigned1Fn != nil &&
+               integerMsaaColorResolveSigned2Fn != nil &&
+               integerMsaaColorResolveSigned4Fn != nil &&
+               integerMsaaColorResolveUnsigned1Fn != nil &&
+               integerMsaaColorResolveUnsigned2Fn != nil &&
+               integerMsaaColorResolveUnsigned4Fn != nil;
+    }
+
+    id<MTLFunction> integerMsaaColorResolveFragmentFn(
+        MTLPixelFormat format) {
+        const int components = metalIntegerColorComponentCount(format);
+        const bool isUnsigned =
+            metalPixelFormatIsUnsignedIntegerColor(format);
+        if (isUnsigned) {
+            if (components == 1) return integerMsaaColorResolveUnsigned1Fn;
+            if (components == 2) return integerMsaaColorResolveUnsigned2Fn;
+            if (components == 4) return integerMsaaColorResolveUnsigned4Fn;
+        } else if (metalPixelFormatIsIntegerColor(format)) {
+            if (components == 1) return integerMsaaColorResolveSigned1Fn;
+            if (components == 2) return integerMsaaColorResolveSigned2Fn;
+            if (components == 4) return integerMsaaColorResolveSigned4Fn;
+        }
+        return nil;
+    }
+
+    id<MTLRenderPipelineState> integerMsaaColorResolvePipelineState(
+        MTLPixelFormat format) {
+        if (!metalPixelFormatIsIntegerColor(format) ||
+            !ensureIntegerMsaaColorResolveLibrary()) {
+            return nil;
+        }
+        const std::uint64_t key = static_cast<std::uint64_t>(format);
+        auto it = integerMsaaColorResolvePSOCache.find(key);
+        if (it != integerMsaaColorResolvePSOCache.end()) {
+            return it->second;
+        }
+
+        id<MTLFunction> fragmentFn =
+            integerMsaaColorResolveFragmentFn(format);
+        if (fragmentFn == nil) {
+            return nil;
+        }
+        MTLRenderPipelineDescriptor* desc =
+            [[MTLRenderPipelineDescriptor alloc] init];
+        ScopedOwnedMetalObject descRelease(desc);
+        desc.vertexFunction = integerMsaaColorResolveVertexFn;
+        desc.fragmentFunction = fragmentFn;
+        desc.rasterSampleCount = 1;
+        desc.colorAttachments[0].pixelFormat = format;
+
+        NSError* error = nil;
+        id<MTLRenderPipelineState> state =
+            [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (state == nil) {
+            NSLog(@"[AppGL] integer MSAA color resolve PSO build failed: %@",
+                  error);
+            return nil;
+        }
+        integerMsaaColorResolvePSOCache[key] = state;
+        return state;
+    }
+
+    bool encodeIntegerMsaaColorSample0Resolve(
+        id<MTLCommandBuffer> cmd,
+        id<MTLTexture> src,
+        id<MTLTexture> dst,
+        NSUInteger dstLevel,
+        NSUInteger dstSlice,
+        GLsizei width,
+        GLsizei height,
+        bool sourceYFlip) {
+        if (cmd == nil || src == nil || dst == nil ||
+            device == nil || commandQueue == nil ||
+            width <= 0 || height <= 0 ||
+            src.sampleCount <= 1 || dst.sampleCount != 1 ||
+            src.pixelFormat != dst.pixelFormat ||
+            src.width != static_cast<NSUInteger>(width) ||
+            src.height != static_cast<NSUInteger>(height) ||
+            !metalPixelFormatIsIntegerColor(src.pixelFormat)) {
+            return false;
+        }
+        // Keep this branch deliberately narrow: the Piglit singleton rows use
+        // plain 2D multisample renderbuffers/textures. Array MSAA can keep
+        // using the pre-existing path until a row needs a slice-aware shader
+        // variant.
+        if (src.textureType != MTLTextureType2DMultisample) {
+            return false;
+        }
+        if (dstLevel >= dst.mipmapLevelCount ||
+            dstSlice >= std::max<NSUInteger>(dst.arrayLength, 1u)) {
+            return false;
+        }
+        id<MTLRenderPipelineState> pso =
+            integerMsaaColorResolvePipelineState(src.pixelFormat);
+        if (pso == nil) {
+            return false;
+        }
+
+        MTLRenderPassDescriptor* pass =
+            [MTLRenderPassDescriptor renderPassDescriptor];
+        pass.colorAttachments[0].texture = dst;
+        pass.colorAttachments[0].level = dstLevel;
+        pass.colorAttachments[0].slice = dstSlice;
+        pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+
+        id<MTLRenderCommandEncoder> enc =
+            [cmd renderCommandEncoderWithDescriptor:pass];
+        if (enc == nil) {
+            return false;
+        }
+        struct ResolveParams {
+            std::uint32_t width;
+            std::uint32_t height;
+            std::uint32_t flipY;
+        };
+        const ResolveParams params = {
+            static_cast<std::uint32_t>(width),
+            static_cast<std::uint32_t>(height),
+            sourceYFlip ? 1u : 0u
+        };
+        [enc setRenderPipelineState:pso];
+        [enc setViewport:(MTLViewport){
+            0.0, 0.0,
+            static_cast<double>(width),
+            static_cast<double>(height),
+            0.0, 1.0
+        }];
+        [enc setScissorRect:(MTLScissorRect){
+            0, 0,
+            static_cast<NSUInteger>(width),
+            static_cast<NSUInteger>(height)
+        }];
+        [enc setFragmentTexture:src atIndex:0];
+        [enc setFragmentBytes:&params length:sizeof(params) atIndex:0];
+        [enc setCullMode:MTLCullModeNone];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle
+                vertexStart:0
+                vertexCount:3];
+        [enc endEncoding];
+        return true;
+    }
+
     // Phase A blit: nearest-only, integer-clamped CPU copy between attached images.
     // Scaling and linear filtering land alongside the Metal compute path in a later
     // group; for the bootstrap-bridge surface we just need a correct 1:1 copy that
@@ -32034,14 +32447,19 @@ struct GLContext::Impl {
                 srcView.yFlip == dstView.yFlip ||
                 (srcView.width == 1 && srcView.height == 1 &&
                  dstView.width == 1 && dstView.height == 1);
+            const bool integerColorResolve =
+                srcView.texture != nil &&
+                metalPixelFormatIsIntegerColor(srcView.texture.pixelFormat);
+            const bool exactFullColorResolve =
+                isExactFullColorResolveRect(srcView,
+                                            dstView.width,
+                                            dstView.height);
             if (srcView.texture == nil || dstView.texture == nil ||
                 srcView.texture.sampleCount <= 1 ||
                 dstView.texture.sampleCount != 1 ||
                 srcView.texture.pixelFormat != dstView.texture.pixelFormat ||
-                !yFlipCompatible ||
-                !isExactFullColorResolveRect(srcView,
-                                             dstView.width,
-                                             dstView.height)) {
+                !exactFullColorResolve ||
+                (!integerColorResolve && !yFlipCompatible)) {
                 return false;
             }
             if (srcView.texture == dstView.texture &&
@@ -32070,6 +32488,29 @@ struct GLContext::Impl {
             id<MTLCommandBuffer> cmd = lease.get();
             if (cmd == nil) {
                 return false;
+            }
+            if (integerColorResolve) {
+                if (!encodeIntegerMsaaColorSample0Resolve(
+                        cmd,
+                        srcView.texture,
+                        dstView.texture,
+                        dstView.level,
+                        dstView.slice,
+                        dstView.width,
+                        dstView.height,
+                        srcView.yFlip)) {
+                    return false;
+                }
+                if (!lease.commitAndWait(AppGLCommandReason::CopyImageBlit)) {
+                    return false;
+                }
+                if (dstView.renderbufferObject != nullptr) {
+                    dstView.renderbufferObject->framebufferReadbackYFlip =
+                        srcView.yFlip;
+                }
+                markMetalAttachmentBlitDestination(
+                    dstAttachment, GL_COLOR_BUFFER_BIT, dstView);
+                return true;
             }
             MTLRenderPassDescriptor* pass =
                 [MTLRenderPassDescriptor renderPassDescriptor];
@@ -34962,6 +35403,16 @@ struct GLContext::Impl {
     CAMetalLayer* layer = nil;
     id<MTLDevice> device = nil;
     id<MTLCommandQueue> commandQueue = nil;
+    id<MTLLibrary> integerMsaaColorResolveLibrary = nil;
+    id<MTLFunction> integerMsaaColorResolveVertexFn = nil;
+    id<MTLFunction> integerMsaaColorResolveSigned1Fn = nil;
+    id<MTLFunction> integerMsaaColorResolveSigned2Fn = nil;
+    id<MTLFunction> integerMsaaColorResolveSigned4Fn = nil;
+    id<MTLFunction> integerMsaaColorResolveUnsigned1Fn = nil;
+    id<MTLFunction> integerMsaaColorResolveUnsigned2Fn = nil;
+    id<MTLFunction> integerMsaaColorResolveUnsigned4Fn = nil;
+    std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
+        integerMsaaColorResolvePSOCache;
     std::unique_ptr<MetalCommandSubmission> commandSubmission;
     std::unique_ptr<MetalFrameGraph> frameGraph;
     std::unique_ptr<GLCapabilities> capabilities;

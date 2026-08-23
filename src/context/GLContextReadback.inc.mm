@@ -137,7 +137,10 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
              || format == GL_BLUE_INTEGER
              || format == GL_RG_INTEGER || format == GL_RGB_INTEGER
              || format == GL_RGBA_INTEGER
-             || format == GL_BGR_INTEGER || format == GL_BGRA_INTEGER);
+             || format == GL_BGR_INTEGER || format == GL_BGRA_INTEGER
+             || format == GL_ALPHA_INTEGER_EXT
+             || format == GL_LUMINANCE_INTEGER_EXT
+             || format == GL_LUMINANCE_ALPHA_INTEGER_EXT);
         // GL 4.6 Table 18.2 — GL_DEPTH_COMPONENT readback accepts any
         // scalar type (byte/short/int/half/float and unsigned variants).
         // The packed depth-stencil types (GL_UNSIGNED_INT_24_8 and
@@ -233,6 +236,7 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
             pushError(formatTypeError(format, type));
             return false;
         }
+        bool legacyCompatIntegerRead = false;
         if (isColorReadback) {
             const GLuint fbName = impl_->state->boundReadFramebuffer();
             const GLFramebufferObject* fb =
@@ -252,7 +256,47 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
             || format == GL_GREEN_INTEGER || format == GL_BLUE_INTEGER
             || format == GL_RG_INTEGER || format == GL_RGB_INTEGER
             || format == GL_RGBA_INTEGER
-            || format == GL_BGR_INTEGER || format == GL_BGRA_INTEGER);
+            || format == GL_BGR_INTEGER || format == GL_BGRA_INTEGER
+            || format == GL_ALPHA_INTEGER_EXT
+            || format == GL_LUMINANCE_INTEGER_EXT
+            || format == GL_LUMINANCE_ALPHA_INTEGER_EXT);
+        const auto legacyIntegerReadbackFormatMatches =
+            [](GLenum readFormat, GLenum internalFormat) -> bool {
+            switch (internalFormat) {
+                case GL_ALPHA8I_EXT:
+                case GL_ALPHA8UI_EXT:
+                case GL_ALPHA16I_EXT:
+                case GL_ALPHA16UI_EXT:
+                case GL_ALPHA32I_EXT:
+                case GL_ALPHA32UI_EXT:
+                    return readFormat == GL_ALPHA ||
+                           readFormat == GL_ALPHA_INTEGER_EXT;
+                case GL_INTENSITY8I_EXT:
+                case GL_INTENSITY8UI_EXT:
+                case GL_INTENSITY16I_EXT:
+                case GL_INTENSITY16UI_EXT:
+                case GL_INTENSITY32I_EXT:
+                case GL_INTENSITY32UI_EXT:
+                case GL_LUMINANCE8I_EXT:
+                case GL_LUMINANCE8UI_EXT:
+                case GL_LUMINANCE16I_EXT:
+                case GL_LUMINANCE16UI_EXT:
+                case GL_LUMINANCE32I_EXT:
+                case GL_LUMINANCE32UI_EXT:
+                    return readFormat == GL_LUMINANCE ||
+                           readFormat == GL_LUMINANCE_INTEGER_EXT;
+                case GL_LUMINANCE_ALPHA8I_EXT:
+                case GL_LUMINANCE_ALPHA8UI_EXT:
+                case GL_LUMINANCE_ALPHA16I_EXT:
+                case GL_LUMINANCE_ALPHA16UI_EXT:
+                case GL_LUMINANCE_ALPHA32I_EXT:
+                case GL_LUMINANCE_ALPHA32UI_EXT:
+                    return readFormat == GL_LUMINANCE_ALPHA ||
+                           readFormat == GL_LUMINANCE_ALPHA_INTEGER_EXT;
+                default:
+                    return false;
+            }
+        };
         if (isColorReadback) {
             const GLuint fbName = impl_->state->boundReadFramebuffer();
             const GLFramebufferObject* fb = impl_->objects->framebuffers().get(fbName);
@@ -266,8 +310,20 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
                             internalFormat = rb->internalFormat;
                         }
                     } else if (att->kind == GLFramebufferAttachment::Kind::Texture) {
-                        if (auto* tex = impl_->objects->textures().get(att->object)) {
-                            internalFormat = tex->desc.internalFormat;
+                        const auto resolved =
+                            impl_->resolveTextureAttachmentStorage(*att);
+                        const GLTextureObject* tex = resolved.storageTexture;
+                        if (resolved.valid && tex != nullptr) {
+                            const auto level =
+                                tex->levels.find(resolved.level);
+                            if (level != tex->levels.end() &&
+                                level->second.defined) {
+                                internalFormat =
+                                    level->second.desc.internalFormat;
+                            } else if (resolved.attachedTexture != nullptr) {
+                                internalFormat =
+                                    resolved.attachedTexture->desc.internalFormat;
+                            }
                         }
                     }
                 }
@@ -277,11 +333,16 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
                 // INTENSITY16I attachment saw "integer format, fixed-point
                 // buffer" and raised GL_INVALID_OPERATION.
                 fboIsInteger = Impl::isIntegerInternalFormat(internalFormat);
+                legacyCompatIntegerRead =
+                    fboIsInteger && !formatIsInteger &&
+                    legacyIntegerReadbackFormatMatches(format,
+                                                       internalFormat);
             }
             // GL 4.6 §18.3.2: format and the FBO's attachment must agree
             // on integer-ness. Integer format needs integer FBO; non-
             // integer format needs non-integer FBO.
-            if (formatIsInteger != fboIsInteger) {
+            if (formatIsInteger != fboIsInteger &&
+                !legacyCompatIntegerRead) {
                 pushError(GL_INVALID_OPERATION);
                 return false;
             }
