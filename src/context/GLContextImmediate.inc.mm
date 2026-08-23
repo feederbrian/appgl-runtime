@@ -32,6 +32,17 @@ GLuint legacyTexCoordClientArrayUnit(GLuint unit) {
     return unit < MatrixStateMirror::kMaxTextureUnits ? unit : 0u;
 }
 
+float appglClipControlWindowY(GLenum clipOrigin,
+                              GLfloat viewportY,
+                              GLsizei viewportHeight,
+                              float ndcY) {
+    const float normalizedY = clipOrigin == GL_UPPER_LEFT
+        ? (1.0f - ndcY) * 0.5f
+        : (ndcY + 1.0f) * 0.5f;
+    return static_cast<float>(viewportY) +
+        normalizedY * static_cast<float>(viewportHeight);
+}
+
 bool appglImmediateTextureFormatIsDepth(GLenum internalFormat) {
     switch (internalFormat) {
         case GL_DEPTH_COMPONENT:
@@ -789,8 +800,11 @@ void GLContext::setRasterPosition(float x, float y, float z, float w) {
     const auto& dr = impl_->state->depthRange();
     const float windowX = static_cast<float>(vp.x) +
         (ndcX + 1.0f) * 0.5f * static_cast<float>(vp.width);
-    const float windowY = static_cast<float>(vp.y) +
-        (ndcY + 1.0f) * 0.5f * static_cast<float>(vp.height);
+    const float windowY =
+        appglClipControlWindowY(impl_->state->clipOrigin(),
+                                vp.y,
+                                vp.height,
+                                ndcY);
     const float windowZ =
         static_cast<float>(dr.nearValue) +
         (ndcZ + 1.0f) * 0.5f *
@@ -3522,6 +3536,11 @@ void GLContext::pushAttribCompat(GLbitfield mask) {
         snapshot.hasFramebufferSrgb = true;
         snapshot.framebufferSrgb = impl_->state->isEnabled(GL_FRAMEBUFFER_SRGB);
     }
+    if ((mask & GL_TRANSFORM_BIT) != 0) {
+        snapshot.hasClipControl = true;
+        snapshot.clipOrigin = impl_->state->clipOrigin();
+        snapshot.clipDepthMode = impl_->state->clipDepthMode();
+    }
     impl_->compatAttribStack.push_back(snapshot);
 }
 
@@ -3551,6 +3570,10 @@ void GLContext::popAttribCompat() {
     }
     if (snapshot.hasFramebufferSrgb) {
         setEnabled(GL_FRAMEBUFFER_SRGB, snapshot.framebufferSrgb);
+    }
+    if (snapshot.hasClipControl) {
+        impl_->state->setClipOrigin(snapshot.clipOrigin);
+        impl_->state->setClipDepthMode(snapshot.clipDepthMode);
     }
 }
 
@@ -6458,8 +6481,10 @@ void GLContext::endImmediate() {
             const float ndcY = clip[1] * invW;
             out.x = static_cast<float>(vp.x) +
                 (ndcX + 1.0f) * 0.5f * static_cast<float>(vp.width);
-            out.y = static_cast<float>(vp.y) +
-                (ndcY + 1.0f) * 0.5f * static_cast<float>(vp.height);
+            out.y = appglClipControlWindowY(impl_->state->clipOrigin(),
+                                            vp.y,
+                                            vp.height,
+                                            ndcY);
             out.ok = true;
             return out;
         };
@@ -6617,12 +6642,15 @@ void GLContext::endImmediate() {
                 return out;
             }
             const float invW = 1.0f / clip[3];
+            const float ndcX = clip[0] * invW;
+            const float ndcY = clip[1] * invW;
             out.x = static_cast<float>(vp.x) +
-                (clip[0] * invW + 1.0f) * 0.5f *
+                (ndcX + 1.0f) * 0.5f *
                 static_cast<float>(vp.width);
-            out.y = static_cast<float>(vp.y) +
-                (clip[1] * invW + 1.0f) * 0.5f *
-                static_cast<float>(vp.height);
+            out.y = appglClipControlWindowY(impl_->state->clipOrigin(),
+                                            vp.y,
+                                            vp.height,
+                                            ndcY);
             out.ok = true;
             return out;
         };
@@ -6922,12 +6950,15 @@ void GLContext::endImmediate() {
                 return out;
             }
             const float invW = 1.0f / clip[3];
+            const float ndcX = clip[0] * invW;
+            const float ndcY = clip[1] * invW;
             out.x = static_cast<float>(vp.x) +
-                (clip[0] * invW + 1.0f) * 0.5f *
+                (ndcX + 1.0f) * 0.5f *
                 static_cast<float>(vp.width);
-            out.y = static_cast<float>(vp.y) +
-                (clip[1] * invW + 1.0f) * 0.5f *
-                static_cast<float>(vp.height);
+            out.y = appglClipControlWindowY(impl_->state->clipOrigin(),
+                                            vp.y,
+                                            vp.height,
+                                            ndcY);
             out.ok = true;
             return out;
         };
@@ -7792,6 +7823,8 @@ void GLContext::endImmediate() {
         const auto& dr = impl_->state->depthRange();
         info.depthRangeNear = dr.nearValue;
         info.depthRangeFar = dr.farValue;
+        info.clipOrigin = impl_->state->clipOrigin();
+        info.clipDepthMode = impl_->state->clipDepthMode();
         info.depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
         info.depthFunc = impl_->state->depthState().func;
         info.depthWriteMask = (impl_->state->depthState().writeMask != GL_FALSE);
@@ -10315,6 +10348,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         const auto& dr = impl_->state->depthRange();
         info.depthRangeNear = dr.nearValue;
         info.depthRangeFar = dr.farValue;
+        info.clipOrigin = impl_->state->clipOrigin();
+        info.clipDepthMode = impl_->state->clipDepthMode();
         info.depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
         info.depthFunc = impl_->state->depthState().func;
         info.depthWriteMask = (impl_->state->depthState().writeMask != GL_FALSE);
@@ -10451,6 +10486,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
 	            float y = 0.0f;
 	            float z = 0.0f;
 	            bool ok = false;
+                bool clippedByDepth = false;
 	        };
         auto toWindow = [&](const Impl::ImmediateModeVertex& src) {
             WindowVertex out;
@@ -10473,14 +10509,27 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
 	            const float ndcX = clip[0] * invW;
 	            const float ndcY = clip[1] * invW;
 	            const float ndcZ = clip[2] * invW;
-	            out.x = static_cast<float>(vp.x) +
-	                (ndcX + 1.0f) * 0.5f * static_cast<float>(vp.width);
-	            out.y = static_cast<float>(vp.y) +
-	                (ndcY + 1.0f) * 0.5f * static_cast<float>(vp.height);
-	            out.z = static_cast<float>(
-	                static_cast<double>(dr.nearValue) +
-	                (static_cast<double>(ndcZ) + 1.0) * 0.5 *
-	                    static_cast<double>(dr.farValue - dr.nearValue));
+            const GLenum clipDepthMode = impl_->state->clipDepthMode();
+            const float zClipMin =
+                clipDepthMode == GL_ZERO_TO_ONE ? 0.0f : -1.0f;
+            if (ndcZ < zClipMin || ndcZ > 1.0f) {
+                out.clippedByDepth = true;
+                return out;
+            }
+            const double normalizedDepth =
+                clipDepthMode == GL_ZERO_TO_ONE
+                    ? static_cast<double>(ndcZ)
+                    : (static_cast<double>(ndcZ) + 1.0) * 0.5;
+            out.x = static_cast<float>(vp.x) +
+                (ndcX + 1.0f) * 0.5f * static_cast<float>(vp.width);
+            out.y = appglClipControlWindowY(impl_->state->clipOrigin(),
+                                            vp.y,
+                                            vp.height,
+                                            ndcY);
+            out.z = static_cast<float>(
+                static_cast<double>(dr.nearValue) +
+                normalizedDepth *
+                    static_cast<double>(dr.farValue - dr.nearValue));
 	            out.ok = true;
 	            return out;
 	        };
@@ -10490,8 +10539,13 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         float minY = std::numeric_limits<float>::infinity();
         float maxX = -std::numeric_limits<float>::infinity();
         float maxY = -std::numeric_limits<float>::infinity();
+        std::size_t depthClippedVertices = 0;
         for (std::size_t i = 0; i < source.size(); ++i) {
             wv[i] = toWindow(source[i]);
+            if (wv[i].clippedByDepth) {
+                ++depthClippedVertices;
+                continue;
+            }
             if (!wv[i].ok) {
                 return false;
             }
@@ -10499,6 +10553,9 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             minY = std::min(minY, wv[i].y);
             maxX = std::max(maxX, wv[i].x);
             maxY = std::max(maxY, wv[i].y);
+        }
+        if (depthClippedVertices != 0) {
+            return depthClippedVertices == source.size();
         }
 
         GLint x0 = std::max<GLint>(

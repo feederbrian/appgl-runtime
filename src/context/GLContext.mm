@@ -191,6 +191,9 @@
 #ifndef GL_ENABLE_BIT
 #define GL_ENABLE_BIT 0x00002000
 #endif
+#ifndef GL_TRANSFORM_BIT
+#define GL_TRANSFORM_BIT 0x00001000
+#endif
 #ifndef GL_MULTISAMPLE_BIT
 #define GL_MULTISAMPLE_BIT 0x20000000
 #endif
@@ -35885,6 +35888,9 @@ struct GLContext::Impl {
         // GL_COLOR_BUFFER_BIT for compatibility glPushAttrib/glPopAttrib.
         bool hasFramebufferSrgb = false;
         bool framebufferSrgb = false;
+        bool hasClipControl = false;
+        GLenum clipOrigin = GL_LOWER_LEFT;
+        GLenum clipDepthMode = GL_NEGATIVE_ONE_TO_ONE;
     };
     std::vector<CompatAttribSnapshot> compatAttribStack;
 

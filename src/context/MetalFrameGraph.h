@@ -943,6 +943,8 @@ struct ImmediateDrawInfo {
     GLsizei viewportHeight = 0;
     GLdouble depthRangeNear = 0.0;
     GLdouble depthRangeFar = 1.0;
+    GLenum clipOrigin = GL_LOWER_LEFT;
+    GLenum clipDepthMode = GL_NEGATIVE_ONE_TO_ONE;
     bool depthTestEnabled = false;
     GLenum depthFunc = GL_LESS;
     bool depthWriteMask = true;

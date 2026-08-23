@@ -19464,11 +19464,20 @@ static float4 appgl_immediate_sample_2d_texture(
 
 vertex AppGLImmediateOut appgl_immediate_vs(
     AppGLImmediateIn in [[stage_in]],
-    constant float4x4& mvp [[buffer(1)]]
+    constant float4x4& mvp [[buffer(1)]],
+    constant uint& clipDepthMode [[buffer(2)]],
+    constant uint& clipOrigin [[buffer(3)]]
 ) {
+    constexpr uint kNegativeOneToOne = 0x935Eu;
+    constexpr uint kUpperLeft = 0x8CA2u;
     AppGLImmediateOut out;
     out.position = mvp * in.position;
-    out.position.z = out.position.z * 0.5 + out.position.w * 0.5;
+    if (clipOrigin == kUpperLeft) {
+        out.position.y = -out.position.y;
+    }
+    if (clipDepthMode == kNegativeOneToOne) {
+        out.position.z = out.position.z * 0.5 + out.position.w * 0.5;
+    }
     out.color    = in.color;
     out.texcoord = in.texcoord;
     return out;
@@ -21562,7 +21571,11 @@ fragment AppGLDSUploadFSOut appgl_ds_upload_fs(
             if (glW > 0 && glH > 0) {
                 MTLViewport vp;
                 vp.originX = static_cast<double>(glX);
-                vp.originY = static_cast<double>(rtHeight) - static_cast<double>(glY) - static_cast<double>(glH);
+                const bool flipY = info.clipOrigin != GL_UPPER_LEFT;
+                vp.originY = flipY
+                    ? static_cast<double>(rtHeight) - static_cast<double>(glY) -
+                          static_cast<double>(glH)
+                    : static_cast<double>(glY);
                 vp.width = static_cast<double>(glW);
                 vp.height = static_cast<double>(glH);
                 vp.znear = info.depthRangeNear;
@@ -21624,6 +21637,16 @@ fragment AppGLDSUploadFSOut appgl_ds_upload_fs(
         // float4x4 memory layout.
         const Matrix4 mvp = info.mvp;
         [encoder setVertexBytes:mvp.m.data() length:sizeof(float) * 16 atIndex:1];
+        const std::uint32_t clipDepthMode =
+            static_cast<std::uint32_t>(info.clipDepthMode);
+        [encoder setVertexBytes:&clipDepthMode
+                         length:sizeof(clipDepthMode)
+                        atIndex:2];
+        const std::uint32_t clipOrigin =
+            static_cast<std::uint32_t>(info.clipOrigin);
+        [encoder setVertexBytes:&clipOrigin
+                         length:sizeof(clipOrigin)
+                        atIndex:3];
 
         struct ImmediateTextureState {
             std::uint32_t envMode;

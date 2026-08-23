@@ -2130,9 +2130,23 @@ std::uint32_t GLStateTracker::dirtyMask() const {
     return dirtyMask_;
 }
 
-void GLStateTracker::setClipOrigin(GLenum origin) { clipOrigin_ = origin; }
+void GLStateTracker::setClipOrigin(GLenum origin) {
+    if (clipOrigin_ == origin) {
+        return;
+    }
+    clipOrigin_ = origin;
+    markDirty(DirtyBit::ViewportScissor);
+    markDirty(DirtyBit::RasterState);
+}
 GLenum GLStateTracker::clipOrigin() const { return clipOrigin_; }
-void GLStateTracker::setClipDepthMode(GLenum depth) { clipDepthMode_ = depth; }
+void GLStateTracker::setClipDepthMode(GLenum depth) {
+    if (clipDepthMode_ == depth) {
+        return;
+    }
+    clipDepthMode_ = depth;
+    markDirty(DirtyBit::DepthStencilState);
+    markDirty(DirtyBit::Program);
+}
 GLenum GLStateTracker::clipDepthMode() const { return clipDepthMode_; }
 
 bool GLStateTracker::validateForDraw() const {
