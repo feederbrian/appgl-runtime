@@ -32,6 +32,130 @@ GLuint legacyTexCoordClientArrayUnit(GLuint unit) {
     return unit < MatrixStateMirror::kMaxTextureUnits ? unit : 0u;
 }
 
+std::size_t appglLegacyClientArrayComponentSize(GLenum type) {
+    switch (type) {
+        case GL_BYTE:
+        case GL_UNSIGNED_BYTE:
+            return 1;
+        case GL_SHORT:
+        case GL_UNSIGNED_SHORT:
+            return 2;
+        case GL_INT:
+        case GL_UNSIGNED_INT:
+        case GL_FLOAT:
+            return 4;
+        case GL_DOUBLE:
+            return 8;
+        default:
+            return 0;
+    }
+}
+
+bool appglLegacyClientArrayTypeConvertibleToFloat(GLenum type) {
+    return appglLegacyClientArrayComponentSize(type) != 0;
+}
+
+template <typename T>
+T appglReadUnalignedScalar(const std::uint8_t* ptr) {
+    T value{};
+    std::memcpy(&value, ptr, sizeof(value));
+    return value;
+}
+
+float appglLegacyClientArrayComponentAsFloat(const std::uint8_t* ptr,
+                                             GLenum type,
+                                             bool normalized) {
+    switch (type) {
+        case GL_BYTE: {
+            const auto value = appglReadUnalignedScalar<GLbyte>(ptr);
+            if (!normalized) {
+                return static_cast<float>(value);
+            }
+            return std::max(-1.0f, static_cast<float>(value) / 127.0f);
+        }
+        case GL_UNSIGNED_BYTE: {
+            const auto value = appglReadUnalignedScalar<GLubyte>(ptr);
+            return normalized
+                ? static_cast<float>(value) / 255.0f
+                : static_cast<float>(value);
+        }
+        case GL_SHORT: {
+            const auto value = appglReadUnalignedScalar<GLshort>(ptr);
+            if (!normalized) {
+                return static_cast<float>(value);
+            }
+            return std::max(-1.0f, static_cast<float>(value) / 32767.0f);
+        }
+        case GL_UNSIGNED_SHORT: {
+            const auto value = appglReadUnalignedScalar<GLushort>(ptr);
+            return normalized
+                ? static_cast<float>(value) / 65535.0f
+                : static_cast<float>(value);
+        }
+        case GL_INT: {
+            const auto value = appglReadUnalignedScalar<GLint>(ptr);
+            if (!normalized) {
+                return static_cast<float>(value);
+            }
+            return std::max(
+                -1.0f,
+                static_cast<float>(static_cast<double>(value) / 2147483647.0));
+        }
+        case GL_UNSIGNED_INT: {
+            const auto value = appglReadUnalignedScalar<GLuint>(ptr);
+            return normalized
+                ? static_cast<float>(
+                      static_cast<double>(value) / 4294967295.0)
+                : static_cast<float>(value);
+        }
+        case GL_FLOAT:
+            return appglReadUnalignedScalar<GLfloat>(ptr);
+        case GL_DOUBLE:
+            return static_cast<float>(appglReadUnalignedScalar<GLdouble>(ptr));
+        default:
+            return 0.0f;
+    }
+}
+
+bool appglLegacyClientArrayReadFloatVector(const std::uint8_t* base,
+                                           std::size_t availableBytes,
+                                           GLuint sourceIndex,
+                                           std::size_t stride,
+                                           GLint componentCount,
+                                           GLenum type,
+                                           bool normalizeIntegral,
+                                           const float defaults[4],
+                                           float out[4]) {
+    const std::size_t componentSize =
+        appglLegacyClientArrayComponentSize(type);
+    if (base == nullptr || componentSize == 0 || componentCount < 1 ||
+        componentCount > 4) {
+        return false;
+    }
+    if (stride != 0 &&
+        sourceIndex >
+            std::numeric_limits<std::size_t>::max() / stride) {
+        return false;
+    }
+    const std::size_t offset = static_cast<std::size_t>(sourceIndex) * stride;
+    const std::size_t need =
+        static_cast<std::size_t>(componentCount) * componentSize;
+    if (offset > availableBytes || need > availableBytes - offset) {
+        return false;
+    }
+    for (std::size_t component = 0; component < 4; ++component) {
+        out[component] = defaults[component];
+    }
+    for (GLint component = 0; component < componentCount; ++component) {
+        out[component] = appglLegacyClientArrayComponentAsFloat(
+            base + offset +
+                static_cast<std::size_t>(component) * componentSize,
+            type,
+            normalizeIntegral && type != GL_FLOAT && type != GL_DOUBLE);
+    }
+    return true;
+}
+
 float appglClipControlWindowY(GLenum clipOrigin,
                               GLfloat viewportY,
                               GLsizei viewportHeight,
@@ -9365,6 +9489,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                                             GLsizei count,
                                             const void* indices,
                                             GLenum indexType,
+                                            bool indicesAlreadyResolved,
                                             const char* debugLabel) {
     if (!appglCompatProfileEnabled() || count <= 0) {
         return false;
@@ -9379,7 +9504,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     const bool colorArrayUsable =
         colorArray.enabled &&
         colorArrayHasSource &&
-        colorArray.type == GL_FLOAT &&
+        appglLegacyClientArrayTypeConvertibleToFloat(colorArray.type) &&
         colorArray.size >= 3 && colorArray.size <= 4;
     const bool secondaryColorArrayHasSource =
         secondaryColorArray.pointer != nullptr ||
@@ -9387,14 +9512,14 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     const bool secondaryColorArrayUsable =
         secondaryColorArray.enabled &&
         secondaryColorArrayHasSource &&
-        secondaryColorArray.type == GL_FLOAT &&
+        appglLegacyClientArrayTypeConvertibleToFloat(secondaryColorArray.type) &&
         secondaryColorArray.size == 3;
     const bool texCoordArrayHasSource =
         texCoordArray.pointer != nullptr || texCoordArray.bufferName != 0;
     const bool texCoordArrayUsable =
         texCoordArray.enabled &&
         texCoordArrayHasSource &&
-        texCoordArray.type == GL_FLOAT &&
+        appglLegacyClientArrayTypeConvertibleToFloat(texCoordArray.type) &&
         texCoordArray.size >= 1 && texCoordArray.size <= 4;
     bool synthesizeFacingColors = false;
     if (!colorArrayUsable) {
@@ -9422,7 +9547,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     }
     if (!vertexArray.enabled ||
         (vertexArray.pointer == nullptr && vertexArray.bufferName == 0) ||
-        vertexArray.type != GL_FLOAT ||
+        !appglLegacyClientArrayTypeConvertibleToFloat(vertexArray.type) ||
         vertexArray.size < 2 || vertexArray.size > 4) {
         return false;
     }
@@ -9430,6 +9555,15 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     std::size_t indexAvailableBytes = 0;
     std::size_t indexSize = 0;
     if (indexType != 0) {
+        // The fixed-function client-array encoder does not segment indexed
+        // streams on primitive-restart sentinels.  Let the main drawElements
+        // path perform its restart expansion instead; otherwise a restart
+        // index in an unbounded client vertex array can be misread as a real
+        // source vertex index.
+        if (impl_->state->isEnabled(GL_PRIMITIVE_RESTART) ||
+            impl_->state->isEnabled(GL_PRIMITIVE_RESTART_FIXED_INDEX)) {
+            return false;
+        }
         switch (indexType) {
             case GL_UNSIGNED_BYTE:
                 indexSize = sizeof(GLubyte);
@@ -9443,39 +9577,55 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             default:
                 return false;
         }
-        const GLuint vaoName = impl_->state->boundVertexArray();
-        const GLVertexArrayObject* vao = vaoName != 0
-            ? impl_->objects->vertexArrays().get(vaoName)
-            : nullptr;
-        const GLuint elementBufferName =
-            vao != nullptr ? vao->elementArrayBuffer : 0;
-        if (elementBufferName != 0) {
-            const GLBufferObject* elementBuffer =
-                impl_->objects->buffers().get(elementBufferName);
-            if (elementBuffer == nullptr ||
-                elementBuffer->shadowBytes.empty()) {
+        if (indicesAlreadyResolved) {
+            if (indices == nullptr) {
                 return false;
             }
-            const std::uintptr_t offset =
-                reinterpret_cast<std::uintptr_t>(indices);
-            if (offset > elementBuffer->shadowBytes.size()) {
+            const std::size_t indexCount =
+                static_cast<std::size_t>(count);
+            if (indexSize != 0 &&
+                indexCount >
+                    std::numeric_limits<std::size_t>::max() / indexSize) {
+                return false;
+            }
+            indexBase = static_cast<const std::uint8_t*>(indices);
+            indexAvailableBytes = indexCount * indexSize;
+        } else {
+            const GLuint vaoName = impl_->state->boundVertexArray();
+            const GLVertexArrayObject* vao = vaoName != 0
+                ? impl_->objects->vertexArrays().get(vaoName)
+                : impl_->currentVertexArrayOrDefault();
+            const GLuint elementBufferName =
+                vao != nullptr ? vao->elementArrayBuffer : 0;
+            if (elementBufferName != 0) {
+                const GLBufferObject* elementBuffer =
+                    impl_->objects->buffers().get(elementBufferName);
+                if (elementBuffer == nullptr ||
+                    elementBuffer->shadowBytes.empty()) {
+                    return false;
+                }
+                const std::uintptr_t offset =
+                    reinterpret_cast<std::uintptr_t>(indices);
+                if (offset > elementBuffer->shadowBytes.size()) {
+                    pushError(GL_INVALID_OPERATION,
+                              debugLabel ? debugLabel : "glDrawElements",
+                              "element array buffer offset is outside buffer storage");
+                    return false;
+                }
+                indexBase = elementBuffer->shadowBytes.data() +
+                    static_cast<std::size_t>(offset);
+                indexAvailableBytes =
+                    elementBuffer->shadowBytes.size() -
+                    static_cast<std::size_t>(offset);
+            } else if (indices != nullptr) {
+                indexBase = static_cast<const std::uint8_t*>(indices);
+                indexAvailableBytes = static_cast<std::size_t>(-1);
+            } else {
                 pushError(GL_INVALID_OPERATION,
                           debugLabel ? debugLabel : "glDrawElements",
-                          "element array buffer offset is outside buffer storage");
+                          "client element indices are null");
                 return false;
             }
-            indexBase = elementBuffer->shadowBytes.data() +
-                static_cast<std::size_t>(offset);
-            indexAvailableBytes =
-                elementBuffer->shadowBytes.size() -
-                static_cast<std::size_t>(offset);
-        } else if (indices != nullptr) {
-            indexBase = static_cast<const std::uint8_t*>(indices);
-            indexAvailableBytes = static_cast<std::size_t>(-1);
-        } else {
-            pushError(GL_INVALID_OPERATION, debugLabel ? debugLabel : "glDrawElements",
-                      "client element indices are null");
-            return false;
         }
     }
 
@@ -9554,16 +9704,19 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
 
     const std::size_t vertexStride = vertexArray.stride > 0
         ? static_cast<std::size_t>(vertexArray.stride)
-        : static_cast<std::size_t>(vertexArray.size) * sizeof(GLfloat);
+        : static_cast<std::size_t>(vertexArray.size) *
+            appglLegacyClientArrayComponentSize(vertexArray.type);
     const std::size_t colorStride = colorArray.stride > 0
         ? static_cast<std::size_t>(colorArray.stride)
-        : static_cast<std::size_t>(colorArray.size) * sizeof(GLfloat);
+        : static_cast<std::size_t>(colorArray.size) *
+            appglLegacyClientArrayComponentSize(colorArray.type);
     const std::size_t secondaryColorStride = secondaryColorArray.stride > 0
         ? static_cast<std::size_t>(secondaryColorArray.stride)
-        : 3u * sizeof(GLfloat);
+        : 3u * appglLegacyClientArrayComponentSize(secondaryColorArray.type);
     const std::size_t texCoordStride = texCoordArray.stride > 0
         ? static_cast<std::size_t>(texCoordArray.stride)
-        : static_cast<std::size_t>(texCoordArray.size) * sizeof(GLfloat);
+        : static_cast<std::size_t>(texCoordArray.size) *
+            appglLegacyClientArrayComponentSize(texCoordArray.type);
     auto resolveArraySource = [&](const Impl::LegacyClientArray& array,
                                   const char* label,
                                   const std::uint8_t*& base,
@@ -9679,84 +9832,78 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         if (!indexAt(i, srcIndex)) {
             return false;
         }
-        const std::size_t vertexOffset =
-            static_cast<std::size_t>(srcIndex) * vertexStride;
-        const std::size_t vertexNeed =
-            static_cast<std::size_t>(vertexArray.size) * sizeof(GLfloat);
-        if (vertexOffset > vertexAvailableBytes ||
-            vertexNeed > vertexAvailableBytes - vertexOffset) {
+        const float positionDefaults[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        float position[4] = {};
+        if (!appglLegacyClientArrayReadFloatVector(
+                vertexBase, vertexAvailableBytes, srcIndex, vertexStride,
+                vertexArray.size, vertexArray.type,
+                /*normalizeIntegral=*/false, positionDefaults, position)) {
             return false;
         }
-        const auto* vp = reinterpret_cast<const GLfloat*>(vertexBase + vertexOffset);
-        const GLfloat* cp = nullptr;
+        float color[4] = {
+            impl_->immediate.currentColor[0],
+            impl_->immediate.currentColor[1],
+            impl_->immediate.currentColor[2],
+            impl_->immediate.currentColor[3],
+        };
         if (colorArrayUsable) {
-            const std::size_t colorOffset =
-                static_cast<std::size_t>(srcIndex) * colorStride;
-            const std::size_t colorNeed =
-                static_cast<std::size_t>(colorArray.size) * sizeof(GLfloat);
-            if (colorOffset > colorAvailableBytes ||
-                colorNeed > colorAvailableBytes - colorOffset) {
+            if (!appglLegacyClientArrayReadFloatVector(
+                    colorBase, colorAvailableBytes, srcIndex, colorStride,
+                    colorArray.size, colorArray.type,
+                    /*normalizeIntegral=*/true, color, color)) {
                 return false;
             }
-            cp = reinterpret_cast<const GLfloat*>(colorBase + colorOffset);
         }
-        const GLfloat* sp = nullptr;
+        float secondaryColor[4] = {
+            impl_->fixedFunctionCurrentSecondaryColor[0],
+            impl_->fixedFunctionCurrentSecondaryColor[1],
+            impl_->fixedFunctionCurrentSecondaryColor[2],
+            1.0f,
+        };
         if (secondaryColorArrayUsable) {
-            const std::size_t secondaryColorOffset =
-                static_cast<std::size_t>(srcIndex) * secondaryColorStride;
-            constexpr std::size_t kSecondaryColorBytes =
-                3u * sizeof(GLfloat);
-            if (secondaryColorOffset > secondaryColorAvailableBytes ||
-                kSecondaryColorBytes >
-                    secondaryColorAvailableBytes - secondaryColorOffset) {
+            if (!appglLegacyClientArrayReadFloatVector(
+                    secondaryColorBase, secondaryColorAvailableBytes, srcIndex,
+                    secondaryColorStride, secondaryColorArray.size,
+                    secondaryColorArray.type,
+                    /*normalizeIntegral=*/true, secondaryColor,
+                    secondaryColor)) {
                 return false;
             }
-            sp = reinterpret_cast<const GLfloat*>(
-                secondaryColorBase + secondaryColorOffset);
         }
-        const GLfloat* tp = nullptr;
+        float texcoord[4] = {
+            impl_->immediate.currentTexcoord[0],
+            impl_->immediate.currentTexcoord[1],
+            impl_->immediate.currentTexcoord[2],
+            impl_->immediate.currentTexcoord[3],
+        };
         if (texCoordArrayUsable) {
-            const std::size_t texCoordOffset =
-                static_cast<std::size_t>(srcIndex) * texCoordStride;
-            const std::size_t texCoordNeed =
-                static_cast<std::size_t>(texCoordArray.size) * sizeof(GLfloat);
-            if (texCoordOffset > texCoordAvailableBytes ||
-                texCoordNeed > texCoordAvailableBytes - texCoordOffset) {
+            if (!appglLegacyClientArrayReadFloatVector(
+                    texCoordBase, texCoordAvailableBytes, srcIndex,
+                    texCoordStride, texCoordArray.size, texCoordArray.type,
+                    /*normalizeIntegral=*/false, texcoord, texcoord)) {
                 return false;
             }
-            tp = reinterpret_cast<const GLfloat*>(texCoordBase + texCoordOffset);
         }
         Impl::ImmediateModeVertex v{};
-        v.position[0] = vp[0];
-        v.position[1] = vp[1];
-        v.position[2] = vertexArray.size >= 3 ? vp[2] : 0.0f;
-        v.position[3] = vertexArray.size >= 4 ? vp[3] : 1.0f;
-        v.color[0] = cp != nullptr ? cp[0] : impl_->immediate.currentColor[0];
-        v.color[1] = cp != nullptr ? cp[1] : impl_->immediate.currentColor[1];
-        v.color[2] = cp != nullptr ? cp[2] : impl_->immediate.currentColor[2];
-        v.color[3] = (cp != nullptr && colorArray.size >= 4)
-            ? cp[3]
-            : impl_->immediate.currentColor[3];
+        v.position[0] = position[0];
+        v.position[1] = position[1];
+        v.position[2] = position[2];
+        v.position[3] = position[3];
+        v.color[0] = color[0];
+        v.color[1] = color[1];
+        v.color[2] = color[2];
+        v.color[3] = color[3];
         if (impl_->state->isEnabled(GL_COLOR_SUM)) {
-            const GLfloat* secondary = sp != nullptr
-                ? sp
-                : impl_->fixedFunctionCurrentSecondaryColor;
             for (std::size_t channel = 0; channel < 3; ++channel) {
                 v.color[channel] = std::clamp(
-                    v.color[channel] + secondary[channel],
+                    v.color[channel] + secondaryColor[channel],
                     0.0f, 1.0f);
             }
         }
-        v.texcoord[0] = tp != nullptr ? tp[0] : impl_->immediate.currentTexcoord[0];
-        v.texcoord[1] = (tp != nullptr && texCoordArray.size >= 2)
-            ? tp[1]
-            : impl_->immediate.currentTexcoord[1];
-        v.texcoord[2] = (tp != nullptr && texCoordArray.size >= 3)
-            ? tp[2]
-            : impl_->immediate.currentTexcoord[2];
-        v.texcoord[3] = (tp != nullptr && texCoordArray.size >= 4)
-            ? tp[3]
-            : impl_->immediate.currentTexcoord[3];
+        v.texcoord[0] = texcoord[0];
+        v.texcoord[1] = texcoord[1];
+        v.texcoord[2] = texcoord[2];
+        v.texcoord[3] = texcoord[3];
         source.push_back(v);
         std::uint8_t edgeFlag = 1u;
         if (edgeFlagArrayUsable) {

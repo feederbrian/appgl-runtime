@@ -124,7 +124,9 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         transformFeedbackCaptureActiveForLegacyDraw;
     if (!suppressLegacyFixedFunctionForTf &&
         !routeLegacyClientArrayThroughTranslatedProgram &&
-        encodeLegacyClientArrayDraw(mode, first, count, nullptr, 0, "glDrawArrays")) {
+        encodeLegacyClientArrayDraw(mode, first, count, nullptr, 0,
+                                    /*indicesAlreadyResolved=*/false,
+                                    "glDrawArrays")) {
         return true;
     }
     if (!impl_->validateCurrentProgramPipelineForDraw()) {

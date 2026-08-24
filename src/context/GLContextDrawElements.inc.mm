@@ -108,6 +108,7 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
         !requiresTranslatedLegacyTfCapture &&
         !routeLegacyClientArrayThroughTranslatedProgram &&
         encodeLegacyClientArrayDraw(mode, 0, count, indices, type,
+                                    /*indicesAlreadyResolved=*/false,
                                     "glDrawElements")) {
         return true;
     }
@@ -426,6 +427,7 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
         if (encodeLegacyClientArrayDraw(
                 drawElementsMode, 0, drawElementsCount,
                 drawElementsIndexPtr, drawElementsIndexType,
+                /*indicesAlreadyResolved=*/true,
                 "glDrawElements-translated-fallback")) {
             return true;
         }

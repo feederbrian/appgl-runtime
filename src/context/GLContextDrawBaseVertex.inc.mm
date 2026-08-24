@@ -427,6 +427,7 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
         haveLegacyRebasedIndices &&
         encodeLegacyClientArrayDraw(
             mode, 0, count, legacyRebasedIndices.data(), GL_UNSIGNED_INT,
+            /*indicesAlreadyResolved=*/true,
             routeLegacyClientArrayThroughTranslatedProgram
                 ? "glDrawElementsBaseVertex-translated-fallback"
                 : "glDrawElementsBaseVertex")) {
@@ -943,6 +944,7 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
         haveLegacyRebasedIndices &&
         encodeLegacyClientArrayDraw(
             mode, 0, count, legacyRebasedIndices.data(), GL_UNSIGNED_INT,
+            /*indicesAlreadyResolved=*/true,
             routeLegacyClientArrayThroughTranslatedProgram
                 ? "glDrawElementsInstancedBaseVertex-translated-fallback"
                 : "glDrawElementsInstancedBaseVertex")) {
