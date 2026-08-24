@@ -47107,30 +47107,191 @@ static void resetProgramSubroutineSelections(GLProgramObject& programObject,
     }
 }
 
-// Search a code region for "boolType name" where boolType is bool/bvec2/3/4.
-// Returns the GL_BOOL* enum, or 0 if not found.
-static GLenum searchForBoolType(std::string_view body, std::string_view name) {
-    struct BoolMapping { const char* keyword; GLenum type; };
-    static const BoolMapping mappings[] = {
-        {"bvec4", GL_BOOL_VEC4},
-        {"bvec3", GL_BOOL_VEC3},
-        {"bvec2", GL_BOOL_VEC2},
-        {"bool",  GL_BOOL},
+// --- APPGL-BOOLMEMBER-V2 ---
+// Recovering the DECLARED type of a block member. SPIR-V/std140 stores
+// `bool`/`bvec*` as `uint`/`uvec*`, so reflection hands back the STORAGE
+// type; only the GLSL source carries the declared type. The v1 scanner
+// matched the literal text "<keyword> <name>" with exactly one space and
+// walked backwards over spaces only, so it missed:
+//   (a) `Type[N] name;`        — array-on-the-type (the backward walk
+//                                stopped on ']' and produced an empty type)
+//   (b) `bvec2       name;`    — any run of whitespace between type and name
+//   (c) type and name split across a newline or separated by tabs
+// Together (a)+(b) are every member of the generated random_ubo corpus.
+static bool bmIsIdentChar(char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+}
+static bool bmIsSpace(char c) {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v';
+}
+static bool bmIsQualifier(const std::string& t) {
+    static const char* kQualifiers[] = {
+        "layout", "uniform", "buffer", "in", "out", "attribute", "varying",
+        "flat", "smooth", "noperspective", "centroid", "patch", "sample",
+        "invariant", "precise", "const", "highp", "mediump", "lowp",
+        "row_major", "column_major", "shared", "packed", "std140", "std430",
+        "restrict", "coherent", "volatile", "readonly", "writeonly",
+        "binding", "offset", "align", "precision",
     };
-    for (const auto& m : mappings) {
-        std::string pattern = std::string(m.keyword) + " " + std::string(name);
-        auto fpos = body.find(pattern);
-        if (fpos != std::string_view::npos) {
-            std::size_t afterPattern = fpos + pattern.size();
-            if (afterPattern >= body.size() ||
-                body[afterPattern] == ';' || body[afterPattern] == '[' ||
-                body[afterPattern] == ' ' || body[afterPattern] == '\n' ||
-                body[afterPattern] == '\r') {
-                return m.type;
+    for (const char* q : kQualifiers) {
+        if (t == q) return true;
+    }
+    return false;
+}
+
+struct BMDeclaration {
+    std::string type;
+    std::vector<std::string> names;
+};
+
+// Skip a balanced bracket/brace/paren group starting at `i` (which must
+// index the opening character). Returns the index just past the close.
+static std::size_t bmSkipBalanced(std::string_view s, std::size_t i) {
+    const char open = s[i];
+    const char close = (open == '(') ? ')' : (open == '[') ? ']' : '}';
+    int depth = 0;
+    while (i < s.size()) {
+        if (s[i] == open) ++depth;
+        else if (s[i] == close) {
+            --depth;
+            if (depth == 0) return i + 1;
+        }
+        ++i;
+    }
+    return s.size();
+}
+
+// Enumerate the TOP-LEVEL declarations of a GLSL block or struct body.
+// Nested `struct { ... }` definitions are stepped over, not descended into.
+static std::vector<BMDeclaration> bmParseDeclarations(std::string_view body) {
+    std::vector<BMDeclaration> out;
+    std::size_t i = 0;
+    while (i < body.size()) {
+        // Carve out one statement, honouring nesting.
+        const std::size_t stmtStart = i;
+        while (i < body.size() && body[i] != ';') {
+            if (body[i] == '{' || body[i] == '(' || body[i] == '[') {
+                i = bmSkipBalanced(body, i);
+                continue;
+            }
+            ++i;
+        }
+        const std::size_t stmtEnd = i;   // at ';' or end
+        if (i < body.size()) ++i;        // step past ';'
+        std::string_view stmt = body.substr(stmtStart, stmtEnd - stmtStart);
+
+        std::size_t p = 0;
+        auto skipWs = [&]() { while (p < stmt.size() && bmIsSpace(stmt[p])) ++p; };
+        auto readIdent = [&]() -> std::string {
+            const std::size_t s0 = p;
+            while (p < stmt.size() && bmIsIdentChar(stmt[p])) ++p;
+            return std::string(stmt.substr(s0, p - s0));
+        };
+
+        std::string typeName;
+        bool haveType = false;
+        // Leading qualifiers, then the type specifier.
+        while (p < stmt.size()) {
+            skipWs();
+            if (p >= stmt.size()) break;
+            if (stmt[p] == '(') { p = bmSkipBalanced(stmt, p); continue; }
+            if (!bmIsIdentChar(stmt[p])) { ++p; continue; }
+            const std::string tok = readIdent();
+            if (tok.empty()) { ++p; continue; }
+            if (bmIsQualifier(tok)) continue;
+            if (tok == "struct") {
+                // `struct [Tag] { ... } name;` — the declared type is the tag
+                // (may be absent); step over the definition body.
+                skipWs();
+                std::string tag;
+                if (p < stmt.size() && bmIsIdentChar(stmt[p])) tag = readIdent();
+                skipWs();
+                if (p < stmt.size() && stmt[p] == '{') p = bmSkipBalanced(stmt, p);
+                typeName = tag;
+                haveType = true;
+                break;
+            }
+            typeName = tok;
+            haveType = true;
+            break;
+        }
+        if (!haveType || typeName.empty()) continue;
+
+        BMDeclaration decl;
+        decl.type = typeName;
+        // Optional array-on-the-type: `mat2x4[3] m24_1;` / `S159[3] s159_1;`
+        skipWs();
+        while (p < stmt.size() && stmt[p] == '[') { p = bmSkipBalanced(stmt, p); skipWs(); }
+        // Comma-separated declarators, each optionally array-suffixed.
+        while (p < stmt.size()) {
+            skipWs();
+            if (p >= stmt.size() || !bmIsIdentChar(stmt[p])) break;
+            const std::string nm = readIdent();
+            if (nm.empty()) break;
+            decl.names.push_back(nm);
+            skipWs();
+            while (p < stmt.size() && stmt[p] == '[') { p = bmSkipBalanced(stmt, p); skipWs(); }
+            if (p < stmt.size() && stmt[p] == ',') { ++p; continue; }
+            break;
+        }
+        if (!decl.names.empty()) out.push_back(std::move(decl));
+    }
+    return out;
+}
+
+static GLenum bmBoolEnumForType(const std::string& t) {
+    if (t == "bool")  return GL_BOOL;
+    if (t == "bvec2") return GL_BOOL_VEC2;
+    if (t == "bvec3") return GL_BOOL_VEC3;
+    if (t == "bvec4") return GL_BOOL_VEC4;
+    return 0;
+}
+
+// Find the declared type of `name` among a body's top-level declarations.
+// Returns "" when the name is not declared there.
+static std::string bmDeclaredTypeOf(std::string_view body, std::string_view name) {
+    for (const auto& d : bmParseDeclarations(body)) {
+        for (const auto& n : d.names) {
+            if (std::string_view(n) == name) {
+                return d.type;
             }
         }
     }
-    return 0;
+    return std::string();
+}
+
+// Search a code region for "boolType name" where boolType is bool/bvec2/3/4.
+// Returns the GL_BOOL* enum, or 0 if not found.
+static GLenum searchForBoolType(std::string_view body, std::string_view name) {
+    return bmBoolEnumForType(bmDeclaredTypeOf(body, name));
+}
+
+// Locate `struct <typeName> { ... }` and return the byte range inside the
+// braces, or (npos, npos). Whole-word match on both tokens.
+static std::pair<std::size_t, std::size_t>
+bmFindStructBody(const std::string& src, const std::string& typeName) {
+    std::size_t pos = 0;
+    while ((pos = src.find("struct", pos)) != std::string::npos) {
+        const bool lb = (pos == 0) || !bmIsIdentChar(src[pos - 1]);
+        std::size_t p = pos + 6;
+        if (!lb || p >= src.size() || !bmIsSpace(src[p])) { pos += 6; continue; }
+        while (p < src.size() && bmIsSpace(src[p])) ++p;
+        const std::size_t nameStart = p;
+        while (p < src.size() && bmIsIdentChar(src[p])) ++p;
+        if (src.compare(nameStart, p - nameStart, typeName) != 0) { pos += 6; continue; }
+        while (p < src.size() && bmIsSpace(src[p])) ++p;
+        if (p >= src.size() || src[p] != '{') { pos += 6; continue; }
+        const std::size_t bodyStart = p + 1;
+        int depth = 1;
+        std::size_t cur = bodyStart;
+        while (cur < src.size() && depth > 0) {
+            if (src[cur] == '{') ++depth;
+            else if (src[cur] == '}') --depth;
+            ++cur;
+        }
+        return {bodyStart, cur - 1};
+    }
+    return {std::string::npos, std::string::npos};
 }
 
 // Detect bool/bvec member types that SPIR-V represents as uint/uvec.
@@ -47158,15 +47319,18 @@ static std::string stripGLSLComments(std::string_view src) {
     return out;
 }
 
+
+// Reach marker for the Wave-1 Lane-C bool/bvec UBO member-type fix.
+// APPGL_LOG_BOOLMEMBER=1 traces every resolution attempt.
+static const char kAppGLBoolMemberV2Marker[] = "APPGL-BOOLMEMBER-V2-MARKER";
+
 static GLenum detectBoolMemberType(const std::string& source,
                                     const std::string& blockName,
                                     const std::string& memberName) {
     // Work on a comment-stripped copy to avoid false matches in comments.
     const std::string cleanSource = stripGLSLComments(source);
 
-    // Split by dots first: "a[0].inner.c" → ["a[0]", "inner", "c"]
-    // Array indices are stripped per-component in the traversal loop,
-    // NOT up front (to preserve the dot-separated structure).
+    // Split by dots first: "a[0].inner.c" -> ["a[0]", "inner", "c"]
     std::vector<std::string> parts;
     std::size_t start = 0;
     while (start < memberName.size()) {
@@ -47180,7 +47344,7 @@ static GLenum detectBoolMemberType(const std::string& source,
     }
     if (parts.empty()) return 0;
 
-    // Strip array suffixes from each part: "a[0]" → "a"
+    // Strip array suffixes from each part: "a[0]" -> "a"
     for (auto& p : parts) {
         auto bracketPos = p.find('[');
         if (bracketPos != std::string::npos) {
@@ -47188,74 +47352,27 @@ static GLenum detectBoolMemberType(const std::string& source,
         }
     }
 
-    // For direct members (single part), search the block body.
-    if (parts.size() == 1) {
-        auto [bodyStart, bodyEnd] = findBlockBody(cleanSource, blockName);
-        if (bodyStart == std::string::npos) return 0;
-        std::string_view body(cleanSource.data() + bodyStart, bodyEnd - bodyStart);
-        return searchForBoolType(body, parts[0]);
-    }
-
-    // For nested members, traverse the struct chain.
-    // Start with the block body, find the type of each prefix, then
-    // search the struct definition for the next component.
     auto [bodyStart, bodyEnd] = findBlockBody(cleanSource, blockName);
     if (bodyStart == std::string::npos) return 0;
     std::string_view searchBody(cleanSource.data() + bodyStart, bodyEnd - bodyStart);
 
-    for (std::size_t i = 0; i < parts.size() - 1; ++i) {
-        // Find the type name for part[i] in the current body.
-        // Pattern: "<TypeName> <partName>" or "<TypeName> <partName>[...]"
-        // We need to extract the type name that precedes the member name.
-        const std::string& partName = parts[i];
-        // Search for " partName" (with space before) to find declarations.
-        // Require a word boundary after the name (;, [, space, newline)
-        // to avoid matching "i" inside "ivec4" etc.
-        std::string needle = " " + partName;
-        std::string_view::size_type pos = std::string_view::npos;
-        {
-            std::string_view::size_type searchFrom = 0;
-            while (searchFrom < searchBody.size()) {
-                auto candidate = searchBody.find(needle, searchFrom);
-                if (candidate == std::string_view::npos) break;
-                std::size_t afterName = candidate + needle.size();
-                if (afterName >= searchBody.size() ||
-                    searchBody[afterName] == ';' || searchBody[afterName] == '[' ||
-                    searchBody[afterName] == ' ' || searchBody[afterName] == '\n' ||
-                    searchBody[afterName] == '\r' || searchBody[afterName] == '\t') {
-                    pos = candidate;
-                    break;
-                }
-                searchFrom = candidate + 1;
-            }
-        }
-        if (pos == std::string_view::npos) return 0;
-        // Walk backwards from the match to find the type name.
-        // Skip whitespace backwards, then collect identifier chars.
-        auto typeEnd = pos;
-        while (typeEnd > 0 && searchBody[typeEnd - 1] == ' ') --typeEnd;
-        auto typeStart = typeEnd;
-        while (typeStart > 0 && (std::isalnum(searchBody[typeStart - 1]) || searchBody[typeStart - 1] == '_')) --typeStart;
-        std::string typeName(searchBody.substr(typeStart, typeEnd - typeStart));
+    // Walk the struct chain for every prefix component. `searchBody` ends
+    // up as the body that directly declares the leaf.
+    for (std::size_t i = 0; i + 1 < parts.size(); ++i) {
+        const std::string typeName = bmDeclaredTypeOf(searchBody, parts[i]);
         if (typeName.empty()) return 0;
-        // Find the struct definition for this type.
-        std::string structToken = "struct " + typeName;
-        auto structPos = cleanSource.find(structToken);
-        if (structPos == std::string::npos) return 0;
-        auto bracePos = cleanSource.find('{', structPos);
-        if (bracePos == std::string::npos) return 0;
-        int depth = 1;
-        auto cur = bracePos + 1;
-        while (cur < cleanSource.size() && depth > 0) {
-            if (cleanSource[cur] == '{') ++depth;
-            else if (cleanSource[cur] == '}') --depth;
-            ++cur;
-        }
-        searchBody = std::string_view(cleanSource.data() + bracePos + 1, cur - bracePos - 2);
+        auto [sStart, sEnd] = bmFindStructBody(cleanSource, typeName);
+        if (sStart == std::string::npos) return 0;
+        searchBody = std::string_view(cleanSource.data() + sStart, sEnd - sStart);
     }
 
-    // Search the final body for the leaf member name.
-    return searchForBoolType(searchBody, parts.back());
+    const GLenum leafType = searchForBoolType(searchBody, parts.back());
+    if (std::getenv("APPGL_LOG_BOOLMEMBER") != nullptr) {
+        std::fprintf(stderr, "[%s] block=%s member=%s -> 0x%x\n",
+                     kAppGLBoolMemberV2Marker, blockName.c_str(),
+                     memberName.c_str(), static_cast<unsigned>(leafType));
+    }
+    return leafType;
 }
 
 static bool mslWritesRenderTargetArrayIndex(const std::string* msl);
