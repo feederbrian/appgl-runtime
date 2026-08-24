@@ -939,11 +939,16 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         }
         return true;
     }
-    if (pname == GL_CURRENT_RASTER_TEXTURE_COORDS) {
+    if (pname == GL_CURRENT_TEXTURE_COORDS ||
+        pname == GL_CURRENT_RASTER_TEXTURE_COORDS) {
         const GLuint unit = impl_->state->activeTextureUnit();
-        const auto& coords = unit < Impl::kCompatRasterTextureUnits
-            ? impl_->fixedFunctionRasterTexcoords[unit]
-            : impl_->fixedFunctionRasterTexcoords[0];
+        if (unit >= Impl::kCompatRasterTextureUnits) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        const auto& coords = pname == GL_CURRENT_TEXTURE_COORDS
+            ? impl_->fixedFunctionCurrentTexcoords[unit]
+            : impl_->fixedFunctionRasterTexcoords[unit];
         for (int i = 0; i < 4; ++i) {
             data[i] = static_cast<GLint>(std::lround(coords[i]));
         }
@@ -1335,6 +1340,7 @@ bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
     if (pname == GL_CURRENT_RASTER_POSITION ||
         pname == GL_CURRENT_RASTER_COLOR ||
         pname == GL_CURRENT_RASTER_SECONDARY_COLOR ||
+        pname == GL_CURRENT_TEXTURE_COORDS ||
         pname == GL_CURRENT_RASTER_TEXTURE_COORDS) {
         GLint integerValues[4] = {};
         if (!queryInteger(pname, integerValues)) {
@@ -1661,11 +1667,16 @@ bool GLContext::queryFloat(GLenum pname, GLfloat* data) {
         std::memcpy(data, impl_->fixedFunctionRasterSecondaryColor, 4 * sizeof(GLfloat));
         return true;
     }
-    if (pname == GL_CURRENT_RASTER_TEXTURE_COORDS) {
+    if (pname == GL_CURRENT_TEXTURE_COORDS ||
+        pname == GL_CURRENT_RASTER_TEXTURE_COORDS) {
         const GLuint unit = impl_->state->activeTextureUnit();
-        const auto& coords = unit < Impl::kCompatRasterTextureUnits
-            ? impl_->fixedFunctionRasterTexcoords[unit]
-            : impl_->fixedFunctionRasterTexcoords[0];
+        if (unit >= Impl::kCompatRasterTextureUnits) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        const auto& coords = pname == GL_CURRENT_TEXTURE_COORDS
+            ? impl_->fixedFunctionCurrentTexcoords[unit]
+            : impl_->fixedFunctionRasterTexcoords[unit];
         std::memcpy(data, coords.data(), 4 * sizeof(GLfloat));
         return true;
     }
@@ -1678,6 +1689,12 @@ bool GLContext::queryFloat(GLenum pname, GLfloat* data) {
         }
         *data = static_cast<GLfloat>(integerValue);
         return true;
+    }
+    if ((pname == GL_TEXTURE_MATRIX ||
+         pname == GL_TRANSPOSE_TEXTURE_MATRIX) &&
+        impl_->state->activeTextureUnit() >= MatrixStateMirror::kMaxTextureUnits) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
     }
     if (queryLegacyMatrixFloat(
             impl_->matrixState,
@@ -1773,6 +1790,7 @@ bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
     if (pname == GL_CURRENT_RASTER_POSITION ||
         pname == GL_CURRENT_RASTER_COLOR ||
         pname == GL_CURRENT_RASTER_SECONDARY_COLOR ||
+        pname == GL_CURRENT_TEXTURE_COORDS ||
         pname == GL_CURRENT_RASTER_TEXTURE_COORDS) {
         GLfloat floatValues[4] = {};
         if (!queryFloat(pname, floatValues)) {
@@ -1792,6 +1810,12 @@ bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
         }
         *data = static_cast<GLdouble>(integerValue);
         return true;
+    }
+    if ((pname == GL_TEXTURE_MATRIX ||
+         pname == GL_TRANSPOSE_TEXTURE_MATRIX) &&
+        impl_->state->activeTextureUnit() >= MatrixStateMirror::kMaxTextureUnits) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
     }
     if (queryLegacyMatrixDouble(
             impl_->matrixState,
