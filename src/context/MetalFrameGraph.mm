@@ -134,6 +134,102 @@ private:
     id object_ = nil;
 };
 
+// ── LANE0-MATHMODE (2026-08-24): MSL compile options ───────────────────────
+// Shipped AppGL compiled every translated shader with `options:nil`, which
+// selects Metal's *fast* math mode. Measured on Apple M1 Max / macOS 26.5 by
+// docs/WAVE1-20260824/lane0-mathmode/probe/twosum_probe.mm, N=100000:
+//
+//   arm                two_sum residual == 0   bit-exact vs CPU reference
+//   options:nil          100000 / 100000            6740 / 100000
+//   MTLMathModeFast      100000 / 100000            6740 / 100000
+//   MTLMathModeSafe        6740 / 100000           99377 / 100000
+//
+// 6740 is exactly the count of inputs whose true residual IS zero, so under
+// fast math the residual is identically zero for every input. Fast math
+// algebraically folds `(a - (s - bb)) + (b - bb)` to a literal 0 — the exact
+// term double-double arithmetic is built on — so the df64 helper pack emitted
+// by third_party/SPIRV-Cross/spirv_msl.cpp:6964-6991 degenerates to float32
+// carried in a 64-bit container.
+//
+// Math mode is a whole-library setting, so flipping it globally would perturb
+// every shader AppGL compiles, not only the fp64 ones. Default policy is
+// therefore AUTO: MTLMathModeSafe only for MSL that actually contains the
+// df64/dd helper pack; every other source keeps the shipped `options:nil`
+// call byte-for-byte.
+//
+// APPGL_MSL_MATH_MODE overrides the policy:
+//   auto     (default) Safe for df64-bearing MSL, options:nil otherwise
+//   safe     Safe for every MSL library (global arm, for measurement)
+//   fast     MTLMathModeFast for every MSL library (negative control)
+//   default  shipped behavior — options:nil everywhere (kill switch)
+// APPGL_TRACE_MSL_MATH_MODE=1 prints the per-library decision to stderr.
+static const char kAppGLLane0MathModeMarker[] = "APPGL_LANE0_MATHMODE_20260824";
+
+enum class AppGLMslMathPolicy { Auto, Safe, Fast, Default };
+
+static AppGLMslMathPolicy appglMslMathPolicy() {
+    static const AppGLMslMathPolicy policy = [] {
+        const char* value = std::getenv("APPGL_MSL_MATH_MODE");
+        if (value == nullptr || value[0] == '\0') {
+            return AppGLMslMathPolicy::Auto;
+        }
+        if (std::strcmp(value, "safe") == 0) return AppGLMslMathPolicy::Safe;
+        if (std::strcmp(value, "fast") == 0) return AppGLMslMathPolicy::Fast;
+        if (std::strcmp(value, "default") == 0) return AppGLMslMathPolicy::Default;
+        return AppGLMslMathPolicy::Auto;
+    }();
+    return policy;
+}
+
+// True when this MSL text carries the emulated-fp64 (df64) helper pack.
+static bool appglMslCarriesDf64(const std::string& msl) {
+    return msl.find("appgl_df64") != std::string::npos ||
+           msl.find("appgl_dd_two_sum") != std::string::npos;
+}
+
+// 0 = shipped `options:nil`, 1 = MTLMathModeSafe, 2 = MTLMathModeFast.
+// Doubles as the MSL library cache's `compileOptionsKey` so two sources
+// compiled under different math modes can never alias in the cache.
+static std::uint64_t appglMslCompileOptionsKey(const std::string& msl) {
+    switch (appglMslMathPolicy()) {
+        case AppGLMslMathPolicy::Default: return 0;
+        case AppGLMslMathPolicy::Safe:    return 1;
+        case AppGLMslMathPolicy::Fast:    return 2;
+        case AppGLMslMathPolicy::Auto:    break;
+    }
+    return appglMslCarriesDf64(msl) ? 1 : 0;
+}
+
+// Returns a +1 object the caller owns (wrap in ScopedOwnedObjCObject), or nil
+// for key 0 so the shipped code path stays bit-identical for every shader
+// that does not need safe math.
+static MTLCompileOptions* appglMslCompileOptions(const std::string& msl) {
+    const std::uint64_t key = appglMslCompileOptionsKey(msl);
+    static const bool trace =
+        std::getenv("APPGL_TRACE_MSL_MATH_MODE") != nullptr;
+    if (trace) {
+        std::fprintf(stderr,
+            "[APPGL] %s msl-math-mode key=%llu mode=%s df64=%d bytes=%zu\n",
+            kAppGLLane0MathModeMarker,
+            static_cast<unsigned long long>(key),
+            key == 0 ? "options-nil"
+                     : (key == 1 ? "MTLMathModeSafe" : "MTLMathModeFast"),
+            appglMslCarriesDf64(msl) ? 1 : 0, msl.size());
+        std::fflush(stderr);
+    }
+    if (key == 0) {
+        return nil;
+    }
+    MTLCompileOptions* options = [MTLCompileOptions new];
+    if (@available(macOS 15.0, *)) {
+        options.mathMode = (key == 1) ? MTLMathModeSafe : MTLMathModeFast;
+    } else {
+        options.fastMathEnabled = (key == 1) ? NO : YES;
+    }
+    return options;
+}
+// ── end LANE0-MATHMODE ─────────────────────────────────────────────────────
+
 static std::size_t envSizeLimit(const char* name, std::size_t fallback) {
     const char* raw = std::getenv(name);
     if (raw == nullptr || raw[0] == '\0') {
@@ -23643,9 +23739,11 @@ fragment AppGLDSUploadFSOut appgl_ds_upload_fs(
             return nullptr;
         }
         NSError* libError = nil;
+        MTLCompileOptions* mslOptions = appglMslCompileOptions(msl);
+        ScopedOwnedObjCObject mslOptionsRelease(mslOptions);
         id<MTLLibrary> lib = [device newLibraryWithSource:
             [NSString stringWithUTF8String:msl.c_str()]
-            options:nil error:&libError];
+            options:mslOptions error:&libError];
         if (lib == nil) {
             if (outError) {
                 *outError = libError.localizedDescription.UTF8String
@@ -23836,9 +23934,11 @@ fragment AppGLDSUploadFSOut appgl_ds_upload_fs(
             return nullptr;
         }
         NSError* libError = nil;
+        MTLCompileOptions* mslOptions = appglMslCompileOptions(msl);
+        ScopedOwnedObjCObject mslOptionsRelease(mslOptions);
         id<MTLLibrary> lib = [device newLibraryWithSource:
             [NSString stringWithUTF8String:msl.c_str()]
-            options:nil error:&libError];
+            options:mslOptions error:&libError];
         if (lib == nil) {
             if (outError) {
                 *outError = libError.localizedDescription.UTF8String
@@ -23972,9 +24072,11 @@ fragment AppGLDSUploadFSOut appgl_ds_upload_fs(
 
         // Stage 2 — TES + FS libraries + functions.
         NSError* tesLibErr = nil;
+        MTLCompileOptions* tesOptions = appglMslCompileOptions(tesMSL);
+        ScopedOwnedObjCObject tesOptionsRelease(tesOptions);
         id<MTLLibrary> tesLib = [device newLibraryWithSource:
             [NSString stringWithUTF8String:tesMSL.c_str()]
-            options:nil error:&tesLibErr];
+            options:tesOptions error:&tesLibErr];
         if (tesLib == nil) {
             result.diagnostic = std::string("tes-library: ") +
                 (tesLibErr.localizedDescription.UTF8String
@@ -23996,9 +24098,11 @@ fragment AppGLDSUploadFSOut appgl_ds_upload_fs(
         }
 
         NSError* fsLibErr = nil;
+        MTLCompileOptions* fsOptions = appglMslCompileOptions(fsMSL);
+        ScopedOwnedObjCObject fsOptionsRelease(fsOptions);
         id<MTLLibrary> fsLib = [device newLibraryWithSource:
             [NSString stringWithUTF8String:fsMSL.c_str()]
-            options:nil error:&fsLibErr];
+            options:fsOptions error:&fsLibErr];
         if (fsLib == nil) {
             result.diagnostic = std::string("fs-library: ") +
                 (fsLibErr.localizedDescription.UTF8String
@@ -29455,7 +29559,8 @@ private:
     // current call uses nil options and no function constants.
     id<MTLLibrary> getOrCompileLibrary(const std::string& msl) {
         const MslLibraryCacheLookupKey key =
-            makeMslLibraryCacheKey(msl, /*compileOptionsKey=*/0,
+            makeMslLibraryCacheKey(msl,
+                                   appglMslCompileOptionsKey(msl),
                                    /*specializationKey=*/0);
         auto bucketIt = mslLibraryCache.find(key.sourceHash);
         if (bucketIt != mslLibraryCache.end()) {
@@ -29506,7 +29611,9 @@ private:
             }
             ++mslLibrarySourceNSStringCreations;
             NSError* err = nil;
-            lib = [device newLibraryWithSource:src options:nil error:&err];
+            MTLCompileOptions* mslOptions = appglMslCompileOptions(msl);
+            ScopedOwnedObjCObject mslOptionsRelease(mslOptions);
+            lib = [device newLibraryWithSource:src options:mslOptions error:&err];
             if (lib == nil && traceShaderBuildEnabled()) {
                 std::fprintf(stderr, "[APPGL] MSL library build failed: %s\n",
                     err ? err.localizedDescription.UTF8String : "(no err)");
