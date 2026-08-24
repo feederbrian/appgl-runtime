@@ -5338,6 +5338,8 @@ void GLContext::beginImmediate(GLenum mode) {
     impl_->immediate.mode = mode;
     impl_->immediate.vertices.clear();
     impl_->immediate.materialSnapshots.clear();
+    impl_->immediate.captureGenericAttribSnapshots = false;
+    impl_->immediate.genericAttribSnapshots.clear();
     impl_->immediate.edgeFlags.clear();
 }
 
@@ -5381,6 +5383,10 @@ void GLContext::immediateVertex(float x, float y, float z, float w) {
     v.texcoord[2] = impl_->immediate.currentTexcoord[2];
     v.texcoord[3] = impl_->immediate.currentTexcoord[3];
     impl_->immediate.vertices.push_back(v);
+    if (impl_->immediate.captureGenericAttribSnapshots) {
+        impl_->immediate.genericAttribSnapshots.push_back(
+            impl_->currentImmediateGenericAttribSnapshot());
+    }
     impl_->immediate.edgeFlags.push_back(
         impl_->immediate.currentEdgeFlag ? 1u : 0u);
 
@@ -5525,7 +5531,9 @@ void GLContext::endImmediate() {
             impl_->immediate.suppressNextInvalidEnd = false;
             impl_->immediate.vertices.clear();
             impl_->immediate.materialSnapshots.clear();
-    impl_->immediate.edgeFlags.clear();
+            impl_->immediate.captureGenericAttribSnapshots = false;
+            impl_->immediate.genericAttribSnapshots.clear();
+            impl_->immediate.edgeFlags.clear();
             return;
         }
     }
@@ -5537,6 +5545,8 @@ void GLContext::endImmediate() {
     if (!impl_->validateCurrentProgramPipelineForDraw()) {
         impl_->immediate.vertices.clear();
         impl_->immediate.materialSnapshots.clear();
+        impl_->immediate.captureGenericAttribSnapshots = false;
+        impl_->immediate.genericAttribSnapshots.clear();
         impl_->immediate.edgeFlags.clear();
         return;
     }
@@ -5583,6 +5593,8 @@ void GLContext::endImmediate() {
         if (immediateTargetsIntegerColorAttachment) {
             impl_->immediate.vertices.clear();
             impl_->immediate.materialSnapshots.clear();
+            impl_->immediate.captureGenericAttribSnapshots = false;
+            impl_->immediate.genericAttribSnapshots.clear();
             impl_->immediate.edgeFlags.clear();
             pushError(GL_INVALID_OPERATION, "glEnd",
                       "immediate-mode color draw cannot target integer color attachment");
@@ -5827,6 +5839,17 @@ void GLContext::endImmediate() {
     }
     const Impl::ImmediateModeVertex* drawVerts = captured.data();
     std::size_t drawCount = captured.size();
+    using ImmediateGenericAttribSnapshot =
+        Impl::ImmediateModeCapture::GenericAttribSnapshot;
+    const bool haveCapturedGenericAttribs =
+        impl_->immediate.captureGenericAttribSnapshots &&
+        impl_->immediate.genericAttribSnapshots.size() == captured.size();
+    const ImmediateGenericAttribSnapshot* capturedGenericAttribs =
+        haveCapturedGenericAttribs
+            ? impl_->immediate.genericAttribSnapshots.data()
+            : nullptr;
+    const ImmediateGenericAttribSnapshot* drawGenericAttribs =
+        capturedGenericAttribs;
     const bool haveCapturedMaterials =
         capturedMaterials.size() == captured.size();
     const Impl::ImmediateModeMaterialSnapshot* drawMaterials =
@@ -5835,6 +5858,7 @@ void GLContext::endImmediate() {
     Matrix4 drawMvp = mvp;
     const bool flat = (impl_->fixedFunctionShadeModel == GL_FLAT);
     std::vector<Impl::ImmediateModeMaterialSnapshot> expandedMaterials;
+    std::vector<ImmediateGenericAttribSnapshot> expandedGenericAttribs;
     // GL 2.1 §3.5.4: in GL_LINE polygon mode an edge is rasterised only if
     // the edge flag of the vertex that BEGINS it is true. The flags ride in
     // a vector parallel to `captured`; a vertex with no recorded flag (a
@@ -5847,12 +5871,35 @@ void GLContext::endImmediate() {
     auto materialAt = [&](std::size_t index) -> const Impl::ImmediateModeMaterialSnapshot* {
         return drawMaterials != nullptr ? &drawMaterials[index] : nullptr;
     };
+    auto genericSnapshotFor =
+        [&](const Impl::ImmediateModeVertex& vertex)
+            -> const ImmediateGenericAttribSnapshot* {
+        if (capturedGenericAttribs == nullptr || captured.empty()) {
+            return nullptr;
+        }
+        const auto* base = captured.data();
+        const auto* ptr = &vertex;
+        if (ptr < base || ptr >= base + captured.size()) {
+            return nullptr;
+        }
+        return &capturedGenericAttribs[
+            static_cast<std::size_t>(ptr - base)];
+    };
     auto appendExpandedMaterial =
         [&](const Impl::ImmediateModeMaterialSnapshot* material) {
             if (drawMaterials != nullptr) {
                 expandedMaterials.push_back(material != nullptr
                     ? *material
                     : Impl::ImmediateModeMaterialSnapshot{});
+            }
+        };
+    auto appendExpandedGeneric =
+        [&](const ImmediateGenericAttribSnapshot* snapshot) {
+            if (capturedGenericAttribs != nullptr) {
+                expandedGenericAttribs.push_back(
+                    snapshot != nullptr
+                        ? *snapshot
+                        : impl_->currentImmediateGenericAttribSnapshot());
             }
         };
     auto appendTriangle = [&](const Impl::ImmediateModeVertex& a,
@@ -5869,6 +5916,9 @@ void GLContext::endImmediate() {
         const auto* outMa = ma;
         const auto* outMb = mb;
         const auto* outMc = mc;
+        const auto* ga = genericSnapshotFor(a);
+        const auto* gb = genericSnapshotFor(b);
+        const auto* gc = genericSnapshotFor(c);
         if (flat) {
             std::memcpy(ta.color, provoking.color, sizeof(ta.color));
             std::memcpy(tb.color, provoking.color, sizeof(tb.color));
@@ -5883,6 +5933,9 @@ void GLContext::endImmediate() {
         appendExpandedMaterial(outMa);
         appendExpandedMaterial(outMb);
         appendExpandedMaterial(outMc);
+        appendExpandedGeneric(ga);
+        appendExpandedGeneric(gb);
+        appendExpandedGeneric(gc);
     };
     auto appendLine = [&](const Impl::ImmediateModeVertex& a,
                           const Impl::ImmediateModeVertex& b,
@@ -5894,6 +5947,8 @@ void GLContext::endImmediate() {
         Impl::ImmediateModeVertex tb = b;
         const auto* outMa = ma;
         const auto* outMb = mb;
+        const auto* ga = genericSnapshotFor(a);
+        const auto* gb = genericSnapshotFor(b);
         if (flat) {
             std::memcpy(ta.color, provoking.color, sizeof(ta.color));
             std::memcpy(tb.color, provoking.color, sizeof(tb.color));
@@ -5904,6 +5959,8 @@ void GLContext::endImmediate() {
         expanded.push_back(tb);
         appendExpandedMaterial(outMa);
         appendExpandedMaterial(outMb);
+        appendExpandedGeneric(ga);
+        appendExpandedGeneric(gb);
     };
     const auto& rasterStateForPolygonMode = impl_->state->rasterState();
     auto polygonIsFrontFacing = [&](const Impl::ImmediateModeVertex* verts,
@@ -6161,6 +6218,16 @@ void GLContext::endImmediate() {
         default:
             break;
     }
+    if (capturedGenericAttribs != nullptr) {
+        if (drawVerts == captured.data()) {
+            drawGenericAttribs = capturedGenericAttribs;
+        } else if (drawVerts == expanded.data() &&
+                   expandedGenericAttribs.size() == expanded.size()) {
+            drawGenericAttribs = expandedGenericAttribs.data();
+        } else {
+            drawGenericAttribs = nullptr;
+        }
+    }
     std::vector<Impl::ImmediateModeVertex> fixedFunctionVertices;
     const Matrix4 compatClipModelView = impl_->matrixState.modelView();
     auto compatClipRejects = [&](const Impl::ImmediateModeVertex& v) {
@@ -6385,6 +6452,7 @@ void GLContext::endImmediate() {
         }
         drawVerts = fixedFunctionVertices.data();
         drawCount = fixedFunctionVertices.size();
+        drawGenericAttribs = nullptr;
     }
     const GLenum polygonOffsetPrimitiveMode = drawMode;
     const bool polygonOffsetEnabledForBatch =
@@ -6535,6 +6603,7 @@ void GLContext::endImmediate() {
             drawCount = screenExpanded.size();
             drawMode = GL_TRIANGLES;
             drawMvp = Matrix4::identity();
+            drawGenericAttribs = nullptr;
         }
     }
     if (drawCount == 0) {
@@ -7837,12 +7906,27 @@ void GLContext::endImmediate() {
             drawVerts,
             drawCount,
             sizeof(Impl::ImmediateModeVertex),
-            "glEnd-immediate-translated")) {
+            "glEnd-immediate-translated",
+            nullptr,
+            0,
+            0,
+            std::numeric_limits<std::size_t>::max(),
+            1,
+            0,
+            0,
+            drawGenericAttribs,
+            drawGenericAttribs != nullptr
+                ? sizeof(ImmediateGenericAttribSnapshot)
+                : 0,
+            drawGenericAttribs != nullptr ? drawCount : 0,
+            &drawMvp)) {
         return;
     }
     if (immediateTargetsIntegerColorAttachment) {
         impl_->immediate.vertices.clear();
         impl_->immediate.materialSnapshots.clear();
+        impl_->immediate.captureGenericAttribSnapshots = false;
+        impl_->immediate.genericAttribSnapshots.clear();
         impl_->immediate.edgeFlags.clear();
         pushError(GL_INVALID_OPERATION, "glEnd",
                   "immediate-mode color draw cannot target integer color attachment");
@@ -8277,6 +8361,8 @@ void GLContext::endListCompat() {
     impl_->immediate.suppressNextInvalidEnd = false;
     impl_->immediate.vertices.clear();
     impl_->immediate.materialSnapshots.clear();
+    impl_->immediate.captureGenericAttribSnapshots = false;
+    impl_->immediate.genericAttribSnapshots.clear();
     impl_->immediate.edgeFlags.clear();
 }
 

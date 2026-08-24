@@ -34889,7 +34889,8 @@ fragment float4 appgl_bptc_readback_fs(
                                                     GLuint programName,
                                                     GLuint drawID,
                                                     TranslatedDrawInfo& info,
-                                                    const char* label);
+                                                    const char* label,
+                                                    const Matrix4* modelViewProjectionOverride = nullptr);
     void resolveBindingConstructionForTranslatedDraw(GLProgramObject& program,
                                                      TranslatedDrawInfo& info,
                                                      double uniformPackUs = 0.0);
@@ -34905,7 +34906,11 @@ fragment float4 appgl_bptc_readback_fs(
                                                   std::numeric_limits<std::size_t>::max(),
                                               GLsizei instanceCount = 1,
                                               GLuint baseInstance = 0,
-                                              GLint shaderBaseVertex = 0);
+                                              GLint shaderBaseVertex = 0,
+                                              const void* genericAttribSnapshots = nullptr,
+                                              std::size_t genericAttribSnapshotStride = 0,
+                                              std::size_t genericAttribSnapshotCount = 0,
+                                              const Matrix4* modelViewProjectionOverride = nullptr);
     bool encodeLegacyClientArrayTranslatedProgramDraw(
         GLenum mode,
         const void* indices,
@@ -37050,6 +37055,10 @@ fragment float4 appgl_bptc_readback_fs(
         float currentTexcoord[4] = {0.0f, 0.0f, 0.0f, 1.0f};
         std::vector<ImmediateModeVertex> vertices;
         std::vector<ImmediateModeMaterialSnapshot> materialSnapshots;
+        using GenericAttribSnapshot =
+            std::array<std::array<float, 4>, kMaxImmediateDoubleAttribs>;
+        bool captureGenericAttribSnapshots = false;
+        std::vector<GenericAttribSnapshot> genericAttribSnapshots;
         // GL 2.1 §2.6.2: the edge flag is CURRENT state, not per-primitive
         // — `gl-1.0-edgeflag-const` sets it once OUTSIDE glBegin/glEnd and
         // expects it to apply to every vertex of the following polygon. So
@@ -37063,6 +37072,29 @@ fragment float4 appgl_bptc_readback_fs(
         std::vector<std::uint8_t> edgeFlags;
     };
     ImmediateModeCapture immediate;
+    ImmediateModeCapture::GenericAttribSnapshot
+    currentImmediateGenericAttribSnapshot() const {
+        ImmediateModeCapture::GenericAttribSnapshot snapshot{};
+        for (std::size_t i = 0; i < kMaxImmediateDoubleAttribs; ++i) {
+            for (std::size_t c = 0; c < 4; ++c) {
+                snapshot[i][c] =
+                    static_cast<float>(immediateDoubleAttribs[i][c]);
+            }
+        }
+        return snapshot;
+    }
+    void ensureImmediateGenericAttribCapture() {
+        if (!immediate.active || immediate.captureGenericAttribSnapshots) {
+            return;
+        }
+        immediate.captureGenericAttribSnapshots = true;
+        immediate.genericAttribSnapshots.reserve(immediate.vertices.size());
+        const auto snapshot = currentImmediateGenericAttribSnapshot();
+        while (immediate.genericAttribSnapshots.size() <
+               immediate.vertices.size()) {
+            immediate.genericAttribSnapshots.push_back(snapshot);
+        }
+    }
     std::vector<ImmediateModeVertex> legacyClientArrayVertices;
     struct CompatAttribSnapshot {
         bool hasCurrentColor = false;
@@ -48354,7 +48386,8 @@ static bool pushSynthesizedMatrixUniforms(
     const std::array<std::array<double, 4>, 8>* legacyClipPlanes = nullptr,
     std::uint8_t legacyClipPlaneMask = 0,
     GLfloat depthRangeNear = 0.0f,
-    GLfloat depthRangeFar = 1.0f)
+    GLfloat depthRangeFar = 1.0f,
+    const Matrix4* modelViewProjectionOverride = nullptr)
 {
     bool changed = false;
     if (program.shaderDrawIDUniformLocation >= 0) {
@@ -48429,7 +48462,10 @@ static bool pushSynthesizedMatrixUniforms(
         storeMat4(slots.projection, matrixState.projection());
     }
     if (slots.modelViewProjection >= 0) {
-        storeMat4(slots.modelViewProjection, matrixState.modelViewProjection());
+        storeMat4(slots.modelViewProjection,
+                  modelViewProjectionOverride != nullptr
+                      ? *modelViewProjectionOverride
+                      : matrixState.modelViewProjection());
     }
     if (slots.modelViewInverse >= 0) {
         storeMat4(slots.modelViewInverse, matrixState.modelViewInverse());
@@ -48700,7 +48736,8 @@ static void prepareTranslatedDrawUniformBuffers(
     TranslatedDrawInfo& tdi,
     const char* path,
     GLfloat depthRangeNear = 0.0f,
-    GLfloat depthRangeFar = 1.0f)
+    GLfloat depthRangeFar = 1.0f,
+    const Matrix4* modelViewProjectionOverride = nullptr)
 {
     if (!program.uniformLayoutComputed) {
         computeStageUniformLayout(program.vertexUniformLayout,
@@ -48717,7 +48754,8 @@ static void prepareTranslatedDrawUniformBuffers(
             textureEnvColor, lightModelAmbient,
             fogColor, fogDensity, fogStart, fogEnd,
             legacyClipPlanes, legacyClipPlaneMask,
-            depthRangeNear, depthRangeFar)) {
+            depthRangeNear, depthRangeFar,
+            modelViewProjectionOverride)) {
         program.markUniformsDirty();
     }
 
@@ -52456,7 +52494,8 @@ double GLContext::Impl::prepareBindingConstructionUniformBuffers(
     GLuint programName,
     GLuint drawID,
     TranslatedDrawInfo& info,
-    const char* label)
+    const char* label,
+    const Matrix4* modelViewProjectionOverride)
 {
     const auto start = bindingConstructionSizingProfile.enabled
         ? glDrawProfileNow()
@@ -52475,7 +52514,8 @@ double GLContext::Impl::prepareBindingConstructionUniformBuffers(
         &clipPlanes, legacyClipPlaneMask,
         drawID, info, label,
         static_cast<GLfloat>(state->depthRange().nearValue),
-        static_cast<GLfloat>(state->depthRange().farValue));
+        static_cast<GLfloat>(state->depthRange().farValue),
+        modelViewProjectionOverride);
     return bindingConstructionSizingProfile.enabled
         ? glDrawProfileElapsedUs(start, glDrawProfileNow())
         : 0.0;
@@ -52859,12 +52899,21 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     std::size_t secondaryColorOffset,
     GLsizei instanceCount,
     GLuint baseInstance,
-    GLint shaderBaseVertex)
+    GLint shaderBaseVertex,
+    const void* genericAttribSnapshots,
+    std::size_t genericAttribSnapshotStride,
+    std::size_t genericAttribSnapshotCount,
+    const Matrix4* modelViewProjectionOverride)
 {
     const bool hasSecondaryColorData =
         secondaryColorOffset != std::numeric_limits<std::size_t>::max() &&
         secondaryColorOffset <= vertexStride &&
         sizeof(float) * 4u <= vertexStride - secondaryColorOffset;
+    const bool hasGenericAttribSnapshots =
+        genericAttribSnapshots != nullptr &&
+        genericAttribSnapshotCount == vertexCount &&
+        genericAttribSnapshotStride >=
+            sizeof(ImmediateModeCapture::GenericAttribSnapshot);
     if (!appglCompatProfileEnabled() ||
         frameGraph == nullptr ||
         state == nullptr ||
@@ -52881,7 +52930,12 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
          indexType != GL_UNSIGNED_INT) ||
         vertexCount > static_cast<std::size_t>(
             std::numeric_limits<GLsizei>::max()) ||
-        vertexCount > (std::numeric_limits<std::size_t>::max() / vertexStride)) {
+        vertexCount > (std::numeric_limits<std::size_t>::max() / vertexStride) ||
+        (genericAttribSnapshots != nullptr && !hasGenericAttribSnapshots) ||
+        (hasGenericAttribSnapshots &&
+         vertexCount >
+             (std::numeric_limits<std::size_t>::max() /
+              genericAttribSnapshotStride))) {
         return false;
     }
 
@@ -52901,13 +52955,47 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
         return false;
     }
 
-    auto immediateAttributeLocationSupported = [&](GLuint location) {
+    auto isSyntheticCompatTexCoordInput =
+        [](const ShaderReflection::VertexInput* input) {
+        return input != nullptr &&
+               (input->name == "piglit_texcoord" ||
+                input->name == "_piglit_texcoord");
+    };
+    auto isSyntheticCompatColorInput =
+        [](const ShaderReflection::VertexInput* input) {
+        return input != nullptr &&
+               (input->name == "appgl_Color" ||
+                input->name == "_appgl_Color");
+    };
+    auto isSyntheticCompatSecondaryColorInput =
+        [](const ShaderReflection::VertexInput* input) {
+        return input != nullptr &&
+               (input->name == "appgl_SecondaryColor" ||
+                input->name == "_appgl_SecondaryColor");
+    };
+    auto inputCanUseCurrentGenericAttribute =
+        [&](const ShaderReflection::VertexInput& input) {
+        if (input.sourceLocation >= kMaxImmediateDoubleAttribs) {
+            return false;
+        }
+        if (isSyntheticCompatTexCoordInput(&input)) {
+            return false;
+        }
+        return input.name.rfind("appgl_", 0) != 0 &&
+               input.name.rfind("_appgl_", 0) != 0;
+    };
+    auto immediateAttributeLocationSupported =
+        [&](const ShaderReflection::VertexInput& input, GLuint location) {
         switch (location) {
             case 0: // position
-            case 1: // texcoord0 vec4
-            case 3: // color
-            case 4: // optional secondary color
-                return location != 4 || hasSecondaryColorData;
+                return true;
+            case 3: // synthetic color only
+                return isSyntheticCompatColorInput(&input);
+            case 4: // optional synthetic secondary color only
+                return isSyntheticCompatSecondaryColorInput(&input) &&
+                       hasSecondaryColorData;
+            case 1: // synthetic texcoord0 vec4 only
+                return isSyntheticCompatTexCoordInput(&input);
             case 8: // texcoord0 vec4
                 return true;
             default:
@@ -52920,8 +53008,9 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
         }
         for (const auto& input : program->vertexReflection.vertexInputs) {
             if (input.containsFp64 ||
-                (!immediateAttributeLocationSupported(input.location) &&
-                 !immediateAttributeLocationSupported(input.sourceLocation))) {
+                (!immediateAttributeLocationSupported(input, input.location) &&
+                 !immediateAttributeLocationSupported(input, input.sourceLocation) &&
+                 !inputCanUseCurrentGenericAttribute(input))) {
                 return false;
             }
         }
@@ -52950,7 +53039,8 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     if (vertexInputAt(0) == nullptr) {
         return false;
     }
-    if (vertexInputAt(4) != nullptr && !hasSecondaryColorData) {
+    if (isSyntheticCompatSecondaryColorInput(vertexInputAt(4)) &&
+        !hasSecondaryColorData) {
         return false;
     }
 
@@ -52958,20 +53048,6 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     const GLVertexArrayObject* vao =
         vaoName != 0 ? objects->vertexArrays().get(vaoName)
                      : currentVertexArrayOrDefault();
-    auto sourceAttributeEnabled =
-        [&](const ShaderReflection::VertexInput* input) {
-        return vao != nullptr &&
-               input != nullptr &&
-               input->sourceLocation < vao->attributes.size() &&
-               vao->attributes[input->sourceLocation].enabled;
-    };
-    auto isSyntheticCompatTexCoordInput =
-        [](const ShaderReflection::VertexInput* input) {
-        return input != nullptr &&
-               (input->name == "piglit_texcoord" ||
-                input->name == "_piglit_texcoord");
-    };
-
     TranslatedDrawInfo& tdi = reusableTranslatedDrawInfo();
     tdi.mode = mode;
     tdi.vertexCount = static_cast<GLsizei>(vertexCount);
@@ -53002,22 +53078,64 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     };
     addImmediateAttributeLayout(0, 0, 4);
     if (const auto* input = vertexInputAt(1)) {
-        if (sourceAttributeEnabled(input) ||
-            isSyntheticCompatTexCoordInput(input) ||
-            program->attributes.empty()) {
+        if (isSyntheticCompatTexCoordInput(input)) {
             addImmediateAttributeLayout(
                 1, sizeof(float) * 8u,
                 shaderVertexInputComponentCount(input->type));
         }
     }
-    if (vertexInputAt(3) != nullptr) {
+    if (isSyntheticCompatColorInput(vertexInputAt(3))) {
         addImmediateAttributeLayout(3, sizeof(float) * 4u, 4);
     }
-    if (vertexInputAt(4) != nullptr) {
+    if (isSyntheticCompatSecondaryColorInput(vertexInputAt(4))) {
         addImmediateAttributeLayout(4, secondaryColorOffset, 4);
     }
     if (vertexInputAt(8) != nullptr) {
         addImmediateAttributeLayout(8, sizeof(float) * 8u, 4);
+    }
+    if (hasGenericAttribSnapshots) {
+        TranslatedDrawInfo::ExtraVertexBuffer genericBuffer;
+        genericBuffer.stride = genericAttribSnapshotStride;
+        genericBuffer.divisor = 0;
+        genericBuffer.constantStep = false;
+        genericBuffer.byteCount = vertexCount * genericAttribSnapshotStride;
+        genericBuffer.ownedData.resize(genericBuffer.byteCount);
+        const auto* src =
+            static_cast<const std::uint8_t*>(genericAttribSnapshots);
+        for (std::size_t i = 0; i < vertexCount; ++i) {
+            std::memcpy(genericBuffer.ownedData.data() +
+                            i * genericAttribSnapshotStride,
+                        src + i * genericAttribSnapshotStride,
+                        genericAttribSnapshotStride);
+        }
+        genericBuffer.data = genericBuffer.ownedData.data();
+
+        for (const auto& input : program->vertexReflection.vertexInputs) {
+            if (input.containsFp64 ||
+                !inputCanUseCurrentGenericAttribute(input) ||
+                translatedDrawHasVertexLayoutAt(tdi, input.location) ||
+                shaderVertexInputIsSignedInteger(input.type) ||
+                shaderVertexInputIsUnsignedInteger(input.type)) {
+                continue;
+            }
+            TranslatedDrawInfo::VertexAttributeLayout layout;
+            layout.location = input.location;
+            layout.offset =
+                static_cast<std::size_t>(input.sourceLocation) *
+                sizeof(std::array<float, 4>);
+            layout.glType = GL_FLOAT;
+            layout.glComponentCount =
+                std::max<GLint>(
+                    1,
+                    std::min<GLint>(
+                        4, shaderVertexInputComponentCount(input.type)));
+            layout.glNormalized = GL_FALSE;
+            layout.glIsInteger = false;
+            genericBuffer.attributes.push_back(layout);
+        }
+        if (!genericBuffer.attributes.empty()) {
+            tdi.extraVertexBuffers.push_back(std::move(genericBuffer));
+        }
     }
 
     populateTranslatedDrawFixedFunctionState(
@@ -53047,7 +53165,8 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     const double bindingConstructionUniformPackUs =
         prepareBindingConstructionUniformBuffers(
             *program, programName, 0, tdi,
-            label != nullptr ? label : "immediate-translated");
+            label != nullptr ? label : "immediate-translated",
+            modelViewProjectionOverride);
     resolveBindingConstructionForTranslatedDraw(
         *program, tdi, bindingConstructionUniformPackUs);
 

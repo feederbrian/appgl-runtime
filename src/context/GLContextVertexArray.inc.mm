@@ -839,6 +839,9 @@ bool GLContext::setVertexAttribImmediate(GLuint index, GLint count, const GLdoub
         pushError(GL_INVALID_VALUE);
         return false;
     }
+    if (impl_->immediate.active && index != 0) {
+        impl_->ensureImmediateGenericAttribCapture();
+    }
     auto& slot = impl_->immediateDoubleAttribs[index];
     slot[0] = count >= 1 ? values[0] : 0.0;
     slot[1] = count >= 2 ? values[1] : 0.0;
@@ -854,6 +857,12 @@ bool GLContext::setVertexAttribImmediate(GLuint index, GLint count, const GLdoub
             attr.immediateInt[k] = static_cast<GLint>(slot[k]);
             attr.immediateUInt[k] = static_cast<GLuint>(std::max<GLdouble>(slot[k], 0.0));
         }
+    }
+    if (impl_->immediate.active && index == 0) {
+        immediateVertex(static_cast<float>(slot[0]),
+                        static_cast<float>(slot[1]),
+                        static_cast<float>(slot[2]),
+                        static_cast<float>(slot[3]));
     }
     return true;
 }
