@@ -501,6 +501,94 @@ struct StageOutputComponentCount {
     bool valid = false;
 };
 
+// ── Geometry-stage layout presence, for the glslang front end ──────────
+//
+// GL 4.6 §11.3.4.1 and GLSL 1.50 §4.3.8.1/§4.3.8.2 place a geometry
+// shader's input-primitive, output-primitive and `max_vertices`
+// declarations on the PROGRAM, not on the shader object: "at least one
+// geometry shader (compilation unit) in a program must declare an input
+// layout / output layout / max_vertices, and all … that declare one must
+// declare the same". A single compilation unit that omits them is
+// therefore well-formed at `glCompileShader` time and is only rejected at
+// `glLinkProgram`.
+//
+// glslang has no per-compilation-unit mode: `TTProgram::link()` — which
+// `compileGLSL` must call because `GlslangToSpv` consumes the LINKED
+// intermediate — runs `TIntermediate::finalCheck`
+// (third_party/glslang/glslang/MachineIndependent/linkValidate.cpp:1669-1685)
+// and raises the three link-time errors on the single stage.
+//
+// The remedy mirrors the tess-eval precedent already shipped in
+// `GLContextShaderObjects.inc.mm` ("3b. Tess-eval primitive-mode
+// injection"): synthesise the missing default declarations into the
+// GLSLANG-VISIBLE copy of the source only. `GLShaderObject::source` keeps
+// the user's unmodified text, so `glLinkProgram` can still apply the
+// spec-correct link-time rejection to it.
+struct GeometryStageLayoutPresence {
+    bool inputPrimitive = false;
+    bool outputPrimitive = false;
+    bool maxVertices = false;
+
+    bool complete() const {
+        return inputPrimitive && outputPrimitive && maxVertices;
+    }
+};
+
+GeometryStageLayoutPresence scanGeometryStageLayouts(std::string_view source);
+
+// Returns `source` unchanged when all three declarations are present;
+// otherwise returns a copy with only the MISSING ones inserted after the
+// `#version`/`#extension`/`#pragma` preamble.
+std::string injectMissingGeometryStageLayoutsForGlslang(std::string_view source);
+
+// ── Which input primitive to synthesise (FR2) ──────────────────────────
+//
+// GLSL 1.50 §4.3.8.1 sizes a geometry shader's per-vertex input arrays from
+// the input primitive (points 1, lines 2, triangles 3, lines_adjacency 4,
+// triangles_adjacency 6) and makes an inconsistent declared size a
+// compile-time error.  A synthesised `layout(triangles) in;` is therefore
+// wrong for any unit that declares `in vec4 v[2];`, and turning that legal
+// unit into a compile error is the whole of the regression recorded in
+// docs/WAVE1-20260824/MEASUREMENT-VERDICT.md §3.
+//
+// `decline` is an EXPLICIT outcome, not an accident: when no primitive can be
+// named that is certainly correct, nothing is synthesised and the unit is
+// handed to glslang unchanged, exactly as before the injection existed.
+struct GeometryInputPrimitiveChoice {
+    const char* primitive = "triangles";
+    bool decline = false;
+    const char* reason = "";
+};
+
+GeometryInputPrimitiveChoice chooseGeometryInputPrimitive(std::string_view source);
+
+
+// ── Layout-qualifier declaration form (ARB_shading_language_420pack /
+//    ARB_enhanced_layouts) ────────────────────────────────────────────────
+//
+// Two forms are legal only from a given version/extension onwards, and
+// glslang's GLSL front end accepts both unconditionally:
+//
+//   `layout(a) layout(b) out vec3 v;`   more than one layout qualifier in a
+//                                       single declaration — ARB_shading_
+//                                       language_420pack / GLSL 4.20
+//   `layout(a = 1, a = 2) out vec3 v;`  the same layout-qualifier-name twice
+//                                       inside one qualifier list —
+//                                       ARB_enhanced_layouts / GLSL 4.40
+//
+// Both are compile-time errors below that bar. Enforcing them is a
+// prerequisite for completing the geometry-stage layout injection above:
+// four `*-no-420-pack.geom` / `*-no-enhanced-layouts.geom` negative tests
+// currently pass only because glslang rejects them for the unrelated missing
+// `max_vertices`, so completing that declaration would turn them red.
+struct LayoutQualifierFormResult {
+    bool ok = true;
+    std::string error;
+};
+
+LayoutQualifierFormResult validateLayoutQualifierDeclarationForm(
+    std::string_view source);
+
 class ShaderTranslator {
 public:
     std::vector<std::uint32_t> compileGLSL(std::string_view source, GLenum stage, int version, std::string* log) const;

@@ -3013,6 +3013,105 @@ bool GLContext::linkProgram(GLuint program) {
     }
     // ─── End tess-eval primitive-mode check ──────────────────────────
 
+    // ─── Geometry-stage layout declarations (GL 4.6 §11.3.4.1;
+    //     GLSL 1.50 §2.11.2, §4.3.8.1, §4.3.8.2) ─────────────────────
+    //
+    //     Marker: APPGL-LANE2-GS-LINK
+    //
+    // GLSL 1.50 §2.11.2 (Program Objects): "Linking will also fail if
+    // the program object contains objects to form a geometry shader …
+    // and … the input primitive type, output primitive type, or
+    // maximum output vertex count is not specified in any compiled
+    // geometry shader object".
+    //
+    // §4.3.8.1 (Input Layout Qualifiers): "At least one geometry shader
+    // (compilation unit) in a program must declare an input layout …
+    // It is not required that all geometry shaders in a program declare
+    // an input layout." §4.3.8.2 says the same of the output primitive
+    // and of `max_vertices`.
+    //
+    // So the rule is PROGRAM-WIDE and a LINK-time error, never a
+    // compile-time one — exactly the tess-eval situation handled above.
+    // Until FR1 the rejection happened by accident, at the WRONG stage:
+    // `TProgram::link()` inside `ShaderTranslator::compileGLSL` ran
+    // `TIntermediate::finalCheck` and failed `glCompileShader`.
+    // `injectMissingGeometryStageLayoutsForGlslang` now synthesises the
+    // missing declarations into the glslang-visible copy so compilation
+    // correctly succeeds — which left NOTHING rejecting the program at
+    // all, turning three false rejects into false accepts
+    // (`spec@glsl-1.50@linker@gs-must-specify-{input-type,output-type,
+    // max-vertices}` each reported "shader link error expected, but it
+    // was successful!"). Restore the rejection here, at the stage the
+    // spec names, scanning `GLShaderObject::source` — the user's
+    // unmodified text, which `glShaderSource` writes and no compile-time
+    // rewrite touches (GLContextShaderObjects.inc.mm:88).
+    //
+    // Gated OFF for ARB_geometry_shader4 programs: those legitimately
+    // carry no layout qualifiers — the primitive types and vertex count
+    // come from `glProgramParameteriARB` — and
+    // `prepareGeometryShader4LinkView` above already validates them and
+    // rewrites the source. `attemptUsesArbGeometryShader4LinkView` is
+    // computed at :35-44 from the ORIGINAL attached sources, before any
+    // rewrite, which is why it is the right gate here.
+    if (geometryShader != nullptr && !attemptUsesArbGeometryShader4LinkView) {
+        // SPIR-V geometry stages carry their execution modes in the
+        // module, not in scannable GLSL; a program mixing SPIR-V and
+        // GLSL is already illegal (ARB_gl_spirv), so require every
+        // geometry unit to be GLSL source before enforcing the rule.
+        bool allUnitsAreGlslSource = !geometryShaderObjects.empty();
+        for (const GLShaderObject* stage : geometryShaderObjects) {
+            if (stage == nullptr || stage->isSpirvBinary ||
+                stage->source.empty()) {
+                allUnitsAreGlslSource = false;
+                break;
+            }
+        }
+        if (allUnitsAreGlslSource) {
+            GeometryStageLayoutPresence programWide;
+            for (const GLShaderObject* stage : geometryShaderObjects) {
+                const GeometryStageLayoutPresence unit =
+                    scanGeometryStageLayouts(stage->source);
+                programWide.inputPrimitive =
+                    programWide.inputPrimitive || unit.inputPrimitive;
+                programWide.outputPrimitive =
+                    programWide.outputPrimitive || unit.outputPrimitive;
+                programWide.maxVertices =
+                    programWide.maxVertices || unit.maxVertices;
+            }
+            if (!programWide.complete()) {
+                // Reuse verbatim the three diagnostics glslang used to
+                // emit for these programs, so the only thing that
+                // changes is the STAGE at which they are raised.
+                const char* missing =
+                    !programWide.inputPrimitive
+                        ? "an input layout primitive"
+                        : (!programWide.outputPrimitive
+                               ? "an output layout primitive"
+                               : "a layout(max_vertices = value)");
+                programObject->linkLog =
+                    std::string(
+                        "ERROR: Linking geometry stage: "
+                        "At least one shader must specify ") + missing;
+                programObject->linked = false;
+                if (std::getenv("APPGL_TRACE_GLSLANG") != nullptr) {
+                    std::fprintf(stderr,
+                        "[APPGL-LANE2-GS-LINK] reject units=%zu in=%d out=%d "
+                        "max_vertices=%d\n",
+                        geometryShaderObjects.size(),
+                        programWide.inputPrimitive ? 1 : 0,
+                        programWide.outputPrimitive ? 1 : 0,
+                        programWide.maxVertices ? 1 : 0);
+                }
+                Runtime::shared().recordShaderTranslation({
+                    programTag, "link", "", "", "", programObject->linkLog,
+                    "", false
+                });
+                return false;
+            }
+        }
+    }
+    // ─── End geometry-stage layout declaration check ─────────────────
+
     // ─── Tess-control output patch vertex count (GL 4.6 §11.2.1) ─────
     //
     // TCS specifies output patch vertex count via

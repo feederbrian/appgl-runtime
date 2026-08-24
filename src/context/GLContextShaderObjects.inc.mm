@@ -1925,6 +1925,25 @@ bool GLContext::compileShader(GLuint shader) {
         }
     }
 
+    // 3a-bis. Layout-qualifier declaration form. glslang's GLSL front end
+    //     accepts `layout(a) layout(b) out …` and `layout(a=1, a=2) out …`
+    //     at every version; both are compile-time errors below
+    //     GL_ARB_shading_language_420pack / GLSL 4.20 and
+    //     GL_ARB_enhanced_layouts / GLSL 4.40 respectively.
+    {
+        const LayoutQualifierFormResult layoutForm =
+            validateLayoutQualifierDeclarationForm(compileSource);
+        if (!layoutForm.ok) {
+            object->compileLog = layoutForm.error;
+            object->compiled = false;
+            object->spirv.clear();
+            Runtime::shared().recordShaderTranslation({
+                shaderTag, "compile", sourceHash, "", "", object->compileLog, "", false
+            });
+            return true;
+        }
+    }
+
     // 3b. Tess-eval primitive-mode injection: GL 4.6 §11.2.3 requires
     //     tess-eval shaders to declare `layout(triangles/quads/isolines)
     //     in;` — but the rule is a LINK-time check, not compile-time.
@@ -2033,11 +2052,36 @@ bool GLContext::compileShader(GLuint shader) {
     ShaderTranslator translator;
     std::string compileLog;
     std::string geometryGlslangCompileSource;
-    if (object->stage == GL_GEOMETRY_SHADER &&
-        !geometryShaderSourceHasOutputLayoutForGlslang(compileSource)) {
+    // 3c. Geometry-stage layout injection — the same manoeuvre as the
+    //     tess-eval block above (3b), for the same reason. GL 4.6
+    //     §11.3.4.1 and GLSL 1.50 §4.3.8.1/§4.3.8.2 put a geometry
+    //     shader's input primitive, output primitive and `max_vertices`
+    //     declarations on the PROGRAM: "at least one" compilation unit
+    //     must carry each. A unit that carries none is well-formed at
+    //     `glCompileShader` and may only be rejected by
+    //     `glLinkProgram`. glslang cannot express that split — the
+    //     `TProgram::link()` inside `compileGLSL` (which
+    //     `GlslangToSpv` requires, since it consumes the linked
+    //     intermediate) runs `TIntermediate::finalCheck` and raises all
+    //     three as compile errors.
+    //
+    //     The superseded helper pair
+    //     (`geometryShaderSourceHasOutputLayoutForGlslang` /
+    //     `injectDefaultGeometryOutputLayoutForGlslang`) covered only
+    //     the OUTPUT half, and conflated "has an output primitive" with
+    //     "has max_vertices" — so a source with `layout(points) out;`
+    //     and no `max_vertices` was reported as already-covered and
+    //     still failed to compile.
+    //
+    //     `object->source` stays as the user's unmodified text, so
+    //     `linkProgram` can still apply the spec-correct link-time
+    //     rejection to it.
+    if (object->stage == GL_GEOMETRY_SHADER) {
         geometryGlslangCompileSource =
-            injectDefaultGeometryOutputLayoutForGlslang(compileSource);
-        glslangCompileSource = &geometryGlslangCompileSource;
+            injectMissingGeometryStageLayoutsForGlslang(compileSource);
+        if (geometryGlslangCompileSource != compileSource) {
+            glslangCompileSource = &geometryGlslangCompileSource;
+        }
     }
     std::vector<std::uint32_t> spirv =
         translator.compileGLSL(*glslangCompileSource, object->stage, 330, &compileLog);

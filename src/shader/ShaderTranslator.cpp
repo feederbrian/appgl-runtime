@@ -7731,7 +7731,786 @@ bool fragmentPreambleMaySampleQualify(std::string_view source) {
     return !(usage.asIdentifier && !usage.asQualifier);
 }
 
+// ── Geometry-stage layout scanning (FR1) ───────────────────────────────
+// See the block comment on `GeometryStageLayoutPresence` in
+// ShaderTranslator.h for why this exists.
+
+bool glslIdentifierBoundary(char c) {
+    return !(std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_');
+}
+
+// True when `token` occupies [pos, pos+len) as a whole GLSL identifier.
+bool glslTokenAt(const std::string& text, std::size_t pos, std::string_view token) {
+    if (pos >= text.size() || pos + token.size() > text.size()) {
+        return false;
+    }
+    if (text.compare(pos, token.size(), token) != 0) {
+        return false;
+    }
+    if (pos > 0 && !glslIdentifierBoundary(text[pos - 1])) {
+        return false;
+    }
+    const std::size_t after = pos + token.size();
+    if (after < text.size() && !glslIdentifierBoundary(text[after])) {
+        return false;
+    }
+    return true;
+}
+
+// Offset just past the leading `#version` / `#extension` / `#pragma` /
+// comment / blank-line preamble. A `layout(...)` statement inserted here is
+// legal GLSL; inserting it immediately after `#version` would push any
+// following `#extension` line past a non-preprocessor token.
+//
+// Deliberately a local copy of `shaderPreambleInsertOffset`
+// (src/context/GLContext.mm:43981): that one is internal to the GLContext
+// translation unit and this file must not depend on it.
+std::size_t glslPreambleInsertOffset(const std::string& source) {
+    std::size_t insertAt = 0;
+    auto directiveAt = [&](std::size_t p, const char* directive) {
+        const std::size_t len = std::strlen(directive);
+        return p + len <= source.size() && source.compare(p, len, directive) == 0;
+    };
+
+    std::size_t lineStart = 0;
+    bool blockComment = false;
+    while (lineStart < source.size()) {
+        const std::size_t eol = source.find('\n', lineStart);
+        const std::size_t lineEnd =
+            (eol == std::string::npos) ? source.size() : eol;
+        std::size_t p = lineStart;
+        while (p < lineEnd &&
+               (source[p] == ' ' || source[p] == '\t' || source[p] == '\r')) {
+            ++p;
+        }
+
+        const bool blank = p >= lineEnd;
+        const bool lineComment =
+            p + 1 < lineEnd && source[p] == '/' && source[p + 1] == '/';
+        const bool blockCommentStart =
+            p + 1 < lineEnd && source[p] == '/' && source[p + 1] == '*';
+        const bool header =
+            directiveAt(p, "#version") ||
+            directiveAt(p, "#extension") ||
+            directiveAt(p, "#pragma");
+        if (!blockComment && !blank && !lineComment && !blockCommentStart && !header) {
+            break;
+        }
+        if (blockComment || blockCommentStart) {
+            const std::size_t close =
+                source.find("*/", p + (blockCommentStart ? 2 : 0));
+            blockComment = (close == std::string::npos || close > lineEnd);
+        }
+        insertAt = (eol == std::string::npos) ? source.size() : eol + 1;
+        if (eol == std::string::npos) {
+            return insertAt;
+        }
+        lineStart = insertAt;
+    }
+    return insertAt;
+}
+
 }  // namespace
+
+namespace {
+
+// One `layout(...) [layout(...)…] <direction>` run, i.e. the layout-qualifier
+// part of a single GLSL declaration.
+struct GlslLayoutDeclaration {
+    std::vector<std::string> groups;  // each group's comma list, verbatim
+    std::string merged;               // groups joined with ','
+    bool directionIn = false;         // the run is followed by `in`
+    bool directionOut = false;        // …by `out`
+};
+
+// Walks every layout-qualifier run in comment-stripped `clean`.
+//
+// ARB_shading_language_420pack: "More than one layout qualifier may appear in
+// a single declaration" — `layout(lines) layout(invocations=4) in;` is ONE
+// declaration whose direction keyword sits after the LAST group, so the run
+// must be collected before the keyword is read.
+template <typename Fn>
+void forEachGlslLayoutDeclaration(const std::string& clean, Fn visit) {
+    auto skipWs = [&](std::size_t& p) {
+        while (p < clean.size() &&
+               std::isspace(static_cast<unsigned char>(clean[p])) != 0) {
+            ++p;
+        }
+    };
+    std::size_t pos = 0;
+    while (pos < clean.size()) {
+        const std::size_t lp = clean.find("layout", pos);
+        if (lp == std::string::npos) {
+            break;
+        }
+        if (!glslTokenAt(clean, lp, "layout")) {
+            pos = lp + 1;
+            continue;
+        }
+        GlslLayoutDeclaration decl;
+        std::size_t cursor = lp;
+        while (true) {
+            std::size_t open = cursor + 6;
+            skipWs(open);
+            if (open >= clean.size() || clean[open] != '(') {
+                break;
+            }
+            int depth = 0;
+            std::size_t close = std::string::npos;
+            for (std::size_t i = open; i < clean.size(); ++i) {
+                if (clean[i] == '(') {
+                    ++depth;
+                } else if (clean[i] == ')') {
+                    if (--depth == 0) { close = i; break; }
+                }
+            }
+            if (close == std::string::npos) {
+                break;
+            }
+            decl.groups.push_back(clean.substr(open + 1, close - open - 1));
+            cursor = close + 1;
+            std::size_t next = cursor;
+            skipWs(next);
+            cursor = next;
+            if (glslTokenAt(clean, next, "layout")) {
+                continue;
+            }
+            break;
+        }
+        if (decl.groups.empty()) {
+            pos = lp + 6;
+            continue;
+        }
+        for (const std::string& g : decl.groups) {
+            if (!decl.merged.empty()) {
+                decl.merged += ',';
+            }
+            decl.merged += g;
+        }
+        decl.directionIn = glslTokenAt(clean, cursor, "in");
+        decl.directionOut = glslTokenAt(clean, cursor, "out");
+        visit(decl);
+        pos = (cursor > lp) ? cursor : (lp + 6);
+    }
+}
+
+// Names of the comma-separated items of a layout-qualifier list, lowercased.
+// GLSL 1.50 §4.3.8: "identifiers are not case sensitive, unless explicitly
+// noted otherwise" — `layout(maX_VERTices = 50)` means max_vertices. Only the
+// name half (left of `=`, or the whole item) is taken, so a value such as
+// `layout(location = MAX_VERTICES)` cannot masquerade as the qualifier.
+std::vector<std::string> glslQualifierNames(const std::string& list) {
+    std::vector<std::string> names;
+    std::size_t item = 0;
+    int depth = 0;
+    for (std::size_t i = 0; i <= list.size(); ++i) {
+        const bool end = (i == list.size());
+        if (!end) {
+            if (list[i] == '(') { ++depth; continue; }
+            if (list[i] == ')') { --depth; continue; }
+            if (list[i] != ',' || depth != 0) { continue; }
+        }
+        std::string name = list.substr(item, i - item);
+        item = i + 1;
+        const std::size_t eq = name.find('=');
+        if (eq != std::string::npos) {
+            name.resize(eq);
+        }
+        std::size_t b = 0;
+        while (b < name.size() &&
+               std::isspace(static_cast<unsigned char>(name[b])) != 0) {
+            ++b;
+        }
+        std::size_t e = name.size();
+        while (e > b && std::isspace(static_cast<unsigned char>(name[e - 1])) != 0) {
+            --e;
+        }
+        name = name.substr(b, e - b);
+        if (name.empty()) {
+            continue;
+        }
+        for (char& c : name) {
+            c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        }
+        names.push_back(std::move(name));
+    }
+    return names;
+}
+
+bool glslQualifierListHasName(const std::string& list, std::string_view qualifier) {
+    for (const std::string& n : glslQualifierNames(list)) {
+        if (n == qualifier) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+GeometryStageLayoutPresence scanGeometryStageLayouts(std::string_view source) {
+    const std::string clean = stripGlslCommentsForScan(source);
+    GeometryStageLayoutPresence found;
+    forEachGlslLayoutDeclaration(clean, [&](const GlslLayoutDeclaration& d) {
+        // The direction keyword disambiguates `layout(points) in;` (an input
+        // primitive) from `layout(points) out;` (an output one).
+        if (d.directionIn) {
+            if (glslQualifierListHasName(d.merged, "points") ||
+                glslQualifierListHasName(d.merged, "lines") ||
+                glslQualifierListHasName(d.merged, "lines_adjacency") ||
+                glslQualifierListHasName(d.merged, "triangles") ||
+                glslQualifierListHasName(d.merged, "triangles_adjacency")) {
+                found.inputPrimitive = true;
+            }
+        } else if (d.directionOut) {
+            if (glslQualifierListHasName(d.merged, "points") ||
+                glslQualifierListHasName(d.merged, "line_strip") ||
+                glslQualifierListHasName(d.merged, "triangle_strip")) {
+                found.outputPrimitive = true;
+            }
+            if (glslQualifierListHasName(d.merged, "max_vertices")) {
+                found.maxVertices = true;
+            }
+        }
+    });
+    return found;
+}
+
+
+namespace {
+
+// ── Geometry input-array sizing (FR2) ──────────────────────────────────
+//
+// GLSL 1.50 §4.3.8.1: a geometry shader's per-vertex input arrays are sized
+// by the input primitive — points 1, lines 2, triangles 3,
+// lines_adjacency 4, triangles_adjacency 6 — and "it is a compile-time
+// error if a size is declared that is inconsistent with the input
+// primitive".  The synthesised `layout(...) in;` therefore may NOT be a
+// constant: a unit declaring `in vec4 v[2];` and no layout is legal GLSL,
+// and injecting `layout(triangles) in;` turns it into a compile error.
+// That is the whole of the 8-row regression in
+// docs/WAVE1-20260824/MEASUREMENT-VERDICT.md §3.
+
+// One global `in` declaration's OUTERMOST array subscript.
+struct GeometryInputArray {
+    std::string name;
+    // >0  declared size, e.g. `in vec4 v[2];`
+    //  0  declared unsized, `in vec4 v[];`
+    // -1  not an array, or a size this scanner cannot evaluate (a const-int
+    //     expression such as `in vec4 v[N];`) — deliberately UNKNOWN rather
+    //     than guessed.
+    int extent = -1;
+};
+
+// GLSL basic type keywords that may carry an array-type subscript of their
+// own (`in vec4[3] v[2];`, GLSL 4.20+).  The per-vertex dimension belongs to
+// the VARIABLE, so a subscript attached to one of these is skipped.
+bool glslIsBasicTypeKeyword(const std::string& id) {
+    static const std::set<std::string> kTypes = {
+        "float", "double", "int", "uint", "bool",
+        "vec2", "vec3", "vec4", "dvec2", "dvec3", "dvec4",
+        "ivec2", "ivec3", "ivec4", "uvec2", "uvec3", "uvec4",
+        "bvec2", "bvec3", "bvec4",
+        "mat2", "mat3", "mat4",
+        "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3", "mat3x4",
+        "mat4x2", "mat4x3", "mat4x4",
+        "dmat2", "dmat3", "dmat4",
+        "dmat2x2", "dmat2x3", "dmat2x4", "dmat3x2", "dmat3x3", "dmat3x4",
+        "dmat4x2", "dmat4x3", "dmat4x4",
+    };
+    return kTypes.count(id) != 0;
+}
+
+// Collect the outermost array subscript of every GLOBAL `in` declaration in
+// comment-stripped `clean`.  Handles plain variables (`in vec4 v[2][4];`) and
+// interface-block instance arrays (`in blk { … } inst[2][4];`).
+//
+// The OUTERMOST subscript is the per-vertex one.  Piglit's own
+// tests/spec/arb_arrays_of_arrays/compiler/gs-input-sizing-inconsistent-valid.geom
+// states the rule: declaring two geometry inputs with different array sizes
+// "only causes a compile error when the outer most dimension differs".
+//
+// `in` inside a function body (brace depth > 0) or a parameter list (paren
+// depth > 0) is a parameter qualifier, not a storage qualifier, and is skipped.
+std::vector<GeometryInputArray> scanGeometryInputArrays(const std::string& clean) {
+    std::vector<GeometryInputArray> out;
+    const std::size_t n = clean.size();
+    std::size_t i = 0;
+    int braceDepth = 0;
+    int parenDepth = 0;
+    while (i < n) {
+        const char c = clean[i];
+        if (c == '{') { ++braceDepth; ++i; continue; }
+        if (c == '}') { --braceDepth; ++i; continue; }
+        if (c == '(') { ++parenDepth; ++i; continue; }
+        if (c == ')') { --parenDepth; ++i; continue; }
+        if (std::isalpha(static_cast<unsigned char>(c)) == 0 && c != '_') {
+            ++i;
+            continue;
+        }
+        std::size_t idEnd = i;
+        while (idEnd < n && !glslIdentifierBoundary(clean[idEnd])) { ++idEnd; }
+        const bool isIn = (idEnd - i == 2) && clean.compare(i, 2, "in") == 0;
+        if (!isIn || braceDepth != 0 || parenDepth != 0) {
+            i = idEnd;
+            continue;
+        }
+        // Walk to the terminating `;`.  An interface-block body resets the
+        // tail, so only the text AFTER `}` is searched for the instance name.
+        std::size_t j = idEnd;
+        std::size_t tailStart = idEnd;
+        while (j < n && clean[j] != ';') {
+            if (clean[j] == '{') {
+                int d = 0;
+                while (j < n) {
+                    if (clean[j] == '{') { ++d; }
+                    else if (clean[j] == '}') { --d; if (d == 0) { ++j; break; } }
+                    ++j;
+                }
+                tailStart = j;
+                continue;
+            }
+            ++j;
+        }
+        const std::string tail = clean.substr(tailStart, j - tailStart);
+
+        // First `identifier [` in the tail whose identifier is not a basic
+        // type keyword: that identifier is the declared variable.
+        std::size_t t = 0;
+        while (t < tail.size()) {
+            if (std::isalpha(static_cast<unsigned char>(tail[t])) == 0 && tail[t] != '_') {
+                ++t;
+                continue;
+            }
+            std::size_t e = t;
+            while (e < tail.size() && !glslIdentifierBoundary(tail[e])) { ++e; }
+            const std::string id = tail.substr(t, e - t);
+            std::size_t b = e;
+            while (b < tail.size() &&
+                   std::isspace(static_cast<unsigned char>(tail[b])) != 0) { ++b; }
+            if (b < tail.size() && tail[b] == '[' && !glslIsBasicTypeKeyword(id)) {
+                std::size_t close = tail.find(']', b);
+                GeometryInputArray arr;
+                arr.name = id;
+                if (close != std::string::npos) {
+                    std::string inner = tail.substr(b + 1, close - b - 1);
+                    std::string trimmed;
+                    for (char ch : inner) {
+                        if (std::isspace(static_cast<unsigned char>(ch)) == 0) {
+                            trimmed.push_back(ch);
+                        }
+                    }
+                    if (trimmed.empty()) {
+                        arr.extent = 0;            // `[]`
+                    } else {
+                        bool digits = true;
+                        for (char ch : trimmed) {
+                            if (std::isdigit(static_cast<unsigned char>(ch)) == 0) {
+                                digits = false;
+                                break;
+                            }
+                        }
+                        // A non-literal extent (`in vec4 v[N];`) is left
+                        // UNKNOWN on purpose; see the fallback in
+                        // `chooseGeometryInputPrimitive`.
+                        arr.extent = digits ? std::atoi(trimmed.c_str()) : -1;
+                    }
+                }
+                out.push_back(std::move(arr));
+                break;
+            }
+            t = e;
+        }
+        i = (j < n) ? j + 1 : n;
+    }
+    return out;
+}
+
+// True when the unit calls `.length()` on an input array it declared unsized.
+//
+// GLSL 1.50 §4.3.8.1's own worked example marks
+//   in vec4 Color1[];    // size unknown
+//   …Color1.length()…    // illegal, length() unknown
+// as a COMPILE-TIME ERROR, and piglit
+// tests/spec/glsl-1.50/compiler/gs-input-sizing-length-after-other-size.geom
+// (`expect_result: fail`) tests exactly it.  Synthesising ANY input primitive
+// at the top of the source gives Color1 a size and makes the call legal — so
+// the injection would convert a correct reject into a false accept.  We
+// decline to synthesise an input primitive for such a unit instead.
+bool geometryUnitQueriesLengthOfUnsizedInput(
+    const std::string& clean,
+    const std::vector<GeometryInputArray>& arrays)
+{
+    for (const GeometryInputArray& a : arrays) {
+        if (a.extent != 0 || a.name.empty()) {
+            continue;
+        }
+        std::size_t p = 0;
+        while ((p = clean.find(a.name, p)) != std::string::npos) {
+            if (!glslTokenAt(clean, p, a.name)) { p += 1; continue; }
+            std::size_t q = p + a.name.size();
+            while (q < clean.size() &&
+                   std::isspace(static_cast<unsigned char>(clean[q])) != 0) { ++q; }
+            if (q < clean.size() && clean[q] == '.') {
+                ++q;
+                while (q < clean.size() &&
+                       std::isspace(static_cast<unsigned char>(clean[q])) != 0) { ++q; }
+                if (glslTokenAt(clean, q, "length")) {
+                    return true;
+                }
+            }
+            p = q;
+        }
+    }
+    return false;
+}
+
+// ── Unsized geometry input arrays (FR3) ────────────────────────────────
+//
+// An input array declared `in vec4 v[];` carries no size of its own: GLSL
+// 1.50 §4.3.8.1 sizes it from the input primitive, which for a unit that
+// declares none may live in ANOTHER compilation unit of the same program.
+// There is no local truth to read.  What the unit does state is the largest
+// constant index it applies to that array, and any synthesised primitive
+// MUST be able to hold it or a legal unit is rejected — that is the second
+// half of the 8-row regression (the four
+// `spec@glsl-1.50@linker@intrastage-unsized-interface-array*` rows, which
+// index `i[3]` and `i[4]` through an unsized array).
+struct GeometryInputIndexScan {
+    int maxConstant = -1;   // largest integer-literal index seen, -1 for none
+    bool dynamic = false;   // at least one index is not an integer literal
+};
+
+// Largest constant subscript applied to `name`, and whether any subscript is
+// non-constant.  The declaration's own `[]` is empty and contributes nothing.
+GeometryInputIndexScan scanGeometryInputIndices(const std::string& clean,
+                                                const std::string& name) {
+    GeometryInputIndexScan scan;
+    if (name.empty()) {
+        return scan;
+    }
+    std::size_t p = 0;
+    while ((p = clean.find(name, p)) != std::string::npos) {
+        if (!glslTokenAt(clean, p, name)) {
+            p += 1;
+            continue;
+        }
+        std::size_t q = p + name.size();
+        while (q < clean.size() &&
+               std::isspace(static_cast<unsigned char>(clean[q])) != 0) { ++q; }
+        if (q >= clean.size() || clean[q] != '[') {
+            p = q;
+            continue;
+        }
+        int depth = 0;
+        std::size_t close = std::string::npos;
+        for (std::size_t i = q; i < clean.size(); ++i) {
+            if (clean[i] == '[') { ++depth; }
+            else if (clean[i] == ']') { if (--depth == 0) { close = i; break; } }
+        }
+        if (close == std::string::npos) {
+            break;
+        }
+        std::string inner;
+        for (std::size_t i = q + 1; i < close; ++i) {
+            if (std::isspace(static_cast<unsigned char>(clean[i])) == 0) {
+                inner.push_back(clean[i]);
+            }
+        }
+        if (!inner.empty()) {
+            bool digits = true;
+            for (char ch : inner) {
+                if (std::isdigit(static_cast<unsigned char>(ch)) == 0) {
+                    digits = false;
+                    break;
+                }
+            }
+            if (digits) {
+                const int v = std::atoi(inner.c_str());
+                if (v > scan.maxConstant) { scan.maxConstant = v; }
+            } else {
+                scan.dynamic = true;
+            }
+        }
+        p = close + 1;
+    }
+    return scan;
+}
+
+// GLSL 1.50 §4.3.8.1 Table: input primitive -> per-vertex array size.
+const char* glslInputPrimitiveForVertexCount(int vertices) {
+    switch (vertices) {
+        case 1: return "points";
+        case 2: return "lines";
+        case 3: return "triangles";
+        case 4: return "lines_adjacency";
+        case 6: return "triangles_adjacency";
+        default: return nullptr;
+    }
+}
+
+}  // namespace
+
+GeometryInputPrimitiveChoice chooseGeometryInputPrimitive(std::string_view source) {
+    const std::string clean = stripGlslCommentsForScan(source);
+    const std::vector<GeometryInputArray> arrays = scanGeometryInputArrays(clean);
+
+    GeometryInputPrimitiveChoice choice;
+
+    if (geometryUnitQueriesLengthOfUnsizedInput(clean, arrays)) {
+        choice.decline = true;
+        choice.reason = "length() on an unsized input array";
+        return choice;
+    }
+
+    int declared = 0;
+    for (const GeometryInputArray& a : arrays) {
+        if (a.extent > declared) {
+            declared = a.extent;
+        }
+    }
+    if (declared > 0) {
+        // A DECLARED size is not a preference, it is the shader's own
+        // statement of the primitive.  Map it exactly.
+        const char* primitive = glslInputPrimitiveForVertexCount(declared);
+        if (primitive == nullptr) {
+            // e.g. `in vec4 v[5];` — no input primitive has 5 vertices, so
+            // the unit is ill-formed however we complete it.  Decline and
+            // let glslang report it.
+            choice.decline = true;
+            choice.reason = "declared input array size matches no input primitive";
+            return choice;
+        }
+        choice.primitive = primitive;
+        choice.reason = "declared input array size";
+        return choice;
+    }
+
+    // FR3: no DECLARED size, so look at what the unit statically indexes
+    // through its unsized input arrays.
+    //
+    // Any admissible primitive is equally correct here — the real size comes
+    // from another compilation unit, and this copy exists only to get past
+    // glslang's single-stage link.  So deviate from the historic `triangles`
+    // ONLY when `triangles` cannot hold the unit's own constant indexing;
+    // otherwise every shader that compiles today keeps byte-identical SPIR-V.
+    int required = 0;
+    bool anyConstant = false;
+    bool anyDynamic = false;
+    for (const GeometryInputArray& a : arrays) {
+        if (a.extent != 0) {
+            continue;
+        }
+        const GeometryInputIndexScan scan = scanGeometryInputIndices(clean, a.name);
+        if (scan.dynamic) {
+            anyDynamic = true;
+        }
+        if (scan.maxConstant >= 0) {
+            anyConstant = true;
+            if (scan.maxConstant + 1 > required) {
+                required = scan.maxConstant + 1;
+            }
+        }
+    }
+    // A dynamic subscript bounds nothing.  Note this is an EXPLICIT fallback,
+    // not an accident: a non-constant index into an unsized input array is
+    // itself illegal GLSL (the array has no size to bound it), so glslang
+    // will report the unit either way; we simply do not let it change the
+    // primitive we synthesise.
+    if (anyConstant && required > 3) {
+        for (int candidate : {4, 6}) {
+            if (candidate >= required) {
+                choice.primitive = glslInputPrimitiveForVertexCount(candidate);
+                choice.reason = "smallest input primitive holding the largest "
+                                "constant index of an unsized input array";
+                return choice;
+            }
+        }
+        // Larger than triangles_adjacency: no input primitive can hold it.
+        choice.decline = true;
+        choice.reason = "constant index into an unsized input array exceeds "
+                        "every input primitive";
+        return choice;
+    }
+
+    // `triangles` is the default this code has always synthesised; keep it.
+    choice.primitive = "triangles";
+    choice.reason = anyDynamic
+        ? "default (unsized input array indexed dynamically)"
+        : "default (no sized input array declared)";
+    return choice;
+}
+
+std::string injectMissingGeometryStageLayoutsForGlslang(std::string_view source) {
+    const GeometryStageLayoutPresence found = scanGeometryStageLayouts(source);
+    if (found.complete()) {
+        return std::string(source);
+    }
+
+    // FR2 marker: APPGL-FR2-GS-PRIM.  The input primitive is inferred from
+    // the shader, never hardcoded.  `decline` means we could not name one
+    // that is certainly correct, in which case NOTHING is synthesised and
+    // glslang reports the unit exactly as it would have before FR1.
+    const GeometryInputPrimitiveChoice inputChoice =
+        found.inputPrimitive ? GeometryInputPrimitiveChoice{}
+                             : chooseGeometryInputPrimitive(source);
+    std::string injected;
+    if (!found.inputPrimitive && !inputChoice.decline) {
+        injected += "layout(";
+        injected += inputChoice.primitive;
+        injected += ") in;\n";
+    }
+    // `layout(points, max_vertices = 1) out;` when BOTH output items are
+    // missing reproduces byte-for-byte what the superseded
+    // `injectDefaultGeometryOutputLayoutForGlslang` emitted, so every shader
+    // that already took that path keeps its existing SPIR-V.
+    //
+    // The half-declared cases are completed too. Four negative tests in
+    // `arb_shading_language_420pack` / `arb_enhanced_layouts` used to pass
+    // only because glslang rejected them on the missing `max_vertices`
+    // rather than on the rule they test; `validateLayoutQualifierDeclarationForm`
+    // below now enforces that rule directly, so they stay green on their
+    // own merits.
+    if (!found.outputPrimitive && !found.maxVertices) {
+        injected += "layout(points, max_vertices = 1) out;\n";
+    } else if (!found.outputPrimitive) {
+        injected += "layout(points) out;\n";
+    } else if (!found.maxVertices) {
+        injected += "layout(max_vertices = 1) out;\n";
+    }
+    if (injected.empty()) {
+        return std::string(source);
+    }
+
+    std::string out(source);
+    out.insert(glslPreambleInsertOffset(out), injected);
+    if (std::getenv("APPGL_TRACE_GLSLANG") != nullptr) {
+        std::fprintf(stderr,
+            "[APPGL-FR1-GS-LAYOUT][APPGL-FR2-GS-PRIM prim=%s why=%s] "
+            "injected in=%d out=%d max_vertices=%d: %s",
+            inputChoice.decline ? "<declined>" : inputChoice.primitive,
+            inputChoice.reason,
+            found.inputPrimitive ? 0 : 1,
+            found.outputPrimitive ? 0 : 1,
+            found.maxVertices ? 0 : 1,
+            injected.c_str());
+    }
+    return out;
+}
+
+
+namespace {
+
+// The `#version` number of a comment-stripped source, or 110 when absent
+// (GLSL's own default).
+int glslSourceVersionNumber(const std::string& clean) {
+    std::size_t p = 0;
+    while ((p = clean.find("#version", p)) != std::string::npos) {
+        std::size_t q = p + 8;
+        while (q < clean.size() && (clean[q] == ' ' || clean[q] == '\t')) {
+            ++q;
+        }
+        int value = 0;
+        bool any = false;
+        while (q < clean.size() && std::isdigit(static_cast<unsigned char>(clean[q])) != 0) {
+            value = value * 10 + (clean[q] - '0');
+            ++q;
+            any = true;
+        }
+        if (any) {
+            return value;
+        }
+        p += 8;
+    }
+    return 110;
+}
+
+// True when `#extension <name> : enable|require|warn` appears (or the
+// blanket `#extension all : enable|require`).
+bool glslSourceEnablesExtension(const std::string& clean, std::string_view name) {
+    std::size_t p = 0;
+    while ((p = clean.find("#extension", p)) != std::string::npos) {
+        std::size_t q = p + 10;
+        while (q < clean.size() && (clean[q] == ' ' || clean[q] == '\t')) {
+            ++q;
+        }
+        const std::size_t nameStart = q;
+        while (q < clean.size() &&
+               (std::isalnum(static_cast<unsigned char>(clean[q])) != 0 || clean[q] == '_')) {
+            ++q;
+        }
+        const std::string got = clean.substr(nameStart, q - nameStart);
+        while (q < clean.size() && (clean[q] == ' ' || clean[q] == '\t')) {
+            ++q;
+        }
+        if (q < clean.size() && clean[q] == ':') {
+            ++q;
+            while (q < clean.size() && (clean[q] == ' ' || clean[q] == '\t')) {
+                ++q;
+            }
+            const bool on = clean.compare(q, 6, "enable") == 0 ||
+                            clean.compare(q, 7, "require") == 0 ||
+                            clean.compare(q, 4, "warn") == 0;
+            if (on && (got == name || got == "all")) {
+                return true;
+            }
+        }
+        p += 10;
+    }
+    return false;
+}
+
+}  // namespace
+
+LayoutQualifierFormResult validateLayoutQualifierDeclarationForm(
+    std::string_view source)
+{
+    const std::string clean = stripGlslCommentsForScan(source);
+    const int version = glslSourceVersionNumber(clean);
+    const bool allow420pack =
+        version >= 420 ||
+        glslSourceEnablesExtension(clean, "GL_ARB_shading_language_420pack");
+    const bool allowEnhancedLayouts =
+        version >= 440 ||
+        glslSourceEnablesExtension(clean, "GL_ARB_enhanced_layouts");
+    if (allow420pack && allowEnhancedLayouts) {
+        return {};
+    }
+
+    LayoutQualifierFormResult result;
+    forEachGlslLayoutDeclaration(clean, [&](const GlslLayoutDeclaration& d) {
+        if (!result.ok) {
+            return;
+        }
+        if (!allow420pack && d.groups.size() > 1) {
+            result.ok = false;
+            result.error =
+                "ERROR: 0:0: '' : more than one layout qualifier in a single "
+                "declaration requires GL_ARB_shading_language_420pack or "
+                "GLSL 4.20\n";
+            return;
+        }
+        if (allowEnhancedLayouts) {
+            return;
+        }
+        for (const std::string& group : d.groups) {
+            std::vector<std::string> names = glslQualifierNames(group);
+            std::sort(names.begin(), names.end());
+            for (std::size_t i = 1; i < names.size(); ++i) {
+                if (names[i] == names[i - 1]) {
+                    result.ok = false;
+                    result.error =
+                        "ERROR: 0:0: '" + names[i] +
+                        "' : the same layout-qualifier-name may appear only "
+                        "once in a layout qualifier without "
+                        "GL_ARB_enhanced_layouts or GLSL 4.40\n";
+                    return;
+                }
+            }
+        }
+    });
+    return result;
+}
 
 std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source, GLenum stage, int version, std::string* log) const {
     ensureGlslangInit();
