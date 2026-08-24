@@ -863,6 +863,9 @@ static void appglPixelZoomSpan(GLfloat a, GLfloat b, GLint& lo, GLint& hi) {
 #ifndef GL_EYE_LINEAR
 #define GL_EYE_LINEAR 0x2400
 #endif
+#ifndef GL_SPHERE_MAP
+#define GL_SPHERE_MAP 0x2402
+#endif
 #ifndef GL_OBJECT_PLANE
 #define GL_OBJECT_PLANE 0x2501
 #endif
@@ -5340,6 +5343,7 @@ void GLContext::beginImmediate(GLenum mode) {
     impl_->immediate.materialSnapshots.clear();
     impl_->immediate.captureGenericAttribSnapshots = false;
     impl_->immediate.genericAttribSnapshots.clear();
+    impl_->immediate.normalSnapshots.clear();
     impl_->immediate.edgeFlags.clear();
 }
 
@@ -5387,6 +5391,8 @@ void GLContext::immediateVertex(float x, float y, float z, float w) {
         impl_->immediate.genericAttribSnapshots.push_back(
             impl_->currentImmediateGenericAttribSnapshot());
     }
+    impl_->immediate.normalSnapshots.push_back(
+        impl_->currentImmediateNormalSnapshot());
     impl_->immediate.edgeFlags.push_back(
         impl_->immediate.currentEdgeFlag ? 1u : 0u);
 
@@ -5533,6 +5539,7 @@ void GLContext::endImmediate() {
             impl_->immediate.materialSnapshots.clear();
             impl_->immediate.captureGenericAttribSnapshots = false;
             impl_->immediate.genericAttribSnapshots.clear();
+            impl_->immediate.normalSnapshots.clear();
             impl_->immediate.edgeFlags.clear();
             return;
         }
@@ -5547,6 +5554,7 @@ void GLContext::endImmediate() {
         impl_->immediate.materialSnapshots.clear();
         impl_->immediate.captureGenericAttribSnapshots = false;
         impl_->immediate.genericAttribSnapshots.clear();
+        impl_->immediate.normalSnapshots.clear();
         impl_->immediate.edgeFlags.clear();
         return;
     }
@@ -5595,6 +5603,7 @@ void GLContext::endImmediate() {
             impl_->immediate.materialSnapshots.clear();
             impl_->immediate.captureGenericAttribSnapshots = false;
             impl_->immediate.genericAttribSnapshots.clear();
+            impl_->immediate.normalSnapshots.clear();
             impl_->immediate.edgeFlags.clear();
             pushError(GL_INVALID_OPERATION, "glEnd",
                       "immediate-mode color draw cannot target integer color attachment");
@@ -5854,11 +5863,21 @@ void GLContext::endImmediate() {
         capturedMaterials.size() == captured.size();
     const Impl::ImmediateModeMaterialSnapshot* drawMaterials =
         haveCapturedMaterials ? capturedMaterials.data() : nullptr;
+    using ImmediateNormalSnapshot =
+        Impl::ImmediateModeCapture::NormalSnapshot;
+    const bool haveCapturedNormals =
+        impl_->immediate.normalSnapshots.size() == captured.size();
+    const ImmediateNormalSnapshot* capturedNormals =
+        haveCapturedNormals
+            ? impl_->immediate.normalSnapshots.data()
+            : nullptr;
+    const ImmediateNormalSnapshot* drawNormals = capturedNormals;
     GLenum drawMode = mode;
     Matrix4 drawMvp = mvp;
     const bool flat = (impl_->fixedFunctionShadeModel == GL_FLAT);
     std::vector<Impl::ImmediateModeMaterialSnapshot> expandedMaterials;
     std::vector<ImmediateGenericAttribSnapshot> expandedGenericAttribs;
+    std::vector<ImmediateNormalSnapshot> expandedNormals;
     // GL 2.1 §3.5.4: in GL_LINE polygon mode an edge is rasterised only if
     // the edge flag of the vertex that BEGINS it is true. The flags ride in
     // a vector parallel to `captured`; a vertex with no recorded flag (a
@@ -5885,6 +5904,19 @@ void GLContext::endImmediate() {
         return &capturedGenericAttribs[
             static_cast<std::size_t>(ptr - base)];
     };
+    auto normalSnapshotFor =
+        [&](const Impl::ImmediateModeVertex& vertex)
+            -> const ImmediateNormalSnapshot* {
+        if (capturedNormals == nullptr || captured.empty()) {
+            return nullptr;
+        }
+        const auto* base = captured.data();
+        const auto* ptr = &vertex;
+        if (ptr < base || ptr >= base + captured.size()) {
+            return nullptr;
+        }
+        return &capturedNormals[static_cast<std::size_t>(ptr - base)];
+    };
     auto appendExpandedMaterial =
         [&](const Impl::ImmediateModeMaterialSnapshot* material) {
             if (drawMaterials != nullptr) {
@@ -5900,6 +5932,15 @@ void GLContext::endImmediate() {
                     snapshot != nullptr
                         ? *snapshot
                         : impl_->currentImmediateGenericAttribSnapshot());
+            }
+        };
+    auto appendExpandedNormal =
+        [&](const ImmediateNormalSnapshot* snapshot) {
+            if (capturedNormals != nullptr) {
+                expandedNormals.push_back(
+                    snapshot != nullptr
+                        ? *snapshot
+                        : impl_->currentImmediateNormalSnapshot());
             }
         };
     auto appendTriangle = [&](const Impl::ImmediateModeVertex& a,
@@ -5919,6 +5960,9 @@ void GLContext::endImmediate() {
         const auto* ga = genericSnapshotFor(a);
         const auto* gb = genericSnapshotFor(b);
         const auto* gc = genericSnapshotFor(c);
+        const auto* na = normalSnapshotFor(a);
+        const auto* nb = normalSnapshotFor(b);
+        const auto* nc = normalSnapshotFor(c);
         if (flat) {
             std::memcpy(ta.color, provoking.color, sizeof(ta.color));
             std::memcpy(tb.color, provoking.color, sizeof(tb.color));
@@ -5936,6 +5980,9 @@ void GLContext::endImmediate() {
         appendExpandedGeneric(ga);
         appendExpandedGeneric(gb);
         appendExpandedGeneric(gc);
+        appendExpandedNormal(na);
+        appendExpandedNormal(nb);
+        appendExpandedNormal(nc);
     };
     auto appendLine = [&](const Impl::ImmediateModeVertex& a,
                           const Impl::ImmediateModeVertex& b,
@@ -5949,6 +5996,8 @@ void GLContext::endImmediate() {
         const auto* outMb = mb;
         const auto* ga = genericSnapshotFor(a);
         const auto* gb = genericSnapshotFor(b);
+        const auto* na = normalSnapshotFor(a);
+        const auto* nb = normalSnapshotFor(b);
         if (flat) {
             std::memcpy(ta.color, provoking.color, sizeof(ta.color));
             std::memcpy(tb.color, provoking.color, sizeof(tb.color));
@@ -5961,6 +6010,8 @@ void GLContext::endImmediate() {
         appendExpandedMaterial(outMb);
         appendExpandedGeneric(ga);
         appendExpandedGeneric(gb);
+        appendExpandedNormal(na);
+        appendExpandedNormal(nb);
     };
     const auto& rasterStateForPolygonMode = impl_->state->rasterState();
     auto polygonIsFrontFacing = [&](const Impl::ImmediateModeVertex* verts,
@@ -6228,6 +6279,16 @@ void GLContext::endImmediate() {
             drawGenericAttribs = nullptr;
         }
     }
+    if (capturedNormals != nullptr) {
+        if (drawVerts == captured.data()) {
+            drawNormals = capturedNormals;
+        } else if (drawVerts == expanded.data() &&
+                   expandedNormals.size() == expanded.size()) {
+            drawNormals = expandedNormals.data();
+        } else {
+            drawNormals = nullptr;
+        }
+    }
     std::vector<Impl::ImmediateModeVertex> fixedFunctionVertices;
     const Matrix4 compatClipModelView = impl_->matrixState.modelView();
     auto compatClipRejects = [&](const Impl::ImmediateModeVertex& v) {
@@ -6267,12 +6328,62 @@ void GLContext::endImmediate() {
         impl_->vertexColorClampActive();
     auto applyCompatVertexState = [&](Impl::ImmediateModeVertex v,
                                       bool frontFacing,
-                                      const Impl::ImmediateModeMaterialSnapshot* materialSnapshot) {
+                                      const Impl::ImmediateModeMaterialSnapshot* materialSnapshot,
+                                      const ImmediateNormalSnapshot* normalSnapshot) {
+        const auto currentNormal = [&]() {
+            ImmediateNormalSnapshot normal =
+                normalSnapshot != nullptr
+                    ? *normalSnapshot
+                    : impl_->currentImmediateNormalSnapshot();
+            const float len = std::sqrt(
+                normal[0] * normal[0] +
+                normal[1] * normal[1] +
+                normal[2] * normal[2]);
+            if (len > 0.0f) {
+                normal[0] /= len;
+                normal[1] /= len;
+                normal[2] /= len;
+            } else {
+                normal = {0.0f, 0.0f, 1.0f};
+            }
+            return normal;
+        };
+        const auto sphereMapCoord = [&](std::size_t index) {
+            const ImmediateNormalSnapshot normal = currentNormal();
+            float ux = -v.position[0];
+            float uy = -v.position[1];
+            float uz = -v.position[2];
+            const float ulen = std::sqrt(ux * ux + uy * uy + uz * uz);
+            if (ulen > 0.0f) {
+                ux /= ulen;
+                uy /= ulen;
+                uz /= ulen;
+            } else {
+                ux = 0.0f;
+                uy = 0.0f;
+                uz = 1.0f;
+            }
+            const float ndotu =
+                normal[0] * ux + normal[1] * uy + normal[2] * uz;
+            const float rx = ux - 2.0f * normal[0] * ndotu;
+            const float ry = uy - 2.0f * normal[1] * ndotu;
+            const float rz = uz - 2.0f * normal[2] * ndotu;
+            const float m = 2.0f * std::sqrt(
+                rx * rx + ry * ry + (rz + 1.0f) * (rz + 1.0f));
+            if (m <= 0.0f) {
+                return 0.5f;
+            }
+            return (index == 0 ? rx : ry) / m + 0.5f;
+        };
         const auto applyTexGenCoord = [&](GLenum cap, std::size_t index) {
             if (!impl_->state->isEnabled(cap) || index >= 2) {
                 return;
             }
             const auto& coord = impl_->texGen[index];
+            if (coord.mode == GL_SPHERE_MAP) {
+                v.texcoord[index] = sphereMapCoord(index);
+                return;
+            }
             const float* plane = coord.mode == GL_OBJECT_LINEAR
                 ? coord.objectPlane
                 : coord.eyePlane;
@@ -6340,9 +6451,18 @@ void GLContext::endImmediate() {
                     const auto& light = impl_->lighting.lights[i];
                     float spot = 1.0f;
                     if (light.spotCutoff < 180.0f) {
-                        const float lx = -light.position[0];
-                        const float ly = -light.position[1];
-                        const float lz = -light.position[2];
+                        float lx = -light.position[0];
+                        float ly = -light.position[1];
+                        float lz = -light.position[2];
+                        if (light.position[3] != 0.0f) {
+                            const float invW = 1.0f / light.position[3];
+                            lx = v.position[0] -
+                                 light.position[0] * invW;
+                            ly = v.position[1] -
+                                 light.position[1] * invW;
+                            lz = v.position[2] -
+                                 light.position[2] * invW;
+                        }
                         const float llen = std::sqrt(lx * lx + ly * ly + lz * lz);
                         const float dlen = std::sqrt(
                             light.spotDirection[0] * light.spotDirection[0] +
@@ -6436,23 +6556,32 @@ void GLContext::endImmediate() {
                 }
                 const bool frontFacing = triangleFrontFacing(a, b, c);
                 fixedFunctionVertices.push_back(applyCompatVertexState(
-                    a, frontFacing, drawMaterials != nullptr ? &drawMaterials[i + 0] : nullptr));
+                    a, frontFacing,
+                    drawMaterials != nullptr ? &drawMaterials[i + 0] : nullptr,
+                    drawNormals != nullptr ? &drawNormals[i + 0] : nullptr));
                 fixedFunctionVertices.push_back(applyCompatVertexState(
-                    b, frontFacing, drawMaterials != nullptr ? &drawMaterials[i + 1] : nullptr));
+                    b, frontFacing,
+                    drawMaterials != nullptr ? &drawMaterials[i + 1] : nullptr,
+                    drawNormals != nullptr ? &drawNormals[i + 1] : nullptr));
                 fixedFunctionVertices.push_back(applyCompatVertexState(
-                    c, frontFacing, drawMaterials != nullptr ? &drawMaterials[i + 2] : nullptr));
+                    c, frontFacing,
+                    drawMaterials != nullptr ? &drawMaterials[i + 2] : nullptr,
+                    drawNormals != nullptr ? &drawNormals[i + 2] : nullptr));
             }
         } else {
             for (std::size_t i = 0; i < drawCount; ++i) {
                 if (!compatClipRejects(drawVerts[i])) {
                     fixedFunctionVertices.push_back(applyCompatVertexState(
-                        drawVerts[i], true, drawMaterials != nullptr ? &drawMaterials[i] : nullptr));
+                        drawVerts[i], true,
+                        drawMaterials != nullptr ? &drawMaterials[i] : nullptr,
+                        drawNormals != nullptr ? &drawNormals[i] : nullptr));
                 }
             }
         }
         drawVerts = fixedFunctionVertices.data();
         drawCount = fixedFunctionVertices.size();
         drawGenericAttribs = nullptr;
+        drawNormals = nullptr;
     }
     const GLenum polygonOffsetPrimitiveMode = drawMode;
     const bool polygonOffsetEnabledForBatch =
@@ -7927,6 +8056,7 @@ void GLContext::endImmediate() {
         impl_->immediate.materialSnapshots.clear();
         impl_->immediate.captureGenericAttribSnapshots = false;
         impl_->immediate.genericAttribSnapshots.clear();
+        impl_->immediate.normalSnapshots.clear();
         impl_->immediate.edgeFlags.clear();
         pushError(GL_INVALID_OPERATION, "glEnd",
                   "immediate-mode color draw cannot target integer color attachment");
@@ -8363,6 +8493,7 @@ void GLContext::endListCompat() {
     impl_->immediate.materialSnapshots.clear();
     impl_->immediate.captureGenericAttribSnapshots = false;
     impl_->immediate.genericAttribSnapshots.clear();
+    impl_->immediate.normalSnapshots.clear();
     impl_->immediate.edgeFlags.clear();
 }
 

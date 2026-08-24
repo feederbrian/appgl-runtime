@@ -37059,6 +37059,8 @@ fragment float4 appgl_bptc_readback_fs(
             std::array<std::array<float, 4>, kMaxImmediateDoubleAttribs>;
         bool captureGenericAttribSnapshots = false;
         std::vector<GenericAttribSnapshot> genericAttribSnapshots;
+        using NormalSnapshot = std::array<float, 3>;
+        std::vector<NormalSnapshot> normalSnapshots;
         // GL 2.1 §2.6.2: the edge flag is CURRENT state, not per-primitive
         // — `gl-1.0-edgeflag-const` sets it once OUTSIDE glBegin/glEnd and
         // expects it to apply to every vertex of the following polygon. So
@@ -37082,6 +37084,12 @@ fragment float4 appgl_bptc_readback_fs(
             }
         }
         return snapshot;
+    }
+    ImmediateModeCapture::NormalSnapshot
+    currentImmediateNormalSnapshot() const {
+        return {lighting.currentNormal[0],
+                lighting.currentNormal[1],
+                lighting.currentNormal[2]};
     }
     void ensureImmediateGenericAttribCapture() {
         if (!immediate.active || immediate.captureGenericAttribSnapshots) {
