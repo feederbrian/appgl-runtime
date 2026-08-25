@@ -5581,6 +5581,141 @@ static const char* mslIntegerVectorSwizzle(int components) {
     }
 }
 
+// SPIRV-Cross emits fragment colour outputs padded to four components
+// (ShaderTranslator.cpp sets msl_options.pad_fragment_output_components),
+// so a GLSL `out highp int o_out0` becomes
+//
+//     struct main0_out { int4 o_out0 [[color(0)]]; ... };
+//     out.o_out0.x = o_out0;
+//
+// -- a DESTINATION swizzle. (Measured, not assumed: dumped with
+// APPGL_DUMP_MSL from a two-second offscreen reproducer on this exact
+// tree; every scalar/vec2/vec3 integer colour output takes this form and
+// the swizzle is always an identity prefix, `.x` / `.xy` / `.xyz`.)
+//
+// integerVectorTypeForTarget narrows that struct field to the bound
+// integer target's component count. Once the field is a scalar `int`,
+// `out.o_out0.x` is no longer legal MSL -- Metal reports
+// "member reference base type 'int' is not a structure or union" -- the
+// fragment library fails to compile, the failure is negative-cached, and
+// every draw using it is silently DROPPED. The attachment keeps its
+// glClearBufferiv value, which is why readback returned 0.
+// wrapMslOutputAssignments cannot repair these: its needle is
+// "out.NAME =", which a destination-swizzled write never matches.
+//
+// Fold the swizzled write into a whole-field assignment that matches the
+// narrowed type, mapping each surviving destination component back to the
+// source component that fed it.
+static bool narrowMslSwizzledOutputAssignments(
+    std::string& msl,
+    const std::string& outputName,
+    const std::string& replacementType,
+    int replacementComponents) {
+    if (replacementComponents <= 0 || replacementComponents > 4 ||
+        outputName.empty()) {
+        return false;
+    }
+    static const char kComponentNames[] = {'x', 'y', 'z', 'w'};
+    const auto componentIndex = [](char c) -> int {
+        switch (c) {
+            case 'x': case 'r': return 0;
+            case 'y': case 'g': return 1;
+            case 'z': case 'b': return 2;
+            case 'w': case 'a': return 3;
+            default: return -1;
+        }
+    };
+    bool changed = false;
+    const std::string needle = "out." + outputName + ".";
+    std::size_t pos = 0;
+    while ((pos = msl.find(needle, pos)) != std::string::npos) {
+        const std::size_t swizzleBegin = pos + needle.size();
+        std::size_t swizzleEnd = swizzleBegin;
+        while (swizzleEnd < msl.size() &&
+               componentIndex(msl[swizzleEnd]) >= 0) {
+            ++swizzleEnd;
+        }
+        const std::size_t swizzleLength = swizzleEnd - swizzleBegin;
+        if (swizzleLength == 0 || swizzleLength > 4) {
+            pos = swizzleBegin;
+            continue;
+        }
+        // Assignment only. A read, a comparison (`==`, `>=`) or a compound
+        // assignment (`+=`) must be left exactly as SPIRV-Cross wrote it.
+        std::size_t eq = swizzleEnd;
+        while (eq < msl.size() && (msl[eq] == ' ' || msl[eq] == '\t')) {
+            ++eq;
+        }
+        if (eq >= msl.size() || msl[eq] != '=' ||
+            (eq + 1 < msl.size() && msl[eq + 1] == '=')) {
+            pos = swizzleEnd;
+            continue;
+        }
+        // Map every component the narrowed field still has back to the
+        // source component that fed it: `out.o.yx = v` writing a field
+        // narrowed to two components means o.x = v.y and o.y = v.x, so the
+        // source swizzle is "yx" -- taking the first N characters of the
+        // destination swizzle would be wrong for any non-identity order.
+        std::string sourceSwizzle;
+        bool covered = true;
+        for (int dst = 0; dst < replacementComponents; ++dst) {
+            int src = -1;
+            for (std::size_t i = 0; i < swizzleLength; ++i) {
+                if (componentIndex(msl[swizzleBegin + i]) == dst) {
+                    src = static_cast<int>(i);
+                    break;
+                }
+            }
+            if (src < 0) {
+                covered = false;
+                break;
+            }
+            sourceSwizzle.push_back(kComponentNames[src]);
+        }
+        if (!covered) {
+            // A partial write that does not name every surviving component
+            // cannot be folded into a whole-field assignment without
+            // clobbering the components it does not touch. If the swizzle
+            // is still legal against the narrowed vector, leaving it alone
+            // is correct; if it is not, this is a shape SPIRV-Cross has
+            // never been observed to emit and rewriting it blind would be
+            // a guess.
+            pos = swizzleEnd;
+            continue;
+        }
+        // `out.o.x = v` onto a scalar field: the swizzle must go, but `v`
+        // is already scalar and `(v).x` would itself be illegal. Only
+        // re-swizzle the source when it is genuinely a vector being
+        // narrowed or reordered.
+        const bool identity =
+            static_cast<int>(swizzleLength) == replacementComponents &&
+            sourceSwizzle ==
+                std::string(kComponentNames,
+                            kComponentNames +
+                                static_cast<std::size_t>(
+                                    replacementComponents));
+        std::size_t exprBegin = eq + 1;
+        while (exprBegin < msl.size() &&
+               std::isspace(static_cast<unsigned char>(msl[exprBegin]))) {
+            ++exprBegin;
+        }
+        const std::size_t semi = msl.find(';', exprBegin);
+        if (semi == std::string::npos) {
+            break;
+        }
+        const std::string expr = msl.substr(exprBegin, semi - exprBegin);
+        const std::string narrowedExpr =
+            identity ? expr : "((" + expr + ")." + sourceSwizzle + ")";
+        const std::string assignment =
+            "out." + outputName + " = " + replacementType +
+            "(" + narrowedExpr + ")";
+        msl.replace(pos, semi - pos, assignment);
+        pos = pos + assignment.size();
+        changed = true;
+    }
+    return changed;
+}
+
 static std::string integerOutputSourceSwizzleForTarget(
     const std::string& originalType,
     const std::string& replacementType,
@@ -5665,6 +5800,7 @@ static bool rewriteFragmentMSLForColorOutputABI(
         std::string name;
         std::string constructorName;
         std::string sourceSwizzle;
+        int replacementComponents;
     };
     std::vector<OutputCast> outputCasts;
     bool hasFragColorBuiltinOutput = false;
@@ -5743,7 +5879,8 @@ static bool rewriteFragmentMSLForColorOutputABI(
                 outputCasts.push_back({
                     fieldName,
                     replacement,
-                    sourceSwizzle
+                    sourceSwizzle,
+                    replacementComponents
                 });
                 fieldType = replacement;
                 changed = true;
@@ -5767,6 +5904,14 @@ static bool rewriteFragmentMSLForColorOutputABI(
     }
 
     for (const auto& cast : outputCasts) {
+        // Destination-swizzled writes first: SPIRV-Cross's padded
+        // `out.NAME.x = ...` form is invisible to wrapMslOutputAssignments,
+        // and is illegal once the field has been narrowed to a scalar.
+        changed |= narrowMslSwizzledOutputAssignments(
+            msl,
+            cast.name,
+            cast.constructorName,
+            cast.replacementComponents);
         changed |= wrapMslOutputAssignments(
             msl,
             cast.name,
