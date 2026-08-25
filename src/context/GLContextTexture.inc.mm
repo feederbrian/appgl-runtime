@@ -4406,12 +4406,26 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
             auto* destBasePT = static_cast<std::uint8_t*>(pixels) + dstSkipBytesPT;
             const NSUInteger srcRowBytesPT = texWidth * srcBpp;
             const NSUInteger srcSliceBytesPT = srcRowBytesPT * texHeight;
-            // Sprint 16 Day 17 (CKPT226) [Y-flip Option B] / Sprint 17
-            // Day 1 (CKPT236) [A.2 narrow gate]: render-then-readback
-            // textures need source rows reversed when their writes
-            // went through the viewport-flipped path (see general path
-            // below for the full rationale).
-            const bool yFlipReadbackPT = obj->wasViewportRenderedTo;
+            // ORIENTATION PARITY (lane 1): glReadPixels and glGetTexImage
+            // are defined against the SAME image origin -- GL 4.6 core
+            // 18.2 returns ReadPixels rows with y increasing upward, and
+            // 8.11.4 returns the GetTexImage texel array in the row order
+            // TexImage (8.5) accepts, i.e. data row 0 == GL texel row 0.
+            // So one FBO-rendered surface must come back identically
+            // through both, and the un-flip predicate must be the same
+            // one. glReadPixels uses
+            //   (wasFramebufferRenderedTo || wasViewportRenderedTo) &&
+            //   clipOrigin != GL_UPPER_LEFT
+            // and so does glGetTextureSubImage. glGetTexImage used
+            // wasViewportRenderedTo alone -- the narrower half -- so an
+            // ordinary (non-viewport-routed) LOWER_LEFT FBO draw left the
+            // surface un-flipped here and vertically mirrored relative to
+            // glReadPixels of the very same attachment. Measured with
+            // docs/CTS-RECONCILE-20260825/lane1-repro-readback-orientation.cpp.
+            const bool yFlipReadbackPT =
+                ((obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo) &&
+                (impl_->state == nullptr ||
+                 impl_->state->clipOrigin() != GL_UPPER_LEFT));
             for (NSUInteger slice = 0; slice < numSlices; ++slice) {
                 const std::uint8_t* sliceRaw = raw.data() + slice * srcSliceBytesPT;
                 std::uint8_t* destSlice = destBasePT + slice * dstSliceBytesAlignedPT;
@@ -4591,7 +4605,12 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
     // discovered 2-bug-cancellation while not regressing 58 tests
     // that the over-broad CKPT226 binding-time set was wrongly
     // flipping (CKPT236 bisect).
-    const bool yFlipReadback = obj->wasViewportRenderedTo;
+    // ORIENTATION PARITY (lane 1): same predicate as glReadPixels and
+    // glGetTextureSubImage -- see the plain-transfer path above.
+    const bool yFlipReadback =
+        ((obj->wasFramebufferRenderedTo || obj->wasViewportRenderedTo) &&
+        (impl_->state == nullptr ||
+         impl_->state->clipOrigin() != GL_UPPER_LEFT));
     const GLenum readbackInternalFormat = [&]() -> GLenum {
         const auto levelIt = obj->levels.find(level);
         if (levelIt != obj->levels.end() && levelIt->second.defined) {

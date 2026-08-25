@@ -55128,9 +55128,48 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                         hotpathInvariantMslPredicatesEnabled,
                         hotpathInvariantMslPredicatesValidateEnabled) &&
                     !tdi.stencilTestEnabled;
+                // ORIENTATION PARITY (lane 1, part 2): a draw whose fragment
+                // stage samples one of its own colour attachments has its
+                // gl_FragCoord.y flip SUPPRESSED for the whole draw --
+                // MetalFrameGraph.mm's `flipToLowerLeft` is
+                // `(clipOrigin != GL_UPPER_LEFT) && !fragmentSamplesColorAttachment`,
+                // the render-to-self aliasing path texture_barrier relies on.
+                // Such a draw therefore runs entirely in Metal row space and
+                // writes rows that are NOT Y-flipped, so the surface must not be
+                // marked as needing a readback un-flip. The suppression predicate
+                // has to be the same one on both sides or glReadPixels returns the
+                // surface upside down (measured on a0b525b with
+                // docs/CTS-RECONCILE-20260825/lane1-repro-orientation-matrix.cpp:
+                // SELFORCL readPixels reported rows 7..0 for a shader that wrote
+                // uint(gl_FragCoord.y)). Restricted to the LOWER_LEFT term: under
+                // `clipControlShaderYFixup` the mirror is done in the VERTEX stage
+                // by negating gl_Position.y, which this suppression does not touch.
+                bool fragmentSamplesColorAttachment = false;
+                if (!tdi.fragmentTextures.empty()) {
+                    for (const auto& kv : fbo->attachments) {
+                        if (!isColorAttachment(kv.first)) continue;
+                        if (kv.second.kind !=
+                                GLFramebufferAttachment::Kind::Texture) continue;
+                        const ResolvedTextureAttachment resolvedSelf =
+                            resolveTextureAttachmentStorage(kv.second);
+                        if (!resolvedSelf.valid ||
+                            resolvedSelf.storageTexture == nullptr) continue;
+                        void* const attachedRaw =
+                            resolvedSelf.storageTexture->metalTexture;
+                        if (attachedRaw == nullptr) continue;
+                        for (const auto& binding : tdi.fragmentTextures) {
+                            if (binding.metalTexture == attachedRaw) {
+                                fragmentSamplesColorAttachment = true;
+                                break;
+                            }
+                        }
+                        if (fragmentSamplesColorAttachment) break;
+                    }
+                }
                 const bool lowerLeftFramebufferReadbackFlip =
                     tdi.clipOrigin == GL_LOWER_LEFT &&
-                    !clipControlShaderYFixup;
+                    !clipControlShaderYFixup &&
+                    !fragmentSamplesColorAttachment;
                 const bool usesMSSampledSidecars =
                     tdi.fragmentMSL != nullptr &&
                     tdi.fragmentMSL->find("appgl_ms_sampled_sidecar_") !=
@@ -55156,6 +55195,37 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                         tdi,
                         hotpathInvariantMslPredicatesEnabled,
                         hotpathInvariantMslPredicatesValidateEnabled);
+                // ORIENTATION PARITY (lane 1, part 3): the marker describes the
+                // orientation of the CONTENT, so the LAST writer decides it. A draw
+                // whose gl_FragCoord.y flip was suppressed because it samples its own
+                // colour attachment (see part 2 above) has just rewritten the surface
+                // in Metal row order, and any earlier claim that its rows run
+                // backwards is now stale. For KHR-GL46.texture_barrier.* that stale
+                // claim comes from the deqp framework's clear of the eight R32UI
+                // attachments -- measured with temporary instrumentation on
+                // same-texel-rw: 8 sets from the clear path, 7 render-to-self draws
+                // that correctly do NOT set, and glGetTexImage then un-flipping a
+                // surface written Metal-native.
+                // This runs OUTSIDE the marking guard below on purpose: that guard is
+                // false for exactly these draws, so a reset written inside it is never
+                // reached (measured -- it left all 8 CTS texture_barrier rows red).
+                // Resetting here rather than suppressing the clear-path set is also
+                // deliberate: the broader change stripped the marker from legacy
+                // fixed-function FBO draws that never set it themselves and turned
+                // `spec@!opengl 1.4@triangle-rasterization-fbo` pass -> skip.
+                if (fragmentSamplesColorAttachment &&
+                    tdi.clipOrigin == GL_LOWER_LEFT &&
+                    !clipControlShaderYFixup) {
+                    for (const auto& kv : fbo->attachments) {
+                        if (!isColorAttachment(kv.first)) continue;
+                        if (kv.second.kind !=
+                                GLFramebufferAttachment::Kind::Texture) continue;
+                        if (GLTextureObject* tex =
+                                objects->textures().get(kv.second.object)) {
+                            tex->wasFramebufferRenderedTo = false;
+                        }
+                    }
+                }
                 if (lowerLeftFramebufferReadbackFlip ||
                     shaderYFixupReadbackFlip ||
                     clipControlShaderYFixup ||
