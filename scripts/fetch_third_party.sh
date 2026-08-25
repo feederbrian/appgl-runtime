@@ -17,7 +17,16 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 
 SPIRV_CROSS_REPO="${APPGL_SPIRV_CROSS_REPO:-https://github.com/feederbrian/SPIRV-Cross.git}"
-SPIRV_CROSS_PIN="601164c16ba27c8f375277115fa719c22b58ed71"
+# Bumped 2026-08-25 from 601164c1 (2026-05-22). The old pin had drifted 88 commits
+# behind the tree that actually built every binary in the campaign, so a clean
+# checkout reproduced none of the recorded LC_UUIDs — and, worse, bisect harnesses
+# that symlink one shared third_party into every worktree held all in-window
+# SPIRV-Cross commits CONSTANT and could not attribute to them. Two CTS cases had
+# to be called "controls" during the integer-readback bisect for exactly that
+# reason; one was later proved to be a SPIRV-Cross change by rolling the tree back.
+# ⚠ Requires ad09a1aa to be pushed to the fork; as of the bump it was one commit
+# ahead of origin/appgl-main (822796d3). Until then a clean fetch of this pin fails.
+SPIRV_CROSS_PIN="ad09a1aa4d0f622ca84bf303e71faf88cbf8ecb1"
 
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
