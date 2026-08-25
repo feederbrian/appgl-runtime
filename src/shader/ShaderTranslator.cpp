@@ -7543,8 +7543,8 @@ static TBuiltInResource makeAppGLBuiltInResources() {
     r.maxTextureImageUnits = 48;            // per-stage fragment tex units
     r.maxCombinedTextureImageUnits = 144;
     r.maxDrawBuffers = 8;
-    r.maxVaryingComponents = 128;
-    r.maxVaryingVectors = 32;
+    r.maxVaryingComponents = 124;
+    r.maxVaryingVectors = 31;
     r.maxImageUnits = 16;
     r.maxImageSamples = 4;
     r.maxCombinedImageUniforms = 48;
