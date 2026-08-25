@@ -32117,14 +32117,26 @@ fragment float4 appgl_bptc_readback_fs(
             return false;
         }
 
+        auto safeBlitExtent = [](GLint a, GLint b) -> GLsizei {
+            const std::int64_t delta =
+                static_cast<std::int64_t>(b) - static_cast<std::int64_t>(a);
+            const std::uint64_t extent = delta < 0
+                ? static_cast<std::uint64_t>(-delta)
+                : static_cast<std::uint64_t>(delta);
+            return static_cast<GLsizei>(
+                std::min<std::uint64_t>(
+                    extent,
+                    static_cast<std::uint64_t>(
+                        std::numeric_limits<GLsizei>::max())));
+        };
         GLint srcX = std::min(srcX0, srcX1);
         GLint srcY = std::min(srcY0, srcY1);
-        GLsizei copyWidth = static_cast<GLsizei>(std::abs(srcX1 - srcX0));
-        GLsizei copyHeight = static_cast<GLsizei>(std::abs(srcY1 - srcY0));
+        GLsizei copyWidth = safeBlitExtent(srcX0, srcX1);
+        GLsizei copyHeight = safeBlitExtent(srcY0, srcY1);
         GLint dstX = std::min(dstX0, dstX1);
         GLint dstY = std::min(dstY0, dstY1);
-        GLsizei dstWidth = static_cast<GLsizei>(std::abs(dstX1 - dstX0));
-        GLsizei dstHeight = static_cast<GLsizei>(std::abs(dstY1 - dstY0));
+        GLsizei dstWidth = safeBlitExtent(dstX0, dstX1);
+        GLsizei dstHeight = safeBlitExtent(dstY0, dstY1);
         if (copyWidth <= 0 || copyHeight <= 0) {
             return true;  // empty blit is a no-op success per spec
         }
@@ -32136,45 +32148,65 @@ fragment float4 appgl_bptc_readback_fs(
         //    read framebuffer is read, and the destination rectangle is
         //    reduced by the corresponding proportional amount."
         //
-        // The destination side of that clip already falls out of the
-        // per-pixel bounds rejection in the attachment writers, and the
-        // scissor side is handled by computeWriteWindow() below.  The
-        // *source* side had no clip at all: an out-of-range read rectangle
-        // was handed to the attachment readers verbatim, and whatever they
-        // returned for the out-of-range rows and columns was then written
-        // over destination pixels that the spec requires be left untouched.
-        // (In the piglit clip-and-scissor-blit case those pixels came back
-        // as zero, so the destination showed black where the reference
-        // shows the clear colour.)
+        // The source and destination sides both need explicit clipping
+        // before staging buffers are sized below.  Without source clipping,
+        // out-of-range reads were handed to the attachment readers verbatim,
+        // and whatever they returned for out-of-range rows and columns was
+        // then written over pixels the spec requires be left untouched.  And
+        // without destination clipping, huge legal rectangles such as
+        // INT_MIN..INT_MAX could size a CPU staging vector before the
+        // per-pixel writer bounds checks got a say.
         //
         // Clip in the already-normalized (origin + extent) space, and move
         // the destination edge by the proportional amount so the surviving
         // source texels still land where they belong.  This is the identity
         // transform whenever the source rectangle is inside the source
         // framebuffer, so it cannot perturb an in-bounds blit.
-        if (!readDefaultFramebuffer && readFb != nullptr) {
-            GLsizei srcLimitWidth = 0;
-            GLsizei srcLimitHeight = 0;
-            if (framebufferIntersectionSize(*readFb, srcLimitWidth,
-                                            srcLimitHeight)) {
-                auto clipAxisToSource = [](GLint& srcOrigin,
-                                           GLsizei& srcExtent,
-                                           GLint& dstOrigin,
-                                           GLsizei& dstExtent,
-                                           GLsizei srcLimit) {
+        bool haveSourceLimits = false;
+        GLsizei srcLimitWidth = 0;
+        GLsizei srcLimitHeight = 0;
+        if (readDefaultFramebuffer) {
+            srcLimitWidth = defaultFramebufferSurfaceWidth();
+            srcLimitHeight = defaultFramebufferSurfaceHeight();
+            haveSourceLimits = srcLimitWidth > 0 && srcLimitHeight > 0;
+        } else if (readFb != nullptr) {
+            haveSourceLimits =
+                framebufferIntersectionSize(*readFb, srcLimitWidth,
+                                            srcLimitHeight);
+        }
+        if (haveSourceLimits) {
+            auto clipAxisToSource = [](GLint& srcOrigin,
+                                       GLsizei& srcExtent,
+                                       GLint& dstOrigin,
+                                       GLsizei& dstExtent,
+                                       GLsizei srcLimit) {
                     const GLsizei originalExtent = srcExtent;
                     if (originalExtent <= 0) {
                         return;
                     }
-                    const GLint lowCut = srcOrigin < 0 ? -srcOrigin : 0;
-                    const GLint highCut =
-                        (srcOrigin + originalExtent > srcLimit)
-                            ? (srcOrigin + originalExtent - srcLimit)
-                            : 0;
+                    const std::int64_t srcLow = srcOrigin;
+                    const std::int64_t srcHigh =
+                        srcLow + static_cast<std::int64_t>(originalExtent);
+                    const std::int64_t limit = srcLimit;
+                    const std::int64_t lowCut64 =
+                        srcLow < 0 ? -srcLow : 0;
+                    const std::int64_t highCut64 =
+                        srcHigh > limit ? srcHigh - limit : 0;
+                    const GLsizei lowCut = static_cast<GLsizei>(
+                        std::min<std::int64_t>(
+                            lowCut64,
+                            std::numeric_limits<GLsizei>::max()));
+                    const GLsizei highCut = static_cast<GLsizei>(
+                        std::min<std::int64_t>(
+                            highCut64,
+                            std::numeric_limits<GLsizei>::max()));
                     if (lowCut <= 0 && highCut <= 0) {
                         return;  // fully in bounds: nothing to do
                     }
-                    if (lowCut + highCut >= originalExtent) {
+                    const std::int64_t totalCut =
+                        static_cast<std::int64_t>(lowCut) +
+                        static_cast<std::int64_t>(highCut);
+                    if (totalCut >= originalExtent) {
                         srcExtent = 0;
                         dstExtent = 0;
                         return;
@@ -32188,16 +32220,20 @@ fragment float4 appgl_bptc_readback_fs(
                     srcOrigin += lowCut;
                     srcExtent = originalExtent - lowCut - highCut;
                     dstOrigin += dstLowCut;
-                    dstExtent = dstExtent - dstLowCut - dstHighCut;
+                    dstExtent = static_cast<GLsizei>(
+                        std::max<std::int64_t>(
+                            static_cast<std::int64_t>(dstExtent) -
+                                static_cast<std::int64_t>(dstLowCut) -
+                                static_cast<std::int64_t>(dstHighCut),
+                            0));
                 };
-                clipAxisToSource(srcX, copyWidth, dstX, dstWidth,
-                                 srcLimitWidth);
-                clipAxisToSource(srcY, copyHeight, dstY, dstHeight,
-                                 srcLimitHeight);
-                if (copyWidth <= 0 || copyHeight <= 0 ||
-                    dstWidth <= 0 || dstHeight <= 0) {
-                    return true;  // clipped away entirely
-                }
+            clipAxisToSource(srcX, copyWidth, dstX, dstWidth,
+                             srcLimitWidth);
+            clipAxisToSource(srcY, copyHeight, dstY, dstHeight,
+                             srcLimitHeight);
+            if (copyWidth <= 0 || copyHeight <= 0 ||
+                dstWidth <= 0 || dstHeight <= 0) {
+                return true;  // clipped away entirely
             }
         }
         // GL 4.6 §18.3.1 — blit supports scaling via filter parameter.
@@ -32207,25 +32243,105 @@ fragment float4 appgl_bptc_readback_fs(
         // bilinear interpolation (implemented for color only; GL
         // requires DEPTH/STENCIL blits to use NEAREST).
         const bool needsScale = (dstWidth != copyWidth || dstHeight != copyHeight);
-        auto sampleSrcIndex = [&](GLsizei dx, GLsizei dy,
-                                  GLsizei& sx, GLsizei& sy) {
-            if (!needsScale) {
-                sx = dx;
-                sy = dy;
+        const bool blitForwardX = (srcX1 >= srcX0) == (dstX1 >= dstX0);
+        const bool blitForwardY = (srcY1 >= srcY0) == (dstY1 >= dstY0);
+        const bool needsCoordinateTransform =
+            needsScale || !blitForwardX || !blitForwardY;
+        const bool needsColorResample =
+            needsCoordinateTransform || (filter == GL_LINEAR && needsScale);
+        auto sampleAxis = [](GLsizei dstIndex,
+                             GLsizei srcExtent,
+                             GLsizei dstExtent,
+                             bool forward,
+                             GLenum sampleFilter,
+                             GLint& i0,
+                             GLint& i1,
+                             double& weight) {
+            if (srcExtent <= 0 || dstExtent <= 0) {
+                i0 = 0;
+                i1 = 0;
+                weight = 0.0;
                 return;
             }
-            // Nearest sample: map dst pixel center to src pixel.
-            // Use (dx + 0.5) * srcW / dstW - 0.5 → floor.
-            const double u = (static_cast<double>(dx) + 0.5) *
-                             static_cast<double>(copyWidth) /
-                             static_cast<double>(dstWidth);
-            const double v = (static_cast<double>(dy) + 0.5) *
-                             static_cast<double>(copyHeight) /
-                             static_cast<double>(dstHeight);
-            sx = std::min(static_cast<GLsizei>(u), copyWidth - 1);
-            sy = std::min(static_cast<GLsizei>(v), copyHeight - 1);
-            if (sx < 0) sx = 0;
-            if (sy < 0) sy = 0;
+            const double srcCenter =
+                (static_cast<double>(dstIndex) + 0.5) *
+                static_cast<double>(srcExtent) /
+                static_cast<double>(dstExtent);
+            const double coord = forward
+                ? srcCenter - 0.5
+                : static_cast<double>(srcExtent) - srcCenter - 0.5;
+            if (sampleFilter == GL_LINEAR) {
+                i0 = static_cast<GLint>(std::floor(coord));
+                i1 = i0 + 1;
+                weight = coord - static_cast<double>(i0);
+            } else {
+                i0 = static_cast<GLint>(std::floor(coord + 0.5));
+                i1 = i0;
+                weight = 0.0;
+            }
+            i0 = std::clamp<GLint>(i0, 0, srcExtent - 1);
+            i1 = std::clamp<GLint>(i1, 0, srcExtent - 1);
+            weight = std::clamp(weight, 0.0, 1.0);
+        };
+        auto sampleSrcIndex = [&](GLsizei dx, GLsizei dy,
+                                  GLsizei& sx, GLsizei& sy) {
+            GLint x0 = 0;
+            GLint x1 = 0;
+            GLint y0 = 0;
+            GLint y1 = 0;
+            double wx = 0.0;
+            double wy = 0.0;
+            sampleAxis(dx, copyWidth, dstWidth, blitForwardX,
+                       GL_NEAREST, x0, x1, wx);
+            sampleAxis(dy, copyHeight, dstHeight, blitForwardY,
+                       GL_NEAREST, y0, y1, wy);
+            sx = static_cast<GLsizei>(x0);
+            sy = static_cast<GLsizei>(y0);
+        };
+        auto sampleColorPixel = [&](const std::uint8_t* src,
+                                    GLsizei dx,
+                                    GLsizei dy,
+                                    std::uint8_t* dst) {
+            if (filter != GL_LINEAR) {
+                GLsizei sx = 0;
+                GLsizei sy = 0;
+                sampleSrcIndex(dx, dy, sx, sy);
+                const std::size_t srcIdx =
+                    (static_cast<std::size_t>(sy) *
+                     static_cast<std::size_t>(copyWidth) +
+                     static_cast<std::size_t>(sx)) * 4u;
+                std::memcpy(dst, src + srcIdx, 4u);
+                return;
+            }
+            GLint x0 = 0;
+            GLint x1 = 0;
+            GLint y0 = 0;
+            GLint y1 = 0;
+            double wx = 0.0;
+            double wy = 0.0;
+            sampleAxis(dx, copyWidth, dstWidth, blitForwardX,
+                       GL_LINEAR, x0, x1, wx);
+            sampleAxis(dy, copyHeight, dstHeight, blitForwardY,
+                       GL_LINEAR, y0, y1, wy);
+            const auto channel = [&](GLint x, GLint y, std::size_t c) {
+                const std::size_t offset =
+                    (static_cast<std::size_t>(y) *
+                     static_cast<std::size_t>(copyWidth) +
+                     static_cast<std::size_t>(x)) * 4u + c;
+                return static_cast<double>(src[offset]);
+            };
+            for (std::size_t c = 0; c < 4u; ++c) {
+                const double top =
+                    channel(x0, y0, c) +
+                    (channel(x1, y0, c) - channel(x0, y0, c)) * wx;
+                const double bottom =
+                    channel(x0, y1, c) +
+                    (channel(x1, y1, c) - channel(x0, y1, c)) * wx;
+                const double value = top + (bottom - top) * wy;
+                dst[c] = static_cast<std::uint8_t>(
+                    std::clamp<int>(
+                        static_cast<int>(std::lround(value)), 0, 255));
+            }
         };
         struct BlitWriteWindow {
             GLint x = 0;
@@ -32242,29 +32358,79 @@ fragment float4 appgl_bptc_readback_fs(
             window.y = dstY;
             window.width = dstWidth;
             window.height = dstHeight;
-            if (state->isEnabled(GL_SCISSOR_TEST)) {
-                const GLScissorState& s = state->scissor();
-                const GLint clipMinX = std::max<GLint>(dstX, s.x);
-                const GLint clipMinY = std::max<GLint>(dstY, s.y);
-                const GLint clipMaxX = std::min<GLint>(dstX + dstWidth,
-                                                       s.x + s.width);
-                const GLint clipMaxY = std::min<GLint>(dstY + dstHeight,
-                                                       s.y + s.height);
-                if (s.width <= 0 || s.height <= 0 ||
-                    clipMinX >= clipMaxX || clipMinY >= clipMaxY) {
+            auto clipWindowToRect = [&](std::int64_t clipX,
+                                        std::int64_t clipY,
+                                        std::int64_t clipWidth,
+                                        std::int64_t clipHeight) {
+                if (window.empty) {
+                    return;
+                }
+                if (clipWidth <= 0 || clipHeight <= 0) {
                     window.empty = true;
                     window.width = 0;
                     window.height = 0;
-                    return window;
+                    return;
                 }
-                window.x = clipMinX;
-                window.y = clipMinY;
-                window.width = static_cast<GLsizei>(clipMaxX - clipMinX);
-                window.height = static_cast<GLsizei>(clipMaxY - clipMinY);
-                window.srcOffsetX =
-                    static_cast<GLsizei>(clipMinX - dstX);
-                window.srcOffsetY =
-                    static_cast<GLsizei>(clipMinY - dstY);
+                const std::int64_t windowMinX = window.x;
+                const std::int64_t windowMinY = window.y;
+                const std::int64_t windowMaxX =
+                    windowMinX + static_cast<std::int64_t>(window.width);
+                const std::int64_t windowMaxY =
+                    windowMinY + static_cast<std::int64_t>(window.height);
+                const std::int64_t clipMaxX = clipX + clipWidth;
+                const std::int64_t clipMaxY = clipY + clipHeight;
+                const std::int64_t clipMinX =
+                    std::max<std::int64_t>(windowMinX, clipX);
+                const std::int64_t clipMinY =
+                    std::max<std::int64_t>(windowMinY, clipY);
+                const std::int64_t clippedMaxX =
+                    std::min<std::int64_t>(windowMaxX, clipMaxX);
+                const std::int64_t clippedMaxY =
+                    std::min<std::int64_t>(windowMaxY, clipMaxY);
+                if (clipMinX >= clippedMaxX || clipMinY >= clippedMaxY) {
+                    window.empty = true;
+                    window.width = 0;
+                    window.height = 0;
+                    return;
+                }
+                const std::uint64_t addX =
+                    static_cast<std::uint64_t>(clipMinX - windowMinX);
+                const std::uint64_t addY =
+                    static_cast<std::uint64_t>(clipMinY - windowMinY);
+                window.srcOffsetX = static_cast<GLsizei>(
+                    std::min<std::uint64_t>(
+                        static_cast<std::uint64_t>(window.srcOffsetX) + addX,
+                        static_cast<std::uint64_t>(
+                            std::numeric_limits<GLsizei>::max())));
+                window.srcOffsetY = static_cast<GLsizei>(
+                    std::min<std::uint64_t>(
+                        static_cast<std::uint64_t>(window.srcOffsetY) + addY,
+                        static_cast<std::uint64_t>(
+                            std::numeric_limits<GLsizei>::max())));
+                window.x = static_cast<GLint>(clipMinX);
+                window.y = static_cast<GLint>(clipMinY);
+                window.width = static_cast<GLsizei>(clippedMaxX - clipMinX);
+                window.height = static_cast<GLsizei>(clippedMaxY - clipMinY);
+            };
+            if (state->isEnabled(GL_SCISSOR_TEST)) {
+                const GLScissorState& s = state->scissor();
+                clipWindowToRect(s.x, s.y, s.width, s.height);
+            }
+            GLsizei dstLimitWidth = 0;
+            GLsizei dstLimitHeight = 0;
+            bool haveDestinationLimits = false;
+            if (drawDefaultFramebuffer) {
+                dstLimitWidth = defaultFramebufferSurfaceWidth();
+                dstLimitHeight = defaultFramebufferSurfaceHeight();
+                haveDestinationLimits =
+                    dstLimitWidth > 0 && dstLimitHeight > 0;
+            } else if (drawFb != nullptr) {
+                haveDestinationLimits =
+                    framebufferIntersectionSize(*drawFb, dstLimitWidth,
+                                                dstLimitHeight);
+            }
+            if (haveDestinationLimits) {
+                clipWindowToRect(0, 0, dstLimitWidth, dstLimitHeight);
             }
             return window;
         };
@@ -32560,7 +32726,7 @@ fragment float4 appgl_bptc_readback_fs(
                         srcStencilStage.data();
                     std::vector<GLfloat> scaledDepth;
                     std::vector<std::uint8_t> scaledStencil;
-                    if (needsScale) {
+                    if (needsCoordinateTransform) {
                         if (copyDepth) {
                             scaledDepth.resize(
                                 static_cast<std::size_t>(dstWidth) *
@@ -32732,47 +32898,69 @@ fragment float4 appgl_bptc_readback_fs(
             const GLFramebufferAttachment* srcAttachment =
                 readDefaultFramebuffer ? nullptr
                     : framebufferAttachment(*readFb, readFb->readBuffer);
-            if (srcAttachment == nullptr || writeWindow.empty) {
+            if (writeWindow.empty) {
                 return true;
             }
-            if (mask == GL_COLOR_BUFFER_BIT &&
+            if (!readDefaultFramebuffer && srcAttachment == nullptr) {
+                return true;
+            }
+            if (!readDefaultFramebuffer && mask == GL_COLOR_BUFFER_BIT &&
                 tryMetalDefaultColorResolveBlit(*srcAttachment)) {
                 return true;
             }
             std::vector<std::uint8_t> srcStage(
                 static_cast<std::size_t>(copyWidth) *
                 static_cast<std::size_t>(copyHeight) * 4u);
-            if (!readColorAttachmentPixels(*srcAttachment, srcX, srcY,
-                                           copyWidth, copyHeight,
-                                           srcStage.data())) {
+            if (readDefaultFramebuffer) {
+                materializeDefaultFbShadowClear();
+                if (!copyDefaultFramebufferShadowPixels(
+                        srcX, srcY, copyWidth, copyHeight,
+                        srcStage.data())) {
+                    encodePendingWork();
+                    if (frameGraph != nullptr) {
+                        frameGraph->flushForReadback();
+                    }
+                    materializeDefaultFbShadowClear();
+                    if (!copyDefaultFramebufferShadowPixels(
+                            srcX, srcY, copyWidth, copyHeight,
+                            srcStage.data()) &&
+                        (frameGraph == nullptr ||
+                         !frameGraph->copyRGBA8Pixels(
+                             srcX, srcY, copyWidth, copyHeight,
+                             srcStage.data()))) {
+                        return false;
+                    }
+                }
+            } else if (!readColorAttachmentPixels(*srcAttachment, srcX, srcY,
+                                                  copyWidth, copyHeight,
+                                                  srcStage.data())) {
                 return false;
             }
             const std::uint8_t* copySrc = srcStage.data();
             std::vector<std::uint8_t> dstStage;
-            if (needsScale) {
-                dstStage.resize(static_cast<std::size_t>(dstWidth) *
-                                static_cast<std::size_t>(dstHeight) * 4u);
-                for (GLsizei dy = 0; dy < dstHeight; ++dy) {
-                    for (GLsizei dx = 0; dx < dstWidth; ++dx) {
-                        GLsizei sx = 0, sy = 0;
-                        sampleSrcIndex(dx, dy, sx, sy);
-                        const std::size_t srcIdx =
-                            (static_cast<std::size_t>(sy) *
-                             static_cast<std::size_t>(copyWidth) +
-                             static_cast<std::size_t>(sx)) * 4u;
+            if (needsColorResample) {
+                dstStage.resize(static_cast<std::size_t>(writeWindow.width) *
+                                static_cast<std::size_t>(writeWindow.height) * 4u);
+                for (GLsizei dy = 0; dy < writeWindow.height; ++dy) {
+                    for (GLsizei dx = 0; dx < writeWindow.width; ++dx) {
                         const std::size_t dstIdx =
                             (static_cast<std::size_t>(dy) *
-                             static_cast<std::size_t>(dstWidth) +
+                             static_cast<std::size_t>(writeWindow.width) +
                              static_cast<std::size_t>(dx)) * 4u;
-                        std::memcpy(&dstStage[dstIdx], &srcStage[srcIdx], 4u);
+                        sampleColorPixel(
+                            srcStage.data(),
+                            writeWindow.srcOffsetX + dx,
+                            writeWindow.srcOffsetY + dy,
+                            &dstStage[dstIdx]);
                     }
                 }
                 copySrc = dstStage.data();
             }
 
             std::vector<std::uint8_t> clippedColor;
-            const std::uint8_t* writeSrc =
-                copyColorWindow(copySrc, clippedColor);
+            const std::uint8_t* writeSrc = needsColorResample
+                ? copySrc
+                : copyColorWindow(copySrc, clippedColor);
             // A partial write into FB0's colour shadow promotes that shadow to
             // authoritative (ensureDefaultFramebufferShadowAtLeast sets
             // defaultFramebufferShadowValid), so whatever the GPU rendered
@@ -33451,7 +33639,7 @@ fragment float4 appgl_bptc_readback_fs(
                 const std::uint8_t* stencilStagePtr = srcStencilStage.data();
                 std::vector<GLfloat> scaledDepth;
                 std::vector<std::uint8_t> scaledStencil;
-                if (needsScale) {
+                if (needsCoordinateTransform) {
                     scaledDepth.resize(static_cast<std::size_t>(dstWidth) *
                                        static_cast<std::size_t>(dstHeight));
                     scaledStencil.resize(static_cast<std::size_t>(dstWidth) *
@@ -33664,6 +33852,7 @@ fragment float4 appgl_bptc_readback_fs(
                         static_cast<std::size_t>(copyWidth) *
                         static_cast<std::size_t>(copyHeight) * 4u);
                     if (readDefaultFramebuffer) {
+                        materializeDefaultFbShadowClear();
                         if (!copyDefaultFramebufferShadowPixels(
                                 srcX, srcY, copyWidth, copyHeight,
                                 srcStage.data())) {
@@ -33701,22 +33890,21 @@ fragment float4 appgl_bptc_readback_fs(
                     // Scale to dst size (nearest for non-linear filter or equal size).
                     const std::uint8_t* copySrc = srcStage.data();
                     std::vector<std::uint8_t> dstStage;
-                    if (needsScale) {
-                        dstStage.resize(static_cast<std::size_t>(dstWidth) *
-                                        static_cast<std::size_t>(dstHeight) * 4u);
-                        for (GLsizei dy = 0; dy < dstHeight; ++dy) {
-                            for (GLsizei dx = 0; dx < dstWidth; ++dx) {
-                                GLsizei sx = 0, sy = 0;
-                                sampleSrcIndex(dx, dy, sx, sy);
-                                const std::size_t srcIdx =
-                                    (static_cast<std::size_t>(sy) *
-                                     static_cast<std::size_t>(copyWidth) +
-                                     static_cast<std::size_t>(sx)) * 4u;
+                    if (needsColorResample) {
+                        dstStage.resize(
+                            static_cast<std::size_t>(writeWindow.width) *
+                            static_cast<std::size_t>(writeWindow.height) * 4u);
+                        for (GLsizei dy = 0; dy < writeWindow.height; ++dy) {
+                            for (GLsizei dx = 0; dx < writeWindow.width; ++dx) {
                                 const std::size_t dstIdx =
                                     (static_cast<std::size_t>(dy) *
-                                     static_cast<std::size_t>(dstWidth) +
+                                     static_cast<std::size_t>(writeWindow.width) +
                                      static_cast<std::size_t>(dx)) * 4u;
-                                std::memcpy(&dstStage[dstIdx], &srcStage[srcIdx], 4u);
+                                sampleColorPixel(
+                                    srcStage.data(),
+                                    writeWindow.srcOffsetX + dx,
+                                    writeWindow.srcOffsetY + dy,
+                                    &dstStage[dstIdx]);
                             }
                         }
                         copySrc = dstStage.data();
@@ -33733,8 +33921,9 @@ fragment float4 appgl_bptc_readback_fs(
                             continue;
                         }
                         std::vector<std::uint8_t> clippedColor;
-                        const std::uint8_t* writeSrc =
-                            copyColorWindow(copySrc, clippedColor);
+                        const std::uint8_t* writeSrc = needsColorResample
+                            ? copySrc
+                            : copyColorWindow(copySrc, clippedColor);
                         std::vector<std::uint8_t> encodedColor;
                         writeSrc = applyBlitColorEncoding(
                             writeSrc,
@@ -33790,7 +33979,7 @@ fragment float4 appgl_bptc_readback_fs(
                 }
                 const GLfloat* stagePtr = srcStage.data();
                 std::vector<GLfloat> dstStage;
-                if (needsScale) {
+                if (needsCoordinateTransform) {
                     dstStage.resize(static_cast<std::size_t>(dstWidth) *
                                     static_cast<std::size_t>(dstHeight));
                     for (GLsizei dy = 0; dy < dstHeight; ++dy) {
@@ -33859,7 +34048,7 @@ fragment float4 appgl_bptc_readback_fs(
                 }
                 const std::uint8_t* stagePtr = srcStage.data();
                 std::vector<std::uint8_t> dstStage;
-                if (needsScale) {
+                if (needsCoordinateTransform) {
                     dstStage.resize(static_cast<std::size_t>(dstWidth) *
                                     static_cast<std::size_t>(dstHeight));
                     for (GLsizei dy = 0; dy < dstHeight; ++dy) {
@@ -35095,6 +35284,9 @@ fragment float4 appgl_bptc_readback_fs(
         if (frameGraph != nullptr) {
             frameGraph->present(reason);
         }
+        if (reason == AppGLCommandReason::PresentFromSwapBuffers) {
+            noteDefaultFramebufferSwapBuffers();
+        }
         markR5Boundary();
     }
 
@@ -36099,6 +36291,15 @@ fragment float4 appgl_bptc_readback_fs(
     GLsizei defaultFramebufferShadowWidth = 0;
     GLsizei defaultFramebufferShadowHeight = 0;
     bool defaultFramebufferShadowValid = false;
+    struct DefaultFramebufferColorShadowSlot {
+        std::vector<std::uint8_t> rgba8;
+        GLsizei width = 0;
+        GLsizei height = 0;
+        bool valid = false;
+    };
+    DefaultFramebufferColorShadowSlot defaultFramebufferFrontShadow;
+    DefaultFramebufferColorShadowSlot defaultFramebufferBackShadow;
+    GLenum defaultFramebufferActiveColorBuffer = GL_BACK;
     GLint viewportX = 0;
     GLint viewportY = 0;
     GLsizei viewportWidth = 1280;
@@ -36118,6 +36319,46 @@ fragment float4 appgl_bptc_readback_fs(
     }
     GLsizei defaultDrawableRequestHeight() const {
         return std::max<GLsizei>(drawableSurfaceHeight(), 1);
+    }
+    GLsizei defaultFramebufferSurfaceWidth() const {
+        GLsizei width = std::max(defaultDrawableRequestWidth(),
+                                 defaultFramebufferShadowWidth);
+        width = std::max(width, defaultFramebufferDepthStencilShadowWidth);
+        auto foldDimension = [&](CGFloat value) {
+            if (value <= 0.0) {
+                return;
+            }
+            const double capped = std::min<double>(
+                std::ceil(static_cast<double>(value)),
+                static_cast<double>(
+                    std::numeric_limits<GLsizei>::max()));
+            width = std::max(width, static_cast<GLsizei>(capped));
+        };
+        if (layer != nil) {
+            foldDimension(layer.bounds.size.width);
+            foldDimension(layer.drawableSize.width);
+        }
+        return std::max<GLsizei>(width, 1);
+    }
+    GLsizei defaultFramebufferSurfaceHeight() const {
+        GLsizei height = std::max(defaultDrawableRequestHeight(),
+                                  defaultFramebufferShadowHeight);
+        height = std::max(height, defaultFramebufferDepthStencilShadowHeight);
+        auto foldDimension = [&](CGFloat value) {
+            if (value <= 0.0) {
+                return;
+            }
+            const double capped = std::min<double>(
+                std::ceil(static_cast<double>(value)),
+                static_cast<double>(
+                    std::numeric_limits<GLsizei>::max()));
+            height = std::max(height, static_cast<GLsizei>(capped));
+        };
+        if (layer != nil) {
+            foldDimension(layer.bounds.size.height);
+            foldDimension(layer.drawableSize.height);
+        }
+        return std::max<GLsizei>(height, 1);
     }
     bool defaultDrawableLayerBoundsExceedRequest() const {
         if (layer == nil) {
@@ -36300,6 +36541,132 @@ fragment float4 appgl_bptc_readback_fs(
 
     void ensureDefaultFramebufferShadow(bool materializePendingClear = true) {
         ensureDefaultFramebufferShadowAtLeast(0, 0, materializePendingClear);
+    }
+
+    static GLenum canonicalDefaultFramebufferColorBuffer(GLenum buffer) {
+        switch (buffer) {
+            case GL_FRONT:
+            case GL_FRONT_LEFT:
+            case GL_FRONT_RIGHT:
+                return GL_FRONT;
+            case GL_BACK:
+            case GL_BACK_LEFT:
+            case GL_BACK_RIGHT:
+                return GL_BACK;
+            case GL_FRONT_AND_BACK:
+            case GL_LEFT:
+            case GL_RIGHT:
+                return GL_FRONT_AND_BACK;
+            case GL_NONE:
+                return GL_NONE;
+            default:
+                return buffer;
+        }
+    }
+
+    DefaultFramebufferColorShadowSlot& defaultFramebufferColorShadowSlot(
+        GLenum buffer) {
+        return canonicalDefaultFramebufferColorBuffer(buffer) == GL_FRONT
+            ? defaultFramebufferFrontShadow
+            : defaultFramebufferBackShadow;
+    }
+
+    const DefaultFramebufferColorShadowSlot& defaultFramebufferColorShadowSlot(
+        GLenum buffer) const {
+        return canonicalDefaultFramebufferColorBuffer(buffer) == GL_FRONT
+            ? defaultFramebufferFrontShadow
+            : defaultFramebufferBackShadow;
+    }
+
+    void saveActiveDefaultFramebufferColorShadow() {
+        const GLenum active =
+            canonicalDefaultFramebufferColorBuffer(defaultFramebufferActiveColorBuffer);
+        if (active != GL_FRONT && active != GL_BACK &&
+            active != GL_FRONT_AND_BACK) {
+            return;
+        }
+        materializeDefaultFbShadowClear();
+        auto saveSlot = [&](DefaultFramebufferColorShadowSlot& slot) {
+            slot.rgba8 = defaultFramebufferRGBA8;
+            slot.width = defaultFramebufferShadowWidth;
+            slot.height = defaultFramebufferShadowHeight;
+            slot.valid = defaultFramebufferShadowValid;
+        };
+        if (active == GL_FRONT_AND_BACK) {
+            saveSlot(defaultFramebufferFrontShadow);
+            saveSlot(defaultFramebufferBackShadow);
+            return;
+        }
+        saveSlot(defaultFramebufferColorShadowSlot(active));
+    }
+
+    void loadDefaultFramebufferColorShadow(GLenum buffer) {
+        const GLenum target = canonicalDefaultFramebufferColorBuffer(buffer);
+        if (target != GL_FRONT && target != GL_BACK &&
+            target != GL_FRONT_AND_BACK) {
+            return;
+        }
+        const DefaultFramebufferColorShadowSlot* slot =
+            target == GL_FRONT_AND_BACK
+                ? (defaultFramebufferFrontShadow.rgba8.empty() &&
+                   defaultFramebufferFrontShadow.width == 0 &&
+                   defaultFramebufferFrontShadow.height == 0
+                       ? &defaultFramebufferBackShadow
+                       : &defaultFramebufferFrontShadow)
+                : &defaultFramebufferColorShadowSlot(target);
+        if (!slot->rgba8.empty() || slot->width > 0 || slot->height > 0) {
+            defaultFramebufferRGBA8 = slot->rgba8;
+            defaultFramebufferShadowWidth = slot->width;
+            defaultFramebufferShadowHeight = slot->height;
+            defaultFramebufferShadowValid = slot->valid;
+            defaultFbShadowClearPending = false;
+            return;
+        }
+        defaultFramebufferRGBA8.clear();
+        defaultFramebufferShadowWidth = 0;
+        defaultFramebufferShadowHeight = 0;
+        defaultFramebufferShadowValid = false;
+        defaultFbShadowClearPending = false;
+    }
+
+    void selectDefaultFramebufferDrawColorBuffer(GLenum buffer) {
+        GLenum target = canonicalDefaultFramebufferColorBuffer(buffer);
+        if (target != GL_FRONT && target != GL_BACK &&
+            target != GL_FRONT_AND_BACK && target != GL_NONE) {
+            return;
+        }
+        if (canonicalDefaultFramebufferColorBuffer(
+                defaultFramebufferActiveColorBuffer) == target) {
+            return;
+        }
+        saveActiveDefaultFramebufferColorShadow();
+        if (target != GL_NONE) {
+            loadDefaultFramebufferColorShadow(target);
+        }
+        defaultFramebufferActiveColorBuffer = target;
+    }
+
+    void noteDefaultFramebufferSwapBuffers() {
+        saveActiveDefaultFramebufferColorShadow();
+        const bool haveBack =
+            !defaultFramebufferBackShadow.rgba8.empty() ||
+            defaultFramebufferBackShadow.width > 0 ||
+            defaultFramebufferBackShadow.height > 0;
+        if (haveBack) {
+            defaultFramebufferFrontShadow = defaultFramebufferBackShadow;
+        } else {
+            defaultFramebufferFrontShadow.rgba8.clear();
+            defaultFramebufferFrontShadow.width = 0;
+            defaultFramebufferFrontShadow.height = 0;
+            defaultFramebufferFrontShadow.valid = false;
+        }
+
+        const GLenum active =
+            canonicalDefaultFramebufferColorBuffer(
+                defaultFramebufferActiveColorBuffer);
+        if (active == GL_FRONT || active == GL_FRONT_AND_BACK) {
+            loadDefaultFramebufferColorShadow(active);
+        }
     }
 
     void ensureDefaultFramebufferDepthStencilShadowAtLeast(
@@ -36533,14 +36900,49 @@ fragment float4 appgl_bptc_readback_fs(
         GLsizei height,
         void* outPixels
     ) const {
-        if (!defaultFramebufferShadowValid || outPixels == nullptr ||
-            width < 0 || height < 0) {
+        if (outPixels == nullptr || width < 0 || height < 0) {
+            return false;
+        }
+        const GLenum readBuffer =
+            canonicalDefaultFramebufferColorBuffer(
+                state != nullptr ? state->readBuffer() : GL_BACK);
+        if (readBuffer == GL_NONE) {
+            return false;
+        }
+        const std::vector<std::uint8_t>* source = &defaultFramebufferRGBA8;
+        GLsizei sourceWidth = defaultFramebufferShadowWidth;
+        GLsizei sourceHeight = defaultFramebufferShadowHeight;
+        bool sourceValid = defaultFramebufferShadowValid;
+        const GLenum active =
+            canonicalDefaultFramebufferColorBuffer(
+                defaultFramebufferActiveColorBuffer);
+        if (active == GL_FRONT_AND_BACK &&
+            (readBuffer == GL_FRONT || readBuffer == GL_BACK ||
+             readBuffer == GL_FRONT_AND_BACK)) {
+            source = &defaultFramebufferRGBA8;
+            sourceWidth = defaultFramebufferShadowWidth;
+            sourceHeight = defaultFramebufferShadowHeight;
+            sourceValid = defaultFramebufferShadowValid;
+        }
+        if ((readBuffer == GL_FRONT || readBuffer == GL_BACK) &&
+            active != GL_FRONT_AND_BACK && readBuffer != active) {
+            const DefaultFramebufferColorShadowSlot& slot =
+                defaultFramebufferColorShadowSlot(readBuffer);
+            source = &slot.rgba8;
+            sourceWidth = slot.width;
+            sourceHeight = slot.height;
+            sourceValid = slot.valid;
+        }
+        if (!sourceValid) {
             return false;
         }
         if (defaultDrawableGrowOnlyActiveForViewport() &&
             (x < 0 || y < 0 ||
-             x + width > defaultFramebufferShadowWidth ||
-             y + height > defaultFramebufferShadowHeight)) {
+             x + width > sourceWidth ||
+             y + height > sourceHeight)) {
+            return false;
+        }
+        if (source->empty() && width > 0 && height > 0) {
             return false;
         }
         auto* bytes = static_cast<std::uint8_t*>(outPixels);
@@ -36551,17 +36953,17 @@ fragment float4 appgl_bptc_readback_fs(
                 const std::size_t dstOffset =
                     static_cast<std::size_t>(row * width + col) * 4u;
                 if (srcX < 0 || srcY < 0 ||
-                    srcX >= defaultFramebufferShadowWidth ||
-                    srcY >= defaultFramebufferShadowHeight) {
+                    srcX >= sourceWidth ||
+                    srcY >= sourceHeight) {
                     std::memset(bytes + dstOffset, 0, 4);
                     continue;
                 }
                 const std::size_t srcOffset =
                     (static_cast<std::size_t>(srcY) *
-                     static_cast<std::size_t>(defaultFramebufferShadowWidth) +
+                     static_cast<std::size_t>(sourceWidth) +
                      static_cast<std::size_t>(srcX)) * 4u;
                 std::memcpy(bytes + dstOffset,
-                            defaultFramebufferRGBA8.data() + srcOffset, 4);
+                            source->data() + srcOffset, 4);
             }
         }
         return true;

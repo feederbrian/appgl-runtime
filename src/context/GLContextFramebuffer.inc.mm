@@ -1384,7 +1384,11 @@ bool GLContext::drawBuffer(GLenum buffer) {
             pushError(GL_INVALID_ENUM);
             return false;
         }
-        return impl_->state->setDrawBuffers(1, &buffer);
+        const bool ok = impl_->state->setDrawBuffers(1, &buffer);
+        if (ok) {
+            impl_->selectDefaultFramebufferDrawColorBuffer(buffer);
+        }
+        return ok;
     }
     GLFramebufferObject* framebuffer = impl_->objects->framebuffers().get(framebufferName);
     if (framebuffer == nullptr || !framebuffer->instantiated) {
@@ -1466,7 +1470,18 @@ bool GLContext::drawBuffers(GLsizei count, const GLenum* buffers) {
                 }
             }
         }
-        return impl_->state->setDrawBuffers(count, buffers);
+        const bool ok = impl_->state->setDrawBuffers(count, buffers);
+        if (ok) {
+            GLenum selectedBuffer = GL_NONE;
+            for (GLsizei i = 0; i < count; ++i) {
+                if (buffers[i] != GL_NONE) {
+                    selectedBuffer = buffers[i];
+                    break;
+                }
+            }
+            impl_->selectDefaultFramebufferDrawColorBuffer(selectedBuffer);
+        }
+        return ok;
     }
 
     GLFramebufferObject* framebuffer = impl_->objects->framebuffers().get(framebufferName);
