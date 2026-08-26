@@ -4557,6 +4557,16 @@ bool retargetCubeArrayStorageImagesAs2DArray(
         retargetVariableDeclarations(name);
         rewriteAccessor(name, "write", 4);
         rewriteAccessor(name, "read", 3);
+        // SPIRV-Cross routes compute-stage storage-image reads of a cube /
+        // cube-array image through its sparse-residency wrapper
+        // (spirv_msl.cpp appgl_sparse_storage_image_read, DimCube arm added by
+        // fork commit a9b6fa8e), which emits `.sparse_read(` instead of
+        // `.read(`. Without this line the (coord, face, cube) triple survives
+        // into the texture2d_array view, where argument 2 is the array slice
+        // and argument 3 is the LOD -- correct only while cube == 0, i.e. every
+        // layer from 6 upward reads the wrong slice at the wrong level
+        // (KHR-GL46.texture_cube_map_array.image_op_compute_sh, layer[6]).
+        rewriteAccessor(name, "sparse_read", 3);
         rewriteArraySize(name);
     }
 
