@@ -211,6 +211,13 @@ struct GLBufferObject {
 struct GLTextureDesc {
     GLenum target = 0;
     GLenum internalFormat = 0;
+    // The internalformat the application actually passed to TexImage*/
+    // TexStorage*, before appglGenericCompressedFallbackInternalFormat
+    // rewrote a generic GL_COMPRESSED_* request into its uncompressed base
+    // format. GL 4.6 §8.20 forbids ClearTexImage/ClearTexSubImage on a
+    // texture whose internal format is compressed, and the application
+    // asks that question about the format it requested. 0 until set.
+    GLenum requestedInternalFormat = 0;
     GLenum sourceFormat = GL_RGBA;
     GLenum sourceType = GL_UNSIGNED_BYTE;
     GLsizei width = 0;

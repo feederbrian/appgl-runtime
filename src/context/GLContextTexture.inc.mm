@@ -276,7 +276,15 @@ bool GLContext::clearTexImage(GLuint texture, GLint level, GLenum format, GLenum
         return false;
     }
     const GLenum internalFormat = it->second.desc.internalFormat;
+    // GL 4.6 §8.20: ClearTexImage/ClearTexSubImage on a compressed texture
+    // is INVALID_OPERATION. A generic GL_COMPRESSED_* request is stored
+    // under its uncompressed base format (see
+    // appglGenericCompressedFallbackInternalFormat), so the stored format
+    // alone answers "not compressed" for a texture the application asked to
+    // have compressed — which is the texture CTS clear_tex_image.
+    // negative_gl_clear_tex_and_sub_image_compressed_texture builds.
     if (isCompressedInternalFormat(internalFormat) ||
+        isCompressedInternalFormat(it->second.desc.requestedInternalFormat) ||
         !clearTexFormatCompatible(internalFormat, format)) {
         pushError(GL_INVALID_OPERATION);
         return false;
@@ -375,7 +383,15 @@ bool GLContext::clearTexSubImage(GLuint texture, GLint level,
         return false;
     }
     const GLenum internalFormat = it->second.desc.internalFormat;
+    // GL 4.6 §8.20: ClearTexImage/ClearTexSubImage on a compressed texture
+    // is INVALID_OPERATION. A generic GL_COMPRESSED_* request is stored
+    // under its uncompressed base format (see
+    // appglGenericCompressedFallbackInternalFormat), so the stored format
+    // alone answers "not compressed" for a texture the application asked to
+    // have compressed — which is the texture CTS clear_tex_image.
+    // negative_gl_clear_tex_and_sub_image_compressed_texture builds.
     if (isCompressedInternalFormat(internalFormat) ||
+        isCompressedInternalFormat(it->second.desc.requestedInternalFormat) ||
         !clearTexFormatCompatible(internalFormat, format)) {
         pushError(GL_INVALID_OPERATION);
         return false;

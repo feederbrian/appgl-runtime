@@ -139,7 +139,17 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
         const GLsizei baseD = baseIt->second.desc.depth;
         const GLint naturalMax =
             baseLevel + mipTailOffsetForDimensions(baseW, baseH, baseD);
-        const GLint effectiveMax = std::min(tex->params.maxLevel, naturalMax);
+        GLint effectiveMax = std::min(tex->params.maxLevel, naturalMax);
+        // GL 4.6 §8.17: for an immutable-format texture the chain ends at
+        // TEXTURE_IMMUTABLE_LEVELS-1 whatever TEXTURE_MAX_LEVEL says, and
+        // glTexStorage* creates exactly that many levels. Without this cap
+        // a texStorage2D(levels=1) texture carrying the default
+        // GL_NEAREST_MIPMAP_LINEAR filter demands the whole log2 tail and
+        // reads back as incomplete.
+        if (tex->desc.immutable && tex->desc.levels > 0) {
+            effectiveMax = std::min<GLint>(effectiveMax,
+                                           baseLevel + tex->desc.levels - 1);
+        }
         for (GLint lvl = baseLevel; lvl <= effectiveMax; ++lvl) {
             auto it = tex->levels.find(lvl);
             if (it == tex->levels.end() || !it->second.defined) return false;

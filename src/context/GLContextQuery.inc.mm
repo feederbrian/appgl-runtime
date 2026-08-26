@@ -303,6 +303,22 @@ bool GLContext::queryFloatIndexed(GLenum target, GLuint index, GLfloat* data) {
             return true;
         }
     }
+    // GL 4.6 §22: state is stored once and every Get* form reads it with
+    // the documented conversion — an indexed integer limit such as
+    // GL_MAX_COMPUTE_WORK_GROUP_COUNT/_SIZE is legal through
+    // glGetFloati_v/glGetDoublei_v at every index it defines, not only
+    // index 0. Without this the `index == 0` leniency above missed indices
+    // 1 and 2 and the fall-through below raised INVALID_ENUM. CTS
+    // compute_shader.max issues 12 such calls and fails the subcase on the
+    // sticky error alone — every value it reads is already correct.
+    {
+        GLint indexedValue = 0;
+        if (impl_->capabilities != nullptr &&
+            impl_->capabilities->queryIntegerIndexed(target, index, &indexedValue)) {
+            *data = static_cast<GLfloat>(indexedValue);
+            return true;
+        }
+    }
     pushError(GL_INVALID_ENUM);
     return false;
 }
@@ -343,6 +359,22 @@ bool GLContext::queryDoubleIndexed(GLenum target, GLuint index, GLdouble* data) 
         }
         if (impl_->capabilities != nullptr && impl_->capabilities->queryInteger(target, &intValue)) {
             *data = static_cast<GLdouble>(intValue);
+            return true;
+        }
+    }
+    // GL 4.6 §22: state is stored once and every Get* form reads it with
+    // the documented conversion — an indexed integer limit such as
+    // GL_MAX_COMPUTE_WORK_GROUP_COUNT/_SIZE is legal through
+    // glGetFloati_v/glGetDoublei_v at every index it defines, not only
+    // index 0. Without this the `index == 0` leniency above missed indices
+    // 1 and 2 and the fall-through below raised INVALID_ENUM. CTS
+    // compute_shader.max issues 12 such calls and fails the subcase on the
+    // sticky error alone — every value it reads is already correct.
+    {
+        GLint indexedValue = 0;
+        if (impl_->capabilities != nullptr &&
+            impl_->capabilities->queryIntegerIndexed(target, index, &indexedValue)) {
+            *data = static_cast<GLdouble>(indexedValue);
             return true;
         }
     }

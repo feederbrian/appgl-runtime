@@ -533,6 +533,7 @@ bool GLContext::texImage(
         GLTextureImageLevel image;
         image.desc.target = target;
         image.desc.internalFormat = storageInternalFormatEnum;
+        image.desc.requestedInternalFormat = internalFormatEnum;
         image.desc.sourceFormat = format;
         image.desc.sourceType = type;
         image.desc.width = fitsLimits ? width : 0;
@@ -636,6 +637,7 @@ bool GLContext::texImage(
     GLTextureImageLevel image;
     image.desc.target = target;
     image.desc.internalFormat = storageInternalFormatEnum;
+    image.desc.requestedInternalFormat = internalFormatEnum;
     image.desc.sourceFormat = format;
     image.desc.sourceType = type;
     image.desc.width = width;
@@ -3131,6 +3133,7 @@ bool GLContext::texStorage(
 
     object->desc.target = target;
     object->desc.internalFormat = internalformat;
+    object->desc.requestedInternalFormat = internalformat;
     object->desc.width = width;
     object->desc.height = (target == GL_TEXTURE_1D) ? 1 : height;
     object->desc.depth = allocateSparse
@@ -3149,13 +3152,19 @@ bool GLContext::texStorage(
         ? depth : (allocateSparse && target == GL_TEXTURE_CUBE_MAP ? 6 : 1);
     object->desc.levels = levels;
     object->desc.immutable = true;
-    const GLint maxImmutableLevel = std::max<GLint>(0, levels - 1);
-    object->params.baseLevel =
-        std::clamp(object->params.baseLevel, 0, maxImmutableLevel);
-    object->params.maxLevel =
-        std::clamp(object->params.maxLevel,
-                   object->params.baseLevel,
-                   maxImmutableLevel);
+    // GL 4.6 §8.19: TexStorage* sets TEXTURE_IMMUTABLE_FORMAT and
+    // TEXTURE_IMMUTABLE_LEVELS and nothing else. It does NOT write
+    // TEXTURE_BASE_LEVEL or TEXTURE_MAX_LEVEL — the allocated level count
+    // only *clamps* them where the chain is consumed (§8.17:
+    // level_base = min(BASE_LEVEL, levels-1), q = min(levels-1, MAX_LEVEL)).
+    // Writing that clamp back into the queryable state made
+    // glGetTexParameteriv(GL_TEXTURE_MAX_LEVEL) report levels-1 where the
+    // untouched default 1000 was owed, which is what CTS
+    // texture_cube_map_array.getter_calls asserts after its
+    // glTexStorage3D(levels=2) phase. Every consumer of params.maxLevel
+    // re-derives the effective cap from desc.levels, the Metal mip count
+    // or the natural log2 tail, so the write was redundant internally and
+    // wrong externally.
     if (allocateSparse) {
         extensions::sparse_texture::setSparseLevels(
             extensionContext,

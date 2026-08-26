@@ -122,9 +122,17 @@ bool GLContext::renderbufferStorage(GLenum target, GLenum internalformat, GLsize
             pushError(GL_INVALID_OPERATION);
             return false;
         }
-        if (samples == 1 && (maxSamples <= 0 || maxSamples >= 2)) {
-            samples = 2;
-        }
+        // A request of 1 is served by a genuinely single-sample image:
+        // GL 4.6 §9.2.4 only requires RENDERBUFFER_SAMPLES >= samples, and
+        // a 1-sample image satisfies a request for 1. Promoting it to 2
+        // made glRenderbufferStorageMultisample(1) and (2) allocate the
+        // same sample count, so a framebuffer carrying one of each read
+        // back FRAMEBUFFER_COMPLETE where GL 4.6 §9.4.2 owes
+        // FRAMEBUFFER_INCOMPLETE_MULTISAMPLE — the assertion in CTS
+        // direct_state_access.framebuffers_check_status. The Metal side
+        // needs no promotion: replaceRenderbufferStorage already builds a
+        // plain (non-MTLTextureType2DMultisample) texture for samples <= 1,
+        // which is what Metal wants for a one-sample attachment.
         // Metal only supports a sparse set of sample counts (typically
         // powers of two), while GL callers are allowed to request any
         // count up to GL_MAX_SAMPLES. Choose the next supported Metal
