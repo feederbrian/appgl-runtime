@@ -24,9 +24,14 @@ SPIRV_CROSS_REPO="${APPGL_SPIRV_CROSS_REPO:-https://github.com/feederbrian/SPIRV
 # SPIRV-Cross commits CONSTANT and could not attribute to them. Two CTS cases had
 # to be called "controls" during the integer-readback bisect for exactly that
 # reason; one was later proved to be a SPIRV-Cross change by rolling the tree back.
-# ⚠ Requires ad09a1aa to be pushed to the fork; as of the bump it was one commit
-# ahead of origin/appgl-main (822796d3). Until then a clean fetch of this pin fails.
-SPIRV_CROSS_PIN="ad09a1aa4d0f622ca84bf303e71faf88cbf8ecb1"
+# Bumped again 2026-08-25 from ad09a1aa to pick up the fract() helper fix. ad09a1aa
+# rewrote appgl_df64_trunc into a multi-line body, which dissolved the text anchor the
+# runtime used to splice in fract(double); every module calling fract on a double then
+# failed to compile. 34d53392 emits the overloads from the helper block instead.
+# ⚠ NEITHER ad09a1aa NOR 34d53392 IS PUSHED. origin/appgl-main is still at 822796d3,
+# so a clean fetch of this pin fails until both are pushed to the fork. Recorded here
+# rather than pinning to something older that no measurement in this campaign used.
+SPIRV_CROSS_PIN="34d5339289e30a6d618e3b3c6624a6d0794c32c0"
 
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
