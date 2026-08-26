@@ -8401,9 +8401,18 @@ std::string injectMissingGeometryStageLayoutsForGlslang(std::string_view source)
 
 namespace {
 
-// The `#version` number of a comment-stripped source, or 110 when absent
-// (GLSL's own default).
-int glslSourceVersionNumber(const std::string& clean) {
+// The `#version` directive of a comment-stripped source: its number (110,
+// GLSL's own default, when absent) and whether it names the `es` profile.
+// The two are read together on purpose -- they must describe the SAME
+// directive, and the number alone is meaningless without the profile
+// because ESSL and desktop GLSL number independently (`310 es` is not
+// "below 420").
+struct GlslSourceVersion {
+    int number = 110;
+    bool es = false;
+};
+
+GlslSourceVersion glslSourceVersion(const std::string& clean) {
     std::size_t p = 0;
     while ((p = clean.find("#version", p)) != std::string::npos) {
         std::size_t q = p + 8;
@@ -8418,11 +8427,23 @@ int glslSourceVersionNumber(const std::string& clean) {
             any = true;
         }
         if (any) {
-            return value;
+            GlslSourceVersion out;
+            out.number = value;
+            while (q < clean.size() && (clean[q] == ' ' || clean[q] == '\t')) {
+                ++q;
+            }
+            // The optional profile token is `core`, `compatibility` or `es`.
+            const bool wholeToken =
+                q + 2 >= clean.size() ||
+                (std::isalnum(static_cast<unsigned char>(clean[q + 2])) == 0 &&
+                 clean[q + 2] != '_');
+            out.es = q + 2 <= clean.size() &&
+                     clean.compare(q, 2, "es") == 0 && wholeToken;
+            return out;
         }
         p += 8;
     }
-    return 110;
+    return {};
 }
 
 // True when `#extension <name> : enable|require|warn` appears (or the
@@ -8460,18 +8481,105 @@ bool glslSourceEnablesExtension(const std::string& clean, std::string_view name)
     return false;
 }
 
+// The uniform / shader-storage BLOCK layout-qualifier-names, i.e. the ones
+// whose repetition the spec DEFINES rather than forbids.
+//
+// The GLSL 4.30 spec Sec. 4.4 -- the version the CTS shader below declares --
+// carries only the ARB_shading_language_420pack sentence ("More than one
+// layout qualifier may appear in a single declaration. If the same
+// layout-qualifier-name occurs in multiple layout qualifiers for the same
+// declaration, the last one overrides the former ones."), and says of the
+// id-list that "[g]enerally, they can be listed in any order. Order-dependent
+// meanings exist only if explicitly called out below."  Sec. 4.4.5 ("Uniform
+// and Shader Storage Block Layout Qualifiers") is exactly such a call-out and
+// it defines each of these six names as an OVERRIDE, one of them naming its
+// own repetition outright: "The std140 and std430 qualifiers override only
+// the packed, shared, std140, and std430 qualifiers; other qualifiers are
+// inherited."  That sentence is unchanged from GLSL 4.30 through 4.60, and
+// ESSL 3.10's Sec. 4.4.4 carries it verbatim.
+//
+// So `layout(std430, column_major, std140, std430, row_major, packed, shared)
+// buffer;` is a legal sequence of overrides, not a repetition error -- which
+// is why the CTS uses it as DELIBERATE positive syntax, in both of the only
+// two CTS source files that repeat a layout-qualifier-name at all (a scan of
+// all 2,101 sources under specs/VK-GL-CTS; both repeat `std430` and nothing
+// else repeats anywhere):
+//
+//   external/openglcts/modules/gl/gl4cShaderStorageBufferObjectTests.cpp
+//     :1089, :1194 -- `#version 430 core` (kGLSLVer at :76) --
+//     KHR-GL46.shader_storage_buffer_object.basic-syntax{,SSO}
+//   external/openglcts/modules/common/glcShaderStorageBufferObjectTests.cpp
+//     :915, :1025, :1132 -- `#version 310 es` (kGLSLVer at :75) --
+//     KHR-GL46.es_31_compatibility.shader_storage_buffer_object.
+//     basic-syntax{-vs,-cs,SSO}
+//
+// Rejecting it failed exactly those five KHR-GL46 cases.
+//
+// Keying on the NAME alone is sufficient: Sec. 4.4.5 allows these six only on
+// uniform / shader-storage interfaces ("Layout qualifiers can be used for
+// uniform and shader storage blocks, but not for non-block uniform
+// declarations"), so no other declaration form can reach this exemption with
+// a name in this set.  The four `*-no-420-pack.geom` /
+// `*-no-enhanced-layouts.geom` negative tests repeat `stream`, which is not
+// in the set and still rejects.
+bool isBlockLayoutOverrideQualifier(const std::string& name) {
+    return name == "shared" || name == "packed" || name == "std140" ||
+           name == "std430" || name == "row_major" || name == "column_major";
+}
+
 }  // namespace
 
 LayoutQualifierFormResult validateLayoutQualifierDeclarationForm(
     std::string_view source)
 {
     const std::string clean = stripGlslCommentsForScan(source);
-    const int version = glslSourceVersionNumber(clean);
+    const GlslSourceVersion version = glslSourceVersion(clean);
+
+    // ESSL: neither rule below exists in that language, so neither may be
+    // applied to it.
+    //
+    // The OpenGL ES Shading Language 3.10 spec's Sec. 4.4 ("Layout
+    // Qualifiers") carries no equivalent of desktop GLSL's "more than one
+    // layout qualifier may appear in a single declaration" sentence and no
+    // once-only rule at all; it says only that layout-qualifier-ids
+    // "[g]enerally ... can be listed in any order. Order-dependent meanings
+    // exist only if explicitly called out below." Sec. 4.4.4 ("Uniform and
+    // Shader Storage Block Layout Qualifiers") is exactly such a call-out,
+    // and it defines the repeated-name case rather than forbidding it: a
+    // global `layout(layout-qualifier-id-list) buffer;` has "the previous
+    // default qualification ... first inherited and then overridden as per
+    // the override rules listed below for each qualifier listed in the
+    // declaration", one of which reads "The std140 and std430 qualifiers
+    // override only the packed, shared, std140 and std430 qualifiers".
+    //
+    // `GL_ARB_shading_language_420pack` and `GL_ARB_enhanced_layouts` are
+    // desktop-only extensions that no ES shader can enable, and an ESSL
+    // `310` is not comparable with the desktop `420` / `440` bars below.
+    // glslang encodes the same split everywhere it raises these bars: each
+    // 420pack requirement is `~EEsProfile, 420`
+    // (third_party/glslang/glslang/MachineIndependent/ParseHelper.cpp:998,
+    // 1104, 4331, 7135, 9602 -- and :4314 spells the predicate out as
+    // `!isEsProfile() && (version >= 420 || extensionTurnedOn(
+    // E_GL_ARB_shading_language_420pack))`), while an enhanced_layouts
+    // feature that does reach ES gets its own separate, far lower bar
+    // (`EEsProfile, 300`, ParseHelper.cpp:10460).
+    //
+    // Measured cost of the missing predicate: the desktop bars applied to
+    // an ES source rejected `layout(std430, column_major, std140, std430,
+    // row_major, packed, shared) buffer;` -- the CTS's deliberate
+    // POSITIVE-syntax shader at `#version 310 es`
+    // (specs/VK-GL-CTS/external/openglcts/modules/common/
+    // glcShaderStorageBufferObjectTests.cpp:915, 1025, 1132) -- and failed
+    // five KHR-GL46 `shader_storage_buffer_object.basic-syntax*` cases.
+    if (version.es) {
+        return {};
+    }
+
     const bool allow420pack =
-        version >= 420 ||
+        version.number >= 420 ||
         glslSourceEnablesExtension(clean, "GL_ARB_shading_language_420pack");
     const bool allowEnhancedLayouts =
-        version >= 440 ||
+        version.number >= 440 ||
         glslSourceEnablesExtension(clean, "GL_ARB_enhanced_layouts");
     if (allow420pack && allowEnhancedLayouts) {
         return {};
@@ -8497,15 +8605,19 @@ LayoutQualifierFormResult validateLayoutQualifierDeclarationForm(
             std::vector<std::string> names = glslQualifierNames(group);
             std::sort(names.begin(), names.end());
             for (std::size_t i = 1; i < names.size(); ++i) {
-                if (names[i] == names[i - 1]) {
-                    result.ok = false;
-                    result.error =
-                        "ERROR: 0:0: '" + names[i] +
-                        "' : the same layout-qualifier-name may appear only "
-                        "once in a layout qualifier without "
-                        "GL_ARB_enhanced_layouts or GLSL 4.40\n";
-                    return;
+                if (names[i] != names[i - 1]) {
+                    continue;
                 }
+                if (isBlockLayoutOverrideQualifier(names[i])) {
+                    continue;
+                }
+                result.ok = false;
+                result.error =
+                    "ERROR: 0:0: '" + names[i] +
+                    "' : the same layout-qualifier-name may appear only "
+                    "once in a layout qualifier without "
+                    "GL_ARB_enhanced_layouts or GLSL 4.40\n";
+                return;
             }
         }
     });

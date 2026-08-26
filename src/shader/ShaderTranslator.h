@@ -581,6 +581,10 @@ GeometryInputPrimitiveChoice chooseGeometryInputPrimitive(std::string_view sourc
 // four `*-no-420-pack.geom` / `*-no-enhanced-layouts.geom` negative tests
 // currently pass only because glslang rejects them for the unrelated missing
 // `max_vertices`, so completing that declaration would turn them red.
+//
+// Both bars are DESKTOP-PROFILE bars. ESSL has neither rule and cannot enable
+// either extension, so an `#version ... es` source is exempt outright; see the
+// spec citation at the head of the definition.
 struct LayoutQualifierFormResult {
     bool ok = true;
     std::string error;
