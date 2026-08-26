@@ -10349,7 +10349,14 @@ struct MetalFrameGraph::Impl {
                         foldDepth = true;
                         foldDepthValue = folded.depth;
                     }
-                    if (consumePendingFboClearForAttachment(
+                    // Only the COMBINED image carries the stencil clear.
+                    // When GL_STENCIL_ATTACHMENT names a different image the
+                    // clear is registered against that image instead, and
+                    // folding from the depth texture here would apply a
+                    // stencil clear that was never asked for. The pipeline
+                    // format derivation already draws this same line.
+                    if (info.fboStencilTexture == nullptr &&
+                        consumePendingFboClearForAttachment(
                             info.fboDepthStencilTexture, /*isColor=*/false,
                             /*isDepth=*/false, /*isStencil=*/true,
                             static_cast<std::uint32_t>(
@@ -10361,6 +10368,24 @@ struct MetalFrameGraph::Impl {
                         foldStencilValue = folded.stencil;
                     }
                 }
+                // Separate GL_STENCIL_ATTACHMENT (44aef50 admits these
+                // framebuffers; the pass descriptor below already binds
+                // `fboStencilTexture` at its own level and slice). The
+                // deferred clear for it is registered against THAT image, so
+                // it has to be consumed from there or it folds nowhere,
+                // survives the draw, and materializes later -- wiping stencil
+                // AFTER the draws that were supposed to write it.
+                if (!vertexUsesMultiviewViewMask &&
+                    info.fboStencilTexture != nullptr && !rtalClampPossible &&
+                    consumePendingFboClearForAttachment(
+                        info.fboStencilTexture, /*isColor=*/false,
+                        /*isDepth=*/false, /*isStencil=*/true,
+                        static_cast<std::uint32_t>(info.fboStencilLevel),
+                        static_cast<std::uint32_t>(info.fboStencilSlice),
+                        passRtal, folded)) {
+                    foldStencil = true;
+                    foldStencilValue = folded.stencil;
+                }
                 // Whatever remains on this pass's target textures could
                 // not fold — materialize it before the pass begins.
                 std::array<void*, 8> extraTexes{};
@@ -10371,7 +10396,7 @@ struct MetalFrameGraph::Impl {
                 }
                 materializeNonFoldablePendingClearsForPassTargets(
                     info.fboColorTexture, info.fboDepthStencilTexture,
-                    &extraTexes);
+                    &extraTexes, info.fboStencilTexture);
             }
             // Reuse the current command buffer if one exists (e.g. from a
             // prior solid-color draw), otherwise create a new one.
@@ -20669,7 +20694,8 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
     // legacy drain ordering inside the materialize path stays valid.
     void materializeNonFoldablePendingClearsForPassTargets(
         void* colorTex, void* depthStencilTex,
-        const std::array<void*, 8>* additionalColor) {
+        const std::array<void*, 8>* additionalColor,
+        void* separateStencilTex = nullptr) {
         if (pendingFboClears.empty()) {
             return;
         }
@@ -20679,7 +20705,8 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
             // view over that storage, so it neither folds nor
             // materializes and the pass opens with MTLLoadActionLoad.
             if (pendingFboClearTexAliases(entryTex, colorTex) ||
-                pendingFboClearTexAliases(entryTex, depthStencilTex)) {
+                pendingFboClearTexAliases(entryTex, depthStencilTex) ||
+                pendingFboClearTexAliases(entryTex, separateStencilTex)) {
                 return true;
             }
             if (additionalColor != nullptr) {

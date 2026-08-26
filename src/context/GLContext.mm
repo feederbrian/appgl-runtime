@@ -27346,6 +27346,36 @@ struct GLContext::Impl {
             if (renderbuffer == nullptr || !renderbuffer->storageDefined || !isColorFormat(renderbuffer->internalFormat)) {
                 return false;
             }
+            // C49 composition rule, extended to the renderbuffer clear.
+            //
+            // Every route below this point ends in a CPU `replaceRegion`
+            // upload into `renderbuffer->metalTexture` unless one of the two
+            // GPU fast paths takes the clear (multisample, or a black clear
+            // with no pass open). A CPU upload into a texture that an OPEN
+            // render pass still targets resolves in the WRONG ORDER: Metal
+            // stores the pass's tile memory at `endEncoding`, on top of the
+            // bytes the CPU just wrote, so the clear disappears.
+            //
+            // The native-clear path below already knows about this hazard --
+            // it declines itself whenever `currentRenderEncoder() != nullptr`
+            // -- but declining only moves the clear onto the CPU path that
+            // has the same problem. Draining the producer first ends the
+            // pass, lands its output, and lets the clear write last.
+            //
+            // `drainPendingGpuProducers` is a no-op when the resource has no
+            // pending GPU write, so this costs nothing on the common path
+            // where the clear opens a frame rather than interrupting one.
+            //
+            // Measured on KHR-GL46.packed_depth_stencil.verify_mixed_attachments:
+            // step 2's `glClear(GL_COLOR_BUFFER_BIT)` landed in the texture
+            // and was then overwritten when step 1's still-open pass stored,
+            // so the readback was 0xffffffff everywhere instead of a
+            // 0xcccccccc/0xffffffff split.
+            if (frameGraph != nullptr && renderbuffer->metalTexture != nullptr &&
+                frameGraph->currentRenderEncoderTargetsTexture(
+                    renderbuffer->metalTexture)) {
+                drainFramebufferAttachmentProducer(attachment);
+            }
             GLint minX = 0;
             GLint maxX = renderbuffer->width;
             GLint minY = 0;
