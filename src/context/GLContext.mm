@@ -33161,6 +33161,48 @@ fragment float4 appgl_bptc_readback_fs(
             }
             return true;
         };
+        // True when the source's Metal image is NOT the authoritative copy of
+        // the requested aspects: a clear landed in the CPU shadow and never
+        // reached Metal. An MSAA resolve issues loadAction=Load against that
+        // image, so resolving such a source stores undefined contents over the
+        // destination. Both attachment kinds have the hole:
+        //   texture      - clearDepthAttachment / clearStencilAttachment take an
+        //                  early `return true` for a multisample texture
+        //                  (replaceRegion is illegal on one, and a full-texture
+        //                  loadAction=Clear cannot express a scissored clear),
+        //                  leaving only depthStencilShadowAuthoritative set.
+        //   renderbuffer - mirrorDepth/StencilRenderbufferRegionToMetal refuses
+        //                  multisample, and the arm then clears
+        //                  wasMetal{Depth,Stencil}Rendered.
+        // Checked per aspect, so a source that really was rendered keeps the
+        // native resolve and the rows it wins.
+        auto dsSourceMetalImageStale =
+            [&](const GLFramebufferAttachment& att, GLbitfield aspects) -> bool {
+            if (att.kind == GLFramebufferAttachment::Kind::Texture) {
+                const GLTextureObject* t = objects->textures().get(att.object);
+                if (t == nullptr || !t->depthStencilShadowAuthoritative) {
+                    return false;
+                }
+                const auto it = t->levels.find(att.level);
+                if (it == t->levels.end() || !it->second.defined) return false;
+                return it->second.nativeBpp > 0 && !it->second.nativeData.empty();
+            }
+            if (att.kind == GLFramebufferAttachment::Kind::Renderbuffer) {
+                const GLRenderbufferObject* rb =
+                    objects->renderbuffers().get(att.object);
+                if (rb == nullptr) return false;
+                if ((aspects & GL_DEPTH_BUFFER_BIT) != 0 &&
+                    !rb->wasMetalDepthRendered) {
+                    return true;
+                }
+                if ((aspects & GL_STENCIL_BUFFER_BIT) != 0 &&
+                    !rb->wasMetalStencilRendered) {
+                    return true;
+                }
+            }
+            return false;
+        };
+
         auto tryMetalExactDepthStencilBlit =
             [&](const GLFramebufferAttachment& srcAttachment,
                 const GLFramebufferAttachment& dstAttachment,
@@ -33189,6 +33231,9 @@ fragment float4 appgl_bptc_readback_fs(
                 srcView.texture.sampleCount > 1 &&
                 dstView.texture.sampleCount == 1;
             if (dsIsResolve) {
+                if (dsSourceMetalImageStale(srcAttachment, aspects)) {
+                    return false;
+                }
                 if (!metalFormatHasAspects(srcView.texture.pixelFormat,
                                            aspects) ||
                     srcView.yFlip != dstView.yFlip ||
