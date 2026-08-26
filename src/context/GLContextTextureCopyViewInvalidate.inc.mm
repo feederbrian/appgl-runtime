@@ -1387,7 +1387,30 @@ bool GLContext::textureView(GLuint texture, GLenum target, GLuint origtexture, G
     viewObj->viewNumLevels = static_cast<GLint>(effectiveNumLevels);
     viewObj->viewMinLayer = origObj->viewMinLayer + static_cast<GLint>(minlayer);
     viewObj->viewNumLayers = static_cast<GLint>(effectiveNumLayers);
-    viewObj->params = GLTextureParameters{};
+    // Split the parent's texture state by whose coordinate space it lives in.
+    //
+    // INHERITED -- state that does not depend on the level range: MAG_FILTER,
+    // wrap modes, compare mode/func, border colour, swizzle, depth/stencil
+    // mode. Default-constructing these silently changed sampling: the default
+    // MAG_FILTER is LINEAR, so a view of a parent configured for NEAREST began
+    // blending neighbouring texels and returned interpolated values where the
+    // exact texel was expected. The data was never wrong, only the sampler.
+    //
+    // NOT INHERITED -- state that indexes the level range, which the view
+    // renumbers from 0: BASE_LEVEL, MAX_LEVEL, the LOD clamps, and MIN_FILTER,
+    // whose mip mode selects across that range. Carrying the parent's
+    // MIN_FILTER across suppresses mip selection inside the view and breaks
+    // minified sampling through it.
+    {
+        const GLTextureParameters viewDefaults{};
+        GLTextureParameters inherited = origObj->params;
+        inherited.minFilter = viewDefaults.minFilter;
+        inherited.baseLevel = viewDefaults.baseLevel;
+        inherited.maxLevel = viewDefaults.maxLevel;
+        inherited.minLod = viewDefaults.minLod;
+        inherited.maxLod = viewDefaults.maxLod;
+        viewObj->params = inherited;
+    }
     viewObj->samplerDirty = true;
 
     impl_->releaseDepthCompareTextureView(*viewObj);
