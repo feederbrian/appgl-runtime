@@ -12921,6 +12921,156 @@ struct GLContext::Impl {
         }
     }
 
+    // How one source pixel of a given Metal pixel format becomes one RGBA8
+    // destination pixel during FBO readback.
+    //
+    // `readFBOColorNative` already carries an equivalent per-format table, but
+    // it declines MSAA sources outright, so the two decoders serve disjoint
+    // cases today. Unifying them is the right follow-up; doing it here would
+    // mean hoisting a function-local enum out of a large working function, so
+    // this decoder is deliberately self-contained and falls back to the legacy
+    // raw 4-byte copy for any format it does not know — it can improve a
+    // readback, never regress one.
+    enum class FboReadbackDecode {
+        RawRGBA8,
+        UNorm8x1, UNorm8x2,
+        Float16x1, Float16x2, Float16x4,
+        Float32x1, Float32x2, Float32x4,
+        UNorm16x1, UNorm16x2, UNorm16x4,
+        PackedRG11B10Float,
+        PackedRGB10A2Unorm,
+    };
+
+    static void fboReadbackDecodeForPixelFormat(MTLPixelFormat pf,
+                                                NSUInteger& bpp,
+                                                FboReadbackDecode& kind) {
+        switch (pf) {
+            case MTLPixelFormatR8Unorm:        bpp = 1;  kind = FboReadbackDecode::UNorm8x1; return;
+            case MTLPixelFormatRG8Unorm:       bpp = 2;  kind = FboReadbackDecode::UNorm8x2; return;
+            case MTLPixelFormatRGBA8Unorm:
+            case MTLPixelFormatRGBA8Unorm_sRGB:
+            case MTLPixelFormatBGRA8Unorm:
+            case MTLPixelFormatBGRA8Unorm_sRGB: bpp = 4; kind = FboReadbackDecode::RawRGBA8; return;
+            case MTLPixelFormatR16Float:       bpp = 2;  kind = FboReadbackDecode::Float16x1; return;
+            case MTLPixelFormatRG16Float:      bpp = 4;  kind = FboReadbackDecode::Float16x2; return;
+            case MTLPixelFormatRGBA16Float:    bpp = 8;  kind = FboReadbackDecode::Float16x4; return;
+            case MTLPixelFormatR32Float:       bpp = 4;  kind = FboReadbackDecode::Float32x1; return;
+            case MTLPixelFormatRG32Float:      bpp = 8;  kind = FboReadbackDecode::Float32x2; return;
+            case MTLPixelFormatRGBA32Float:    bpp = 16; kind = FboReadbackDecode::Float32x4; return;
+            case MTLPixelFormatR16Unorm:       bpp = 2;  kind = FboReadbackDecode::UNorm16x1; return;
+            case MTLPixelFormatRG16Unorm:      bpp = 4;  kind = FboReadbackDecode::UNorm16x2; return;
+            case MTLPixelFormatRGBA16Unorm:    bpp = 8;  kind = FboReadbackDecode::UNorm16x4; return;
+            case MTLPixelFormatRG11B10Float:   bpp = 4;  kind = FboReadbackDecode::PackedRG11B10Float; return;
+            case MTLPixelFormatRGB10A2Unorm:   bpp = 4;  kind = FboReadbackDecode::PackedRGB10A2Unorm; return;
+            default:                           bpp = 4;  kind = FboReadbackDecode::RawRGBA8; return;
+        }
+    }
+
+    static float fboReadbackHalfToFloat(std::uint16_t h) {
+        const std::uint32_t sign = (h >> 15) & 1u;
+        const std::uint32_t exp = (h >> 10) & 0x1Fu;
+        const std::uint32_t mant = h & 0x3FFu;
+        float result;
+        if (exp == 0u) {
+            result = std::ldexp(static_cast<float>(mant), -24);
+        } else if (exp == 31u) {
+            result = mant ? NAN : INFINITY;
+        } else {
+            result = std::ldexp(static_cast<float>(mant + 1024u), static_cast<int>(exp) - 25);
+        }
+        return sign ? -result : result;
+    }
+
+    static std::uint8_t fboReadbackUNorm8FromFloat(float v) {
+        if (!(v > 0.0f)) return 0u;          // also catches NaN
+        if (v >= 1.0f) return 255u;
+        return static_cast<std::uint8_t>(v * 255.0f + 0.5f);
+    }
+
+    // Writes exactly 4 bytes (R,G,B,A) to `dst`. Channels the source does not
+    // carry are left at the GL defaults (0,0,0,255); a later
+    // canonicalizeFboReadbackRGBA8 applies the base-format rules on top.
+    static void decodeFboReadbackPixel(const std::uint8_t* src,
+                                       FboReadbackDecode kind,
+                                       std::uint8_t* dst) {
+        auto put = [&](float r, float g, float b, float a) {
+            dst[0] = fboReadbackUNorm8FromFloat(r);
+            dst[1] = fboReadbackUNorm8FromFloat(g);
+            dst[2] = fboReadbackUNorm8FromFloat(b);
+            dst[3] = fboReadbackUNorm8FromFloat(a);
+        };
+        auto half = [&](NSUInteger i) {
+            std::uint16_t h;
+            std::memcpy(&h, src + i * 2u, 2);
+            return fboReadbackHalfToFloat(h);
+        };
+        auto f32 = [&](NSUInteger i) {
+            float v;
+            std::memcpy(&v, src + i * 4u, 4);
+            return v;
+        };
+        auto u16 = [&](NSUInteger i) {
+            std::uint16_t v;
+            std::memcpy(&v, src + i * 2u, 2);
+            return static_cast<float>(v) / 65535.0f;
+        };
+        switch (kind) {
+            case FboReadbackDecode::RawRGBA8:
+                std::memcpy(dst, src, 4);
+                return;
+            case FboReadbackDecode::UNorm8x1:
+                dst[0] = src[0]; dst[1] = 0u; dst[2] = 0u; dst[3] = 255u;
+                return;
+            case FboReadbackDecode::UNorm8x2:
+                dst[0] = src[0]; dst[1] = src[1]; dst[2] = 0u; dst[3] = 255u;
+                return;
+            case FboReadbackDecode::Float16x1: put(half(0), 0.0f, 0.0f, 1.0f); return;
+            case FboReadbackDecode::Float16x2: put(half(0), half(1), 0.0f, 1.0f); return;
+            case FboReadbackDecode::Float16x4: put(half(0), half(1), half(2), half(3)); return;
+            case FboReadbackDecode::Float32x1: put(f32(0), 0.0f, 0.0f, 1.0f); return;
+            case FboReadbackDecode::Float32x2: put(f32(0), f32(1), 0.0f, 1.0f); return;
+            case FboReadbackDecode::Float32x4: put(f32(0), f32(1), f32(2), f32(3)); return;
+            case FboReadbackDecode::UNorm16x1: put(u16(0), 0.0f, 0.0f, 1.0f); return;
+            case FboReadbackDecode::UNorm16x2: put(u16(0), u16(1), 0.0f, 1.0f); return;
+            case FboReadbackDecode::UNorm16x4: put(u16(0), u16(1), u16(2), u16(3)); return;
+            case FboReadbackDecode::PackedRG11B10Float: {
+                // 11f + 11f + 10f, low bits first. No sign bit; the exponent
+                // bias is 15 as for half-float, and the mantissas are 6/6/5.
+                std::uint32_t word;
+                std::memcpy(&word, src, 4);
+                auto small = [](std::uint32_t bits, std::uint32_t mantBits) {
+                    const std::uint32_t mantMask = (1u << mantBits) - 1u;
+                    const std::uint32_t exp = bits >> mantBits;
+                    const std::uint32_t mant = bits & mantMask;
+                    const int mantShift = -static_cast<int>(mantBits);
+                    if (exp == 0u) {
+                        return std::ldexp(static_cast<float>(mant), mantShift - 14);
+                    }
+                    if (exp == 31u) {
+                        return mant ? NAN : INFINITY;
+                    }
+                    return std::ldexp(static_cast<float>(mant + (1u << mantBits)),
+                                      static_cast<int>(exp) - 15 + mantShift);
+                };
+                put(small(word & 0x7FFu, 6),
+                    small((word >> 11) & 0x7FFu, 6),
+                    small((word >> 22) & 0x3FFu, 5),
+                    1.0f);
+                return;
+            }
+            case FboReadbackDecode::PackedRGB10A2Unorm: {
+                std::uint32_t word;
+                std::memcpy(&word, src, 4);
+                put(static_cast<float>(word & 0x3FFu) / 1023.0f,
+                    static_cast<float>((word >> 10) & 0x3FFu) / 1023.0f,
+                    static_cast<float>((word >> 20) & 0x3FFu) / 1023.0f,
+                    static_cast<float>((word >> 30) & 0x3u) / 3.0f);
+                return;
+            }
+        }
+        std::memcpy(dst, src, 4);
+    }
+
     static void canonicalizeFboReadbackRGBA8(GLenum internalFormat, std::uint8_t rgba[4]) {
         switch (compatUploadBaseForInternalFormat(internalFormat)) {
             case CompatUploadBase::Red:
@@ -29282,7 +29432,6 @@ struct GLContext::Impl {
         // Read from the Metal texture — this has the actual GPU-rendered data.
         // The texture may be RGBA8 or BGRA8; we handle both.
         const bool isBGRA = (metalTex.pixelFormat == MTLPixelFormatBGRA8Unorm);
-        const NSUInteger bytesPerRow = static_cast<NSUInteger>(sourceWidth) * 4u;
 
         // Phase 6-1c: if the source is multisample, Metal's
         // `-getBytes:` is invalid on it — we have to resolve first.
@@ -29470,7 +29619,22 @@ struct GLContext::Impl {
 
         // Read the entire mip level into a temporary buffer, then extract
         // the requested rectangle.
-        std::vector<std::uint8_t> fullLevel(static_cast<std::size_t>(sourceWidth) * static_cast<std::size_t>(sourceHeight) * 4u);
+        //
+        // The row stride and the per-pixel decode BOTH follow from the Metal
+        // pixel format. Assuming 4 bytes per pixel here silently corrupts every
+        // narrower format: for RG8Unorm (2 B/px) Metal fills only the first half
+        // of each 4*width row, so re-reading it as RGBA8 yields a 2:1
+        // horizontally packed image whose right half is the untouched
+        // zero-initialised stride padding. That is `GL_RG8`, buffer config 6 of
+        // `framebuffer_blit.multisampled_to_singlesampled_blit_color_config_test`.
+        // The R8Unorm branch above is this same bug, already fixed for exactly
+        // one format.
+        NSUInteger srcBpp = 4;
+        FboReadbackDecode srcDecode = FboReadbackDecode::RawRGBA8;
+        fboReadbackDecodeForPixelFormat(readTex.pixelFormat, srcBpp, srcDecode);
+        const NSUInteger bytesPerRow =
+            static_cast<NSUInteger>(sourceWidth) * srcBpp;
+        std::vector<std::uint8_t> fullLevel(static_cast<std::size_t>(sourceWidth) * static_cast<std::size_t>(sourceHeight) * static_cast<std::size_t>(srcBpp));
         MTLRegion fullRegion = is3DTexture
             ? MTLRegionMake3D(0, 0, depthSlice,
                 static_cast<NSUInteger>(sourceWidth),
@@ -29503,15 +29667,16 @@ struct GLContext::Impl {
                 const std::size_t srcOffset =
                     (static_cast<std::size_t>(srcY) * static_cast<std::size_t>(sourceWidth)
                         + static_cast<std::size_t>(srcX))
-                    * 4u;
-                if (isBGRA) {
+                    * static_cast<std::size_t>(srcBpp);
+                if (isBGRA && srcDecode == FboReadbackDecode::RawRGBA8) {
                     // BGRA → RGBA swizzle
                     out[dstOffset + 0] = fullLevel[srcOffset + 2]; // R←B
                     out[dstOffset + 1] = fullLevel[srcOffset + 1]; // G←G
                     out[dstOffset + 2] = fullLevel[srcOffset + 0]; // B←R
                     out[dstOffset + 3] = fullLevel[srcOffset + 3]; // A←A
                 } else {
-                    std::memcpy(out + dstOffset, fullLevel.data() + srcOffset, 4);
+                    decodeFboReadbackPixel(fullLevel.data() + srcOffset,
+                        srcDecode, out + dstOffset);
                 }
                 canonicalizeFboReadbackRGBA8(
                     sourceInternalFormat, out + dstOffset);
