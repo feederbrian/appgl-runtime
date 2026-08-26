@@ -1,6 +1,245 @@
 // This file is textually included by GLContextShader.inc.mm. Do not compile it directly.
 // It contains the GLContext shader-link method body split out for navigation only.
 
+namespace {
+
+// ─── Link-time default-block uniform activity, read off the SPIR-V ───
+//
+// GL 4.6 §7.6 makes activity a property the LINKER decides, and §7.3.1.1
+// makes the UNIFORM-interface index and the active uniform index the same
+// space. AppGL used to decide activity by grepping the attached GLSL for
+// the uniform's name at QUERY time, which is wrong on both counts: the
+// linker's flattened names (`l[0].b[0].d[0]`) never appear in the source,
+// and attaching a further shader to an already-linked program changed the
+// answer after the fact.
+//
+// The linked module already carries the decision exactly. glslang packs
+// every default-block uniform into one `_DefaultUniforms` Block, one
+// member per declaration, and emits an OpAccessChain into the member slot
+// at each use. A member no access chain reaches is not accessed; the
+// constant second index of the chains that do reach an array member is
+// the highest element the shader can touch, which is what GetActiveUniform
+// must report as `size` (GL 2.1 §2.15.3, carried forward: "the highest
+// array element index used, plus one").
+struct DefaultBlockUniformUsage {
+    // Members that appear in some stage's `_DefaultUniforms`. A name that
+    // is not here was not resolvable and must be treated as active.
+    std::unordered_set<std::string> declared;
+    // Members some stage's SPIR-V actually reaches.
+    std::unordered_set<std::string> referenced;
+    // Highest constant element index + 1, per referenced member. -1 means
+    // "indexed dynamically / reached whole" -- the declared extent stands.
+    // A name absent from this map was never subscripted.
+    std::unordered_map<std::string, GLint> constantExtent;
+};
+
+void scanDefaultBlockUniformUsage(
+    const std::vector<std::uint32_t>& spirv,
+    DefaultBlockUniformUsage& usage) {
+    constexpr std::uint32_t kMagic = 0x07230203u;
+    if (spirv.size() < 5 || spirv[0] != kMagic) {
+        return;
+    }
+    constexpr std::uint16_t kOpName = 5;
+    constexpr std::uint16_t kOpMemberName = 6;
+    constexpr std::uint16_t kOpTypeArray = 28;
+    constexpr std::uint16_t kOpTypeStruct = 30;
+    constexpr std::uint16_t kOpTypePointer = 32;
+    constexpr std::uint16_t kOpConstant = 43;
+    constexpr std::uint16_t kOpFunctionCall = 57;
+    constexpr std::uint16_t kOpVariable = 59;
+    constexpr std::uint16_t kOpLoad = 61;
+    constexpr std::uint16_t kOpCopyMemory = 63;
+    constexpr std::uint16_t kOpAccessChain = 65;
+    constexpr std::uint16_t kOpInBoundsAccessChain = 66;
+    constexpr std::uint16_t kOpPtrAccessChain = 67;
+    constexpr std::uint32_t kStorageClassUniform = 2;
+
+    std::unordered_map<std::uint32_t, std::string> names;
+    std::unordered_map<std::uint32_t, std::unordered_map<std::uint32_t, std::string>> memberNames;
+    // pointer type id -> (storage class, pointee type id)
+    std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> pointerTypes;
+    std::unordered_set<std::uint32_t> structTypes;
+    std::unordered_set<std::uint32_t> arrayTypes;
+    // struct type id -> member index -> member type id
+    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> structMembers;
+    std::unordered_map<std::uint32_t, GLint> intConstants;
+    // variable id -> pointer type id
+    std::unordered_map<std::uint32_t, std::uint32_t> variableTypes;
+
+    auto readString = [&](std::size_t at, std::size_t end) -> std::string {
+        std::string out;
+        for (std::size_t w = at; w < end; ++w) {
+            const std::uint32_t word = spirv[w];
+            for (int b = 0; b < 4; ++b) {
+                const char c = static_cast<char>((word >> (8 * b)) & 0xFFu);
+                if (c == '\0') return out;
+                out.push_back(c);
+            }
+        }
+        return out;
+    };
+
+    // Pass 1 — declarations.
+    for (std::size_t pc = 5; pc < spirv.size();) {
+        const std::uint32_t inst = spirv[pc];
+        const std::uint16_t opcode = static_cast<std::uint16_t>(inst & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(inst >> 16);
+        if (wc == 0 || pc + wc > spirv.size()) break;
+        switch (opcode) {
+            case kOpName:
+                if (wc >= 3) names[spirv[pc + 1]] = readString(pc + 2, pc + wc);
+                break;
+            case kOpMemberName:
+                if (wc >= 4) {
+                    memberNames[spirv[pc + 1]][spirv[pc + 2]] =
+                        readString(pc + 3, pc + wc);
+                }
+                break;
+            case kOpTypePointer:
+                if (wc >= 4) pointerTypes[spirv[pc + 1]] = { spirv[pc + 2], spirv[pc + 3] };
+                break;
+            case kOpTypeStruct:
+                if (wc >= 2) {
+                    structTypes.insert(spirv[pc + 1]);
+                    auto& members = structMembers[spirv[pc + 1]];
+                    for (std::uint16_t i = 2; i < wc; ++i) members.push_back(spirv[pc + i]);
+                }
+                break;
+            case kOpTypeArray:
+                if (wc >= 2) arrayTypes.insert(spirv[pc + 1]);
+                break;
+            case kOpConstant:
+                // Only 32-bit scalar constants matter as array subscripts.
+                if (wc == 4) intConstants[spirv[pc + 2]] = static_cast<GLint>(spirv[pc + 3]);
+                break;
+            case kOpVariable:
+                if (wc >= 4) variableTypes[spirv[pc + 2]] = spirv[pc + 1];
+                break;
+            default:
+                break;
+        }
+        pc += wc;
+    }
+
+    // Locate the `_DefaultUniforms` block variable.
+    std::uint32_t blockVar = 0;
+    std::uint32_t blockStruct = 0;
+    for (const auto& [varId, ptrTypeId] : variableTypes) {
+        auto ptr = pointerTypes.find(ptrTypeId);
+        if (ptr == pointerTypes.end()) continue;
+        if (ptr->second.first != kStorageClassUniform) continue;
+        const std::uint32_t pointee = ptr->second.second;
+        if (structTypes.count(pointee) == 0) continue;
+        auto nameIt = names.find(pointee);
+        if (nameIt == names.end() || nameIt->second != "_DefaultUniforms") continue;
+        blockVar = varId;
+        blockStruct = pointee;
+        break;
+    }
+    if (blockVar == 0) {
+        return;
+    }
+
+    auto memberNameAt = [&](std::uint32_t index) -> const std::string* {
+        auto sIt = memberNames.find(blockStruct);
+        if (sIt == memberNames.end()) return nullptr;
+        auto mIt = sIt->second.find(index);
+        if (mIt == sIt->second.end()) return nullptr;
+        return &mIt->second;
+    };
+    auto memberIsArray = [&](std::uint32_t index) -> bool {
+        auto sIt = structMembers.find(blockStruct);
+        if (sIt == structMembers.end() || index >= sIt->second.size()) return false;
+        return arrayTypes.count(sIt->second[index]) != 0;
+    };
+
+    {
+        auto sIt = memberNames.find(blockStruct);
+        if (sIt != memberNames.end()) {
+            for (const auto& [idx, name] : sIt->second) {
+                (void)idx;
+                if (!name.empty()) usage.declared.insert(name);
+            }
+        }
+    }
+
+    auto markWholeMember = [&](const std::string& name) {
+        usage.referenced.insert(name);
+        usage.constantExtent[name] = -1;   // declared extent stands
+    };
+    auto markEverything = [&]() {
+        auto sIt = memberNames.find(blockStruct);
+        if (sIt == memberNames.end()) return;
+        for (const auto& [idx, name] : sIt->second) {
+            (void)idx;
+            if (!name.empty()) markWholeMember(name);
+        }
+    };
+
+    // Pass 2 — uses.
+    for (std::size_t pc = 5; pc < spirv.size();) {
+        const std::uint32_t inst = spirv[pc];
+        const std::uint16_t opcode = static_cast<std::uint16_t>(inst & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(inst >> 16);
+        if (wc == 0 || pc + wc > spirv.size()) break;
+        if (opcode == kOpAccessChain || opcode == kOpInBoundsAccessChain ||
+            opcode == kOpPtrAccessChain) {
+            // <result type> <result> <base> <index...>
+            if (wc >= 5 && spirv[pc + 3] == blockVar) {
+                // OpPtrAccessChain's first index walks the base pointer
+                // itself; the member selector is the one after it.
+                const std::uint16_t firstIndexWord =
+                    (opcode == kOpPtrAccessChain) ? 5 : 4;
+                if (wc > firstIndexWord) {
+                    auto cIt = intConstants.find(spirv[pc + firstIndexWord]);
+                    if (cIt == intConstants.end() || cIt->second < 0) {
+                        // Member selected dynamically -- cannot narrow.
+                        markEverything();
+                    } else {
+                        const std::uint32_t memberIdx =
+                            static_cast<std::uint32_t>(cIt->second);
+                        const std::string* name = memberNameAt(memberIdx);
+                        if (name == nullptr || name->empty()) {
+                            markEverything();
+                        } else if (!memberIsArray(memberIdx) ||
+                                   wc <= firstIndexWord + 1) {
+                            markWholeMember(*name);
+                        } else {
+                            auto eIt = intConstants.find(spirv[pc + firstIndexWord + 1]);
+                            usage.referenced.insert(*name);
+                            auto extentIt = usage.constantExtent.find(*name);
+                            if (eIt == intConstants.end() || eIt->second < 0) {
+                                usage.constantExtent[*name] = -1;  // dynamic subscript
+                            } else if (extentIt == usage.constantExtent.end()) {
+                                usage.constantExtent[*name] = eIt->second + 1;
+                            } else if (extentIt->second > 0) {
+                                extentIt->second =
+                                    std::max<GLint>(extentIt->second, eIt->second + 1);
+                            }
+                        }
+                    }
+                } else {
+                    markEverything();
+                }
+            }
+        } else if (opcode == kOpLoad || opcode == kOpCopyMemory ||
+                   opcode == kOpFunctionCall) {
+            // The whole block reaching a load / copy / call argument is
+            // not something glslang emits from GLSL, but if it ever does
+            // the safe reading is "everything is live". Only these three
+            // opcodes are checked on purpose: OpEntryPoint also names the
+            // variable from SPIR-V 1.4 on, and that is a declaration.
+            for (std::uint16_t i = 1; i < wc; ++i) {
+                if (spirv[pc + i] == blockVar) { markEverything(); break; }
+            }
+        }
+        pc += wc;
+    }
+}
+
+}  // namespace
+
 bool GLContext::linkProgram(GLuint program) {
     GLProgramObject* programObject = impl_->objects->programs().get(program);
     if (programObject == nullptr) {
@@ -56,6 +295,8 @@ bool GLContext::linkProgram(GLuint program) {
     const std::uint32_t priorAdvancedBlendSupportMask =
         programObject->advancedBlendSupportMask;
     const bool priorAdvancedBlendSupportAll = programObject->advancedBlendSupportAll;
+    const auto priorDefaultBlockActiveExtent =
+        programObject->defaultBlockActiveExtent;
     const auto priorResourceUniforms = programObject->resourceUniforms;
     const auto priorResourceUniformBlocks = programObject->resourceUniformBlocks;
     const auto priorResourceInputs = programObject->resourceInputs;
@@ -241,6 +482,8 @@ bool GLContext::linkProgram(GLuint program) {
         programObject->linkedStageBits = priorLinkedStageBits;
         programObject->advancedBlendSupportMask = priorAdvancedBlendSupportMask;
         programObject->advancedBlendSupportAll = priorAdvancedBlendSupportAll;
+        programObject->defaultBlockActiveExtent =
+            priorDefaultBlockActiveExtent;
         programObject->resourceUniforms = priorResourceUniforms;
         programObject->resourceUniformBlocks = priorResourceUniformBlocks;
         programObject->resourceInputs = priorResourceInputs;
@@ -340,6 +583,7 @@ bool GLContext::linkProgram(GLuint program) {
     // RC-D09: Clear resource tables from any previous link so stale
     // introspection data never survives a failed re-link.
     programObject->resourceUniforms.clear();
+    programObject->defaultBlockActiveExtent.clear();
     programObject->resourceUniformBlocks.clear();
     programObject->resourceInputs.clear();
     programObject->resourceOutputs.clear();
@@ -3972,8 +4216,86 @@ bool GLContext::linkProgram(GLuint program) {
         return mask;
     };
 
+    // ─── Resolve default-block uniform activity, once, here ───
+    //
+    // GL 4.6 §7.6: "a uniform is considered active if the linker
+    // determines that it may be accessed". The linker in question is
+    // glslang, and its answer is already in each stage's SPIR-V: the
+    // `_DefaultUniforms` member slots an OpAccessChain reaches. Reading it
+    // here -- rather than grepping the attached GLSL at query time --
+    // decides activity ONCE, at link, so every query below answers out of
+    // the same index space (§7.3.1.1) and attaching a further shader to an
+    // already-linked program cannot change the answer afterwards.
+    DefaultBlockUniformUsage defaultBlockUsage;
+    // Every stage has to be readable before any of them may narrow: a
+    // uniform declared in a stage we can read and used only in one we
+    // cannot would otherwise read as inactive.
+    bool everyStageModuleReadable = !programObject->attachedShaders.empty();
+    for (GLuint shaderId : programObject->attachedShaders) {
+        GLShaderObject* shaderObject = impl_->objects->shaders().get(shaderId);
+        if (shaderObject == nullptr || shaderObject->spirv.empty()) {
+            everyStageModuleReadable = false;
+            break;
+        }
+    }
+    if (everyStageModuleReadable) {
+        for (GLuint shaderId : programObject->attachedShaders) {
+            GLShaderObject* shaderObject = impl_->objects->shaders().get(shaderId);
+            scanDefaultBlockUniformUsage(shaderObject->spirv, defaultBlockUsage);
+        }
+    }
+    // `declared` names a member some stage's module carries; anything else
+    // (no usable module at all, samplers/images/atomics that live outside
+    // the default block, the linker's flattened aggregate leaves) is not
+    // resolvable here and stays fully active.
+    auto resolveDefaultBlockExtent =
+        [&](const GLProgramUniformInfo& u, bool& active) -> GLint {
+        const GLint declaredSize = std::max<GLint>(u.arraySize, 1);
+        active = true;
+        if (!everyStageModuleReadable) {
+            return declaredSize;
+        }
+        // Compat-synthesized public uniforms (`appgl_*`) are written by the
+        // runtime, not by the application's shader body; they stay active.
+        if (u.name.compare(0, 6, "appgl_") == 0) {
+            return declaredSize;
+        }
+        if (defaultBlockUsage.declared.count(u.name) == 0) {
+            return declaredSize;
+        }
+        if (defaultBlockUsage.referenced.count(u.name) == 0) {
+            active = false;
+            return 0;
+        }
+        // GL 2.1 §2.15.3, carried into GL 4.6 §7.6: an array uniform
+        // reports "the highest array element index used, plus one".
+        // Arrays-of-arrays flatten into one `arraySize` whose element
+        // order the single SPIR-V subscript does not describe, so only
+        // single-dimension arrays narrow.
+        if (!u.isArray || u.arrayDimensions.size() > 1) {
+            return declaredSize;
+        }
+        auto extentIt = defaultBlockUsage.constantExtent.find(u.name);
+        if (extentIt == defaultBlockUsage.constantExtent.end() ||
+            extentIt->second <= 0) {
+            return declaredSize;
+        }
+        return std::min<GLint>(declaredSize, extentIt->second);
+    };
+
     for (const auto& u : programObject->uniforms) {
         if (u.implementationInternal) {
+            continue;
+        }
+        bool uniformActive = true;
+        const GLint uniformActiveExtent = resolveDefaultBlockExtent(u, uniformActive);
+        if (defaultBlockUsage.declared.count(u.name) != 0) {
+            programObject->defaultBlockActiveExtent[u.name] =
+                uniformActive ? std::max<GLint>(uniformActiveExtent, 1) : 0;
+        }
+        if (!uniformActive) {
+            // Not in the active uniform index space at all -- so not in
+            // the UNIFORM interface either, which is the same space.
             continue;
         }
         GLProgramResourceEntry entry;
@@ -10577,6 +10899,7 @@ bool GLContext::linkProgram(GLuint program) {
         impl_->frameGraph->invalidateMslHashMemoForStringObject(
             &programObject->gsPassThroughFragmentMSL);
     }
+
     programObject->lastLinkSucceeded = true;
     failedRelinkGuard.release();
     return true;

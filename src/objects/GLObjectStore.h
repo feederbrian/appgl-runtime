@@ -1375,6 +1375,23 @@ struct GLProgramObject {
     // that take `const GLProgramObject&`.
     mutable std::unique_ptr<appgl::interp::SpirvModule> tessEvalParsedModule;
     mutable std::unique_ptr<appgl::interp::SpirvModule> tessControlParsedModule;
+    // Link-time activity decision for public default-block uniforms,
+    // keyed by the uniform's declared (un-suffixed) name.
+    //
+    // GL 4.6 §7.6: a uniform is active only if the linker determines it
+    // may be accessed, and §7.3.1.1 makes the UNIFORM-interface resource
+    // index and the active uniform index one and the same space. Both
+    // hold at once only if inactivity is decided ONCE, at link, and every
+    // query reads that one decision -- so `linkProgram` resolves it from
+    // the stage SPIR-V (which member slots of `_DefaultUniforms` an
+    // OpAccessChain actually reaches) and records it here.
+    //
+    // Value = number of active array elements; 0 means inactive. A name
+    // that is absent was not resolvable from the linked SPIR-V (no
+    // usable module, a sampler/image/atomic that lives outside the
+    // default block, a flattened aggregate leaf) and is fully active --
+    // absence is the conservative answer, never "inactive".
+    std::unordered_map<std::string, GLint> defaultBlockActiveExtent;
     // The VS SPIR-V is stashed alongside `geometrySpirv` so the CPU
     // GS emulator can run a VS pre-pass on each drawArrays call —
     // producing real gl_in[] data (VS outputs) to feed into the GS

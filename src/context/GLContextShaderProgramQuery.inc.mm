@@ -7,11 +7,6 @@ bool isPublicProgramUniform(const GLProgramUniformInfo& uniform) {
     return !uniform.implementationInternal;
 }
 
-bool isCompatSynthesizedPublicUniform(const GLProgramUniformInfo& uniform) {
-    return isPublicProgramUniform(uniform) &&
-           uniform.name.compare(0, 6, "appgl_") == 0;
-}
-
 std::size_t publicProgramUniformCount(const GLProgramObject& program) {
     return static_cast<std::size_t>(std::count_if(
         program.uniforms.begin(), program.uniforms.end(),
@@ -42,219 +37,34 @@ struct ActiveUniformQueryEntry {
     GLint size = 1;
 };
 
-bool activeUniformIdentChar(unsigned char c) {
-    return std::isalnum(c) || c == '_';
-}
-
-bool activeUniformHasIdentifierAt(
-    const std::string& code,
-    std::size_t pos,
-    const std::string& identifier) {
-    if (identifier.empty() || pos + identifier.size() > code.size() ||
-        code.compare(pos, identifier.size(), identifier) != 0) {
-        return false;
-    }
-    const bool leftOk = pos == 0 ||
-        !activeUniformIdentChar(static_cast<unsigned char>(code[pos - 1]));
-    const std::size_t end = pos + identifier.size();
-    const bool rightOk = end >= code.size() ||
-        !activeUniformIdentChar(static_cast<unsigned char>(code[end]));
-    return leftOk && rightOk;
-}
-
-std::string stripUniformArrayZeroSuffixForActiveQuery(const std::string& name) {
+// GL 4.6 §7.3.1 spells an array uniform's resource name with the "[0]"
+// suffix; `defaultBlockActiveExtent` is keyed by the declared name.
+std::string strippedUniformResourceName(const std::string& name) {
     if (name.size() >= 3 && name.compare(name.size() - 3, 3, "[0]") == 0) {
         return name.substr(0, name.size() - 3);
     }
     return name;
 }
 
-void activeUniformFillSpacesPreservingNewlines(
-    std::string& code,
-    std::size_t begin,
-    std::size_t end) {
-    end = std::min(end, code.size());
-    for (std::size_t i = begin; i < end; ++i) {
-        if (code[i] != '\n') {
-            code[i] = ' ';
-        }
-    }
-}
-
-std::string activeUniformBodyWithoutDeclarations(const std::string& source) {
-    std::string code = source;
-    for (std::size_t i = 0; i < code.size(); ) {
-        if (i + 1 < code.size() && code[i] == '/' && code[i + 1] == '/') {
-            const std::size_t begin = i;
-            i += 2;
-            while (i < code.size() && code[i] != '\n') {
-                ++i;
-            }
-            activeUniformFillSpacesPreservingNewlines(code, begin, i);
-            continue;
-        }
-        if (i + 1 < code.size() && code[i] == '/' && code[i + 1] == '*') {
-            const std::size_t begin = i;
-            i += 2;
-            while (i + 1 < code.size() &&
-                   !(code[i] == '*' && code[i + 1] == '/')) {
-                ++i;
-            }
-            if (i + 1 < code.size()) {
-                i += 2;
-            }
-            activeUniformFillSpacesPreservingNewlines(code, begin, i);
-            continue;
-        }
-        ++i;
-    }
-
-    std::size_t pos = 0;
-    while ((pos = code.find("uniform", pos)) != std::string::npos) {
-        if (!activeUniformHasIdentifierAt(code, pos, "uniform")) {
-            ++pos;
-            continue;
-        }
-        std::size_t begin = pos;
-        while (begin > 0) {
-            const char c = code[begin - 1];
-            if (c == ';' || c == '{' || c == '}') {
-                break;
-            }
-            --begin;
-        }
-        std::size_t end = pos;
-        while (end < code.size() && code[end] != ';') {
-            ++end;
-        }
-        if (end < code.size()) {
-            ++end;
-        }
-        activeUniformFillSpacesPreservingNewlines(code, begin, end);
-        pos = end;
-    }
-    return code;
-}
-
-struct ActiveUniformUsage {
-    bool used = false;
-    bool fullDeclaredExtent = false;
-    GLint highestNumericIndex = -1;
-};
-
-ActiveUniformUsage activeUniformUsageInCode(
-    const std::string& code,
-    const std::string& name) {
-    ActiveUniformUsage usage;
-    std::size_t pos = 0;
-    while ((pos = code.find(name, pos)) != std::string::npos) {
-        if (!activeUniformHasIdentifierAt(code, pos, name)) {
-            ++pos;
-            continue;
-        }
-        usage.used = true;
-        std::size_t p = pos + name.size();
-        while (p < code.size() &&
-               std::isspace(static_cast<unsigned char>(code[p]))) {
-            ++p;
-        }
-        if (p >= code.size() || code[p] != '[') {
-            usage.fullDeclaredExtent = true;
-            pos = p;
-            continue;
-        }
-        ++p;
-        while (p < code.size() &&
-               std::isspace(static_cast<unsigned char>(code[p]))) {
-            ++p;
-        }
-        GLint value = 0;
-        const std::size_t digitsBegin = p;
-        while (p < code.size() &&
-               std::isdigit(static_cast<unsigned char>(code[p]))) {
-            value = value * 10 + static_cast<GLint>(code[p] - '0');
-            ++p;
-        }
-        while (p < code.size() &&
-               std::isspace(static_cast<unsigned char>(code[p]))) {
-            ++p;
-        }
-        if (digitsBegin != p && p < code.size() && code[p] == ']') {
-            usage.highestNumericIndex =
-                std::max<GLint>(usage.highestNumericIndex, value);
-        } else {
-            usage.fullDeclaredExtent = true;
-        }
-        pos = p;
-    }
-    return usage;
-}
-
-GLint activeUniformExtentForPublicDefaultBlockUniform(
+// The link-time decision, read back. `active` is false only for a name the
+// linker resolved AND found unreachable; absence means "not resolvable",
+// which is fully active. See GLProgramObject::defaultBlockActiveExtent.
+GLint programUniformActiveExtent(
     const GLProgramObject& program,
-    GLObjectStore& objects,
-    const GLProgramUniformInfo& uniform,
+    const std::string& declaredName,
+    GLint declaredSize,
     bool& active) {
-    active = false;
-    if (!isPublicProgramUniform(uniform)) {
-        return std::max<GLint>(uniform.arraySize, 1);
+    active = true;
+    const GLint declared = std::max<GLint>(declaredSize, 1);
+    const auto it = program.defaultBlockActiveExtent.find(declaredName);
+    if (it == program.defaultBlockActiveExtent.end()) {
+        return declared;
     }
-
-    const GLint declaredSize = std::max<GLint>(uniform.arraySize, 1);
-    if (isCompatSynthesizedPublicUniform(uniform)) {
-        active = true;
-        return declaredSize;
+    if (it->second <= 0) {
+        active = false;
+        return 0;
     }
-
-    bool sawUsableSource = false;
-    bool sawFullDeclaredExtent = false;
-    GLint highestNumericIndex = -1;
-    for (GLuint shaderId : program.attachedShaders) {
-        const GLShaderObject* shader = objects.shaders().get(shaderId);
-        if (shader == nullptr || shader->isSpirvBinary || shader->source.empty()) {
-            continue;
-        }
-        sawUsableSource = true;
-        const std::string body =
-            activeUniformBodyWithoutDeclarations(shader->source);
-        const ActiveUniformUsage usage =
-            activeUniformUsageInCode(body, uniform.name);
-        if (!usage.used) {
-            continue;
-        }
-        active = true;
-        sawFullDeclaredExtent = sawFullDeclaredExtent || usage.fullDeclaredExtent;
-        highestNumericIndex =
-            std::max<GLint>(highestNumericIndex, usage.highestNumericIndex);
-    }
-
-    if (!sawUsableSource) {
-        active = true;
-        return declaredSize;
-    }
-    if (!active) {
-        return declaredSize;
-    }
-    if (!uniform.isArray || uniform.arrayDimensions.size() > 1 ||
-        sawFullDeclaredExtent || highestNumericIndex < 0) {
-        return declaredSize;
-    }
-    return std::min<GLint>(declaredSize, highestNumericIndex + 1);
-}
-
-const GLProgramUniformInfo* publicProgramUniformByName(
-    const GLProgramObject& program,
-    const std::string& name) {
-    for (const auto& uniform : program.uniforms) {
-        if (isPublicProgramUniform(uniform) && uniform.name == name) {
-            return &uniform;
-        }
-    }
-    return nullptr;
-}
-
-bool uniformNameIsFlattenedAggregateLeaf(const GLProgramUniformInfo& uniform) {
-    return uniform.name.find_first_of(".[") != std::string::npos;
+    return std::min<GLint>(declared, it->second);
 }
 
 std::vector<ActiveUniformQueryEntry> activeUniformQueryEntries(
@@ -265,77 +75,61 @@ std::vector<ActiveUniformQueryEntry> activeUniformQueryEntries(
         return entries;
     }
 
+    // GL 4.6 sec. 7.3.1.1: "the index of a resource in the UNIFORM interface
+    // ... is the same as the active uniform index" that GetActiveUniform,
+    // GetActiveUniformName, GetActiveUniformsiv, GetUniformIndices and
+    // UNIFORM_BLOCK_ACTIVE_UNIFORM_INDICES all use, and sec. 7.6 bounds that
+    // one index space by ACTIVE_UNIFORMS. So this enumeration has to be the
+    // linker's resourceUniforms list -- one entry per index, in order.
+    //
+    // Enumerating a *filtered* list here while every other query kept
+    // indexing resourceUniforms raw split the index space in two:
+    // ACTIVE_UNIFORMS counted the short list, block indices addressed the
+    // long one. CTS then reads "Invalid active uniform index 5 in block
+    // 'BlockE'" (glcUniformBlockCase.cpp:1781) after enumerating only 0..4,
+    // and program_interface_query.uniform-types reads ACTIVE_UNIFORMS = 14
+    // against UNIFORM/ACTIVE_RESOURCES = 52 for the same program.
     if (!program.resourceUniforms.empty()) {
         entries.reserve(program.resourceUniforms.size());
         for (const auto& resource : program.resourceUniforms) {
-            const bool defaultBlock =
-                resource.blockIndex < 0 &&
-                resource.offset < 0 &&
-                resource.arrayStride < 0 &&
-                resource.matrixStride < 0;
-            if (!defaultBlock) {
-                if (resource.referencedBy != 0) {
-                    entries.push_back({
-                        resource.name,
-                        resource.type,
-                        std::max<GLint>(resource.arraySize, 1)
-                    });
-                }
-                continue;
-            }
-
-            const std::string baseName =
-                stripUniformArrayZeroSuffixForActiveQuery(resource.name);
-            const GLProgramUniformInfo* uniform =
-                publicProgramUniformByName(program, baseName);
-            if (uniform == nullptr) {
-                if (resource.referencedBy != 0) {
-                    entries.push_back({
-                        resource.name,
-                        resource.type,
-                        std::max<GLint>(resource.arraySize, 1)
-                    });
-                }
-                continue;
-            }
-            if (isCompatSynthesizedPublicUniform(*uniform)) {
-                if (resource.referencedBy != 0) {
-                    entries.push_back({
-                        resource.name,
-                        resource.type,
-                        std::max<GLint>(resource.arraySize, 1)
-                    });
-                }
-                continue;
-            }
-            bool active = false;
-            const GLint activeSize =
-                activeUniformExtentForPublicDefaultBlockUniform(
-                    program, objects, *uniform, active);
-            if (active) {
-                entries.push_back({
-                    resource.name,
-                    resource.type,
-                    activeSize
-                });
-            }
+            // Inactive default-block uniforms were already dropped from
+            // this list at link, so the enumeration is verbatim; what is
+            // left to apply is the active *extent* of an array uniform,
+            // which GetActiveUniform reports as `size`.
+            bool active = true;
+            const GLint extent = programUniformActiveExtent(
+                program,
+                strippedUniformResourceName(resource.name),
+                resource.arraySize,
+                active);
+            entries.push_back({
+                resource.name,
+                resource.type,
+                active ? std::max<GLint>(extent, 1)
+                       : std::max<GLint>(resource.arraySize, 1)
+            });
         }
         return entries;
     }
 
+    // Programs that never reached SPIRV-Cross carry no resource list; the
+    // bare uniform list is the index space, minus AppGL's own internals.
     entries.reserve(publicProgramUniformCount(program));
     for (const auto& uniform : program.uniforms) {
-        bool active = false;
-        const GLint activeSize =
-            activeUniformExtentForPublicDefaultBlockUniform(
-                program, objects, uniform, active);
-        if (active) {
-            entries.push_back({
-                uniform.name,
-                uniform.type,
-                activeSize
-            });
+        if (!isPublicProgramUniform(uniform)) {
+            continue;
         }
+        bool active = true;
+        const GLint extent = programUniformActiveExtent(
+            program, uniform.name, uniform.arraySize, active);
+        if (!active) {
+            continue;
+        }
+        entries.push_back({
+            uniform.name,
+            uniform.type,
+            std::max<GLint>(extent, 1)
+        });
     }
     return entries;
 }
@@ -846,16 +640,24 @@ GLint GLContext::getUniformLocation(GLuint program, const GLchar* name) {
         flatIndex = flat;
         return true;
     };
+    // GetUniformLocation and GetProgramResourceLocation are required to
+    // agree (CTS explicit_uniform_location.uniform-loc-mix-with-implicit3
+    // compares them directly). They do because both now resolve against
+    // the one link-time decision: this side reads
+    // `defaultBlockActiveExtent`, and the resource side simply does not
+    // carry an entry for a uniform the linker found inactive. Inferring
+    // "inactive" here from a text scan of the *currently attached* shader
+    // sources instead made GetUniformLocation answer -1 where
+    // GetProgramResourceLocation answered 0, and made
+    // ProgramUniform4f(GetUniformLocation(p, "u_clrPB"), ...) a silent
+    // no-op once an unrelated shader was attached to an already-linked p
+    // (es31cSeparateShaderObjsTests.cpp:2464).
     auto activeLocationExtent =
         [&](const GLProgramUniformInfo& uniform) -> GLint {
-        if (uniformNameIsFlattenedAggregateLeaf(uniform)) {
-            return std::max<GLint>(uniform.arraySize, 1);
-        }
-        bool active = false;
-        const GLint activeSize =
-            activeUniformExtentForPublicDefaultBlockUniform(
-                *object, *impl_->objects, uniform, active);
-        return active ? std::max<GLint>(activeSize, 1) : 0;
+        bool active = true;
+        const GLint extent = programUniformActiveExtent(
+            *object, uniform.name, uniform.arraySize, active);
+        return active ? std::max<GLint>(extent, 1) : 0;
     };
     auto uniformLocationForFlatIndex =
         [&](const GLProgramUniformInfo& uniform, GLint flatIndex) -> GLint {
@@ -1025,22 +827,28 @@ struct ActiveUniformLocationSlots {
     bool inactiveExplicitNoop = false;
 };
 
+// How many location slots of `uniform` resolve, out of the link-time
+// decision. `inactiveExplicitNoop` marks the one case GL keeps addressable
+// while inactive: a uniform carrying an explicit location, whose slots
+// still accept glUniform* as a no-op.
 ActiveUniformLocationSlots activeUniformLocationSlots(
     const GLProgramObject& program,
     GLObjectStore& objects,
     const GLProgramUniformInfo& uniform) {
-    if (uniformNameIsFlattenedAggregateLeaf(uniform)) {
-        return { std::max<GLint>(uniform.arraySize, 1), false };
+    (void)objects;
+    bool active = true;
+    const GLint extent = programUniformActiveExtent(
+        program, uniform.name, uniform.arraySize, active);
+    if (!active) {
+        // An inactive uniform that still carries an explicit location:
+        // glUniform* on that location is a legal no-op rather than an
+        // error (GL 4.6 §7.6.1, ARB_explicit_uniform_location).
+        if (uniform.explicitLocation >= 0) {
+            return { std::max<GLint>(uniform.arraySize, 1), true };
+        }
+        return { 0, false };
     }
-    bool active = false;
-    const GLint activeSize =
-        activeUniformExtentForPublicDefaultBlockUniform(
-            program, objects, uniform, active);
-    const GLint declaredSize = std::max<GLint>(uniform.arraySize, 1);
-    if (!active && uniform.explicitLocation >= 0) {
-        return { declaredSize, true };
-    }
-    return { active ? std::max<GLint>(activeSize, 1) : 0, false };
+    return { std::max<GLint>(extent, 1), false };
 }
 
 GLProgramUniformValue* lookupUniformValue(
