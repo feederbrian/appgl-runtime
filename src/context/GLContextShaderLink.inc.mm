@@ -5929,19 +5929,66 @@ bool GLContext::linkProgram(GLuint program) {
         if (locationsByName.empty()) {
             return;
         }
+        // An array/matrix vertex input is reflected as one entry per element
+        // and per column (`value1[0]`, `value1[1]`, ...), and the translator
+        // has already spaced their `sourceLocation`/`location` correctly
+        // (`spirvLocation + arrayIndex * columnCount + column`). GL attribute
+        // names carry no subscript, so resolving `value1[N]` falls back to the
+        // base name `value1` — and assigning `it->second` to every element
+        // COLLAPSES the aggregate onto its base location. For fp64 that is not
+        // cosmetic: `prepareFp64VertexSidecars` matches a GL attribute location
+        // against `sourceLocation` to decide whether to lower GL_DOUBLE into
+        // the df64 uint-pair transport, so a collapsed element 1 is never
+        // found, never lowered, and fetches raw double bytes as a uint pair.
+        // Preserve each entry's offset within its aggregate; the delta is 0
+        // for scalars, so non-array inputs are unaffected.
+        auto baseNameOf = [](const std::string& name) -> std::string {
+            const std::size_t bracket = name.find('[');
+            return bracket == std::string::npos ? name : name.substr(0, bracket);
+        };
+        std::unordered_map<std::string, GLuint> minSourceByBase;
+        std::unordered_map<std::string, GLuint> minMetalByBase;
+        for (const auto& input : reflection.vertexInputs) {
+            const std::string base = baseNameOf(input.name);
+            auto src = minSourceByBase.find(base);
+            if (src == minSourceByBase.end() || input.sourceLocation < src->second) {
+                minSourceByBase[base] = input.sourceLocation;
+            }
+            auto metal = minMetalByBase.find(base);
+            if (metal == minMetalByBase.end() || input.location < metal->second) {
+                minMetalByBase[base] = input.location;
+            }
+        }
         for (auto& input : reflection.vertexInputs) {
+            bool resolvedViaBaseName = false;
             auto it = locationsByName.find(input.name);
             if (it == locationsByName.end()) {
                 const std::size_t bracket = input.name.find('[');
                 if (bracket != std::string::npos) {
                     it = locationsByName.find(input.name.substr(0, bracket));
+                    resolvedViaBaseName = (it != locationsByName.end());
                 }
             }
             if (it != locationsByName.end()) {
-                if (hasCompatSynthesizedVertexAttribLocations) {
-                    input.location = it->second;
+                GLuint sourceDelta = 0;
+                GLuint metalDelta = 0;
+                if (resolvedViaBaseName) {
+                    const std::string base = baseNameOf(input.name);
+                    const auto src = minSourceByBase.find(base);
+                    if (src != minSourceByBase.end() &&
+                        input.sourceLocation >= src->second) {
+                        sourceDelta = input.sourceLocation - src->second;
+                    }
+                    const auto metal = minMetalByBase.find(base);
+                    if (metal != minMetalByBase.end() &&
+                        input.location >= metal->second) {
+                        metalDelta = input.location - metal->second;
+                    }
                 }
-                input.sourceLocation = it->second;
+                if (hasCompatSynthesizedVertexAttribLocations) {
+                    input.location = it->second + metalDelta;
+                }
+                input.sourceLocation = it->second + sourceDelta;
             }
         }
     };
