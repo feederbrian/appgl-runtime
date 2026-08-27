@@ -679,11 +679,11 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
     setup.info.indices = effectivePtr;
     setup.info.indexCount = count;
     setup.info.indexType = effectiveType;
-    populateSolidColorFboTarget(*impl_, setup.info);
+    populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);
 
     const bool solidOk = impl_->frameGraph->encodeSolidColorDraw(setup.info);
     if (solidOk) {
-        impl_->markBoundDrawFramebufferWrites();
+        impl_->markBoundDrawFramebufferWritesForMetalDraw(setup.info);
     }
     if (solidOk && impl_->state->boundDrawFramebuffer() == 0) {
         impl_->invalidateDefaultFramebufferShadow();
@@ -1649,11 +1649,11 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
     setup.info.indices = effectivePtr;
     setup.info.indexCount = count;
     setup.info.indexType = effectiveType;
-    populateSolidColorFboTarget(*impl_, setup.info);
+    populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);
 
     const bool solidOk = impl_->frameGraph->encodeSolidColorDraw(setup.info);
     if (solidOk) {
-        impl_->markBoundDrawFramebufferWrites();
+        impl_->markBoundDrawFramebufferWritesForMetalDraw(setup.info);
     }
     if (solidOk && impl_->state->boundDrawFramebuffer() == 0) {
         impl_->invalidateDefaultFramebufferShadow();

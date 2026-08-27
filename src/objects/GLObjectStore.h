@@ -528,6 +528,9 @@ struct GLTextureObject {
 
 struct GLSamplerObject {
     void* metalSampler = nullptr;
+    // A sampler object can be used by normalized and rectangle textures on
+    // different units in the same draw. Keep their Metal states independent.
+    void* metalRectangleSampler = nullptr;
     GLTextureParameters params;
     bool instantiated = false;
     bool dirty = true;

@@ -713,6 +713,42 @@ namespace {
 static int gProfileDumpSignalPipeReadFd = -1;
 static int gProfileDumpSignalPipeWriteFd = -1;
 
+template <typename ImplT, typename DrawInfoT>
+static void maskMissingFboDepthStencilAttachmentsForDraw(ImplT& impl,
+                                                         DrawInfoT& info) {
+    if (impl.state == nullptr || impl.objects == nullptr) {
+        return;
+    }
+    const GLuint drawFboName = impl.state->boundDrawFramebuffer();
+    if (drawFboName == 0) {
+        return;
+    }
+    const GLFramebufferObject* drawFbo =
+        impl.objects->framebuffers().get(drawFboName);
+    if (drawFbo == nullptr) {
+        return;
+    }
+    auto attachmentLiveExact = [&](GLenum attachment) {
+        const auto it = drawFbo->attachments.find(attachment);
+        return it != drawFbo->attachments.end() &&
+               it->second.kind != GLFramebufferAttachment::Kind::None &&
+               it->second.object != 0;
+    };
+    const bool hasDepth =
+        attachmentLiveExact(GL_DEPTH_ATTACHMENT) ||
+        attachmentLiveExact(GL_DEPTH_STENCIL_ATTACHMENT);
+    const bool hasStencil =
+        attachmentLiveExact(GL_STENCIL_ATTACHMENT) ||
+        attachmentLiveExact(GL_DEPTH_STENCIL_ATTACHMENT);
+    if (!hasDepth) {
+        info.depthTestEnabled = false;
+        info.depthWriteMask = false;
+    }
+    if (!hasStencil) {
+        info.stencilTestEnabled = false;
+    }
+}
+
 bool metalTessTFEnabled() {
     return appglEnvEnabledDefaultOn("APPGL_ENABLE_METAL_TESS_TF");
 }
@@ -10976,6 +11012,49 @@ struct GLContext::Impl {
         markGpuResourceWrites(writes);
     }
 
+    void markFramebufferDepthStencilRenderbufferWrites(
+        const GLFramebufferObject& fbo,
+        bool depthWritten,
+        bool stencilWritten,
+        bool framebufferReadbackYFlip) const {
+        if (objects == nullptr || (!depthWritten && !stencilWritten)) {
+            return;
+        }
+        auto markDepthAttachment = [&](GLenum attachmentName) {
+            auto it = fbo.attachments.find(attachmentName);
+            if (it == fbo.attachments.end() ||
+                it->second.kind != GLFramebufferAttachment::Kind::Renderbuffer ||
+                it->second.object == 0) {
+                return;
+            }
+            if (GLRenderbufferObject* rb =
+                    objects->renderbuffers().get(it->second.object)) {
+                rb->wasMetalDepthRendered = true;
+                rb->framebufferReadbackYFlip = framebufferReadbackYFlip;
+            }
+        };
+        auto markStencilAttachment = [&](GLenum attachmentName) {
+            auto it = fbo.attachments.find(attachmentName);
+            if (it == fbo.attachments.end() ||
+                it->second.kind != GLFramebufferAttachment::Kind::Renderbuffer ||
+                it->second.object == 0) {
+                return;
+            }
+            if (GLRenderbufferObject* rb =
+                    objects->renderbuffers().get(it->second.object)) {
+                rb->wasMetalStencilRendered = true;
+            }
+        };
+        if (depthWritten) {
+            markDepthAttachment(GL_DEPTH_ATTACHMENT);
+            markDepthAttachment(GL_DEPTH_STENCIL_ATTACHMENT);
+        }
+        if (stencilWritten) {
+            markStencilAttachment(GL_STENCIL_ATTACHMENT);
+            markStencilAttachment(GL_DEPTH_STENCIL_ATTACHMENT);
+        }
+    }
+
     void appendFramebufferAttachmentWrites(GpuResourceWriteSet& writes,
                                            const GLFramebufferObject& fbo,
                                            std::uint32_t extraBits = 0) const {
@@ -10993,7 +11072,10 @@ struct GLContext::Impl {
         }
     }
 
-    void markBoundDrawFramebufferWrites(std::uint32_t extraBits = 0) const {
+    void markBoundDrawFramebufferWrites(std::uint32_t extraBits = 0,
+                                        bool depthWritten = false,
+                                        bool stencilWritten = false,
+                                        bool framebufferReadbackYFlip = true) const {
         if (state == nullptr || objects == nullptr) return;
         const GLuint drawFboName = state->boundDrawFramebuffer();
         if (drawFboName == 0) return;
@@ -11022,6 +11104,11 @@ struct GLContext::Impl {
         GpuResourceWriteSet writes;
         appendFramebufferAttachmentWrites(writes, *fbo, extraBits);
         markGpuResourceWrites(writes);
+        markFramebufferDepthStencilRenderbufferWrites(
+            *fbo,
+            depthWritten,
+            stencilWritten,
+            framebufferReadbackYFlip);
         for (const auto& kv : fbo->attachments) {
             if (!isColorAttachment(kv.first)) {
                 continue;
@@ -11036,6 +11123,18 @@ struct GLContext::Impl {
                 invalidateRenderbufferColorShadow(*rb);
             }
         }
+    }
+
+    void markBoundDrawFramebufferWritesForMetalDraw(
+        const MetalDrawInfo& info,
+        std::uint32_t extraBits = 0) const {
+        const bool framebufferReadbackYFlip =
+            state != nullptr && state->clipOrigin() != GL_UPPER_LEFT;
+        markBoundDrawFramebufferWrites(
+            extraBits,
+            info.depthTestEnabled && info.depthWriteMask,
+            info.stencilTestEnabled,
+            framebufferReadbackYFlip);
     }
 
     static AppGLSubmissionResourceKind submissionResourceKind(
@@ -11744,6 +11843,8 @@ struct GLContext::Impl {
     void releaseSamplerState(GLSamplerObject& object) {
         releaseRetainedMetalObject(object.metalSampler);
         object.metalSampler = nullptr;
+        releaseRetainedMetalObject(object.metalRectangleSampler);
+        object.metalRectangleSampler = nullptr;
         object.dirty = true;
     }
 
@@ -16878,9 +16979,18 @@ struct GLContext::Impl {
         return replaceMetalTexture(object);
     }
 
-    bool rebuildSamplerState(GLSamplerObject& object) {
-        releaseRetainedMetalObject(object.metalSampler);
-        object.metalSampler = nullptr;
+    bool rebuildSamplerState(GLSamplerObject& object,
+                             bool rectangleCoordinates = false) {
+        if (!rectangleCoordinates) {
+            // Parameter setters rebuild the normalized state. Invalidate the
+            // rectangle variant at the same time so it cannot retain old state.
+            releaseRetainedMetalObject(object.metalRectangleSampler);
+            object.metalRectangleSampler = nullptr;
+        }
+        void*& cachedSampler = rectangleCoordinates
+            ? object.metalRectangleSampler : object.metalSampler;
+        releaseRetainedMetalObject(cachedSampler);
+        cachedSampler = nullptr;
         if (device == nil) {
             object.dirty = false;
             return true;
@@ -16926,13 +17036,49 @@ struct GLContext::Impl {
         // sampler variant per GLSamplerObject.
         descriptor.supportArgumentBuffers = YES;
 
+        if (rectangleCoordinates) {
+            // Only the compatible filter/address subset is routed here by
+            // samplerStateForTarget. R does not address a rectangle texture.
+            descriptor.normalizedCoordinates = NO;
+            descriptor.mipFilter = MTLSamplerMipFilterNotMipmapped;
+            descriptor.rAddressMode = MTLSamplerAddressModeClampToEdge;
+            descriptor.maxAnisotropy = 1;
+        }
+
         id<MTLSamplerState> sampler = [device newSamplerStateWithDescriptor:descriptor];
         if (sampler == nil) {
             return false;
         }
-        object.metalSampler = transferRetainedMetalObject(sampler);
+        cachedSampler = transferRetainedMetalObject(sampler);
         object.dirty = false;
         return true;
+    }
+
+    void* samplerStateForTarget(GLSamplerObject& object, GLenum target) {
+        if ((object.dirty || object.metalSampler == nullptr) &&
+            !rebuildSamplerState(object)) {
+            return nullptr;
+        }
+        const auto& params = object.params;
+        // Pixel-coordinate Metal samplers require a common min/mag filter.
+        // Border, comparison, mixed-filter and anisotropic paths remain outside
+        // this subset; do not coerce GL state to fit Metal's restrictions.
+        const bool rectangleCoordinates =
+            target == GL_TEXTURE_RECTANGLE &&
+            params.minFilter == params.magFilter &&
+            (params.minFilter == GL_NEAREST || params.minFilter == GL_LINEAR) &&
+            params.wrapS == GL_CLAMP_TO_EDGE &&
+            params.wrapT == GL_CLAMP_TO_EDGE &&
+            params.compareMode == GL_NONE &&
+            params.maxAnisotropy <= 1.0f;
+        if (!rectangleCoordinates) {
+            return object.metalSampler;
+        }
+        if (object.metalRectangleSampler == nullptr &&
+            !rebuildSamplerState(object, true)) {
+            return nullptr;
+        }
+        return object.metalRectangleSampler;
     }
 
     // Phase 8X Group 4d follow-up⁷ — build an MTLSamplerState from the
@@ -19408,9 +19554,22 @@ struct GLContext::Impl {
         id<MTLTexture> metalTex = (__bridge id<MTLTexture>)renderbuffer.metalTexture;
         if (metalTex.sampleCount > 1) return false;
         const MTLPixelFormat pf = metalTex.pixelFormat;
-        if (pf != MTLPixelFormatDepth24Unorm_Stencil8 &&
-            pf != MTLPixelFormatDepth32Float_Stencil8) {
+        const bool packedDepthStencilFormat =
+            pf == MTLPixelFormatDepth24Unorm_Stencil8 ||
+            pf == MTLPixelFormatDepth32Float_Stencil8;
+        const bool pureStencilFormat = pf == MTLPixelFormatStencil8;
+        if (!packedDepthStencilFormat && !pureStencilFormat) {
             return false;
+        }
+        const MTLBlitOption stencilUploadOption =
+            packedDepthStencilFormat
+                ? MTLBlitOptionStencilFromDepthStencil
+                : MTLBlitOptionNone;
+        if (pureStencilFormat && frameGraph != nullptr) {
+            // A scissored clear can arrive after an encoded draw with no
+            // deferred clear left to materialize. Submit that draw before
+            // the standalone upload so it cannot overwrite these bytes.
+            frameGraph->flushForReadback();
         }
 
         const NSUInteger stencilTightRowBytes = static_cast<NSUInteger>(width);
@@ -19448,7 +19607,7 @@ struct GLContext::Impl {
             destinationSlice:0
             destinationLevel:0
            destinationOrigin:MTLOriginMake(static_cast<NSUInteger>(x), metalY, 0)
-                     options:MTLBlitOptionStencilFromDepthStencil];
+                     options:stencilUploadOption];
         [blit endEncoding];
         lease.commitAndWait(AppGLCommandReason::RenderbufferMirror);
         return true;
@@ -20634,10 +20793,8 @@ struct GLContext::Impl {
                 if (samplerName != 0) {
                     GLSamplerObject* samplerObj = objects->samplers().get(samplerName);
                     if (samplerObj != nullptr) {
-                        if (samplerObj->dirty || samplerObj->metalSampler == nullptr) {
-                            (void)rebuildSamplerState(*samplerObj);
-                        }
-                        metalSamplerState = samplerObj->metalSampler;
+                        metalSamplerState = samplerStateForTarget(
+                            *samplerObj, texObject->target);
                         samplerParamsForCompleteness = &samplerObj->params;
                         effectiveReductionMode = samplerObj->params.reductionMode;
                     }
@@ -30566,7 +30723,15 @@ struct GLContext::Impl {
                 renderbuffer->wasMetalStencilRendered &&
                 device != nil && commandQueue != nil) {
                 id<MTLTexture> metalTex = (__bridge id<MTLTexture>)renderbuffer->metalTexture;
+                // Pixel transfers use lower-left window coordinates even
+                // under UPPER_LEFT clip control. Pure single-sample stencil
+                // uploads/scissors use the canonical Metal top-left storage.
+                // Leave the packed and multisample paths unchanged.
+                const bool pureSingleSampleStencil =
+                    metalTex.pixelFormat == MTLPixelFormatStencil8 &&
+                    metalTex.sampleCount == 1;
                 const bool yFlipStencilReadback =
+                    pureSingleSampleStencil ||
                     state->clipOrigin() != GL_UPPER_LEFT;
                 if (readStencilFromMetalTexture(metalTex, /*mipLevel*/0,
                                                 /*sourceSlice*/0,
@@ -40948,6 +41113,7 @@ GLContext::MetalResourceInventory GLContext::metalResourceInventory() const {
     });
     store->samplers().forEach([&](GLuint, GLSamplerObject& sampler) {
         addSampler(sampler.metalSampler);
+        addSampler(sampler.metalRectangleSampler);
     });
     store->shaders().forEach([&](GLuint shaderName, GLShaderObject& shader) {
         const auto sourceBytes =
@@ -50317,6 +50483,13 @@ static void populateSolidColorFboTarget(ImplT& impl, MetalDrawInfo& info) {
     (void)fboArrayLen;
     (void)extraColTex;
     (void)colAlphaModes;
+}
+
+template <typename ImplT>
+static void populateSolidColorFboTargetAndMaskDepthStencil(ImplT& impl,
+                                                           MetalDrawInfo& info) {
+    populateSolidColorFboTarget(impl, info);
+    maskMissingFboDepthStencilAttachmentsForDraw(impl, info);
 }
 
 }  // namespace

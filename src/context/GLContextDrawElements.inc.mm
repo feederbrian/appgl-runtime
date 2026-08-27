@@ -1305,11 +1305,11 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
     setup.info.indices = drawElementsIndexPtr;
     setup.info.indexCount = drawElementsCount;
     setup.info.indexType = drawElementsIndexType;
-    populateSolidColorFboTarget(*impl_, setup.info);
+    populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);
 
     const bool ok = impl_->frameGraph->encodeSolidColorDraw(setup.info);
     if (ok) {
-        impl_->markBoundDrawFramebufferWrites();
+        impl_->markBoundDrawFramebufferWritesForMetalDraw(setup.info);
     }
     if (!ok) {
         emitDebugMessage(

@@ -8004,10 +8004,7 @@ void GLContext::endImmediate() {
                 ? impl_->objects->samplers().get(samplerName)
                 : nullptr;
             if (sampler != nullptr && sampler->instantiated) {
-                if (sampler->dirty || sampler->metalSampler == nullptr) {
-                    (void)impl_->rebuildSamplerState(*sampler);
-                }
-                samplerState = sampler->metalSampler;
+                samplerState = impl_->samplerStateForTarget(*sampler, target);
             }
             if (samplerState == nullptr) {
                 (void)impl_->rebuildTextureSamplerState(texName, *tex);
@@ -8199,6 +8196,7 @@ void GLContext::endImmediate() {
             info.stencilBackDepthPass = stencil.back.depthPass;
             info.stencilBackWriteMask = stencil.back.writeMask;
         }
+        maskMissingFboDepthStencilAttachmentsForDraw(*impl_, info);
         info.polygonOffsetEnabled = polygonOffsetEnabledForBatch;
         info.polygonOffsetFactor = rasterStateForPolygonMode.polygonOffsetFactor;
         info.polygonOffsetUnits = rasterStateForPolygonMode.polygonOffsetUnits;
@@ -8425,7 +8423,11 @@ void GLContext::endImmediate() {
     bool filledRectShadowPainted = false;
     bool depthRectShadowPainted = false;
     if (ok) {
-        impl_->markBoundDrawFramebufferWrites();
+        impl_->markBoundDrawFramebufferWrites(
+            0,
+            info.depthTestEnabled && info.depthWriteMask,
+            info.stencilTestEnabled,
+            info.clipOrigin != GL_UPPER_LEFT);
         filledRectShadowPainted = paintImmediateFilledRectToShadow();
         if (impl_->state->boundDrawFramebuffer() == 0 &&
             !filledRectShadowPainted) {
@@ -9893,10 +9895,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 ? impl_->objects->samplers().get(samplerName)
                 : nullptr;
             if (sampler != nullptr && sampler->instantiated) {
-                if (sampler->dirty || sampler->metalSampler == nullptr) {
-                    (void)impl_->rebuildSamplerState(*sampler);
-                }
-                samplerState = sampler->metalSampler;
+                samplerState = impl_->samplerStateForTarget(*sampler, target);
             }
             if (samplerState == nullptr) {
                 (void)impl_->rebuildTextureSamplerState(texName, *tex);
@@ -10945,6 +10944,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             info.stencilBackDepthPass = stencil.back.depthPass;
             info.stencilBackWriteMask = stencil.back.writeMask;
         }
+        maskMissingFboDepthStencilAttachmentsForDraw(*impl_, info);
         info.polygonOffsetEnabled =
             (batchMode == GL_TRIANGLES &&
              impl_->state->isEnabled(GL_POLYGON_OFFSET_FILL)) ||
@@ -11430,77 +11430,13 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
 	        if (fbo == nullptr) {
 	            return false;
 	        }
-	        bool hasActiveColorDrawBuffer = false;
-	        for (GLenum drawBuffer : fbo->drawBuffers) {
-	            if (drawBuffer != GL_NONE) {
-	                hasActiveColorDrawBuffer = true;
-	                break;
-	            }
-	        }
 	        if (stencilTestEnabled) {
-	            if (hasActiveColorDrawBuffer) {
-	                return false;
-	            }
-	            const GLFramebufferAttachment* attachment =
-	                impl_->framebufferAttachment(*fbo, GL_STENCIL_ATTACHMENT);
-	            if (attachment == nullptr) {
-	                return true;
-	            }
-	            const auto info = impl_->framebufferAttachmentInfo(*attachment);
-	            if (!info.complete || !isStencilFormat(info.internalFormat)) {
-	                return false;
-	            }
-	            const GLsizei targetWidth = std::max<GLsizei>(info.width, 1);
-	            const GLsizei targetHeight = std::max<GLsizei>(info.height, 1);
-	            const GLint px0 = std::max<GLint>(0, x0);
-	            const GLint py0 = std::max<GLint>(0, y0);
-	            const GLint px1 = std::min<GLint>(targetWidth, x1);
-	            const GLint py1 = std::min<GLint>(targetHeight, y1);
-	            if (px0 >= px1 || py0 >= py1) {
-	                return false;
-	            }
-	            std::vector<std::uint8_t> stencil(
-	                static_cast<std::size_t>(targetWidth) *
-	                    static_cast<std::size_t>(targetHeight),
-	                0);
-	            (void)impl_->readStencilAttachmentPixels(
-	                *attachment, 0, 0, targetWidth, targetHeight,
-	                stencil.data());
-	            bool touchedStencil = false;
-	            for (GLint gy = py0; gy < py1; ++gy) {
-	                for (GLint gx = px0; gx < px1; ++gx) {
-	                    const std::size_t offset =
-	                        static_cast<std::size_t>(gy) *
-	                            static_cast<std::size_t>(targetWidth) +
-	                        static_cast<std::size_t>(gx);
-	                    const auto& face =
-	                        impl_->state->stencilState().front;
-	                    const std::uint8_t writeMask =
-	                        static_cast<std::uint8_t>(
-	                            face.writeMask & 0xffu);
-	                    const bool passed =
-	                        stencilValuePasses(stencil[offset]);
-	                    const std::uint8_t updated = applyStencilOp(
-	                        stencil[offset],
-	                        passed ? face.depthPass : face.fail);
-	                    stencil[offset] = static_cast<std::uint8_t>(
-	                        (stencil[offset] & ~writeMask) |
-	                        (updated & writeMask));
-	                    touchedStencil = true;
-	                }
-	            }
-	            if (!touchedStencil) {
-	                return true;
-	            }
-	            if (!impl_->writeStencilAttachmentPixels(
-	                    *attachment, 0, 0, targetWidth, targetHeight,
-	                    stencil.data())) {
-	                return false;
-	            }
-	            impl_->markFramebufferAttachmentWrite(
-	                *attachment,
-	                kProducerCopyWrite | kProducerFboDepthStencilWrite);
-	            return true;
+	            // Metal has already executed this draw, and the attachment
+	            // is GPU-authoritative. Reading it back and applying the
+	            // stencil operation again would replay INCR/DECR/INVERT.
+	            // Keep FBO stencil on the GPU; the default-framebuffer CPU
+	            // mirror above still operates on its pre-draw shadow.
+	            return false;
 	        }
 	        const bool lowerLeft = impl_->state->clipOrigin() != GL_UPPER_LEFT;
 	        bool painted = false;
@@ -11767,7 +11703,12 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                     encodeBatch(GL_POINTS, pointVertices);
     bool shadowPainted = false;
     if (ok) {
-        impl_->markBoundDrawFramebufferWrites();
+        impl_->markBoundDrawFramebufferWrites(
+            0,
+            impl_->state->isEnabled(GL_DEPTH_TEST) &&
+                impl_->state->depthState().writeMask != GL_FALSE,
+            impl_->state->isEnabled(GL_STENCIL_TEST),
+            impl_->state->clipOrigin() != GL_UPPER_LEFT);
         shadowPainted = paintSimpleRectToShadow();
     }
     if (ok && impl_->state->boundDrawFramebuffer() == 0 && !shadowPainted) {

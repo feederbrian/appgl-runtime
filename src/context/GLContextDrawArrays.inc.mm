@@ -3311,11 +3311,11 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
     setup.info.indices = nullptr;
     setup.info.indexCount = 0;
     setup.info.indexType = 0;
-    populateSolidColorFboTarget(*impl_, setup.info);
+    populateSolidColorFboTargetAndMaskDepthStencil(*impl_, setup.info);
 
     const bool ok = impl_->frameGraph->encodeSolidColorDraw(setup.info);
     if (ok) {
-        impl_->markBoundDrawFramebufferWrites();
+        impl_->markBoundDrawFramebufferWritesForMetalDraw(setup.info);
     }
     if (!ok) {
         emitDebugMessage(
