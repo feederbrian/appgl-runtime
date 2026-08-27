@@ -5000,14 +5000,28 @@ bool GLContext::linkProgram(GLuint program) {
         // `out gl_PerVertex { vec4 gl_Position; };` in the VS and
         // expects ACTIVE_RESOURCES=5 on GL_PROGRAM_OUTPUT.
         if (programObject->separable && fsShader == nullptr) {
+            // "Last vertex-processing stage" is a PIPELINE-ORDER property, not
+            // an attachment-order one. Scanning attachedShaders and overwriting
+            // on every match returns whichever stage happened to be attached
+            // last, which for a TCS+TES program is the TCS when the app attached
+            // it second. Rank the stages and keep the maximum.
+            auto vsStageRank = [](GLenum stage) -> int {
+                switch (stage) {
+                    case GL_VERTEX_SHADER:          return 0;
+                    case GL_TESS_CONTROL_SHADER:    return 1;
+                    case GL_TESS_EVALUATION_SHADER: return 2;
+                    case GL_GEOMETRY_SHADER:        return 3;
+                    default:                        return -1;
+                }
+            };
             GLShaderObject* lastVsStage = nullptr;
+            int lastVsStageRank = -1;
             for (GLuint shaderId : programObject->attachedShaders) {
                 GLShaderObject* s = impl_->objects->shaders().get(shaderId);
                 if (s == nullptr) continue;
-                if (s->stage == GL_VERTEX_SHADER ||
-                    s->stage == GL_TESS_CONTROL_SHADER ||
-                    s->stage == GL_TESS_EVALUATION_SHADER ||
-                    s->stage == GL_GEOMETRY_SHADER) {
+                const int rank = vsStageRank(s->stage);
+                if (rank > lastVsStageRank) {
+                    lastVsStageRank = rank;
                     lastVsStage = s;
                 }
             }
@@ -5077,8 +5091,20 @@ bool GLContext::linkProgram(GLuint program) {
                     entry.type = output.type;
                     entry.arraySize = output.arraySize;
                     entry.isArray = output.isArray;
+                    // GL 4.6 §7.3.1.1: a resource with no assigned location
+                    // reports -1. Only VS inputs and FS outputs receive
+                    // linker-assigned locations; a TCS/TES/GS varying that the
+                    // GLSL never gave `layout(location=)` has none, so inventing
+                    // a sequential one is wrong. Gated on the stage actually
+                    // being past the VS so separable VS-only programs keep
+                    // today's behaviour and only the newly-reachable tess/GS
+                    // shape changes.
+                    const bool linkerAssignsLocation =
+                        lastVsStage != nullptr &&
+                        lastVsStage->stage == GL_VERTEX_SHADER;
                     entry.location = output.explicitLocation >= 0
-                        ? output.explicitLocation : nextVaryingLoc;
+                        ? output.explicitLocation
+                        : (linkerAssignsLocation ? nextVaryingLoc : -1);
                     entry.referencedBy = stageBit;
                     // GL 4.6 §7.3.1: GL_LOCATION_INDEX is meaningful
                     // only for fragment shader outputs (dual-source
@@ -9234,6 +9260,66 @@ bool GLContext::linkProgram(GLuint program) {
                             programObject->vertexMSL, programObject->vertexReflection);
             translateSingle(fragmentShader, GL_FRAGMENT_SHADER,
                             programObject->fragmentMSL, programObject->fragmentReflection);
+            // A separable program of TCS+TES only (no VS/FS) lands here, and
+            // until GL_ARB_tessellation_shader was advertised nothing ever
+            // created one. Only VS and FS were translated above, so the tess
+            // reflections stayed empty and every introspection query against
+            // such a program reported nothing.
+            //
+            // Reflect ONLY -- never spirvToMSL here. translateSingle has no
+            // try/catch, and a TCS/TES translated without tessellation options
+            // can throw straight out of glLinkProgram. Reflection is all the
+            // program-interface queries need; draw sourcing comes from the
+            // pipeline object later.
+            auto reflectStageOnly = [&](GLShaderObject* sh,
+                                        const appgl::TranslatorOptions& options)
+                -> ShaderReflection {
+                ShaderReflection refl;
+                if (sh == nullptr || sh->spirv.empty()) return refl;
+                BindingMap stageBindings;
+                appgl::TranslatorOptions stageOptions = options;
+                stageOptions.fp64EmulationAvailable = fp64EmulationAvailable;
+                applyShaderSpirvOptions(stageOptions, sh);
+                try {
+                    refl = translator.reflect(sh->spirv.data(), sh->spirv.size(),
+                                              stageBindings, nullptr, stageOptions);
+                } catch (...) {
+                    // Introspection degrades to empty; never fail the link.
+                }
+                return refl;
+            };
+            if (geometryShader != nullptr && !geometryShader->spirv.empty()) {
+                programObject->geometryReflection =
+                    reflectStageOnly(geometryShader, appgl::TranslatorOptions{});
+            }
+            if (tessControlShader != nullptr || tessEvalShader != nullptr) {
+                appgl::TranslatorOptions tessOpts;
+                tessOpts.forceTessellation = true;
+                if (tessControlShader != nullptr && !tessControlShader->spirv.empty()) {
+                    tessOpts.siblingTcsOutputSpirv = tessControlShader->spirv.data();
+                    tessOpts.siblingTcsOutputWordCount = tessControlShader->spirv.size();
+                }
+                programObject->tessControlReflection =
+                    reflectStageOnly(tessControlShader, tessOpts);
+
+                appgl::TranslatorOptions tesComputeOpts;
+                tesComputeOpts.forceTessellation = true;
+                tesComputeOpts.forceTessEvalAsCompute = true;
+                if (tessControlShader != nullptr && !tessControlShader->spirv.empty()) {
+                    tesComputeOpts.siblingTcsOutputSpirv = tessControlShader->spirv.data();
+                    tesComputeOpts.siblingTcsOutputWordCount =
+                        tessControlShader->spirv.size();
+                    auto tcModes = extractTessellationModes(
+                        tessControlShader->spirv.data(),
+                        tessControlShader->spirv.size());
+                    programObject->tessControlOutputVertices =
+                        static_cast<GLint>(tcModes.outputVertices);
+                    tesComputeOpts.tesePatchVertices = tcModes.outputVertices;
+                }
+                programObject->tessEvalAsComputeReflection =
+                    reflectStageOnly(tessEvalShader, tesComputeOpts);
+                programObject->hasTessellation = true;
+            }
             rasterTranslationOk = true;
             break;
         }

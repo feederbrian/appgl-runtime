@@ -16,7 +16,7 @@ namespace appgl::extensions {
 
 namespace {
 
-constexpr std::array<const char*, 71> kBaseExtensions = {
+constexpr std::array<const char*, 72> kBaseExtensions = {
     "GL_KHR_debug",
     "GL_ARB_debug_output",
     "GL_ARB_multitexture",
@@ -83,6 +83,7 @@ constexpr std::array<const char*, 71> kBaseExtensions = {
     "GL_EXT_fragment_shading_rate",
     "GL_ARB_texture_view",
     "GL_ARB_gpu_shader5",
+    "GL_ARB_tessellation_shader",
     "GL_EXT_shader_integer_mix",
     "GL_ARB_parallel_shader_compile",
     "GL_KHR_parallel_shader_compile",

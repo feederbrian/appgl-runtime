@@ -3933,18 +3933,57 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         // GLSL accepts as core at 330. Upgrade only when the emitted
         // preamble actually needs those qualifiers so unrelated #version
         // 140/150 shaders keep their original frontend surface.
-        const bool needsLineContinuationFloor =
+        // The legacy-colour condition below keeps unrelated #version 140/150
+        // shaders on their original frontend surface. A tessellation stage is
+        // exempt from that concern -- nothing drove one through here until
+        // GL_ARB_tessellation_shader was advertised -- and piglit's
+        // compatibility TES in tests/spec/gl-2.0/vertex-program-two-side.c
+        // uses a line-continued #define while referencing the legacy colours
+        // only through its *_builtins tail, which the scanner does not always
+        // attribute to this stage. Upgrading the version is the only lever that
+        // works: glslang decides line-continuation support from the deduced
+        // version before any preamble exists, so an #extension line cannot
+        // reach it (measured: 1 error before, 1 after).
+        const bool lineContinuationPresent =
             versionNumber > 0 && versionNumber < 420 &&
-            result.source.find("\\\n") != std::string::npos &&
-            (legacy.usesFrontColor || legacy.usesBackColor ||
+            result.source.find("\\\n") != std::string::npos;
+        const bool needsLineContinuationFloor =
+            lineContinuationPresent &&
+            // Compatibility-profile tess stages only. Widening this to ALL tess
+            // stages over-fires: CTS
+            // shading_language_420pack.line_continuation_case_inside_comment_*
+            // are core-profile shaders whose whole point is the pre-420
+            // continuation semantics, and upgrading them to 420 changes the
+            // behaviour under test (measured: 2 new CTS failures). Piglit's
+            // vertex-program-two-side TES is `#version 150 compatibility`, so
+            // the compat gate covers it and leaves core shaders untouched.
+            // NB the outer parens: `&&` binds tighter than `||`, so without them
+            // the legacy-colour group escapes `lineContinuationPresent` and every
+            // gl_Color shader gets floor-upgraded whether or not it contains a
+            // continuation (measured: 12 pass->fail across nv_primitive_restart
+            // and ext_transform_feedback builtin-varyings).
+            (((isTessControl || isTessEvaluation) && isCompat) ||
+             legacy.usesFrontColor || legacy.usesBackColor ||
              legacy.usesFrontSecondaryColor ||
              legacy.usesBackSecondaryColor ||
              legacy.usesFrontColorInput || legacy.usesBackColorInput ||
              legacy.usesFrontSecondaryColorInput ||
              legacy.usesBackSecondaryColorInput);
+        // Glslang refuses a tessellation stage below GLSL 150 outright, at
+        // #version processing time ("tessellation shaders require ... non-es
+        // profile with version 150 or above", ShaderLang.cpp:621). The floor
+        // rules above start at 140, so a TCS/TES declared at 140 fell through
+        // every one of them and hit that gate. Nothing drove a tess stage
+        // through here until GL_ARB_tessellation_shader was advertised:
+        // piglit's built-in-constants test gates tessellation on the extension
+        // string alone, with no version condition, and enumerates every stage
+        // at the shader's own #version.
+        const bool isTessStage =
+            stage == GL_TESS_CONTROL_SHADER || stage == GL_TESS_EVALUATION_SHADER;
         const bool needsFloorUpgrade =
             versionNumber > 0 &&
             ((versionNumber < 140 && !isCompat) ||
+             (isTessStage && versionNumber < 150) ||
              (hasGpuShader4Directive && versionNumber < 150) ||
              (needsExplicitLocationPreamble && versionNumber < 330) ||
              needsLineContinuationFloor);

@@ -3273,13 +3273,19 @@ static bool isSupportedQueryTarget(GLenum target) {
         case GL_CLIPPING_INPUT_PRIMITIVES:
         case GL_CLIPPING_OUTPUT_PRIMITIVES:
             return true;
-        // Tessellation pipeline-statistics — NOT advertised;
-        // tessellation is not implemented so
-        // `GL_ARB_tessellation_shader` is absent from the
-        // extension string and the test expects INVALID_ENUM.
+        // Tessellation pipeline-statistics. Coupled to the extension string:
+        // KHR-GL46.pipeline_statistics_query_tests_ARB.
+        // api_coverage_unsupported_calls expects INVALID_ENUM only while
+        // `GL_ARB_tessellation_shader` is absent, and accepts these targets
+        // once it is advertised. The extension is now in kBaseExtensions
+        // (ExtensionRegistry.mm) because the machinery works -- 846
+        // KHR-GL46.tessellation_shader* CTS cases already pass -- so these
+        // must be accepted or that CTS case flips to Fail.
+        // (glEndQuery already accepts both targets alongside every other
+        // pipeline statistic; only this gate rejected them.)
         case GL_TESS_CONTROL_SHADER_PATCHES:
         case GL_TESS_EVALUATION_SHADER_INVOCATIONS:
-            return false;
+            return true;
         default:
             return false;
     }

@@ -9623,6 +9623,8 @@ static constexpr std::uint64_t kNonGsPrimitiveCounterQueryMask =
     activeQueryTargetBit(ActiveQueryVerticesSubmitted) |
     activeQueryTargetBit(ActiveQueryVertexShaderInvocations) |
     activeQueryTargetBit(ActiveQueryFragmentShaderInvocations) |
+    activeQueryTargetBit(ActiveQueryTessControlShaderPatches) |
+    activeQueryTargetBit(ActiveQueryTessEvaluationShaderInvocations) |
     kNonGsSampleQueryMask;
 
 static constexpr std::uint64_t kSubmittedPipelineStatsQueryMask =
@@ -9630,6 +9632,8 @@ static constexpr std::uint64_t kSubmittedPipelineStatsQueryMask =
     activeQueryTargetBit(ActiveQueryClippingInputPrimitives) |
     activeQueryTargetBit(ActiveQueryClippingOutputPrimitives) |
     activeQueryTargetBit(ActiveQueryVerticesSubmitted) |
+    activeQueryTargetBit(ActiveQueryTessControlShaderPatches) |
+    activeQueryTargetBit(ActiveQueryTessEvaluationShaderInvocations) |
     activeQueryTargetBit(ActiveQueryVertexShaderInvocations);
 
 struct TextureSampleMipRange {
@@ -41752,6 +41756,21 @@ void GLContext::Impl::updatePrimitiveCountersForNonGsDraw(
             case GL_VERTEX_SHADER_INVOCATIONS:
                 q.result += static_cast<GLuint64>(vertsTotal);
                 break;
+            case GL_TESS_CONTROL_SHADER_PATCHES:
+            case GL_TESS_EVALUATION_SHADER_INVOCATIONS:
+                // Patches exist only for a GL_PATCHES draw, where `prims` is
+                // already count/GL_PATCH_VERTICES (x instanceCount) -- exactly
+                // the TCS patch count, and the same value GL_PRIMITIVES_SUBMITTED
+                // consumes and matches EXACTly. TES_INVOCATIONS is a documented
+                // LOWER BOUND (>= 1 invocation per non-culled patch); the exact
+                // domain-vertex count depends on TCS-written tess levels that
+                // live on the GPU. CTS functional_tess_queries checks both with
+                // EQUAL_OR_GREATER, the same contract as
+                // GL_FRAGMENT_SHADER_INVOCATIONS. The mode guard is load-bearing:
+                // without it a GL_TRIANGLES draw would credit triangle counts to
+                // a patch counter.
+                if (mode == GL_PATCHES) q.result += static_cast<GLuint64>(prims);
+                break;
             case GL_FRAGMENT_SHADER_INVOCATIONS:
                 // Lower-bound credit — real per-pixel count isn't
                 // tracked. At least one fragment ran when a primitive
@@ -41815,6 +41834,21 @@ void GLContext::Impl::updateSubmittedPipelineStatsForNonGsDraw(
             case GL_VERTICES_SUBMITTED:
             case GL_VERTEX_SHADER_INVOCATIONS:
                 q.result += static_cast<GLuint64>(vertsTotal);
+                break;
+            case GL_TESS_CONTROL_SHADER_PATCHES:
+            case GL_TESS_EVALUATION_SHADER_INVOCATIONS:
+                // Patches exist only for a GL_PATCHES draw, where `prims` is
+                // already count/GL_PATCH_VERTICES (x instanceCount) -- exactly
+                // the TCS patch count, and the same value GL_PRIMITIVES_SUBMITTED
+                // consumes and matches EXACTly. TES_INVOCATIONS is a documented
+                // LOWER BOUND (>= 1 invocation per non-culled patch); the exact
+                // domain-vertex count depends on TCS-written tess levels that
+                // live on the GPU. CTS functional_tess_queries checks both with
+                // EQUAL_OR_GREATER, the same contract as
+                // GL_FRAGMENT_SHADER_INVOCATIONS. The mode guard is load-bearing:
+                // without it a GL_TRIANGLES draw would credit triangle counts to
+                // a patch counter.
+                if (mode == GL_PATCHES) q.result += static_cast<GLuint64>(prims);
                 break;
             default:
                 break;
