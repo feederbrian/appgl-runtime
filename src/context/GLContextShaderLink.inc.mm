@@ -6005,6 +6005,16 @@ bool GLContext::linkProgram(GLuint program) {
     // The other stages (compute, geometry, tess) still use the cached
     // per-stage SPIR-V — only VS+FS need cross-stage location coordination
     // for the Metal pipeline-state validator.
+    // A stage that fails to translate is otherwise invisible through the GL
+    // API: linkLog is already "ok" and programObject->linked already true long
+    // before translation runs, so GL_LINK_STATUS stays TRUE and every draw
+    // using the program is silently dropped -- the only symptom is the
+    // framebuffer keeping its clear colour. Collect the reasons the translator
+    // already computes so the link can report them.
+    std::vector<std::string> stageTranslationFailures;
+    auto noteTranslationFailure = [&](const char* failedStage, std::string why) {
+        stageTranslationFailures.push_back(std::string(failedStage) + ": " + std::move(why));
+    };
     auto translateStage = [&](const char* stageName,
                               const std::uint32_t* spirvData,
                               std::size_t spirvWords,
@@ -6013,6 +6023,9 @@ bool GLContext::linkProgram(GLuint program) {
                               ShaderReflection& reflectionOut,
                               const appgl::TranslatorOptions& optionsIn = {}) -> bool {
         if (spirvData == nullptr || spirvWords == 0) {
+            // This exit reported nothing anywhere -- not even to the
+            // translation recorder the other five exits use.
+            noteTranslationFailure(stageName, "no SPIR-V for stage");
             return false;
         }
         const std::string stageTag = programTag + "-" + stageName;
@@ -6065,6 +6078,7 @@ bool GLContext::linkProgram(GLuint program) {
                 std::string("spirvToMSL threw std::exception: ") + e.what(),
                 "", false
             });
+            noteTranslationFailure(stageName, std::string("spirvToMSL threw: ") + e.what());
             return false;
         } catch (...) {
             APPGL_LOG(SHADER, @"[GL] linkProgram-step=spirv-to-msl program=%u stage=%s THREW unknown exception",
@@ -6074,6 +6088,7 @@ bool GLContext::linkProgram(GLuint program) {
                 stageTag, stageName, hash, linkVertexHash, linkFragmentHash,
                 "spirvToMSL threw unknown exception", "", false
             });
+            noteTranslationFailure(stageName, "spirvToMSL threw unknown exception");
             return false;
         }
         if (msl.empty()) {
@@ -6082,6 +6097,7 @@ bool GLContext::linkProgram(GLuint program) {
                 mslLog.empty() ? "spirvToMSL returned empty MSL" : mslLog,
                 "", false
             });
+            noteTranslationFailure(stageName, mslLog.empty() ? std::string("spirvToMSL returned empty MSL") : mslLog);
             return false;
         }
         if (std::strcmp(stageName, "fragment") == 0) {
@@ -6184,6 +6200,7 @@ bool GLContext::linkProgram(GLuint program) {
                 std::string("reflect threw std::exception: ") + e.what(),
                 "", false
             });
+            noteTranslationFailure(stageName, std::string("reflect threw: ") + e.what());
             return false;
         } catch (...) {
             APPGL_LOG(SHADER, @"[GL] linkProgram-step=reflect program=%u stage=%s THREW unknown exception",
@@ -6193,6 +6210,7 @@ bool GLContext::linkProgram(GLuint program) {
                 stageTag, stageName, hash, linkVertexHash, linkFragmentHash,
                 "reflect threw unknown exception", "", false
             });
+            noteTranslationFailure(stageName, "reflect threw unknown exception");
             return false;
         }
         mslOut = std::move(msl);
@@ -9221,6 +9239,51 @@ bool GLContext::linkProgram(GLuint program) {
         }
         case ProgramKind::Unknown:
             break;  // Already handled above; kept so -Wswitch stays happy.
+    }
+
+    // Surface any stage that failed to translate. Until now this was dropped
+    // entirely: the link reported success, GL_LINK_STATUS stayed TRUE, and the
+    // only evidence a draw had been discarded was a framebuffer that still held
+    // its clear colour. Two independent defects hid behind that in one day
+    // (matrix-array vertex inputs, and a df64 vector broadcast that failed to
+    // compile), so the reason is now written to the program info log and to
+    // stderr.
+    //
+    // This deliberately does NOT change GL_LINK_STATUS. Some programs whose
+    // vertex stage cannot be translated still render correctly through a
+    // fallback -- the CPU geometry-shader emulator is the known case -- so
+    // failing the link here would break rows that legitimately pass. Set
+    // APPGL_FAIL_LINK_ON_TRANSLATION_FAILURE=1 to fail the link instead, which
+    // is how the true silent population is enumerated; it is off by default
+    // because it costs those fallback rows.
+    if (!stageTranslationFailures.empty()) {
+        std::string diag = "[appgl] shader translation failed for " +
+            std::to_string(stageTranslationFailures.size()) +
+            " stage(s); draws using this program may be silently dropped:";
+        for (const auto& reason : stageTranslationFailures) {
+            diag += "\n  " + reason;
+        }
+        if (!programObject->linkLog.empty()) {
+            programObject->linkLog += "\n";
+        }
+        programObject->linkLog += diag;
+
+        static std::atomic<unsigned> loudCount{0};
+        if (loudCount.fetch_add(1u) < 64u) {
+            std::fprintf(stderr,
+                "[APPGL] shader translation FAILED at link (program=%u "
+                "rasterTranslationOk=%d) — %s\n",
+                program, rasterTranslationOk ? 1 : 0, diag.c_str());
+            std::fflush(stderr);
+        }
+
+        static const bool failLinkOnTranslationFailure = [] {
+            const char* v = std::getenv("APPGL_FAIL_LINK_ON_TRANSLATION_FAILURE");
+            return v != nullptr && *v != '\0' && *v != '0';
+        }();
+        if (failLinkOnTranslationFailure) {
+            programObject->linked = false;
+        }
     }
 
     refreshProgramMslArgumentBufferMetadata(*programObject);
