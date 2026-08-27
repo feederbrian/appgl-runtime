@@ -68,7 +68,7 @@ namespace spv {
         OpConvertFToS = 110, OpConvertFToU = 109,
         OpConvertSToF = 111, OpConvertUToF = 112, OpFConvert = 115,
         OpBitcast = 124,
-        OpBitwiseOr = 197, OpBitwiseXor = 198,
+        OpBitwiseOr = 197, OpBitwiseXor = 198, OpNot = 200,
         OpBitwiseAnd = 199, OpShiftRightLogical = 194,
         OpShiftRightArithmetic = 195, OpShiftLeftLogical = 196,
         OpIEqual = 170, OpINotEqual = 171,
@@ -144,7 +144,7 @@ namespace spv {
 // must mirror the real header.
 enum GLSLstd450 : std::uint32_t {
     GLSLstd450Round = 1, GLSLstd450RoundEven = 2, GLSLstd450Trunc = 3,
-    GLSLstd450FAbs = 4, GLSLstd450FSign = 6,
+    GLSLstd450FAbs = 4, GLSLstd450SAbs = 5, GLSLstd450FSign = 6, GLSLstd450SSign = 7,
     GLSLstd450Floor = 8, GLSLstd450Ceil = 9, GLSLstd450Fract = 10,
     GLSLstd450Radians = 11, GLSLstd450Degrees = 12,
     GLSLstd450Sin = 13, GLSLstd450Cos = 14, GLSLstd450Tan = 15,
@@ -4593,6 +4593,13 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
     auto uintLane = [&](const Value& v, int lane) {
         return static_cast<std::uint32_t>(intLane(v, lane));
     };
+    auto signedUnaryMap = [&](std::int32_t (*fn)(std::int32_t)) {
+        Value r = a;
+        for (int k = 0; k < a.componentCount(); ++k) {
+            r.i[k] = fn(intLane(a, k));
+        }
+        return r;
+    };
     auto signedBinaryMap = [&](std::int32_t (*fn)(std::int32_t, std::int32_t)) {
         Value r = a;
         for (int k = 0; k < a.componentCount(); ++k) {
@@ -4632,6 +4639,11 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
         case ::GLSLstd450InverseSqrt: return scalarMap([](float x) { return 1.0f / std::sqrt(x); });
         case ::GLSLstd450FAbs:    return scalarMap([](float x) { return std::fabs(x); });
         case ::GLSLstd450FSign:   return scalarMap([](float x) { return static_cast<float>((x > 0) - (x < 0)); });
+        // Signed-integer abs()/sign(). OpExtInst is blanket-allowed by the
+        // link-time gate without inspecting the GLSL.std.450 operand, so these
+        // passed the gate and then bailed per-draw at the default below.
+        case ::GLSLstd450SAbs:    return signedUnaryMap([](std::int32_t x) { return x < 0 ? -x : x; });
+        case ::GLSLstd450SSign:   return signedUnaryMap([](std::int32_t x) { return static_cast<std::int32_t>((x > 0) - (x < 0)); });
         case ::GLSLstd450Floor:   return scalarMap([](float x) { return std::floor(x); });
         case ::GLSLstd450Ceil:    return scalarMap([](float x) { return std::ceil(x); });
         case ::GLSLstd450Fract:   return scalarMap([](float x) { return x - std::floor(x); });
@@ -8918,6 +8930,20 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 pc += wc;
                 break;
             }
+            case spv::OpNot: {
+                // Bitwise complement. OpLogicalNot (168) is the boolean `!`;
+                // this is `~`, which had no interpreter case at all, so any
+                // geometry shader using it was declined at link time.
+                Value a;
+                if (!tryGetValue(w[2], a)) { bail("OpNot: unknown operand"); break; }
+                Value r = a;
+                for (int k = 0; k < a.componentCount(); ++k) {
+                    r.i[k] = ~a.i[k];
+                }
+                valueStore_[w[1]] = r;
+                pc += wc;
+                break;
+            }
             case spv::OpBitwiseOr:
             case spv::OpBitwiseXor: {
                 Value a, b;
@@ -9667,6 +9693,11 @@ bool isSupportedGsOpcode(std::uint32_t op) {
         case spv::OpUMod:
         case spv::OpSNegate:
         // ─ Bit ops ─
+        case spv::OpNot:
+        // OpTranspose is an allowlist/interpreter desync: the interpreter has
+        // implemented it since :8591, but the link-time gate rejected the whole
+        // geometry shader for it anyway.
+        case spv::OpTranspose:
         case spv::OpBitwiseOr:
         case spv::OpBitwiseXor:
         case spv::OpBitwiseAnd:
