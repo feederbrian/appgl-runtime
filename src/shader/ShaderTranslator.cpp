@@ -834,24 +834,38 @@ bool rewriteVertexMatrixArrayInputs(
         for (std::uint32_t flat = 0; flat < flatCount; ++flat) {
             const std::string source =
                 input.sourcePrefix + input.name + "_" + std::to_string(flat);
-            const std::string expected =
+            const std::uint32_t arrayIndex = flat / input.columnCount;
+            const std::uint32_t columnIndex = flat % input.columnCount;
+            const std::string nested =
+                "    " + input.name + "[" + std::to_string(arrayIndex) +
+                "][" + std::to_string(columnIndex) + "] = " + source + ";";
+            // SPIRV-Cross emits the nested `name[array][column]` form directly
+            // as of the fork's 20025ff6 "MSL: emit N-dimensional array
+            // varyings". When it is already present this pass has nothing to
+            // do -- but confirm the assignment IS there rather than assuming
+            // it, so a genuinely missing stage-in wire-up is still reported
+            // instead of silently passing.
+            if (msl.find(nested, bodyOpen + 1) != std::string::npos) {
+                continue;
+            }
+            // Legacy emission: older SPIRV-Cross flattened an array-of-matrices
+            // into a 1-D spvUnsafeArray and emitted `name[flat] = <source>;`.
+            // Rewrite that to the nested form the local
+            // `spvUnsafeArray<matNxM, A>` declaration requires.
+            const std::string legacy =
                 "    " + input.name + "[" + std::to_string(flat) +
                 "] = " + source + ";";
-            const std::size_t pos = msl.find(expected, bodyOpen + 1);
+            const std::size_t pos = msl.find(legacy, bodyOpen + 1);
             if (pos == std::string::npos) {
                 if (reason != nullptr) {
                     *reason =
-                        "vertex matrix-array input rewrite: missing exact " +
-                        input.reasonScope + " assignment `" + expected + "`";
+                        "vertex matrix-array input rewrite: missing " +
+                        input.reasonScope + " assignment for `" + source +
+                        "` (neither `" + nested + "` nor `" + legacy + "`)";
                 }
                 return false;
             }
-            const std::uint32_t arrayIndex = flat / input.columnCount;
-            const std::uint32_t columnIndex = flat % input.columnCount;
-            const std::string replacement =
-                "    " + input.name + "[" + std::to_string(arrayIndex) +
-                "][" + std::to_string(columnIndex) + "] = " + source + ";";
-            msl.replace(pos, expected.size(), replacement);
+            msl.replace(pos, legacy.size(), nested);
         }
     }
     return true;
