@@ -48638,7 +48638,14 @@ static void computeStageUniformLayout(
         // KHR-GL46.explicit_uniform_location.uniform-loc-arrays-*
         // exercises this — declares `uniform float u0[3]` at location N
         // and expects each glUniform1f(N+i, …) to land at u0[i].
-        if (member.arraySize > 1 && member.size > 0 && entry.matPaddedCols == 0) {
+        // A column-padded matrix array needs BOTH descriptions: the padding
+        // (per-column stride) and the array walk (per-element stride). Gating
+        // this on `matPaddedCols == 0` meant a padded matrix array recorded no
+        // arrayCount at all, so the packer below wrote element 0 and stopped.
+        // Padded columns are exactly the 3-row shapes -- float3 columns occupy
+        // 16 bytes of 12 used, appgl_df64x3 columns 32 of 24 -- which is why
+        // dmat arrays failed if and only if they had 3 rows.
+        if (member.arraySize > 1 && member.size > 0) {
             entry.arrayCount = member.arraySize;
             entry.arrayStride = member.arrayStride > 0
                 ? static_cast<std::size_t>(member.arrayStride)
@@ -49112,17 +49119,38 @@ static void buildStageUniformBuffer(
             const std::size_t columnBytes =
                 static_cast<std::size_t>(entry.matPaddedRows) *
                 entry.matPaddedScalarBytes;
-            const std::size_t needed = static_cast<std::size_t>(
+            const std::size_t matrixSrcBytes = static_cast<std::size_t>(
                 entry.matPaddedCols) * columnBytes;
-            if (srcBytes >= needed) {
+            // Walk the array. GL packs element k tightly at k * matrixSrcBytes;
+            // std140 places it at k * arrayStride. Previously this branch copied
+            // one matrix and `continue`d, so elements 1..N-1 were never written
+            // and read as zero -- and because it continued, it also skipped the
+            // array-unpadding branch below that would have walked them.
+            const std::size_t elemCount = entry.arrayCount > 0
+                ? static_cast<std::size_t>(entry.arrayCount) : 1u;
+            const std::size_t dstElemStride =
+                (entry.arrayCount > 0 && entry.arrayStride > 0)
+                    ? entry.arrayStride
+                    : static_cast<std::size_t>(entry.matPaddedCols) *
+                          entry.matPaddedStrideBytes;
+            // Clamp to what the source actually carries rather than bailing to a
+            // path that cannot pad: a short write must still land correctly.
+            const std::size_t availElems =
+                matrixSrcBytes > 0 ? (srcBytes / matrixSrcBytes) : 0u;
+            const std::size_t writeElems = std::min(elemCount, availElems);
+            if (writeElems > 0) {
                 const int cols = entry.matPaddedCols;
                 const auto* srcBytesPtr = static_cast<const std::uint8_t*>(srcData);
-                for (int col = 0; col < cols; ++col) {
-                    std::memcpy(
-                        dst + static_cast<std::size_t>(col) *
-                            entry.matPaddedStrideBytes,
-                        srcBytesPtr + static_cast<std::size_t>(col) * columnBytes,
-                        columnBytes);
+                for (std::size_t elem = 0; elem < writeElems; ++elem) {
+                    for (int col = 0; col < cols; ++col) {
+                        std::memcpy(
+                            dst + elem * dstElemStride +
+                                static_cast<std::size_t>(col) *
+                                    entry.matPaddedStrideBytes,
+                            srcBytesPtr + elem * matrixSrcBytes +
+                                static_cast<std::size_t>(col) * columnBytes,
+                            columnBytes);
+                    }
                 }
                 continue;
             }
