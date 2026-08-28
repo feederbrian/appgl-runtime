@@ -5000,14 +5000,28 @@ bool GLContext::linkProgram(GLuint program) {
         // `out gl_PerVertex { vec4 gl_Position; };` in the VS and
         // expects ACTIVE_RESOURCES=5 on GL_PROGRAM_OUTPUT.
         if (programObject->separable && fsShader == nullptr) {
+            // "Last vertex-processing stage" is a PIPELINE-ORDER property, not
+            // an attachment-order one. Scanning attachedShaders and overwriting
+            // on every match returns whichever stage happened to be attached
+            // last, which for a TCS+TES program is the TCS when the app attached
+            // it second. Rank the stages and keep the maximum.
+            auto vsStageRank = [](GLenum stage) -> int {
+                switch (stage) {
+                    case GL_VERTEX_SHADER:          return 0;
+                    case GL_TESS_CONTROL_SHADER:    return 1;
+                    case GL_TESS_EVALUATION_SHADER: return 2;
+                    case GL_GEOMETRY_SHADER:        return 3;
+                    default:                        return -1;
+                }
+            };
             GLShaderObject* lastVsStage = nullptr;
+            int lastVsStageRank = -1;
             for (GLuint shaderId : programObject->attachedShaders) {
                 GLShaderObject* s = impl_->objects->shaders().get(shaderId);
                 if (s == nullptr) continue;
-                if (s->stage == GL_VERTEX_SHADER ||
-                    s->stage == GL_TESS_CONTROL_SHADER ||
-                    s->stage == GL_TESS_EVALUATION_SHADER ||
-                    s->stage == GL_GEOMETRY_SHADER) {
+                const int rank = vsStageRank(s->stage);
+                if (rank > lastVsStageRank) {
+                    lastVsStageRank = rank;
                     lastVsStage = s;
                 }
             }
@@ -5077,8 +5091,20 @@ bool GLContext::linkProgram(GLuint program) {
                     entry.type = output.type;
                     entry.arraySize = output.arraySize;
                     entry.isArray = output.isArray;
+                    // GL 4.6 §7.3.1.1: a resource with no assigned location
+                    // reports -1. Only VS inputs and FS outputs receive
+                    // linker-assigned locations; a TCS/TES/GS varying that the
+                    // GLSL never gave `layout(location=)` has none, so inventing
+                    // a sequential one is wrong. Gated on the stage actually
+                    // being past the VS so separable VS-only programs keep
+                    // today's behaviour and only the newly-reachable tess/GS
+                    // shape changes.
+                    const bool linkerAssignsLocation =
+                        lastVsStage != nullptr &&
+                        lastVsStage->stage == GL_VERTEX_SHADER;
                     entry.location = output.explicitLocation >= 0
-                        ? output.explicitLocation : nextVaryingLoc;
+                        ? output.explicitLocation
+                        : (linkerAssignsLocation ? nextVaryingLoc : -1);
                     entry.referencedBy = stageBit;
                     // GL 4.6 §7.3.1: GL_LOCATION_INDEX is meaningful
                     // only for fragment shader outputs (dual-source
@@ -5929,19 +5955,77 @@ bool GLContext::linkProgram(GLuint program) {
         if (locationsByName.empty()) {
             return;
         }
+        // An array/matrix vertex input is reflected as one entry per element
+        // and per column (`value1[0]`, `value1[1]`, ...), and the translator
+        // has already spaced their `sourceLocation`/`location` correctly
+        // (`spirvLocation + arrayIndex * columnCount + column`). GL attribute
+        // names carry no subscript, so resolving `value1[N]` falls back to the
+        // base name `value1` — and assigning `it->second` to every element
+        // COLLAPSES the aggregate onto its base location. For fp64 that is not
+        // cosmetic: `prepareFp64VertexSidecars` matches a GL attribute location
+        // against `sourceLocation` to decide whether to lower GL_DOUBLE into
+        // the df64 uint-pair transport, so a collapsed element 1 is never
+        // found, never lowered, and fetches raw double bytes as a uint pair.
+        // Preserve each entry's offset within its aggregate; the delta is 0
+        // for scalars, so non-array inputs are unaffected.
+        auto baseNameOf = [](const std::string& name) -> std::string {
+            const std::size_t bracket = name.find('[');
+            return bracket == std::string::npos ? name : name.substr(0, bracket);
+        };
+        std::unordered_map<std::string, GLuint> minSourceByBase;
+        std::unordered_map<std::string, GLuint> minMetalByBase;
+        for (const auto& input : reflection.vertexInputs) {
+            const std::string base = baseNameOf(input.name);
+            auto src = minSourceByBase.find(base);
+            if (src == minSourceByBase.end() || input.sourceLocation < src->second) {
+                minSourceByBase[base] = input.sourceLocation;
+            }
+            auto metal = minMetalByBase.find(base);
+            if (metal == minMetalByBase.end() || input.location < metal->second) {
+                minMetalByBase[base] = input.location;
+            }
+        }
         for (auto& input : reflection.vertexInputs) {
+            bool resolvedViaBaseName = false;
             auto it = locationsByName.find(input.name);
             if (it == locationsByName.end()) {
                 const std::size_t bracket = input.name.find('[');
                 if (bracket != std::string::npos) {
                     it = locationsByName.find(input.name.substr(0, bracket));
+                    resolvedViaBaseName = (it != locationsByName.end());
                 }
             }
             if (it != locationsByName.end()) {
-                if (hasCompatSynthesizedVertexAttribLocations) {
-                    input.location = it->second;
+                GLuint sourceDelta = 0;
+                GLuint metalDelta = 0;
+                // The offset within the aggregate must be preserved however the
+                // name resolved, not only via the base name. An ARRAY element is
+                // reflected as `value1[0]`, `value1[1]`, so it misses the exact
+                // lookup and falls back to the base name -- but a MATRIX's
+                // columns all carry the plain name (the translator appends the
+                // subscript only when arrayCount > 1), so `value1` matches
+                // exactly, `resolvedViaBaseName` stays false, and every column
+                // collapses onto the base location. That is the exact collapse
+                // this function was written to prevent, reached by the other
+                // door. The delta is 0 for a scalar -- it is the only entry
+                // under its base name -- so unconditional computation leaves
+                // non-aggregate inputs untouched.
+                (void)resolvedViaBaseName;
+                const std::string base = baseNameOf(input.name);
+                const auto src = minSourceByBase.find(base);
+                if (src != minSourceByBase.end() &&
+                    input.sourceLocation >= src->second) {
+                    sourceDelta = input.sourceLocation - src->second;
                 }
-                input.sourceLocation = it->second;
+                const auto metal = minMetalByBase.find(base);
+                if (metal != minMetalByBase.end() &&
+                    input.location >= metal->second) {
+                    metalDelta = input.location - metal->second;
+                }
+                if (hasCompatSynthesizedVertexAttribLocations) {
+                    input.location = it->second + metalDelta;
+                }
+                input.sourceLocation = it->second + sourceDelta;
             }
         }
     };
@@ -5958,6 +6042,16 @@ bool GLContext::linkProgram(GLuint program) {
     // The other stages (compute, geometry, tess) still use the cached
     // per-stage SPIR-V — only VS+FS need cross-stage location coordination
     // for the Metal pipeline-state validator.
+    // A stage that fails to translate is otherwise invisible through the GL
+    // API: linkLog is already "ok" and programObject->linked already true long
+    // before translation runs, so GL_LINK_STATUS stays TRUE and every draw
+    // using the program is silently dropped -- the only symptom is the
+    // framebuffer keeping its clear colour. Collect the reasons the translator
+    // already computes so the link can report them.
+    std::vector<std::string> stageTranslationFailures;
+    auto noteTranslationFailure = [&](const char* failedStage, std::string why) {
+        stageTranslationFailures.push_back(std::string(failedStage) + ": " + std::move(why));
+    };
     auto translateStage = [&](const char* stageName,
                               const std::uint32_t* spirvData,
                               std::size_t spirvWords,
@@ -5966,6 +6060,9 @@ bool GLContext::linkProgram(GLuint program) {
                               ShaderReflection& reflectionOut,
                               const appgl::TranslatorOptions& optionsIn = {}) -> bool {
         if (spirvData == nullptr || spirvWords == 0) {
+            // This exit reported nothing anywhere -- not even to the
+            // translation recorder the other five exits use.
+            noteTranslationFailure(stageName, "no SPIR-V for stage");
             return false;
         }
         const std::string stageTag = programTag + "-" + stageName;
@@ -6018,6 +6115,7 @@ bool GLContext::linkProgram(GLuint program) {
                 std::string("spirvToMSL threw std::exception: ") + e.what(),
                 "", false
             });
+            noteTranslationFailure(stageName, std::string("spirvToMSL threw: ") + e.what());
             return false;
         } catch (...) {
             APPGL_LOG(SHADER, @"[GL] linkProgram-step=spirv-to-msl program=%u stage=%s THREW unknown exception",
@@ -6027,6 +6125,7 @@ bool GLContext::linkProgram(GLuint program) {
                 stageTag, stageName, hash, linkVertexHash, linkFragmentHash,
                 "spirvToMSL threw unknown exception", "", false
             });
+            noteTranslationFailure(stageName, "spirvToMSL threw unknown exception");
             return false;
         }
         if (msl.empty()) {
@@ -6035,6 +6134,7 @@ bool GLContext::linkProgram(GLuint program) {
                 mslLog.empty() ? "spirvToMSL returned empty MSL" : mslLog,
                 "", false
             });
+            noteTranslationFailure(stageName, mslLog.empty() ? std::string("spirvToMSL returned empty MSL") : mslLog);
             return false;
         }
         if (std::strcmp(stageName, "fragment") == 0) {
@@ -6137,6 +6237,7 @@ bool GLContext::linkProgram(GLuint program) {
                 std::string("reflect threw std::exception: ") + e.what(),
                 "", false
             });
+            noteTranslationFailure(stageName, std::string("reflect threw: ") + e.what());
             return false;
         } catch (...) {
             APPGL_LOG(SHADER, @"[GL] linkProgram-step=reflect program=%u stage=%s THREW unknown exception",
@@ -6146,6 +6247,7 @@ bool GLContext::linkProgram(GLuint program) {
                 stageTag, stageName, hash, linkVertexHash, linkFragmentHash,
                 "reflect threw unknown exception", "", false
             });
+            noteTranslationFailure(stageName, "reflect threw unknown exception");
             return false;
         }
         mslOut = std::move(msl);
@@ -9169,11 +9271,116 @@ bool GLContext::linkProgram(GLuint program) {
                             programObject->vertexMSL, programObject->vertexReflection);
             translateSingle(fragmentShader, GL_FRAGMENT_SHADER,
                             programObject->fragmentMSL, programObject->fragmentReflection);
+            // A separable program of TCS+TES only (no VS/FS) lands here, and
+            // until GL_ARB_tessellation_shader was advertised nothing ever
+            // created one. Only VS and FS were translated above, so the tess
+            // reflections stayed empty and every introspection query against
+            // such a program reported nothing.
+            //
+            // Reflect ONLY -- never spirvToMSL here. translateSingle has no
+            // try/catch, and a TCS/TES translated without tessellation options
+            // can throw straight out of glLinkProgram. Reflection is all the
+            // program-interface queries need; draw sourcing comes from the
+            // pipeline object later.
+            auto reflectStageOnly = [&](GLShaderObject* sh,
+                                        const appgl::TranslatorOptions& options)
+                -> ShaderReflection {
+                ShaderReflection refl;
+                if (sh == nullptr || sh->spirv.empty()) return refl;
+                BindingMap stageBindings;
+                appgl::TranslatorOptions stageOptions = options;
+                stageOptions.fp64EmulationAvailable = fp64EmulationAvailable;
+                applyShaderSpirvOptions(stageOptions, sh);
+                try {
+                    refl = translator.reflect(sh->spirv.data(), sh->spirv.size(),
+                                              stageBindings, nullptr, stageOptions);
+                } catch (...) {
+                    // Introspection degrades to empty; never fail the link.
+                }
+                return refl;
+            };
+            if (geometryShader != nullptr && !geometryShader->spirv.empty()) {
+                programObject->geometryReflection =
+                    reflectStageOnly(geometryShader, appgl::TranslatorOptions{});
+            }
+            if (tessControlShader != nullptr || tessEvalShader != nullptr) {
+                appgl::TranslatorOptions tessOpts;
+                tessOpts.forceTessellation = true;
+                if (tessControlShader != nullptr && !tessControlShader->spirv.empty()) {
+                    tessOpts.siblingTcsOutputSpirv = tessControlShader->spirv.data();
+                    tessOpts.siblingTcsOutputWordCount = tessControlShader->spirv.size();
+                }
+                programObject->tessControlReflection =
+                    reflectStageOnly(tessControlShader, tessOpts);
+
+                appgl::TranslatorOptions tesComputeOpts;
+                tesComputeOpts.forceTessellation = true;
+                tesComputeOpts.forceTessEvalAsCompute = true;
+                if (tessControlShader != nullptr && !tessControlShader->spirv.empty()) {
+                    tesComputeOpts.siblingTcsOutputSpirv = tessControlShader->spirv.data();
+                    tesComputeOpts.siblingTcsOutputWordCount =
+                        tessControlShader->spirv.size();
+                    auto tcModes = extractTessellationModes(
+                        tessControlShader->spirv.data(),
+                        tessControlShader->spirv.size());
+                    programObject->tessControlOutputVertices =
+                        static_cast<GLint>(tcModes.outputVertices);
+                    tesComputeOpts.tesePatchVertices = tcModes.outputVertices;
+                }
+                programObject->tessEvalAsComputeReflection =
+                    reflectStageOnly(tessEvalShader, tesComputeOpts);
+                programObject->hasTessellation = true;
+            }
             rasterTranslationOk = true;
             break;
         }
         case ProgramKind::Unknown:
             break;  // Already handled above; kept so -Wswitch stays happy.
+    }
+
+    // Surface any stage that failed to translate. Until now this was dropped
+    // entirely: the link reported success, GL_LINK_STATUS stayed TRUE, and the
+    // only evidence a draw had been discarded was a framebuffer that still held
+    // its clear colour. Two independent defects hid behind that in one day
+    // (matrix-array vertex inputs, and a df64 vector broadcast that failed to
+    // compile), so the reason is now written to the program info log and to
+    // stderr.
+    //
+    // This deliberately does NOT change GL_LINK_STATUS. Some programs whose
+    // vertex stage cannot be translated still render correctly through a
+    // fallback -- the CPU geometry-shader emulator is the known case -- so
+    // failing the link here would break rows that legitimately pass. Set
+    // APPGL_FAIL_LINK_ON_TRANSLATION_FAILURE=1 to fail the link instead, which
+    // is how the true silent population is enumerated; it is off by default
+    // because it costs those fallback rows.
+    if (!stageTranslationFailures.empty()) {
+        std::string diag = "[appgl] shader translation failed for " +
+            std::to_string(stageTranslationFailures.size()) +
+            " stage(s); draws using this program may be silently dropped:";
+        for (const auto& reason : stageTranslationFailures) {
+            diag += "\n  " + reason;
+        }
+        if (!programObject->linkLog.empty()) {
+            programObject->linkLog += "\n";
+        }
+        programObject->linkLog += diag;
+
+        static std::atomic<unsigned> loudCount{0};
+        if (loudCount.fetch_add(1u) < 64u) {
+            std::fprintf(stderr,
+                "[APPGL] shader translation FAILED at link (program=%u "
+                "rasterTranslationOk=%d) — %s\n",
+                program, rasterTranslationOk ? 1 : 0, diag.c_str());
+            std::fflush(stderr);
+        }
+
+        static const bool failLinkOnTranslationFailure = [] {
+            const char* v = std::getenv("APPGL_FAIL_LINK_ON_TRANSLATION_FAILURE");
+            return v != nullptr && *v != '\0' && *v != '0';
+        }();
+        if (failLinkOnTranslationFailure) {
+            programObject->linked = false;
+        }
     }
 
     refreshProgramMslArgumentBufferMetadata(*programObject);

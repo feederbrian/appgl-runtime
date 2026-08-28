@@ -443,6 +443,57 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
     GLuint programName = impl_->state->currentProgram();
     GLProgramObject* program = impl_->resolveDrawProgram(programName);
 
+    // Tessellation-emulation hook for base-vertex indexed draws. Metal has no
+    // tessellation stages, so AppGL emulates them on the CPU; this hook exists
+    // in glDrawArrays, glDrawElements and drawElementsInstancedBaseVertex, but
+    // was missing here. Without it a bound tessellation program silently loses
+    // its TCS/TES and the raw patch control points are rasterised -- no GL
+    // error, just wrong geometry. Nothing reached this path until
+    // GL_ARB_tessellation_shader was advertised; CTS
+    // draw_elements_base_vertex_tests.AEP_shader_stages is the first case to
+    // do so.
+    //
+    // Mirrors the instanced sibling below, minus the instance arguments, with
+    // indices rebased by basevertex before emulation (the emulator resolves
+    // vertex data itself, so the bias has to be in the indices it is given).
+    // Ordered before the GS hook and guarded on !geometryEmulated so the
+    // passthrough/interpreter precedence matches every other draw path.
+    if (program != nullptr &&
+        (program->tessellationEmulated || program->tessellationInterpreted) &&
+        !program->geometryEmulated && count > 0) {
+        std::vector<std::uint32_t> tidx32;
+        if (effectiveType == GL_UNSIGNED_INT) {
+            tidx32.assign(count, 0);
+            std::memcpy(tidx32.data(), effectivePtr, count * sizeof(std::uint32_t));
+        } else if (effectiveType == GL_UNSIGNED_SHORT) {
+            tidx32.assign(count, 0);
+            const std::uint16_t* src16 =
+                static_cast<const std::uint16_t*>(effectivePtr);
+            for (GLsizei i = 0; i < count; ++i) tidx32[i] = src16[i];
+        } else if (effectiveType == GL_UNSIGNED_BYTE) {
+            tidx32.assign(count, 0);
+            const std::uint8_t* src8 =
+                static_cast<const std::uint8_t*>(effectivePtr);
+            for (GLsizei i = 0; i < count; ++i) tidx32[i] = src8[i];
+        }
+        impl_->compactRestartIndicesForPatchTess(type, tidx32);
+        if (!tidx32.empty()) {
+            if (basevertex != 0) {
+                for (auto& v : tidx32) v = static_cast<std::uint32_t>(
+                    static_cast<std::int32_t>(v) + basevertex);
+            }
+            const GLsizei tessCount = static_cast<GLsizei>(tidx32.size());
+            appgl::EmulatedDraw ted = appgl::emulateTessellationDraw(
+                *program, *vao, *impl_->objects, *impl_->state,
+                mode, tessCount, /*first=*/0, tidx32.data());
+            if (ted.ok) {
+                if (impl_->writeGsXfbAndCheckDiscard(*program, ted)) return true;
+                if (ted.vertexCount == 0) return true;
+                if (impl_->encodeEmulatedGsDraw(*program, programName, ted)) return true;
+            }
+        }
+    }
+
     // GS emul hook for base-vertex indexed draws (drawRangeElements
     // funnels here too).
     if (program != nullptr && program->geometryEmulated && count > 0) {
@@ -460,13 +511,48 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
             idx32.clear();
         }
         if (!idx32.empty()) {
+            // Tessellation feeding a geometry shader. The tess-only hook above
+            // is guarded on !geometryEmulated, so this combination reaches here
+            // instead and must run tessellation FIRST and hand the result to the
+            // GS as a prior stage -- otherwise the GS consumes raw patch control
+            // points. Mirrors drawElementsInstancedBaseVertex; CTS
+            // draw_elements_base_vertex_tests.AEP_shader_stages is exactly this
+            // shape (the Android Extension Pack bundles tess AND geometry).
+            appgl::EmulatedDraw priorStage;
+            const bool hasTess = program->tessellationEmulated ||
+                                 program->tessellationInterpreted;
+            if (hasTess) {
+                std::vector<std::uint32_t> tessIdx32 = idx32;
+                impl_->compactRestartIndicesForPatchTess(type, tessIdx32);
+                if (!tessIdx32.empty()) {
+                    if (basevertex != 0) {
+                        for (auto& v : tessIdx32) {
+                            v = static_cast<std::uint32_t>(
+                                static_cast<std::int32_t>(v) + basevertex);
+                        }
+                    }
+                    const GLsizei tessCount =
+                        static_cast<GLsizei>(tessIdx32.size());
+                    priorStage = appgl::emulateTessellationDraw(
+                        *program, *vao, *impl_->objects, *impl_->state,
+                        mode, tessCount, /*first=*/0, tessIdx32.data());
+                    if (!priorStage.ok && !priorStage.diagnostic.empty()) {
+                        APPGL_LOG(SHADER,
+                                  @"drawElementsBaseVertex tess+GS: tess-emul: %s",
+                                  priorStage.diagnostic.c_str());
+                    }
+                }
+            }
             if (basevertex != 0) {
                 for (auto& v : idx32) v = static_cast<std::uint32_t>(
                     static_cast<std::int32_t>(v) + basevertex);
             }
             appgl::EmulatedDraw ed = appgl::emulateGeometryDraw(
                 *program, *vao, *impl_->objects, *impl_->state,
-                mode, count, /*first=*/0, idx32.data());
+                mode, count, /*first=*/0, idx32.data(),
+                /*instancecount=*/1, /*baseinstance=*/0,
+                nullptr, nullptr, nullptr, nullptr,
+                (hasTess && priorStage.ok) ? &priorStage : nullptr);
             if (ed.ok) {
                 if (impl_->writeGsXfbAndCheckDiscard(*program, ed)) return true;
                 if (ed.vertexCount == 0) return true;

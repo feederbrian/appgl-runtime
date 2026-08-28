@@ -9429,6 +9429,28 @@ struct MetalFrameGraph::Impl {
             };
 
             if (info.vertexReflection != nullptr) {
+                {
+                    static const bool traceVtxTable =
+                        std::getenv("APPGL_TRACE_VERTEX_FORMAT") != nullptr;
+                    if (traceVtxTable) {
+                        for (const auto& l : info.vertexAttributeLayouts) {
+                            std::fprintf(stderr,
+                                "[APPGL_VTXTAB] buf0 loc=%u off=%zu glType=0x%04X cc=%d int=%d\n",
+                                (unsigned)l.location, (size_t)l.offset,
+                                (unsigned)l.glType, (int)l.glComponentCount,
+                                (int)l.glIsInteger);
+                        }
+                        for (std::size_t ei = 0; ei < info.extraVertexBuffers.size(); ++ei) {
+                            for (const auto& l : info.extraVertexBuffers[ei].attributes) {
+                                std::fprintf(stderr,
+                                    "[APPGL_VTXTAB] buf%zu loc=%u off=%zu glType=0x%04X cc=%d int=%d\n",
+                                    ei + 1, (unsigned)l.location, (size_t)l.offset,
+                                    (unsigned)l.glType, (int)l.glComponentCount,
+                                    (int)l.glIsInteger);
+                            }
+                        }
+                    }
+                }
                 for (const auto& input : info.vertexReflection->vertexInputs) {
                     // Determine which Metal buffer this attribute lives in.
                     NSUInteger metalBuf = 0;
@@ -9487,6 +9509,31 @@ struct MetalFrameGraph::Impl {
                         format = glTypeToMTLFormatFallback(input.type);
                     }
 
+                    // APPGL_TRACE_VERTEX_FORMAT: which branch actually chose this
+                    // attribute's format, and from what inputs. Matching a Metal
+                    // validation error to a plausible switch statement is not
+                    // attribution -- this prints the branch that ran.
+                    static const bool traceVertexFormat =
+                        std::getenv("APPGL_TRACE_VERTEX_FORMAT") != nullptr;
+                    if (traceVertexFormat) {
+                        std::fprintf(stderr,
+                            "[APPGL_VTXFMT] name=%s mslLoc=%u srcLoc=%u fp64=%d "
+                            "shaderType=0x%04X branch=%s vaoType=0x%04X cc=%d "
+                            "integer=%d norm=%d -> mtlFormat=%u attrOffset=%llu\n",
+                            input.name.c_str(),
+                            (unsigned)input.location,
+                            (unsigned)input.sourceLocation,
+                            (int)input.containsFp64,
+                            (unsigned)input.type,
+                            (matched != nullptr && matched->glType != 0)
+                                ? "vaoTypeToMTLFormat" : "glTypeToMTLFormatFallback",
+                            matched != nullptr ? (unsigned)matched->glType : 0u,
+                            matched != nullptr ? (int)matched->glComponentCount : -1,
+                            matched != nullptr ? (int)matched->glIsInteger : -1,
+                            matched != nullptr ? (int)matched->glNormalized : -1,
+                            (unsigned)format,
+                            (unsigned long long)attrOffset);
+                    }
                     vertexDescriptor.attributes[input.location].format = format;
                     vertexDescriptor.attributes[input.location].offset = attrOffset;
                     vertexDescriptor.attributes[input.location].bufferIndex = metalBuf;
