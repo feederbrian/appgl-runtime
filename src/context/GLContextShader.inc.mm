@@ -453,20 +453,37 @@ bool GLContext::setUniformMatrix(GLint location, GLint rows, GLint cols, GLsizei
                                        values)) {
         return true;
     }
-    const std::size_t elements = static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols) *
-                                 static_cast<std::size_t>(std::max<GLsizei>(count, 1));
-    slot->floats.assign(elements, 0.0f);
+    // A matrix uniform ARRAY element must be written at its own offset. The slot
+    // holds the whole array, and `ref.elementIndex` says which element this
+    // location names -- resolved above and, until now, discarded. `assign()`
+    // then shrank the slot to a single matrix and the write landed at index 0,
+    // so every glUniformMatrix*fv into u[k] overwrote element 0 and zeroed its
+    // siblings: last write wins, the rest read as zero. The fp64 sibling
+    // setUniformDoubleMatrix already does this correctly, and
+    // setUniformScalarVector carries the comment explaining why ("preserve
+    // existing values ... so per-element writes don't wipe siblings"); only the
+    // float matrix path was missed. resize() rather than assign() because GL
+    // uniforms persist across writes -- zeroing untouched elements is the bug.
+    const GLint remaining = std::max<GLint>(ref.arraySize - ref.elementIndex, 1);
+    const GLsizei effCount = std::min<GLsizei>(std::max<GLsizei>(count, 1), remaining);
+    const std::size_t matrixElements = static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols);
+    const std::size_t elements = matrixElements * static_cast<std::size_t>(effCount);
+    const std::size_t fullCount = matrixElements * static_cast<std::size_t>(std::max<GLint>(ref.arraySize, 1));
+    const std::size_t writeOffset = matrixElements * static_cast<std::size_t>(ref.elementIndex);
+    if (slot->floats.size() < fullCount) {
+        slot->floats.resize(fullCount, 0.0f);
+    }
     if (transpose == GL_FALSE) {
-        std::memcpy(slot->floats.data(), values, elements * sizeof(GLfloat));
+        std::memcpy(slot->floats.data() + writeOffset, values, elements * sizeof(GLfloat));
     } else {
-        const std::size_t matrixElements = static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols);
-        for (GLsizei m = 0; m < std::max<GLsizei>(count, 1); ++m) {
+        for (GLsizei m = 0; m < effCount; ++m) {
             for (GLint r = 0; r < rows; ++r) {
                 for (GLint c = 0; c < cols; ++c) {
                     const std::size_t srcIndex = static_cast<std::size_t>(m) * matrixElements +
                                                  static_cast<std::size_t>(r) * static_cast<std::size_t>(cols) +
                                                  static_cast<std::size_t>(c);
-                    const std::size_t dstIndex = static_cast<std::size_t>(m) * matrixElements +
+                    const std::size_t dstIndex = writeOffset +
+                                                 static_cast<std::size_t>(m) * matrixElements +
                                                  static_cast<std::size_t>(c) * static_cast<std::size_t>(rows) +
                                                  static_cast<std::size_t>(r);
                     slot->floats[dstIndex] = values[srcIndex];
@@ -832,17 +849,34 @@ bool GLContext::setUniformMatrixForProgram(GLuint program, GLint location, GLint
                                               values)) {
         return true;
     }
-    const std::size_t elements = static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols) * static_cast<std::size_t>(std::max<GLsizei>(count, 1));
-    slot->floats.assign(elements, 0.0f);
+    // A matrix uniform ARRAY element must be written at its own offset. The slot
+    // holds the whole array, and `ref.elementIndex` says which element this
+    // location names -- resolved above and, until now, discarded. `assign()`
+    // then shrank the slot to a single matrix and the write landed at index 0,
+    // so every glUniformMatrix*fv into u[k] overwrote element 0 and zeroed its
+    // siblings: last write wins, the rest read as zero. The fp64 sibling
+    // setUniformDoubleMatrix already does this correctly, and
+    // setUniformScalarVector carries the comment explaining why ("preserve
+    // existing values ... so per-element writes don't wipe siblings"); only the
+    // float matrix path was missed. resize() rather than assign() because GL
+    // uniforms persist across writes -- zeroing untouched elements is the bug.
+    const GLint remaining = std::max<GLint>(ref.arraySize - ref.elementIndex, 1);
+    const GLsizei effCount = std::min<GLsizei>(std::max<GLsizei>(count, 1), remaining);
+    const std::size_t matrixElements = static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols);
+    const std::size_t elements = matrixElements * static_cast<std::size_t>(effCount);
+    const std::size_t fullCount = matrixElements * static_cast<std::size_t>(std::max<GLint>(ref.arraySize, 1));
+    const std::size_t writeOffset = matrixElements * static_cast<std::size_t>(ref.elementIndex);
+    if (slot->floats.size() < fullCount) {
+        slot->floats.resize(fullCount, 0.0f);
+    }
     if (transpose == GL_FALSE) {
-        std::memcpy(slot->floats.data(), values, elements * sizeof(GLfloat));
+        std::memcpy(slot->floats.data() + writeOffset, values, elements * sizeof(GLfloat));
     } else {
-        const std::size_t matrixElements = static_cast<std::size_t>(rows) * static_cast<std::size_t>(cols);
-        for (GLsizei m = 0; m < std::max<GLsizei>(count, 1); ++m) {
+        for (GLsizei m = 0; m < effCount; ++m) {
             for (GLint r = 0; r < rows; ++r) {
                 for (GLint c = 0; c < cols; ++c) {
                     const std::size_t srcIndex = static_cast<std::size_t>(m) * matrixElements + static_cast<std::size_t>(r) * static_cast<std::size_t>(cols) + static_cast<std::size_t>(c);
-                    const std::size_t dstIndex = static_cast<std::size_t>(m) * matrixElements + static_cast<std::size_t>(c) * static_cast<std::size_t>(rows) + static_cast<std::size_t>(r);
+                    const std::size_t dstIndex = writeOffset + static_cast<std::size_t>(m) * matrixElements + static_cast<std::size_t>(c) * static_cast<std::size_t>(rows) + static_cast<std::size_t>(r);
                     slot->floats[dstIndex] = values[srcIndex];
                 }
             }
