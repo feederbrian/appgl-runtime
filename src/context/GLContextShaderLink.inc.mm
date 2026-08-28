@@ -5998,18 +5998,29 @@ bool GLContext::linkProgram(GLuint program) {
             if (it != locationsByName.end()) {
                 GLuint sourceDelta = 0;
                 GLuint metalDelta = 0;
-                if (resolvedViaBaseName) {
-                    const std::string base = baseNameOf(input.name);
-                    const auto src = minSourceByBase.find(base);
-                    if (src != minSourceByBase.end() &&
-                        input.sourceLocation >= src->second) {
-                        sourceDelta = input.sourceLocation - src->second;
-                    }
-                    const auto metal = minMetalByBase.find(base);
-                    if (metal != minMetalByBase.end() &&
-                        input.location >= metal->second) {
-                        metalDelta = input.location - metal->second;
-                    }
+                // The offset within the aggregate must be preserved however the
+                // name resolved, not only via the base name. An ARRAY element is
+                // reflected as `value1[0]`, `value1[1]`, so it misses the exact
+                // lookup and falls back to the base name -- but a MATRIX's
+                // columns all carry the plain name (the translator appends the
+                // subscript only when arrayCount > 1), so `value1` matches
+                // exactly, `resolvedViaBaseName` stays false, and every column
+                // collapses onto the base location. That is the exact collapse
+                // this function was written to prevent, reached by the other
+                // door. The delta is 0 for a scalar -- it is the only entry
+                // under its base name -- so unconditional computation leaves
+                // non-aggregate inputs untouched.
+                (void)resolvedViaBaseName;
+                const std::string base = baseNameOf(input.name);
+                const auto src = minSourceByBase.find(base);
+                if (src != minSourceByBase.end() &&
+                    input.sourceLocation >= src->second) {
+                    sourceDelta = input.sourceLocation - src->second;
+                }
+                const auto metal = minMetalByBase.find(base);
+                if (metal != minMetalByBase.end() &&
+                    input.location >= metal->second) {
+                    metalDelta = input.location - metal->second;
                 }
                 if (hasCompatSynthesizedVertexAttribLocations) {
                     input.location = it->second + metalDelta;
