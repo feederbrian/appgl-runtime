@@ -214,7 +214,25 @@ void GLContext::setDepthRange(GLdouble nearValue, GLdouble farValue) {
 }
 
 #elif defined(APPGL_GLCONTEXT_STATE_VIEWPORT_ARRAY)
+static bool viewportArraySpanSafeForDisplayListPayloadCapture(GLCapabilities* caps, GLuint first, GLsizei count) {
+    if (count < 0) {
+        return false;
+    }
+    const GLint64 maxVp = queryMaxViewports(caps);
+    const GLint64 first64 = static_cast<GLint64>(first);
+    if (first64 > maxVp) {
+        return false;
+    }
+    return static_cast<GLint64>(count) <= maxVp - first64;
+}
+
 void GLContext::setViewportIndexed(GLuint index, GLfloat x, GLfloat y, GLfloat w, GLfloat h) {
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying &&
+        recordDisplayListCallback([index, x, y, w, h](GLContext& replayContext) {
+            replayContext.setViewportIndexed(index, x, y, w, h);
+        })) {
+        return;
+    }
     if (static_cast<GLint64>(index) >= queryMaxViewports(impl_->capabilities.get())) {
         pushError(GL_INVALID_VALUE);
         return;
@@ -228,6 +246,20 @@ void GLContext::setViewportIndexed(GLuint index, GLfloat x, GLfloat y, GLfloat w
 }
 
 void GLContext::setViewportArray(GLuint first, GLsizei count, const GLfloat* v) {
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
+        std::vector<GLfloat> captured;
+        if (viewportArraySpanSafeForDisplayListPayloadCapture(
+                impl_->capabilities.get(), first, count) &&
+            v != nullptr && count > 0) {
+            captured.assign(v, v + static_cast<std::size_t>(count) * 4u);
+        }
+        if (recordDisplayListCallback([first, count, captured](GLContext& replayContext) {
+                replayContext.setViewportArray(
+                    first, count, captured.empty() ? nullptr : captured.data());
+            })) {
+            return;
+        }
+    }
     if (count < 0) { pushError(GL_INVALID_VALUE); return; }
     const GLint64 maxVp = queryMaxViewports(impl_->capabilities.get());
     if (static_cast<GLint64>(first) + static_cast<GLint64>(count) > maxVp) {
@@ -258,6 +290,12 @@ void GLContext::setViewportArray(GLuint first, GLsizei count, const GLfloat* v) 
 }
 
 void GLContext::setScissorIndexed(GLuint index, GLint left, GLint bottom, GLsizei width, GLsizei height) {
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying &&
+        recordDisplayListCallback([index, left, bottom, width, height](GLContext& replayContext) {
+            replayContext.setScissorIndexed(index, left, bottom, width, height);
+        })) {
+        return;
+    }
     if (static_cast<GLint64>(index) >= queryMaxViewports(impl_->capabilities.get())) {
         pushError(GL_INVALID_VALUE);
         return;
@@ -270,6 +308,20 @@ void GLContext::setScissorIndexed(GLuint index, GLint left, GLint bottom, GLsize
 }
 
 void GLContext::setScissorArray(GLuint first, GLsizei count, const GLint* v) {
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
+        std::vector<GLint> captured;
+        if (viewportArraySpanSafeForDisplayListPayloadCapture(
+                impl_->capabilities.get(), first, count) &&
+            v != nullptr && count > 0) {
+            captured.assign(v, v + static_cast<std::size_t>(count) * 4u);
+        }
+        if (recordDisplayListCallback([first, count, captured](GLContext& replayContext) {
+                replayContext.setScissorArray(
+                    first, count, captured.empty() ? nullptr : captured.data());
+            })) {
+            return;
+        }
+    }
     if (count < 0) { pushError(GL_INVALID_VALUE); return; }
     const GLint64 maxVp = queryMaxViewports(impl_->capabilities.get());
     if (static_cast<GLint64>(first) + static_cast<GLint64>(count) > maxVp) {
@@ -288,6 +340,12 @@ void GLContext::setScissorArray(GLuint first, GLsizei count, const GLint* v) {
 }
 
 void GLContext::setDepthRangeIndexed(GLuint index, GLdouble nearVal, GLdouble farVal) {
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying &&
+        recordDisplayListCallback([index, nearVal, farVal](GLContext& replayContext) {
+            replayContext.setDepthRangeIndexed(index, nearVal, farVal);
+        })) {
+        return;
+    }
     if (static_cast<GLint64>(index) >= queryMaxViewports(impl_->capabilities.get())) {
         pushError(GL_INVALID_VALUE);
         return;
@@ -296,6 +354,20 @@ void GLContext::setDepthRangeIndexed(GLuint index, GLdouble nearVal, GLdouble fa
 }
 
 void GLContext::setDepthRangeArray(GLuint first, GLsizei count, const GLdouble* v) {
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
+        std::vector<GLdouble> captured;
+        if (viewportArraySpanSafeForDisplayListPayloadCapture(
+                impl_->capabilities.get(), first, count) &&
+            v != nullptr && count > 0) {
+            captured.assign(v, v + static_cast<std::size_t>(count) * 2u);
+        }
+        if (recordDisplayListCallback([first, count, captured](GLContext& replayContext) {
+                replayContext.setDepthRangeArray(
+                    first, count, captured.empty() ? nullptr : captured.data());
+            })) {
+            return;
+        }
+    }
     if (count < 0) { pushError(GL_INVALID_VALUE); return; }
     const GLint64 maxVp = queryMaxViewports(impl_->capabilities.get());
     if (static_cast<GLint64>(first) + static_cast<GLint64>(count) > maxVp) {

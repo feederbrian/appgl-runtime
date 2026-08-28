@@ -9470,6 +9470,13 @@ void APIENTRY glViewportArrayv(GLuint first, GLsizei count, const GLfloat* v) {
     auto* context = requireCurrentContext("glViewportArrayv");
     if (context == nullptr) return;
     if (count < 0) {
+        if (context->recordDisplayListCallback([](GLContext& replayContext) {
+                recordValidationError(&replayContext, "glViewportArrayv",
+                                      GL_INVALID_VALUE,
+                                      "count must be non-negative");
+            })) {
+            return;
+        }
         recordValidationError(context, "glViewportArrayv", GL_INVALID_VALUE, "count must be non-negative");
         return;
     }
@@ -9502,6 +9509,13 @@ void APIENTRY glScissorArrayv(GLuint first, GLsizei count, const GLint* v) {
     auto* context = requireCurrentContext("glScissorArrayv");
     if (context == nullptr) return;
     if (count < 0) {
+        if (context->recordDisplayListCallback([](GLContext& replayContext) {
+                recordValidationError(&replayContext, "glScissorArrayv",
+                                      GL_INVALID_VALUE,
+                                      "count must be non-negative");
+            })) {
+            return;
+        }
         recordValidationError(context, "glScissorArrayv", GL_INVALID_VALUE, "count must be non-negative");
         return;
     }
@@ -9514,6 +9528,13 @@ void APIENTRY glScissorIndexed(GLuint index, GLint left, GLint bottom, GLsizei w
     auto* context = requireCurrentContext("glScissorIndexed");
     if (context == nullptr) return;
     if (width < 0 || height < 0) {
+        if (context->recordDisplayListCallback([](GLContext& replayContext) {
+                recordValidationError(&replayContext, "glScissorIndexed",
+                                      GL_INVALID_VALUE,
+                                      "width and height must be non-negative");
+            })) {
+            return;
+        }
         recordValidationError(context, "glScissorIndexed", GL_INVALID_VALUE, "width and height must be non-negative");
         return;
     }
@@ -9538,6 +9559,13 @@ void APIENTRY glDepthRangeArrayv(GLuint first, GLsizei count, const GLdouble* v)
     auto* context = requireCurrentContext("glDepthRangeArrayv");
     if (context == nullptr) return;
     if (count < 0) {
+        if (context->recordDisplayListCallback([](GLContext& replayContext) {
+                recordValidationError(&replayContext, "glDepthRangeArrayv",
+                                      GL_INVALID_VALUE,
+                                      "count must be non-negative");
+            })) {
+            return;
+        }
         recordValidationError(context, "glDepthRangeArrayv", GL_INVALID_VALUE, "count must be non-negative");
         return;
     }

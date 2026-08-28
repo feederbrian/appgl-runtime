@@ -154,6 +154,16 @@ bool isImplementationInternalUniformLocation(
 }  // namespace
 
 bool GLContext::useProgram(GLuint program) {
+    // Store the name, not an object pointer or the current executable. Compile
+    // alone must not bind/delete/reset anything; replay revalidates the object
+    // and the then-current transform-feedback state through this same method.
+    // The callback helper executes neither during capture nor during replay:
+    // COMPILE_AND_EXECUTE falls through exactly once, and replay cannot recapture.
+    if (recordDisplayListCallback([program](GLContext& replayContext) {
+            (void)replayContext.useProgram(program);
+        })) {
+        return true;
+    }
     if (immediateModeActiveCompat()) {
         pushError(GL_INVALID_OPERATION);
         return false;

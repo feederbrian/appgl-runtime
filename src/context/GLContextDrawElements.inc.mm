@@ -1099,41 +1099,106 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
             GLBufferObject* vbo = (vaoLayout.primaryBufferName != 0)
                 ? impl_->objects->buffers().get(vaoLayout.primaryBufferName)
                 : nullptr;
-            if (vbo == nullptr) {
+            AppGLGenericClientSnapshot clientSnapshot;
+            const auto clientSnapshotIndicesReady = [&]() {
+                if (drawElementsIndexPtr == nullptr || drawElementsCount <= 0) {
+                    return false;
+                }
+                if (elementBuffer != nullptr) {
+                    // The snapshot and a direct native EBO bind must agree
+                    // on the index values. Do not trust a stale CPU shadow
+                    // after GPU authorship or while native mapping is live.
+                    if (elementBuffer->producerPending.hasAny(kProducerAll) ||
+                        elementBuffer->gpuAuthoredSinceCpuWrite ||
+                        elementBuffer->mapped) {
+                        return false;
+                    }
+                    const std::size_t elementBytes = type == GL_UNSIGNED_BYTE
+                        ? sizeof(GLubyte) : (type == GL_UNSIGNED_SHORT
+                            ? sizeof(GLushort) : sizeof(GLuint));
+                    if (indexOffset > elementBuffer->shadowBytes.size() ||
+                        static_cast<std::size_t>(count) >
+                            (elementBuffer->shadowBytes.size() - indexOffset) / elementBytes) {
+                        return false;
+                    }
+                }
+                std::uint32_t restartValue = 0;
+                if (usePrimitiveRestartIndices ||
+                    !primitiveRestartValueForIndexedDraw(
+                        *impl_->state, type, restartValue)) {
+                    return true;
+                }
+                // Expansion can decline an unsupported segmented topology.
+                // Never fetch its remaining marker as a real client vertex;
+                // use the original index type's marker after UBYTE widening.
+                for (GLsizei i = 0; i < drawElementsCount; ++i) {
+                    if (readElementIndexU32(
+                            drawElementsIndexPtr, drawElementsIndexType, i) == restartValue) {
+                        return false;
+                    }
+                }
+                return true;
+            };
+            const bool useClientSnapshot = vbo == nullptr &&
+                !program->gsPresent && !program->hasTessellation &&
+                !program->geometryEmulated && !program->tessellationEmulated &&
+                !program->tessellationInterpreted &&
+                !program->vertexSsboEmulatedDraw &&
+                !program->needsCullDistancePrepass &&
+                !isTransformFeedbackActive() &&
+                clientSnapshotIndicesReady() &&
+                appglBuildGenericClientSnapshot(
+                    *program, *vao,
+                    impl_->immediateDoubleAttribs.data(),
+                    impl_->immediateDoubleAttribs.size(),
+                    0, drawElementsCount, drawElementsIndexPtr,
+                    drawElementsIndexType, clientSnapshot);
+            if (vbo == nullptr && !useClientSnapshot) {
                 reportTranslatedFallbackOnce(program, programName,
                     TranslatedFallbackGate::NullVBO, "drawElements",
                     vaoName, vao->attributes.size(), vaoLayout.primaryBufferName, 0);
-            } else if (vbo->shadowBytes.empty()) {
+            } else if (vbo != nullptr && vbo->shadowBytes.empty()) {
                 reportTranslatedFallbackOnce(program, programName,
                     TranslatedFallbackGate::ShadowBytesEmpty, "drawElements",
                     vaoName, vao->attributes.size(), vaoLayout.primaryBufferName, 0);
             }
             drawProfile.mark(GLDrawProfileBucket::VboResolve);
-            if (vbo != nullptr && !vbo->shadowBytes.empty()) {
-                const std::size_t posStride = vaoLayout.primaryStride;
-                const std::size_t startOff = vaoLayout.primaryBaseOffset;
+            if (useClientSnapshot || (vbo != nullptr && !vbo->shadowBytes.empty())) {
+                const std::size_t posStride = useClientSnapshot
+                    ? clientSnapshot.vertexStride : vaoLayout.primaryStride;
+                const std::size_t startOff = useClientSnapshot
+                    ? 0u : vaoLayout.primaryBaseOffset;
+                const auto* vertexData = useClientSnapshot
+                    ? clientSnapshot.vertexBytes.data() : vbo->shadowBytes.data();
+                const std::size_t vertexDataSize = useClientSnapshot
+                    ? clientSnapshot.vertexBytes.size() : vbo->shadowBytes.size();
 
-                if (startOff > vbo->shadowBytes.size()) {
+                if (startOff > vertexDataSize) {
                     reportTranslatedFallbackOnce(program, programName,
                         TranslatedFallbackGate::OffsetOverflow, "drawElements",
                         vaoName, vao->attributes.size(), vaoLayout.primaryBufferName,
-                        vbo->shadowBytes.size());
+                        vertexDataSize);
                 }
-                if (startOff <= vbo->shadowBytes.size()) {
+                if (startOff <= vertexDataSize) {
                     TranslatedDrawInfo& tdi = reusableTranslatedDrawInfo();
                     tdi.mode = drawElementsMode;
                     tdi.vertexCount = drawElementsCount;
-                    tdi.vertexData = vbo->shadowBytes.data() + startOff;
-                    tdi.vertexDataByteCount = vbo->shadowBytes.size() - startOff;
+                    tdi.vertexData = vertexData + startOff;
+                    tdi.vertexDataByteCount = vertexDataSize - startOff;
                     tdi.vertexStride = posStride;
                     // OPT-5: pass pre-uploaded Metal buffer for direct bind.
-                    tdi.metalVertexBuffer = vbo->metalBuffer;
-                    if (impl_->frameGraph != nullptr) {
+                    tdi.metalVertexBuffer = useClientSnapshot
+                        ? nullptr : vbo->metalBuffer;
+                    if (vbo != nullptr && impl_->frameGraph != nullptr) {
                         vbo->liveBindSubmitIndex =
                             impl_->frameGraph->openCommandBufferSubmitIndex();
                     }
                     tdi.metalVertexBufferOffset = startOff;
-                    tdi.glVertexBuffer = vaoLayout.primaryBufferName;
+                    tdi.glVertexBuffer = useClientSnapshot
+                        ? 0u : vaoLayout.primaryBufferName;
+                    // The snapshot retains the original logical element slots.
+                    // Keep the restart-expanded index stream, not a dense
+                    // non-indexed replacement that would change gl_VertexID.
                     tdi.indices = drawElementsIndexPtr;
                     tdi.indexCount = drawElementsCount;
                     tdi.indexType = drawElementsIndexType;
@@ -1190,10 +1255,15 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                         program->pipelineEmulationFragmentProgram;
                     drawProfile.mark(GLDrawProfileBucket::ShaderState);
 
-                    applyCachedVertexArrayLayout(
-                        vaoLayout, *impl_->objects, tdi, 0,
-                        false, false, &impl_->coldPathProfile,
-                        impl_->frameGraph.get());
+                    if (useClientSnapshot) {
+                        tdi.vertexAttributeLayouts =
+                            std::move(clientSnapshot.layouts);
+                    } else {
+                        applyCachedVertexArrayLayout(
+                            vaoLayout, *impl_->objects, tdi, 0,
+                            false, false, &impl_->coldPathProfile,
+                            impl_->frameGraph.get());
+                    }
                     drawProfile.mark(GLDrawProfileBucket::VertexLayout);
 
                     logStateResolveCostClass(
@@ -1260,7 +1330,9 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                     const TranslatedDrawPreflightSnapshot preflight =
                         makeTranslatedDrawPreflightSnapshot(
                             vaoName, vao,
-                            /*genericVertexAttributesPrepared=*/false);
+                            // The shared snapshot includes disabled inputs
+                            // from current per-context generic values as well.
+                            /*genericVertexAttributesPrepared=*/useClientSnapshot);
                     const bool ok = impl_->encodeTranslatedDrawAndMarkFbo(
                         tdi, &preflight);
                     drawProfile.resetCursor();
@@ -1270,7 +1342,7 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                     if (reportTranslatedFallbackOnce(program, programName,
                             TranslatedFallbackGate::EncodeFailed, "drawElements",
                             vaoName, vao->attributes.size(), vaoLayout.primaryBufferName,
-                            vbo->shadowBytes.size())) {
+                            vertexDataSize)) {
                         recordPipelineBuildFailureOnce(program, programName, pipelineBuildError);
                     }
                     // Fall through to solid-color path on failure.

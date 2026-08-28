@@ -1557,6 +1557,12 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
                         // warm arms, invisible on untextured quads).
                         tdi.sampledTextureNames.clear();
                         impl_->resolveSamplerBindings(*program, tdi);
+                        // Coherent maps, unmaps, and rename-on-write can
+                        // change the concrete UBO source bytes/pointers without
+                        // changing the draw-prep memo's state key. Refresh UBOs
+                        // on memo hits as narrowly as the sampler refresh above,
+                        // preserving the existing SSBO/image/cache policy.
+                        impl_->resolveUBOBindings(*program, tdi);
                     } else {
                         impl_->resolveBindingConstructionForTranslatedDraw(
                             *program, tdi, bindingConstructionUniformPackUs);

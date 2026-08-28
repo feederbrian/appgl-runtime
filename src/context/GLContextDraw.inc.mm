@@ -2,6 +2,7 @@
 // It contains GLContext draw-domain method definitions split out for navigation only.
 
 #if defined(APPGL_GLCONTEXT_DRAW_ARRAYS)
+#include "GLContextGenericClientSnapshot.inc.mm"
 #include "GLContextDrawArrays.inc.mm"
 
 #elif defined(APPGL_GLCONTEXT_DRAW_ELEMENTS)

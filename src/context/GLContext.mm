@@ -22852,6 +22852,14 @@ struct GLContext::Impl {
 
                     const std::uint8_t* dataPtr = bufObj->shadowBytes.data();
                     std::size_t dataSize = bufObj->shadowBytes.size();
+                    if (bufObj->mapped && bufObj->mapPointer != nullptr &&
+                        (bufObj->mapAccessFlags & GL_MAP_WRITE_BIT) != 0 &&
+                        (bufObj->mapAccessFlags & GL_MAP_PERSISTENT_BIT) != 0 &&
+                        (bufObj->mapAccessFlags & GL_MAP_COHERENT_BIT) != 0) {
+                        if (const std::uint8_t* currentContents = readableBufferContents(*bufObj)) {
+                            dataPtr = currentContents;
+                        }
+                    }
 
                     if (binding.offset > 0) {
                         if (static_cast<std::size_t>(binding.offset) >= dataSize) continue;
