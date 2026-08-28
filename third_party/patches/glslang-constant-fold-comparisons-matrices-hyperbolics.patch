@@ -1,0 +1,159 @@
+diff --git a/glslang/MachineIndependent/Constant.cpp b/glslang/MachineIndependent/Constant.cpp
+index d6528b7..f54612a 100644
+--- a/glslang/MachineIndependent/Constant.cpp
++++ b/glslang/MachineIndependent/Constant.cpp
+@@ -344,11 +344,17 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TIntermTyped* right
+         returnType.shallowCopy(constBool);
+         break;
+     case EOpEqual:
+-        newConstArray[0].setBConst(rightNode->getConstArray() == leftUnionArray);
+-        returnType.shallowCopy(constBool);
+-        break;
+     case EOpNotEqual:
+-        newConstArray[0].setBConst(rightNode->getConstArray() != leftUnionArray);
++        // The result is a scalar bool, so its constant array must be one
++        // component wide -- newConstArray was sized from the operands, which for
++        // vector and matrix operands is wider. Leaving it wide makes any later
++        // comparison of this result compare arrays of different sizes, which
++        // std::vector's operator== reports as unequal: (v == v) == true folds
++        // to false.
++        newConstArray = TConstUnionArray(1);
++        newConstArray[0].setBConst(op == EOpEqual
++                                   ? rightNode->getConstArray() == leftUnionArray
++                                   : rightNode->getConstArray() != leftUnionArray);
+         returnType.shallowCopy(constBool);
+         break;
+ 
+@@ -362,6 +368,47 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TIntermTyped* right
+     return newNode;
+ }
+ 
++namespace {
++
++// Matrices are stored column-major: element (row r, column c) of a matCxR sits
++// at index c * R + r. These helpers work on that flat layout so determinant(),
++// inverse() and transpose() can be constant folded.
++
++double matMinor(const double* m, int n, int skipRow, int skipCol);
++
++double matDeterminantN(const double* m, int n)
++{
++    if (n == 1)
++        return m[0];
++    if (n == 2)
++        return m[0] * m[3] - m[2] * m[1];
++    double det = 0.0;
++    for (int c = 0; c < n; ++c) {
++        // expand along row 0; element (0, c) is at c * n
++        double sign = (c % 2 == 0) ? 1.0 : -1.0;
++        det += sign * m[c * n] * matMinor(m, n, 0, c);
++    }
++    return det;
++}
++
++double matMinor(const double* m, int n, int skipRow, int skipCol)
++{
++    double sub[16];
++    int k = 0;
++    for (int c = 0; c < n; ++c) {
++        if (c == skipCol)
++            continue;
++        for (int r = 0; r < n; ++r) {
++            if (r == skipRow)
++                continue;
++            sub[k++] = m[c * n + r];
++        }
++    }
++    return matDeterminantN(sub, n - 1);
++}
++
++} // anonymous namespace
++
+ //
+ // Do single unary node folding
+ //
+@@ -411,6 +458,8 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+     case EOpUnpack16:
+     case EOpUnpack8:
+     case EOpNormalize:
++    case EOpTranspose:
++    case EOpMatrixInverse:
+         componentWise = false;
+         resultSize = objectSize;
+         break;
+@@ -480,7 +529,45 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+     case EOpDeterminant:
+     case EOpMatrixInverse:
+     case EOpTranspose:
+-        return nullptr;
++    {
++        const int cols = getType().getMatrixCols();
++        const int rows = getType().getMatrixRows();
++        if (cols < 2 || cols > 4 || rows < 2 || rows > 4)
++            return nullptr;
++        double m[16];
++        for (int i = 0; i < objectSize; ++i)
++            m[i] = unionArray[i].getDConst();
++
++        if (op == EOpTranspose) {
++            // transpose(matCxR) is a matRxC: result column c, row r is the
++            // source column r, row c.
++            for (int c = 0; c < rows; ++c)
++                for (int r = 0; r < cols; ++r)
++                    newConstArray[c * cols + r].setDConst(m[r * rows + c]);
++            break;
++        }
++
++        // determinant() and inverse() are defined only on square matrices.
++        if (cols != rows)
++            return nullptr;
++        const int n = cols;
++        const double det = matDeterminantN(m, n);
++        if (op == EOpDeterminant) {
++            newConstArray[0].setDConst(det);
++            break;
++        }
++        if (det == 0.0)
++            return nullptr;                 // leave a singular matrix to run time
++        // inverse = adjugate / det; adjugate is the transposed cofactor matrix,
++        // so result (row r, column c) takes the cofactor at (row c, column r).
++        for (int c = 0; c < n; ++c) {
++            for (int r = 0; r < n; ++r) {
++                double sign = ((c + r) % 2 == 0) ? 1.0 : -1.0;
++                newConstArray[c * n + r].setDConst(sign * matMinor(m, n, c, r) / det);
++            }
++        }
++        break;
++    }
+ 
+     default:
+         assert(componentWise);
+@@ -818,14 +905,26 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+         case EOpConstructReference:
+             newConstArray[i].setU64Const(unionArray[i].getU64Const()); break;
+ 
+-        // TODO: 3.0 Functionality: unary constant folding: the rest of the ops have to be fleshed out
+-
+         case EOpSinh:
++            newConstArray[i].setDConst(sinh(unionArray[i].getDConst()));
++            break;
+         case EOpCosh:
++            newConstArray[i].setDConst(cosh(unionArray[i].getDConst()));
++            break;
+         case EOpTanh:
++            newConstArray[i].setDConst(tanh(unionArray[i].getDConst()));
++            break;
+         case EOpAsinh:
++            newConstArray[i].setDConst(asinh(unionArray[i].getDConst()));
++            break;
+         case EOpAcosh:
++            newConstArray[i].setDConst(acosh(unionArray[i].getDConst()));
++            break;
+         case EOpAtanh:
++            newConstArray[i].setDConst(atanh(unionArray[i].getDConst()));
++            break;
++
++        // TODO: 3.0 Functionality: unary constant folding: the rest of the ops have to be fleshed out
+ 
+         case EOpFloatBitsToInt:
+         case EOpFloatBitsToUint:

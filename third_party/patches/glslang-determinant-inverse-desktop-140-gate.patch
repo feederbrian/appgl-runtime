@@ -1,0 +1,15 @@
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -1754,8 +1754,10 @@
+ 
+             "\n");
+ 
+-        // 150 is correct for both ES and desktop
+-        if (version >= 150) {
++        // Desktop GLSL added determinant() and inverse() in 1.40, not 1.50. ES
++        // version numbers step 100 -> 300, so one >= 140 test is right for both:
++        // it still excludes ES 100 and still includes ES 300 and up.
++        if (version >= 140) {
+             commonBuiltins.append(
+                 "float determinant(mat2 m);"
+                 "float determinant(mat3 m);"
