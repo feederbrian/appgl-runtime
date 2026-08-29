@@ -142,8 +142,12 @@ static bool appglBuildGenericClientSnapshot(
         return false;
     }
 
-    // Check every active source address before reading any client attributes.
-    // Only referenced indices are later read; unused prefix/holes are zeros.
+    // Guard the ADDRESS ARITHMETIC for every active source, before reading any
+    // client attributes: base + maxIndex * stride + bytes must not wrap. This is
+    // deliberately not a bounds check -- a GL client array is a bare pointer with
+    // no length, so the driver cannot know its extent, and no check here can make
+    // an over-long draw safe. Only referenced indices are later read; unused
+    // prefix and holes stay zero.
     for (const auto& attribute : attributes) {
         if (!attribute.state->enabled) {
             continue;

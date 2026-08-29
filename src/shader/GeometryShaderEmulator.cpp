@@ -4642,7 +4642,11 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
         // Signed-integer abs()/sign(). OpExtInst is blanket-allowed by the
         // link-time gate without inspecting the GLSL.std.450 operand, so these
         // passed the gate and then bailed per-draw at the default below.
-        case ::GLSLstd450SAbs:    return signedUnaryMap([](std::int32_t x) { return x < 0 ? -x : x; });
+        // Negate through the unsigned type: -x is undefined for INT32_MIN, and a
+        // geometry shader reaching this interpreter is untrusted input. The wrap
+        // is what the hardware does and what the sibling SSign already relies on.
+        case ::GLSLstd450SAbs:    return signedUnaryMap([](std::int32_t x) {
+            return x < 0 ? static_cast<std::int32_t>(0u - static_cast<std::uint32_t>(x)) : x; });
         case ::GLSLstd450SSign:   return signedUnaryMap([](std::int32_t x) { return static_cast<std::int32_t>((x > 0) - (x < 0)); });
         case ::GLSLstd450Floor:   return scalarMap([](float x) { return std::floor(x); });
         case ::GLSLstd450Ceil:    return scalarMap([](float x) { return std::ceil(x); });

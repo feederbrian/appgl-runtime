@@ -49309,8 +49309,16 @@ static void buildStageUniformBuffer(
                           entry.matPaddedStrideBytes;
             // Clamp to what the source actually carries rather than bailing to a
             // path that cannot pad: a short write must still land correctly.
+            // Start at this member's own slice of the source, exactly as the
+            // array-unpadding branch below does. A multidimensional or
+            // struct-member matrix array has a non-zero sourceElementOffset,
+            // and reading from 0 hands it the wrong elements.
+            const std::size_t srcElemBase =
+                entry.sourceElementOffset * matrixSrcBytes;
+            const std::size_t srcRemaining =
+                srcBytes > srcElemBase ? (srcBytes - srcElemBase) : 0u;
             const std::size_t availElems =
-                matrixSrcBytes > 0 ? (srcBytes / matrixSrcBytes) : 0u;
+                matrixSrcBytes > 0 ? (srcRemaining / matrixSrcBytes) : 0u;
             const std::size_t writeElems = std::min(elemCount, availElems);
             if (writeElems > 0) {
                 const int cols = entry.matPaddedCols;
@@ -49321,7 +49329,7 @@ static void buildStageUniformBuffer(
                             dst + elem * dstElemStride +
                                 static_cast<std::size_t>(col) *
                                     entry.matPaddedStrideBytes,
-                            srcBytesPtr + elem * matrixSrcBytes +
+                            srcBytesPtr + srcElemBase + elem * matrixSrcBytes +
                                 static_cast<std::size_t>(col) * columnBytes,
                             columnBytes);
                     }

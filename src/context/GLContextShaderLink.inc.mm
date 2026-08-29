@@ -9354,11 +9354,27 @@ bool GLContext::linkProgram(GLuint program) {
     // is how the true silent population is enumerated; it is off by default
     // because it costs those fallback rows.
     if (!stageTranslationFailures.empty()) {
+        // A reason can embed an OpName lifted verbatim out of application-supplied
+        // SPIR-V. glShaderBinary stores those words unvalidated, so the name may
+        // carry terminal escapes, newlines or megabytes of padding, and this text
+        // reaches both stderr and glGetProgramInfoLog. Reduce every reason to
+        // printable ASCII on one line, with a hard cap.
+        const auto sanitizeReason = [](const std::string& in) {
+            constexpr std::size_t kCap = 256;
+            std::string out;
+            out.reserve(std::min(in.size(), kCap) + 4);
+            for (char c : in) {
+                if (out.size() >= kCap) { out += "..."; break; }
+                const unsigned char u = static_cast<unsigned char>(c);
+                out += (u >= 0x20 && u <= 0x7E) ? c : '.';
+            }
+            return out;
+        };
         std::string diag = "[appgl] shader translation failed for " +
             std::to_string(stageTranslationFailures.size()) +
             " stage(s); draws using this program may be silently dropped:";
         for (const auto& reason : stageTranslationFailures) {
-            diag += "\n  " + reason;
+            diag += "\n  " + sanitizeReason(reason);
         }
         if (!programObject->linkLog.empty()) {
             programObject->linkLog += "\n";
@@ -9379,7 +9395,13 @@ bool GLContext::linkProgram(GLuint program) {
             return v != nullptr && *v != '\0' && *v != '0';
         }();
         if (failLinkOnTranslationFailure) {
+            // GL_LINK_STATUS is served from lastLinkSucceeded, not from `linked`
+            // (GLContextShaderProgramQuery.inc.mm:255). Clearing only `linked`
+            // left the program reporting a successful link while behaving as an
+            // unlinked one -- a worse state than either outcome. Clear both so
+            // the opt-in does what its name says.
             programObject->linked = false;
+            programObject->lastLinkSucceeded = false;
         }
     }
 
