@@ -48,6 +48,7 @@
 #include <chrono>
 #include <cmath>
 #include <csignal>
+#include <cstdarg>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -33568,21 +33569,145 @@ fragment float4 appgl_bptc_readback_fs(
             return false;
         };
 
+        // TEMPORARY DIAGNOSTIC (laneP, 2026-08-29). Env-gated with
+        // APPGL_LOG_DSBLIT=1; silent and branch-predictable otherwise.
+        static const bool kLogDSBlit =
+            (std::getenv("APPGL_LOG_DSBLIT") != nullptr);
+        auto dsBlitLog = [](const char* fmt, ...) {
+            if (!kLogDSBlit) return;
+            va_list ap; va_start(ap, fmt);
+            std::fprintf(stderr, "[appgl-dsblit] ");
+            std::vfprintf(stderr, fmt, ap);
+            std::fprintf(stderr, "\n");
+            va_end(ap);
+        };
+        auto dsBlitBail = [&](const char* why) {
+            dsBlitLog("BAIL %s", why);
+            return false;
+        };
+
         auto tryMetalExactDepthStencilBlit =
             [&](const GLFramebufferAttachment& srcAttachment,
                 const GLFramebufferAttachment& dstAttachment,
                 GLbitfield aspects) {
+            if (kLogDSBlit) {
+                const MetalAttachmentBlitView sv =
+                    resolveMetalAttachmentBlitView(srcAttachment);
+                const MetalAttachmentBlitView dv =
+                    resolveMetalAttachmentBlitView(dstAttachment);
+                dsBlitLog("ENTER aspects=0x%x srcKind=%d dstKind=%d "
+                          "srcTex=%d srcSamples=%lu srcFmt=%lu "
+                          "dstTex=%d dstSamples=%lu dstFmt=%lu "
+                          "needsScale=%d emptyWin=%d scissor=%d",
+                          aspects,
+                          (int)srcAttachment.kind, (int)dstAttachment.kind,
+                          sv.texture != nil ? 1 : 0,
+                          sv.texture != nil
+                              ? (unsigned long)sv.texture.sampleCount : 0UL,
+                          sv.texture != nil
+                              ? (unsigned long)sv.texture.pixelFormat : 0UL,
+                          dv.texture != nil ? 1 : 0,
+                          dv.texture != nil
+                              ? (unsigned long)dv.texture.sampleCount : 0UL,
+                          dv.texture != nil
+                              ? (unsigned long)dv.texture.pixelFormat : 0UL,
+                          needsScale ? 1 : 0, writeWindow.empty ? 1 : 0,
+                          state->isEnabled(GL_SCISSOR_TEST) ? 1 : 0);
+            }
             if (device == nil || commandQueue == nil || needsScale ||
                 writeWindow.empty || state->isEnabled(GL_SCISSOR_TEST)) {
-                return false;
+                return dsBlitBail("precondition(device/queue/scale/emptywin/scissor)");
             }
             const MetalAttachmentBlitView srcView =
                 resolveMetalAttachmentBlitView(srcAttachment);
             const MetalAttachmentBlitView dstView =
                 resolveMetalAttachmentBlitView(dstAttachment);
+            // ROOT-3 follow-up: DEPTH-only blit between two multisample
+            // attachments of the SAME sample count. Metal offers no primitive
+            // for it, so both routes below decline and the CPU fallback then
+            // issues a texture->buffer copy from a multisample source, which
+            // Metal rejects ("destinationBytesPerRow(1024) must be >= (2048)")
+            // and which in release moves nothing at all -- the destination
+            // keeps its clear value and every dependent row reads black.
+            //
+            // Handled here, ahead of the format-equality check, because the
+            // depth aspect is copyable even when the two Metal formats differ
+            // (GL_DEPTH_COMPONENT24 maps to Depth32Float, GL_DEPTH24_STENCIL8
+            // to Depth32Float_Stencil8, and piglit routinely blits between
+            // them). Strictly gated on both attachments being multisample with
+            // equal counts, so the single-sample paths below -- which work
+            // today -- stay unreachable from here.
+            if ((aspects & GL_DEPTH_BUFFER_BIT) != 0 &&
+                (aspects & GL_STENCIL_BUFFER_BIT) == 0 &&
+                frameGraph != nullptr &&
+                srcView.texture != nil && dstView.texture != nil &&
+                srcView.texture != dstView.texture &&
+                srcView.texture.sampleCount > 1 &&
+                srcView.texture.sampleCount == dstView.texture.sampleCount &&
+                metalFormatHasAspects(srcView.texture.pixelFormat,
+                                      GL_DEPTH_BUFFER_BIT) &&
+                metalFormatHasAspects(dstView.texture.pixelFormat,
+                                      GL_DEPTH_BUFFER_BIT) &&
+                // ...and only where the exact byte copy further down cannot
+                // express it. Identical Metal formats whose aspect set that
+                // copy fully covers keep taking it: a blit-encoder copy moves
+                // the stored bits, while this path round-trips them through a
+                // float32 shader output, which is exact for Depth32Float and
+                // needs re-proving for anything narrower.
+                !(srcView.texture.pixelFormat == dstView.texture.pixelFormat &&
+                  metalFormatCoversAspects(srcView.texture.pixelFormat,
+                                           aspects))) {
+                const GLint msSrcX =
+                    srcX + static_cast<GLint>(writeWindow.srcOffsetX);
+                const GLint msSrcY =
+                    srcY + static_cast<GLint>(writeWindow.srcOffsetY);
+                const GLint msDstX = writeWindow.x;
+                const GLint msDstY = writeWindow.y;
+                if (msSrcX >= 0 && msSrcY >= 0 &&
+                    msDstX >= 0 && msDstY >= 0 &&
+                    msSrcX + writeWindow.width <= srcView.width &&
+                    msSrcY + writeWindow.height <= srcView.height &&
+                    msDstX + writeWindow.width <= dstView.width &&
+                    msDstY + writeWindow.height <= dstView.height) {
+                    const GLint msSrcMetalY = srcView.yFlip
+                        ? srcView.height - msSrcY - writeWindow.height
+                        : msSrcY;
+                    const GLint msDstMetalY = dstView.yFlip
+                        ? dstView.height - msDstY - writeWindow.height
+                        : msDstY;
+                    drainFramebufferAttachmentProducer(
+                        srcAttachment,
+                        kProducerFboDepthStencilWrite | kProducerCopyWrite);
+                    frameGraph->materializePendingFboClearsForTexture(
+                        (__bridge void*)dstView.texture);
+                    frameGraph->endRenderPass();
+                    dsBlitLog("MS-DEPTH-COPY src=(%d,%d) dst=(%d,%d) %dx%d "
+                              "flipV=%d srcYFlip=%d dstYFlip=%d",
+                              msSrcX, msSrcMetalY, msDstX, msDstMetalY,
+                              writeWindow.width, writeWindow.height,
+                              srcView.yFlip != dstView.yFlip ? 1 : 0,
+                              srcView.yFlip ? 1 : 0, dstView.yFlip ? 1 : 0);
+                    if (frameGraph->copyMultisampleDepthRegion(
+                            (__bridge void*)srcView.texture,
+                            (__bridge void*)dstView.texture,
+                            msSrcX, msSrcMetalY, msDstX, msDstMetalY,
+                            writeWindow.width, writeWindow.height,
+                            srcView.yFlip != dstView.yFlip)) {
+                        if (dstView.renderbufferObject != nullptr) {
+                            dstView.renderbufferObject
+                                ->framebufferReadbackYFlip = dstView.yFlip;
+                        }
+                        markMetalAttachmentBlitDestination(dstAttachment,
+                                                           aspects, dstView);
+                        dsBlitLog("TOOK ms-depth-copy aspects=0x%x", aspects);
+                        return true;
+                    }
+                    dsBlitLog("MS-DEPTH-COPY declined by frame graph");
+                }
+            }
             if (srcView.texture == nil || dstView.texture == nil ||
                 srcView.texture.pixelFormat != dstView.texture.pixelFormat) {
-                return false;
+                return dsBlitBail("view-nil-or-format-mismatch");
             }
             // ROOT-3: glBlitFramebuffer from a multisample depth/stencil
             // attachment to a single-sample one is an MSAA *resolve*, not a
@@ -33597,7 +33722,7 @@ fragment float4 appgl_bptc_readback_fs(
                 dstView.texture.sampleCount == 1;
             if (dsIsResolve) {
                 if (dsSourceMetalImageStale(srcAttachment, aspects)) {
-                    return false;
+                    return dsBlitBail("resolve:source-metal-image-stale");
                 }
                 if (!metalFormatHasAspects(srcView.texture.pixelFormat,
                                            aspects) ||
@@ -33606,7 +33731,7 @@ fragment float4 appgl_bptc_readback_fs(
                     !isExactFullColorResolveRect(srcView,
                                                  dstView.width,
                                                  dstView.height)) {
-                    return false;
+                    return dsBlitBail("resolve:aspect/yflip/sametex/not-exact-rect");
                 }
                 drainFramebufferAttachmentProducer(
                     srcAttachment,
@@ -33620,7 +33745,7 @@ fragment float4 appgl_bptc_readback_fs(
                     makeCommandBuffer(AppGLCommandReason::CopyImageBlit);
                 id<MTLCommandBuffer> resolveCmd = resolveLease.get();
                 if (resolveCmd == nil) {
-                    return false;
+                    return dsBlitBail("resolve:cmdbuf-nil");
                 }
                 MTLRenderPassDescriptor* resolvePass =
                     [MTLRenderPassDescriptor renderPassDescriptor];
@@ -33658,12 +33783,12 @@ fragment float4 appgl_bptc_readback_fs(
                 id<MTLRenderCommandEncoder> resolveEnc =
                     [resolveCmd renderCommandEncoderWithDescriptor:resolvePass];
                 if (resolveEnc == nil) {
-                    return false;
+                    return dsBlitBail("resolve:encoder-nil");
                 }
                 [resolveEnc endEncoding];
                 if (!resolveLease.commitAndWait(
                         AppGLCommandReason::CopyImageBlit)) {
-                    return false;
+                    return dsBlitBail("resolve:commit-failed");
                 }
                 if (dstView.renderbufferObject != nullptr) {
                     dstView.renderbufferObject->framebufferReadbackYFlip =
@@ -33671,17 +33796,17 @@ fragment float4 appgl_bptc_readback_fs(
                 }
                 markMetalAttachmentBlitDestination(dstAttachment, aspects,
                                                    dstView);
-                return true;
+                dsBlitLog("TOOK resolve aspects=0x%x", aspects); return true;
             }
             if (srcView.texture.sampleCount != dstView.texture.sampleCount ||
                 !metalFormatCoversAspects(srcView.texture.pixelFormat,
                                           aspects)) {
-                return false;
+                return dsBlitBail("copy:samplecount-mismatch-or-format-not-covering");
             }
             if (srcView.texture == dstView.texture &&
                 srcView.level == dstView.level &&
                 srcView.slice == dstView.slice) {
-                return false;
+                return dsBlitBail("copy:same-image");
             }
             const GLint srcCopyX =
                 srcX + static_cast<GLint>(writeWindow.srcOffsetX);
@@ -33695,7 +33820,7 @@ fragment float4 appgl_bptc_readback_fs(
                 srcCopyY + writeWindow.height > srcView.height ||
                 dstCopyX + writeWindow.width > dstView.width ||
                 dstCopyY + writeWindow.height > dstView.height) {
-                return false;
+                return dsBlitBail("copy:out-of-bounds");
             }
             const NSUInteger srcMetalY = srcView.yFlip
                 ? static_cast<NSUInteger>(
@@ -33718,11 +33843,11 @@ fragment float4 appgl_bptc_readback_fs(
             auto lease = makeCommandBuffer(AppGLCommandReason::CopyImageBlit);
             id<MTLCommandBuffer> cmd = lease.get();
             if (cmd == nil) {
-                return false;
+                return dsBlitBail("copy:cmdbuf-nil");
             }
             id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
             if (blit == nil) {
-                return false;
+                return dsBlitBail("copy:encoder-nil");
             }
             [blit copyFromTexture:srcView.texture
                       sourceSlice:srcView.slice
@@ -33744,10 +33869,10 @@ fragment float4 appgl_bptc_readback_fs(
                          0)];
             [blit endEncoding];
             if (!lease.commitAndWait(AppGLCommandReason::CopyImageBlit)) {
-                return false;
+                return dsBlitBail("copy:commit-failed");
             }
             markMetalAttachmentBlitDestination(dstAttachment, aspects, dstView);
-            return true;
+            dsBlitLog("TOOK copy aspects=0x%x", aspects); return true;
         };
         bool metalCopiedDepth = false;
         bool metalCopiedStencil = false;
@@ -34140,6 +34265,18 @@ fragment float4 appgl_bptc_readback_fs(
             if ((readDefaultFramebuffer || srcAttachment != nullptr) &&
                 dstAttachment != nullptr &&
                 !metalCopiedDepth) {
+                if (kLogDSBlit) {
+                    dsBlitLog("CPU-FALLBACK depth readDefaultFB=%d srcSamples=%lu",
+                              readDefaultFramebuffer ? 1 : 0,
+                              (srcAttachment != nullptr &&
+                               resolveMetalAttachmentBlitView(*srcAttachment)
+                                   .texture != nil)
+                                  ? (unsigned long)
+                                        resolveMetalAttachmentBlitView(
+                                            *srcAttachment)
+                                            .texture.sampleCount
+                                  : 0UL);
+                }
                 std::vector<GLfloat> srcStage(
                     static_cast<std::size_t>(copyWidth) *
                     static_cast<std::size_t>(copyHeight));
@@ -34207,6 +34344,18 @@ fragment float4 appgl_bptc_readback_fs(
             if ((readDefaultFramebuffer || srcAttachment != nullptr) &&
                 dstAttachment != nullptr &&
                 !metalCopiedStencil) {
+                if (kLogDSBlit) {
+                    dsBlitLog("CPU-FALLBACK stencil readDefaultFB=%d srcSamples=%lu",
+                              readDefaultFramebuffer ? 1 : 0,
+                              (srcAttachment != nullptr &&
+                               resolveMetalAttachmentBlitView(*srcAttachment)
+                                   .texture != nil)
+                                  ? (unsigned long)
+                                        resolveMetalAttachmentBlitView(
+                                            *srcAttachment)
+                                            .texture.sampleCount
+                                  : 0UL);
+                }
                 std::vector<std::uint8_t> srcStage(
                     static_cast<std::size_t>(copyWidth) *
                     static_cast<std::size_t>(copyHeight));

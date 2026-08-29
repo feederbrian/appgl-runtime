@@ -7227,6 +7227,13 @@ struct MetalFrameGraph::Impl {
         releaseOwnedObjCObject(depthStencilUploadLibrary);
         releaseOwnedObjCObject(depthStencilUploadVertexFn);
         releaseOwnedObjCObject(depthStencilUploadFragmentFn);
+        releaseOwnedObjCObject(msaaDepthCopyLibrary);
+        releaseOwnedObjCObject(msaaDepthCopyVertexFn);
+        releaseOwnedObjCObject(msaaDepthCopyFragmentFn);
+        for (auto& entry : msaaDepthCopyPSOCache) {
+            releaseOwnedObjCObject(entry.second);
+        }
+        msaaDepthCopyPSOCache.clear();
         for (auto& entry : depthStencilUploadPSOCache) {
             releaseOwnedObjCObject(entry.second);
         }
@@ -21238,6 +21245,294 @@ fragment AppGLDSUploadFSOut appgl_ds_upload_fs(
                depthStencilUploadFragmentFn != nil;
     }
 
+    // ROOT-3 follow-up (2026-08-29): a glBlitFramebuffer of the DEPTH aspect
+    // between two multisample attachments of the SAME sample count. Metal has
+    // no primitive for it. A blit-encoder texture->texture copy moves every
+    // aspect, so it is refused for a combined depth/stencil format (it would
+    // clobber stencil), and the CPU fallback it falls through to issues a
+    // texture->buffer copy whose source is multisample -- which Metal rejects
+    // outright:
+    //     Copy From Buffer Validation
+    //     destinationBytesPerRow(1024) must be >= (2048).
+    // In release that copy silently moves nothing, so the destination depth
+    // keeps its clear value and every dependent row reads black.
+    //
+    // Do it as a render pass instead: rasterize one full-viewport triangle
+    // scissored to the destination window, take `[[sample_id]]` so the
+    // fragment runs once PER SAMPLE, read the matching sample of the source
+    // through `depth2d_ms`, and write it as `[[depth(any)]]`. Depth compare is
+    // Always and no stencil descriptor is attached, so the stencil aspect is
+    // loaded and stored back untouched.
+    bool ensureMsaaDepthCopyLibrary() {
+        if (msaaDepthCopyLibrary != nil) {
+            return true;
+        }
+        NSString* source = @R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+
+struct AppGLMsDepthCopyParams {
+    uint srcOriginX;
+    uint srcOriginY;
+    uint dstOriginX;
+    uint dstOriginY;
+    uint width;
+    uint height;
+    uint flipV;
+};
+
+struct AppGLMsDepthCopyVSOut {
+    float4 position [[position]];
+};
+
+struct AppGLMsDepthCopyFSOut {
+    float depth [[depth(any)]];
+};
+
+vertex AppGLMsDepthCopyVSOut appgl_ms_depth_copy_vs(uint vertexID [[vertex_id]]) {
+    constexpr float2 positions[3] = {
+        float2(-1.0, -1.0),
+        float2( 3.0, -1.0),
+        float2(-1.0,  3.0)
+    };
+    AppGLMsDepthCopyVSOut out;
+    out.position = float4(positions[vertexID], 0.0, 1.0);
+    return out;
+}
+
+fragment AppGLMsDepthCopyFSOut appgl_ms_depth_copy_fs(
+    AppGLMsDepthCopyVSOut in [[stage_in]],
+    depth2d_ms<float> srcDepth [[texture(0)]],
+    constant AppGLMsDepthCopyParams& params [[buffer(0)]],
+    uint sampleID [[sample_id]])
+{
+    const uint px = uint(in.position.x);
+    const uint py = uint(in.position.y);
+    const uint localX = px - params.dstOriginX;
+    const uint localY = py - params.dstOriginY;
+    // The scissor already bounds this, but a fragment outside the window must
+    // never write depth -- discarding is the only safe branch here.
+    if (localX >= params.width || localY >= params.height) {
+        discard_fragment();
+    }
+    const uint sourceLocalY =
+        (params.flipV != 0u) ? (params.height - 1u - localY) : localY;
+    AppGLMsDepthCopyFSOut out;
+    out.depth = srcDepth.read(uint2(params.srcOriginX + localX,
+                                    params.srcOriginY + sourceLocalY),
+                              sampleID);
+    return out;
+}
+)MSL";
+        NSError* error = nil;
+        msaaDepthCopyLibrary =
+            [device newLibraryWithSource:source options:nil error:&error];
+        if (msaaDepthCopyLibrary == nil) {
+            NSLog(@"[AppGL] MSAA depth copy library build failed: %@", error);
+            return false;
+        }
+        msaaDepthCopyVertexFn =
+            [msaaDepthCopyLibrary newFunctionWithName:@"appgl_ms_depth_copy_vs"];
+        msaaDepthCopyFragmentFn =
+            [msaaDepthCopyLibrary newFunctionWithName:@"appgl_ms_depth_copy_fs"];
+        return msaaDepthCopyVertexFn != nil && msaaDepthCopyFragmentFn != nil;
+    }
+
+    id<MTLRenderPipelineState> msaaDepthCopyPipelineState(
+        MTLPixelFormat depthFormat,
+        bool attachStencil,
+        NSUInteger sampleCount) {
+        if (!ensureMsaaDepthCopyLibrary()) {
+            return nil;
+        }
+        const std::uint64_t key =
+            static_cast<std::uint64_t>(depthFormat) |
+            (static_cast<std::uint64_t>(sampleCount) << 32) |
+            (attachStencil ? (1ull << 48) : 0ull);
+        auto it = msaaDepthCopyPSOCache.find(key);
+        if (it != msaaDepthCopyPSOCache.end()) {
+            return it->second;
+        }
+        MTLRenderPipelineDescriptor* desc =
+            [[MTLRenderPipelineDescriptor alloc] init];
+        ScopedOwnedObjCObject descRelease(desc);
+        desc.vertexFunction = msaaDepthCopyVertexFn;
+        desc.fragmentFunction = msaaDepthCopyFragmentFn;
+        desc.rasterSampleCount = sampleCount;
+        desc.depthAttachmentPixelFormat = depthFormat;
+        desc.stencilAttachmentPixelFormat =
+            attachStencil ? depthFormat : MTLPixelFormatInvalid;
+        NSError* error = nil;
+        id<MTLRenderPipelineState> state =
+            [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (state == nil) {
+            NSLog(@"[AppGL] MSAA depth copy PSO build failed: %@", error);
+            return nil;
+        }
+        msaaDepthCopyPSOCache[key] = state;
+        return state;
+    }
+
+    // Coordinates are METAL-space (origin top-left) and are computed by the
+    // caller, which already owns the GL/Metal y-flip decision for both views.
+    bool copyMultisampleDepthRegion(void* srcTexVoid, void* dstTexVoid,
+                                    GLint srcX, GLint srcY,
+                                    GLint dstX, GLint dstY,
+                                    GLsizei width, GLsizei height,
+                                    bool flipV) {
+        if (srcTexVoid == nullptr || dstTexVoid == nullptr ||
+            device == nil || commandQueue == nil ||
+            width <= 0 || height <= 0 || srcX < 0 || srcY < 0 ||
+            dstX < 0 || dstY < 0) {
+            return false;
+        }
+        id<MTLTexture> srcTex = (__bridge id<MTLTexture>)srcTexVoid;
+        id<MTLTexture> dstTex = (__bridge id<MTLTexture>)dstTexVoid;
+        if (srcTex == nil || dstTex == nil || srcTex == dstTex) {
+            return false;
+        }
+        // Same-count multisample only. A resolve (dst single-sample) and an
+        // upsample (src single-sample) are different operations with their own
+        // paths; this one is a 1:1 per-sample copy and nothing else.
+        if (srcTex.sampleCount <= 1 ||
+            srcTex.sampleCount != dstTex.sampleCount) {
+            return false;
+        }
+        if ((srcTex.usage & MTLTextureUsageShaderRead) == 0) {
+            return false;
+        }
+        if (srcX + width > static_cast<GLint>(srcTex.width) ||
+            srcY + height > static_cast<GLint>(srcTex.height) ||
+            dstX + width > static_cast<GLint>(dstTex.width) ||
+            dstY + height > static_cast<GLint>(dstTex.height)) {
+            return false;
+        }
+        const MTLPixelFormat dstFormat = dstTex.pixelFormat;
+        const bool dstHasStencil =
+            dstFormat == MTLPixelFormatDepth24Unorm_Stencil8 ||
+            dstFormat == MTLPixelFormatDepth32Float_Stencil8;
+        const bool dstHasDepth =
+            dstHasStencil ||
+            dstFormat == MTLPixelFormatDepth16Unorm ||
+            dstFormat == MTLPixelFormatDepth32Float;
+        if (!dstHasDepth) {
+            return false;
+        }
+        const MTLPixelFormat srcFormat = srcTex.pixelFormat;
+        if (srcFormat != MTLPixelFormatDepth16Unorm &&
+            srcFormat != MTLPixelFormatDepth32Float &&
+            srcFormat != MTLPixelFormatDepth24Unorm_Stencil8 &&
+            srcFormat != MTLPixelFormatDepth32Float_Stencil8) {
+            return false;
+        }
+
+        id<MTLRenderPipelineState> pso =
+            msaaDepthCopyPipelineState(dstFormat, dstHasStencil,
+                                       dstTex.sampleCount);
+        if (pso == nil) {
+            return false;
+        }
+        MTLDepthStencilDescriptor* dsDesc =
+            [[MTLDepthStencilDescriptor alloc] init];
+        ScopedOwnedObjCObject dsDescRelease(dsDesc);
+        dsDesc.depthCompareFunction = MTLCompareFunctionAlways;
+        dsDesc.depthWriteEnabled = YES;
+        id<MTLDepthStencilState> dsState =
+            [device newDepthStencilStateWithDescriptor:dsDesc];
+        if (dsState == nil) {
+            return false;
+        }
+        ScopedOwnedObjCObject dsStateRelease(dsState);
+
+        struct MsDepthCopyParams {
+            std::uint32_t srcOriginX;
+            std::uint32_t srcOriginY;
+            std::uint32_t dstOriginX;
+            std::uint32_t dstOriginY;
+            std::uint32_t width;
+            std::uint32_t height;
+            std::uint32_t flipV;
+        };
+        const MsDepthCopyParams params = {
+            static_cast<std::uint32_t>(srcX),
+            static_cast<std::uint32_t>(srcY),
+            static_cast<std::uint32_t>(dstX),
+            static_cast<std::uint32_t>(dstY),
+            static_cast<std::uint32_t>(width),
+            static_cast<std::uint32_t>(height),
+            flipV ? 1u : 0u
+        };
+
+        flushForReadback();
+        auto lease = makeCommandBufferDrainingAutorelease(
+            AppGLCommandReason::CopyImageBlit);
+        id<MTLCommandBuffer> cmd = lease.get();
+        if (cmd == nil) {
+            return false;
+        }
+        attachErrorHandler(cmd, @"msaaDepthCopy");
+
+        MTLRenderPassDescriptor* pass = getReusablePassDescriptor();
+        pass.colorAttachments[0].texture = nil;
+        pass.colorAttachments[0].loadAction = MTLLoadActionDontCare;
+        pass.colorAttachments[0].storeAction = MTLStoreActionDontCare;
+        pass.renderTargetWidth = dstTex.width;
+        pass.renderTargetHeight = dstTex.height;
+        pass.depthAttachment.texture = dstTex;
+        pass.depthAttachment.level = 0;
+        pass.depthAttachment.slice = 0;
+        pass.depthAttachment.loadAction = MTLLoadActionLoad;
+        pass.depthAttachment.storeAction = MTLStoreActionStore;
+        pass.depthAttachment.resolveTexture = nil;
+        if (dstHasStencil) {
+            // Loaded and stored with no stencil descriptor bound, so every
+            // stencil sample round-trips unchanged. GL requires a depth-only
+            // blit to leave stencil alone.
+            pass.stencilAttachment.texture = dstTex;
+            pass.stencilAttachment.level = 0;
+            pass.stencilAttachment.slice = 0;
+            pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+            pass.stencilAttachment.storeAction = MTLStoreActionStore;
+            pass.stencilAttachment.resolveTexture = nil;
+        } else {
+            pass.stencilAttachment.texture = nil;
+            pass.stencilAttachment.loadAction = MTLLoadActionDontCare;
+            pass.stencilAttachment.storeAction = MTLStoreActionDontCare;
+        }
+
+        id<MTLRenderCommandEncoder> enc =
+            [cmd renderCommandEncoderWithDescriptor:pass];
+        if (enc == nil) {
+            return false;
+        }
+        [enc setRenderPipelineState:pso];
+        [enc setDepthStencilState:dsState];
+        [enc setViewport:(MTLViewport){
+            0.0, 0.0,
+            static_cast<double>(dstTex.width),
+            static_cast<double>(dstTex.height),
+            0.0, 1.0
+        }];
+        [enc setScissorRect:(MTLScissorRect){
+            static_cast<NSUInteger>(dstX),
+            static_cast<NSUInteger>(dstY),
+            static_cast<NSUInteger>(width),
+            static_cast<NSUInteger>(height)
+        }];
+        [enc setFragmentTexture:srcTex atIndex:0];
+        [enc setFragmentBytes:&params length:sizeof(params) atIndex:0];
+        [enc setCullMode:MTLCullModeNone];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle
+                vertexStart:0
+                vertexCount:3];
+        [enc endEncoding];
+
+        const bool completed =
+            lease.commitAndWait(AppGLCommandReason::CopyImageBlit);
+        resetCachedEncoderState();
+        return completed;
+    }
+
     id<MTLRenderPipelineState> depthStencilUploadPipelineState(
         MTLPixelFormat format,
         NSUInteger sampleCount) {
@@ -28080,6 +28375,11 @@ private:
     id<MTLFunction> depthStencilUploadFragmentFn = nil;
     std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
         depthStencilUploadPSOCache;
+    id<MTLLibrary> msaaDepthCopyLibrary = nil;
+    id<MTLFunction> msaaDepthCopyVertexFn = nil;
+    id<MTLFunction> msaaDepthCopyFragmentFn = nil;
+    std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
+        msaaDepthCopyPSOCache;
     id<MTLLibrary> multisampleColorRegionClearLibrary = nil;
     id<MTLFunction> multisampleColorRegionClearVertexFn = nil;
     id<MTLFunction> multisampleColorRegionClearFragmentFn = nil;
@@ -31927,6 +32227,21 @@ std::uint64_t MetalFrameGraph::openCommandBufferSubmitIndex() const {
 
 std::uint64_t MetalFrameGraph::completedCommandBufferWatermark() const {
     return impl_->completedCommandBufferWatermarkImpl();
+}
+
+bool MetalFrameGraph::copyMultisampleDepthRegion(
+    void* srcTex,
+    void* dstTex,
+    GLint srcX,
+    GLint srcY,
+    GLint dstX,
+    GLint dstY,
+    GLsizei width,
+    GLsizei height,
+    bool flipV) {
+    return impl_->copyMultisampleDepthRegion(srcTex, dstTex, srcX, srcY,
+                                             dstX, dstY, width, height,
+                                             flipV);
 }
 
 bool MetalFrameGraph::writeMultisampleDepthStencilRegion(

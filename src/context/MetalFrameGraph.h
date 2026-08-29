@@ -1469,6 +1469,14 @@ public:
     // that index exceeds completedCommandBufferWatermark() must rename.
     std::uint64_t openCommandBufferSubmitIndex() const;
     std::uint64_t completedCommandBufferWatermark() const;
+    // Per-sample DEPTH copy between two multisample attachments of equal
+    // sample count. Coordinates are Metal-space; `flipV` reverses source row
+    // order when the two views disagree on framebuffer orientation.
+    bool copyMultisampleDepthRegion(void* srcTex, void* dstTex,
+                                    GLint srcX, GLint srcY,
+                                    GLint dstX, GLint dstY,
+                                    GLsizei width, GLsizei height,
+                                    bool flipV);
     bool writeMultisampleDepthStencilRegion(void* tex, GLint x, GLint y,
                                             GLsizei width, GLsizei height,
                                             const GLfloat* depthPixels,
