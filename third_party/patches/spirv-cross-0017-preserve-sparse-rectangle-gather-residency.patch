@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Tue, 19 May 2026 15:07:04 -0700
+Subject: [PATCH 17/30] Preserve sparse rectangle gather residency
+
+
+diff --git a/spirv_glsl.cpp b/spirv_glsl.cpp
+index fdcd1ee2..329daf01 100644
+--- a/spirv_glsl.cpp
++++ b/spirv_glsl.cpp
+@@ -8276,6 +8276,7 @@ std::string CompilerGLSL::to_texture_op(const Instruction &i, bool sparse, bool
+ 	args.sparse_texel = sparse_texel_id;
+ 	args.min_lod = minlod;
+ 	args.nonuniform_expression = nonuniform_expression;
++	args.is_sparse_feedback = sparse;
+ 	expr += to_function_args(args, forward);
+ 	expr += ")";
+ 
+diff --git a/spirv_glsl.hpp b/spirv_glsl.hpp
+index 442ea3bb..19613c29 100644
+--- a/spirv_glsl.hpp
++++ b/spirv_glsl.hpp
+@@ -491,6 +491,7 @@ protected:
+ 		uint32_t grad_x = 0, grad_y = 0, lod = 0, offset = 0;
+ 		uint32_t bias = 0, component = 0, sample = 0, sparse_texel = 0, min_lod = 0;
+ 		bool nonuniform_expression = false, has_array_offsets = false;
++		bool is_sparse_feedback = false;
+ 	};
+ 	virtual std::string to_function_args(const TextureFunctionArguments &args, bool *p_forward);
+ 
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 63e7114c..c8d510a5 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -14991,7 +14991,8 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
+ 		is_dynamic_img_sampler = has_extended_decoration(var->self, SPIRVCrossDecorationDynamicImageSampler);
+ 	}
+ 
+-	if (args.base.is_gather && args.base.imgtype->image.dim == DimRect && !is_dynamic_img_sampler &&
++	if (!args.is_sparse_feedback &&
++	    args.base.is_gather && args.base.imgtype->image.dim == DimRect && !is_dynamic_img_sampler &&
+ 	    (!constexpr_sampler || !constexpr_sampler->ycbcr_conversion_enable))
+ 	{
+ 		const bool is_compare = args.has_dref || comparison_ids.count(img);
+@@ -15192,6 +15193,7 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+ 	string farg_str;
+ 	bool forward = true;
+ 	const bool uses_rect_gather_helper =
++	    !args.is_sparse_feedback &&
+ 	    args.base.is_gather && imgtype.image.dim == DimRect && (!args.has_array_offsets || args.dref);
+ 
+ 	if (!is_dynamic_img_sampler)

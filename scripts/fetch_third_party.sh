@@ -35,35 +35,50 @@ SPIRV_CROSS_PIN="34d5339289e30a6d618e3b3c6624a6d0794c32c0"
 
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
+# Fork tip that reproduces the gated tree. Use once the fork remote is attached.
+GLSLANG_FORK_PIN="99bebb84616d32814fbadeb371a53296ba7621d5"
 
-# The two dependencies are handled differently, deliberately:
+# The two dependencies are handled the SAME way now: each is a fork branch whose
+# tip commit IS the record. third_party/patches/ is DERIVED from those branches
+# (git format-patch / git diff), regenerated at reconcile, and published later --
+# it is documentation, never the source of truth. Hand-maintained patch files
+# drifted badly: 19 of 28 spirv-cross files no longer matched the fork, and the
+# glslang digests below were stale in 2 of 4 entries while missing 2 changed
+# files entirely, so a clean fetch produced a DIFFERENT tree from the one every
+# conformance number in this campaign was measured against.
 #
-#   SPIRV-Cross carries 19 commits of AppGL work, so it is fetched from a fork
-#   with those changes already in its history. The spirv-cross-*.patch files in
-#   third_party/patches/ are a provenance record only and are NOT applied.
+#   SPIRV-Cross  fork feederbrian/SPIRV-Cross, branch appgl-fp64-exact-transport.
+#                30 AppGL commits. History is NON-LINEAR (contains an upstream
+#                merge), so the numbered per-commit patches are topic
+#                documentation and do NOT replay in isolation; the artifact that
+#                provably reproduces the tree is spirv-cross-ALL-vs-upstream.diff.
 #
-#   glslang carries three small changes across four files, which is too little to
-#   justify a fork. It is fetched clean from upstream and patched here. Those
-#   patches ARE build inputs — without them the build differs from the one AppGL's
-#   conformance results were measured against.
-#
-# ⚠ Do NOT apply every file in third_party/patches/glslang-*.patch. The
-# cull-distance patch is a superset that already contains every change in
-# gl-numsamples; applying both fails. gl-numsamples is retained as superseded
-# provenance. The two patches listed below reproduce the build tree exactly, and
-# the digests are verified after application rather than assumed.
+#   glslang      fork branch appgl-main @ 99bebb84616d32814fbadeb371a53296ba7621d5,
+#                8 commits on base dcf1aaa. Linear, so the 8 numbered patches DO
+#                replay and were verified to reproduce the fork tree exactly.
+#                ⚠ THE FORK REMOTE IS NOT YET ATTACHED. Until it is, this script
+#                still fetches Khronos at the base pin and applies the 8 patches
+#                below, whose digests are the gated tree's actual values.
 
 GLSLANG_PATCHES=(
-    "glslang-cull-distance-builtin-constants.patch"
-    "glslang-vulkanrelaxed-binding-range-check.patch"
+    "glslang-0001-constant-fold-comparisons-matrices-hyperbolics.patch"
+    "glslang-0002-cull-distance-builtin-constants-and-gl_numsamples-un.patch"
+    "glslang-0003-desktop-builtin-override-precision.patch"
+    "glslang-0004-determinant-inverse-desktop-140-gate.patch"
+    "glslang-0005-flat-qualification-block-members.patch"
+    "glslang-0006-preprocessor-defined-sees-predefined-macros.patch"
+    "glslang-0007-shader-texture-image-samples-version-gate.patch"
+    "glslang-0008-vulkanrelaxed-binding-range-check.patch"
 )
 
 # sha256 of each patched file, in the order listed. Verified post-application.
 GLSLANG_EXPECT=(
-    "glslang/MachineIndependent/Initialize.cpp  a8cdc95d946d38f99a41f1eda48cd7f725b8dc27f4ea89ac1eb6081e8be06b80"
-    "glslang/MachineIndependent/ParseHelper.cpp b0afa0d27f1c2f24dc62b87e44c04ae31f59793caeb8a8089db411a6bb83fcfe"
-    "glslang/MachineIndependent/Versions.cpp    9c53b8075b664b873150396c32423145bbb1fd557604b98fad0c7a2cb32c37ca"
-    "glslang/MachineIndependent/Versions.h      f774164de32c98f4e5543d3e78fa4f33ef9ae44a3439c0598121a7e2b7c548ad"
+    "glslang/MachineIndependent/Constant.cpp        231e6a0880f330bb99c929db6c1c3579c23c5e8b9ca5b0cdf8ad2f7633ce9738"
+    "glslang/MachineIndependent/Initialize.cpp      fef6c44fd9863840c8b82ac58318c95b1bbb827ae24d23d2f5c786960b08ee3a"
+    "glslang/MachineIndependent/ParseHelper.cpp     5521e774af58fbde1f56768ffb1930137e6bc0c509a0d2c1b8372d839ee36472"
+    "glslang/MachineIndependent/Versions.cpp        9c53b8075b664b873150396c32423145bbb1fd557604b98fad0c7a2cb32c37ca"
+    "glslang/MachineIndependent/Versions.h          f774164de32c98f4e5543d3e78fa4f33ef9ae44a3439c0598121a7e2b7c548ad"
+    "glslang/MachineIndependent/preprocessor/Pp.cpp 9d90ead1fb721db26ef427dea0f81c096a664af8654fce1c0effc9d6a869a629"
 )
 
 # ---------------------------------------------------------------------------

@@ -1,0 +1,290 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 20 Aug 2026 20:39:40 -0700
+Subject: [PATCH 23/30] MSL: Expose sample_dref_lod_cube_as_nearest_level via
+ CLI and C API
+
+bf65f6c1 added sample_dref_lod_cube_as_nearest_level to
+CompilerMSL::Options but wired it to nothing, so it was reachable only
+by C++ callers constructing Options directly -- not from spirv-cross(1),
+not from the C API, and not from the test corpus.
+
+Expose it the same way upstream exposes its sibling
+sample_dref_lod_array_as_grad:
+
+  main.cpp             --msl-sample-dref-lod-cube-as-nearest-level,
+                       documented in print_help_msl() and therefore
+                       listed under --help-msl and --help-all. Like the
+                       sibling, it is not in the short --help.
+  spirv_cross_c.h      SPVC_COMPILER_OPTION_MSL_SAMPLE_DREF_LOD_CUBE_AS_NEAREST_LEVEL
+                       = 95, and SPVC_C_API_VERSION_MINOR 68 -> 69.
+  spirv_cross_c.cpp    corresponding set_uint case.
+  test_shaders.py      `.cube-lod-as-nearest-level.` filename trigger.
+
+plus corpus cases for the option both off and on.
+
+The default stays false, so no existing consumer changes behaviour. The
+263 reference outputs that already differ from this fork's emitted MSL
+are unaffected: the set of mismatching references is byte-for-byte
+identical before and after this commit.
+
+Rounding rule, preserved deliberately: the emitted argument is
+level(max(0.0, floor(lod + 0.5))) -- round-half-up -- which differs from
+the rint() (round-half-even) used by round_fp_tex_coords() for
+coordinate and array-index rounding elsewhere in spirv_msl.cpp. Which
+rule the hardware actually wants has not been measured, so aligning the
+two would be an unevidenced behaviour change. Left as-is.
+
+What was actually observed here: enabling the option changes the emitted
+level() argument for non-arrayed depth-cube sample_compare with an
+explicit LOD, via both the CLI and the C API, and the resulting MSL
+compiles with the Metal compiler. Whether rounding the LOD better
+matches any particular Metal device has NOT been measured on hardware,
+and no such claim is made.
+
+Note for rebases: enum value 95 is the next free number in the shared
+option counter, matching upstream convention. If upstream later assigns
+95 to a different option, this value will collide and must be renumbered.
+
+Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
+
+diff --git a/main.cpp b/main.cpp
+index 4c1ef600..0ea89470 100644
+--- a/main.cpp
++++ b/main.cpp
+@@ -691,6 +691,7 @@ struct CLIArguments
+ 	bool msl_force_fragment_with_side_effects_execution = false;
+ 	bool msl_emulate_reversed_depth_viewport = false;
+ 	bool msl_sample_dref_lod_array_as_grad = false;
++	bool msl_sample_dref_lod_cube_as_nearest_level = false;
+ 	bool msl_runtime_array_rich_descriptor = false;
+ 	bool msl_replace_recursive_inputs = false;
+ 	bool msl_readwrite_texture_fences = true;
+@@ -1023,6 +1024,10 @@ static void print_help_msl()
+ 	                "\t\tSome Metal devices have a bug where the level() argument to\n"
+ 	                "\t\tdepth2d_array<T>::sample_compare() in a fragment shader is biased by some\n"
+ 	                "\t\tunknown amount. This prevents the bias from being added.\n"
++	                "\t[--msl-sample-dref-lod-cube-as-nearest-level]:\n\t\tRound the level() argument for\n"
++	                "\t\tnon-arrayed depthcube<T>::sample_compare() to the nearest mip level, clamped to 0.\n"
++	                "\t\tNarrower than --msl-sample-dref-lod-array-as-grad: it only affects depth-cube\n"
++	                "\t\tcompare sampling with an explicit LOD, and leaves every other case unchanged.\n"
+ 	                "\t[--msl-no-readwrite-texture-fences]:\n\t\tDo not insert fences before each read of a\n"
+ 	                "\t\tread_write texture. MSL does not guarantee coherence between writes and later reads\n"
+ 	                "\t\tof read_write textures. If you don't rely on this, you can disable this for a\n"
+@@ -1358,6 +1363,7 @@ static string compile_iteration(const CLIArguments &args, std::vector<uint32_t>
+ 		msl_opts.force_fragment_with_side_effects_execution = args.msl_force_fragment_with_side_effects_execution;
+ 		msl_opts.emulate_reversed_depth_viewport = args.msl_emulate_reversed_depth_viewport;
+ 		msl_opts.sample_dref_lod_array_as_grad = args.msl_sample_dref_lod_array_as_grad;
++		msl_opts.sample_dref_lod_cube_as_nearest_level = args.msl_sample_dref_lod_cube_as_nearest_level;
+ 		msl_opts.ios_support_base_vertex_instance = true;
+ 		msl_opts.runtime_array_rich_descriptor = args.msl_runtime_array_rich_descriptor;
+ 		msl_opts.replace_recursive_inputs = args.msl_replace_recursive_inputs;
+@@ -1986,6 +1992,8 @@ static int main_inner(int argc, char *argv[])
+ 	cbs.add("--msl-emulate-reversed-depth-viewport", [&args](CLIParser &) { args.msl_emulate_reversed_depth_viewport = true; });
+ 	cbs.add("--msl-sample-dref-lod-array-as-grad",
+ 	        [&args](CLIParser &) { args.msl_sample_dref_lod_array_as_grad = true; });
++	cbs.add("--msl-sample-dref-lod-cube-as-nearest-level",
++	        [&args](CLIParser &) { args.msl_sample_dref_lod_cube_as_nearest_level = true; });
+ 	cbs.add("--msl-no-readwrite-texture-fences", [&args](CLIParser &) { args.msl_readwrite_texture_fences = false; });
+ 	cbs.add("--msl-agx-manual-cube-grad-fixup", [&args](CLIParser &) { args.msl_agx_manual_cube_grad_fixup = true; });
+ 	cbs.add("--msl-combined-sampler-suffix", [&args](CLIParser &parser) {
+diff --git a/reference/opt/shaders-msl/frag/depth-cube-texture-lod.cube-lod-as-nearest-level.msl23.frag b/reference/opt/shaders-msl/frag/depth-cube-texture-lod.cube-lod-as-nearest-level.msl23.frag
+new file mode 100644
+index 00000000..e18e6b90
+--- /dev/null
++++ b/reference/opt/shaders-msl/frag/depth-cube-texture-lod.cube-lod-as-nearest-level.msl23.frag
+@@ -0,0 +1,23 @@
++#include <metal_stdlib>
++#include <simd/simd.h>
++
++using namespace metal;
++
++struct main0_out
++{
++    float o_color [[color(0)]];
++};
++
++struct main0_in
++{
++    float4 v_texCoord [[user(locn0)]];
++    float v_lod [[user(locn1)]];
++};
++
++fragment main0_out main0(main0_in in [[stage_in]], depthcube<float> u_sampler [[texture(0)]], sampler u_samplerSmplr [[sampler(0)]])
++{
++    main0_out out = {};
++    out.o_color = u_sampler.sample_compare(u_samplerSmplr, in.v_texCoord.xyz, in.v_texCoord.w, level(max(0.0, floor(in.v_lod + 0.5))));
++    return out;
++}
++
+diff --git a/reference/opt/shaders-msl/frag/depth-cube-texture-lod.msl23.frag b/reference/opt/shaders-msl/frag/depth-cube-texture-lod.msl23.frag
+new file mode 100644
+index 00000000..620d50c6
+--- /dev/null
++++ b/reference/opt/shaders-msl/frag/depth-cube-texture-lod.msl23.frag
+@@ -0,0 +1,23 @@
++#include <metal_stdlib>
++#include <simd/simd.h>
++
++using namespace metal;
++
++struct main0_out
++{
++    float o_color [[color(0)]];
++};
++
++struct main0_in
++{
++    float4 v_texCoord [[user(locn0)]];
++    float v_lod [[user(locn1)]];
++};
++
++fragment main0_out main0(main0_in in [[stage_in]], depthcube<float> u_sampler [[texture(0)]], sampler u_samplerSmplr [[sampler(0)]])
++{
++    main0_out out = {};
++    out.o_color = u_sampler.sample_compare(u_samplerSmplr, in.v_texCoord.xyz, in.v_texCoord.w, level(in.v_lod));
++    return out;
++}
++
+diff --git a/reference/shaders-msl/frag/depth-cube-texture-lod.cube-lod-as-nearest-level.msl23.frag b/reference/shaders-msl/frag/depth-cube-texture-lod.cube-lod-as-nearest-level.msl23.frag
+new file mode 100644
+index 00000000..e18e6b90
+--- /dev/null
++++ b/reference/shaders-msl/frag/depth-cube-texture-lod.cube-lod-as-nearest-level.msl23.frag
+@@ -0,0 +1,23 @@
++#include <metal_stdlib>
++#include <simd/simd.h>
++
++using namespace metal;
++
++struct main0_out
++{
++    float o_color [[color(0)]];
++};
++
++struct main0_in
++{
++    float4 v_texCoord [[user(locn0)]];
++    float v_lod [[user(locn1)]];
++};
++
++fragment main0_out main0(main0_in in [[stage_in]], depthcube<float> u_sampler [[texture(0)]], sampler u_samplerSmplr [[sampler(0)]])
++{
++    main0_out out = {};
++    out.o_color = u_sampler.sample_compare(u_samplerSmplr, in.v_texCoord.xyz, in.v_texCoord.w, level(max(0.0, floor(in.v_lod + 0.5))));
++    return out;
++}
++
+diff --git a/reference/shaders-msl/frag/depth-cube-texture-lod.msl23.frag b/reference/shaders-msl/frag/depth-cube-texture-lod.msl23.frag
+new file mode 100644
+index 00000000..620d50c6
+--- /dev/null
++++ b/reference/shaders-msl/frag/depth-cube-texture-lod.msl23.frag
+@@ -0,0 +1,23 @@
++#include <metal_stdlib>
++#include <simd/simd.h>
++
++using namespace metal;
++
++struct main0_out
++{
++    float o_color [[color(0)]];
++};
++
++struct main0_in
++{
++    float4 v_texCoord [[user(locn0)]];
++    float v_lod [[user(locn1)]];
++};
++
++fragment main0_out main0(main0_in in [[stage_in]], depthcube<float> u_sampler [[texture(0)]], sampler u_samplerSmplr [[sampler(0)]])
++{
++    main0_out out = {};
++    out.o_color = u_sampler.sample_compare(u_samplerSmplr, in.v_texCoord.xyz, in.v_texCoord.w, level(in.v_lod));
++    return out;
++}
++
+diff --git a/shaders-msl/frag/depth-cube-texture-lod.cube-lod-as-nearest-level.msl23.frag b/shaders-msl/frag/depth-cube-texture-lod.cube-lod-as-nearest-level.msl23.frag
+new file mode 100644
+index 00000000..e9585ceb
+--- /dev/null
++++ b/shaders-msl/frag/depth-cube-texture-lod.cube-lod-as-nearest-level.msl23.frag
+@@ -0,0 +1,11 @@
++#version 450 core
++#extension GL_EXT_texture_shadow_lod : require
++layout(location = 0) out float o_color;
++layout(location = 0) in vec4 v_texCoord;
++layout(location = 1) in float v_lod;
++layout(set = 0, binding = 0) uniform highp samplerCubeShadow u_sampler;
++
++void main()
++{
++	o_color = textureLod(u_sampler, v_texCoord, v_lod);
++}
+diff --git a/shaders-msl/frag/depth-cube-texture-lod.msl23.frag b/shaders-msl/frag/depth-cube-texture-lod.msl23.frag
+new file mode 100644
+index 00000000..e9585ceb
+--- /dev/null
++++ b/shaders-msl/frag/depth-cube-texture-lod.msl23.frag
+@@ -0,0 +1,11 @@
++#version 450 core
++#extension GL_EXT_texture_shadow_lod : require
++layout(location = 0) out float o_color;
++layout(location = 0) in vec4 v_texCoord;
++layout(location = 1) in float v_lod;
++layout(set = 0, binding = 0) uniform highp samplerCubeShadow u_sampler;
++
++void main()
++{
++	o_color = textureLod(u_sampler, v_texCoord, v_lod);
++}
+diff --git a/spirv_cross_c.cpp b/spirv_cross_c.cpp
+index 1604385e..b761ed00 100644
+--- a/spirv_cross_c.cpp
++++ b/spirv_cross_c.cpp
+@@ -768,6 +768,10 @@ spvc_result spvc_compiler_options_set_uint(spvc_compiler_options options, spvc_c
+ 		options->msl.sample_dref_lod_array_as_grad = value != 0;
+ 		break;
+ 
++	case SPVC_COMPILER_OPTION_MSL_SAMPLE_DREF_LOD_CUBE_AS_NEAREST_LEVEL:
++		options->msl.sample_dref_lod_cube_as_nearest_level = value != 0;
++		break;
++
+ 	case SPVC_COMPILER_OPTION_MSL_READWRITE_TEXTURE_FENCES:
+ 		options->msl.readwrite_texture_fences = value != 0;
+ 		break;
+diff --git a/spirv_cross_c.h b/spirv_cross_c.h
+index 30f1c459..5f46cde3 100644
+--- a/spirv_cross_c.h
++++ b/spirv_cross_c.h
+@@ -40,7 +40,7 @@ extern "C" {
+ /* Bumped if ABI or API breaks backwards compatibility. */
+ #define SPVC_C_API_VERSION_MAJOR 0
+ /* Bumped if APIs or enumerations are added in a backwards compatible way. */
+-#define SPVC_C_API_VERSION_MINOR 68
++#define SPVC_C_API_VERSION_MINOR 69
+ /* Bumped if internal implementation details change. */
+ #define SPVC_C_API_VERSION_PATCH 0
+ 
+@@ -755,6 +755,8 @@ typedef enum spvc_compiler_option
+ 
+ 	SPVC_COMPILER_OPTION_HLSL_USER_SEMANTIC = 94 | SPVC_COMPILER_OPTION_HLSL_BIT,
+ 
++	SPVC_COMPILER_OPTION_MSL_SAMPLE_DREF_LOD_CUBE_AS_NEAREST_LEVEL = 95 | SPVC_COMPILER_OPTION_MSL_BIT,
++
+ 	SPVC_COMPILER_OPTION_INT_MAX = 0x7fffffff
+ } spvc_compiler_option;
+ 
+diff --git a/test_shaders.py b/test_shaders.py
+index fd46a07a..2cde8bad 100755
+--- a/test_shaders.py
++++ b/test_shaders.py
+@@ -383,6 +383,8 @@ def cross_compile_msl(shader, spirv, opt, iterations, paths):
+         msl_args.append('--msl-emulate-reversed-depth-viewport')
+     if '.lod-as-grad.' in shader:
+         msl_args.append('--msl-sample-dref-lod-array-as-grad')
++    if '.cube-lod-as-nearest-level.' in shader:
++        msl_args.append('--msl-sample-dref-lod-cube-as-nearest-level')
+     if '.agx-cube-grad.' in shader:
+         msl_args.append('--msl-agx-manual-cube-grad-fixup')
+     if '.decoration-binding.' in shader:

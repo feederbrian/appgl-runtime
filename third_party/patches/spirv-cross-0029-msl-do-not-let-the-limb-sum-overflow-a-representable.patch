@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 27 Aug 2026 07:37:35 -0700
+Subject: [PATCH 29/30] MSL: do not let the limb sum overflow a representable
+ df64
+
+appgl_df64_to_float returns v.x + v.y. At the top of float32's range that
+sum overflows to +/-inf even when the value is perfectly representable:
+for the largest binary64 that rounds to FLT_MAX, the high limb is already
+FLT_MAX and the low limb is a large positive residual, so hi+lo rounds to
+inf while the correct binary64->binary32 result is FLT_MAX.
+
+A genuinely overflowing value has hi == inf already, so when the sum
+overflows and the high limb does not, the high limb alone is the exact
+answer. Three lines, and it sits beside the existing zero-sign guard --
+same function, orthogonal condition.
+
+Found by probing the failures rather than reading the helper: every one
+of the 52 rows fails on exactly 2 of 18 probe values, 0x47efffffefffffff
+and 0xc7efffffefffffff, both expecting FLT_MAX. A purpose-built probe
+branching on isinf/==FLT_MAX/isnan showed the result IS +inf rather than
+a mis-rounding, and the same arithmetic reproduces offline.
+
+Measured, same runner, stage the only variable:
+
+  piglit conversion family, 735 rows   fail->pass 52, pass->fail 0
+                                       149 fail -> 97 fail
+  piglit gate, 7,433 rows              0 movers in either direction
+  CTS, 19,716 cases                    19402 Pass / 4 Fail / 310
+                                       NotSupported, equal to the sealed target
+
+Predicted 52 before running and measured exactly 52.
+
+The gate was re-run from scratch after a WindowServer session teardown
+voided the first attempt mid-run; the numbers above are from the clean
+re-run on a rebooted machine.
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index e865def7..3b750575 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -6973,7 +6973,15 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+ 		"    // sign lives entirely in the high limb -- return it untouched. This is",
+ 		"    // the narrowing half of the conversion zero-sign tests.",
+ 		"    if (((value.words.x | value.words.y) & 0x7fffffffu) == 0u) return v.x;",
+-		"    return v.x + v.y;",
++		"    // Summing the limbs can overflow to +/-inf at the float32 boundary even",
++		"    // though the value is representable: for the largest finite binary64 that",
++		"    // rounds to FLT_MAX, hi is already FLT_MAX and lo is a large positive",
++		"    // residual, so hi+lo rounds to inf while the correct binary64->binary32",
++		"    // result is FLT_MAX. A genuinely overflowing value has hi == inf already,",
++		"    // so trusting hi alone when the sum overflows and hi does not is exact.",
++		"    const float sum = v.x + v.y;",
++		"    if (isinf(sum) && !isinf(v.x)) return v.x;",
++		"    return sum;",
+ 		"}",
+ 		"",
+ 		"inline float2 appgl_df64_to_float(appgl_df64x2 value)",

@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 11 May 2026 08:49:49 -0700
+Subject: [PATCH 04/30] [appgl-local] shading rate builtins MSL emit
+
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 05d2cc52..1cd77b64 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -13800,9 +13800,14 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+ 		BuiltIn builtin = BuiltInMax;
+ 		if (is_member_builtin(type, index, &builtin))
+ 		{
+-			if (builtin == BuiltInPrimitiveShadingRateKHR)
+-			{
+-				// not supported in metal 3.0
++			// PrimitiveShadingRateKHR was previously emitted as an empty member
++			// because pre-MSL-2.4 Metal had no [[primitive_shading_rate]] attribute.
++			// When MSL 2.4+ is targeted, fall through to the standard emit path so
++			// the member is generated with the [[primitive_shading_rate]] qualifier
++			// from CompilerMSL::builtin_qualifier.
++			if (builtin == BuiltInPrimitiveShadingRateKHR && !msl_options.supports_msl_version(2, 4))
++			{
++				// not supported in metal pre-2.4
+ 				is_using_builtin_array = false;
+ 				return "";
+ 			}
+@@ -13810,7 +13815,8 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+ 			SPIRType metallic_type = *declared_type;
+ 			if (builtin == BuiltInCullPrimitiveEXT)
+ 				metallic_type.basetype = SPIRType::Boolean;
+-			else if (builtin == BuiltInPrimitiveId || builtin == BuiltInLayer || builtin == BuiltInViewportIndex)
++			else if (builtin == BuiltInPrimitiveId || builtin == BuiltInLayer || builtin == BuiltInViewportIndex ||
++			         builtin == BuiltInPrimitiveShadingRateKHR)
+ 				metallic_type.basetype = SPIRType::UInt;
+ 
+ 			is_using_builtin_array = true;
+@@ -14140,6 +14146,7 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
+ 			case BuiltInLayer:
+ 			case BuiltInBaryCoordKHR:
+ 			case BuiltInBaryCoordNoPerspKHR:
++			case BuiltInShadingRateKHR:
+ 				quals = builtin_qualifier(builtin);
+ 				break;
+ 
+@@ -18582,6 +18589,22 @@ string CompilerMSL::builtin_qualifier(BuiltIn builtin)
+ 	case BuiltInCullPrimitiveEXT:
+ 		return "primitive_culled";
+ 
++	// Fragment shading rate (GL_EXT_fragment_shading_rate / SPV_KHR_fragment_shading_rate).
++	// Per-fragment input: MSL exposes [[shading_rate]] from MSL 2.4 onward (macOS 12+).
++	// Per-primitive output: MSL exposes [[primitive_shading_rate]] in the mesh-shader
++	// output struct from MSL 2.4 onward; vertex/geometry-stage primitive output is
++	// not supported by Metal.
++	case BuiltInShadingRateKHR:
++		if (!msl_options.supports_msl_version(2, 4))
++			SPIRV_CROSS_THROW("ShadingRate input requires MSL 2.4.");
++		return "shading_rate";
++	case BuiltInPrimitiveShadingRateKHR:
++		if (!msl_options.supports_msl_version(2, 4))
++			SPIRV_CROSS_THROW("PrimitiveShadingRate output requires MSL 2.4.");
++		if (execution.model != ExecutionModelMeshEXT)
++			SPIRV_CROSS_THROW("PrimitiveShadingRate output requires a mesh-shader execution model in MSL.");
++		return "primitive_shading_rate";
++
+ 	default:
+ 		return "unsupported-built-in";
+ 	}
+@@ -18706,6 +18729,13 @@ string CompilerMSL::builtin_type_decl(BuiltIn builtin, uint32_t id)
+ 	case BuiltInPrimitiveTriangleIndicesEXT:
+ 		return "uint3";
+ 
++	// Fragment shading rate (GL_EXT_fragment_shading_rate). Both builtins are
++	// scalar packed bit-masks; the SPIR-V FragmentShadingRateMask encoding
++	// (V2/V4/H2/H4) is the same as Metal's [[shading_rate]] value layout.
++	case BuiltInShadingRateKHR:
++	case BuiltInPrimitiveShadingRateKHR:
++		return "uint";
++
+ 	default:
+ 		return "unsupported-built-in-type";
+ 	}

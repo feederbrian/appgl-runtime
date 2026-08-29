@@ -1,0 +1,467 @@
+diff --git a/glslang/MachineIndependent/Constant.cpp b/glslang/MachineIndependent/Constant.cpp
+index d6528b7..f54612a 100644
+--- a/glslang/MachineIndependent/Constant.cpp
++++ b/glslang/MachineIndependent/Constant.cpp
+@@ -344,11 +344,17 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TIntermTyped* right
+         returnType.shallowCopy(constBool);
+         break;
+     case EOpEqual:
+-        newConstArray[0].setBConst(rightNode->getConstArray() == leftUnionArray);
+-        returnType.shallowCopy(constBool);
+-        break;
+     case EOpNotEqual:
+-        newConstArray[0].setBConst(rightNode->getConstArray() != leftUnionArray);
++        // The result is a scalar bool, so its constant array must be one
++        // component wide -- newConstArray was sized from the operands, which for
++        // vector and matrix operands is wider. Leaving it wide makes any later
++        // comparison of this result compare arrays of different sizes, which
++        // std::vector's operator== reports as unequal: (v == v) == true folds
++        // to false.
++        newConstArray = TConstUnionArray(1);
++        newConstArray[0].setBConst(op == EOpEqual
++                                   ? rightNode->getConstArray() == leftUnionArray
++                                   : rightNode->getConstArray() != leftUnionArray);
+         returnType.shallowCopy(constBool);
+         break;
+ 
+@@ -362,6 +368,47 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TIntermTyped* right
+     return newNode;
+ }
+ 
++namespace {
++
++// Matrices are stored column-major: element (row r, column c) of a matCxR sits
++// at index c * R + r. These helpers work on that flat layout so determinant(),
++// inverse() and transpose() can be constant folded.
++
++double matMinor(const double* m, int n, int skipRow, int skipCol);
++
++double matDeterminantN(const double* m, int n)
++{
++    if (n == 1)
++        return m[0];
++    if (n == 2)
++        return m[0] * m[3] - m[2] * m[1];
++    double det = 0.0;
++    for (int c = 0; c < n; ++c) {
++        // expand along row 0; element (0, c) is at c * n
++        double sign = (c % 2 == 0) ? 1.0 : -1.0;
++        det += sign * m[c * n] * matMinor(m, n, 0, c);
++    }
++    return det;
++}
++
++double matMinor(const double* m, int n, int skipRow, int skipCol)
++{
++    double sub[16];
++    int k = 0;
++    for (int c = 0; c < n; ++c) {
++        if (c == skipCol)
++            continue;
++        for (int r = 0; r < n; ++r) {
++            if (r == skipRow)
++                continue;
++            sub[k++] = m[c * n + r];
++        }
++    }
++    return matDeterminantN(sub, n - 1);
++}
++
++} // anonymous namespace
++
+ //
+ // Do single unary node folding
+ //
+@@ -411,6 +458,8 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+     case EOpUnpack16:
+     case EOpUnpack8:
+     case EOpNormalize:
++    case EOpTranspose:
++    case EOpMatrixInverse:
+         componentWise = false;
+         resultSize = objectSize;
+         break;
+@@ -480,7 +529,45 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+     case EOpDeterminant:
+     case EOpMatrixInverse:
+     case EOpTranspose:
+-        return nullptr;
++    {
++        const int cols = getType().getMatrixCols();
++        const int rows = getType().getMatrixRows();
++        if (cols < 2 || cols > 4 || rows < 2 || rows > 4)
++            return nullptr;
++        double m[16];
++        for (int i = 0; i < objectSize; ++i)
++            m[i] = unionArray[i].getDConst();
++
++        if (op == EOpTranspose) {
++            // transpose(matCxR) is a matRxC: result column c, row r is the
++            // source column r, row c.
++            for (int c = 0; c < rows; ++c)
++                for (int r = 0; r < cols; ++r)
++                    newConstArray[c * cols + r].setDConst(m[r * rows + c]);
++            break;
++        }
++
++        // determinant() and inverse() are defined only on square matrices.
++        if (cols != rows)
++            return nullptr;
++        const int n = cols;
++        const double det = matDeterminantN(m, n);
++        if (op == EOpDeterminant) {
++            newConstArray[0].setDConst(det);
++            break;
++        }
++        if (det == 0.0)
++            return nullptr;                 // leave a singular matrix to run time
++        // inverse = adjugate / det; adjugate is the transposed cofactor matrix,
++        // so result (row r, column c) takes the cofactor at (row c, column r).
++        for (int c = 0; c < n; ++c) {
++            for (int r = 0; r < n; ++r) {
++                double sign = ((c + r) % 2 == 0) ? 1.0 : -1.0;
++                newConstArray[c * n + r].setDConst(sign * matMinor(m, n, c, r) / det);
++            }
++        }
++        break;
++    }
+ 
+     default:
+         assert(componentWise);
+@@ -818,14 +905,26 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+         case EOpConstructReference:
+             newConstArray[i].setU64Const(unionArray[i].getU64Const()); break;
+ 
+-        // TODO: 3.0 Functionality: unary constant folding: the rest of the ops have to be fleshed out
+-
+         case EOpSinh:
++            newConstArray[i].setDConst(sinh(unionArray[i].getDConst()));
++            break;
+         case EOpCosh:
++            newConstArray[i].setDConst(cosh(unionArray[i].getDConst()));
++            break;
+         case EOpTanh:
++            newConstArray[i].setDConst(tanh(unionArray[i].getDConst()));
++            break;
+         case EOpAsinh:
++            newConstArray[i].setDConst(asinh(unionArray[i].getDConst()));
++            break;
+         case EOpAcosh:
++            newConstArray[i].setDConst(acosh(unionArray[i].getDConst()));
++            break;
+         case EOpAtanh:
++            newConstArray[i].setDConst(atanh(unionArray[i].getDConst()));
++            break;
++
++        // TODO: 3.0 Functionality: unary constant folding: the rest of the ops have to be fleshed out
+ 
+         case EOpFloatBitsToInt:
+         case EOpFloatBitsToUint:
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index d4f87a4..446c90b 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -1754,8 +1754,10 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+ 
+             "\n");
+ 
+-        // 150 is correct for both ES and desktop
+-        if (version >= 150) {
++        // Desktop GLSL added determinant() and inverse() in 1.40, not 1.50. ES
++        // version numbers step 100 -> 300, so one >= 140 test is right for both:
++        // it still excludes ES 100 and still includes ES 300 and up.
++        if (version >= 140) {
+             commonBuiltins.append(
+                 "float determinant(mat2 m);"
+                 "float determinant(mat3 m);"
+@@ -6754,11 +6756,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+                 "     out int  gl_SampleMask[];"
+                 );
+ 
+-            if (spvVersion.spv == 0) {
+-                stageBuiltins[EShLangFragment].append(
+-                    "uniform int gl_NumSamples;"
+-                );
+-            }
++            // AppGL Sprint 9 Phase 3 (CKPT103): expose gl_NumSamples even
++            // when targeting SPIR-V. The original `spvVersion.spv == 0`
++            // gate suppressed this for Vulkan-flavoured SPIR-V (Vulkan
++            // doesn't have gl_NumSamples — it uses
++            // SubpassInput / SampleMask attribute instead). But AppGL
++            // emulates OpenGL via Vulkan-target SPIR-V, and CTS
++            // sample_variables.* / shader_multisample_interpolation.* tests
++            // require gl_NumSamples to compile. Declare it
++            // unconditionally at the GL fragment-stage built-ins level —
++            // SPIRV-Cross can map it to a Metal `[[sample_count]]` or
++            // equivalent at MSL emission time, or a runtime-fed uniform.
++            stageBuiltins[EShLangFragment].append(
++                "uniform int gl_NumSamples;"
++            );
+         }
+ 
+         if (version >= 150)
+@@ -6846,10 +6857,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+                 "flat  in highp    int gl_SampleMaskIn[];"
+                 "     out highp    int gl_SampleMask[];"
+                 );
+-            if (spvVersion.spv == 0)
+-                stageBuiltins[EShLangFragment].append(  // GL_OES_sample_variables
+-                    "uniform lowp int gl_NumSamples;"
+-                    );
++            // AppGL Sprint 13 Day 12 (CKPT148): mirror CKPT103's fix from
++            // the GL profile path. Pre-CKPT148 the ES `uniform lowp int
++            // gl_NumSamples;` was gated on `spvVersion.spv == 0` — meaning
++            // it was suppressed when targeting SPIR-V. AppGL emits SPIR-V
++            // for the AppGL→Metal pipeline, so the gate left
++            // gl_NumSamples undeclared in ES 3.1 fragment shaders. CTS
++            // KHR-GL46.es_31_compatibility.sample_variables.* uses 91 ES
++            // 3.1 fragment shaders that reference gl_NumSamples and all
++            // failed to compile pre-CKPT148. Declare it unconditionally;
++            // SPIRV-Cross translates it to a Metal `[[sample_count]]`
++            // built-in or a runtime uniform feed at MSL emission time.
++            stageBuiltins[EShLangFragment].append(  // GL_OES_sample_variables
++                "uniform lowp int gl_NumSamples;"
++                );
+         }
+         stageBuiltins[EShLangFragment].append(
+             "highp float gl_FragDepthEXT;"       // GL_EXT_frag_depth
+@@ -7477,7 +7498,22 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+ 
+     // GL_ARB_shader_texture_image_samples
+     // TODO: spec issue? there are no memory qualifiers; how to query a writeonly/readonly image, etc?
+-    if (profile != EEsProfile && version >= 430 && sampler.isMultiSample()) {
++    // AppGL R1.0-b item #3: the upstream floor of 430 is the version at which
++    // textureSamples()/imageSamples() became *core-adjacent* in glslang, but
++    // GL_ARB_shader_texture_image_samples itself only requires "GLSL 1.50 or
++    // ARB_texture_multisample" (registry spec, Dependencies). Declaring the
++    // built-in at 430+ only meant a conforming `#extension
++    // GL_ARB_shader_texture_image_samples : enable` shader at #version 130/150
++    // got "no matching overloaded function found". Lower the *declaration*
++    // floor to 140 — the same floor at which glslang admits multisample
++    // sampler types at all (add2ndGenerationSamplingImaging, "if (ms && profile
++    // != EEsProfile && version < 140) continue;") — and leave the *use* gate
++    // where upstream put it: ParseHelper.cpp's
++    // profileRequires(loc, ~EEsProfile, 450, E_GL_ARB_shader_texture_image_samples, ...)
++    // still errors below 450 unless the shader declares the extension, so no
++    // shader gains the built-in silently. imageSamples stays floored at 420 by
++    // the isImage() early-return at the top of this function.
++    if (profile != EEsProfile && version >= 140 && sampler.isMultiSample()) {
+         commonBuiltins.append("int ");
+         if (sampler.isImage())
+             commonBuiltins.append("imageSamples(readonly writeonly volatile coherent nontemporal ");
+@@ -8774,7 +8810,17 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
+     }
+ 
+     // GL_ARB_cull_distance
+-    if (profile != EEsProfile && version >= 450) {
++    // AppGL Sprint 15 Day 19 (CKPT192): lower version gate from 450 to 130
++    // to mirror the gl_MaxClipDistances emission policy at line 8580 above.
++    // The CTS `cull_distance.coverage` test compiles a multi-stage pipeline
++    // with `#version 150 + #extension GL_ARB_cull_distance : require` and
++    // reads `gl_MaxCullDistances` via transform feedback. With the previous
++    // >=450 gate the constants weren't emitted, leaving the symbols undefined
++    // even though the test enabled the extension explicitly. Mirror the
++    // clip-distance behaviour so any GL profile with the extension declared
++    // sees the constants. Documented in
++    // third_party/patches/glslang-cull-distance-builtin-constants-version-gate.patch.
++    if (profile != EEsProfile && version >= 130) {
+         snprintf(builtInConstant, maxSize, "const int gl_MaxCullDistances = %d;",                resources.maxCullDistances);
+         s.append(builtInConstant);
+         snprintf(builtInConstant, maxSize, "const int gl_MaxCombinedClipAndCullDistances = %d;", resources.maxCombinedClipAndCullDistances);
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 99771e1..320d777 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -1239,7 +1239,23 @@ TFunction* TParseContext::handleFunctionDeclarator(const TSourceLoc& loc, TFunct
+             if ((*prevDec)[i].type->getQualifier().storage != function[i].type->getQualifier().storage)
+                 error(loc, "overloaded functions must have the same parameter storage qualifiers for argument", function[i].type->getStorageQualifierString(), "%d", i+1);
+ 
+-            if ((*prevDec)[i].type->getQualifier().precision != function[i].type->getQualifier().precision)
++            // APPGL: AppGL parses desktop GLSL with the Vulkan client environment
++            // (setEnvClient(EShClientVulkan, ...) in ShaderTranslator.cpp), which
++            // makes spvVersion.vulkan > 0 and therefore turns on
++            // respectPrecisionQualifiers() at :66-69 -- a rule that is otherwise
++            // ES-only. A USER declaration then defaults to EpqHigh (:144-152) while
++            // the BUILT-IN prototype deliberately keeps EpqNone (:5399-5401 skips
++            // built-ins via parsingBuiltins), so a legal desktop redefinition of a
++            // built-in (GLSL 1.10 sec. 6.1) is rejected for a precision mismatch
++            // that desktop GLSL does not have. :1216-1217 already establishes that
++            // non-ES profiles MAY redefine built-ins; this comparison just was not
++            // gated to match.
++            // Gate on !isEsProfile() rather than on builtIn alone: glslang's own ES
++            // baseline Test/baseResults/300scope.vert.out EXPECTS this error for
++            // `float sin(float x);` / `float cos(float x)`, which ARE built-in
++            // redefinitions, so a builtIn-only guard would change that baseline.
++            if (!(builtIn && !isEsProfile()) &&
++                (*prevDec)[i].type->getQualifier().precision != function[i].type->getQualifier().precision)
+                 error(loc, "overloaded functions must have the same parameter precision qualifiers for argument", function[i].type->getPrecisionQualifierString(), "%d", i+1);
+ 
+             if (*(*prevDec)[i].type != *function[i].type)
+@@ -7813,10 +7829,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+                     }
+                 }
+             }
+-            if (spvVersion.vulkan == 0 && lastBinding >= resources.maxCombinedTextureImageUnits)
+-                error(loc, "sampler binding not less than gl_MaxCombinedTextureImageUnits", "binding", type.isArray() ? "(using array)" : "");
++            // AppGL CKPT78 patch: enforce GL 4.6 §4.4.4 sampler/image
++            // binding range under vulkanRelaxed mode (OpenGL emulation
++            // through glslang's Vulkan target). The original check is
++            // gated to `spvVersion.vulkan == 0` and would skip when the
++            // target is Vulkan-flavored SPIR-V — but vulkanRelaxed mode
++            // means we're writing OpenGL GLSL and emitting Vulkan-format
++            // SPIR-V for downstream consumers (SPIRV-Cross → Metal).
++            // The OpenGL semantic that `layout(binding=N)` must satisfy
++            // `N < gl_MaxCombinedTextureImageUnits` (samplers) or
++            // `N < gl_MaxImageUnits` (images) still applies.
++            // Required by KHR-GL46.layout_binding.*.binding_compilation_errors
++            // and shading_language_420pack.binding_image_invalid_case_*.
++            if (spvVersion.vulkan == 0 || spvVersion.vulkanRelaxed) {
++                const bool isImage = type.getSampler().isImage();
++                const int maxAllowed = isImage
++                    ? resources.maxImageUnits
++                    : resources.maxCombinedTextureImageUnits;
++                if (lastBinding >= maxAllowed) {
++                    error(loc,
++                          isImage ? "image binding not less than gl_MaxImageUnits"
++                                  : "sampler binding not less than gl_MaxCombinedTextureImageUnits",
++                          "binding", type.isArray() ? "(using array)" : "");
++                }
++            }
+         }
+-        if (type.isAtomic() && !spvVersion.vulkanRelaxed) {
++        // AppGL CKPT78 patch: matching range check for atomic_uint
++        // bindings under vulkanRelaxed (was gated to !vulkanRelaxed,
++        // skipping the GL spec check during OpenGL emulation).
++        // Required by KHR-GL46.layout_binding.atomic_uint_*.
++        if (type.isAtomic()) {
+             if (qualifier.layoutBinding >= (unsigned int)resources.maxAtomicCounterBindings) {
+                 error(loc, "atomic_uint binding is too large; see gl_MaxAtomicCounterBindings", "binding", "");
+                 return;
+@@ -10411,6 +10453,32 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+             error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
+         memberQualifier.storage = currentBlockQualifier.storage;
+         globalQualifierFixCheck(memberLoc, memberQualifier);
++        // APPGL: the "must be qualified as flat" rule at globalQualifierTypeCheck()
++        // is unreachable for interface-block members -- declareBlock() calls only
++        // globalQualifierFixCheck() (storage normalisation), never the *Type* check.
++        // The rule was therefore enforced for standalone fragment inputs and not at
++        // all for block members, which is why piglit's flat_interpolation family
++        // splits exactly 50/50 between accepted and rejected.
++        // TType::containsBasicType() tests the type itself and then recurses into
++        // struct members, and arrayness does not change the basic type, so one
++        // expression covers scalar, vector, matrix, array, struct and struct-array
++        // members. Gated on fragment stage AND an input block so uniform blocks,
++        // SSBOs, and vertex/GS/tess output blocks are untouched.
++        // Message text and argument order are copied verbatim from the standalone
++        // rule so both paths emit a byte-identical diagnostic.
++        if (! symbolTable.atBuiltInLevel() &&
++            language == EShLangFragment &&
++            currentBlockQualifier.storage == EvqVaryingIn &&
++            ! memberQualifier.flat && ! memberQualifier.isExplicitInterpolation() &&
++            ! memberQualifier.isPervertexNV() && ! memberQualifier.isPervertexEXT()) {
++            if (memberType.containsBasicType(EbtInt)  || memberType.containsBasicType(EbtUint) ||
++                memberType.contains8BitInt()          || memberType.contains16BitInt()         ||
++                memberType.contains64BitInt()         || memberType.containsDouble()) {
++                error(memberLoc, "must be qualified as flat",
++                      TType::getBasicString(memberType.getBasicType()),
++                      GetStorageQualifierString(memberQualifier.storage));
++            }
++        }
+         inheritMemoryQualifiers(currentBlockQualifier, memberQualifier);
+         if (currentBlockQualifier.perPrimitiveNV)
+             memberQualifier.perPrimitiveNV = currentBlockQualifier.perPrimitiveNV;
+diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
+index ce705a3..d560f11 100644
+--- a/glslang/MachineIndependent/Versions.cpp
++++ b/glslang/MachineIndependent/Versions.cpp
+@@ -212,7 +212,7 @@ void TParseVersions::initializeExtensionBehavior()
+     extensionBehavior[E_GL_ARB_sparse_texture2]              = EBhDisable;
+     extensionBehavior[E_GL_ARB_sparse_texture_clamp]         = EBhDisable;
+     extensionBehavior[E_GL_ARB_shader_stencil_export]        = EBhDisable;
+-//    extensionBehavior[E_GL_ARB_cull_distance]                = EBhDisable;    // present for 4.5, but need extension control over block members
++    extensionBehavior[E_GL_ARB_cull_distance]                = EBhDisable;    // AppGL Sprint 15 Day 19 (CKPT192): registered so CTS cull_distance.coverage's `#extension GL_ARB_cull_distance : require` is accepted. Upstream comment ("need extension control over block members") referred to gl_PerVertex.gl_CullDistance gating; that's a separate concern from extension recognition itself.
+     extensionBehavior[E_GL_ARB_post_depth_coverage]          = EBhDisable;
+     extensionBehavior[E_GL_ARB_shader_viewport_layer_array]  = EBhDisable;
+     extensionBehavior[E_GL_ARB_fragment_shader_interlock]    = EBhDisable;
+@@ -521,7 +521,7 @@ void TParseVersions::getPreamble(std::string& preamble)
+             "#define GL_ARB_sample_shading 1\n"
+             "#define GL_ARB_shader_image_size 1\n"
+             "#define GL_ARB_shading_language_packing 1\n"
+-//            "#define GL_ARB_cull_distance 1\n"    // present for 4.5, but need extension control over block members
++            "#define GL_ARB_cull_distance 1\n"    // AppGL Sprint 15 Day 19 (CKPT192): emit the preprocessor define so `#ifdef GL_ARB_cull_distance` blocks compile.
+             "#define GL_ARB_post_depth_coverage 1\n"
+             "#define GL_ARB_fragment_shader_interlock 1\n"
+             "#define GL_ARB_uniform_buffer_object 1\n"
+diff --git a/glslang/MachineIndependent/Versions.h b/glslang/MachineIndependent/Versions.h
+index bb17dc9..cfb7428 100644
+--- a/glslang/MachineIndependent/Versions.h
++++ b/glslang/MachineIndependent/Versions.h
+@@ -149,7 +149,7 @@ const char* const E_GL_ARB_shader_ballot                = "GL_ARB_shader_ballot"
+ const char* const E_GL_ARB_sparse_texture2              = "GL_ARB_sparse_texture2";
+ const char* const E_GL_ARB_sparse_texture_clamp         = "GL_ARB_sparse_texture_clamp";
+ const char* const E_GL_ARB_shader_stencil_export        = "GL_ARB_shader_stencil_export";
+-// const char* const E_GL_ARB_cull_distance            = "GL_ARB_cull_distance";  // present for 4.5, but need extension control over block members
++const char* const E_GL_ARB_cull_distance                = "GL_ARB_cull_distance";  // AppGL Sprint 15 Day 19 (CKPT192): un-stubbed so CTS cull_distance.coverage's `#extension GL_ARB_cull_distance : require` declaration is accepted. Block-member level gating remains a separate upstream concern.
+ const char* const E_GL_ARB_post_depth_coverage          = "GL_ARB_post_depth_coverage";
+ const char* const E_GL_ARB_shader_viewport_layer_array  = "GL_ARB_shader_viewport_layer_array";
+ const char* const E_GL_ARB_fragment_shader_interlock    = "GL_ARB_fragment_shader_interlock";
+diff --git a/glslang/MachineIndependent/preprocessor/Pp.cpp b/glslang/MachineIndependent/preprocessor/Pp.cpp
+index 2f4a79b..17e331a 100644
+--- a/glslang/MachineIndependent/preprocessor/Pp.cpp
++++ b/glslang/MachineIndependent/preprocessor/Pp.cpp
+@@ -268,9 +268,20 @@ int TPpContext::CPPundef(TPpToken* ppToken)
+ 
+     parseContext.reservedPpErrorCheck(ppToken->loc, ppToken->name, "#undef");
+ 
+-    MacroSymbol* macro = lookupMacroDef(atomStrings.getAtom(ppToken->name));
+-    if (macro != nullptr)
++    const int undefAtom = atomStrings.getAtom(ppToken->name);
++    MacroSymbol* macro = lookupMacroDef(undefAtom);
++    if (macro != nullptr) {
+         macro->undef = 1;
++    } else if (undefAtom == PpAtomLineMacro || undefAtom == PpAtomFileMacro ||
++               undefAtom == PpAtomVersionMacro) {
++        // The predefined macros are expanded in MacroExpand and never enter the
++        // macro table, so there is nothing here to mark. Insert an undefined
++        // entry so that a later `defined` reports them as undefined -- without
++        // it, `#undef __VERSION__` records nothing at all.
++        MacroSymbol undefined;
++        undefined.undef = 1;
++        addMacroDef(undefAtom, undefined);
++    }
+     token = scanToken(ppToken);
+     if (token != '\n')
+         parseContext.ppError(ppToken->loc, "can only be followed by a single macro name", "#undef", "");
+@@ -487,8 +498,30 @@ int TPpContext::eval(int token, int precedence, bool shortCircuit, int& res, boo
+                 return token;
+             }
+ 
+-            MacroSymbol* macro = lookupMacroDef(atomStrings.getAtom(ppToken->name));
+-            res = macro != nullptr ? !macro->undef : 0;
++            const int definedAtom = atomStrings.getAtom(ppToken->name);
++            switch (definedAtom) {
++            case PpAtomLineMacro:
++            case PpAtomFileMacro:
++            case PpAtomVersionMacro:
++                // The predefined macros are expanded in MacroExpand and never
++                // enter the macro table, so lookupMacroDef() cannot see them.
++                // 'defined' must still report them as defined.
++                res = 1;
++                break;
++            default: {
++                MacroSymbol* macro = lookupMacroDef(definedAtom);
++                res = macro != nullptr ? !macro->undef : 0;
++                break;
++            }
++            }
++            if (res == 1) {
++                // An explicit #undef of a predefined macro wins over the
++                // built-in answer above.
++                MacroSymbol* undefEntry = lookupMacroDef(definedAtom);
++                if (undefEntry != nullptr && undefEntry->undef) {
++                    res = 0;
++                }
++            }
+             token = scanToken(ppToken);
+             if (needclose) {
+                 if (token != ')') {

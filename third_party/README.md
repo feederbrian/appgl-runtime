@@ -4,8 +4,8 @@ These source drops are vendored under `appgl-runtime/third_party/` so the runtim
 
 | Dependency | Upstream | Pinned commit | License |
 | --- | --- | --- | --- |
-| `glslang` | `https://github.com/KhronosGroup/glslang` | `dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961` | BSD-style Khronos license, see `glslang/LICENSE.txt` |
-| `SPIRV-Cross` | `https://github.com/KhronosGroup/SPIRV-Cross` | `601164c16ba27c8f375277115fa719c22b58ed71` | Apache-2.0 or MIT, see `SPIRV-Cross/LICENSE` and `SPIRV-Cross/LICENSES/` |
+| `glslang` | fork branch `appgl-main` (base: `https://github.com/KhronosGroup/glslang`) | base `dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961`, fork tip `99bebb84616d32814fbadeb371a53296ba7621d5` | BSD-style Khronos license, see `glslang/LICENSE.txt` |
+| `SPIRV-Cross` | fork `https://github.com/feederbrian/SPIRV-Cross`, branch `appgl-fp64-exact-transport` | `34d5339289e30a6d618e3b3c6624a6d0794c32c0` (30 AppGL commits above upstream) | Apache-2.0 or MIT, see `SPIRV-Cross/LICENSE` and `SPIRV-Cross/LICENSES/` |
 | `stb_image` / `stb_image_write` | `https://github.com/nothings/stb` | `28d546d5eb77d4585506a20480f4de2e706dff4c` | MIT or public domain, see license footer in each header |
 
 `APPGL_VENDOR_THIRD_PARTY=ON` adds `glslang` and `SPIRV-Cross` to the CMake graph for shader pipeline development. The default configure path keeps that option off so the bootstrap runtime and gauntlet stay quick while the translator integration is still being wired.
@@ -14,11 +14,19 @@ These source drops are vendored under `appgl-runtime/third_party/` so the runtim
 
 `stb_image*` is committed directly into this directory as plain headers — it is a single-file library and adds negligible footprint.
 
-`glslang` and `SPIRV-Cross` are **optional** source drops. They are NOT tracked in the runtime git repository so the shippable dylib and public history stay compact. Contributors who need them run:
+`glslang` and `SPIRV-Cross` are **optional** source drops, NOT tracked in the runtime
+git repository so the shippable dylib and public history stay compact. Each is a
+**fork branch whose tip commit is the record**; `third_party/patches/` is DERIVED from
+those branches and regenerated at reconcile.
 
-```
-scripts/fetch_third_party.sh
-```
+Do not hand-edit a file in `patches/`. Doing so created the exact failure this model
+removes: 19 of 28 `spirv-cross-*.patch` files stopped matching the fork, and the
+glslang digest list went stale in 2 of 4 entries while omitting 2 changed files, so a
+clean fetch produced a different tree from the one every conformance number was
+measured against.
 
-from the repository root, which clones each upstream at the pinned commit above. The script is idempotent — re-running it will `git fetch` + `git checkout` the pinned commit on an existing clone. Converting these to formal git submodules is revisited in Phase B when the translator path is wired into the Xcode framework target.
+If a change is needed, branch the fork, build against it, and fold it in at reconcile.
+`glslang`'s fork remote is not attached yet, so its branch is currently local-only.
+
+Converting these to formal git submodules is revisited in Phase B when the translator path is wired into the Xcode framework target.
 

@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AppGL <appgl@localhost>
+Date: Fri, 28 Aug 2026 21:44:38 -0700
+Subject: [PATCH 3/8] desktop-builtin-override-precision
+
+Local modification to vendored glslang, carried as
+third_party/patches/glslang-desktop-builtin-override-precision.patch before this fork existed.
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 99771e1..be5e890 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -1239,7 +1239,23 @@ TFunction* TParseContext::handleFunctionDeclarator(const TSourceLoc& loc, TFunct
+             if ((*prevDec)[i].type->getQualifier().storage != function[i].type->getQualifier().storage)
+                 error(loc, "overloaded functions must have the same parameter storage qualifiers for argument", function[i].type->getStorageQualifierString(), "%d", i+1);
+ 
+-            if ((*prevDec)[i].type->getQualifier().precision != function[i].type->getQualifier().precision)
++            // APPGL: AppGL parses desktop GLSL with the Vulkan client environment
++            // (setEnvClient(EShClientVulkan, ...) in ShaderTranslator.cpp), which
++            // makes spvVersion.vulkan > 0 and therefore turns on
++            // respectPrecisionQualifiers() at :66-69 -- a rule that is otherwise
++            // ES-only. A USER declaration then defaults to EpqHigh (:144-152) while
++            // the BUILT-IN prototype deliberately keeps EpqNone (:5399-5401 skips
++            // built-ins via parsingBuiltins), so a legal desktop redefinition of a
++            // built-in (GLSL 1.10 sec. 6.1) is rejected for a precision mismatch
++            // that desktop GLSL does not have. :1216-1217 already establishes that
++            // non-ES profiles MAY redefine built-ins; this comparison just was not
++            // gated to match.
++            // Gate on !isEsProfile() rather than on builtIn alone: glslang's own ES
++            // baseline Test/baseResults/300scope.vert.out EXPECTS this error for
++            // `float sin(float x);` / `float cos(float x)`, which ARE built-in
++            // redefinitions, so a builtIn-only guard would change that baseline.
++            if (!(builtIn && !isEsProfile()) &&
++                (*prevDec)[i].type->getQualifier().precision != function[i].type->getQualifier().precision)
+                 error(loc, "overloaded functions must have the same parameter precision qualifiers for argument", function[i].type->getPrecisionQualifierString(), "%d", i+1);
+ 
+             if (*(*prevDec)[i].type != *function[i].type)

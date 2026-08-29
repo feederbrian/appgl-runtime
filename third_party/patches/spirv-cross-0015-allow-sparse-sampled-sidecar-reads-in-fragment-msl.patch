@@ -1,0 +1,21 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 16 May 2026 05:49:35 -0700
+Subject: [PATCH 15/30] Allow sparse sampled sidecar reads in fragment MSL
+
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 23ef3762..f29c83d6 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -13205,7 +13205,9 @@ void CompilerMSL::emit_texture_op(const Instruction &i, bool sparse)
+ 				return;
+ 			}
+ 		}
+-		if (get_execution_model() == ExecutionModelGLCompute &&
++		const auto execution_model = get_execution_model();
++		if ((execution_model == ExecutionModelGLCompute ||
++		     execution_model == ExecutionModelFragment) &&
+ 		    (op == OpImageSparseFetch ||
+ 		     op == OpImageSparseSampleImplicitLod ||
+ 		     op == OpImageSparseSampleExplicitLod ||

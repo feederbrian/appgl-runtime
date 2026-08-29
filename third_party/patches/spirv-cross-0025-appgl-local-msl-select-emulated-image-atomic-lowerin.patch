@@ -1,0 +1,218 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 20 Aug 2026 21:34:10 -0700
+Subject: [PATCH 25/30] [appgl-local] MSL: select emulated image-atomic
+ lowering on coordinate width
+
+The emulated image atomic path lowers a texel coordinate onto an offset into a
+linear sidecar buffer, and it chose the lowering by inspecting Dim:
+
+    if ((dim == Dim2D || dim == DimRect) && !arrayed)   -> spvImage2DAtomicCoord
+    else if (dim == Dim2D || Dim3D || DimCube)          -> spvImage3DAtomicCoord
+
+An arrayed 1D image matches neither test. Its Dim is Dim1D, but its texel
+coordinate is a two-component (x, layer) vector, so the coordinate fell through
+with no lowering at all and was used to subscript the sidecar pointer directly.
+Measured, not inferred: the emitted MSL is
+
+    uImage1DArray_atomic[int2(3, 1)]
+
+and the Metal compiler rejects it outright:
+
+    error: array subscript is not an integer
+
+with a negative control confirming attribution -- deleting only that one
+statement leaves a shader that compiles clean.
+
+What actually determines the lowering is how many components the coordinate
+carries, not Dim on its own, so read the operand instead. This keeps every
+other case bit-identical. Measured against this fork with a probe shader, the
+texel coordinate is vecsize 3 for 3D, Cube, arrayed Cube and arrayed 2D -- all
+of which selected spvImage3DAtomicCoord before -- and vecsize 2 for 2D and
+Rect, which selected spvImage2DAtomicCoord before. A four-component texel
+coordinate does not occur: an arrayed cube image carries its layer-face in .z.
+The full-corpus differential agrees: over 2936 reference outputs the change
+modifies 0 and adds only the new test's 2.
+
+  shaders-msl/comp/image-atomic-1d-array.comp
+      Arrayed 1D atomics, plus a non-arrayed 1D image and an arrayed 2D image
+      in the same shader so the reference pins all three selector outcomes at
+      once. Nothing in the corpus reached the arrayed-1D case before.
+
+SCOPE, stated precisely. This is a minimal independently derived fix, NOT the
+drafted patch it stands in for. That draft -- which renamed an SPVFuncImpl
+enumerator and shipped its own corpus cases -- is not recoverable, so its exact
+formulation could only have been guessed at. The narrower claim made here is
+the one that was measured: arrayed 1D emitted uncompilable MSL, it now emits a
+correct offset, and nothing else in the corpus moves.
+
+Not verified: no AppGL build was made and no piglit/CTS run exists for this
+change. The emitted offset assumes the sidecar allocation for an arrayed 1D
+image reserves alignedWidth * arrayLength, matching what the arrayed 2D case
+already assumes. That allocator was not inspected.
+
+Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
+
+diff --git a/reference/opt/shaders-msl/comp/image-atomic-1d-array.comp b/reference/opt/shaders-msl/comp/image-atomic-1d-array.comp
+new file mode 100644
+index 00000000..d18aa7c1
+--- /dev/null
++++ b/reference/opt/shaders-msl/comp/image-atomic-1d-array.comp
+@@ -0,0 +1,39 @@
++#pragma clang diagnostic ignored "-Wunused-variable"
++#pragma clang diagnostic ignored "-Wmissing-prototypes"
++
++#include <metal_stdlib>
++#include <simd/simd.h>
++#include <metal_atomic>
++
++using namespace metal;
++
++// The required alignment of a linear texture of R32Uint format.
++constant uint spvLinearTextureAlignmentOverride [[function_constant(65535)]];
++constant uint spvLinearTextureAlignment = is_function_constant_defined(spvLinearTextureAlignmentOverride) ? spvLinearTextureAlignmentOverride : 4;
++#define spvImageAtomicAlignedWidth(tex) (((tex).get_width() +  spvLinearTextureAlignment / 4 - 1) & ~( spvLinearTextureAlignment / 4 - 1))
++// Returns buffer coords corresponding to texture coords for emulating image atomics
++#define spvImage2DAtomicCoord(tc, tex) ((spvImageAtomicAlignedWidth(tex) * (tc).y) + (tc).x)
++#define spvImage3DAtomicCoord(tc, tex) (((spvImageAtomicAlignedWidth(tex) * (tex).get_height()) * (tc).z) + (spvImageAtomicAlignedWidth(tex) * (tc).y) + (tc).x)
++
++struct SSBO
++{
++    uint v0;
++    uint v1;
++    uint v2;
++    uint v3;
++};
++
++constant uint3 gl_WorkGroupSize [[maybe_unused]] = uint3(1u);
++
++kernel void main0(device SSBO& ssbo [[buffer(0)]], texture1d_array<uint> uImage1DArray [[texture(0)]], device atomic_uint* uImage1DArray_atomic [[buffer(1)]], texture1d<uint> uImage1D [[texture(1)]], device atomic_uint* uImage1D_atomic [[buffer(2)]], texture2d_array<uint> uImage2DArray [[texture(2)]], device atomic_uint* uImage2DArray_atomic [[buffer(3)]])
++{
++    uint _24 = atomic_fetch_add_explicit((device atomic_uint*)&uImage1DArray_atomic[spvImage2DAtomicCoord(int2(3, 1), uImage1DArray)], 4u, memory_order_relaxed);
++    ssbo.v0 = _24;
++    uint _32 = atomic_fetch_max_explicit((device atomic_uint*)&uImage1DArray_atomic[spvImage2DAtomicCoord(int2(7, 2), uImage1DArray)], 5u, memory_order_relaxed);
++    ssbo.v1 = _32;
++    uint _38 = atomic_fetch_add_explicit((device atomic_uint*)&uImage1D_atomic[3], 4u, memory_order_relaxed);
++    ssbo.v2 = _38;
++    uint _46 = atomic_fetch_add_explicit((device atomic_uint*)&uImage2DArray_atomic[spvImage3DAtomicCoord(int3(3, 1, 2), uImage2DArray)], 4u, memory_order_relaxed);
++    ssbo.v3 = _46;
++}
++
+diff --git a/reference/shaders-msl/comp/image-atomic-1d-array.comp b/reference/shaders-msl/comp/image-atomic-1d-array.comp
+new file mode 100644
+index 00000000..d18aa7c1
+--- /dev/null
++++ b/reference/shaders-msl/comp/image-atomic-1d-array.comp
+@@ -0,0 +1,39 @@
++#pragma clang diagnostic ignored "-Wunused-variable"
++#pragma clang diagnostic ignored "-Wmissing-prototypes"
++
++#include <metal_stdlib>
++#include <simd/simd.h>
++#include <metal_atomic>
++
++using namespace metal;
++
++// The required alignment of a linear texture of R32Uint format.
++constant uint spvLinearTextureAlignmentOverride [[function_constant(65535)]];
++constant uint spvLinearTextureAlignment = is_function_constant_defined(spvLinearTextureAlignmentOverride) ? spvLinearTextureAlignmentOverride : 4;
++#define spvImageAtomicAlignedWidth(tex) (((tex).get_width() +  spvLinearTextureAlignment / 4 - 1) & ~( spvLinearTextureAlignment / 4 - 1))
++// Returns buffer coords corresponding to texture coords for emulating image atomics
++#define spvImage2DAtomicCoord(tc, tex) ((spvImageAtomicAlignedWidth(tex) * (tc).y) + (tc).x)
++#define spvImage3DAtomicCoord(tc, tex) (((spvImageAtomicAlignedWidth(tex) * (tex).get_height()) * (tc).z) + (spvImageAtomicAlignedWidth(tex) * (tc).y) + (tc).x)
++
++struct SSBO
++{
++    uint v0;
++    uint v1;
++    uint v2;
++    uint v3;
++};
++
++constant uint3 gl_WorkGroupSize [[maybe_unused]] = uint3(1u);
++
++kernel void main0(device SSBO& ssbo [[buffer(0)]], texture1d_array<uint> uImage1DArray [[texture(0)]], device atomic_uint* uImage1DArray_atomic [[buffer(1)]], texture1d<uint> uImage1D [[texture(1)]], device atomic_uint* uImage1D_atomic [[buffer(2)]], texture2d_array<uint> uImage2DArray [[texture(2)]], device atomic_uint* uImage2DArray_atomic [[buffer(3)]])
++{
++    uint _24 = atomic_fetch_add_explicit((device atomic_uint*)&uImage1DArray_atomic[spvImage2DAtomicCoord(int2(3, 1), uImage1DArray)], 4u, memory_order_relaxed);
++    ssbo.v0 = _24;
++    uint _32 = atomic_fetch_max_explicit((device atomic_uint*)&uImage1DArray_atomic[spvImage2DAtomicCoord(int2(7, 2), uImage1DArray)], 5u, memory_order_relaxed);
++    ssbo.v1 = _32;
++    uint _38 = atomic_fetch_add_explicit((device atomic_uint*)&uImage1D_atomic[3], 4u, memory_order_relaxed);
++    ssbo.v2 = _38;
++    uint _46 = atomic_fetch_add_explicit((device atomic_uint*)&uImage2DArray_atomic[spvImage3DAtomicCoord(int3(3, 1, 2), uImage2DArray)], 4u, memory_order_relaxed);
++    ssbo.v3 = _46;
++}
++
+diff --git a/shaders-msl/comp/image-atomic-1d-array.comp b/shaders-msl/comp/image-atomic-1d-array.comp
+new file mode 100644
+index 00000000..e29cb1fc
+--- /dev/null
++++ b/shaders-msl/comp/image-atomic-1d-array.comp
+@@ -0,0 +1,30 @@
++#version 450
++layout(local_size_x = 1) in;
++
++// An arrayed 1D image: Dim is Dim1D, but the texel coordinate is a two-component
++// (x, layer) vector. Selecting the emulated-atomic lowering on Dim leaves this case
++// with no lowering at all and emits `uImage1DArray_atomic[int2(...)]`, which Metal
++// rejects with "array subscript is not an integer".
++layout(r32ui, binding = 0) uniform uimage1DArray uImage1DArray;
++
++// Controls that pin the other two selector outcomes in the same reference:
++// a non-arrayed 1D image (scalar coordinate, no lowering) and an arrayed 2D image
++// (three-component coordinate, spvImage3DAtomicCoord).
++layout(r32ui, binding = 1) uniform uimage1D uImage1D;
++layout(r32ui, binding = 2) uniform uimage2DArray uImage2DArray;
++
++layout(binding = 3, std430) buffer SSBO
++{
++    uint v0;
++    uint v1;
++    uint v2;
++    uint v3;
++} ssbo;
++
++void main()
++{
++    ssbo.v0 = imageAtomicAdd(uImage1DArray, ivec2(3, 1), 4u);
++    ssbo.v1 = imageAtomicMax(uImage1DArray, ivec2(7, 2), 5u);
++    ssbo.v2 = imageAtomicAdd(uImage1D, 3, 4u);
++    ssbo.v3 = imageAtomicAdd(uImage2DArray, ivec3(3, 1, 2), 4u);
++}
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 329dd03e..37a5c95d 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -11798,12 +11798,29 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 			uint32_t id = ops[1];
+ 
+ 			std::string coord = to_expression(ops[3]);
+-			auto &type = expression_type(ops[2]);
+-			if ((type.image.dim == Dim2D || type.image.dim == DimRect) && !type.image.arrayed)
++
++			// [appgl-local] The sidecar buffer that emulates the image is linear, so what
++			// selects the lowering is how many components the texel coordinate actually
++			// has -- not Dim on its own. Selecting on Dim mishandles an arrayed image
++			// whose Dim implies fewer components than its coordinate carries: an arrayed
++			// 1D image has Dim1D but a two-component (x, layer) coordinate, so it matched
++			// neither Dim test and fell through with no lowering at all, emitting
++			// `..._atomic[int2(...)]`, which Metal rejects outright with
++			// "array subscript is not an integer".
++			//
++			// Reading the operand keeps every other case bit-identical: measured against
++			// this fork, the texel coordinate is vecsize 3 for 3D, Cube, arrayed Cube and
++			// arrayed 2D (all of which selected spvImage3DAtomicCoord before) and vecsize 2
++			// for 2D and Rect (which selected spvImage2DAtomicCoord before). A
++			// four-component texel coordinate does not occur -- an arrayed cube image
++			// carries its layer-face in .z -- so nothing reaches the trailing fall-through
++			// except the genuinely scalar non-arrayed 1D case, which needs no lowering.
++			uint32_t coord_components = expression_type(ops[3]).vecsize;
++			if (coord_components == 2)
+ 			{
+ 				coord = join("spvImage2DAtomicCoord(", coord, ", ", to_expression(ops[2]), ")");
+ 			}
+-			else if (type.image.dim == Dim2D || type.image.dim == Dim3D || type.image.dim == DimCube)
++			else if (coord_components == 3)
+ 			{
+ 				coord = join("spvImage3DAtomicCoord(", coord, ", ", to_expression(ops[2]), ")");
+ 			}

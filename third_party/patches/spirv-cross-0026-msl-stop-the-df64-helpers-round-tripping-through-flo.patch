@@ -1,0 +1,300 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 24 Aug 2026 11:52:41 -0700
+Subject: [PATCH 26/30] MSL: stop the df64 helpers round-tripping through
+ float32
+
+Several appgl_df64 helpers collapsed a double-double pair to a single
+float32 and worked from that, discarding the precision the emulation
+exists to carry. sqrt took a float sqrt of the folded value and returned
+it as a double -- roughly 24 bits presented as 53. abs decided the sign
+from the folded float, so abs() of any value that underflows float32
+returned it unchanged and still negative. eq compared the float pair, so
+distinct doubles collided: 9 of 136 tested pairs compared equal when
+they were not. Constant components were split the same lossy way.
+
+The helpers now operate on the pair without folding it.
+
+This moves no rows today and that is the expected result, not a
+refutation. Measured over 12,924 rows: 0/0/0/0, and `appgl_df64` appears
+in 0 of those logs against a positive control present in 12,922 of them
+-- the emulation is not reached by this corpus at all. The change is
+banked on correctness, verified against the SPIRV-Cross suite with a
+sensitivity control that turns the gate red and names the right test.
+
+The payoff is gated behind exact transport and the vertex-descriptor
+work. Landing it first means those steps are built on arithmetic that
+does what it claims.
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 37a5c95d..387b6160 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -6741,6 +6741,14 @@ string CompilerMSL::appgl_fp64_msl_type_name(const SPIRType &type) const
+ 
+ string CompilerMSL::appgl_fp64_float_literal(float value) const
+ {
++	// AppGL fork: format_float() spells a non-finite float as "inf"/"nan", and the
++	// trailing "f" then produced "inf.0f", which is not valid MSL and made the whole
++	// module fail to compile. Emit an MSL-legal constant expression instead.
++	if (std::isnan(value))
++		return "(0.0f / 0.0f)";
++	if (std::isinf(value))
++		return value < 0.0f ? "(-1.0f / 0.0f)" : "(1.0f / 0.0f)";
++
+ 	auto literal = format_float(value);
+ 	literal += "f";
+ 	return literal;
+@@ -6756,8 +6764,18 @@ string CompilerMSL::appgl_fp64_constant_component(const SPIRConstant &c, uint32_
+ 	else if (value == -std::numeric_limits<double>::infinity())
+ 		return "appgl_df64_from_dd(float2(-1.0f / 0.0f, 0.0f))";
+ 
++	// AppGL fork: a finite double whose magnitude exceeds the float32 range makes
++	// hi overflow to +/-inf and lo become -/+inf, which the df64 pair cannot carry.
++	// Saturate to the signed infinity (matching what the runtime encoder already
++	// produces for such values) rather than emitting a nonsense (inf, -inf) pair.
+ 	float hi = static_cast<float>(value);
++	if (std::isinf(hi))
++		return value < 0.0 ? "appgl_df64_from_dd(float2(-1.0f / 0.0f, 0.0f))"
++		                   : "appgl_df64_from_dd(float2(1.0f / 0.0f, 0.0f))";
++
+ 	float lo = static_cast<float>(value - static_cast<double>(hi));
++	if (!std::isfinite(lo))
++		lo = 0.0f;
+ 	return join("appgl_df64_from_dd(float2(", appgl_fp64_float_literal(hi), ", ",
+ 	            appgl_fp64_float_literal(lo), "))");
+ }
+@@ -7010,10 +7028,27 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+ 		"    return appgl_dd_add(float2(q1, 0.0f), float2(q2, 0.0f));",
+ 		"}",
+ 		"",
++		"// appgl-df64-helpers: exact-dd rev 20260824 (LaneA)",
++		"// Sign/zero/NaN classification is done on the stored bit patterns, never on",
++		"// hi+lo. Apple GPUs flush float32 denormals to zero in arithmetic AND in",
++		"// comparison (measured: for a denormal d, d+0.0f == +0.0f, d*2^20 == +/-0,",
++		"// (d < 0.0f) == false, (d == 0.0f) == true), so any classification routed",
++		"// through float arithmetic loses the sign of every denormal-magnitude value.",
++		"inline bool appgl_df64_signbit(appgl_df64 value) { return (value.words.x & 0x80000000u) != 0u; }",
++		"inline bool appgl_df64_iszero(appgl_df64 value) { return ((value.words.x | value.words.y) & 0x7fffffffu) == 0u; }",
++		"inline bool appgl_df64_nan_any(appgl_df64 value)",
++		"{",
++		"    return ((value.words.x & 0x7fffffffu) > 0x7f800000u) || ((value.words.y & 0x7fffffffu) > 0x7f800000u);",
++		"}",
++		"inline bool appgl_df64_negative(appgl_df64 value)",
++		"{",
++		"    return ((value.words.x & 0x7fffffffu) != 0u) ? appgl_df64_signbit(value)",
++		"                                                 : ((value.words.y & 0x80000000u) != 0u);",
++		"}",
++		"",
+ 		"inline appgl_df64 appgl_df64_neg(appgl_df64 value)",
+ 		"{",
+-		"    const float2 v = appgl_df64_to_dd(value);",
+-		"    return appgl_df64_from_dd(float2(-v.x, -v.y));",
++		"    return appgl_df64(value.words ^ uint2(0x80000000u, 0x80000000u));",
+ 		"}",
+ 		"",
+ 		"inline appgl_df64 appgl_df64_add(appgl_df64 a, appgl_df64 b)",
+@@ -7038,36 +7073,126 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+ 		"",
+ 		"inline appgl_df64 appgl_df64_sqrt(appgl_df64 value)",
+ 		"{",
+-		"    return appgl_df64_from_float(sqrt(max(appgl_df64_to_float(value), 0.0f)));",
++		"    const uint hmag = value.words.x & 0x7fffffffu;",
++		"    if (hmag > 0x7f800000u) return value;                                  // NaN",
++		"    if (hmag == 0x7f800000u)",
++		"        return appgl_df64_signbit(value) ? appgl_df64_from_dd(float2(0.0f / 0.0f, 0.0f))",
++		"                                         : appgl_df64_from_dd(float2(1.0f / 0.0f, 0.0f));",
++		"    if (appgl_df64_iszero(value)) return value;                            // sqrt(+/-0) = +/-0",
++		"    if (appgl_df64_negative(value)) return appgl_df64_from_dd(float2(0.0f / 0.0f, 0.0f));",
++		"    if (hmag < 0x00800000u) return appgl_df64_from_dd(float2(0.0f, 0.0f));  // denormal hi: flushed by the GPU",
++		"    // One Newton step on the float32 seed lifts the result from ~24 to ~48",
++		"    // significant bits, i.e. the full precision the df64 pair can carry.",
++		"    // sqrt(a) ~= s + (a - s*s) / (2*sqrt(a)),  s = a * rsqrt(a)",
++		"    const float2 a = appgl_df64_to_dd(value);",
++		"    const float xr = rsqrt(a.x);",
++		"    const float s = a.x * xr;",
++		"    const float2 d = appgl_dd_sub(a, appgl_dd_mul(float2(s, 0.0f), float2(s, 0.0f)));",
++		"    const float c = d.x * xr * 0.5f;",
++		"    return appgl_df64_from_dd(appgl_dd_quick_two_sum(s, c));",
+ 		"}",
+ 		"",
+ 		"inline appgl_df64 appgl_df64_abs(appgl_df64 value)",
+ 		"{",
+-		"    return appgl_df64_to_float(value) < 0.0f ? appgl_df64_neg(value) : value;",
++		"    if (appgl_df64_iszero(value)) return appgl_df64(uint2(0u, 0u));        // abs(-0.0) = +0.0",
++		"    return appgl_df64_negative(value) ? appgl_df64_neg(value) : value;",
+ 		"}",
+ 		"",
+-		"inline appgl_df64 appgl_df64_floor(appgl_df64 value) { return appgl_df64_from_float(floor(appgl_df64_to_float(value))); }",
+-		"inline appgl_df64 appgl_df64_ceil(appgl_df64 value) { return appgl_df64_from_float(ceil(appgl_df64_to_float(value))); }",
+-		"inline appgl_df64 appgl_df64_round(appgl_df64 value) { return appgl_df64_from_float(round(appgl_df64_to_float(value))); }",
+-		"inline appgl_df64 appgl_df64_trunc(appgl_df64 value) { return appgl_df64_from_float(trunc(appgl_df64_to_float(value))); }",
++		"// Rounding operates on both dd components. Collapsing to hi+lo first caps the",
++		"// integer resolution at 2^24: floor(16777217.5) returned 16777218 and",
++		"// floor(1e15 + 0.5) returned 999999986991104 (both measured on Apple M1 Max).",
++		"inline appgl_df64 appgl_df64_floor(appgl_df64 value)",
++		"{",
++		"    const uint hmag = value.words.x & 0x7fffffffu;",
++		"    if (hmag >= 0x7f800000u) return value;                                 // inf / NaN",
++		"    if (hmag < 0x00800000u)                                                // |value| < 2^-126",
++		"    {",
++		"        if (appgl_df64_iszero(value)) return value;",
++		"        return appgl_df64_negative(value) ? appgl_df64_from_dd(float2(-1.0f, 0.0f))",
++		"                                          : appgl_df64_from_dd(float2(0.0f, 0.0f));",
++		"    }",
++		"    const float2 a = appgl_df64_to_dd(value);",
++		"    const float hi = floor(a.x);",
++		"    if (hi != a.x) return appgl_df64_from_dd(float2(hi, 0.0f));",
++		"    return appgl_df64_from_dd(appgl_dd_quick_two_sum(hi, floor(a.y)));",
++		"}",
++		"inline appgl_df64 appgl_df64_ceil(appgl_df64 value)",
++		"{",
++		"    const uint hmag = value.words.x & 0x7fffffffu;",
++		"    if (hmag >= 0x7f800000u) return value;",
++		"    if (hmag < 0x00800000u)",
++		"    {",
++		"        if (appgl_df64_iszero(value)) return value;",
++		"        return appgl_df64_negative(value) ? appgl_df64(uint2(0x80000000u, 0u))",
++		"                                          : appgl_df64_from_dd(float2(1.0f, 0.0f));",
++		"    }",
++		"    const float2 a = appgl_df64_to_dd(value);",
++		"    const float hi = ceil(a.x);",
++		"    if (hi != a.x) return appgl_df64_from_dd(float2(hi, 0.0f));",
++		"    return appgl_df64_from_dd(appgl_dd_quick_two_sum(hi, ceil(a.y)));",
++		"}",
++		"inline appgl_df64 appgl_df64_trunc(appgl_df64 value)",
++		"{",
++		"    return appgl_df64_negative(value) ? appgl_df64_ceil(value) : appgl_df64_floor(value);",
++		"}",
++		"inline appgl_df64 appgl_df64_round(appgl_df64 value)",
++		"{",
++		"    const uint hmag = value.words.x & 0x7fffffffu;",
++		"    if (hmag >= 0x7f800000u) return value;",
++		"    if (hmag < 0x00800000u) return appgl_df64(uint2(value.words.x & 0x80000000u, 0u));",
++		"    const float2 a = appgl_df64_to_dd(value);",
++		"    const float hi = round(a.x);",
++		"    if (hi != a.x)",
++		"    {",
++		"        const float delta = hi - a.x;",
++		"        if (delta == 0.5f && a.y < 0.0f) return appgl_df64_from_dd(float2(hi - 1.0f, 0.0f));",
++		"        if (delta == -0.5f && a.y > 0.0f) return appgl_df64_from_dd(float2(hi + 1.0f, 0.0f));",
++		"        return appgl_df64_from_dd(float2(hi, 0.0f));",
++		"    }",
++		"    // Ties are resolved away from zero for the WHOLE value, so the tie in the",
++		"    // low component must follow the sign of the high component, not its own:",
++		"    // round(16777218 + -0.5) is 16777218, but round(-0.5) alone is -1.",
++		"    float lo = round(a.y);",
++		"    if (abs(a.y) == 0.5f) lo = (a.x < 0.0f) ? floor(a.y) : ceil(a.y);",
++		"    return appgl_df64_from_dd(appgl_dd_quick_two_sum(hi, lo));",
++		"}",
+ 		"inline appgl_df64 appgl_df64_sign(appgl_df64 value)",
+ 		"{",
+-		"    const float v = appgl_df64_to_float(value);",
+-		"    return appgl_df64_from_float((v > 0.0f ? 1.0f : 0.0f) - (v < 0.0f ? 1.0f : 0.0f));",
++		"    if (appgl_df64_nan_any(value)) return value;",
++		"    if (appgl_df64_iszero(value)) return appgl_df64(uint2(0u, 0u));",
++		"    return appgl_df64_negative(value) ? appgl_df64_from_dd(float2(-1.0f, 0.0f))",
++		"                                      : appgl_df64_from_dd(float2(1.0f, 0.0f));",
++		"}",
++		"",
++		"// Ordered comparison of two float32 bit patterns: -1 / 0 / +1.",
++		"// Done on bits because float compare treats every denormal as zero on Apple",
++		"// GPUs, which made distinct denormal-magnitude df64 values compare EQUAL.",
++		"inline int appgl_f32_cmp_bits(uint a, uint b)",
++		"{",
++		"    if (((a | b) & 0x7fffffffu) == 0u) return 0;          // +0 == -0",
++		"    const bool an = (a & 0x80000000u) != 0u;",
++		"    const bool bn = (b & 0x80000000u) != 0u;",
++		"    if (an != bn) return an ? -1 : 1;",
++		"    const uint am = a & 0x7fffffffu;",
++		"    const uint bm = b & 0x7fffffffu;",
++		"    if (am == bm) return 0;",
++		"    const bool less = an ? (am > bm) : (am < bm);",
++		"    return less ? -1 : 1;",
+ 		"}",
+ 		"",
+ 		"inline bool appgl_df64_eq(appgl_df64 a, appgl_df64 b)",
+ 		"{",
+-		"    const float2 av = appgl_df64_to_dd(a);",
+-		"    const float2 bv = appgl_df64_to_dd(b);",
+-		"    return av.x == bv.x && av.y == bv.y;",
++		"    if (appgl_df64_nan_any(a) || appgl_df64_nan_any(b)) return false;",
++		"    return appgl_f32_cmp_bits(a.words.x, b.words.x) == 0 &&",
++		"           appgl_f32_cmp_bits(a.words.y, b.words.y) == 0;",
+ 		"}",
+ 		"",
+ 		"inline bool appgl_df64_lt(appgl_df64 a, appgl_df64 b)",
+ 		"{",
+-		"    const float2 av = appgl_df64_to_dd(a);",
+-		"    const float2 bv = appgl_df64_to_dd(b);",
+-		"    return av.x < bv.x || (av.x == bv.x && av.y < bv.y);",
++		"    if (appgl_df64_nan_any(a) || appgl_df64_nan_any(b)) return false;",
++		"    const int c = appgl_f32_cmp_bits(a.words.x, b.words.x);",
++		"    if (c != 0) return c < 0;",
++		"    return appgl_f32_cmp_bits(a.words.y, b.words.y) < 0;",
+ 		"}",
+ 		"",
+ 		"inline bool appgl_df64_gt(appgl_df64 a, appgl_df64 b) { return appgl_df64_lt(b, a); }",
+@@ -7076,9 +7201,7 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+ 		"inline bool appgl_df64_ge(appgl_df64 a, appgl_df64 b) { return !appgl_df64_lt(a, b); }",
+ 		"inline bool appgl_df64_unord(appgl_df64 a, appgl_df64 b)",
+ 		"{",
+-		"    const float2 av = appgl_df64_to_dd(a);",
+-		"    const float2 bv = appgl_df64_to_dd(b);",
+-		"    return isnan(av.x) || isnan(av.y) || isnan(bv.x) || isnan(bv.y);",
++		"    return appgl_df64_nan_any(a) || appgl_df64_nan_any(b);",
+ 		"}",
+ 		"inline bool appgl_df64_ueq(appgl_df64 a, appgl_df64 b) { return appgl_df64_unord(a, b) || appgl_df64_eq(a, b); }",
+ 		"inline bool appgl_df64_une(appgl_df64 a, appgl_df64 b) { return appgl_df64_unord(a, b) || appgl_df64_ne(a, b); }",
+@@ -7120,6 +7243,51 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+ 		"inline appgl_df64x2 appgl_df64_abs(appgl_df64x2 v) { return appgl_df64x2(appgl_df64_abs(v.x), appgl_df64_abs(v.y)); }",
+ 		"inline appgl_df64x3 appgl_df64_abs(appgl_df64x3 v) { return appgl_df64x3(appgl_df64_abs(v.x), appgl_df64_abs(v.y), appgl_df64_abs(v.z)); }",
+ 		"inline appgl_df64x4 appgl_df64_abs(appgl_df64x4 v) { return appgl_df64x4(appgl_df64_abs(v.x), appgl_df64_abs(v.y), appgl_df64_abs(v.z), appgl_df64_abs(v.w)); }",
++		"// Vector overloads for the remaining GLSL builtins. sqrt/abs/neg/add/sub/mul/div",
++		"// already had x2/x3/x4 forms; floor, ceil, round, trunc, sign, min, max, clamp,",
++		"// mix and madd did not, so floor(dvec4) and friends failed to compile at all.",
++		"inline appgl_df64x2 appgl_df64_floor(appgl_df64x2 v) { return appgl_df64x2(appgl_df64_floor(v.x), appgl_df64_floor(v.y)); }",
++		"inline appgl_df64x3 appgl_df64_floor(appgl_df64x3 v) { return appgl_df64x3(appgl_df64_floor(v.x), appgl_df64_floor(v.y), appgl_df64_floor(v.z)); }",
++		"inline appgl_df64x4 appgl_df64_floor(appgl_df64x4 v) { return appgl_df64x4(appgl_df64_floor(v.x), appgl_df64_floor(v.y), appgl_df64_floor(v.z), appgl_df64_floor(v.w)); }",
++		"inline appgl_df64x2 appgl_df64_ceil(appgl_df64x2 v) { return appgl_df64x2(appgl_df64_ceil(v.x), appgl_df64_ceil(v.y)); }",
++		"inline appgl_df64x3 appgl_df64_ceil(appgl_df64x3 v) { return appgl_df64x3(appgl_df64_ceil(v.x), appgl_df64_ceil(v.y), appgl_df64_ceil(v.z)); }",
++		"inline appgl_df64x4 appgl_df64_ceil(appgl_df64x4 v) { return appgl_df64x4(appgl_df64_ceil(v.x), appgl_df64_ceil(v.y), appgl_df64_ceil(v.z), appgl_df64_ceil(v.w)); }",
++		"inline appgl_df64x2 appgl_df64_round(appgl_df64x2 v) { return appgl_df64x2(appgl_df64_round(v.x), appgl_df64_round(v.y)); }",
++		"inline appgl_df64x3 appgl_df64_round(appgl_df64x3 v) { return appgl_df64x3(appgl_df64_round(v.x), appgl_df64_round(v.y), appgl_df64_round(v.z)); }",
++		"inline appgl_df64x4 appgl_df64_round(appgl_df64x4 v) { return appgl_df64x4(appgl_df64_round(v.x), appgl_df64_round(v.y), appgl_df64_round(v.z), appgl_df64_round(v.w)); }",
++		"inline appgl_df64x2 appgl_df64_trunc(appgl_df64x2 v) { return appgl_df64x2(appgl_df64_trunc(v.x), appgl_df64_trunc(v.y)); }",
++		"inline appgl_df64x3 appgl_df64_trunc(appgl_df64x3 v) { return appgl_df64x3(appgl_df64_trunc(v.x), appgl_df64_trunc(v.y), appgl_df64_trunc(v.z)); }",
++		"inline appgl_df64x4 appgl_df64_trunc(appgl_df64x4 v) { return appgl_df64x4(appgl_df64_trunc(v.x), appgl_df64_trunc(v.y), appgl_df64_trunc(v.z), appgl_df64_trunc(v.w)); }",
++		"inline appgl_df64x2 appgl_df64_sign(appgl_df64x2 v) { return appgl_df64x2(appgl_df64_sign(v.x), appgl_df64_sign(v.y)); }",
++		"inline appgl_df64x3 appgl_df64_sign(appgl_df64x3 v) { return appgl_df64x3(appgl_df64_sign(v.x), appgl_df64_sign(v.y), appgl_df64_sign(v.z)); }",
++		"inline appgl_df64x4 appgl_df64_sign(appgl_df64x4 v) { return appgl_df64x4(appgl_df64_sign(v.x), appgl_df64_sign(v.y), appgl_df64_sign(v.z), appgl_df64_sign(v.w)); }",
++		"inline appgl_df64x2 appgl_df64_min(appgl_df64x2 a, appgl_df64x2 b) { return appgl_df64x2(appgl_df64_min(a.x, b.x), appgl_df64_min(a.y, b.y)); }",
++		"inline appgl_df64x2 appgl_df64_min(appgl_df64x2 a, appgl_df64 b) { return appgl_df64x2(appgl_df64_min(a.x, b), appgl_df64_min(a.y, b)); }",
++		"inline appgl_df64x3 appgl_df64_min(appgl_df64x3 a, appgl_df64x3 b) { return appgl_df64x3(appgl_df64_min(a.x, b.x), appgl_df64_min(a.y, b.y), appgl_df64_min(a.z, b.z)); }",
++		"inline appgl_df64x3 appgl_df64_min(appgl_df64x3 a, appgl_df64 b) { return appgl_df64x3(appgl_df64_min(a.x, b), appgl_df64_min(a.y, b), appgl_df64_min(a.z, b)); }",
++		"inline appgl_df64x4 appgl_df64_min(appgl_df64x4 a, appgl_df64x4 b) { return appgl_df64x4(appgl_df64_min(a.x, b.x), appgl_df64_min(a.y, b.y), appgl_df64_min(a.z, b.z), appgl_df64_min(a.w, b.w)); }",
++		"inline appgl_df64x4 appgl_df64_min(appgl_df64x4 a, appgl_df64 b) { return appgl_df64x4(appgl_df64_min(a.x, b), appgl_df64_min(a.y, b), appgl_df64_min(a.z, b), appgl_df64_min(a.w, b)); }",
++		"inline appgl_df64x2 appgl_df64_max(appgl_df64x2 a, appgl_df64x2 b) { return appgl_df64x2(appgl_df64_max(a.x, b.x), appgl_df64_max(a.y, b.y)); }",
++		"inline appgl_df64x2 appgl_df64_max(appgl_df64x2 a, appgl_df64 b) { return appgl_df64x2(appgl_df64_max(a.x, b), appgl_df64_max(a.y, b)); }",
++		"inline appgl_df64x3 appgl_df64_max(appgl_df64x3 a, appgl_df64x3 b) { return appgl_df64x3(appgl_df64_max(a.x, b.x), appgl_df64_max(a.y, b.y), appgl_df64_max(a.z, b.z)); }",
++		"inline appgl_df64x3 appgl_df64_max(appgl_df64x3 a, appgl_df64 b) { return appgl_df64x3(appgl_df64_max(a.x, b), appgl_df64_max(a.y, b), appgl_df64_max(a.z, b)); }",
++		"inline appgl_df64x4 appgl_df64_max(appgl_df64x4 a, appgl_df64x4 b) { return appgl_df64x4(appgl_df64_max(a.x, b.x), appgl_df64_max(a.y, b.y), appgl_df64_max(a.z, b.z), appgl_df64_max(a.w, b.w)); }",
++		"inline appgl_df64x4 appgl_df64_max(appgl_df64x4 a, appgl_df64 b) { return appgl_df64x4(appgl_df64_max(a.x, b), appgl_df64_max(a.y, b), appgl_df64_max(a.z, b), appgl_df64_max(a.w, b)); }",
++		"inline appgl_df64x2 appgl_df64_clamp(appgl_df64x2 v, appgl_df64x2 lo, appgl_df64x2 hi) { return appgl_df64x2(appgl_df64_clamp(v.x, lo.x, hi.x), appgl_df64_clamp(v.y, lo.y, hi.y)); }",
++		"inline appgl_df64x2 appgl_df64_clamp(appgl_df64x2 v, appgl_df64 lo, appgl_df64 hi) { return appgl_df64x2(appgl_df64_clamp(v.x, lo, hi), appgl_df64_clamp(v.y, lo, hi)); }",
++		"inline appgl_df64x3 appgl_df64_clamp(appgl_df64x3 v, appgl_df64x3 lo, appgl_df64x3 hi) { return appgl_df64x3(appgl_df64_clamp(v.x, lo.x, hi.x), appgl_df64_clamp(v.y, lo.y, hi.y), appgl_df64_clamp(v.z, lo.z, hi.z)); }",
++		"inline appgl_df64x3 appgl_df64_clamp(appgl_df64x3 v, appgl_df64 lo, appgl_df64 hi) { return appgl_df64x3(appgl_df64_clamp(v.x, lo, hi), appgl_df64_clamp(v.y, lo, hi), appgl_df64_clamp(v.z, lo, hi)); }",
++		"inline appgl_df64x4 appgl_df64_clamp(appgl_df64x4 v, appgl_df64x4 lo, appgl_df64x4 hi) { return appgl_df64x4(appgl_df64_clamp(v.x, lo.x, hi.x), appgl_df64_clamp(v.y, lo.y, hi.y), appgl_df64_clamp(v.z, lo.z, hi.z), appgl_df64_clamp(v.w, lo.w, hi.w)); }",
++		"inline appgl_df64x4 appgl_df64_clamp(appgl_df64x4 v, appgl_df64 lo, appgl_df64 hi) { return appgl_df64x4(appgl_df64_clamp(v.x, lo, hi), appgl_df64_clamp(v.y, lo, hi), appgl_df64_clamp(v.z, lo, hi), appgl_df64_clamp(v.w, lo, hi)); }",
++		"inline appgl_df64x2 appgl_df64_mix(appgl_df64x2 a, appgl_df64x2 b, appgl_df64x2 t) { return appgl_df64x2(appgl_df64_mix(a.x, b.x, t.x), appgl_df64_mix(a.y, b.y, t.y)); }",
++		"inline appgl_df64x2 appgl_df64_mix(appgl_df64x2 a, appgl_df64x2 b, appgl_df64 t) { return appgl_df64x2(appgl_df64_mix(a.x, b.x, t), appgl_df64_mix(a.y, b.y, t)); }",
++		"inline appgl_df64x3 appgl_df64_mix(appgl_df64x3 a, appgl_df64x3 b, appgl_df64x3 t) { return appgl_df64x3(appgl_df64_mix(a.x, b.x, t.x), appgl_df64_mix(a.y, b.y, t.y), appgl_df64_mix(a.z, b.z, t.z)); }",
++		"inline appgl_df64x3 appgl_df64_mix(appgl_df64x3 a, appgl_df64x3 b, appgl_df64 t) { return appgl_df64x3(appgl_df64_mix(a.x, b.x, t), appgl_df64_mix(a.y, b.y, t), appgl_df64_mix(a.z, b.z, t)); }",
++		"inline appgl_df64x4 appgl_df64_mix(appgl_df64x4 a, appgl_df64x4 b, appgl_df64x4 t) { return appgl_df64x4(appgl_df64_mix(a.x, b.x, t.x), appgl_df64_mix(a.y, b.y, t.y), appgl_df64_mix(a.z, b.z, t.z), appgl_df64_mix(a.w, b.w, t.w)); }",
++		"inline appgl_df64x4 appgl_df64_mix(appgl_df64x4 a, appgl_df64x4 b, appgl_df64 t) { return appgl_df64x4(appgl_df64_mix(a.x, b.x, t), appgl_df64_mix(a.y, b.y, t), appgl_df64_mix(a.z, b.z, t), appgl_df64_mix(a.w, b.w, t)); }",
++		"inline appgl_df64x2 appgl_df64_madd(appgl_df64x2 a, appgl_df64x2 b, appgl_df64x2 c) { return appgl_df64x2(appgl_df64_madd(a.x, b.x, c.x), appgl_df64_madd(a.y, b.y, c.y)); }",
++		"inline appgl_df64x3 appgl_df64_madd(appgl_df64x3 a, appgl_df64x3 b, appgl_df64x3 c) { return appgl_df64x3(appgl_df64_madd(a.x, b.x, c.x), appgl_df64_madd(a.y, b.y, c.y), appgl_df64_madd(a.z, b.z, c.z)); }",
++		"inline appgl_df64x4 appgl_df64_madd(appgl_df64x4 a, appgl_df64x4 b, appgl_df64x4 c) { return appgl_df64x4(appgl_df64_madd(a.x, b.x, c.x), appgl_df64_madd(a.y, b.y, c.y), appgl_df64_madd(a.z, b.z, c.z), appgl_df64_madd(a.w, b.w, c.w)); }",
+ 		"inline bool2 appgl_df64_eq(appgl_df64x2 a, appgl_df64x2 b) { return bool2(appgl_df64_eq(a.x, b.x), appgl_df64_eq(a.y, b.y)); }",
+ 		"inline bool3 appgl_df64_eq(appgl_df64x3 a, appgl_df64x3 b) { return bool3(appgl_df64_eq(a.x, b.x), appgl_df64_eq(a.y, b.y), appgl_df64_eq(a.z, b.z)); }",
+ 		"inline bool4 appgl_df64_eq(appgl_df64x4 a, appgl_df64x4 b) { return bool4(appgl_df64_eq(a.x, b.x), appgl_df64_eq(a.y, b.y), appgl_df64_eq(a.z, b.z), appgl_df64_eq(a.w, b.w)); }",

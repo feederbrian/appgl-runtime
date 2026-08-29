@@ -1,0 +1,1659 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 19 Aug 2026 07:16:47 -0700
+Subject: [PATCH 21/30] Add the MSL investigation harnesses these fixes were
+ built with
+
+Six hand-written probes plus their shader fixtures, used to work out the
+cross-stage interface ordering, the geometry-shader-as-mesh lowering and
+the split-TCS path. They are not part of the library build; they exist so
+the next person can reproduce a finding instead of re-deriving it.
+
+Their compiled binaries are gitignored rather than committed -- 12 MB of
+build output, which git history would keep permanently.
+
+diff --git a/.gitignore b/.gitignore
+index 46233d33..898fef71 100644
+--- a/.gitignore
++++ b/.gitignore
+@@ -29,3 +29,11 @@
+ 
+ # Running tests leaves *.spv files in the root directory.
+ *.spv
++
++# AppGL fork: tools/ holds hand-written investigation harnesses. Their
++# compiled binaries are build output and must not enter history.
++/tools/msl-cross-stage-order-test
++/tools/msl-cross-stage-probe
++/tools/msl-cross-stage-probe-tcs-to-tes
++/tools/msl-gs-as-mesh-test
++/tools/msl-split-tcs-test
+diff --git a/tools/cross-stage-order-tcs.tesc b/tools/cross-stage-order-tcs.tesc
+new file mode 100644
+index 00000000..2e519b38
+--- /dev/null
++++ b/tools/cross-stage-order-tcs.tesc
+@@ -0,0 +1,31 @@
++#version 450
++//
++// CKPT34 mock TCS — emits out_uint at IR-ID position 0 (declared first),
++// out_struct at IR-ID position 1 (declared second). Mirrors the
++// "TCS out_uint(5)/out_struct(8)" half of the field-order mismatch
++// surfaced by AppGL-W's β orchestrator on tc2te.gl_in.
++//
++layout(vertices = 4) out;
++
++out gl_PerVertex { vec4 gl_Position; } gl_out[];
++
++// Two scalar/vec outputs declared in this order (out_uint first, vec3 second).
++// Mirrors the "out_uint(5)/out_struct(8)" byte sequence from CKPT34 minus
++// the nested-struct complication that get_msl_interface_layout rejects in
++// stage interface blocks.
++layout(location = 0) out uint out_uint[];
++layout(location = 1) out vec3 out_vec3[];
++
++void main() {
++    gl_out[gl_InvocationID].gl_Position = vec4(0.0);
++    out_uint[gl_InvocationID] = 42u;
++    out_vec3[gl_InvocationID] = vec3(1.0, 2.0, 3.0);
++    if (gl_InvocationID == 0) {
++        gl_TessLevelOuter[0] = 1.0;
++        gl_TessLevelOuter[1] = 1.0;
++        gl_TessLevelOuter[2] = 1.0;
++        gl_TessLevelOuter[3] = 1.0;
++        gl_TessLevelInner[0] = 1.0;
++        gl_TessLevelInner[1] = 1.0;
++    }
++}
+diff --git a/tools/cross-stage-order-tes.tese b/tools/cross-stage-order-tes.tese
+new file mode 100644
+index 00000000..aed85d69
+--- /dev/null
++++ b/tools/cross-stage-order-tes.tese
+@@ -0,0 +1,26 @@
++#version 450
++//
++// CKPT34 mock TES — declares out_struct FIRST (lower IR-ID), out_uint
++// SECOND (higher IR-ID). Mirrors the "TES out_struct(5)/out_uint(6)"
++// half of the field-order mismatch.
++//
++// Without Path J' Option E.3, TES main0_in emits members in IR-ID
++// order: { out_struct, out_uint } — disagreeing with TCS main0_out
++// order { out_uint, out_struct } and breaking cross-stage byte
++// alignment.
++//
++layout(quads, equal_spacing, cw) in;
++
++// Reverse declaration order vs TCS — out_vec3 first (lower IR-ID),
++// out_uint second (higher IR-ID). Without Path J' Option E.3, TES
++// main0_in emits in TES-IR-ID order { out_vec3, out_uint }, breaking
++// cross-stage byte alignment with TCS main0_out.
++layout(location = 1) in vec3 out_vec3[];
++layout(location = 0) in uint out_uint[];
++
++layout(location = 0) out vec4 vColor;
++
++void main() {
++    gl_Position = vec4(out_vec3[0].xy, float(out_uint[0]), 1.0);
++    vColor      = vec4(out_vec3[0], 0.0);
++}
+diff --git a/tools/gs-as-mesh-hand-target.metal b/tools/gs-as-mesh-hand-target.metal
+new file mode 100644
+index 00000000..bb9edcfe
+--- /dev/null
++++ b/tools/gs-as-mesh-hand-target.metal
+@@ -0,0 +1,83 @@
++// Hand-authored target MSL for the synthetic GS test.
++// Demonstrates Path A: VS-output buffer parameter + per-vertex
++// population of `gl_in[]` from `spvVsOutputs[primId * verticesPerPrim + i]`.
++// Mirrors the actual SPIRV-Cross emission pattern for the synthetic
++// `triangles in / triangle_strip out, max_vertices=3` GS.
++#include <metal_stdlib>
++#include <simd/simd.h>
++using namespace metal;
++
++template<typename T, size_t Num>
++struct spvUnsafeArray
++{
++    T elements[Num ? Num : 1];
++    thread T& operator [] (size_t pos) thread { return elements[pos]; }
++    constexpr const thread T& operator [] (size_t pos) const thread { return elements[pos]; }
++    device T& operator [] (size_t pos) device { return elements[pos]; }
++    constexpr const device T& operator [] (size_t pos) const device { return elements[pos]; }
++    constexpr const constant T& operator [] (size_t pos) const constant { return elements[pos]; }
++    threadgroup T& operator [] (size_t pos) threadgroup { return elements[pos]; }
++    constexpr const threadgroup T& operator [] (size_t pos) const threadgroup { return elements[pos]; }
++};
++
++struct gl_PerVertex_1 {
++    float4 gl_Position [[position]];
++};
++
++struct spvPerVertex {
++    float4 gl_Position [[position]];
++    float4 out_color [[user(locn0)]];
++};
++
++struct spvPerPrimitive {
++    uint gl_Layer [[render_target_array_index]];
++};
++
++using spvMesh_t = mesh<spvPerVertex, spvPerPrimitive, 3, 1, topology::triangle>;
++
++// Path A: per-vertex VS-output struct. AppGL-W's runtime captures linked
++// VS output (one main0_in per VS invocation) into `spvVsOutputs[buffer(22)]`
++// and dispatches one mesh threadgroup per input primitive.
++struct main0_in {
++    float4 in_color [[user(locn0)]];
++    float4 gl_Position [[position]];
++};
++
++[[mesh]] void main0(uint gl_LocalInvocationIndex [[thread_index_in_threadgroup]],
++                    const device main0_in* spvVsOutputs [[buffer(22)]],
++                    uint spvPrimitiveID [[threadgroup_position_in_grid]],
++                    spvMesh_t spvMesh)
++{
++    uint spvVertexIndex = 0u;
++    uint spvPrimitiveIndex = 0u;
++    spvUnsafeArray<spvPerVertex, 3> spvVertices = {};
++    spvPerPrimitive spvCurrentPrim = {};
++    spvUnsafeArray<gl_PerVertex_1, 3> gl_in;
++    spvUnsafeArray<float4, 3> in_color;
++
++    // Path A population — copy each per-vertex input from the VS-output buffer.
++    for (uint spvVI = 0u; spvVI < 3u; ++spvVI) {
++        const device main0_in& spvVsIn = spvVsOutputs[spvPrimitiveID * 3u + spvVI];
++        gl_in[spvVI].gl_Position = spvVsIn.gl_Position;
++        in_color[spvVI] = spvVsIn.in_color;
++    }
++
++    for (int i = 0; i < 3; ++i) {
++        spvVertices[spvVertexIndex].gl_Position = gl_in[i].gl_Position;
++        spvVertices[spvVertexIndex].out_color = in_color[i];
++        spvCurrentPrim.gl_Layer = uint(i);
++        ++spvVertexIndex;
++    }
++    // EndPrimitive: triangle indices + per-primitive output + counter increment
++    spvMesh.set_index(spvPrimitiveIndex * 3u + 0u, 0u);
++    spvMesh.set_index(spvPrimitiveIndex * 3u + 1u, 1u);
++    spvMesh.set_index(spvPrimitiveIndex * 3u + 2u, 2u);
++    spvMesh.set_primitive(spvPrimitiveIndex, spvCurrentPrim);
++    ++spvPrimitiveIndex;
++
++    // SetMeshOutputsEXT-equivalent: copy local arrays to spvMesh output
++    spvMesh.set_primitive_count(spvPrimitiveIndex);
++    for (uint vi = 0; vi < spvVertexIndex; ++vi) {
++        spvMesh.set_vertex(vi, spvVertices[vi]);
++    }
++}
+diff --git a/tools/gs-as-mesh-iface-block.geom b/tools/gs-as-mesh-iface-block.geom
+new file mode 100644
+index 00000000..89ae20eb
+--- /dev/null
++++ b/tools/gs-as-mesh-iface-block.geom
+@@ -0,0 +1,25 @@
++// Path I target — GS with interface-block-typed input.
++#version 450
++#extension GL_EXT_geometry_shader : require
++
++layout(triangles) in;
++layout(triangle_strip, max_vertices = 3) out;
++
++layout(location = 0) in VS_GS {
++    vec4 v1;
++    vec4 v2;
++} iface[];
++
++layout(location = 4) out vec4 out_v1;
++layout(location = 5) out vec4 out_v2;
++
++void main()
++{
++    for (int i = 0; i < 3; ++i) {
++        gl_Position = gl_in[i].gl_Position;
++        out_v1 = iface[i].v1;
++        out_v2 = iface[i].v2;
++        EmitVertex();
++    }
++    EndPrimitive();
++}
+diff --git a/tools/gs-as-mesh-input.geom b/tools/gs-as-mesh-input.geom
+new file mode 100644
+index 00000000..949495a0
+--- /dev/null
++++ b/tools/gs-as-mesh-input.geom
+@@ -0,0 +1,37 @@
++// Synthetic GS for SPIRV-W Sprint 3 Step 2 — `geometry_shader_as_mesh` validation.
++//
++// Spec features exercised:
++//   - Input topology:           triangles (3 input vertices per primitive)
++//   - Output topology:          triangle_strip (3 output vertices = 1 triangle)
++//   - max_vertices:             3
++//   - EmitVertex calls:         3 (one per input vertex pass-through)
++//   - EndPrimitive calls:       1 (closes the strip after the 3 emits)
++//   - Per-primitive output:     gl_Layer (assigned per-vertex in source, captured per-primitive in mesh form)
++//   - Streams:                  none (defer per Step 2 scope)
++//   - Adjacency input:          none (defer per Step 2 scope)
++//   - Output user varyings:     vec4 out_color (per-vertex)
++//   - gl_in array reads:        gl_in[i].gl_Position
++//
++// This is the minimum-viable GS test for the "easy + medium" Step 2 scope:
++// triangle in/out + EmitVertex/EndPrimitive + per-primitive gl_Layer.
++
++#version 450
++#extension GL_EXT_geometry_shader : require
++
++layout(triangles) in;
++layout(triangle_strip, max_vertices = 3) out;
++
++layout(location = 0) in vec4 in_color[];
++layout(location = 0) out vec4 out_color;
++
++void main()
++{
++    for (int i = 0; i < gl_in.length(); ++i)
++    {
++        gl_Position = gl_in[i].gl_Position;
++        out_color = in_color[i];
++        gl_Layer = i;
++        EmitVertex();
++    }
++    EndPrimitive();
++}
+diff --git a/tools/gs-as-mesh-no-position.geom b/tools/gs-as-mesh-no-position.geom
+new file mode 100644
+index 00000000..7561583e
+--- /dev/null
++++ b/tools/gs-as-mesh-no-position.geom
+@@ -0,0 +1,24 @@
++// Gap A target — GS that doesn't write gl_Position (TF-only / depth-only pattern).
++// Per GL 4.6 GS spec, gl_Position default is undefined when not written, but
++// the program is well-formed. Mesh-pipeline emission must include gl_Position
++// in spvPerVertex or Metal rejects the mesh<vertex_t,...> instantiation.
++// Synthesize gl_Position Output in IR when GS doesn't write one.
++#version 450
++#extension GL_EXT_geometry_shader : require
++
++layout(lines_adjacency)        in;
++layout(line_strip, max_vertices = 2) out;
++
++layout(location = 0) out vec4 out_adjacent_geometry;
++layout(location = 1) out vec4 out_geometry;
++
++void main()
++{
++    out_adjacent_geometry = gl_in[0].gl_Position;
++    out_geometry          = gl_in[1].gl_Position;
++    EmitVertex();
++    out_adjacent_geometry = gl_in[3].gl_Position;
++    out_geometry          = gl_in[2].gl_Position;
++    EmitVertex();
++    EndPrimitive();
++}
+diff --git a/tools/msl-cross-stage-order-test.cpp b/tools/msl-cross-stage-order-test.cpp
+new file mode 100644
+index 00000000..2d269aa2
+--- /dev/null
++++ b/tools/msl-cross-stage-order-test.cpp
+@@ -0,0 +1,292 @@
++// Path J' Option E.3 standalone test — verifies that
++// `inputs_by_location_insertion_order` drives main0_in member order
++// when the orchestrator registers synthetic-range names, regardless
++// of TES IR-walk natural ordering.
++//
++// CKPT34 scenario reproduction (simplified to scalar/vec):
++//   TCS main0_out:  { out_uint, out_vec3, gl_Position }
++//   TES IR (raw):   names declared in REVERSE order — out_vec3 first
++//                   (lower IR-ID), out_uint second.
++//   Without E.3:    TES main0_in emits { out_vec3, out_uint } when
++//                   the IR-ID order disagrees with TCS-out order
++//                   (or when monolithic-program TES has no Location
++//                   decorations to drive the natural map ordering).
++//   With E.3:       Orchestrator-driven add_msl_shader_input call
++//                   sequence (TCS-out order) overrides → TES main0_in
++//                   reorders to { out_uint, out_vec3 } byte-for-byte
++//                   matching TCS main0_out non-builtin layout.
++//
++// The test registers synthetic-range fakes for ALL TCS-out non-builtin
++// names (not just unmatched), forcing the orchestrator-driven path
++// even when TES has the names natively. This mirrors AppGL-W's β
++// orchestrator behaviour: it issues add_msl_shader_input calls for
++// every TCS-out field to assert cross-stage emission order.
++//
++// Verdict: PASS if TES main0_in non-builtin members appear in same
++// order (and same name + size) as TCS main0_out non-builtin members.
++//
++// Usage: msl-cross-stage-order-test <tcs.spv> <tes.spv>
++
++#include "spirv_msl.hpp"
++#include <algorithm>
++#include <cstdio>
++#include <cstring>
++#include <fstream>
++#include <iterator>
++#include <unordered_set>
++#include <vector>
++
++using namespace spirv_cross;
++
++static std::vector<uint32_t> read_spirv(const char *path) {
++	std::ifstream f(path, std::ios::binary);
++	std::vector<char> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
++	std::vector<uint32_t> w(b.size() / 4);
++	std::memcpy(w.data(), b.data(), b.size());
++	return w;
++}
++
++static int check(const char *label, bool ok) {
++	printf("  [%s] %s\n", ok ? "PASS" : "FAIL", label);
++	return ok ? 0 : 1;
++}
++
++int main(int argc, char **argv) {
++	if (argc != 3) {
++		fprintf(stderr, "usage: %s tcs.spv tes.spv\n", argv[0]);
++		return 1;
++	}
++	auto tcs = read_spirv(argv[1]);
++	auto tes = read_spirv(argv[2]);
++
++	int fails = 0;
++
++	// Step 1: compile TCS, get main0_out non-builtin members in order.
++	std::vector<MSLInterfaceMember> tcs_user_members;
++	{
++		CompilerMSL c(tcs.data(), tcs.size());
++		CompilerMSL::Options o;
++		o.msl_version = 30000;
++		o.multi_patch_workgroup = true;
++		c.set_msl_options(o);
++		(void)c.compile();
++		auto layout = c.get_msl_interface_layout(StorageClassOutput, false);
++		for (auto &m : layout.members)
++			if (!m.is_builtin)
++				tcs_user_members.push_back(m);
++	}
++	printf("# TCS main0_out non-builtin members (canonical order):\n");
++	for (size_t i = 0; i < tcs_user_members.size(); ++i)
++		printf("  [%zu] %-20s off=%u sz=%u vecsize=%u\n",
++		       i, tcs_user_members[i].name.c_str(),
++		       tcs_user_members[i].offset, tcs_user_members[i].size,
++		       tcs_user_members[i].vecsize);
++
++	// Step 2: TES bare compile (no orchestrator wiring) — capture
++	// natural-emission baseline.
++	std::vector<MSLInterfaceMember> tes_baseline;
++	{
++		CompilerMSL c(tes.data(), tes.size());
++		CompilerMSL::Options o;
++		o.msl_version = 30000;
++		o.raw_buffer_tese_input = true;
++		o.tess_evaluation_as_compute = true;
++		o.capture_output_to_buffer = true;
++		c.set_msl_options(o);
++		(void)c.compile();
++		auto layout = c.get_msl_interface_layout(StorageClassInput, false);
++		for (auto &m : layout.members)
++			if (!m.is_builtin)
++				tes_baseline.push_back(m);
++	}
++	printf("\n# TES main0_in non-builtin members (baseline, no wiring):\n");
++	for (size_t i = 0; i < tes_baseline.size(); ++i)
++		printf("  [%zu] %-20s off=%u sz=%u vecsize=%u\n",
++		       i, tes_baseline[i].name.c_str(),
++		       tes_baseline[i].offset, tes_baseline[i].size,
++		       tes_baseline[i].vecsize);
++
++	// Helper: compile TES with a given orchestrator-call sequence.
++	// `loc_mode` selects:
++	//   "synthetic"     — every entry uses 0xE0000000+i (E.3-era rig
++	//                     shape, kept for back-compat verification)
++	//   "natural"       — every entry uses TCS-source's natural location
++	//                     (matches β orchestrator's typical-case shape;
++	//                     CKPT39 found this captures 0% under E.3's
++	//                     synthetic-range-only recording gate)
++	// `flag` selects whether `input_emission_in_call_order` is set on
++	// the TES compile — Option E.4 adds the explicit opt-in.
++	auto compile_tes_with_order = [&](const std::vector<std::string> &registration_order,
++	                                  const char *loc_mode,
++	                                  bool flag)
++	    -> std::vector<MSLInterfaceMember>
++	{
++		CompilerMSL c(tes.data(), tes.size());
++		CompilerMSL::Options o;
++		o.msl_version = 30000;
++		o.raw_buffer_tese_input = true;
++		o.tess_evaluation_as_compute = true;
++		o.capture_output_to_buffer = true;
++		o.input_emission_in_call_order = flag;
++		c.set_msl_options(o);
++
++		uint32_t synth_loc = 0xE0000000u;
++		for (auto &name : registration_order)
++		{
++			// Find vecsize + natural location from TCS member info.
++			uint32_t vecsize = 0;
++			uint32_t natural_loc = 0;
++			bool found_natural = false;
++			for (auto &m : tcs_user_members)
++				if (m.name == name)
++				{
++					vecsize = m.vecsize;
++					if (m.location != ~0u)
++					{
++						natural_loc = m.location;
++						found_natural = true;
++					}
++					break;
++				}
++			if (vecsize == 0) vecsize = 1;
++
++			MSLShaderInterfaceVariable v;
++			v.name = name;
++			if (std::string(loc_mode) == "synthetic" || !found_natural)
++				v.location = synth_loc++;
++			else
++				v.location = natural_loc;
++			v.component = 0;
++			v.format = MSL_SHADER_VARIABLE_FORMAT_ANY32;
++			v.builtin = BuiltInMax;
++			v.vecsize = vecsize;
++			v.rate = MSL_SHADER_VARIABLE_RATE_PER_VERTEX;
++			c.add_msl_shader_input(v);
++		}
++		(void)c.compile();
++		auto layout = c.get_msl_interface_layout(StorageClassInput, false);
++		std::vector<MSLInterfaceMember> out;
++		for (auto &m : layout.members)
++			if (!m.is_builtin)
++				out.push_back(m);
++		return out;
++	};
++
++	std::vector<std::string> forward_order;
++	for (auto &m : tcs_user_members)
++		forward_order.push_back(m.name);
++	std::vector<std::string> reverse_order = forward_order;
++	std::reverse(reverse_order.begin(), reverse_order.end());
++
++	// Step 3a: synthetic-range + flag-ON (E.3 standalone-rig shape).
++	auto tes_synth_forward_on = compile_tes_with_order(forward_order, "synthetic", true);
++	auto tes_synth_reverse_on = compile_tes_with_order(reverse_order, "synthetic", true);
++
++	// Step 3b: PRODUCTION-CALLER SHAPE — natural-range + flag-ON.
++	// CKPT39 banked: this is what the β orchestrator actually does
++	// when TCS has explicit Location decoration. Standalone rig
++	// validation MUST cover this shape per the §3.6 rig-vs-
++	// integration symmetry discipline.
++	auto tes_natural_forward_on = compile_tes_with_order(forward_order, "natural", true);
++	auto tes_natural_reverse_on = compile_tes_with_order(reverse_order, "natural", true);
++
++	// Step 3c: regression — natural-range + flag-OFF must preserve
++	// LocationThenBuiltInType emission for non-AppGL public-API
++	// consumers (MoltenVK, vkd3d-proton).
++	auto tes_natural_forward_off = compile_tes_with_order(forward_order, "natural", false);
++	auto tes_natural_reverse_off = compile_tes_with_order(reverse_order, "natural", false);
++
++	auto print_layout = [](const char *label, const std::vector<MSLInterfaceMember> &m) {
++		printf("\n# %s:\n", label);
++		for (size_t i = 0; i < m.size(); ++i)
++			printf("  [%zu] %-20s off=%u sz=%u vecsize=%u\n",
++			       i, m[i].name.c_str(), m[i].offset, m[i].size, m[i].vecsize);
++	};
++	print_layout("E.4 synthetic-range + flag-ON, forward order", tes_synth_forward_on);
++	print_layout("E.4 synthetic-range + flag-ON, REVERSED order", tes_synth_reverse_on);
++	print_layout("E.4 natural-range + flag-ON, forward order (PRODUCTION-CALLER SHAPE)", tes_natural_forward_on);
++	print_layout("E.4 natural-range + flag-ON, REVERSED order (PRODUCTION-CALLER SHAPE)", tes_natural_reverse_on);
++	print_layout("E.4 natural-range + flag-OFF, forward order (BACK-COMPAT SHAPE)", tes_natural_forward_off);
++	print_layout("E.4 natural-range + flag-OFF, REVERSED order (BACK-COMPAT SHAPE)", tes_natural_reverse_off);
++
++	// Step 4: verdicts.
++	printf("\n# === Path J' Option E.4 verdict ===\n");
++
++	auto check_order_match = [&](const char *label, const std::vector<MSLInterfaceMember> &actual,
++	                             const std::vector<std::string> &expected_names) {
++		if (actual.size() != expected_names.size())
++		{
++			fails += check(label, false);
++			return;
++		}
++		bool m = true;
++		for (size_t i = 0; i < expected_names.size(); ++i)
++			if (actual[i].name != expected_names[i]) { m = false; break; }
++		fails += check(label, m);
++	};
++
++	// Synthetic-range scenarios (E.3-era back-compat under E.4 flag).
++	check_order_match("synthetic-range + flag-ON, forward order matches TCS-out",
++	                  tes_synth_forward_on, forward_order);
++	check_order_match("synthetic-range + flag-ON, REVERSED order tracks call sequence",
++	                  tes_synth_reverse_on, reverse_order);
++
++	// PRODUCTION-CALLER SHAPE — load-bearing for E.4.
++	check_order_match("natural-range + flag-ON, forward order matches TCS-out (PRODUCTION-CALLER SHAPE)",
++	                  tes_natural_forward_on, forward_order);
++	check_order_match("natural-range + flag-ON, REVERSED order tracks call sequence (PRODUCTION-CALLER SHAPE)",
++	                  tes_natural_reverse_on, reverse_order);
++
++	// BACK-COMPAT SHAPE — non-AppGL consumer expectation: LocationThenBuiltInType.
++	// Forward order (TCS-out order = natural-loc-ascending here)
++	// trivially matches both Location order and call order; reverse
++	// order should NOT track call sequence under flag-OFF —
++	// it should produce LocationThenBuiltInType emission.
++	check_order_match("natural-range + flag-OFF, forward order produces LocationThenBuiltInType emission",
++	                  tes_natural_forward_off, forward_order);
++
++	{
++		// Under flag-OFF + reversed registration, emission should
++		// still be Location-ascending, NOT track the reversed call
++		// order. Verify by asserting it's the LOCATION-ASCENDING
++		// order (= forward_order).
++		bool back_compat_ok = tes_natural_reverse_off.size() == forward_order.size();
++		if (back_compat_ok)
++		{
++			for (size_t i = 0; i < forward_order.size(); ++i)
++				if (tes_natural_reverse_off[i].name != forward_order[i])
++				{
++					back_compat_ok = false;
++					break;
++				}
++		}
++		fails += check("natural-range + flag-OFF, REVERSED reg STILL produces Location-ascending emission (BACK-COMPAT)",
++		               back_compat_ok);
++	}
++
++	// Permutation observability — confirm reversed call order
++	// produces observably different emission vs forward under
++	// flag-ON, in BOTH range modes.
++	{
++		bool synth_perm = false;
++		for (size_t i = 0; i < tes_synth_forward_on.size() && i < tes_synth_reverse_on.size(); ++i)
++			if (tes_synth_forward_on[i].name != tes_synth_reverse_on[i].name)
++				{ synth_perm = true; break; }
++		fails += check("synthetic-range flag-ON: reverse permutes vs forward (rig-shape sanity)",
++		               synth_perm);
++	}
++	{
++		bool nat_perm = false;
++		for (size_t i = 0; i < tes_natural_forward_on.size() && i < tes_natural_reverse_on.size(); ++i)
++			if (tes_natural_forward_on[i].name != tes_natural_reverse_on[i].name)
++				{ nat_perm = true; break; }
++		fails += check("natural-range flag-ON: reverse permutes vs forward (PRODUCTION-CALLER SHAPE sanity)",
++		               nat_perm);
++	}
++
++	fails += check("Baseline TES main0_in (no wiring) still emits non-builtin members (no-wiring regression guard)",
++	               !tes_baseline.empty());
++
++	printf("\n%s — %d failure(s)\n", fails == 0 ? "OK" : "FAIL", fails);
++	return fails;
++}
+diff --git a/tools/msl-cross-stage-probe-tcs-to-tes.cpp b/tools/msl-cross-stage-probe-tcs-to-tes.cpp
+new file mode 100644
+index 00000000..7fea067d
+--- /dev/null
++++ b/tools/msl-cross-stage-probe-tcs-to-tes.cpp
+@@ -0,0 +1,124 @@
++// Probe: replicate AppGL-W's planned `siblingTcsOutputSpirv` direction.
++// Walks TCS post-compile main0_out, adds non-builtin members as fake
++// inputs to TES via add_msl_shader_input, then introspects TES main0_in
++// to determine whether synth-fakes land BEFORE or AFTER natural inputs
++// in the resulting struct order.
++//
++// Usage: msl-cross-stage-probe-tcs-to-tes <tcs.spv> <tes.spv>
++
++#include "spirv_msl.hpp"
++#include <cstdio>
++#include <cstring>
++#include <fstream>
++#include <iterator>
++#include <unordered_set>
++#include <vector>
++
++using namespace spirv_cross;
++
++static std::vector<uint32_t> read_spirv(const char *path) {
++	std::ifstream f(path, std::ios::binary);
++	std::vector<char> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
++	std::vector<uint32_t> w(b.size() / 4);
++	std::memcpy(w.data(), b.data(), b.size());
++	return w;
++}
++
++int main(int argc, char **argv) {
++	if (argc != 3) { fprintf(stderr, "usage: %s tcs.spv tes.spv\n", argv[0]); return 1; }
++	auto tcs = read_spirv(argv[1]);
++	auto tes = read_spirv(argv[2]);
++
++	// Step 1: introspect TCS post-compile to get its main0_out layout.
++	CompilerMSL tcs_c(tcs.data(), tcs.size());
++	{
++		CompilerMSL::Options o;
++		o.msl_version = 30000;
++		o.multi_patch_workgroup = true;
++		tcs_c.set_msl_options(o);
++		(void)tcs_c.compile();
++	}
++	auto tcs_layout = tcs_c.get_msl_interface_layout(StorageClassOutput, false);
++	printf("# TCS main0_out: %zu members, struct_size=%u\n",
++	       tcs_layout.members.size(), tcs_layout.struct_size);
++	for (auto &m : tcs_layout.members) {
++		printf("  - name=%s off=%u sz=%u builtin=%d vecsize=%u\n",
++		       m.name.c_str(), m.offset, m.size, m.is_builtin, m.vecsize);
++	}
++
++	// Step 2: get TES natural input names.
++	CompilerMSL tes_c(tes.data(), tes.size());
++	{
++		CompilerMSL::Options o;
++		o.msl_version = 30000;
++		o.raw_buffer_tese_input = true;
++		o.tess_evaluation_as_compute = true;
++		o.capture_output_to_buffer = true;
++		tes_c.set_msl_options(o);
++	}
++	auto tes_inputs_natural = tes_c.get_shader_resources().stage_inputs;
++	std::unordered_set<std::string> tes_natural_names;
++	printf("\n# TES natural inputs (pre-wiring): %zu\n", tes_inputs_natural.size());
++	for (auto &r : tes_inputs_natural) {
++		tes_natural_names.insert(r.name);
++		printf("  - name=%s\n", r.name.c_str());
++	}
++
++	// Step 3: name-match dedup, add unmatched TCS outputs as fakes to TES.
++	uint32_t fake_loc = 1000;
++	for (auto &m : tcs_layout.members) {
++		if (m.is_builtin) continue;
++		if (tes_natural_names.count(m.name)) {
++			printf("# skip TCS '%s' — TES has it natively\n", m.name.c_str());
++			continue;
++		}
++		MSLShaderInterfaceVariable v;
++		v.location = fake_loc++;
++		v.component = 0;
++		v.format = MSL_SHADER_VARIABLE_FORMAT_ANY32;
++		v.builtin = BuiltInMax;
++		v.vecsize = m.vecsize;
++		v.rate = MSL_SHADER_VARIABLE_RATE_PER_VERTEX;
++		tes_c.add_msl_shader_input(v);
++		printf("# add fake input for TCS '%s' at fake-loc %u\n", m.name.c_str(), v.location - 1);
++	}
++
++	// Step 4: compile TES, introspect main0_in to check struct order.
++	(void)tes_c.compile();
++	auto tes_layout = tes_c.get_msl_interface_layout(StorageClassInput, false);
++	printf("\n# TES main0_in POST-WIRING: %zu members, struct_size=%u\n",
++	       tes_layout.members.size(), tes_layout.struct_size);
++	for (size_t i = 0; i < tes_layout.members.size(); ++i) {
++		auto &m = tes_layout.members[i];
++		printf("  [%zu] name=%-30s off=%u sz=%u builtin=%d loc=%s vecsize=%u\n",
++		       i, m.name.c_str(), m.offset, m.size, m.is_builtin,
++		       m.location == ~0u ? "-" : std::to_string(m.location).c_str(),
++		       m.vecsize);
++	}
++
++	// Step 5: structural verdict.
++	printf("\n# === VERDICT ===\n");
++	if (tes_layout.members.empty()) {
++		printf("# EMPTY — TES has no inputs at all.\n");
++	} else {
++		bool fake_before_natural = false;
++		bool natural_before_fake = false;
++		bool seen_natural = false;
++		for (auto &m : tes_layout.members) {
++			bool is_natural = tes_natural_names.count(m.name) > 0;
++			if (is_natural) seen_natural = true;
++			else if (seen_natural) natural_before_fake = true;
++			else fake_before_natural = true;
++		}
++		if (fake_before_natural && !natural_before_fake)
++			printf("# FAKES BEFORE NATURAL — Option A's struct order works.\n");
++		else if (natural_before_fake && !fake_before_natural)
++			printf("# NATURAL BEFORE FAKES — Option A struct-order is WRONG; need C/B.\n");
++		else if (fake_before_natural && natural_before_fake)
++			printf("# MIXED — fakes interleave with naturals; condition-dependent.\n");
++		else
++			printf("# ALL-SAME-CATEGORY — only one type of member present, order moot.\n");
++	}
++
++	return 0;
++}
+diff --git a/tools/msl-cross-stage-probe.cpp b/tools/msl-cross-stage-probe.cpp
+new file mode 100644
+index 00000000..b72c95b2
+--- /dev/null
++++ b/tools/msl-cross-stage-probe.cpp
+@@ -0,0 +1,74 @@
++// One-off test: replicate AppGL-W's β cross-stage wiring to investigate
++// whether get_msl_interface_layout exposes synth-fake members from
++// add_msl_shader_output.
++//
++// Usage: msl-cross-stage-probe <tcs.spv> <tes.spv>
++
++#include "spirv_msl.hpp"
++#include <cstdio>
++#include <cstring>
++#include <fstream>
++#include <iterator>
++#include <vector>
++
++using namespace spirv_cross;
++
++static std::vector<uint32_t> read_spirv(const char *path) {
++	std::ifstream f(path, std::ios::binary);
++	std::vector<char> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
++	std::vector<uint32_t> w(b.size() / 4);
++	std::memcpy(w.data(), b.data(), b.size());
++	return w;
++}
++
++int main(int argc, char **argv) {
++	if (argc != 3) { fprintf(stderr, "usage: %s tcs.spv tes.spv\n", argv[0]); return 1; }
++
++	auto tcs = read_spirv(argv[1]);
++	auto tes = read_spirv(argv[2]);
++
++	// Step 1: walk TES's inputs via reflection, mimicking what β probably does.
++	CompilerMSL tes_c(tes.data(), tes.size());
++	auto tes_inputs = tes_c.get_shader_resources().stage_inputs;
++	printf("# TES has %zu stage_inputs:\n", tes_inputs.size());
++	for (auto &r : tes_inputs) {
++		uint32_t loc = tes_c.get_decoration(r.id, DecorationLocation);
++		auto &t = tes_c.get_type(r.type_id);
++		printf("  - name=%s id=%u loc=%u basetype=%d vecsize=%u\n",
++		       r.name.c_str(), r.id, loc, (int)t.basetype, t.vecsize);
++	}
++
++	// Step 2: compile TCS with multi_patch_workgroup and call
++	// add_msl_shader_output for each TES input — replicating β.
++	CompilerMSL tcs_c(tcs.data(), tcs.size());
++	CompilerMSL::Options o;
++	o.msl_version = 30000;
++	o.multi_patch_workgroup = true;
++	tcs_c.set_msl_options(o);
++
++	for (auto &r : tes_inputs) {
++		MSLShaderInterfaceVariable v;
++		v.location = tes_c.get_decoration(r.id, DecorationLocation);
++		auto &t = tes_c.get_type(r.type_id);
++		v.vecsize = t.vecsize;
++		v.format = MSL_SHADER_VARIABLE_FORMAT_ANY32;
++		v.rate = MSL_SHADER_VARIABLE_RATE_PER_VERTEX;
++		tcs_c.add_msl_shader_output(v);
++		printf("# wired TES input loc=%u vecsize=%u as TCS output\n", v.location, v.vecsize);
++	}
++
++	// Step 3: compile, then introspect.
++	tcs_c.compile();
++
++	auto layout = tcs_c.get_msl_interface_layout(StorageClassOutput, false);
++	printf("# TCS main0_out post-compile: %zu members, struct_size=%u, align=%u\n",
++	       layout.members.size(), layout.struct_size, layout.struct_alignment);
++	for (auto &m : layout.members) {
++		printf("  [%-30s] off=%u sz=%u  builtin=%s  loc=%s  base=%d vecsize=%u\n",
++		       m.name.c_str(), m.offset, m.size,
++		       m.is_builtin ? std::to_string((int)m.builtin).c_str() : "-",
++		       m.location == ~0u ? "-" : std::to_string(m.location).c_str(),
++		       (int)m.base_type, m.vecsize);
++	}
++	return 0;
++}
+diff --git a/tools/msl-gs-as-mesh-test.cpp b/tools/msl-gs-as-mesh-test.cpp
+new file mode 100644
+index 00000000..8bfa312d
+--- /dev/null
++++ b/tools/msl-gs-as-mesh-test.cpp
+@@ -0,0 +1,526 @@
++// Test for geometry_shader_as_mesh.
++// Compiles a single GS .spv twice — once with the flag off (preserving
++// upstream GS emission, which leaves `EmitVertex();` etc. as literal
++// passthrough that won't Metal-validate) and once with the flag on
++// (translating to a Metal `[[mesh]]` function that captures
++// EmitVertex/EndPrimitive into a function-local spvVertices buffer
++// and flushes via spvMesh.set_vertex / set_primitive / set_primitive_count).
++//
++// Asserts:
++//   flag-OFF — output preserves `EmitVertex` / `EndPrimitive` literal
++//              passthrough (current upstream behaviour).
++//   flag-ON  — output contains `[[mesh]]`, `spvMesh`, `set_vertex`,
++//              `set_primitive_count`, the OpEmitVertex/OpEndPrimitive
++//              opcodes are intercepted (no `EmitVertex(` literal),
++//              AND the emitted MSL `xcrun -sdk macosx metal -c
++//              -std=metal3.0` exits rc=0. The compile-validate assertion
++//              is load-bearing: marker presence ≠ Metal validity, and
++//              prior emission gaps (anonymous gl_PerVertex, undeclared
++//              gl_in) only surfaced when the resulting MSL was actually
++//              fed through `metal -c`.
++//
++// Usage: msl-gs-as-mesh-test <gs.spv>
++
++#include "spirv_msl.hpp"
++#include <cstdio>
++#include <cstring>
++#include <fstream>
++#include <iterator>
++#include <vector>
++
++using namespace spirv_cross;
++
++static std::vector<uint32_t> read_spirv(const char *path) {
++	std::ifstream f(path, std::ios::binary);
++	std::vector<char> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
++	std::vector<uint32_t> w(b.size() / 4);
++	std::memcpy(w.data(), b.data(), b.size());
++	return w;
++}
++
++static bool contains(const std::string &haystack, const char *needle) {
++	return haystack.find(needle) != std::string::npos;
++}
++
++static int check(const char *label, bool ok) {
++	printf("  [%s] %s\n", ok ? "PASS" : "FAIL", label);
++	return ok ? 0 : 1;
++}
++
++int main(int argc, char **argv) {
++	if (argc != 2 && argc != 3) {
++		fprintf(stderr, "usage: %s gs.spv [vs.spv]\n", argv[0]);
++		fprintf(stderr, "  optional vs.spv enables Path A++ rung-4 struct-byte parity assertion\n");
++		fprintf(stderr, "  (compares VS main0_out vs mesh main0_in member layout)\n");
++		return 1;
++	}
++	auto gs = read_spirv(argv[1]);
++	bool have_vs = argc == 3;
++	std::vector<uint32_t> vs_spv;
++	if (have_vs)
++		vs_spv = read_spirv(argv[2]);
++
++	int fails = 0;
++
++	// Pass 1: flag OFF — upstream-preserving emission.
++	{
++		CompilerMSL c(gs.data(), gs.size());
++		CompilerMSL::Options o;
++		o.msl_version = 30000;
++		o.geometry_shader_as_mesh = false;
++		c.set_msl_options(o);
++		std::string msl = c.compile();
++
++		printf("# === flag-OFF (geometry_shader_as_mesh=false) ===\n");
++		fails += check("flag-OFF preserves `EmitVertex` literal (upstream behaviour)",
++		               contains(msl, "EmitVertex("));
++		fails += check("flag-OFF does NOT emit `[[mesh]]` entry",
++		               !contains(msl, "[[mesh]]"));
++		fails += check("flag-OFF does NOT emit spvMesh.set_vertex",
++		               !contains(msl, "spvMesh.set_vertex"));
++	}
++
++	// Pass 2: flag ON — GS-as-mesh translation.
++	{
++		CompilerMSL c(gs.data(), gs.size());
++		CompilerMSL::Options o;
++		o.msl_version = 30000;
++		o.geometry_shader_as_mesh = true;
++		c.set_msl_options(o);
++		std::string msl = c.compile();
++
++		printf("# === flag-ON  (geometry_shader_as_mesh=true)  ===\n");
++		fails += check("flag-ON emits `[[mesh]]` entry attribute",
++		               contains(msl, "[[mesh]]"));
++		fails += check("flag-ON declares spvMesh_t mesh<...> typedef",
++		               contains(msl, "using spvMesh_t = mesh<"));
++		fails += check("flag-ON declares spvVertices function-local buffer",
++		               contains(msl, "spvUnsafeArray<spvPerVertex,"));
++		fails += check("flag-ON intercepts EmitVertex (no `EmitVertex(` literal)",
++		               !contains(msl, "EmitVertex("));
++		fails += check("flag-ON emits spvMesh.set_vertex flush",
++		               contains(msl, "spvMesh.set_vertex"));
++		fails += check("flag-ON emits spvMesh.set_primitive_count flush",
++		               contains(msl, "spvMesh.set_primitive_count"));
++		fails += check("flag-ON emits spvMesh.set_index for triangle_strip",
++		               contains(msl, "spvMesh.set_index"));
++		// Path H (gate 11) — implicit EndPrimitive per GL 4.6 §11.3.4.
++		// Default-on under geometry_shader_as_mesh: tracker bool +
++		// runtime guard at function exit. Synthetic fixture has
++		// explicit EndPrimitive so the runtime guard fires as false at
++		// execution; the structural emission is what we assert here.
++		fails += check("flag-ON declares spvNeedImplicitEndPrimitive tracker (Path H)",
++		               contains(msl, "bool spvNeedImplicitEndPrimitive = false;"));
++		fails += check("flag-ON sets tracker on EmitVertex (Path H)",
++		               contains(msl, "spvNeedImplicitEndPrimitive = true;"));
++		fails += check("flag-ON clears tracker on EndPrimitive (Path H)",
++		               contains(msl, "spvNeedImplicitEndPrimitive = false;"));
++		fails += check("flag-ON emits implicit-EndPrimitive runtime guard at function exit (Path H)",
++		               contains(msl, "if (spvNeedImplicitEndPrimitive)"));
++		// Phase 2.5 Gap A: spvPerVertex must contain exactly one
++		// [[position]] member. The synthesizer should detect existing
++		// member-level Position decoration on gl_PerVertex Output blocks
++		// and skip injection — without member-level detection, the
++		// synthesizer would duplicate the [[position]] member, which
++		// Metal rejects ("multiple members with attribute 'position'").
++		// Inspect the spvPerVertex struct region only.
++		size_t spv_per_vertex_start = msl.find("struct spvPerVertex");
++		if (spv_per_vertex_start != std::string::npos) {
++			size_t spv_per_vertex_end = msl.find("};", spv_per_vertex_start);
++			std::string spv_per_vertex_body = msl.substr(
++			    spv_per_vertex_start, spv_per_vertex_end - spv_per_vertex_start);
++			size_t pos_count = 0, off = 0;
++			while ((off = spv_per_vertex_body.find("[[position]]", off)) != std::string::npos) {
++				pos_count++; off++;
++			}
++			fails += check("Gap A: exactly one [[position]] member in spvPerVertex when GS writes gl_Position (no synthesizer duplicate)",
++			               pos_count == 1);
++		}
++
++		// Phase 2.5 Gap C: per-primitive output reads (e.g. body
++		// `int(gl_Layer)`) require function-local shadows; without them
++		// the body emits an undeclared identifier and metal -c fails.
++		// Asserts the write-propagation-from-shadow pattern when GS
++		// writes gl_Layer; skipped on fixtures that don't write it
++		// (the synthetic gs-as-mesh-input.geom exercises this; some
++		// other fixtures don't).
++		if (contains(msl, "gl_Layer ="))
++		{
++			fails += check("Gap C: spvCurrentPrim per-primitive write propagates from function-local shadow (gl_Layer pattern)",
++			               contains(msl, "spvCurrentPrim.gl_Layer = gl_Layer;"));
++		}
++		// Phase 2.5 Gap B: spvStripStart tracker emits unconditionally
++		// (under geometry_shader_as_mesh) for triangle_strip / line_strip
++		// outputs to support max_vertices > simple-case-threshold strip
++		// expansion. Synthetic max_vertices=3 keeps simple emit shape
++		// past the tracker declaration; layered_rendering fixtures
++		// exercise the strip-loop branch.
++		fails += check("Gap B: spvStripStart tracker declared (Phase 2.5 strip-to-list expansion infrastructure)",
++		               contains(msl, "uint spvStripStart = 0u;"));
++		// Path I: user-defined interface-block input members populate
++		// from `<var_name>_<block_mbr_name>` main0_in fields (mirrors
++		// SPIRV-Cross's interface-block-flattening naming convention
++		// `iface_v1` for `in VS_GS { vec4 v1; } iface[]`). Conditional
++		// on fixture having interface-block input — skipped for
++		// fixtures without one.
++		if (contains(msl, "_v1 [[user(") || contains(msl, "_v2 [[user("))
++		{
++			fails += check("Path I: interface-block input member population (e.g. iface[i].v1 = spvVsIn.iface_v1)",
++			               contains(msl, "].v1 = spvVsIn.") || contains(msl, "].v2 = spvVsIn."));
++		}
++		// Path A — VS-output buffer parameter + per-vertex population.
++		// gl_in[] should be populated from `spvVsOutputs[primId * N + i]`,
++		// not zero-init. Primary regression guard from AppGL-W's pre-PSO
++		// integration finding (102 GS programs would mass-regress with
++		// zero-init gl_in routing through mesh-shader path instead of
++		// CPU interpreter).
++		fails += check("flag-ON declares `const device main0_in* spvVsOutputs` buffer parameter (Path A)",
++		               contains(msl, "const device main0_in* spvVsOutputs"));
++		fails += check("flag-ON declares `[[threadgroup_position_in_grid]]` primitive id (Path A)",
++		               contains(msl, "[[threadgroup_position_in_grid]]"));
++		fails += check("flag-ON populates gl_in from spvVsOutputs (no zero-init Path A regression)",
++		               contains(msl, "spvVsOutputs[spvPrimitiveID"));
++
++		// Methodology gate: dump the emitted MSL and run `xcrun metal -c
++		// -std=metal3.0`. Marker presence above is necessary but not
++		// sufficient — emission can pass markers and still fail Metal's
++		// compile (anonymous-struct sanitization gaps, undeclared
++		// references, unsanitized identifiers). Exposing the metal-c
++		// failure here turns AppGL-W-side regressions into local CI fails.
++		const char *dump_path = "/tmp/msl-gs-as-mesh-test.metal";
++		const char *air_path = "/tmp/msl-gs-as-mesh-test.air";
++		{
++			std::ofstream out(dump_path);
++			out << msl;
++		}
++		printf("# === flag-ON metal -c -std=metal3.0 (dumped to %s) ===\n", dump_path);
++		std::string cmd = "xcrun -sdk macosx metal -c -std=metal3.0 ";
++		cmd += dump_path;
++		cmd += " -o ";
++		cmd += air_path;
++		cmd += " 2>&1";
++		FILE *p = popen(cmd.c_str(), "r");
++		std::string out_buf;
++		if (p) {
++			char line[1024];
++			while (fgets(line, sizeof(line), p))
++				out_buf += line;
++			int rc = pclose(p);
++			fails += check("flag-ON `xcrun metal -c -std=metal3.0` exits rc=0", rc == 0);
++			if (rc != 0)
++				printf("  metal -c output:\n%s\n", out_buf.c_str());
++		} else {
++			fails += check("flag-ON metal -c invocation possible", false);
++		}
++	}
++
++	// Pass 3 — rung 5: runtime semantic invariants (Path B).
++	// Each emit_fixup() conditional transformation must fire on the
++	// mesh function before spvMesh.set_vertex when its option is set;
++	// the legacy emit_fixup short-circuits for capture_output_to_buffer
++	// (set by VS-compute via vertex_for_tessellation), so mesh-GS has
++	// to replicate the transforms on its own. Asserts presence of each
++	// transformation string when enabled — catches the divergence class
++	// that triggered Path B (clipspace fix dropped, points rendered in
++	// GL clip space instead of Metal clip space).
++	{
++		printf("# === Path B rung-5 (runtime semantic invariants) ===\n");
++		// Subtest A: clipspace fixup
++		{
++			CompilerMSL c(gs.data(), gs.size());
++			CompilerMSL::Options o;
++			o.msl_version = 30000;
++			o.geometry_shader_as_mesh = true;
++			c.set_msl_options(o);
++			CompilerGLSL::Options g = c.get_common_options();
++			g.vertex.fixup_clipspace = true;
++			c.set_common_options(g);
++			std::string msl = c.compile();
++			fails += check("rung-5 clipspace fixup emits when fixup_clipspace=true",
++			               contains(msl, "spvVertices[spvVI].gl_Position.z = "));
++		}
++		// Subtest B: clipspace fixup absent when option off (default)
++		{
++			CompilerMSL c(gs.data(), gs.size());
++			CompilerMSL::Options o;
++			o.msl_version = 30000;
++			o.geometry_shader_as_mesh = true;
++			c.set_msl_options(o);
++			std::string msl = c.compile();
++			fails += check("rung-5 clipspace fixup ABSENT when fixup_clipspace=false (regression guard)",
++			               !contains(msl, "spvVertices[spvVI].gl_Position.z = "));
++		}
++		// Subtest C: y-flip
++		{
++			CompilerMSL c(gs.data(), gs.size());
++			CompilerMSL::Options o;
++			o.msl_version = 30000;
++			o.geometry_shader_as_mesh = true;
++			c.set_msl_options(o);
++			CompilerGLSL::Options g = c.get_common_options();
++			g.vertex.flip_vert_y = true;
++			c.set_common_options(g);
++			std::string msl = c.compile();
++			fails += check("rung-5 y-flip emits when flip_vert_y=true",
++			               contains(msl, "spvVertices[spvVI].gl_Position.y = -"));
++		}
++		// Subtest D: y-flip absent when option off
++		{
++			CompilerMSL c(gs.data(), gs.size());
++			CompilerMSL::Options o;
++			o.msl_version = 30000;
++			o.geometry_shader_as_mesh = true;
++			c.set_msl_options(o);
++			std::string msl = c.compile();
++			fails += check("rung-5 y-flip ABSENT when flip_vert_y=false (regression guard)",
++			               !contains(msl, "spvVertices[spvVI].gl_Position.y = -"));
++		}
++	}
++
++	// Rung 4 — cross-stage struct-byte parity assertion (Path A++).
++	// Compares VS-compute `main0_out` vs mesh `main0_in` member layout
++	// field-by-field. Catches the divergence class that triggered Path A++:
++	// VS-compute emits the full GLSL gl_PerVertex (force-include via
++	// vertex_for_tessellation+capture_output_to_buffer) while
++	// GS-as-mesh's main0_in previously dropped inactive builtins,
++	// silently misaligning subsequent vertices' reads from the
++	// VS-output buffer. Marker presence (rung 1) + compile validity
++	// (rung 2) + structural-runtime-flow markers (rung 3) all PASS
++	// independently for each stage; only cross-stage byte compare
++	// catches sibling-stage struct-shape divergence.
++	if (have_vs) {
++		printf("# === Path A++ rung-4 (cross-stage struct-byte parity) ===\n");
++		CompilerMSL vc(vs_spv.data(), vs_spv.size());
++		CompilerMSL::Options vo;
++		vo.msl_version = 30000;
++		vo.vertex_for_tessellation = true;
++		vo.capture_output_to_buffer = true;
++		vc.set_msl_options(vo);
++		std::string vs_msl = vc.compile();
++		auto vs_layout = vc.get_msl_interface_layout(StorageClassOutput, false);
++
++		CompilerMSL mc(gs.data(), gs.size());
++		CompilerMSL::Options mo;
++		mo.msl_version = 30000;
++		mo.geometry_shader_as_mesh = true;
++		mc.set_msl_options(mo);
++		std::string mesh_msl = mc.compile();
++		auto mesh_layout = mc.get_msl_interface_layout(StorageClassInput, false);
++
++		printf("# VS main0_out: %zu members, struct_size=%u\n",
++		       vs_layout.members.size(), vs_layout.struct_size);
++		for (auto &m : vs_layout.members)
++			printf("    %-30s off=%-3u sz=%-3u builtin=%d vecsize=%u\n",
++			       m.name.c_str(), m.offset, m.size, m.is_builtin, m.vecsize);
++		printf("# mesh main0_in: %zu members, struct_size=%u\n",
++		       mesh_layout.members.size(), mesh_layout.struct_size);
++		for (auto &m : mesh_layout.members)
++			printf("    %-30s off=%-3u sz=%-3u builtin=%d vecsize=%u\n",
++			       m.name.c_str(), m.offset, m.size, m.is_builtin, m.vecsize);
++
++		fails += check("rung-4 VS main0_out struct_size == mesh main0_in struct_size",
++		               vs_layout.struct_size == mesh_layout.struct_size);
++		fails += check("rung-4 VS main0_out member count == mesh main0_in member count",
++		               vs_layout.members.size() == mesh_layout.members.size());
++		// Per-member offset+size compare. Names may differ (gl_ClipDistance
++		// vs gl_ClipDistance_0); check the byte layout, not the names.
++		size_t common = std::min(vs_layout.members.size(), mesh_layout.members.size());
++		bool all_offsets_match = true;
++		bool all_sizes_match = true;
++		for (size_t i = 0; i < common; ++i) {
++			if (vs_layout.members[i].offset != mesh_layout.members[i].offset)
++				all_offsets_match = false;
++			if (vs_layout.members[i].size != mesh_layout.members[i].size)
++				all_sizes_match = false;
++		}
++		fails += check("rung-4 per-member offset parity (VS main0_out vs mesh main0_in)",
++		               all_offsets_match);
++		fails += check("rung-4 per-member size parity (VS main0_out vs mesh main0_in)",
++		               all_sizes_match);
++
++		// Rung 7 — cross-encoder-family AIR liveness annotation (Path E).
++		// VS-compute writes vanish on compute→render consumer paths
++		// without an explicit kernel-exit device barrier. Assert presence
++		// when flag enabled and absence when disabled (regression guard).
++		// Distinct from rungs 1-5: this is *runtime behavior of clean
++		// translation under specific consumer-pipeline configurations*,
++		// not a translation-correctness check.
++		printf("# === Path E rung-7 (cross-encoder AIR liveness barrier) ===\n");
++		// Subtest A: barrier emits when flag enabled
++		{
++			CompilerMSL c(vs_spv.data(), vs_spv.size());
++			CompilerMSL::Options o;
++			o.msl_version = 30000;
++			o.vertex_for_tessellation = true;
++			o.capture_output_to_buffer = true;
++			o.force_compute_kernel_device_barrier_at_exit = true;
++			c.set_msl_options(o);
++			std::string vs_msl_with_barrier = c.compile();
++			fails += check("rung-7 mem_device barrier emits when flag enabled",
++			               contains(vs_msl_with_barrier, "threadgroup_barrier(mem_flags::mem_device)"));
++		}
++		// Subtest B: barrier absent in default (tess-default invariant)
++		{
++			CompilerMSL c(vs_spv.data(), vs_spv.size());
++			CompilerMSL::Options o;
++			o.msl_version = 30000;
++			o.vertex_for_tessellation = true;
++			o.capture_output_to_buffer = true;
++			c.set_msl_options(o);
++			std::string vs_msl_default = c.compile();
++			fails += check("rung-7 mem_device barrier ABSENT in tess-default (98 GENUINE_PASS invariant)",
++			               !contains(vs_msl_default, "threadgroup_barrier(mem_flags::mem_device)"));
++		}
++		// Subtest C: volatile qualifier emits when flag enabled (Path E++)
++		// AppGL-W's Checkpoint 11 readback proved barrier alone insufficient
++		// against AIR cross-encoder-family elimination; volatile is the
++		// load-bearing primitive (Apple's MSL spec contractually preserves
++		// writes through volatile-qualified pointers across optimizer passes).
++		{
++			CompilerMSL c(vs_spv.data(), vs_spv.size());
++			CompilerMSL::Options o;
++			o.msl_version = 30000;
++			o.vertex_for_tessellation = true;
++			o.capture_output_to_buffer = true;
++			o.force_compute_kernel_device_volatile_writes = true;
++			c.set_msl_options(o);
++			std::string vs_msl_volatile = c.compile();
++			fails += check("rung-7 volatile spvOut parameter emits when volatile flag enabled (Path E++)",
++			               contains(vs_msl_volatile, "volatile device main0_out* spvOut"));
++			fails += check("rung-7 volatile local reference emits when volatile flag enabled (Path E++)",
++			               contains(vs_msl_volatile, "volatile device main0_out& out"));
++		}
++		// Subtest D: volatile absent in default (tess-default invariant)
++		{
++			CompilerMSL c(vs_spv.data(), vs_spv.size());
++			CompilerMSL::Options o;
++			o.msl_version = 30000;
++			o.vertex_for_tessellation = true;
++			o.capture_output_to_buffer = true;
++			c.set_msl_options(o);
++			std::string vs_msl_default = c.compile();
++			fails += check("rung-7 volatile ABSENT in tess-default (98 GENUINE_PASS invariant)",
++			               !contains(vs_msl_default, "volatile device main0_out"));
++		}
++		// Subtest E: atomic_store emits when atomic flag enabled (Path E+++)
++		{
++			CompilerMSL c(vs_spv.data(), vs_spv.size());
++			CompilerMSL::Options o;
++			o.msl_version = 30000;
++			o.vertex_for_tessellation = true;
++			o.capture_output_to_buffer = true;
++			o.force_compute_kernel_atomic_writes_on_spvOut = true;
++			c.set_msl_options(o);
++			std::string vs_msl_atomic = c.compile();
++			fails += check("rung-7 atomic_store_explicit emits when atomic flag enabled (Path E+++)",
++			               contains(vs_msl_atomic, "atomic_store_explicit"));
++		}
++		// Subtest F: atomic_store absent in default (tess-default invariant)
++		{
++			CompilerMSL c(vs_spv.data(), vs_spv.size());
++			CompilerMSL::Options o;
++			o.msl_version = 30000;
++			o.vertex_for_tessellation = true;
++			o.capture_output_to_buffer = true;
++			c.set_msl_options(o);
++			std::string vs_msl_default = c.compile();
++			fails += check("rung-7 atomic_store_explicit ABSENT in tess-default (98 GENUINE_PASS invariant)",
++			               !contains(vs_msl_default, "atomic_store_explicit"));
++		}
++		// Subtest G: entry counter probe emits when probe flag enabled
++		{
++			CompilerMSL c(vs_spv.data(), vs_spv.size());
++			CompilerMSL::Options o;
++			o.msl_version = 30000;
++			o.vertex_for_tessellation = true;
++			o.capture_output_to_buffer = true;
++			o.force_compute_kernel_entry_counter_probe = true;
++			c.set_msl_options(o);
++			std::string vs_msl_probe = c.compile();
++			fails += check("rung-7 entry counter parameter emits when probe flag enabled",
++			               contains(vs_msl_probe, "device atomic_uint* spvKernelEntryCounter"));
++			fails += check("rung-7 entry counter atomic_fetch_add emits when probe flag enabled",
++			               contains(vs_msl_probe, "atomic_fetch_add_explicit(spvKernelEntryCounter, 1u"));
++		}
++		// Subtest H: counter probe absent in default (tess-default invariant)
++		{
++			CompilerMSL c(vs_spv.data(), vs_spv.size());
++			CompilerMSL::Options o;
++			o.msl_version = 30000;
++			o.vertex_for_tessellation = true;
++			o.capture_output_to_buffer = true;
++			c.set_msl_options(o);
++			std::string vs_msl_default = c.compile();
++			fails += check("rung-7 entry counter probe ABSENT in tess-default (98 GENUINE_PASS invariant)",
++			               !contains(vs_msl_default, "spvKernelEntryCounter"));
++		}
++
++		// Path G — rung-9 silent attribute-value-zero failure mitigation.
++		// `[[grid_size]]` returns (0,0,0) on Apple Silicon under
++		// dispatchThreads:/dispatchThreadgroups: for these kernel
++		// signatures, causing every thread to early-return at the
++		// bounds-check guard. `[[threads_per_grid]]` is the spec-correct
++		// attribute for the actual thread count.
++		printf("# === Path G rung-9 (silent attribute-value-zero failure) ===\n");
++		// Subtest I: threads_per_grid emits when Path G flag enabled
++		{
++			CompilerMSL c(vs_spv.data(), vs_spv.size());
++			CompilerMSL::Options o;
++			o.msl_version = 30000;
++			o.vertex_for_tessellation = true;
++			o.capture_output_to_buffer = true;
++			o.force_threads_per_grid_for_stage_input_size = true;
++			c.set_msl_options(o);
++			std::string vs_msl_g = c.compile();
++			fails += check("rung-9 threads_per_grid attribute emits when Path G flag enabled",
++			               contains(vs_msl_g, "spvStageInputSize [[threads_per_grid]]"));
++			fails += check("rung-9 grid_size attribute ABSENT when Path G flag enabled (mutual exclusion)",
++			               !contains(vs_msl_g, "spvStageInputSize [[grid_size]]"));
++		}
++		// Subtest J: grid_size preserved in default (tess-default invariant)
++		{
++			CompilerMSL c(vs_spv.data(), vs_spv.size());
++			CompilerMSL::Options o;
++			o.msl_version = 30000;
++			o.vertex_for_tessellation = true;
++			o.capture_output_to_buffer = true;
++			c.set_msl_options(o);
++			std::string vs_msl_default = c.compile();
++			fails += check("rung-9 grid_size attribute preserved in tess-default (98 GENUINE_PASS invariant)",
++			               contains(vs_msl_default, "spvStageInputSize [[grid_size]]"));
++		}
++	}
++
++	// Path L: TES-as-compute full-precision tess level buffer
++	// (Sprint 4 sub-cluster A). Asserts presence of `spvTessLevelFull`
++	// substring + stride math when the flag is enabled and the GS
++	// fixture happens to be a TES (typical rig invocation passes a GS
++	// + VS pair, so this assertion is conditional on the second
++	// optional arg being a TES). Skipped otherwise.
++	if (have_vs)
++	{
++		printf("# === Path L (TES-as-compute full-precision tess factors) ===\n");
++		CompilerMSL c(vs_spv.data(), vs_spv.size());
++		CompilerMSL::Options o;
++		o.msl_version = 30000;
++		o.tess_evaluation_as_compute = true;
++		o.raw_buffer_tese_input = true;
++		o.multi_patch_workgroup = true;
++		o.capture_output_to_buffer = true;
++		o.use_full_precision_tess_level_buffer = true;
++		c.set_msl_options(o);
++		std::string vs_msl_l;
++		try { vs_msl_l = c.compile(); }
++		catch (...) { vs_msl_l = ""; }  // not a TES — skip
++		if (!vs_msl_l.empty() && contains(vs_msl_l, "spvTessLevelFull"))
++		{
++			fails += check("Path L: spvTessLevelFull buffer parameter emits when full-precision flag enabled",
++			               contains(vs_msl_l, "device float* spvTessLevelFull"));
++			fails += check("Path L: tess-level reads use spvTessLevelFull when full-precision flag enabled",
++			               contains(vs_msl_l, "= spvTessLevelFull["));
++		}
++	}
++
++	printf("\n%s — %d failure(s)\n", fails == 0 ? "OK" : "FAIL", fails);
++	return fails == 0 ? 0 : 1;
++}
+diff --git a/tools/msl-split-tcs-test.cpp b/tools/msl-split-tcs-test.cpp
+new file mode 100644
+index 00000000..eaf30653
+--- /dev/null
++++ b/tools/msl-split-tcs-test.cpp
+@@ -0,0 +1,92 @@
++// Test for split_tcs_outputs_by_consumption.
++// Replicates β: walk TES inputs, add_msl_shader_output them to TCS,
++// then compile TCS with the new flag set. Inspect main0_out — should
++// shrink to TES-consumed members only. Inspect emitted MSL — should
++// see threadgroup-memory routing for masked outputs.
++//
++// Usage: msl-split-tcs-test <tcs.spv> <tes.spv>
++
++#include "spirv_msl.hpp"
++#include <cstdio>
++#include <cstring>
++#include <fstream>
++#include <iterator>
++#include <vector>
++
++using namespace spirv_cross;
++
++static std::vector<uint32_t> read_spirv(const char *path) {
++	std::ifstream f(path, std::ios::binary);
++	std::vector<char> b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
++	std::vector<uint32_t> w(b.size() / 4);
++	std::memcpy(w.data(), b.data(), b.size());
++	return w;
++}
++
++int main(int argc, char **argv) {
++	if (argc != 3) { fprintf(stderr, "usage: %s tcs.spv tes.spv\n", argv[0]); return 1; }
++	auto tcs = read_spirv(argv[1]);
++	auto tes = read_spirv(argv[2]);
++
++	// Walk TES inputs.
++	CompilerMSL tes_c(tes.data(), tes.size());
++	auto tes_inputs = tes_c.get_shader_resources().stage_inputs;
++	printf("# TES inputs (%zu):\n", tes_inputs.size());
++	for (auto &r : tes_inputs)
++		printf("  - name=%s loc=%u\n", r.name.c_str(),
++		       tes_c.get_decoration(r.id, DecorationLocation));
++
++	// Compile TCS twice — once WITHOUT the flag (baseline), once WITH.
++	for (int with_flag = 0; with_flag < 2; ++with_flag) {
++		CompilerMSL tcs_c(tcs.data(), tcs.size());
++		CompilerMSL::Options o;
++		o.msl_version = 30000;
++		o.multi_patch_workgroup = true;
++		o.split_tcs_outputs_by_consumption = (with_flag != 0);
++		tcs_c.set_msl_options(o);
++
++		// Wire β-style: each TES input becomes a TCS output via add_msl_shader_output.
++		// Pass NAME as well — used by classify_tcs_outputs_by_consumption.
++		for (auto &r : tes_inputs) {
++			MSLShaderInterfaceVariable v;
++			v.location = tes_c.get_decoration(r.id, DecorationLocation);
++			v.component = 0;
++			v.format = MSL_SHADER_VARIABLE_FORMAT_ANY32;
++			v.builtin = BuiltInMax;
++			v.vecsize = tes_c.get_type(r.type_id).vecsize;
++			v.rate = MSL_SHADER_VARIABLE_RATE_PER_VERTEX;
++			v.name = r.name;
++			tcs_c.add_msl_shader_output(v);
++		}
++
++		std::string msl = tcs_c.compile();
++
++		auto layout = tcs_c.get_msl_interface_layout(StorageClassOutput, false);
++		printf("\n# === TCS main0_out (split_tcs_outputs_by_consumption=%d) ===\n", with_flag);
++		printf("# %zu members, struct_size=%u\n", layout.members.size(), layout.struct_size);
++		for (auto &m : layout.members) {
++			printf("  - name=%-20s off=%u sz=%u builtin=%d vecsize=%u\n",
++			       m.name.c_str(), m.offset, m.size, m.is_builtin, m.vecsize);
++		}
++
++		// Hunt for threadgroup-memory routing in the emitted MSL.
++		size_t tg_count = 0, pos = 0;
++		while ((pos = msl.find("threadgroup ", pos)) != std::string::npos) {
++			tg_count++;
++			pos++;
++		}
++		printf("# 'threadgroup ' occurrences in emitted MSL: %zu\n", tg_count);
++		// Print the lines containing threadgroup for inspection.
++		size_t line_start = 0;
++		for (size_t i = 0; i < msl.size(); ++i) {
++			if (msl[i] == '\n') {
++				std::string line = msl.substr(line_start, i - line_start);
++				if (line.find("threadgroup") != std::string::npos)
++					printf("    %s\n", line.c_str());
++				line_start = i + 1;
++			}
++		}
++	}
++
++	return 0;
++}
+diff --git a/tools/msl-tess-diff.sh b/tools/msl-tess-diff.sh
+new file mode 100755
+index 00000000..73da316b
+--- /dev/null
++++ b/tools/msl-tess-diff.sh
+@@ -0,0 +1,223 @@
++#!/usr/bin/env bash
++#
++# msl-tess-diff.sh — produce paired MSL outputs for a TES SPIR-V blob,
++# diffing the vertex form (`[[patch(...)]] vertex`) against the kernel
++# form (`tess_evaluation_as_compute`). For SPIRV-W's MSL-diff study of
++# the AppGL Phase 3B.2 emission.
++#
++# Usage:
++#   msl-tess-diff.sh <input.spv> [output_dir]
++#     <input.spv>   path to the TES SPIR-V dump
++#     [output_dir]  destination (default: /tmp/msl-tess-diff)
++#
++# Outputs (in <output_dir>):
++#   <basename>.vertex.msl           — emission with tess_evaluation_as_compute=false
++#   <basename>.kernel.msl           — emission with tess_evaluation_as_compute=true
++#   <basename>.vertex.validate.log  — stderr from `xcrun -sdk macosx metal -c` on vertex form
++#   <basename>.kernel.validate.log  — stderr from `xcrun -sdk macosx metal -c` on kernel form
++#   <basename>.diff                 — `diff -u` of the two MSL files
++#   <basename>.summary.txt          — entry-point signature + struct names + arg list
++#                                      + Metal-validate status, for at-a-glance triage
++#
++# Env:
++#   SPIRV_CROSS         override binary (default: ./spirv-cross relative to this script)
++#   PATCH_VERTICES      per-patch input vertex count for kernel form (default: 4)
++#   MSL_VERSION         MSL version uint (default: 30000 → 3.0.0)
++#   EXTRA_FLAGS         appended to BOTH invocations (e.g. "--msl-multi-patch-workgroup")
++#   NO_METAL_VALIDATE   set non-empty to skip xcrun-metal compilation step
++#   EMPTY_MSL_THRESHOLD byte-count floor below which a form is flagged
++#                       as EMPTY_MSL instead of routed through xcrun
++#                       (default: 100). SPIRV-Cross can return success
++#                       while emitting empty/boilerplate-only MSL when
++#                       entry-point detection or a silent emit_tessellation_*
++#                       bail leaves the body unwritten; xcrun metal -c
++#                       trivially succeeds on such files, so the
++#                       harness flags them before invoking metal.
++#
++# Exit codes:
++#   0  diff produced; both forms emitted and Metal-validated cleanly
++#   1  bad usage / file missing
++#   2  SPIRV-Cross emission failed for at least one form (output captured)
++#   3  emission OK but Metal-validate failed for at least one form,
++#      OR a form is flagged EMPTY_MSL (translator silently bailed).
++#      Asymmetric results — one form validates, the other doesn't —
++#      are themselves diagnostic; see <basename>.{vertex,kernel}.validate.log.
++#
++set -u
++
++usage() {
++  sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' >&2
++  exit 1
++}
++
++[[ $# -lt 1 || $# -gt 2 ]] && usage
++INPUT="$1"
++OUTDIR="${2:-/tmp/msl-tess-diff}"
++
++[[ -f "$INPUT" ]] || { echo "msl-tess-diff: input not found: $INPUT" >&2; exit 1; }
++
++SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
++SPIRV_CROSS="${SPIRV_CROSS:-$SCRIPT_DIR/../spirv-cross}"
++[[ -x "$SPIRV_CROSS" ]] || {
++  echo "msl-tess-diff: spirv-cross not executable at $SPIRV_CROSS" >&2
++  echo "  (build with 'cd third_party/SPIRV-Cross && make -j8' or set SPIRV_CROSS=...)" >&2
++  exit 1
++}
++
++PATCH_VERTICES="${PATCH_VERTICES:-4}"
++MSL_VERSION="${MSL_VERSION:-30000}"
++EXTRA_FLAGS="${EXTRA_FLAGS:-}"
++
++mkdir -p "$OUTDIR"
++BASE="$(basename "${INPUT%.spv}")"
++V_OUT="$OUTDIR/$BASE.vertex.msl"
++K_OUT="$OUTDIR/$BASE.kernel.msl"
++DIFF_OUT="$OUTDIR/$BASE.diff"
++SUM_OUT="$OUTDIR/$BASE.summary.txt"
++
++# Common flags — tess emission requires raw_buffer_tese_input + multi_patch_workgroup
++# upstream conventions; AppGL also passes vertex_for_tessellation on the paired VS,
++# but here we're only running the TES so we omit it.
++COMMON=(--msl --msl-version "$MSL_VERSION" --msl-raw-buffer-tese-input --msl-multi-patch-workgroup)
++
++# shellcheck disable=SC2206
++EXTRA=($EXTRA_FLAGS)
++
++emit() {
++  local form="$1"; shift
++  local out="$1"; shift
++  local extra_form_flags=("$@")
++  set +e
++  "$SPIRV_CROSS" "${COMMON[@]}" ${EXTRA[@]+"${EXTRA[@]}"} ${extra_form_flags[@]+"${extra_form_flags[@]}"} "$INPUT" > "$out" 2> "$out.stderr"
++  local rc=$?
++  set -e
++  if [[ $rc -ne 0 ]]; then
++    echo "msl-tess-diff: $form emission failed (rc=$rc) — see $out.stderr" >&2
++    return $rc
++  fi
++  return 0
++}
++
++VOK=0; KOK=0
++emit "vertex"  "$V_OUT" || VOK=$?
++# `--msl-capture-output` MUST pair with `--msl-tess-evaluation-as-compute`.
++# AppGL's runtime sets both options together (ShaderTranslator.cpp:466-467);
++# without capture-output the kernel form emits invalid MSL — `kernel void`
++# with `return main0_out{};` semantics — because the spvOut write-through
++# reference and the void return-type are gated on capture_output_to_buffer.
++# Don't add capture-output to the vertex form: that path goes to the
++# rasterizer (`[[patch(...)]] vertex`) and capture-output would change its
++# emission shape away from the form AppGL's runtime actually compares against.
++emit "kernel"  "$K_OUT" \
++  --msl-tess-evaluation-as-compute \
++  --msl-capture-output \
++  --msl-tese-input-patch-vertices "$PATCH_VERTICES" || KOK=$?
++
++# Metal-validate each emitted MSL via `xcrun -sdk macosx metal -c`. Per
++# SPIRV-W §7 invariant #4, every emission must validate. Asymmetric
++# results (one form validates, the other doesn't) are themselves
++# diagnostic — they distinguish "SPIRV-Cross emits MSL Metal rejects"
++# (codegen bug) from "MSL is valid but PSO creation fails on
++# usage-level constraints" (runtime/API bug).
++EMPTY_MSL_THRESHOLD="${EMPTY_MSL_THRESHOLD:-100}"
++
++metal_validate() {
++  local msl="$1"
++  local log="${msl%.msl}.validate.log"
++  # Guard: SPIRV-Cross can return success while emitting empty / boilerplate-only
++  # MSL when entry-point detection or a silent emit_tessellation_* bail leaves
++  # the body unwritten. xcrun metal -c trivially succeeds on such files; flag
++  # before invoking it so the diagnostic stays honest.
++  local size
++  size=$(wc -c < "$msl" 2>/dev/null | tr -d ' ')
++  if [[ -z "$size" || "$size" -lt "$EMPTY_MSL_THRESHOLD" ]]; then
++    echo "EMPTY_MSL ($size bytes < $EMPTY_MSL_THRESHOLD-byte threshold)" > "$log"
++    echo "  — SPIRV-Cross likely silently bailed on this program shape." >> "$log"
++    echo "  — Inspect stdout/stderr from emission step before relying on diff." >> "$log"
++    return 99
++  fi
++  if [[ -n "${NO_METAL_VALIDATE:-}" ]]; then
++    echo "SKIPPED (NO_METAL_VALIDATE set)" > "$log"
++    return 0
++  fi
++  if ! command -v xcrun >/dev/null 2>&1; then
++    echo "SKIPPED (xcrun not on PATH)" > "$log"
++    return 0
++  fi
++  if xcrun -sdk macosx metal -c "$msl" -o /dev/null 2> "$log"; then
++    echo "(OK) xcrun -sdk macosx metal -c $msl" >> "$log"
++    return 0
++  fi
++  return 1
++}
++
++VVAL=0; KVAL=0
++if [[ $VOK -eq 0 ]]; then
++  metal_validate "$V_OUT" || VVAL=$?
++fi
++if [[ $KOK -eq 0 ]]; then
++  metal_validate "$K_OUT" || KVAL=$?
++fi
++
++# Always produce the diff even if one side failed — a stderr-only kernel form
++# vs a clean vertex form is still informative.
++diff -u "$V_OUT" "$K_OUT" > "$DIFF_OUT" || true
++
++# Summary: pull the entry-point signature + emitted struct names from each form.
++{
++  echo "=== msl-tess-diff: $BASE ==="
++  echo "input=$INPUT"
++  echo "patch_vertices=$PATCH_VERTICES msl_version=$MSL_VERSION extra=${EXTRA_FLAGS:-<none>}"
++  echo
++  echo "[vertex form: $V_OUT]"
++  if [[ $VOK -eq 0 ]]; then
++    grep -nE '^(struct|kernel|vertex|fragment) ' "$V_OUT" | head -20
++    echo "(structs: $(grep -cE '^struct ' "$V_OUT")  entry: $(grep -cE '^(kernel|vertex|fragment) ' "$V_OUT"))"
++    if [[ $VVAL -eq 0 ]]; then
++      echo "metal -c: OK"
++    elif [[ $VVAL -eq 99 ]]; then
++      echo "metal -c: EMPTY_MSL — translator produced no usable MSL; see ${V_OUT%.msl}.validate.log"
++    else
++      echo "metal -c: FAIL (rc=$VVAL); see ${V_OUT%.msl}.validate.log:"
++      head -5 "${V_OUT%.msl}.validate.log" 2>/dev/null | sed 's/^/    /'
++    fi
++  else
++    echo "FAILED rc=$VOK; stderr:"
++    head -5 "$V_OUT.stderr"
++  fi
++  echo
++  echo "[kernel form: $K_OUT]"
++  if [[ $KOK -eq 0 ]]; then
++    grep -nE '^(struct|kernel|vertex|fragment) ' "$K_OUT" | head -20
++    echo "(structs: $(grep -cE '^struct ' "$K_OUT")  entry: $(grep -cE '^(kernel|vertex|fragment) ' "$K_OUT"))"
++    if [[ $KVAL -eq 0 ]]; then
++      echo "metal -c: OK"
++    elif [[ $KVAL -eq 99 ]]; then
++      echo "metal -c: EMPTY_MSL — translator produced no usable MSL; see ${K_OUT%.msl}.validate.log"
++    else
++      echo "metal -c: FAIL (rc=$KVAL); see ${K_OUT%.msl}.validate.log:"
++      head -5 "${K_OUT%.msl}.validate.log" 2>/dev/null | sed 's/^/    /'
++    fi
++  else
++    echo "FAILED rc=$KOK; stderr:"
++    head -5 "$K_OUT.stderr"
++  fi
++  echo
++  echo "[diff: $DIFF_OUT]"
++  echo "  $(wc -l < "$DIFF_OUT") diff lines, $(grep -cE '^\+[^+]' "$DIFF_OUT" || true) additions, $(grep -cE '^-[^-]' "$DIFF_OUT" || true) removals"
++} > "$SUM_OUT"
++
++cat "$SUM_OUT"
++echo
++echo "Wrote: $V_OUT"
++echo "       $K_OUT"
++echo "       $DIFF_OUT"
++echo "       $SUM_OUT"
++
++if [[ $VOK -ne 0 || $KOK -ne 0 ]]; then exit 2; fi
++# Asymmetric Metal-validate result (one form validates, the other
++# doesn't) is the signal AppGL-W's hypothesis-C-class link-failure
++# investigation is keyed on; surface it in the exit code without
++# hiding the success of emission itself.
++if [[ $VVAL -ne 0 || $KVAL -ne 0 ]]; then exit 3; fi
++exit 0

@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AppGL <appgl@localhost>
+Date: Fri, 28 Aug 2026 21:44:38 -0700
+Subject: [PATCH 5/8] flat-qualification-block-members
+
+Local modification to vendored glslang, carried as
+third_party/patches/glslang-flat-qualification-block-members.patch before this fork existed.
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index be5e890..e0012c9 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -10427,6 +10427,32 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+             error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
+         memberQualifier.storage = currentBlockQualifier.storage;
+         globalQualifierFixCheck(memberLoc, memberQualifier);
++        // APPGL: the "must be qualified as flat" rule at globalQualifierTypeCheck()
++        // is unreachable for interface-block members -- declareBlock() calls only
++        // globalQualifierFixCheck() (storage normalisation), never the *Type* check.
++        // The rule was therefore enforced for standalone fragment inputs and not at
++        // all for block members, which is why piglit's flat_interpolation family
++        // splits exactly 50/50 between accepted and rejected.
++        // TType::containsBasicType() tests the type itself and then recurses into
++        // struct members, and arrayness does not change the basic type, so one
++        // expression covers scalar, vector, matrix, array, struct and struct-array
++        // members. Gated on fragment stage AND an input block so uniform blocks,
++        // SSBOs, and vertex/GS/tess output blocks are untouched.
++        // Message text and argument order are copied verbatim from the standalone
++        // rule so both paths emit a byte-identical diagnostic.
++        if (! symbolTable.atBuiltInLevel() &&
++            language == EShLangFragment &&
++            currentBlockQualifier.storage == EvqVaryingIn &&
++            ! memberQualifier.flat && ! memberQualifier.isExplicitInterpolation() &&
++            ! memberQualifier.isPervertexNV() && ! memberQualifier.isPervertexEXT()) {
++            if (memberType.containsBasicType(EbtInt)  || memberType.containsBasicType(EbtUint) ||
++                memberType.contains8BitInt()          || memberType.contains16BitInt()         ||
++                memberType.contains64BitInt()         || memberType.containsDouble()) {
++                error(memberLoc, "must be qualified as flat",
++                      TType::getBasicString(memberType.getBasicType()),
++                      GetStorageQualifierString(memberQualifier.storage));
++            }
++        }
+         inheritMemoryQualifiers(currentBlockQualifier, memberQualifier);
+         if (currentBlockQualifier.perPrimitiveNV)
+             memberQualifier.perPrimitiveNV = currentBlockQualifier.perPrimitiveNV;

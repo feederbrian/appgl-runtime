@@ -1,0 +1,25 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AppGL <appgl@localhost>
+Date: Fri, 28 Aug 2026 21:44:38 -0700
+Subject: [PATCH 4/8] determinant-inverse-desktop-140-gate
+
+Local modification to vendored glslang, carried as
+third_party/patches/glslang-determinant-inverse-desktop-140-gate.patch before this fork existed.
+
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index f1673e6..2fdcf8f 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -1754,8 +1754,10 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+ 
+             "\n");
+ 
+-        // 150 is correct for both ES and desktop
+-        if (version >= 150) {
++        // Desktop GLSL added determinant() and inverse() in 1.40, not 1.50. ES
++        // version numbers step 100 -> 300, so one >= 140 test is right for both:
++        // it still excludes ES 100 and still includes ES 300 and up.
++        if (version >= 140) {
+             commonBuiltins.append(
+                 "float determinant(mat2 m);"
+                 "float determinant(mat3 m);"

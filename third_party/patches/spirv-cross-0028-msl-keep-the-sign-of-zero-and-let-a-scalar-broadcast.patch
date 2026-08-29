@@ -1,0 +1,111 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 26 Aug 2026 23:23:49 -0700
+Subject: [PATCH 28/30] MSL: keep the sign of zero and let a scalar broadcast
+ compile
+
+Three separate defects in the df64 helper block, all of which the
+piglit conversion `zero-sign` family exercises. Found by decomposing
+the family rather than by reading the encoder: the CPU-side encoder
+stores -0.0 correctly, and every one of these destroys it afterwards.
+
+1. appgl_dd_div poisoned an already-exact quotient. For 1.0/(-0.0) the
+   first estimate q1 is -inf, which is the exact IEEE result. The
+   Newton correction then forms q1*b -- (-inf)*(-0.0) -- which is NaN,
+   and the NaN propagates into the returned pair. Any division by zero,
+   or of or by an infinity, came back NaN. Return the leading quotient
+   untouched when it, or the correction term, is not finite.
+
+2. appgl_df64x2/x3/x4 had no scalar-broadcast constructor. GLSL widens
+   a scalar operand across a vector, so `1.0lf / dvec2` emits
+   appgl_df64x2(one_value) with a single argument. The structs declare
+   only the full-arity constructors, and their user-declared
+   constructors suppress aggregate initialisation, so the generated
+   library failed to compile outright. AppGL negative-caches that and
+   drops every draw using the shader, which surfaces only as the clear
+   colour in the framebuffer -- no GL error, no link failure.
+
+3. appgl_df64_to_float summed the limbs. (-0.0f)+(+0.0f) is (+0.0f)
+   under round-to-nearest, so narrowing a negative zero to float lost
+   the sign. When the value is zero the sign lives entirely in the high
+   limb; return it untouched.
+
+Measured on the f64-ON stage, same runner, stage the only variable:
+
+  piglit conversion family, 735 rows   fail->pass 78, pass->fail 0
+                                       zero-sign 78 failing -> 0 of 156
+  piglit gate, 7,433 rows              0 movers in either direction
+  CTS, 19,716 cases                    19402 Pass / 4 Fail / 310 NotSupported,
+                                       equal to the control and the sealed target
+
+Negative controls stay red throughout: `1.0/(-0.0) > 0` and a
+deliberately wrong expected value both still fail, so the family is
+discriminating rather than uniformly green.
+
+The remaining 149 conversion failures are a different class -- 100
+narrowing double->bool/int/uint/matrix and 48 widening the other way --
+and are untouched here.
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index d836b017..e865def7 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -6794,6 +6794,11 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+ 		"    appgl_df64 y;",
+ 		"    appgl_df64x2() = default;",
+ 		"    appgl_df64x2(appgl_df64 a, appgl_df64 b) : x(a), y(b) {}",
++		"    // Scalar broadcast. GLSL widens a scalar operand across a vector",
++		"    // (`1.0lf / dvec2`), and the MSL backend emits that as a one-argument",
++		"    // construction. Without this the generated library fails to compile and",
++		"    // every draw using the shader is dropped.",
++		"    explicit appgl_df64x2(appgl_df64 v) : x(v), y(v) {}",
+ 		"};",
+ 		"",
+ 		"struct appgl_df64x3 {",
+@@ -6803,6 +6808,7 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+ 		"    appgl_df64 _pad;",
+ 		"    appgl_df64x3() = default;",
+ 		"    appgl_df64x3(appgl_df64 a, appgl_df64 b, appgl_df64 c) : x(a), y(b), z(c) {}",
++		"    explicit appgl_df64x3(appgl_df64 v) : x(v), y(v), z(v) {}",
+ 		"};",
+ 		"",
+ 		"struct appgl_df64x4 {",
+@@ -6812,6 +6818,7 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+ 		"    appgl_df64 w;",
+ 		"    appgl_df64x4() = default;",
+ 		"    appgl_df64x4(appgl_df64 a, appgl_df64 b, appgl_df64 c, appgl_df64 d) : x(a), y(b), z(c), w(d) {}",
++		"    explicit appgl_df64x4(appgl_df64 v) : x(v), y(v), z(v), w(v) {}",
+ 		"};",
+ 		"",
+ 		"struct appgl_df64mat2x2 {",
+@@ -6961,6 +6968,11 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+ 		"inline float appgl_df64_to_float(appgl_df64 value)",
+ 		"{",
+ 		"    const float2 v = appgl_df64_to_dd(value);",
++		"    // (-0.0f) + (+0.0f) is (+0.0f) under round-to-nearest, so summing the",
++		"    // limbs erases the sign of a negative zero. When the value IS zero the",
++		"    // sign lives entirely in the high limb -- return it untouched. This is",
++		"    // the narrowing half of the conversion zero-sign tests.",
++		"    if (((value.words.x | value.words.y) & 0x7fffffffu) == 0u) return v.x;",
+ 		"    return v.x + v.y;",
+ 		"}",
+ 		"",
+@@ -7023,8 +7035,18 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+ 		"inline float2 appgl_dd_div(float2 a, float2 b)",
+ 		"{",
+ 		"    const float q1 = a.x / b.x;",
++		"    // A non-finite first quotient is ALREADY the exact IEEE result, and the",
++		"    // refinement below would destroy it: it forms q1*b, and inf*0 or",
++		"    // inf-inf is NaN, so a correct +/-inf comes back NaN. This is the",
++		"    // 1.0/(-0.0) case the conversion zero-sign tests exercise -- q1 is",
++		"    // -inf, q1*b is (-inf)*(-0.0) = NaN, and the result poisons to NaN.",
++		"    // Division by zero, and division of or by an infinity, all land here.",
++		"    if (!isfinite(q1)) return float2(q1, 0.0f);",
+ 		"    const float2 r = appgl_dd_sub(a, appgl_dd_mul(float2(q1, 0.0f), b));",
+ 		"    const float q2 = r.x / b.x;",
++		"    // The correction is a rounding term only. If it is not finite the",
++		"    // leading quotient stands on its own rather than being poisoned.",
++		"    if (!isfinite(q2)) return float2(q1, 0.0f);",
+ 		"    return appgl_dd_add(float2(q1, 0.0f), float2(q2, 0.0f));",
+ 		"}",
+ 		"",

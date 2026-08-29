@@ -1,0 +1,174 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 20 Aug 2026 20:39:22 -0700
+Subject: [PATCH 22/30] MSL: Add corpus coverage for emulated buffer texture
+ size queries
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+601164c1 made OpImageQuerySize on a DimBuffer image report the texel
+count rather than one row's width when texture buffers are emulated as
+2D textures, but it landed without a test, and nothing in the existing
+corpus reached the new branch.
+
+Measured before adding these cases: across 1358 MSL/UE4 reference
+outputs, the emitted form `get_width() * <img>.get_height()` appeared in
+0 files, while `get_width(` appeared in 32 — so the branch was genuinely
+unexecuted rather than merely unsearched.
+
+Add two cases that pin both sides of the selector:
+
+  texture_buffer-size.comp
+      emulated path; expects get_width() * get_height().
+  texture_buffer-size.texture-buffer-native.msl21.comp
+      native texture_buffer; expects plain get_width().
+
+These are compute shaders rather than vertex shaders because this fork
+emits `access::read_write` for imageBuffer, and Metal rejects a writable
+resource in a non-void vertex function.
+
+Note on the emulated value: the backing 2D texture holds
+W * ceil(N / W) texels, so width * height is that capacity, which equals
+the true texel count only when N is a multiple of
+texel_buffer_texture_width (default 4096). The exact count is not
+recoverable from the texture dimensions alone, so this is the closest
+in-shader approximation available; it is strictly better than the
+previous constant row width, but it is not exact.
+
+Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
+
+diff --git a/reference/opt/shaders-msl/comp/texture_buffer-size.comp b/reference/opt/shaders-msl/comp/texture_buffer-size.comp
+new file mode 100644
+index 00000000..341142c5
+--- /dev/null
++++ b/reference/opt/shaders-msl/comp/texture_buffer-size.comp
+@@ -0,0 +1,17 @@
++#include <metal_stdlib>
++#include <simd/simd.h>
++
++using namespace metal;
++
++struct SSBO
++{
++    int2 sizes;
++};
++
++constant uint3 gl_WorkGroupSize [[maybe_unused]] = uint3(1u);
++
++kernel void main0(device SSBO& ssbo [[buffer(0)]], texture2d<float> uSamp [[texture(0)]], texture2d<float, access::read_write> uSampo [[texture(1)]])
++{
++    ssbo.sizes = int2(int(uSamp.get_width() * uSamp.get_height()), int(uSampo.get_width() * uSampo.get_height()));
++}
++
+diff --git a/reference/opt/shaders-msl/comp/texture_buffer-size.texture-buffer-native.msl21.comp b/reference/opt/shaders-msl/comp/texture_buffer-size.texture-buffer-native.msl21.comp
+new file mode 100644
+index 00000000..0389bb2a
+--- /dev/null
++++ b/reference/opt/shaders-msl/comp/texture_buffer-size.texture-buffer-native.msl21.comp
+@@ -0,0 +1,17 @@
++#include <metal_stdlib>
++#include <simd/simd.h>
++
++using namespace metal;
++
++struct SSBO
++{
++    int2 sizes;
++};
++
++constant uint3 gl_WorkGroupSize [[maybe_unused]] = uint3(1u);
++
++kernel void main0(device SSBO& ssbo [[buffer(0)]], texture_buffer<float> uSamp [[texture(0)]], texture_buffer<float, access::read_write> uSampo [[texture(1)]])
++{
++    ssbo.sizes = int2(int(uSamp.get_width()), int(uSampo.get_width()));
++}
++
+diff --git a/reference/shaders-msl/comp/texture_buffer-size.comp b/reference/shaders-msl/comp/texture_buffer-size.comp
+new file mode 100644
+index 00000000..341142c5
+--- /dev/null
++++ b/reference/shaders-msl/comp/texture_buffer-size.comp
+@@ -0,0 +1,17 @@
++#include <metal_stdlib>
++#include <simd/simd.h>
++
++using namespace metal;
++
++struct SSBO
++{
++    int2 sizes;
++};
++
++constant uint3 gl_WorkGroupSize [[maybe_unused]] = uint3(1u);
++
++kernel void main0(device SSBO& ssbo [[buffer(0)]], texture2d<float> uSamp [[texture(0)]], texture2d<float, access::read_write> uSampo [[texture(1)]])
++{
++    ssbo.sizes = int2(int(uSamp.get_width() * uSamp.get_height()), int(uSampo.get_width() * uSampo.get_height()));
++}
++
+diff --git a/reference/shaders-msl/comp/texture_buffer-size.texture-buffer-native.msl21.comp b/reference/shaders-msl/comp/texture_buffer-size.texture-buffer-native.msl21.comp
+new file mode 100644
+index 00000000..0389bb2a
+--- /dev/null
++++ b/reference/shaders-msl/comp/texture_buffer-size.texture-buffer-native.msl21.comp
+@@ -0,0 +1,17 @@
++#include <metal_stdlib>
++#include <simd/simd.h>
++
++using namespace metal;
++
++struct SSBO
++{
++    int2 sizes;
++};
++
++constant uint3 gl_WorkGroupSize [[maybe_unused]] = uint3(1u);
++
++kernel void main0(device SSBO& ssbo [[buffer(0)]], texture_buffer<float> uSamp [[texture(0)]], texture_buffer<float, access::read_write> uSampo [[texture(1)]])
++{
++    ssbo.sizes = int2(int(uSamp.get_width()), int(uSampo.get_width()));
++}
++
+diff --git a/shaders-msl/comp/texture_buffer-size.comp b/shaders-msl/comp/texture_buffer-size.comp
+new file mode 100644
+index 00000000..285925cd
+--- /dev/null
++++ b/shaders-msl/comp/texture_buffer-size.comp
+@@ -0,0 +1,15 @@
++#version 310 es
++#extension GL_OES_texture_buffer : require
++layout(local_size_x = 1) in;
++
++layout(binding = 4) uniform highp samplerBuffer uSamp;
++layout(rgba32f, binding = 5) uniform readonly highp imageBuffer uSampo;
++layout(binding = 6, std430) buffer SSBO
++{
++	ivec2 sizes;
++} ssbo;
++
++void main()
++{
++	ssbo.sizes = ivec2(textureSize(uSamp), imageSize(uSampo));
++}
+diff --git a/shaders-msl/comp/texture_buffer-size.texture-buffer-native.msl21.comp b/shaders-msl/comp/texture_buffer-size.texture-buffer-native.msl21.comp
+new file mode 100644
+index 00000000..285925cd
+--- /dev/null
++++ b/shaders-msl/comp/texture_buffer-size.texture-buffer-native.msl21.comp
+@@ -0,0 +1,15 @@
++#version 310 es
++#extension GL_OES_texture_buffer : require
++layout(local_size_x = 1) in;
++
++layout(binding = 4) uniform highp samplerBuffer uSamp;
++layout(rgba32f, binding = 5) uniform readonly highp imageBuffer uSampo;
++layout(binding = 6, std430) buffer SSBO
++{
++	ivec2 sizes;
++} ssbo;
++
++void main()
++{
++	ssbo.sizes = ivec2(textureSize(uSamp), imageSize(uSampo));
++}

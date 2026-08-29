@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AppGL <appgl@localhost>
+Date: Fri, 28 Aug 2026 21:44:38 -0700
+Subject: [PATCH 6/8] preprocessor-defined-sees-predefined-macros
+
+Local modification to vendored glslang, carried as
+third_party/patches/glslang-preprocessor-defined-sees-predefined-macros.patch before this fork existed.
+
+diff --git a/glslang/MachineIndependent/preprocessor/Pp.cpp b/glslang/MachineIndependent/preprocessor/Pp.cpp
+index 2f4a79b..17e331a 100644
+--- a/glslang/MachineIndependent/preprocessor/Pp.cpp
++++ b/glslang/MachineIndependent/preprocessor/Pp.cpp
+@@ -268,9 +268,20 @@ int TPpContext::CPPundef(TPpToken* ppToken)
+ 
+     parseContext.reservedPpErrorCheck(ppToken->loc, ppToken->name, "#undef");
+ 
+-    MacroSymbol* macro = lookupMacroDef(atomStrings.getAtom(ppToken->name));
+-    if (macro != nullptr)
++    const int undefAtom = atomStrings.getAtom(ppToken->name);
++    MacroSymbol* macro = lookupMacroDef(undefAtom);
++    if (macro != nullptr) {
+         macro->undef = 1;
++    } else if (undefAtom == PpAtomLineMacro || undefAtom == PpAtomFileMacro ||
++               undefAtom == PpAtomVersionMacro) {
++        // The predefined macros are expanded in MacroExpand and never enter the
++        // macro table, so there is nothing here to mark. Insert an undefined
++        // entry so that a later `defined` reports them as undefined -- without
++        // it, `#undef __VERSION__` records nothing at all.
++        MacroSymbol undefined;
++        undefined.undef = 1;
++        addMacroDef(undefAtom, undefined);
++    }
+     token = scanToken(ppToken);
+     if (token != '\n')
+         parseContext.ppError(ppToken->loc, "can only be followed by a single macro name", "#undef", "");
+@@ -487,8 +498,30 @@ int TPpContext::eval(int token, int precedence, bool shortCircuit, int& res, boo
+                 return token;
+             }
+ 
+-            MacroSymbol* macro = lookupMacroDef(atomStrings.getAtom(ppToken->name));
+-            res = macro != nullptr ? !macro->undef : 0;
++            const int definedAtom = atomStrings.getAtom(ppToken->name);
++            switch (definedAtom) {
++            case PpAtomLineMacro:
++            case PpAtomFileMacro:
++            case PpAtomVersionMacro:
++                // The predefined macros are expanded in MacroExpand and never
++                // enter the macro table, so lookupMacroDef() cannot see them.
++                // 'defined' must still report them as defined.
++                res = 1;
++                break;
++            default: {
++                MacroSymbol* macro = lookupMacroDef(definedAtom);
++                res = macro != nullptr ? !macro->undef : 0;
++                break;
++            }
++            }
++            if (res == 1) {
++                // An explicit #undef of a predefined macro wins over the
++                // built-in answer above.
++                MacroSymbol* undefEntry = lookupMacroDef(definedAtom);
++                if (undefEntry != nullptr && undefEntry->undef) {
++                    res = 0;
++                }
++            }
+             token = scanToken(ppToken);
+             if (needclose) {
+                 if (token != ')') {

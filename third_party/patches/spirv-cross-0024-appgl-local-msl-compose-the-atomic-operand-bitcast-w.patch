@@ -1,0 +1,284 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 20 Aug 2026 20:43:36 -0700
+Subject: [PATCH 24/30] [appgl-local] MSL: compose the atomic operand bitcast
+ with std140 unpacking
+
+ead5ff2c fixed a real problem -- a scalar stored in a std140-padded physical
+type (a `uint` laid out as `uint4` because the block carries ArrayStride 16)
+was passed whole to an MSL atomic, which only accepts a scalar operand -- but
+it fixed it by REPLACING the operand's bitcast rather than wrapping it:
+
+    -   exp += bitcast_expression(expected_type, op1);
+    +   exp += to_unpacked_expression(op1);
+
+bitcast_expression is what upstream 5a5be7f9 ("MSL: Handle signed atomic
+min/max") added. Dropping it silently reverted that commit's emission: C++
+deduces an atomic's type from the pointer, so a signed min/max issued against
+an unsigned slot needs an explicit int()/uint() on the operand, and we stopped
+emitting it.
+
+Severity, stated precisely: this is a reverted emission and a lost cast, NOT a
+miscompile. Measured against the real Metal compiler, the uncast form still
+compiles -- Metal's atomic templates convert the operand internally, and for
+the affected cases the implicit conversion yields the same value. What it did
+break is agreement with upstream's intended output. Two checked-in references
+stopped matching at fork HEAD:
+
+    shaders-msl-no-opt/asm/comp/atomic-min-max-sign.asm.comp
+    shaders-msl-no-opt/asm/comp/image-atomic-mismatch-sign.asm.msl31.comp
+
+losing casts such as int(1u) -> 1u and uint(-3) -> -3.
+
+The two requirements are independent, so compose them instead of choosing:
+
+    bitcast_expression(bitcast_type, op1_basetype, to_unpacked_expression(op1))
+
+The three-argument bitcast_expression applies the same cast, and the same
+"skip when the basetypes already agree" guard, as the two-argument form
+upstream used; it just takes operand text we already unpacked. The
+compare-exchange site now uses the existing to_enclosed_unpacked_expression
+helper rather than a local variable, which also restores upstream's two-call
+shape.
+
+Two corpus cases are added, because neither half was reachable from the
+existing corpus: a build with the unpacking removed produced byte-identical
+output across all 2926 checked-in references.
+
+  shaders-msl-no-opt/comp/atomic-std140-padded-operand.comp
+      Padded operand on the plain and compare-exchange paths. Without the
+      unpacking this is a real Metal compile error: "from vector 'unsigned int
+      ext_vector_type(4)' to scalar 'unsigned int' of different size".
+
+  shaders-msl-no-opt/asm/comp/atomic-min-max-sign-padded-operand.asm.comp
+      Signed min/max on an unsigned slot whose operand is ALSO padded, so it
+      needs both the .x and the int(). It fails against either one-sided form,
+      which is the point: it pins the composition rather than one half.
+
+Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
+
+diff --git a/reference/shaders-msl-no-opt/asm/comp/atomic-min-max-sign-padded-operand.asm.comp b/reference/shaders-msl-no-opt/asm/comp/atomic-min-max-sign-padded-operand.asm.comp
+new file mode 100644
+index 00000000..bf412bba
+--- /dev/null
++++ b/reference/shaders-msl-no-opt/asm/comp/atomic-min-max-sign-padded-operand.asm.comp
+@@ -0,0 +1,24 @@
++#pragma clang diagnostic ignored "-Wunused-variable"
++
++#include <metal_stdlib>
++#include <simd/simd.h>
++#include <metal_atomic>
++
++using namespace metal;
++
++struct SSBO
++{
++    uint counter;
++};
++
++struct UBO
++{
++    uint4 values[4];
++};
++
++kernel void main0(device SSBO& ssbo [[buffer(0)]], constant UBO& ubo [[buffer(1)]])
++{
++    uint _25 = uint(atomic_fetch_min_explicit((device atomic_int*)&ssbo.counter, int(ubo.values[1].x), memory_order_relaxed));
++    uint _35 = uint(atomic_fetch_max_explicit((device atomic_int*)&ssbo.counter, int(ubo.values[2].x), memory_order_relaxed));
++}
++
+diff --git a/reference/shaders-msl-no-opt/comp/atomic-std140-padded-operand.comp b/reference/shaders-msl-no-opt/comp/atomic-std140-padded-operand.comp
+new file mode 100644
+index 00000000..612cb28f
+--- /dev/null
++++ b/reference/shaders-msl-no-opt/comp/atomic-std140-padded-operand.comp
+@@ -0,0 +1,30 @@
++#pragma clang diagnostic ignored "-Wunused-variable"
++
++#include <metal_stdlib>
++#include <simd/simd.h>
++#include <metal_atomic>
++
++using namespace metal;
++
++struct SSBO
++{
++    uint counter;
++};
++
++struct UBO
++{
++    uint4 values[4];
++};
++
++constant uint3 gl_WorkGroupSize [[maybe_unused]] = uint3(1u);
++
++kernel void main0(device SSBO& ssbo [[buffer(0)]], constant UBO& ubo [[buffer(1)]])
++{
++    uint _25 = atomic_fetch_add_explicit((device atomic_uint*)&ssbo.counter, ubo.values[1].x, memory_order_relaxed);
++    uint _33;
++    do
++    {
++        _33 = ubo.values[2].x;
++    } while (!atomic_compare_exchange_weak_explicit((device atomic_uint*)&ssbo.counter, &_33, ubo.values[3].x, memory_order_relaxed, memory_order_relaxed) && _33 == ubo.values[2].x);
++}
++
+diff --git a/shaders-msl-no-opt/asm/comp/atomic-min-max-sign-padded-operand.asm.comp b/shaders-msl-no-opt/asm/comp/atomic-min-max-sign-padded-operand.asm.comp
+new file mode 100644
+index 00000000..ea84ad07
+--- /dev/null
++++ b/shaders-msl-no-opt/asm/comp/atomic-min-max-sign-padded-operand.asm.comp
+@@ -0,0 +1,60 @@
++; Signed min/max on an unsigned slot (OpAtomicSMin through a uint pointer) where
++; the operand ALSO lives in a std140-padded slot: ArrayStride 16 on a scalar array
++; makes MSL lay `values` out as uint4[4].
++;
++; Both fixups therefore have to apply to the same operand:
++;   - the .x that pulls the scalar out of the padded uint4, and
++;   - the int() cast that tells C++ which atomic overload to pick.
++; Emitting only one of them regresses; this shader pins both.
++               OpCapability Shader
++          %1 = OpExtInstImport "GLSL.std.450"
++               OpMemoryModel Logical GLSL450
++               OpEntryPoint GLCompute %main "main"
++               OpExecutionMode %main LocalSize 1 1 1
++               OpSource GLSL 450
++               OpName %main "main"
++               OpName %SSBO "SSBO"
++               OpMemberName %SSBO 0 "counter"
++               OpName %ssbo "ssbo"
++               OpName %UBO "UBO"
++               OpMemberName %UBO 0 "values"
++               OpName %ubo "ubo"
++               OpDecorate %SSBO Block
++               OpMemberDecorate %SSBO 0 Offset 0
++               OpDecorate %ssbo Binding 1
++               OpDecorate %ssbo DescriptorSet 0
++               OpDecorate %_arr_uint_uint_4 ArrayStride 16
++               OpDecorate %UBO Block
++               OpMemberDecorate %UBO 0 Offset 0
++               OpDecorate %ubo Binding 0
++               OpDecorate %ubo DescriptorSet 0
++       %void = OpTypeVoid
++          %3 = OpTypeFunction %void
++       %uint = OpTypeInt 32 0
++       %SSBO = OpTypeStruct %uint
++%_ptr_StorageBuffer_SSBO = OpTypePointer StorageBuffer %SSBO
++       %ssbo = OpVariable %_ptr_StorageBuffer_SSBO StorageBuffer
++        %int = OpTypeInt 32 1
++      %int_0 = OpConstant %int 0
++%_ptr_StorageBuffer_uint = OpTypePointer StorageBuffer %uint
++     %uint_4 = OpConstant %uint 4
++%_arr_uint_uint_4 = OpTypeArray %uint %uint_4
++        %UBO = OpTypeStruct %_arr_uint_uint_4
++%_ptr_Uniform_UBO = OpTypePointer Uniform %UBO
++        %ubo = OpVariable %_ptr_Uniform_UBO Uniform
++      %int_1 = OpConstant %int 1
++      %int_2 = OpConstant %int 2
++%_ptr_Uniform_uint = OpTypePointer Uniform %uint
++     %uint_1 = OpConstant %uint 1
++     %uint_0 = OpConstant %uint 0
++       %main = OpFunction %void None %3
++          %5 = OpLabel
++         %13 = OpAccessChain %_ptr_StorageBuffer_uint %ssbo %int_0
++         %21 = OpAccessChain %_ptr_Uniform_uint %ubo %int_0 %int_1
++         %22 = OpLoad %uint %21
++         %25 = OpAtomicSMin %uint %13 %uint_1 %uint_0 %22
++         %31 = OpAccessChain %_ptr_Uniform_uint %ubo %int_0 %int_2
++         %32 = OpLoad %uint %31
++         %35 = OpAtomicSMax %uint %13 %uint_1 %uint_0 %32
++               OpReturn
++               OpFunctionEnd
+diff --git a/shaders-msl-no-opt/comp/atomic-std140-padded-operand.comp b/shaders-msl-no-opt/comp/atomic-std140-padded-operand.comp
+new file mode 100644
+index 00000000..77d1b263
+--- /dev/null
++++ b/shaders-msl-no-opt/comp/atomic-std140-padded-operand.comp
+@@ -0,0 +1,22 @@
++#version 450
++layout(local_size_x = 1) in;
++
++// std140 forces ArrayStride 16 on a scalar array, so MSL lays `values` out as
++// uint4[4] and every element read needs a .x to become a scalar again.
++layout(std140, set = 0, binding = 0) uniform UBO
++{
++	uint values[4];
++} ubo;
++
++layout(std430, set = 0, binding = 1) buffer SSBO
++{
++	uint counter;
++} ssbo;
++
++void main()
++{
++	// Plain operand path.
++	atomicAdd(ssbo.counter, ubo.values[1]);
++	// compare_exchange: expected and desired both come out of padded slots.
++	atomicCompSwap(ssbo.counter, ubo.values[2], ubo.values[3]);
++}
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index f0d6d75d..329dd03e 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -14244,16 +14244,13 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+ 		else
+ 			scalar_expression = to_expression(result_id);
+ 
+-		// [appgl-local] op1 may be a scalar stored in a padded physical
+-		// type (e.g. `uint` laid out as `uint4` under std140 default-
+-		// uniform rules). to_unpacked_expression applies the .x / cast
+-		// required to read the scalar out of the packed slot, where
+-		// to_expression would yield the full uint4 and trip MSL's
+-		// strict `uint = uint4` assignment check. Same for the
+-		// while-loop compare below.
+-		const std::string op1_unpacked_expr = to_unpacked_expression(op1);
+-		statement(scalar_expression, " = ", op1_unpacked_expr, ";");
+-		end_scope_decl(join("while (!", exp, " && ", scalar_expression, " == ", enclose_expression(op1_unpacked_expr), ")"));
++		// [appgl-local] op1 may be a scalar stored in a padded physical type (e.g. a
++		// `uint` laid out as `uint4` under std140 default-uniform rules), so read it
++		// through the unpacked accessors, which apply the `.x` swizzle in that case
++		// and are a no-op otherwise. to_enclosed_unpacked_expression is the existing
++		// enclosing counterpart, so this keeps upstream's exact call shape.
++		statement(scalar_expression, " = ", to_unpacked_expression(op1), ";");
++		end_scope_decl(join("while (!", exp, " && ", scalar_expression, " == ", to_enclosed_unpacked_expression(op1), ")"));
+ 		if (vec4_temporary_id)
+ 			statement(to_expression(result_id), " = ", scalar_expression, ";");
+ 
+@@ -14277,16 +14274,26 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+ 			if (op1_is_literal)
+ 				exp += to_string(op1);
+ 			else
+-				// [appgl-local] to_unpacked_expression so a scalar
+-				// stored in a std140-padded physical type (e.g.
+-				// `uint` laid out as `uint4` under default-uniform
+-				// rules) gets the `.x` swizzle before being passed
+-				// as the `operand` argument of an MSL atomic. The
+-				// upstream bitcast_expression wraps to_expression,
+-				// which produces the full uint4 in that scenario,
+-				// and MSL's atomic_exchange / fetch_add / ... only
+-				// accept scalar operands.
+-				exp += to_unpacked_expression(op1);
++			{
++				// [appgl-local] Two requirements compose here, and replacing one with the
++				// other loses emission that upstream relies on:
++				//  - Upstream 5a5be7f9 bitcasts the operand to the signedness implied by
++				//    the opcode, because C++ deduces the atomic's type from the pointer
++				//    and signed min/max on a uint slot (or vice versa) needs the explicit
++				//    int()/uint() cast.
++				//  - A scalar stored in a std140-padded physical type (a `uint` laid out
++				//    as `uint4` under default-uniform rules) needs the `.x` swizzle before
++				//    it can be passed as a scalar atomic operand.
++				// So bitcast the *unpacked* expression rather than picking one or the
++				// other. The three-argument bitcast_expression applies exactly the same
++				// cast and the same "skip if the basetypes already agree" guard as the
++				// two-argument form upstream used; it just takes the operand text we
++				// already unpacked instead of calling to_expression itself.
++				auto op1_basetype = expression_type(op1).basetype;
++				auto bitcast_type = expression_type(op1);
++				bitcast_type.basetype = expected_type;
++				exp += bitcast_expression(bitcast_type, op1_basetype, to_unpacked_expression(op1));
++			}
+ 		}
+ 
+ 		if (op2)
