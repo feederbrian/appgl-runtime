@@ -183,6 +183,52 @@ static bool appglBuildBaseVertexGenericClientDraw(
             return false;
         }
         for (const auto& packed : attributes) {
+            // Guard the ADDRESS ARITHMETIC before forming the pointer:
+            // base + rebased*stride + readBytes must not wrap. The sibling
+            // snapshot path guards this once against a precomputed maxIndex;
+            // this path rebases lazily per index, so the same check is made per
+            // iteration with the actual rebased value -- precise, and it
+            // rejects no legitimate draw. Deliberately NOT a bounds check: a GL
+            // client array is a bare pointer with no knowable extent, so no
+            // check here can make an over-long draw safe.
+            //
+            // ⚠ REJECTING HERE DROPS THE DRAW. Unlike the snapshot template,
+            // whose caller falls back to another path, this caller's vbo ==
+            // nullptr branch has no alternative: a false return lands on the
+            // solid-colour fallback, so a false positive costs a wrong-looking
+            // frame, not a slower one. The control flow deliberately matches the
+            // two adjacent rejects above rather than inventing a third shape --
+            // but do not widen this into anything resembling a bounds check.
+            //
+            // Only the base+offset carry checks below can ever fire on LP64: the
+            // multiply and sum arms are unreachable given the UINT32_MAX index
+            // clamp above and a GLsizei stride ceiling (max product 2^63 <
+            // SIZE_MAX). They are kept because they are what makes the multiply
+            // well-defined, not because they are load-bearing -- do not claim
+            // branch coverage on them.
+            const std::uintptr_t guardBase =
+                static_cast<std::uintptr_t>(packed.attr->pointer);
+            const std::size_t guardIndex = static_cast<std::size_t>(rebased);
+            const std::size_t guardBytes =
+                static_cast<std::size_t>(packed.attr->size) * sizeof(GLfloat);
+            if (packed.sourceStride != 0 &&
+                guardIndex >
+                    std::numeric_limits<std::size_t>::max() / packed.sourceStride) {
+                out.vertexBytes.clear();
+                out.layouts.clear();
+                out.vertexStride = 0;
+                return false;
+            }
+            const std::size_t guardOffset = guardIndex * packed.sourceStride;
+            if (guardOffset >
+                    std::numeric_limits<std::uintptr_t>::max() - guardBase ||
+                guardBytes > std::numeric_limits<std::uintptr_t>::max() -
+                                 guardBase - guardOffset) {
+                out.vertexBytes.clear();
+                out.layouts.clear();
+                out.vertexStride = 0;
+                return false;
+            }
             const auto* sourceBase =
                 reinterpret_cast<const std::uint8_t*>(packed.attr->pointer);
             const auto* source =

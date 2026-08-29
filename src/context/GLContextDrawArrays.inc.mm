@@ -2666,6 +2666,47 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                             useSeparateClientFanAttributes = false;
                             break;
                         }
+                        // The check above guards the DESTINATION extent. Guard
+                        // the SOURCE address arithmetic too: this loop forms
+                        // attr.pointer + (first + vertexCount - 1) * stride and
+                        // reads elementBytes there, and none of that is checked
+                        // for wraparound. Declines the fan fast path exactly as
+                        // the checks above do, falling through to the general
+                        // path rather than aborting the draw. Deliberately NOT
+                        // a bounds check -- a GL client array is a bare pointer
+                        // with no knowable extent.
+                        if (vertexCount != 0) {
+                            const std::uintptr_t srcBase =
+                                static_cast<std::uintptr_t>(attr.pointer);
+                            const std::size_t firstIndex =
+                                static_cast<std::size_t>(first);
+                            if (vertexCount - 1u >
+                                    std::numeric_limits<std::size_t>::max() -
+                                        firstIndex) {
+                                useSeparateClientFanAttributes = false;
+                                break;
+                            }
+                            const std::size_t maxLogical =
+                                firstIndex + (vertexCount - 1u);
+                            if (resolved.stride != 0 &&
+                                maxLogical >
+                                    std::numeric_limits<std::size_t>::max() /
+                                        resolved.stride) {
+                                useSeparateClientFanAttributes = false;
+                                break;
+                            }
+                            const std::size_t srcOffset =
+                                maxLogical * resolved.stride;
+                            if (srcOffset >
+                                    std::numeric_limits<std::uintptr_t>::max() -
+                                        srcBase ||
+                                elementBytes >
+                                    std::numeric_limits<std::uintptr_t>::max() -
+                                        srcBase - srcOffset) {
+                                useSeparateClientFanAttributes = false;
+                                break;
+                            }
+                        }
                         hasInterleavedFanClientAttribute =
                             hasInterleavedFanClientAttribute ||
                             resolved.stride > elementBytes;
@@ -2714,7 +2755,47 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     genericPositions.reserve(static_cast<std::size_t>(count) * 4u);
                 }
                 bool genericRangeOk = true;
-                if (!usePackedClientAttributes) {
+                if (!usePackedClientAttributes && count > 0) {
+                    // Guard the position stream's ADDRESS ARITHMETIC once, against
+                    // the highest logical index this loop will form. Without it the
+                    // loop below computes genericBase + logical*genericStride and
+                    // dereferences it having checked only logical < 0 -- so a client
+                    // pointer near the top of the address space wraps and reads from
+                    // a wholly unrelated address. This is the DEFAULT path (it runs
+                    // whenever the packed path declined), so it carries every draw
+                    // the two fast-path guards do not.
+                    //
+                    // src[0] and src[1] are read UNCONDITIONALLY below; only src[2]
+                    // and src[3] are gated on size. The guarded extent is therefore
+                    // max(2, size) floats, not size floats.
+                    //
+                    // Deliberately NOT a bounds check: a GL client array is a bare
+                    // pointer with no knowable extent.
+                    const std::uintptr_t gBase =
+                        static_cast<std::uintptr_t>(genericPosition->pointer);
+                    const std::size_t gBytes =
+                        static_cast<std::size_t>(
+                            std::max(2, genericPosition->size)) * sizeof(GLfloat);
+                    const std::size_t gFirst =
+                        first > 0 ? static_cast<std::size_t>(first) : 0u;
+                    const std::size_t gMax =
+                        gFirst + (static_cast<std::size_t>(count) - 1u);
+                    if (gMax < gFirst ||
+                        (genericStride != 0 &&
+                         gMax > std::numeric_limits<std::size_t>::max() /
+                                    genericStride)) {
+                        genericRangeOk = false;
+                    } else {
+                        const std::size_t gOffset = gMax * genericStride;
+                        if (gOffset >
+                                std::numeric_limits<std::uintptr_t>::max() - gBase ||
+                            gBytes > std::numeric_limits<std::uintptr_t>::max() -
+                                         gBase - gOffset) {
+                            genericRangeOk = false;
+                        }
+                    }
+                }
+                if (!usePackedClientAttributes && genericRangeOk) {
                     for (GLsizei i = 0; i < count; ++i) {
                         const GLint logical = first + i;
                         if (logical < 0) {
