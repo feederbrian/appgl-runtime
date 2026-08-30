@@ -21016,6 +21016,26 @@ struct GLContext::Impl {
                     binding.compareFlags |=
                         kDepthCompareFlagTextureViewCompat2D;
                 }
+                // GL_DEPTH_TEXTURE_MODE for the COMPARE path. The non-compare
+                // path applies it as a texture swizzle in
+                // depthTextureModeBaseSamplingSwizzle(), which deliberately
+                // bails when compareMode != GL_NONE -- so until now every shadow
+                // sample expanded as whatever its GLSL shim hardcoded, ignoring
+                // the parameter entirely. A Metal view swizzle cannot fix this:
+                // sample_compare returns a SCALAR, so there is no vector to
+                // permute. It travels as data on the existing per-draw channel.
+                {
+                    std::uint32_t depthMode = kDepthTextureModeLuminance;
+                    switch (texObject->params.depthTextureMode) {
+                        case GL_INTENSITY: depthMode = kDepthTextureModeIntensity; break;
+                        case GL_ALPHA:     depthMode = kDepthTextureModeAlpha;     break;
+                        case GL_RED:       depthMode = kDepthTextureModeRed;       break;
+                        default:           depthMode = kDepthTextureModeLuminance; break;
+                    }
+                    binding.compareFlags |=
+                        (depthMode & kDepthTextureModeMask)
+                            << kDepthTextureModeShift;
+                }
                 binding.compareFunc = static_cast<std::uint32_t>(
                     metalCompareFunction(
                         samplerParamsForCompleteness->compareFunc));

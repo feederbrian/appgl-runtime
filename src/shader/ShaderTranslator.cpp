@@ -2206,7 +2206,95 @@ bool injectDepthCompareControl(std::string& msl) {
                             coordExpr + ", " + controlExpr + ".flags), " +
                             compareExpr + ", bias(" + controlExpr +
                             ".lodBias))";
-                        working.replace(pos, cursor - pos, replacement);
+                        // If this compare is immediately wrapped in float4(...)
+                        // -- which is exactly what every legacy shadow shim emits
+                        // -- absorb the wrapper so the widening honours
+                        // GL_DEPTH_TEXTURE_MODE instead of the shim's hardcoded
+                        // shape. Only an EXACT `float4(<call>)` is absorbed; any
+                        // other surrounding expression is left alone.
+                        std::size_t spanStart = pos;
+                        std::size_t spanEnd = cursor;
+                        {
+                            // The legacy shims wrap the compare in one of TWO
+                            // shapes, and both must be absorbed or the mode is
+                            // only honoured for half the families:
+                            //   float4(<call>)                 -> INTENSITY-baked
+                            //     (shadow2DRect, shadow2DRectProj)
+                            //   float4(float3(<call>), 1.0)    -> LUMINANCE-baked
+                            //     (shadow1D, shadow2D)
+                            // Only these EXACT forms are absorbed; any other
+                            // surrounding expression is left untouched, so a
+                            // shader consuming the value in arithmetic is safe.
+                            auto skipSpaceBack = [&](std::size_t i) {
+                                while (i > 0u &&
+                                       std::isspace(static_cast<unsigned char>(
+                                           working[i - 1u]))) { --i; }
+                                return i;
+                            };
+                            auto skipSpaceFwd = [&](std::size_t i) {
+                                while (i < working.size() &&
+                                       std::isspace(static_cast<unsigned char>(
+                                           working[i]))) { ++i; }
+                                return i;
+                            };
+                            auto startsWithBack = [&](std::size_t i,
+                                                      const std::string& lit) {
+                                return i >= lit.size() &&
+                                       working.compare(i - lit.size(),
+                                                       lit.size(), lit) == 0;
+                            };
+                            const std::size_t before = skipSpaceBack(pos);
+                            const std::size_t after = skipSpaceFwd(cursor);
+                            bool absorbed = false;
+
+                            // LUMINANCE shape, checked first: its prefix ends in
+                            // "float3(" so a bare "float4(" test would not match
+                            // it, but checking the wider form first keeps the two
+                            // cases independent of each other.
+                            const std::string kLum = "float4(float3(";
+                            if (startsWithBack(before, kLum) &&
+                                after < working.size() && working[after] == ')') {
+                                std::size_t tail = skipSpaceFwd(after + 1u);
+                                if (tail < working.size() && working[tail] == ',') {
+                                    tail = skipSpaceFwd(tail + 1u);
+                                    const std::size_t numStart = tail;
+                                    while (tail < working.size() &&
+                                           (std::isdigit(static_cast<unsigned char>(
+                                                working[tail])) ||
+                                            working[tail] == '.' ||
+                                            working[tail] == 'f')) { ++tail; }
+                                    const std::string num =
+                                        working.substr(numStart, tail - numStart);
+                                    const std::size_t closeAt = skipSpaceFwd(tail);
+                                    if ((num == "1.0" || num == "1.0f" ||
+                                         num == "1") &&
+                                        closeAt < working.size() &&
+                                        working[closeAt] == ')') {
+                                        spanStart = before - kLum.size();
+                                        spanEnd = closeAt + 1u;
+                                        absorbed = true;
+                                    }
+                                }
+                            }
+                            if (!absorbed) {
+                                const std::string kWrap = "float4(";
+                                if (startsWithBack(before, kWrap) &&
+                                    after < working.size() &&
+                                    working[after] == ')') {
+                                    spanStart = before - kWrap.size();
+                                    spanEnd = after + 1u;
+                                    absorbed = true;
+                                }
+                            }
+                            if (absorbed) {
+                                replacement = "_appgl_cmpExpandMode(" +
+                                    replacement + ", " + controlExpr +
+                                    ".flags)";
+                            }
+                        }
+                        pos = spanStart;
+                        working.replace(spanStart, spanEnd - spanStart,
+                                        replacement);
                         wrapped = true;
                         pos += replacement.size();
                         continue;
@@ -2403,6 +2491,22 @@ bool injectDepthCompareControl(std::string& msl) {
     // the fragment entry point in SPIRV-Cross emission, so anchoring on
     // "fragment " placed it too late for helper-body call sites).
     static constexpr const char* kHelper = R"APPGL(
+// GL_DEPTH_TEXTURE_MODE expansion for the COMPARE path. The scalar that
+// sample_compare returns is widened to a vec4 by whichever GLSL shim wrapped
+// the legacy builtin, and those shims hardcode a mode: shadow1D/shadow2D bake
+// LUMINANCE, shadow2DRect/shadow2DRectProj bake INTENSITY. The real mode is a
+// per-texture GL parameter that can change between draws sharing one program,
+// so it arrives in flags bits 11-12 and the widening is done here instead.
+static inline float4 _appgl_cmpExpandMode(float v, uint flags)
+{
+    switch ((flags >> 11u) & 3u) {
+        case 1u:  return float4(v, v, v, v);          // INTENSITY
+        case 2u:  return float4(0.0, 0.0, 0.0, v);    // ALPHA
+        case 3u:  return float4(v, 0.0, 0.0, 1.0);    // RED
+        default:  return float4(v, v, v, 1.0);        // LUMINANCE
+    }
+}
+
 struct _appgl_CmpControl
 {
     uint flags;

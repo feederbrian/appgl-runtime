@@ -52,6 +52,19 @@ constexpr std::uint32_t kDepthCompareFlagFlip2DY = 1u << 0;
 constexpr std::uint32_t kDepthCompareFlagClampCubeFace = 1u << 1;
 constexpr std::uint32_t kDepthCompareFlagUse1DMipSidecars = 1u << 2;
 constexpr std::uint32_t kDepthCompareFlagTextureViewCompat2D = 1u << 3;
+
+// GL_DEPTH_TEXTURE_MODE, bits 11-12. Bits 0-3 are the flags above and 8-10
+// carry compareFunc, so 11+ is free and the 32-byte DepthCompareControlPayload
+// is unchanged. The mode must ride a PER-DRAW channel rather than being baked
+// at translate time: spec@arb_depth_texture@depth-tex-modes sets the mode nine
+// times across three values against ONE program between draws, and its own
+// header says it exists to catch a driver reusing one shader for all nine.
+constexpr std::uint32_t kDepthTextureModeShift = 11u;
+constexpr std::uint32_t kDepthTextureModeMask = 3u;
+constexpr std::uint32_t kDepthTextureModeLuminance = 0u;   // (r,r,r,1)
+constexpr std::uint32_t kDepthTextureModeIntensity = 1u;   // (r,r,r,r)
+constexpr std::uint32_t kDepthTextureModeAlpha     = 2u;   // (0,0,0,r)
+constexpr std::uint32_t kDepthTextureModeRed       = 3u;   // (r,0,0,1)
 constexpr std::uint32_t kDepthCompare1DMipTextureBase = 48u;
 constexpr std::uint32_t kDepthCompare1DMipTextureCount = 80u;
 
