@@ -459,6 +459,13 @@ struct TranslatorOptions {
     // the mapping inside it. Off by default so ordinary texture/default
     // framebuffer programs keep the legacy viewport/readback contract.
     bool enableClipControlYSignFixup = false;
+    // fp64 stage varyings carry both 32-bit limbs only when the vertex stage
+    // feeds the fragment stage directly. A tessellation or geometry stage in
+    // between consumes the vertex output through a different rewrite that
+    // still expects float transport, and widening only one side of that
+    // boundary makes the pipeline disagree with itself. Set at link time from
+    // linkedStageBits.
+    bool fp64VaryingsReachFragmentDirectly = false;
     GLenum clipDepthMode = GL_NEGATIVE_ONE_TO_ONE;
     std::string spirvEntryPointName;
     std::unordered_map<std::uint32_t, std::uint32_t> specializationConstants;

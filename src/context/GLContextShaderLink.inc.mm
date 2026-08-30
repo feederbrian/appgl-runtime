@@ -6076,6 +6076,39 @@ bool GLContext::linkProgram(GLuint program) {
         appgl::TranslatorOptions options = optionsIn;
         options.fp64EmulationAvailable = fp64EmulationAvailable;
         options.clipDepthMode = impl_->state->clipDepthMode();
+        // Widening fp64 stage varyings to carry both limbs is only safe when
+        // the vertex output lands directly on the fragment input. A
+        // tessellation or geometry stage in between reads that output through
+        // a rewrite that still uses float transport, so widening one side
+        // leaves the two ends of the boundary disagreeing and the draw emits
+        // garbage. Measured: KHR-GL46.gpu_shader_fp64.fp64.varyings (a
+        // VS->TCS->TES->GS->FS pipeline) went green->red on 2026-08-31.
+        // Only a self-contained VS+FS program knows, at link time, that its
+        // vertex output lands on its own fragment input. A SEPARABLE program
+        // does not: glCreateShaderProgramv(GL_FRAGMENT_SHADER, ...) links a
+        // program whose linkedStageBits holds GL_FRAGMENT_SHADER_BIT alone, so
+        // testing only for tess/geom bits would widen it, and glUseProgramStages
+        // can then put it behind a tessellation or geometry program whose own
+        // output was translated with this flag false. The tess synth path pairs
+        // exactly those two: it takes fsProg->fragmentMSL as linked, while
+        // translating the TES from a fresh TranslatorOptions. Widened FS input
+        // against float TES output is the same mismatched boundary that
+        // KHR-GL46.gpu_shader_fp64.fp64.varyings caught, and it is silent.
+        //
+        // Transform feedback is excluded for a second reason: widening changes
+        // a captured varying's width (float->uint2, float2->uint4), which the
+        // TF writer's stride and the GetTransformFeedbackVarying reflection
+        // would have to agree about. They have not been taught to.
+        const GLbitfield linkedStages = programObject->linkedStageBits;
+        const bool selfContainedVsFs =
+            (linkedStages & GL_VERTEX_SHADER_BIT) != 0 &&
+            (linkedStages & GL_FRAGMENT_SHADER_BIT) != 0 &&
+            (linkedStages & (GL_TESS_CONTROL_SHADER_BIT |
+                             GL_TESS_EVALUATION_SHADER_BIT |
+                             GL_GEOMETRY_SHADER_BIT)) == 0;
+        options.fp64VaryingsReachFragmentDirectly =
+            selfContainedVsFs &&
+            programObject->transformFeedbackVaryingNames.empty();
         if (std::strcmp(stageName, "vertex") == 0 &&
             programObject->transformFeedbackVaryingNames.empty()) {
             const GLuint drawFboName = impl_->state->boundDrawFramebuffer();

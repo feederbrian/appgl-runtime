@@ -871,12 +871,44 @@ bool rewriteVertexMatrixArrayInputs(
     return true;
 }
 
-std::string fp64StageTransportType(const std::string& typeName) {
-    if (typeName == "appgl_df64") return "float";
-    if (typeName == "appgl_df64x2") return "float2";
+// Widths that fit one varying location carry both 32-bit limbs verbatim.
+// Collapsing a df64 to `float` discards the low limb, so every bit below
+// float32 precision is lost across the stage boundary -- fatal for the
+// bit-exact unpackDouble2x32 comparisons the inout tests make.
+// dvec3/dvec4 still truncate: they need a second location, and this rewrite
+// does not renumber the ones that follow.
+std::string fp64StageTransportType(const std::string& typeName, bool widen) {
+    if (typeName == "appgl_df64") return widen ? "uint2" : "float";
+    if (typeName == "appgl_df64x2") return widen ? "uint4" : "float2";
     if (typeName == "appgl_df64x3") return "float3";
     if (typeName == "appgl_df64x4") return "float4";
     return {};
+}
+
+// An integer varying cannot be interpolated; Metal requires it be flat.
+bool fp64StageTransportIsWords(const std::string& t) {
+    return t == "uint2" || t == "uint4";
+}
+
+// SPIRV-Cross writes the qualifier inside the attribute list on the fragment
+// side -- `[[user(locn0), flat]]` -- and omits it on the vertex output. Looking
+// for the literal "[[flat]]" misses the first form and appends a second one,
+// which Metal rejects outright ("attribute 'flat' cannot appear more than once
+// on a declaration"). The whole fragment library then fails to compile and
+// every draw using it silently no-ops.
+bool lineDeclaresFlat(const std::string& line) {
+    std::size_t pos = 0;
+    while ((pos = line.find("flat", pos)) != std::string::npos) {
+        const bool leftOk = (pos == 0) || !isIdentifierChar(line[pos - 1]);
+        const std::size_t right = pos + 4;
+        const bool rightOk =
+            (right >= line.size()) || !isIdentifierChar(line[right]);
+        if (leftOk && rightOk) {
+            return true;
+        }
+        pos = right;
+    }
+    return false;
 }
 
 struct Fp64StageField {
@@ -887,7 +919,8 @@ struct Fp64StageField {
 
 std::vector<Fp64StageField> rewriteFp64StageStructFields(
     std::string& msl,
-    const std::string& structName)
+    const std::string& structName,
+    bool widen)
 {
     std::vector<Fp64StageField> fields;
     const std::size_t structPos = msl.find("struct " + structName);
@@ -922,7 +955,8 @@ std::vector<Fp64StageField> rewriteFp64StageStructFields(
                 ++typeEnd;
             }
             const std::string typeName = line.substr(typePos, typeEnd - typePos);
-            const std::string transportType = fp64StageTransportType(typeName);
+            const std::string transportType =
+                fp64StageTransportType(typeName, widen);
             if (!transportType.empty()) {
                 std::size_t nameStart = typeEnd;
                 while (nameStart < line.size() &&
@@ -940,6 +974,13 @@ std::vector<Fp64StageField> rewriteFp64StageStructFields(
                         transportType
                     });
                     line.replace(typePos, typeName.size(), transportType);
+                    if (fp64StageTransportIsWords(transportType) &&
+                        !lineDeclaresFlat(line)) {
+                        const std::size_t semi = line.rfind(';');
+                        if (semi != std::string::npos) {
+                            line.insert(semi, " [[flat]]");
+                        }
+                    }
                 }
             }
         }
@@ -957,8 +998,8 @@ std::vector<Fp64StageField> rewriteFp64StageStructFields(
     return fields;
 }
 
-bool rewriteVertexFp64StageOutputTransport(std::string& msl) {
-    auto fields = rewriteFp64StageStructFields(msl, "main0_out");
+bool rewriteVertexFp64StageOutputTransport(std::string& msl, bool widen) {
+    auto fields = rewriteFp64StageStructFields(msl, "main0_out", widen);
     if (fields.empty()) {
         return false;
     }
@@ -976,6 +1017,39 @@ bool rewriteVertexFp64StageOutputTransport(std::string& msl) {
         return true;
     }
 
+    // SPIRV-Cross stores a dvec2 varying component by component --
+    // `out.dv1.x = <appgl_df64>;` -- not as one whole-field assignment. The
+    // whole-field rewrite below never matches those, so the df64 lands in a
+    // uint slot of the widened uint4 and the vertex library fails to compile
+    // ("assigning to 'unsigned int' from incompatible type 'appgl_df64'"),
+    // which drops every draw. Component i of a df64x2 occupies words 2i,2i+1.
+    for (const auto& field : fields) {
+        if (field.transportType != "uint4") {
+            continue;
+        }
+        static const char* kComp[2] = {"x", "y"};
+        static const char* kWords[2] = {"xy", "zw"};
+        for (int i = 0; i < 2; ++i) {
+            const std::string needle =
+                "out." + field.name + "." + kComp[i] + " = ";
+            std::size_t pos = bodyOpen + 1;
+            while ((pos = msl.find(needle, pos)) != std::string::npos) {
+                const std::size_t rhsStart = pos + needle.size();
+                const std::size_t semi = msl.find(';', rhsStart);
+                if (semi == std::string::npos) {
+                    break;
+                }
+                const std::string rhs = msl.substr(rhsStart, semi - rhsStart);
+                const std::string lhs =
+                    "out." + field.name + "." + kWords[i] + " = ";
+                const std::string rep =
+                    lhs + "appgl_df64_words(" + rhs + ")";
+                msl.replace(pos, semi - pos, rep);
+                pos = pos + rep.size();
+            }
+        }
+    }
+
     for (const auto& field : fields) {
         const std::string assignNeedle = "out." + field.name + " = ";
         std::size_t pos = bodyOpen + 1;
@@ -986,8 +1060,15 @@ bool rewriteVertexFp64StageOutputTransport(std::string& msl) {
                 break;
             }
             const std::string rhs = msl.substr(rhsStart, semi - rhsStart);
-            const std::string replacement =
-                "appgl_df64_to_float(" + rhs + ")";
+            std::string replacement;
+            if (field.transportType == "uint2") {
+                replacement = "appgl_df64_words(" + rhs + ")";
+            } else if (field.transportType == "uint4") {
+                replacement = "uint4(appgl_df64_words((" + rhs +
+                    ").x), appgl_df64_words((" + rhs + ").y))";
+            } else {
+                replacement = "appgl_df64_to_float(" + rhs + ")";
+            }
             msl.replace(rhsStart, semi - rhsStart, replacement);
             pos = rhsStart + replacement.size();
         }
@@ -995,8 +1076,8 @@ bool rewriteVertexFp64StageOutputTransport(std::string& msl) {
     return true;
 }
 
-bool rewriteFragmentFp64StageInputTransport(std::string& msl) {
-    auto fields = rewriteFp64StageStructFields(msl, "main0_in");
+bool rewriteFragmentFp64StageInputTransport(std::string& msl, bool widen) {
+    auto fields = rewriteFp64StageStructFields(msl, "main0_in", widen);
     if (fields.empty()) {
         return false;
     }
@@ -1016,8 +1097,15 @@ bool rewriteFragmentFp64StageInputTransport(std::string& msl) {
 
     for (const auto& field : fields) {
         const std::string needle = "in." + field.name;
-        const std::string replacement =
-            "appgl_df64_from_float(" + needle + ")";
+        std::string replacement;
+        if (field.transportType == "uint2") {
+            replacement = "appgl_df64_from_words2(" + needle + ")";
+        } else if (field.transportType == "uint4") {
+            replacement = "appgl_df64x2(appgl_df64_from_words2(" + needle +
+                ".xy), appgl_df64_from_words2(" + needle + ".zw))";
+        } else {
+            replacement = "appgl_df64_from_float(" + needle + ")";
+        }
         std::size_t pos = bodyOpen + 1;
         while ((pos = msl.find(needle, pos)) != std::string::npos) {
             const bool leftOk =
@@ -10659,7 +10747,8 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
 
         if (isVertex && mslOpts.appgl_fp64_emulation) {
             (void)lowerFp64VertexStageInputs(msl);
-            (void)rewriteVertexFp64StageOutputTransport(msl);
+            (void)rewriteVertexFp64StageOutputTransport(
+                msl, options.fp64VaryingsReachFragmentDirectly);
         }
         if (isVertex) {
             std::string matrixArrayRewriteReason;
@@ -10684,7 +10773,8 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         }
 
         if (isFragment && mslOpts.appgl_fp64_emulation) {
-            (void)rewriteFragmentFp64StageInputTransport(msl);
+            (void)rewriteFragmentFp64StageInputTransport(
+                msl, options.fp64VaryingsReachFragmentDirectly);
         }
         if (mslOpts.appgl_fp64_emulation) {
             (void)rewritePackedFp64DefaultUniforms(msl);
