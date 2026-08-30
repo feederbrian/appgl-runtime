@@ -29905,6 +29905,113 @@ struct GLContext::Impl {
     // Metal-texture getBytes (Shared/Managed) or blit-to-staging
     // (Private; default on Apple Silicon for depth textures), depth-
     // format → GLfloat conversion, and Y-flip gated on clipOrigin.
+    // ROOT-3, general repair, v2. readDepthFromMetalTexture and
+    // readStencilFromMetalTexture compute bytesPerRow as width * bytesPerPixel
+    // with NO sample-count term and no sampleCount guard, so against a
+    // multisample source Metal rejects the texture->buffer copy outright and,
+    // with validation off, moves nothing: the caller silently receives stale
+    // staging bytes. Resolve to a single-sample scratch first and read that.
+    //
+    // ⛔ v1 OF THIS ROUTED THROUGH MetalFrameGraph AND COST 321 CTS FAILURES.
+    // It borrowed getReusablePassDescriptor() -- a SHARED, mutable descriptor --
+    // and called flushForReadback() and resetCachedEncoderState() from inside
+    // these `const` helpers, which are reached from glReadPixels and other
+    // arbitrary points. Every one of those is a side effect on state a caller
+    // may still be assembling. The damage was invisible to all three Piglit
+    // suites and landed entirely inside one 1,500-case CTS unit, which is what
+    // intra-process state corruption looks like: the same cases pass in
+    // isolation and fail in a batch.
+    //
+    // So this version touches NO shared state. It mirrors the readback path
+    // immediately below it -- a private MTLRenderPassDescriptor, a locally
+    // created scratch texture, and the same makeCommandBuffer lease the blit
+    // already uses -- and nothing else.
+    id<MTLTexture> resolvedSingleSampleDepthStencil(
+        id<MTLTexture> srcTex, NSUInteger slice) const {
+        if (srcTex == nil || srcTex.sampleCount <= 1 || device == nil ||
+            commandQueue == nil) {
+            return nil;
+        }
+        const MTLPixelFormat fmt = srcTex.pixelFormat;
+        bool hasDepth = false, hasStencil = false;
+        switch (fmt) {
+            case MTLPixelFormatDepth16Unorm:
+            case MTLPixelFormatDepth32Float:
+                hasDepth = true; break;
+            case MTLPixelFormatStencil8:
+                hasStencil = true; break;
+            case MTLPixelFormatDepth24Unorm_Stencil8:
+            case MTLPixelFormatDepth32Float_Stencil8:
+                hasDepth = true; hasStencil = true; break;
+            default:
+                return nil;
+        }
+        id<MTLTexture> scratch = nil;
+        MTLRenderPassDescriptor* pass = nil;
+        @autoreleasepool {
+            MTLTextureDescriptor* desc = [MTLTextureDescriptor
+                texture2DDescriptorWithPixelFormat:fmt
+                                             width:srcTex.width
+                                            height:srcTex.height
+                                         mipmapped:NO];
+            desc.textureType = MTLTextureType2D;
+            desc.sampleCount = 1;
+            desc.storageMode = MTLStorageModePrivate;
+            desc.usage = MTLTextureUsageRenderTarget;
+            scratch = [device newTextureWithDescriptor:desc];
+            if (scratch == nil) {
+                return nil;
+            }
+            // Private descriptor, never the shared reusable one.
+            pass = [[MTLRenderPassDescriptor renderPassDescriptor] retain];
+        }
+        if (pass == nil) {
+            [scratch release];
+            return nil;
+        }
+        pass.renderTargetWidth = srcTex.width;
+        pass.renderTargetHeight = srcTex.height;
+        if (hasDepth) {
+            pass.depthAttachment.texture = srcTex;
+            pass.depthAttachment.slice = slice;
+            pass.depthAttachment.loadAction = MTLLoadActionLoad;
+            pass.depthAttachment.storeAction = MTLStoreActionMultisampleResolve;
+            pass.depthAttachment.resolveTexture = scratch;
+            pass.depthAttachment.depthResolveFilter =
+                MTLMultisampleDepthResolveFilterSample0;
+        }
+        if (hasStencil) {
+            pass.stencilAttachment.texture = srcTex;
+            pass.stencilAttachment.slice = slice;
+            pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+            pass.stencilAttachment.storeAction =
+                MTLStoreActionMultisampleResolve;
+            pass.stencilAttachment.resolveTexture = scratch;
+            pass.stencilAttachment.stencilResolveFilter =
+                MTLMultisampleStencilResolveFilterSample0;
+        }
+        auto lease = makeCommandBuffer(AppGLCommandReason::FlushForReadback);
+        id<MTLCommandBuffer> cmd = lease.get();
+        if (cmd == nil) {
+            [pass release];
+            [scratch release];
+            return nil;
+        }
+        id<MTLRenderCommandEncoder> enc =
+            [cmd renderCommandEncoderWithDescriptor:pass];
+        [pass release];
+        if (enc == nil) {
+            [scratch release];
+            return nil;
+        }
+        [enc endEncoding];
+        if (!lease.commitAndWait(AppGLCommandReason::FlushForReadback)) {
+            [scratch release];
+            return nil;
+        }
+        return [scratch autorelease];
+    }
+
     bool readDepthFromMetalTexture(id<MTLTexture> metalTex,
                                    NSUInteger mipLevel,
                                    NSUInteger sourceSlice,
@@ -29915,6 +30022,21 @@ struct GLContext::Impl {
                                    DepthReadbackConsumer consumer =
                                        DepthReadbackConsumer::Other) const {
         if (metalTex == nil) return false;
+        // MSAA sources cannot be read directly (see
+        // resolvedSingleSampleDepthStencil above). MSAA textures are
+        // single-level, so a nonzero mip level is never a multisample source.
+        if (metalTex.sampleCount > 1) {
+            if (mipLevel != 0) {
+                return false;
+            }
+            id<MTLTexture> resolved =
+                resolvedSingleSampleDepthStencil(metalTex, sourceSlice);
+            if (resolved == nil) {
+                return false;
+            }
+            metalTex = resolved;
+            sourceSlice = 0;
+        }
         const MTLPixelFormat pf = metalTex.pixelFormat;
         const NSUInteger texWidth = mipDimensionAtLevel(metalTex.width, mipLevel);
         const NSUInteger texHeight = mipDimensionAtLevel(metalTex.height, mipLevel);
@@ -30468,6 +30590,21 @@ struct GLContext::Impl {
                                      bool yFlipStencilReadback) const {
         if (metalTex == nil) {
             return false;
+        }
+        // MSAA sources cannot be read directly (see
+        // resolvedSingleSampleDepthStencil above). MSAA textures are
+        // single-level, so a nonzero mip level is never a multisample source.
+        if (metalTex.sampleCount > 1) {
+            if (mipLevel != 0) {
+                return false;
+            }
+            id<MTLTexture> resolved =
+                resolvedSingleSampleDepthStencil(metalTex, sourceSlice);
+            if (resolved == nil) {
+                return false;
+            }
+            metalTex = resolved;
+            sourceSlice = 0;
         }
         const MTLPixelFormat pf = metalTex.pixelFormat;
         MTLBlitOption stencilOption = 0;
