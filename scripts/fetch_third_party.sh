@@ -31,7 +31,14 @@ SPIRV_CROSS_REPO="${APPGL_SPIRV_CROSS_REPO:-https://github.com/feederbrian/SPIRV
 # ⚠ NEITHER ad09a1aa NOR 34d53392 IS PUSHED. origin/appgl-main is still at 822796d3,
 # so a clean fetch of this pin fails until both are pushed to the fork. Recorded here
 # rather than pinning to something older that no measurement in this campaign used.
-SPIRV_CROSS_PIN="34d5339289e30a6d618e3b3c6624a6d0794c32c0"
+# Bumped 2026-08-31 from 34d53392 (4 commits behind) at the reconcile that landed
+# the df64 distance/length/abs overloads. The old pin is reachable on
+# origin/appgl-main, so fetch_pinned SUCCEEDED against it and produced a tree four
+# commits short with no error to show for it — the silent shape, not the loud one.
+# ⚠ THIS PIN IS ONLY VALID ONCE origin/appgl-fp64-exact-transport HAS BEEN PUSHED.
+# The commit is currently local-only; until the fork branch is on the remote,
+# fetch_pinned will fail with "commit not found", which is the correct loud failure.
+SPIRV_CROSS_PIN="572043c63f42908a0534b17e3c801ef91a8cf2b9"
 
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
