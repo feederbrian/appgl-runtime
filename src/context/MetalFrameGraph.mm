@@ -26575,6 +26575,12 @@ fragment AppGLMsDepthCopyFSOut appgl_ms_depth_copy_fs(
         [enc setRenderPipelineState:renderPSO];
         bindVertexTextures(enc, info.tessEvalTextures);
         bindFragmentTextures(enc, info.fragmentTextures);
+        if (info.tessEvalRenderUniformData != nullptr &&
+            info.tessEvalRenderUniformSize > 0) {
+            [enc setVertexBytes:info.tessEvalRenderUniformData
+                         length:info.tessEvalRenderUniformSize
+                        atIndex:16];
+        }
         [enc setTessellationFactorBuffer:factorBuf offset:0 instanceStride:0];
         if (isPhase3) {
             [enc setVertexBuffer:cpOutBuf offset:0 atIndex:22];

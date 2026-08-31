@@ -1145,6 +1145,12 @@ struct MetalTessDrawInfo {
     // [[buffer(16)]], the same convention used by translated draws.
     const void* fragmentUniformData = nullptr;
     std::size_t fragmentUniformSize = 0;
+    // Default-uniform block for the render-pass TES — the PSO's vertex
+    // function. Same SPIRV-Cross slot-16 convention. Without it the TES
+    // read bare GL uniforms from an unbound buffer: zeros, so e.g.
+    // textureSize(sampler, lod) sampled level 0 on every draw.
+    const void* tessEvalRenderUniformData = nullptr;
+    std::size_t tessEvalRenderUniformSize = 0;
 
     // Sampled texture/sampler bindings for tessellation stages. Slots
     // match SPIRV-Cross's [[texture(N)]] / [[sampler(N)]] arguments.

@@ -52705,6 +52705,30 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
         info.fragmentUniformData = fragUniformScratch.data();
         info.fragmentUniformSize = fragUniformScratch.size();
     }
+    // The render-pass TES reads bare GL uniforms from _DefaultUniforms at
+    // [[buffer(16)]] like every other SPIRV-Cross stage, but only the
+    // TF-gated compute clones ever packed bytes for that slot, and the
+    // fragment stage above is packed unconditionally. A render-only tess
+    // draw's TES therefore read zeros: tes-texturesize sampled level 0 at
+    // every lod. The compute clone's reflection and layout describe the
+    // same SPIR-V uniforms, so they are reused for the render function.
+    thread_local std::vector<std::uint8_t> tesRenderUniformScratch;
+    if (program.tessEvalMSL.find("_DefaultUniforms") != std::string::npos) {
+        if (program.tessEvalAsComputeUniformLayout.empty() &&
+            !program.tessEvalAsComputeReflection.uniformBlocks.empty()) {
+            computeStageUniformLayout(program.tessEvalAsComputeUniformLayout,
+                program.tessEvalAsComputeReflection,
+                uniformsForEmulationStage(program, 2));
+        }
+        if (!program.tessEvalAsComputeUniformLayout.empty()) {
+            buildStageUniformBuffer(tesRenderUniformScratch,
+                program.tessEvalAsComputeReflection,
+                uniformValuesForEmulationStage(program, 2),
+                program.tessEvalAsComputeUniformLayout);
+            info.tessEvalRenderUniformData = tesRenderUniformScratch.data();
+            info.tessEvalRenderUniformSize = tesRenderUniformScratch.size();
+        }
+    }
     // Phase 5 probe: pack uniforms for ANY Metal-routed tess draw
     // when the uniform guard is enabled, not just TF-active ones. The CTS counter
     // probe is non-TF but still needs accurate tess factors or its
