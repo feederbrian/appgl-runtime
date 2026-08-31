@@ -431,6 +431,20 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                 "glDrawElements-translated-fallback")) {
             return true;
         }
+    } else if (usePrimitiveRestartIndices) {
+        // The early fixed-function dispatch above declines an indexed draw
+        // while primitive restart is enabled, deferring the segmentation to
+        // the expansion we have just performed.  Hand the expanded stream
+        // back to that encoder: without this the draw has no remaining
+        // consumer for raw fixed-function client arrays and is dropped by
+        // the solid-color fallback.
+        if (encodeLegacyClientArrayDraw(
+                drawElementsMode, 0, drawElementsCount,
+                drawElementsIndexPtr, drawElementsIndexType,
+                /*indicesAlreadyResolved=*/true,
+                "glDrawElements-primitive-restart-expanded")) {
+            return true;
+        }
     }
     std::vector<std::uint32_t> gsPrimitiveRestartIndices;
     GLenum gsDrawElementsMode = mode;

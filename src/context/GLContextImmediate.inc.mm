@@ -9779,8 +9779,17 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         // path perform its restart expansion instead; otherwise a restart
         // index in an unbounded client vertex array can be misread as a real
         // source vertex index.
-        if (impl_->state->isEnabled(GL_PRIMITIVE_RESTART) ||
-            impl_->state->isEnabled(GL_PRIMITIVE_RESTART_FIXED_INDEX)) {
+        //
+        // An ALREADY-RESOLVED stream is the output of that expansion: the
+        // sentinels are gone and the topology is already segmented into a
+        // non-strip mode, so the hazard above cannot arise.  Declining it
+        // here left the caller with no encoder at all -- the draw fell
+        // through to the solid-color fallback, which rejects raw
+        // fixed-function arrays (no VAO, no program, glVertexPointer size 2)
+        // and skipped the draw entirely.
+        if (!indicesAlreadyResolved &&
+            (impl_->state->isEnabled(GL_PRIMITIVE_RESTART) ||
+             impl_->state->isEnabled(GL_PRIMITIVE_RESTART_FIXED_INDEX))) {
             return false;
         }
         switch (indexType) {
