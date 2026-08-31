@@ -213,6 +213,23 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             pushError(GL_INVALID_OPERATION);
             return false;
         }
+        // GL 4.6 §10.1 / ARB_tessellation_shader: with tessellation stages
+        // linked, every draw must use GL_PATCHES, and GL_PATCHES requires
+        // tessellation stages. Program-scope only, deliberately: for
+        // separable pipelines the PATCHES-without-TES case is validated in
+        // the pipeline branch below, and a null current program must not
+        // error here (mix-and-match-tcs-tes draws PATCHES with stages
+        // supplied solely by the bound pipeline).
+        if (p != nullptr) {
+            if (p->hasTessellation && mode != GL_PATCHES) {
+                pushError(GL_INVALID_OPERATION);
+                return false;
+            }
+            if (mode == GL_PATCHES && !p->hasTessellation) {
+                pushError(GL_INVALID_OPERATION);
+                return false;
+            }
+        }
         // A GS-only separable pipeline has no VS output to consume; CTS
         // geometry_shader.api.{fs_gs_draw_call,
         // pipeline_program_without_active_vs} requires GL_INVALID_OPERATION.

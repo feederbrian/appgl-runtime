@@ -9285,6 +9285,16 @@ void APIENTRY glPatchParameteri(GLenum pname, GLint value) {
         recordValidationError(context, "glPatchParameteri", GL_INVALID_VALUE, "value must be positive");
         return;
     }
+    // GL 4.6 §10.1.15: INVALID_VALUE when value exceeds MAX_PATCH_VERTICES.
+    // The lower bound alone let 33 through silently; the link-time layout
+    // check (GLContextShaderLink) already enforces the same limit with the
+    // same hardcoded constant, matching GLCapabilities.
+    const GLint maxPatchVertices = 32;  // matches GLCapabilities
+    if (value > maxPatchVertices) {
+        recordValidationError(context, "glPatchParameteri", GL_INVALID_VALUE,
+                              "value exceeds GL_MAX_PATCH_VERTICES");
+        return;
+    }
     context->setPatchParameteri(pname, value);
     markStateFunction(FunctionId::glPatchParameteri, "Tessellation patch vertex count tracked.");
     Runtime::shared().recordBootstrapTrace("glPatchParameteri(pname=" + std::to_string(pname) + ", value=" + std::to_string(value) + ")");

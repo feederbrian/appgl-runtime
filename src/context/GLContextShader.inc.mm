@@ -304,6 +304,9 @@ static void writeBoolUniformValues(GLProgramUniformValue& slot,
     slot.uints.clear();
 }
 
+static GLint doubleUniformVectorWidth(GLenum type);
+static bool doubleUniformMatrixShape(GLenum type, GLint& cols, GLint& rows);
+
 bool GLContext::setUniformScalarVector(GLint location, UniformElementType element, GLint vectorSize, GLsizei count, const void* values) {
     if (!validateUniformLocationCompat(this, location)) {
         return false;
@@ -347,6 +350,22 @@ bool GLContext::setUniformScalarVector(GLint location, UniformElementType elemen
     if (sampleOrImageUniformValidationFailed(this, ref.type,
             element, vectorSize, values, ref.rejectEsImageUnitUpdate)) {
         return false;
+    }
+    // GL 4.6 §7.6.1: loading a uniform whose declared type is
+    // double-precision through a non-double Uniform* command is
+    // INVALID_OPERATION. The double setters already validate the reverse
+    // direction; without this half, glUniform1i/1f/Matrix*fv on a dvec/dmat
+    // silently overwrote the payload. Deliberately narrow to double-class
+    // types: bool uniforms legally accept i/ui/f setters, and sampler
+    // validation stays with sampleOrImageUniformValidationFailed.
+    {
+        GLint dcols = 0;
+        GLint drows = 0;
+        if (doubleUniformVectorWidth(ref.type) != 0 ||
+            doubleUniformMatrixShape(ref.type, dcols, drows)) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
     }
     if (recordDisplayListUniformScalarVector(location,
                                              element,
@@ -445,6 +464,22 @@ bool GLContext::setUniformMatrix(GLint location, GLint rows, GLint cols, GLsizei
         return false;
     }
     GLProgramUniformValue* slot = ref.slot;
+    // GL 4.6 §7.6.1: loading a uniform whose declared type is
+    // double-precision through a non-double Uniform* command is
+    // INVALID_OPERATION. The double setters already validate the reverse
+    // direction; without this half, glUniform1i/1f/Matrix*fv on a dvec/dmat
+    // silently overwrote the payload. Deliberately narrow to double-class
+    // types: bool uniforms legally accept i/ui/f setters, and sampler
+    // validation stays with sampleOrImageUniformValidationFailed.
+    {
+        GLint dcols = 0;
+        GLint drows = 0;
+        if (doubleUniformVectorWidth(ref.type) != 0 ||
+            doubleUniformMatrixShape(ref.type, dcols, drows)) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+    }
     if (recordDisplayListUniformMatrix(location,
                                        rows,
                                        cols,
@@ -770,6 +805,22 @@ bool GLContext::setUniformScalarVectorForProgram(GLuint program, GLint location,
             element, vectorSize, values, ref.rejectEsImageUnitUpdate)) {
         return false;
     }
+    // GL 4.6 §7.6.1: loading a uniform whose declared type is
+    // double-precision through a non-double Uniform* command is
+    // INVALID_OPERATION. The double setters already validate the reverse
+    // direction; without this half, glUniform1i/1f/Matrix*fv on a dvec/dmat
+    // silently overwrote the payload. Deliberately narrow to double-class
+    // types: bool uniforms legally accept i/ui/f setters, and sampler
+    // validation stays with sampleOrImageUniformValidationFailed.
+    {
+        GLint dcols = 0;
+        GLint drows = 0;
+        if (doubleUniformVectorWidth(ref.type) != 0 ||
+            doubleUniformMatrixShape(ref.type, dcols, drows)) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+    }
     if (recordDisplayListProgramUniformScalarVector(program,
                                                     location,
                                                     element,
@@ -840,6 +891,16 @@ bool GLContext::setUniformMatrixForProgram(GLuint program, GLint location, GLint
         return false;
     }
     GLProgramUniformValue* slot = ref.slot;
+    // Same §7.6.1 double-class rejection as the non-Program twins above.
+    {
+        GLint dcols = 0;
+        GLint drows = 0;
+        if (doubleUniformVectorWidth(ref.type) != 0 ||
+            doubleUniformMatrixShape(ref.type, dcols, drows)) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+    }
     if (recordDisplayListProgramUniformMatrix(program,
                                               location,
                                               rows,

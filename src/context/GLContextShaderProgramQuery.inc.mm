@@ -302,21 +302,43 @@ bool GLContext::getProgramiv(GLuint program, GLenum pname, GLint* params) {
             *params = static_cast<GLint>(maxLen);
             return true;
         }
-        // Tessellation program queries (GL 4.0).
+        // Tessellation program queries (GL 4.0). §7.13: INVALID_OPERATION
+        // unless the program is linked AND contains the stage the pname
+        // reflects. Gate on linkedStageBits, deliberately NOT on an
+        // attachedShaders scan like the compute case below:
+        // glCreateShaderProgramv detaches its shader after linking, so a
+        // scan would false-error legitimate queries on separable programs.
         case GL_TESS_CONTROL_OUTPUT_VERTICES:
+            if (!object->linked ||
+                (object->linkedStageBits & GL_TESS_CONTROL_SHADER_BIT) == 0) {
+                pushError(GL_INVALID_OPERATION);
+                return false;
+            }
             *params = object->tessControlOutputVertices;
             return true;
         case GL_TESS_GEN_MODE:
-            *params = static_cast<GLint>(object->tessGenMode);
-            return true;
         case GL_TESS_GEN_SPACING:
-            *params = static_cast<GLint>(object->tessGenSpacing);
-            return true;
         case GL_TESS_GEN_VERTEX_ORDER:
-            *params = static_cast<GLint>(object->tessGenVertexOrder);
-            return true;
         case GL_TESS_GEN_POINT_MODE:
-            *params = static_cast<GLint>(object->tessGenPointMode);
+            if (!object->linked ||
+                (object->linkedStageBits & GL_TESS_EVALUATION_SHADER_BIT) == 0) {
+                pushError(GL_INVALID_OPERATION);
+                return false;
+            }
+            switch (pname) {
+                case GL_TESS_GEN_MODE:
+                    *params = static_cast<GLint>(object->tessGenMode);
+                    break;
+                case GL_TESS_GEN_SPACING:
+                    *params = static_cast<GLint>(object->tessGenSpacing);
+                    break;
+                case GL_TESS_GEN_VERTEX_ORDER:
+                    *params = static_cast<GLint>(object->tessGenVertexOrder);
+                    break;
+                default:
+                    *params = static_cast<GLint>(object->tessGenPointMode);
+                    break;
+            }
             return true;
         // Uniform block queries (GL 3.1+)
         case GL_ACTIVE_UNIFORM_BLOCKS:
