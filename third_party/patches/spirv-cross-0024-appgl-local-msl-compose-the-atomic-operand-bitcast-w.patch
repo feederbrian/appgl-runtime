@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 20 Aug 2026 20:43:36 -0700
-Subject: [PATCH 24/30] [appgl-local] MSL: compose the atomic operand bitcast
+Subject: [PATCH 24/31] [appgl-local] MSL: compose the atomic operand bitcast
  with std140 unpacking
 
 ead5ff2c fixed a real problem -- a scalar stored in a std140-padded physical

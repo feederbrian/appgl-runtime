@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 24 Aug 2026 11:52:41 -0700
-Subject: [PATCH 26/30] MSL: stop the df64 helpers round-tripping through
+Subject: [PATCH 26/31] MSL: stop the df64 helpers round-tripping through
  float32
 
 Several appgl_df64 helpers collapsed a double-double pair to a single

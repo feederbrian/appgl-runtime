@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 19 Aug 2026 07:16:27 -0700
-Subject: [PATCH 20/30] MSL: emit N-dimensional array varyings, and stop an
+Subject: [PATCH 20/31] MSL: emit N-dimensional array varyings, and stop an
  index lambda escaping
 
 add_composite_variable_to_interface_block refused any input or output

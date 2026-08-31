@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 08:50:13 -0700
-Subject: [PATCH 05/30] [appgl-local] sparse feedback MSL emit
+Subject: [PATCH 05/31] [appgl-local] sparse feedback MSL emit
 
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp

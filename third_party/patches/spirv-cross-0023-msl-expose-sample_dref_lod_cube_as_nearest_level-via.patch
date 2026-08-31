@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 20 Aug 2026 20:39:40 -0700
-Subject: [PATCH 23/30] MSL: Expose sample_dref_lod_cube_as_nearest_level via
+Subject: [PATCH 23/31] MSL: Expose sample_dref_lod_cube_as_nearest_level via
  CLI and C API
 
 bf65f6c1 added sample_dref_lod_cube_as_nearest_level to

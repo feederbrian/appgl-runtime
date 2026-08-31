@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 22 May 2026 20:44:48 -0700
-Subject: [PATCH 19/30] Report logical size for emulated buffer textures
+Subject: [PATCH 19/31] Report logical size for emulated buffer textures
 
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp

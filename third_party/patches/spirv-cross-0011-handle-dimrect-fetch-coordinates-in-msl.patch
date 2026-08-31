@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 22:03:42 -0700
-Subject: [PATCH 11/30] Handle DimRect fetch coordinates in MSL
+Subject: [PATCH 11/31] Handle DimRect fetch coordinates in MSL
 
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp

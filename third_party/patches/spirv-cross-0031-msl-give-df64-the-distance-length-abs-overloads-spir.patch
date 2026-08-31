@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: AppGL <appgl@localhost>
+Date: Sun, 30 Aug 2026 05:45:47 -0700
+Subject: [PATCH 31/31] MSL: give df64 the distance/length/abs overloads
+ SPIRV-Cross emits
+
+Every generated fp64 built-in test ends in distance(result, expected) <= tolerance.
+SPIRV-Cross lowers SCALAR distance to abs(a - b) and scalar length to abs(x), and
+leaves the VECTOR forms as distance(a, b) / length(v) for the backend. None of
+those bare names had an appgl_df64 overload, so the tests failed at their OWN
+tolerance comparison rather than at the built-in under test -- which is why the
+failure population is so large and so uniform across two unrelated-looking areas.
+
+Adds appgl_df64_dot/length/distance for scalar and x2/x3/x4, plus the bare-name
+abs/length/distance forms. Additive only: nothing removed, nothing rebound.
+
+Measured on 3,170 focused rows against the predecessor binary: fail->pass 543
+(285 arb_gpu_shader_fp64 + 258 glsl-4.00), pass->fail 0, skip->* 0. The 285 is
+well short of the 876-row fp64 failure pool, which was the preregistered
+falsifier -- a count near 876 would have meant something broader moved and the
+attribution was wrong.
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 506683e9..3dddcd22 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -7548,6 +7548,35 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+ 		"inline appgl_df64x2 fract(appgl_df64x2 value) { return appgl_df64_fract(value); }",
+ 		"inline appgl_df64x3 fract(appgl_df64x3 value) { return appgl_df64_fract(value); }",
+ 		"inline appgl_df64x4 fract(appgl_df64x4 value) { return appgl_df64_fract(value); }",
++		"// GLSLstd450Distance / Length for df64. SPIRV-Cross lowers SCALAR distance to",
++		"// abs(a - b) and scalar length to abs(x) -- both bare-name calls -- and leaves",
++		"// the VECTOR forms as distance(a, b) / length(v) for the backend to resolve.",
++		"// None of those names had a df64 overload, so every generated fp64 built-in test",
++		"// failed at its own tolerance comparison rather than at the built-in under test.",
++		"inline appgl_df64 appgl_df64_dot(appgl_df64x2 a, appgl_df64x2 b) { return appgl_df64_add(appgl_df64_mul(a.x, b.x), appgl_df64_mul(a.y, b.y)); }",
++		"inline appgl_df64 appgl_df64_dot(appgl_df64x3 a, appgl_df64x3 b) { return appgl_df64_add(appgl_df64_add(appgl_df64_mul(a.x, b.x), appgl_df64_mul(a.y, b.y)), appgl_df64_mul(a.z, b.z)); }",
++		"inline appgl_df64 appgl_df64_dot(appgl_df64x4 a, appgl_df64x4 b) { return appgl_df64_add(appgl_df64_add(appgl_df64_mul(a.x, b.x), appgl_df64_mul(a.y, b.y)), appgl_df64_add(appgl_df64_mul(a.z, b.z), appgl_df64_mul(a.w, b.w))); }",
++		"inline appgl_df64 appgl_df64_length(appgl_df64 v) { return appgl_df64_abs(v); }",
++		"inline appgl_df64 appgl_df64_length(appgl_df64x2 v) { return appgl_df64_sqrt(appgl_df64_dot(v, v)); }",
++		"inline appgl_df64 appgl_df64_length(appgl_df64x3 v) { return appgl_df64_sqrt(appgl_df64_dot(v, v)); }",
++		"inline appgl_df64 appgl_df64_length(appgl_df64x4 v) { return appgl_df64_sqrt(appgl_df64_dot(v, v)); }",
++		"inline appgl_df64 appgl_df64_distance(appgl_df64 a, appgl_df64 b) { return appgl_df64_abs(appgl_df64_sub(a, b)); }",
++		"inline appgl_df64 appgl_df64_distance(appgl_df64x2 a, appgl_df64x2 b) { return appgl_df64_length(appgl_df64x2(appgl_df64_sub(a.x, b.x), appgl_df64_sub(a.y, b.y))); }",
++		"inline appgl_df64 appgl_df64_distance(appgl_df64x3 a, appgl_df64x3 b) { return appgl_df64_length(appgl_df64x3(appgl_df64_sub(a.x, b.x), appgl_df64_sub(a.y, b.y), appgl_df64_sub(a.z, b.z))); }",
++		"inline appgl_df64 appgl_df64_distance(appgl_df64x4 a, appgl_df64x4 b) { return appgl_df64_length(appgl_df64x4(appgl_df64_sub(a.x, b.x), appgl_df64_sub(a.y, b.y), appgl_df64_sub(a.z, b.z), appgl_df64_sub(a.w, b.w))); }",
++		"// Bare-name forms, which is how SPIRV-Cross actually emits these.",
++		"inline appgl_df64 abs(appgl_df64 v) { return appgl_df64_abs(v); }",
++		"inline appgl_df64x2 abs(appgl_df64x2 v) { return appgl_df64_abs(v); }",
++		"inline appgl_df64x3 abs(appgl_df64x3 v) { return appgl_df64_abs(v); }",
++		"inline appgl_df64x4 abs(appgl_df64x4 v) { return appgl_df64_abs(v); }",
++		"inline appgl_df64 length(appgl_df64 v) { return appgl_df64_length(v); }",
++		"inline appgl_df64 length(appgl_df64x2 v) { return appgl_df64_length(v); }",
++		"inline appgl_df64 length(appgl_df64x3 v) { return appgl_df64_length(v); }",
++		"inline appgl_df64 length(appgl_df64x4 v) { return appgl_df64_length(v); }",
++		"inline appgl_df64 distance(appgl_df64 a, appgl_df64 b) { return appgl_df64_distance(a, b); }",
++		"inline appgl_df64 distance(appgl_df64x2 a, appgl_df64x2 b) { return appgl_df64_distance(a, b); }",
++		"inline appgl_df64 distance(appgl_df64x3 a, appgl_df64x3 b) { return appgl_df64_distance(a, b); }",
++		"inline appgl_df64 distance(appgl_df64x4 a, appgl_df64x4 b) { return appgl_df64_distance(a, b); }",
+ 		"inline appgl_df64 operator+(appgl_df64 a, appgl_df64 b) { return appgl_df64_add(a, b); }",
+ 		"inline appgl_df64 operator-(appgl_df64 a, appgl_df64 b) { return appgl_df64_sub(a, b); }",
+ 		"inline appgl_df64 operator-(appgl_df64 a) { return appgl_df64_neg(a); }",

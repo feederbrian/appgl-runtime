@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 20 Aug 2026 21:34:10 -0700
-Subject: [PATCH 25/30] [appgl-local] MSL: select emulated image-atomic
+Subject: [PATCH 25/31] [appgl-local] MSL: select emulated image-atomic
  lowering on coordinate width
 
 The emulated image atomic path lowers a texel coordinate onto an offset into a

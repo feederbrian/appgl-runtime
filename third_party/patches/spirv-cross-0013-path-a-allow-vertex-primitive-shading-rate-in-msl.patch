@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 14 May 2026 05:34:07 -0700
-Subject: [PATCH 13/30] Path A: allow vertex primitive shading rate in MSL
+Subject: [PATCH 13/31] Path A: allow vertex primitive shading rate in MSL
 
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp

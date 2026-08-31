@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 08:09:24 -0700
-Subject: [PATCH 03/30] [appgl-local] lower MS storage images to sidecars
+Subject: [PATCH 03/31] [appgl-local] lower MS storage images to sidecars
 
 Decision H4 / Item 55: keep the runtime shim in AppGL while the MSL emit rewrite stays in the SPIRV-Cross fork.
 
