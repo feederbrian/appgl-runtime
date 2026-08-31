@@ -1496,6 +1496,27 @@ public:
                                     GLint dstX, GLint dstY,
                                     GLsizei width, GLsizei height,
                                     bool flipV);
+    // Stencil sibling of copyMultisampleDepthRegion: per-sample copy via
+    // shader stencil export, reaching the stencil plane the blit encoder
+    // cannot address on packed depth/stencil textures.
+    bool copyMultisampleStencilRegion(void* srcTex, void* dstTex,
+                                      GLint srcX, GLint srcY,
+                                      GLint dstX, GLint dstY,
+                                      GLsizei width, GLsizei height,
+                                      bool flipV);
+    // MS->1S resolves that keep the MAJORITY sample per pixel instead of
+    // Metal's Sample0 filter. Full-surface only; the caller guarantees the
+    // exact-rect precondition.
+    bool resolveMultisampleDepthRegion(void* srcTex, void* dstTex,
+                                       GLint srcX, GLint srcY,
+                                       GLint dstX, GLint dstY,
+                                       GLsizei width, GLsizei height,
+                                       bool flipV);
+    bool resolveMultisampleStencilRegion(void* srcTex, void* dstTex,
+                                         GLint srcX, GLint srcY,
+                                         GLint dstX, GLint dstY,
+                                         GLsizei width, GLsizei height,
+                                         bool flipV);
     bool writeMultisampleDepthStencilRegion(void* tex, GLint x, GLint y,
                                             GLsizei width, GLsizei height,
                                             const GLfloat* depthPixels,

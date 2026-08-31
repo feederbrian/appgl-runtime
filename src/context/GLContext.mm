@@ -33873,9 +33873,70 @@ fragment float4 appgl_bptc_readback_fs(
                     dsBlitLog("MS-DEPTH-COPY declined by frame graph");
                 }
             }
+            // Stencil sibling of the block above, for the aspect the byte
+            // copy has never covered: multisample stencil between equal
+            // counts, including across Stencil8 / packed-format pairs. The
+            // fragment shader reads the stencil aspect view and exports
+            // [[stencil]]; the Replace stencil state carries the write.
+            if (aspects == GL_STENCIL_BUFFER_BIT &&
+                frameGraph != nullptr &&
+                srcView.texture != nil && dstView.texture != nil &&
+                srcView.texture != dstView.texture &&
+                srcView.texture.sampleCount > 1 &&
+                srcView.texture.sampleCount == dstView.texture.sampleCount &&
+                metalFormatHasAspects(srcView.texture.pixelFormat,
+                                      GL_STENCIL_BUFFER_BIT) &&
+                metalFormatHasAspects(dstView.texture.pixelFormat,
+                                      GL_STENCIL_BUFFER_BIT)) {
+                const GLint msSrcX =
+                    srcX + static_cast<GLint>(writeWindow.srcOffsetX);
+                const GLint msSrcY =
+                    srcY + static_cast<GLint>(writeWindow.srcOffsetY);
+                const GLint msDstX = writeWindow.x;
+                const GLint msDstY = writeWindow.y;
+                if (msSrcX >= 0 && msSrcY >= 0 &&
+                    msDstX >= 0 && msDstY >= 0 &&
+                    msSrcX + writeWindow.width <= srcView.width &&
+                    msSrcY + writeWindow.height <= srcView.height &&
+                    msDstX + writeWindow.width <= dstView.width &&
+                    msDstY + writeWindow.height <= dstView.height) {
+                    const GLint msSrcMetalY = srcView.yFlip
+                        ? srcView.height - msSrcY - writeWindow.height
+                        : msSrcY;
+                    const GLint msDstMetalY = dstView.yFlip
+                        ? dstView.height - msDstY - writeWindow.height
+                        : msDstY;
+                    drainFramebufferAttachmentProducer(
+                        srcAttachment,
+                        kProducerFboDepthStencilWrite | kProducerCopyWrite);
+                    frameGraph->materializePendingFboClearsForTexture(
+                        (__bridge void*)dstView.texture);
+                    frameGraph->endRenderPass();
+                    if (frameGraph->copyMultisampleStencilRegion(
+                            (__bridge void*)srcView.texture,
+                            (__bridge void*)dstView.texture,
+                            msSrcX, msSrcMetalY, msDstX, msDstMetalY,
+                            writeWindow.width, writeWindow.height,
+                            srcView.yFlip != dstView.yFlip)) {
+                        if (dstView.renderbufferObject != nullptr) {
+                            dstView.renderbufferObject
+                                ->framebufferReadbackYFlip = dstView.yFlip;
+                        }
+                        markMetalAttachmentBlitDestination(dstAttachment,
+                                                           aspects, dstView);
+                        dsBlitLog("TOOK ms-stencil-copy aspects=0x%x", aspects);
+                        return true;
+                    }
+                    dsBlitLog("MS-STENCIL-COPY declined by frame graph");
+                }
+            }
             if (srcView.texture == nil || dstView.texture == nil ||
                 srcView.texture.pixelFormat != dstView.texture.pixelFormat) {
-                return dsBlitBail("view-nil-or-format-mismatch");
+                if (aspects != GL_STENCIL_BUFFER_BIT ||
+                    srcView.texture == nil || dstView.texture == nil) {
+                    return dsBlitBail("view-nil-or-format-mismatch");
+                }
+                return dsBlitBail("stencil-copy:format-mismatch-declined");
             }
             // ROOT-3: glBlitFramebuffer from a multisample depth/stencil
             // attachment to a single-sample one is an MSAA *resolve*, not a
@@ -33891,6 +33952,72 @@ fragment float4 appgl_bptc_readback_fs(
             if (dsIsResolve) {
                 if (dsSourceMetalImageStale(srcAttachment, aspects)) {
                     return dsBlitBail("resolve:source-metal-image-stale");
+                }
+                // Majority resolve for the single-aspect cases, ahead of the
+                // exact-rect gate so the sub-rect legs of an unaligned blit
+                // sequence and its full-surface reference leg share ONE
+                // resolve semantic. Two semantics in one image is exactly
+                // what the unaligned-blit downsample rows compare against
+                // each other. yFlip mismatch is expressed through flipV.
+                if ((aspects == GL_DEPTH_BUFFER_BIT ||
+                     aspects == GL_STENCIL_BUFFER_BIT) &&
+                    frameGraph != nullptr &&
+                    metalFormatHasAspects(srcView.texture.pixelFormat,
+                                          aspects) &&
+                    srcView.texture != dstView.texture) {
+                    const GLint mrSrcX =
+                        srcX + static_cast<GLint>(writeWindow.srcOffsetX);
+                    const GLint mrSrcY =
+                        srcY + static_cast<GLint>(writeWindow.srcOffsetY);
+                    const GLint mrDstX = writeWindow.x;
+                    const GLint mrDstY = writeWindow.y;
+                    if (mrSrcX >= 0 && mrSrcY >= 0 &&
+                        mrDstX >= 0 && mrDstY >= 0 &&
+                        mrSrcX + writeWindow.width <= srcView.width &&
+                        mrSrcY + writeWindow.height <= srcView.height &&
+                        mrDstX + writeWindow.width <= dstView.width &&
+                        mrDstY + writeWindow.height <= dstView.height) {
+                        const GLint mrSrcMetalY = srcView.yFlip
+                            ? srcView.height - mrSrcY - writeWindow.height
+                            : mrSrcY;
+                        const GLint mrDstMetalY = dstView.yFlip
+                            ? dstView.height - mrDstY - writeWindow.height
+                            : mrDstY;
+                        drainFramebufferAttachmentProducer(
+                            srcAttachment,
+                            kProducerFboDepthStencilWrite | kProducerCopyWrite);
+                        frameGraph->materializePendingFboClearsForTexture(
+                            (__bridge void*)dstView.texture);
+                        frameGraph->endRenderPass();
+                        const bool tookMajority =
+                            aspects == GL_DEPTH_BUFFER_BIT
+                                ? frameGraph->resolveMultisampleDepthRegion(
+                                      (__bridge void*)srcView.texture,
+                                      (__bridge void*)dstView.texture,
+                                      mrSrcX, mrSrcMetalY,
+                                      mrDstX, mrDstMetalY,
+                                      writeWindow.width, writeWindow.height,
+                                      srcView.yFlip != dstView.yFlip)
+                                : frameGraph->resolveMultisampleStencilRegion(
+                                      (__bridge void*)srcView.texture,
+                                      (__bridge void*)dstView.texture,
+                                      mrSrcX, mrSrcMetalY,
+                                      mrDstX, mrDstMetalY,
+                                      writeWindow.width, writeWindow.height,
+                                      srcView.yFlip != dstView.yFlip);
+                        if (tookMajority) {
+                            if (dstView.renderbufferObject != nullptr) {
+                                dstView.renderbufferObject
+                                    ->framebufferReadbackYFlip = dstView.yFlip;
+                            }
+                            markMetalAttachmentBlitDestination(
+                                dstAttachment, aspects, dstView);
+                            dsBlitLog("TOOK resolve-majority aspects=0x%x",
+                                      aspects);
+                            return true;
+                        }
+                        dsBlitLog("RESOLVE-MAJORITY declined by frame graph");
+                    }
                 }
                 if (!metalFormatHasAspects(srcView.texture.pixelFormat,
                                            aspects) ||
