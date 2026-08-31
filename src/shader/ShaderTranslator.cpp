@@ -8164,6 +8164,34 @@ bool glslQualifierListHasName(const std::string& list, std::string_view qualifie
 
 }  // namespace
 
+// The presence scanners below are text-blind: a layout qualifier spelled
+// through a preprocessor macro — `layout(INPUT_LAYOUT) in;` — reads as
+// absent, the injector then synthesises a default, and glslang reports a
+// genuine conflict against the user's real declaration one line further
+// down ("cannot change previously set input primitive"). Expand the
+// preprocessor FIRST, with glslang's own preprocessor so object macros,
+// function macros and #if arithmetic all resolve exactly as the real
+// compile resolves them, and make the presence decision on that text.
+// Injection, when still warranted, goes into the ORIGINAL source.
+std::string preprocessGeometrySourceForLayoutScan(std::string_view source) {
+    ensureGlslangInit();
+    glslang::TShader shader(EShLangGeometry);
+    const char* sourcePtr = source.data();
+    int sourceLen = static_cast<int>(source.size());
+    shader.setStringsWithLengths(&sourcePtr, &sourceLen, 1);
+    static const TBuiltInResource appglResources =
+        makeAppGLBuiltInResources();
+    std::string expanded;
+    glslang::TShader::ForbidIncluder includer;
+    if (!shader.preprocess(&appglResources, 110, ENoProfile,
+                           /*forceDefaultVersionAndProfile=*/false,
+                           /*forwardCompatible=*/false, EShMsgDefault,
+                           &expanded, includer)) {
+        return {};
+    }
+    return expanded;
+}
+
 GeometryStageLayoutPresence scanGeometryStageLayouts(std::string_view source) {
     const std::string clean = stripGlslCommentsForScan(source);
     GeometryStageLayoutPresence found;
@@ -8558,7 +8586,10 @@ GeometryInputPrimitiveChoice chooseGeometryInputPrimitive(std::string_view sourc
 }
 
 std::string injectMissingGeometryStageLayoutsForGlslang(std::string_view source) {
-    const GeometryStageLayoutPresence found = scanGeometryStageLayouts(source);
+    const std::string expanded = preprocessGeometrySourceForLayoutScan(source);
+    const std::string_view scanView =
+        expanded.empty() ? source : std::string_view(expanded);
+    const GeometryStageLayoutPresence found = scanGeometryStageLayouts(scanView);
     if (found.complete()) {
         return std::string(source);
     }
@@ -8569,7 +8600,7 @@ std::string injectMissingGeometryStageLayoutsForGlslang(std::string_view source)
     // glslang reports the unit exactly as it would have before FR1.
     const GeometryInputPrimitiveChoice inputChoice =
         found.inputPrimitive ? GeometryInputPrimitiveChoice{}
-                             : chooseGeometryInputPrimitive(source);
+                             : chooseGeometryInputPrimitive(scanView);
     std::string injected;
     if (!found.inputPrimitive && !inputChoice.decline) {
         injected += "layout(";

@@ -3313,8 +3313,16 @@ bool GLContext::linkProgram(GLuint program) {
         if (allUnitsAreGlslSource) {
             GeometryStageLayoutPresence programWide;
             for (const GLShaderObject* stage : geometryShaderObjects) {
+                // Preprocess before scanning, same reasoning as the
+                // compile-side injector: a macro-spelled qualifier must
+                // count as present, or this check rejects programs glslang
+                // itself compiles cleanly.
+                const std::string expandedUnit =
+                    preprocessGeometrySourceForLayoutScan(stage->source);
                 const GeometryStageLayoutPresence unit =
-                    scanGeometryStageLayouts(stage->source);
+                    scanGeometryStageLayouts(expandedUnit.empty()
+                        ? std::string_view(stage->source)
+                        : std::string_view(expandedUnit));
                 programWide.inputPrimitive =
                     programWide.inputPrimitive || unit.inputPrimitive;
                 programWide.outputPrimitive =

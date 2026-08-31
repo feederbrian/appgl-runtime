@@ -543,6 +543,11 @@ struct GeometryStageLayoutPresence {
 
 GeometryStageLayoutPresence scanGeometryStageLayouts(std::string_view source);
 
+// Expands the preprocessor over a geometry shader so layout-presence
+// decisions see what glslang will see. Empty string on failure; callers
+// fall back to scanning the raw text.
+std::string preprocessGeometrySourceForLayoutScan(std::string_view source);
+
 // Returns `source` unchanged when all three declarations are present;
 // otherwise returns a copy with only the MISSING ones inserted after the
 // `#version`/`#extension`/`#pragma` preamble.
