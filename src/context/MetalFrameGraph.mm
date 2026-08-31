@@ -3056,6 +3056,7 @@ struct LeanDirectTranslatedDrawDescriptor {
     GLenum frontFace = GL_CCW;
     bool wireframe = false;
     std::uint32_t sampleMask = 0xFFFFFFFFu;
+    bool multisampleRasterizationEnabled = true;
     bool polygonOffsetEnabled = false;
     GLfloat polygonOffsetFactor = 0.0f;
     GLfloat polygonOffsetUnits = 0.0f;
@@ -3194,6 +3195,7 @@ struct LeanDirectTranslatedDrawDescriptor {
         frontFace = GL_CCW;
         wireframe = false;
         sampleMask = 0xFFFFFFFFu;
+        multisampleRasterizationEnabled = true;
         polygonOffsetEnabled = false;
         polygonOffsetFactor = 0.0f;
         polygonOffsetUnits = 0.0f;
@@ -7861,6 +7863,28 @@ struct MetalFrameGraph::Impl {
     }
 
     bool openCurrentRenderEncoder(MTLRenderPassDescriptor* pass) {
+        // GL_MULTISAMPLE off: collapse every sample position to the pixel
+        // centre so a multisample target rasterizes as if single-sample.
+        // Applied at the one choke point every serial pass-open flows
+        // through; the pending bit is set by the draw preamble.
+        {
+            id<MTLTexture> msTarget =
+                pass.colorAttachments[0].texture != nil
+                    ? pass.colorAttachments[0].texture
+                    : pass.depthAttachment.texture;
+            if (msTarget != nil && msTarget.sampleCount > 1 &&
+                !pendingMsRasterizationEnabled &&
+                device.programmableSamplePositionsSupported) {
+                std::array<MTLSamplePosition, 8> centres;
+                const NSUInteger n = std::min<NSUInteger>(
+                    msTarget.sampleCount, centres.size());
+                for (NSUInteger i = 0; i < n; ++i) {
+                    centres[i] = MTLSamplePositionMake(0.5f, 0.5f);
+                }
+                [pass setSamplePositions:centres.data() count:n];
+            }
+        }
+        activeRenderPassMsRasterizationEnabled = pendingMsRasterizationEnabled;
         noteDrawablePassOpenForSurvival(pass);  // S25 W2.1 survival (obs-only)
         probeTargetBindAtPassOpen(pass);  // S25 W2.1 TARGET-PROBE (obs-only)
         currentRenderEncoder =
@@ -10309,6 +10333,15 @@ struct MetalFrameGraph::Impl {
             currentRenderEncoder != nil &&
             activeRenderPassFragmentShadingRate != info.fragmentShadingRate) {
             ++encoderClosesShadingRateChange;  // C49 census
+            endRenderPass();
+            resetCachedEncoderState();
+        }
+        // Sample positions are pass state: a GL_MULTISAMPLE flip cannot ride
+        // an open encoder, for FBO and default-framebuffer passes alike.
+        pendingMsRasterizationEnabled = info.multisampleRasterizationEnabled;
+        if (currentRenderEncoder != nil &&
+            activeRenderPassMsRasterizationEnabled !=
+                info.multisampleRasterizationEnabled) {
             endRenderPass();
             resetCachedEncoderState();
         }
@@ -14073,6 +14106,8 @@ struct MetalFrameGraph::Impl {
         descriptor.frontFace = source.frontFace;
         descriptor.wireframe = source.wireframe;
         descriptor.sampleMask = source.sampleMask;
+        descriptor.multisampleRasterizationEnabled =
+            source.multisampleRasterizationEnabled;
         descriptor.polygonOffsetEnabled = source.polygonOffsetEnabled;
         descriptor.polygonOffsetFactor = source.polygonOffsetFactor;
         descriptor.polygonOffsetUnits = source.polygonOffsetUnits;
@@ -14309,6 +14344,8 @@ struct MetalFrameGraph::Impl {
         descriptor.frontFace = source.frontFace;
         descriptor.wireframe = source.wireframe;
         descriptor.sampleMask = source.sampleMask;
+        descriptor.multisampleRasterizationEnabled =
+            source.multisampleRasterizationEnabled;
         descriptor.polygonOffsetEnabled = source.polygonOffsetEnabled;
         descriptor.polygonOffsetFactor = source.polygonOffsetFactor;
         descriptor.polygonOffsetUnits = source.polygonOffsetUnits;
@@ -17695,8 +17732,11 @@ struct MetalFrameGraph::Impl {
 
             threadedDeferredRecordProfile.recordCandidate();
             if (!pendingThreadedDeferredRecords.empty() &&
-                pendingThreadedDeferredRecords.front().info.fragmentShadingRate !=
-                    info.fragmentShadingRate) {
+                (pendingThreadedDeferredRecords.front().info.fragmentShadingRate !=
+                     info.fragmentShadingRate ||
+                 pendingThreadedDeferredRecords.front()
+                         .info.multisampleRasterizationEnabled !=
+                     info.multisampleRasterizationEnabled)) {
                 flushThreadedDeferredRecordBatch(
                     ParallelEncodeBoundaryReason::ResourceMutationOrBarrier);
             }
@@ -17742,6 +17782,8 @@ struct MetalFrameGraph::Impl {
                     ParallelEncodeFallbackReason::Count;
                 record.info.fragmentShadingRate =
                     descriptor.fragmentShadingRate;
+                record.info.multisampleRasterizationEnabled =
+                    descriptor.multisampleRasterizationEnabled;
                 record.threadedSequence = nextThreadedDeferredSequence++;
                 record.threadedApproxBytes =
                     sizeof(LeanDirectTranslatedDrawDescriptor);
@@ -20261,9 +20303,15 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
         std::uint32_t stencilLevel = 0;
         std::uint32_t rtalSource = 0;
         std::uint32_t fragmentShadingRate = 0;
+        bool msRasterizationEnabled = true;
     };
     ActiveFboPassSignature activeFboPassSignature;
     bool fboPassActive = false;
+    // GL_MULTISAMPLE bit the ACTIVE render pass was opened with. A draw whose
+    // bit differs must not reuse the encoder: sample positions are pass state.
+    bool activeRenderPassMsRasterizationEnabled = true;
+    // Desired bit for the NEXT pass open, set by each draw's preamble.
+    bool pendingMsRasterizationEnabled = true;
 
     static constexpr std::uint32_t kFboContinuationRejectSsbo = 1u << 0;
     static constexpr std::uint32_t kFboContinuationRejectAtomic = 1u << 1;
@@ -20357,6 +20405,10 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
             info.fragmentShadingRate) {
             return false;
         }
+        if (activeFboPassSignature.msRasterizationEnabled !=
+            info.multisampleRasterizationEnabled) {
+            return false;
+        }
         for (std::size_t i = 0; i < activeFboPassSignature.extraColor.size();
              ++i) {
             const void* drawExtra =
@@ -20447,6 +20499,8 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
     }
 
     void captureActiveFboPassSignature(const TranslatedDrawInfo& info) {
+        activeFboPassSignature.msRasterizationEnabled =
+            info.multisampleRasterizationEnabled;
         activeFboPassSignature.colorTex = info.fboColorTexture;
         for (std::size_t i = 0; i < activeFboPassSignature.extraColor.size();
              ++i) {
@@ -29499,6 +29553,10 @@ private:
             reusablePassDescriptor = [MTLRenderPassDescriptor new];
             created = true;
         }
+        // Half of the engage-only-while-disabled guarantee: this descriptor
+        // is shared by clears, blits and resolves, so any collapsed sample
+        // positions from a previous user must never leak forward.
+        [reusablePassDescriptor setSamplePositions:nullptr count:0];
         for (NSUInteger i = 0; i < 8; ++i) {
             MTLRenderPassColorAttachmentDescriptor* color =
                 reusablePassDescriptor.colorAttachments[i];

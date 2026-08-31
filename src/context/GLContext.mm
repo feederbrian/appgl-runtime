@@ -4881,6 +4881,7 @@ struct Phase2PlanKeyMemoSignature {
     GLenum frontFace = GL_CCW;
     bool wireframe = false;
     std::uint32_t sampleMask = 0xFFFFFFFFu;
+    bool multisampleRasterizationEnabled = true;
     bool stencilTestEnabled = false;
     GLenum stencilFrontFunc = GL_ALWAYS;
     GLint stencilFrontRef = 0;
@@ -5010,6 +5011,8 @@ struct Phase2PlanKeyMemoSignature {
                frontFace == other.frontFace &&
                wireframe == other.wireframe &&
                sampleMask == other.sampleMask &&
+               multisampleRasterizationEnabled ==
+                   other.multisampleRasterizationEnabled &&
                stencilTestEnabled == other.stencilTestEnabled &&
                stencilFrontFunc == other.stencilFrontFunc &&
                stencilFrontRef == other.stencilFrontRef &&
@@ -5311,6 +5314,7 @@ static bool phase2PlanBuildKeyMemoSignature(const TranslatedDrawInfo& tdi,
     out.frontFace = tdi.frontFace;
     out.wireframe = tdi.wireframe;
     out.sampleMask = tdi.sampleMask;
+    out.multisampleRasterizationEnabled = tdi.multisampleRasterizationEnabled;
     out.stencilTestEnabled = tdi.stencilTestEnabled;
     out.stencilFrontFunc = tdi.stencilFrontFunc;
     out.stencilFrontRef = tdi.stencilFrontRef;
@@ -50111,6 +50115,7 @@ static void populateTranslatedDrawFixedFunctionState(
     tdi.frontFace = state.rasterState().frontFace;
     tdi.wireframe = (state.rasterState().polygonFillMode == GL_LINE);
     tdi.sampleMask = combinedFragmentSampleMask(state);
+    tdi.multisampleRasterizationEnabled = state.isEnabled(GL_MULTISAMPLE);
     tdi.rasterizerDiscard = state.isEnabled(GL_RASTERIZER_DISCARD);
     // Phase 6-1d: sample-shading snapshot. The Metal side uses this
     // to force per-sample FS invocation when the bound attachment
@@ -50939,6 +50944,8 @@ SolidColorDrawSetup buildSolidColorDrawSetup(GLStateTracker& state,
     setup.info.frontFace = state.rasterState().frontFace;
     setup.info.wireframe = (state.rasterState().polygonFillMode == GL_LINE);
     setup.info.sampleMask = combinedFragmentSampleMask(state);
+    setup.info.multisampleRasterizationEnabled =
+        state.isEnabled(GL_MULTISAMPLE);
     setup.info.fragmentShadingRate = fragmentShadingRate;
     // Sprint 7 Phase 1 #11 (CKPT57): stencil state for solid-color path.
     {
@@ -52936,6 +52943,7 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
     info.frontFace = state->rasterState().frontFace;
     info.wireframe = (state->rasterState().polygonFillMode == GL_LINE);
     info.sampleMask = combinedFragmentSampleMask(*state);
+    info.multisampleRasterizationEnabled = state->isEnabled(GL_MULTISAMPLE);
     // Sprint 7 Phase 1 #11 (CKPT57): tess Phase-2 render encoder
     // stencil state — required for primitive_coverage's two-phase
     // stencil-replace + stencil-notequal pattern. Same shape as the
@@ -53545,6 +53553,7 @@ bool GLContext::Impl::tryMetalMeshGSDraw(GLProgramObject& program,
     info.frontFace = state->rasterState().frontFace;
     info.wireframe = (state->rasterState().polygonFillMode == GL_LINE);
     info.sampleMask = combinedFragmentSampleMask(*state);
+    info.multisampleRasterizationEnabled = state->isEnabled(GL_MULTISAMPLE);
     info.polygonOffsetEnabled =
         state->isEnabled(GL_POLYGON_OFFSET_FILL) ||
         state->isEnabled(GL_POLYGON_OFFSET_LINE) ||

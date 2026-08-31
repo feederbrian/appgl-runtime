@@ -101,6 +101,11 @@ struct MetalDrawInfo {
     GLenum frontFace = GL_CCW;
     bool wireframe = false;
     std::uint32_t sampleMask = 0xFFFFFFFFu;
+    // GL_MULTISAMPLE cap, threaded per draw. When false and the target is
+    // multisample, the pass collapses every sample position to the pixel
+    // centre, which the standalone probe measured byte-identical to true
+    // single-sample rendering on this device.
+    bool multisampleRasterizationEnabled = true;
     GLenum fragmentShadingRate = GL_SHADING_RATE_1X1_PIXELS_EXT;
     // Sprint 7 Phase 1 #11 (CKPT57): GL_STENCIL_TEST + glStencilFunc /
     // glStencilOp / glStencilMask plumb-through. Default state matches
@@ -425,6 +430,12 @@ struct TranslatedDrawInfo {
     // GL_SAMPLE_MASK dynamic raster state. When GL_SAMPLE_MASK is disabled
     // this stays all-ones; otherwise GLContext snapshots glSampleMaski(0).
     std::uint32_t sampleMask = 0xFFFFFFFFu;
+    // GL_MULTISAMPLE cap, threaded per draw. When false and the target is
+    // multisample, the pass collapses every sample position to the pixel
+    // centre, which the standalone probe measured byte-identical to true
+    // single-sample rendering on this device.
+    bool multisampleRasterizationEnabled = true;
+
     // Sprint 7 Phase 1 #11 (CKPT57): per-draw stencil state mirroring
     // GL_STENCIL_TEST + glStencil[Func|Op|Mask][Separate]. Threaded
     // through populateTranslatedDrawFixedFunctionState and consumed by
@@ -1211,6 +1222,11 @@ struct MetalTessDrawInfo {
     GLenum frontFace = GL_CCW;
     bool wireframe = false;
     std::uint32_t sampleMask = 0xFFFFFFFFu;
+    // GL_MULTISAMPLE cap, threaded per draw. When false and the target is
+    // multisample, the pass collapses every sample position to the pixel
+    // centre, which the standalone probe measured byte-identical to true
+    // single-sample rendering on this device.
+    bool multisampleRasterizationEnabled = true;
 
     bool depthTestEnabled = false;
     GLenum depthFunc = GL_LESS;
@@ -1859,6 +1875,7 @@ public:
         std::uint32_t frontFace = 0;        // GLenum (GL_CCW default)
         bool wireframe = false;
         std::uint32_t sampleMask = 0xFFFFFFFFu;
+        bool multisampleRasterizationEnabled = true;
         bool polygonOffsetEnabled = false;
         float polygonOffsetFactor = 0.0f;
         float polygonOffsetUnits = 0.0f;

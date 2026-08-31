@@ -575,6 +575,12 @@ GLStateTracker::GLStateTracker() {
         mask = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
     }
     enabledCaps_.insert(GL_BLEND_ADVANCED_COHERENT_KHR);
+    // GL 4.6 table 23.9: MULTISAMPLE and DITHER default to ENABLED. The set
+    // starts empty, so without seeding these, glIsEnabled(GL_MULTISAMPLE)
+    // reported GL_FALSE on a fresh context and enable-flag failed its very
+    // first assertion before drawing anything.
+    enabledCaps_.insert(GL_MULTISAMPLE);
+    enabledCaps_.insert(GL_DITHER);
     drawBuffers_.fill(GL_NONE);
     drawBuffers_[0] = GL_BACK;
 }
