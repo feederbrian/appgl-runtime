@@ -1024,17 +1024,24 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
     // from the bound framebuffer's attachments (piglit
     // ext_framebuffer_multisample-samples).
     if (pname == GL_SAMPLE_BUFFERS) {
-        const GLuint readName = impl_->state->boundReadFramebuffer();
-        *data = readName == 0
+        // Same table-23.73 correction as GL_SAMPLES below: DRAW binding.
+        const GLuint drawName = impl_->state->boundDrawFramebuffer();
+        *data = drawName == 0
             ? impl_->defaultFramebufferSampleBuffers()
-            : (impl_->framebufferObjectSampleCount(readName) > 0 ? 1 : 0);
+            : (impl_->framebufferObjectSampleCount(drawName) > 0 ? 1 : 0);
         return true;
     }
     if (pname == GL_SAMPLES) {
-        const GLuint readName = impl_->state->boundReadFramebuffer();
-        *data = readName == 0
+        // GL 4.6 table 23.73: SAMPLES is state of the framebuffer bound to
+        // DRAW_FRAMEBUFFER, not READ. Reading the wrong binding made
+        // glGetIntegerv(GL_SAMPLES) report the default framebuffer's zero
+        // while a multisample FBO was bound for drawing; piglit's
+        // blit-mismatched-samples sized its second framebuffer from that
+        // zero and the whole test collapsed into a legal 1v1 blit.
+        const GLuint drawName = impl_->state->boundDrawFramebuffer();
+        *data = drawName == 0
             ? impl_->defaultFramebufferSampleCount()
-            : static_cast<GLint>(impl_->framebufferObjectSampleCount(readName));
+            : static_cast<GLint>(impl_->framebufferObjectSampleCount(drawName));
         return true;
     }
     if (pname == GL_DOUBLEBUFFER) {
