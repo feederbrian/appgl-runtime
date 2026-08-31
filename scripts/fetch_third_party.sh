@@ -38,7 +38,9 @@ SPIRV_CROSS_REPO="${APPGL_SPIRV_CROSS_REPO:-https://github.com/feederbrian/SPIRV
 # ⚠ THIS PIN IS ONLY VALID ONCE origin/appgl-fp64-exact-transport HAS BEEN PUSHED.
 # The commit is currently local-only; until the fork branch is on the remote,
 # fetch_pinned will fail with "commit not found", which is the correct loud failure.
-SPIRV_CROSS_PIN="572043c63f42908a0534b17e3c801ef91a8cf2b9"
+# The fork branch was rewritten on 2026-08-31 to normalise authorship before its
+# first publication, so this revision supersedes the pre-rewrite 572043c6.
+SPIRV_CROSS_PIN="30604c8ab4c177f675420b3c49fde1eb086a5141"
 
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"

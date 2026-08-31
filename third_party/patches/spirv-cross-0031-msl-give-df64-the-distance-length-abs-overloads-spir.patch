@@ -1,5 +1,5 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: AppGL <appgl@localhost>
+From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 30 Aug 2026 05:45:47 -0700
 Subject: [PATCH 31/31] MSL: give df64 the distance/length/abs overloads
  SPIRV-Cross emits
@@ -19,6 +19,8 @@ Measured on 3,170 focused rows against the predecessor binary: fail->pass 543
 well short of the 876-row fp64 failure pool, which was the preregistered
 falsifier -- a count near 876 would have meant something broader moved and the
 attribution was wrong.
+
+Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
 index 506683e9..3dddcd22 100644
