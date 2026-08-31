@@ -4314,6 +4314,9 @@ static std::uint64_t phase2PlanBuildFixedStateSegmentHash(
     phase2PlanHashBool(hash, tdi.scissorTestEnabled);
     phase2PlanHashU64(hash, tdi.viewportArrayCount);
     phase2PlanHashU64(hash, tdi.blend.enabled ? 1u : 0u);
+    phase2PlanHashBool(hash, tdi.blend.alphaToCoverage);
+    phase2PlanHashBool(hash, tdi.blend.alphaToOne);
+    phase2PlanHashBool(hash, tdi.multisampleRasterizationEnabled);
     phase2PlanHashU64(hash, tdi.blend.srcRGB);
     phase2PlanHashU64(hash, tdi.blend.dstRGB);
     phase2PlanHashU64(hash, tdi.blend.srcAlpha);
@@ -4379,6 +4382,9 @@ static std::uint64_t phase2PlanBuildFixedStateReferenceSegmentHash(
     phase2PlanHashBool(hash, tdi.scissorTestEnabled);
     phase2PlanHashU64(hash, tdi.viewportArrayCount);
     phase2PlanHashU64(hash, tdi.blend.enabled ? 1u : 0u);
+    phase2PlanHashBool(hash, tdi.blend.alphaToCoverage);
+    phase2PlanHashBool(hash, tdi.blend.alphaToOne);
+    phase2PlanHashBool(hash, tdi.multisampleRasterizationEnabled);
     phase2PlanHashU64(hash, tdi.blend.srcRGB);
     phase2PlanHashU64(hash, tdi.blend.dstRGB);
     phase2PlanHashU64(hash, tdi.blend.srcAlpha);
@@ -4915,6 +4921,8 @@ struct Phase2PlanKeyMemoSignature {
     bool scissorTestEnabled = false;
     std::size_t viewportArrayCount = 0;
     bool blendEnabled = false;
+    bool blendAlphaToCoverage = false;
+    bool blendAlphaToOne = false;
     GLenum blendSrcRGB = GL_ONE;
     GLenum blendDstRGB = GL_ZERO;
     GLenum blendSrcAlpha = GL_ONE;
@@ -5052,6 +5060,8 @@ struct Phase2PlanKeyMemoSignature {
                scissorTestEnabled == other.scissorTestEnabled &&
                viewportArrayCount == other.viewportArrayCount &&
                blendEnabled == other.blendEnabled &&
+               blendAlphaToCoverage == other.blendAlphaToCoverage &&
+               blendAlphaToOne == other.blendAlphaToOne &&
                blendSrcRGB == other.blendSrcRGB &&
                blendDstRGB == other.blendDstRGB &&
                blendSrcAlpha == other.blendSrcAlpha &&
@@ -5352,6 +5362,8 @@ static bool phase2PlanBuildKeyMemoSignature(const TranslatedDrawInfo& tdi,
     out.scissorTestEnabled = tdi.scissorTestEnabled;
     out.viewportArrayCount = tdi.viewportArrayCount;
     out.blendEnabled = tdi.blend.enabled;
+    out.blendAlphaToCoverage = tdi.blend.alphaToCoverage;
+    out.blendAlphaToOne = tdi.blend.alphaToOne;
     out.blendSrcRGB = tdi.blend.srcRGB;
     out.blendDstRGB = tdi.blend.dstRGB;
     out.blendSrcAlpha = tdi.blend.srcAlpha;
@@ -50154,6 +50166,9 @@ static void populateTranslatedDrawFixedFunctionState(
 
     const auto& gl = state.blendState();
     tdi.blend.enabled = state.isEnabled(GL_BLEND);
+    tdi.blend.alphaToCoverage =
+        state.isEnabled(GL_SAMPLE_ALPHA_TO_COVERAGE);
+    tdi.blend.alphaToOne = state.isEnabled(GL_SAMPLE_ALPHA_TO_ONE);
     tdi.blend.srcRGB = gl.srcRGB;
     tdi.blend.dstRGB = gl.dstRGB;
     tdi.blend.srcAlpha = gl.srcAlpha;

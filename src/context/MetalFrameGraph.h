@@ -620,6 +620,12 @@ struct TranslatedDrawInfo {
         GLenum equationRGB = GL_FUNC_ADD;
         GLenum equationAlpha = GL_FUNC_ADD;
         bool advancedEquation = false;
+        // GL_SAMPLE_ALPHA_TO_COVERAGE / GL_SAMPLE_ALPHA_TO_ONE. Pipeline
+        // state on Metal (alphaToCoverageEnabled / alphaToOneEnabled);
+        // applied only on multisample targets while GL_MULTISAMPLE is on,
+        // per GL 4.6 §17.3.3.
+        bool alphaToCoverage = false;
+        bool alphaToOne = false;
         GLfloat color[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         bool colorMaskR = true;
         bool colorMaskG = true;

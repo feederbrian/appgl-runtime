@@ -6126,6 +6126,9 @@ static std::uint64_t computePipelineCacheKeyPrefix(
     };
     mix(static_cast<std::uint32_t>(info.vertexStride));
     mix(keyBlend.advancedEquation ? 1u : 0u);
+    mix((info.blend.alphaToCoverage ? 1u : 0u) |
+        (info.blend.alphaToOne ? 2u : 0u) |
+        (info.multisampleRasterizationEnabled ? 4u : 0u));
     mix(static_cast<std::uint32_t>(
         keyBlend.advancedEquation ? keyBlend.equationRGB : 0u));
     for (const auto& l : info.vertexAttributeLayouts) {
@@ -6764,6 +6767,103 @@ static std::string rewriteFragmentMSLForAlphaTest(const std::string& fsMsl,
         injection = "discard_fragment();\n    ";
     } else {
         injection = "if (!(" + passExpr + ")) {\n        discard_fragment();\n    }\n    ";
+    }
+    working.insert(returnPos, injection);
+    if (rewritten != nullptr) {
+        *rewritten = true;
+    }
+    return working;
+}
+
+// GL 4.6 §17.3.3: SAMPLE_ALPHA_TO_ONE replaces the alpha of EVERY color
+// output. Metal's alphaToOneEnabled forces attachment 0 only (probe-proven
+// on Apple M1 Max), so outputs at [[color(1)]] and beyond keep the shader
+// alpha. Force those in the MSL; attachment 0 stays on the pipeline flag so
+// alpha-to-coverage keeps reading the true shader alpha for its mask.
+static std::string rewriteFragmentMSLForAlphaToOneAux(const std::string& fsMsl,
+                                                      bool* rewritten)
+{
+    if (rewritten != nullptr) {
+        *rewritten = false;
+    }
+    const std::size_t structPos = fsMsl.find("struct main0_out");
+    if (structPos == std::string::npos) {
+        return fsMsl;
+    }
+    const std::size_t openBrace = fsMsl.find('{', structPos);
+    const std::size_t closeBrace = appglFindMatchingBrace(fsMsl, openBrace);
+    if (openBrace == std::string::npos || closeBrace == std::string::npos) {
+        return fsMsl;
+    }
+    std::vector<std::string> auxFields;
+    std::size_t search = openBrace;
+    while (true) {
+        const std::size_t attrStart = fsMsl.find("[[color(", search);
+        if (attrStart == std::string::npos || attrStart >= closeBrace) {
+            break;
+        }
+        search = attrStart + 8;
+        // Attachment index; skip color(0) — the pipeline flag covers it.
+        if (fsMsl.compare(attrStart, 11, "[[color(0)]") == 0) {
+            continue;
+        }
+        std::size_t lineStart = fsMsl.rfind('\n', attrStart);
+        lineStart = (lineStart == std::string::npos) ? openBrace + 1
+                                                     : lineStart + 1;
+        const std::string decl =
+            fsMsl.substr(lineStart, attrStart - lineStart);
+        // Integer draw buffers are exempt from the alpha ops (§17.3.3).
+        if (decl.find("float4") == std::string::npos &&
+            decl.find("half4") == std::string::npos) {
+            continue;
+        }
+        std::size_t nameEnd = attrStart;
+        while (nameEnd > lineStart &&
+               std::isspace(static_cast<unsigned char>(fsMsl[nameEnd - 1]))) {
+            --nameEnd;
+        }
+        std::size_t nameStart = nameEnd;
+        while (nameStart > lineStart &&
+               appglMslIdentifierChar(fsMsl[nameStart - 1])) {
+            --nameStart;
+        }
+        if (nameStart == nameEnd) {
+            return fsMsl;
+        }
+        auxFields.push_back(fsMsl.substr(nameStart, nameEnd - nameStart));
+    }
+    if (auxFields.empty()) {
+        return fsMsl;
+    }
+    std::string working = fsMsl;
+    const std::size_t openParen = working.find("main0(");
+    if (openParen == std::string::npos) {
+        return fsMsl;
+    }
+    const std::size_t bodyStart = working.find('{', openParen);
+    const std::size_t bodyEnd = appglFindMatchingBrace(working, bodyStart);
+    if (bodyStart == std::string::npos || bodyEnd == std::string::npos) {
+        return fsMsl;
+    }
+    const std::size_t returnPos = working.rfind("return ", bodyEnd);
+    if (returnPos == std::string::npos || returnPos < bodyStart) {
+        return fsMsl;
+    }
+    const std::size_t semicolon = working.find(';', returnPos);
+    if (semicolon == std::string::npos || semicolon > bodyEnd) {
+        return fsMsl;
+    }
+    const std::string returnExpr = appglTrimCopy(
+        working.substr(returnPos + std::strlen("return "),
+                       semicolon - (returnPos + std::strlen("return "))));
+    if (returnExpr.empty() ||
+        !std::all_of(returnExpr.begin(), returnExpr.end(),
+                     appglMslIdentifierChar)) {
+        return fsMsl;
+    }
+    std::string injection;
+    for (const std::string& field : auxFields) {
+        injection += returnExpr + "." + field + ".a = 1.0;\n    ";
     }
     working.insert(returnPos, injection);
     if (rewritten != nullptr) {
@@ -8735,6 +8835,47 @@ struct MetalFrameGraph::Impl {
             }
         }
 
+        std::string alphaToOneAuxFragmentMSL;
+        if (hasFragmentStage &&
+            info.blend.alphaToOne &&
+            info.multisampleRasterizationEnabled &&
+            !info.rasterizerDiscard &&
+            hasAdditionalColorTargets(info)) {
+            id<MTLTexture> a2oSampleSource =
+                info.fboColorTexture != nullptr
+                    ? (__bridge id<MTLTexture>)info.fboColorTexture
+                    : nil;
+            if (a2oSampleSource == nil) {
+                for (void* rawTex : info.fboAdditionalColorTextures) {
+                    if (rawTex != nullptr) {
+                        a2oSampleSource = (__bridge id<MTLTexture>)rawTex;
+                        break;
+                    }
+                }
+            }
+            // Integer draw buffer zero disables the whole alpha-ops
+            // stage (§17.3.3), aux attachments included.
+            const bool a2oBufferZeroInteger =
+                info.fboColorTexture != nullptr &&
+                isIntegerColorFormat(
+                    ((__bridge id<MTLTexture>)info.fboColorTexture)
+                        .pixelFormat);
+            if (a2oSampleSource != nil && a2oSampleSource.sampleCount > 1 &&
+                !a2oBufferZeroInteger) {
+                bool auxRewritten = false;
+                alphaToOneAuxFragmentMSL =
+                    rewriteFragmentMSLForAlphaToOneAux(*info.fragmentMSL,
+                                                       &auxRewritten);
+                if (auxRewritten) {
+                    info.fragmentMSL = &alphaToOneAuxFragmentMSL;
+                    info.programMslVolatile = true;
+                    info.mslPredicateCacheValid = false;
+                    info.metalFragmentFunction = nullptr;
+                    info.metalFragmentFunctionOut = nullptr;
+                }
+            }
+        }
+
         // RC-A02: when an FBO render target is provided, use it instead of
         // the default framebuffer texture.
         const bool isAttachmentlessFBODraw =
@@ -9801,6 +9942,22 @@ struct MetalFrameGraph::Impl {
                 colorFormat,
                 info.blend,
                 info.fboColorAlphaModes[0]);
+            // GL 4.6 §17.3.3: alpha-to-coverage/alpha-to-one apply when the
+            // target is multisample and MULTISAMPLE is enabled. These were
+            // never wired; the rows testing them passed only against a
+            // zero-sample reference produced by the GL_SAMPLES read-binding
+            // bug fixed alongside this batch.
+            // Skipped entirely for integer draw buffer zero (GL 4.6
+            // §17.3.3); Metal validation additionally aborts on
+            // alphaToCoverageEnabled with a non-blendable format.
+            const bool alphaOpsEligible =
+                info.multisampleRasterizationEnabled &&
+                attachmentSampleCount > 1 &&
+                !isIntegerColorFormat(colorFormat);
+            desc.alphaToCoverageEnabled =
+                info.blend.alphaToCoverage && alphaOpsEligible;
+            desc.alphaToOneEnabled =
+                info.blend.alphaToOne && alphaOpsEligible;
             for (std::size_t ei = 0;
                  ei < info.fboAdditionalColorTextures.size() && ei < 7;
                  ++ei) {
