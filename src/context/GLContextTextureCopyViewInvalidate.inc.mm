@@ -935,6 +935,36 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
     // When bpp matches between source and destination, do a direct memcpy per row.
     // When bpp differs (e.g. native R8 → RGBA8), we need to convert; for now,
     // use the rgba8 path as the common denominator.
+    // Effective row orientation of each operand's CPU shadow. Texture
+    // levels carry it per level (framebufferYFlipped, set when an FBO render
+    // produced the level); renderbuffers carry framebufferReadbackYFlip.
+    // §18.3.2 makes CopyImageSubData a raw-memory copy, but our shadows
+    // store FBO-produced levels bottom-up while readback un-flips them, so
+    // the copy must index each operand in its own declared order or a copied
+    // region lands vertically mirrored. Both lambdas are identity when the
+    // operand is an ordinary uploaded texture.
+    if (!srcIsTex) {
+        if (GLRenderbufferObject* srcFlagRB =
+                impl_->objects->renderbuffers().get(srcName)) {
+            srcFramebufferYFlipped = srcFlagRB->framebufferReadbackYFlip;
+        }
+    }
+    bool dstFramebufferYFlipped = false;
+    if (dstImg != nullptr) {
+        dstFramebufferYFlipped = dstImg->framebufferYFlipped;
+    } else if (dstRB != nullptr) {
+        dstFramebufferYFlipped = dstRB->framebufferReadbackYFlip;
+    }
+    auto srcRowIndex = [&](GLsizei imgH, GLsizei row) -> std::size_t {
+        const GLint r = srcY + row;
+        return static_cast<std::size_t>(
+            srcFramebufferYFlipped ? (imgH - 1 - r) : r);
+    };
+    auto dstRowIndex = [&](GLsizei imgH, GLsizei row) -> std::size_t {
+        const GLint r = dstY + row;
+        return static_cast<std::size_t>(
+            dstFramebufferYFlipped ? (imgH - 1 - r) : r);
+    };
     if ((srcCubeMap || dstCubeMap) && srcBpp == dstBpp) {
         for (GLsizei z = 0; z < srcDepth; ++z) {
             const std::uint8_t* sliceSrcPixels = srcPixels;
@@ -1002,10 +1032,10 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
             const std::size_t dstSliceOff = static_cast<std::size_t>(dstSlice) * dstSliceBytes;
             for (GLsizei row = 0; row < srcHeight; ++row) {
                 const std::size_t srcOff = srcSliceOff
-                                         + static_cast<std::size_t>(srcY + row) * srcRowBytes
+                                         + srcRowIndex(sliceSrcH, row) * srcRowBytes
                                          + static_cast<std::size_t>(srcX) * sliceSrcBpp;
                 const std::size_t dstOff = dstSliceOff
-                                         + static_cast<std::size_t>(dstY + row) * dstRowBytes
+                                         + dstRowIndex(sliceDstH, row) * dstRowBytes
                                          + static_cast<std::size_t>(dstX) * sliceDstBpp;
                 std::memcpy(sliceDstPixels + dstOff, sliceSrcPixels + srcOff, copyRowBytes);
             }
@@ -1024,10 +1054,10 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
                 static_cast<std::size_t>(dstCopyZBase + dstZ + z) * dstSliceBytes;
             for (GLsizei row = 0; row < srcHeight; ++row) {
                 const std::size_t srcOff = srcSliceOff
-                                         + static_cast<std::size_t>(srcY + row) * srcRowBytes
+                                         + srcRowIndex(srcImgH, row) * srcRowBytes
                                          + static_cast<std::size_t>(srcX) * srcBpp;
                 const std::size_t dstOff = dstSliceOff
-                                         + static_cast<std::size_t>(dstY + row) * dstRowBytes
+                                         + dstRowIndex(dstImgH, row) * dstRowBytes
                                          + static_cast<std::size_t>(dstX) * dstBpp;
                 std::memcpy(dstPixels + dstOff, srcPixels + srcOff, copyRowBytes);
             }
@@ -1073,8 +1103,8 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
                 const std::size_t dSliceOff =
                     static_cast<std::size_t>(dstCopyZBase + dstZ + z) * dstSlice4;
                 for (GLsizei row = 0; row < srcHeight; ++row) {
-                    const std::size_t sOff = sSliceOff + static_cast<std::size_t>(srcY + row) * srcRow4 + static_cast<std::size_t>(srcX) * 4;
-                    const std::size_t dOff = dSliceOff + static_cast<std::size_t>(dstY + row) * dstRow4 + static_cast<std::size_t>(dstX) * 4;
+                    const std::size_t sOff = sSliceOff + srcRowIndex(srcImgH, row) * srcRow4 + static_cast<std::size_t>(srcX) * 4;
+                    const std::size_t dOff = dSliceOff + dstRowIndex(dstImgH, row) * dstRow4 + static_cast<std::size_t>(dstX) * 4;
                     std::memcpy(dstRGBA + dOff, srcRGBA + sOff, copyRow4);
                 }
             }
@@ -1103,11 +1133,11 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
                             for (GLsizei col = 0; col < srcWidth; ++col) {
                                 const std::size_t rgbaOff =
                                     (static_cast<std::size_t>(dstCopyZBase + dstZ + z) * dstSlice4)
-                                    + (static_cast<std::size_t>(dstY + row) * dstRow4)
+                                    + (dstRowIndex(dstImgH, row) * dstRow4)
                                     + (static_cast<std::size_t>(dstX + col) * 4);
                                 const std::size_t natOff =
                                     (static_cast<std::size_t>(dstCopyZBase + dstZ + z) * natSliceBytes)
-                                    + (static_cast<std::size_t>(dstY + row) * natRowBytes)
+                                    + (dstRowIndex(dstImgH, row) * natRowBytes)
                                     + (static_cast<std::size_t>(dstX + col) * info.bytesPerPixel);
                                 const std::uint8_t* rgbaPx = dstRGBA + rgbaOff;
                                 std::uint8_t* natPx = dstImg->nativeData.data() + natOff;
@@ -1189,8 +1219,10 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
         return false;
     };
     if (dstTex) {
+        // Rows above were written in the destination's own declared
+        // orientation; inheriting the source's flag would re-mirror them.
         setTextureLevelFramebufferYFlipped(
-            *dstTex, dstCopyLevel, srcIsTex && srcFramebufferYFlipped);
+            *dstTex, dstCopyLevel, dstFramebufferYFlipped);
         impl_->finishLazyFboCanonicalClearTextureCpuShadowWrite(
             writtenTextureName, "copy-image-sub-data");
         impl_->releaseDepthCompareTextureView(*dstTex);
