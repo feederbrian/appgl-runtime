@@ -320,6 +320,55 @@ target_include_directories(appgl_coverage_store_concurrency_probe
 )
 
 if(APPGL_VENDOR_THIRD_PARTY)
+  # -- Assert the vendored SPIRV-Cross is the revision this tree expects ------
+  #
+  # third_party/SPIRV-Cross is gitignored and fetched, not vendored, so no
+  # runtime commit records which fork revision it needs; scripts/
+  # fetch_third_party.sh holds that in SPIRV_CROSS_PIN. fetch_pinned already
+  # verifies the checkout landed on the commit it asked for, but nothing
+  # verified that the commit it asked for was the right one -- and a stale pin
+  # is REACHABLE, so the fetch succeeds and yields a tree several commits short
+  # with no error to show for it. That has happened twice: once 88 commits
+  # behind, so a clean checkout reproduced none of the recorded LC_UUIDs, and
+  # once four behind, which would have shipped a library that was never gated.
+  #
+  # Read the pin from that script instead of restating it here. Two copies of a
+  # constant drift, and this check exists because one already did.
+  #
+  # glslang is deliberately NOT checked this way: its model is a base pin plus
+  # replayed patches, so its HEAD is expected to sit above GLSLANG_PIN and an
+  # equality assertion would fail by design.
+  set(_appgl_fetch_script "${CMAKE_CURRENT_SOURCE_DIR}/scripts/fetch_third_party.sh")
+  set(_appgl_sc_dir "${CMAKE_CURRENT_SOURCE_DIR}/third_party/SPIRV-Cross")
+  if(EXISTS "${_appgl_fetch_script}" AND IS_DIRECTORY "${_appgl_sc_dir}/.git")
+    file(STRINGS "${_appgl_fetch_script}" _appgl_pin_line
+         REGEX "^SPIRV_CROSS_PIN=\"[0-9a-f]+\"")
+    if(_appgl_pin_line)
+      string(REGEX REPLACE "^SPIRV_CROSS_PIN=\"([0-9a-f]+)\".*" "\\1"
+             _appgl_want "${_appgl_pin_line}")
+      find_package(Git QUIET)
+      if(Git_FOUND)
+        execute_process(
+          COMMAND "${GIT_EXECUTABLE}" -C "${_appgl_sc_dir}" rev-parse HEAD
+          OUTPUT_VARIABLE _appgl_have
+          OUTPUT_STRIP_TRAILING_WHITESPACE
+          ERROR_QUIET
+          RESULT_VARIABLE _appgl_git_rc)
+        if(_appgl_git_rc EQUAL 0)
+          if(NOT _appgl_have STREQUAL _appgl_want)
+            message(FATAL_ERROR
+              "third_party/SPIRV-Cross is at ${_appgl_have} but this tree "
+              "requires ${_appgl_want}. The build would otherwise produce a "
+              "library that was never gated. Run scripts/fetch_third_party.sh "
+              "to correct the checkout, or update SPIRV_CROSS_PIN if the fork "
+              "was advanced deliberately.")
+          endif()
+          message(STATUS "AppGL: SPIRV-Cross pin verified (${_appgl_want})")
+        endif()
+      endif()
+    endif()
+  endif()
+
   set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
   set(ENABLE_GLSLANG_BINARIES OFF CACHE BOOL "" FORCE)
   set(ENABLE_GLSLANG_JS OFF CACHE BOOL "" FORCE)
