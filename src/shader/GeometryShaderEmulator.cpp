@@ -372,6 +372,45 @@ std::uint32_t sampledTextureBytesPerTexel(std::uint32_t fmt) {
     }
 }
 
+// GL_TEXTURE_SWIZZLE_RGBA for the CPU-interpreted fetch path. The GPU path
+// samples through a swizzled MTLTexture view; this snapshot decodes raw
+// texels, so the permutation happens here, after decode. Applied by the
+// OpImageFetch handler only: OpImageGather has component-select semantics of
+// its own, and the inline OpImageSample decode path is a separate surface
+// with no census row behind it.
+static Value applyTextureSwizzle(const SampledTextureSlot& slot, Value in) {
+    constexpr std::uint32_t kIdentity[4] = {0x1903u, 0x1904u,
+                                            0x1905u, 0x1906u};
+    bool identity = true;
+    for (int c = 0; c < 4; ++c) {
+        identity = identity && slot.swizzle[c] == kIdentity[c];
+    }
+    if (identity) {
+        return in;
+    }
+    Value out = in;
+    for (int c = 0; c < 4; ++c) {
+        const std::uint32_t sel = slot.swizzle[c];
+        float fv = 0.0f;
+        double dv = 0.0;
+        std::int32_t iv = 0;
+        if (sel == 1u) {  // GL_ONE — 1 in the result kind's representation
+            fv = 1.0f;
+            dv = 1.0;
+            iv = 1;
+        } else if (sel >= 0x1903u && sel <= 0x1906u) {  // GL_RED..GL_ALPHA
+            const int src = static_cast<int>(sel - 0x1903u);
+            fv = in.f[src];
+            dv = in.d[src];
+            iv = in.i[src];
+        }  // GL_ZERO and anything unrecognised stay zero
+        out.f[c] = fv;
+        out.d[c] = dv;
+        out.i[c] = iv;
+    }
+    return out;
+}
+
 Value decodeSampledTextureTexel(const SampledTextureSlot& slot,
                                 const std::uint8_t* p,
                                 std::size_t available) {
@@ -7425,8 +7464,10 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                     const std::size_t available =
                         std::min<std::size_t>(texelBytes,
                                               slot.data.size() - off);
-                    out = decodeSampledTextureTexel(
-                        slot, slot.data.data() + off, available);
+                    out = applyTextureSwizzle(
+                        slot,
+                        decodeSampledTextureTexel(
+                            slot, slot.data.data() + off, available));
                 } else {
                     out.kind = vec4KindForResultType(module_, w[0]);
                 }

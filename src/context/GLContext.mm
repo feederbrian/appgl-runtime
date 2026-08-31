@@ -21628,6 +21628,17 @@ struct GLContext::Impl {
                             slot.borderColor[component] =
                                 effectiveSamplerParams->borderColor[component];
                         }
+                        // Swizzle comes from the texture object, deliberately
+                        // NOT from effectiveSamplerParams: GL_TEXTURE_SWIZZLE_*
+                        // cannot be set on a sampler object, so a bound sampler
+                        // must not mask the texture's own setting.
+                        for (std::size_t component = 0;
+                             component < slot.swizzle.size();
+                             ++component) {
+                            slot.swizzle[component] =
+                                static_cast<std::uint32_t>(
+                                    texObject->params.swizzle[component]);
+                        }
                     };
                 auto populateTextureShadowSlot =
                     [&](GLTextureObject& object,

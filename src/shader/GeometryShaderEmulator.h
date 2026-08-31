@@ -351,6 +351,11 @@ struct SampledTextureSlot {
     std::uint32_t compareMode = 0;
     std::uint32_t compareFunc = 0x0203; // GL_LEQUAL
     std::array<float, 4> borderColor = {0.0f, 0.0f, 0.0f, 0.0f};
+    // GL_TEXTURE_SWIZZLE_RGBA, from the TEXTURE object's parameters — swizzle
+    // is a texture parameter, never a sampler-object one. Identity by default
+    // so producers that do not fill it keep raw component order.
+    std::array<std::uint32_t, 4> swizzle = {0x1903u, 0x1904u,
+                                            0x1905u, 0x1906u};
     // Storage-image maps fill this with the effective GL image unit.
     // Sampled-texture maps leave it at the sentinel.
     std::uint32_t imageUnit = 0xFFFFFFFFu;
