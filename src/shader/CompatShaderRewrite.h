@@ -168,6 +168,16 @@ struct LegacyCompatUsage {
     // applies the same qualifier to both internal front/back transports.
     std::string fragmentColorInterpolationQualifier;
     std::string fragmentSecondaryColorInterpolationQualifier;
+    // GLSL 1.30 §4.3.7 link check: "statically used" means accessed
+    // somewhere other than its own global redeclaration. The uses* flags
+    // above are mention-based (a bare redeclaration counts) and must not
+    // gate the interpolation-match link error.
+    bool frontColorStaticallyUsed = false;
+    bool backColorStaticallyUsed = false;
+    bool frontSecondaryColorStaticallyUsed = false;
+    bool backSecondaryColorStaticallyUsed = false;
+    bool fragmentColorStaticallyUsed = false;
+    bool fragmentSecondaryColorStaticallyUsed = false;
     // gl_TextureEnvColor[N] fixed-function texture environment color.
     // Runtime state is mirrored into appgl_TextureEnvColor[] at draw time.
     bool usesTextureEnvColor = false;

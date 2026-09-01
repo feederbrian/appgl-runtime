@@ -5532,6 +5532,63 @@ bool GLContext::linkProgram(GLuint program) {
                 std::move(paddedSource));
         }
 
+        // GLSL 1.30 §4.3.7 (unchanged through 4.x for these builtins): when
+        // the fragment shader statically uses gl_Color, its interpolation
+        // qualifier must match statically-used gl_FrontColor/gl_BackColor in
+        // the last vertex stage; likewise the secondary set. glslang allows
+        // cross-stage interpolation mismatches by design and the pair link
+        // below succeeds, so the check has to live here. "Statically used"
+        // excludes a bare redeclaration; an unredeclared builtin carries the
+        // empty qualifier, which is distinct from an explicit "smooth".
+        if (producerStage == GL_VERTEX_SHADER) {
+            const auto& vsLegacy = producerRewrite.legacy;
+            const auto& fsLegacy = fsRewrite.legacy;
+            auto setMismatch = [](bool fsUsed, const std::string& fsQual,
+                                  bool frontUsed, const std::string& frontQual,
+                                  bool backUsed, const std::string& backQual) {
+                if (!fsUsed) {
+                    return false;
+                }
+                if (frontUsed && frontQual != fsQual) {
+                    return true;
+                }
+                if (backUsed && backQual != fsQual) {
+                    return true;
+                }
+                return false;
+            };
+            const bool primaryMismatch = setMismatch(
+                fsLegacy.fragmentColorStaticallyUsed,
+                fsLegacy.fragmentColorInterpolationQualifier,
+                vsLegacy.frontColorStaticallyUsed,
+                vsLegacy.frontColorInterpolationQualifier,
+                vsLegacy.backColorStaticallyUsed,
+                vsLegacy.backColorInterpolationQualifier);
+            const bool secondaryMismatch = setMismatch(
+                fsLegacy.fragmentSecondaryColorStaticallyUsed,
+                fsLegacy.fragmentSecondaryColorInterpolationQualifier,
+                vsLegacy.frontSecondaryColorStaticallyUsed,
+                vsLegacy.frontSecondaryColorInterpolationQualifier,
+                vsLegacy.backSecondaryColorStaticallyUsed,
+                vsLegacy.backSecondaryColorInterpolationQualifier);
+            if (primaryMismatch || secondaryMismatch) {
+                programObject->linkLog = primaryMismatch
+                    ? "error: interpolation qualifiers of gl_Color and "
+                      "gl_FrontColor/gl_BackColor must match "
+                      "(GLSL 1.30 §4.3.7)"
+                    : "error: interpolation qualifiers of gl_SecondaryColor "
+                      "and gl_FrontSecondaryColor/gl_BackSecondaryColor "
+                      "must match (GLSL 1.30 §4.3.7)";
+                Runtime::shared().recordShaderTranslation({
+                    programTag + "-compat-color-interp-match", "link",
+                    quickHash(paddedSource), linkVertexHash, linkFragmentHash,
+                    programObject->linkLog, "", false
+                });
+                restorePriorExecutableForFailedRelink();
+                return false;
+            }
+        }
+
         std::string fragmentLinkSource = fsRewrite.didRewrite
             ? fsRewrite.source
             : fragmentShader->source;

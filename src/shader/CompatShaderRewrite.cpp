@@ -2585,6 +2585,31 @@ std::string globalStorageInterpolationQualifier(
     return {};
 }
 
+// True when the identifier appears somewhere other than inside a global
+// storage declaration statement — the §4.3.7 notion of "statically used".
+// A bare redeclaration (e.g. `flat varying vec4 gl_Color;`) is not a use.
+bool identifierUsedOutsideGlobalDeclaration(const std::string& source,
+                                            const char* identifier) {
+    const std::string clean = maskCommentsAndStrings(source);
+    std::size_t pos = 0;
+    while ((pos = clean.find(identifier, pos)) != std::string::npos) {
+        if (!sourceHasWordAt(clean, pos, identifier) ||
+            isPreprocessorDirectiveLine(clean, pos)) {
+            ++pos;
+            continue;
+        }
+        std::size_t statementStart = 0;
+        std::size_t semicolon = 0;
+        if (findGlobalStorageDeclaration(clean, pos, statementStart,
+                                         semicolon)) {
+            pos += std::strlen(identifier);
+            continue;
+        }
+        return true;
+    }
+    return false;
+}
+
 bool parseSimpleGeometryShader4Integer(std::string_view expression,
                                        int& value);
 
@@ -3786,6 +3811,13 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                 globalStorageInterpolationQualifier(result.source,
                                                     "gl_SecondaryColor");
         }
+        legacy.fragmentColorStaticallyUsed =
+            legacy.usesFragmentColor &&
+            identifierUsedOutsideGlobalDeclaration(result.source, "gl_Color");
+        legacy.fragmentSecondaryColorStaticallyUsed =
+            legacy.usesFragmentSecondaryColor &&
+            identifierUsedOutsideGlobalDeclaration(result.source,
+                                                   "gl_SecondaryColor");
     }
     legacy.texCoordMax = scanTexCoordMax(source);
     // gl_Fog.* field accesses — individual scan per field so the
@@ -3856,6 +3888,22 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                 globalStorageInterpolationQualifier(
                     result.source, "gl_BackSecondaryColor");
         }
+        legacy.frontColorStaticallyUsed =
+            legacy.usesFrontColor &&
+            identifierUsedOutsideGlobalDeclaration(result.source,
+                                                   "gl_FrontColor");
+        legacy.backColorStaticallyUsed =
+            legacy.usesBackColor &&
+            identifierUsedOutsideGlobalDeclaration(result.source,
+                                                   "gl_BackColor");
+        legacy.frontSecondaryColorStaticallyUsed =
+            legacy.usesFrontSecondaryColor &&
+            identifierUsedOutsideGlobalDeclaration(
+                result.source, "gl_FrontSecondaryColor");
+        legacy.backSecondaryColorStaticallyUsed =
+            legacy.usesBackSecondaryColor &&
+            identifierUsedOutsideGlobalDeclaration(
+                result.source, "gl_BackSecondaryColor");
     }
     legacy.usesTextureEnvColor =
         containsIdentifier(source, "gl_TextureEnvColor");
