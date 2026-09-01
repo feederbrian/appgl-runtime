@@ -2093,6 +2093,80 @@ bool GLContext::linkProgram(GLuint program) {
             findLocByName(SUN::kDepthRangeDiff);
         programObject->synthesizedMatrixSlots.normalScale =
             findLocByName(SUN::kNormalScale);
+        {
+            // Fixed-function aggregate surfaces (P4). Names mirror the
+            // declarations appendFixedFunctionAggregateBridges emits.
+            auto& slots = programObject->synthesizedMatrixSlots;
+            slots.textureMatrixTranspose =
+                findLocByName("appgl_TextureMatrixTranspose");
+            slots.textureMatrixInverse =
+                findLocByName("appgl_TextureMatrixInverse");
+            slots.textureMatrixInverseTranspose =
+                findLocByName("appgl_TextureMatrixInverseTranspose");
+            static const char* kMaterialMembers[5] = {
+                "Ambient", "Diffuse", "Specular", "Emission", "Shininess"};
+            char nameBuf[96];
+            for (int m = 0; m < 5; ++m) {
+                std::snprintf(nameBuf, sizeof(nameBuf),
+                              "appgl_FrontMaterial%s", kMaterialMembers[m]);
+                slots.frontMaterial[static_cast<std::size_t>(m)] =
+                    findLocByName(nameBuf);
+                std::snprintf(nameBuf, sizeof(nameBuf),
+                              "appgl_BackMaterial%s", kMaterialMembers[m]);
+                slots.backMaterial[static_cast<std::size_t>(m)] =
+                    findLocByName(nameBuf);
+            }
+            slots.frontLightModelProductSceneColor =
+                findLocByName("appgl_FrontLightModelProductSceneColor");
+            slots.backLightModelProductSceneColor =
+                findLocByName("appgl_BackLightModelProductSceneColor");
+            static const char* kProductMembers[3] = {
+                "Ambient", "Diffuse", "Specular"};
+            for (int m = 0; m < 3; ++m) {
+                std::snprintf(nameBuf, sizeof(nameBuf),
+                              "appgl_FrontLightProduct%s",
+                              kProductMembers[m]);
+                slots.frontLightProduct[static_cast<std::size_t>(m)] =
+                    findLocByName(nameBuf);
+                std::snprintf(nameBuf, sizeof(nameBuf),
+                              "appgl_BackLightProduct%s",
+                              kProductMembers[m]);
+                slots.backLightProduct[static_cast<std::size_t>(m)] =
+                    findLocByName(nameBuf);
+            }
+            static const char* kPointMembers[7] = {
+                "Size", "SizeMin", "SizeMax", "FadeThresholdSize",
+                "DistanceConstantAttenuation", "DistanceLinearAttenuation",
+                "DistanceQuadraticAttenuation"};
+            for (int m = 0; m < 7; ++m) {
+                std::snprintf(nameBuf, sizeof(nameBuf), "appgl_Point%s",
+                              kPointMembers[m]);
+                slots.pointParameters[static_cast<std::size_t>(m)] =
+                    findLocByName(nameBuf);
+            }
+            static const char* kCoordSuffix[4] = {"S", "T", "R", "Q"};
+            for (int c = 0; c < 4; ++c) {
+                std::snprintf(nameBuf, sizeof(nameBuf), "appgl_EyePlane%s",
+                              kCoordSuffix[c]);
+                slots.eyePlanes[static_cast<std::size_t>(c)] =
+                    findLocByName(nameBuf);
+                std::snprintf(nameBuf, sizeof(nameBuf), "appgl_ObjectPlane%s",
+                              kCoordSuffix[c]);
+                slots.objectPlanes[static_cast<std::size_t>(c)] =
+                    findLocByName(nameBuf);
+            }
+            static const char* kLightFields[12] = {
+                "Ambient", "Diffuse", "Specular", "Position", "HalfVector",
+                "SpotDirection", "SpotExponent", "SpotCutoff",
+                "SpotCosCutoff", "ConstantAttenuation", "LinearAttenuation",
+                "QuadraticAttenuation"};
+            for (int f = 0; f < 12; ++f) {
+                std::snprintf(nameBuf, sizeof(nameBuf),
+                              "appgl_LightSource%s", kLightFields[f]);
+                slots.lightSourceFields[static_cast<std::size_t>(f)] =
+                    findLocByName(nameBuf);
+            }
+        }
         programObject->shaderDrawIDUniformLocation =
             findLocByName("_appgl_DrawID");
         programObject->shaderBaseVertexUniformLocation =

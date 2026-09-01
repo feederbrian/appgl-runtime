@@ -674,6 +674,33 @@ static bool appglHotpathInvariantHoistSubflagEnabled(const char* name) {
 #define GL_GENERATE_MIPMAP 0x8191
 #endif
 
+// Snapshot of the fixed-function state consumed by the P4 aggregate
+// uniforms (materials, light products, texgen planes, point parameters,
+// per-field gl_LightSource arrays). Built by
+// GLContext::fillSynthesizedFixedFunctionState at the draw sites and
+// handed to pushSynthesizedMatrixUniforms by pointer; a null pointer
+// skips the whole family.
+struct SynthesizedFixedFunctionState {
+    // ambient, diffuse, specular, emission
+    float frontMaterial[4][4] = {};
+    float frontShininess = 0.0f;
+    float backMaterial[4][4] = {};
+    float backShininess = 0.0f;
+    float lightModelAmbient[4] = {0.2f, 0.2f, 0.2f, 1.0f};
+    // ambient, diffuse, specular, position — per light
+    float lightVec4[4][8][4] = {};
+    float lightHalfVector[8][4] = {};
+    float lightSpotDirection[8][3] = {};
+    // spotExponent, spotCutoff, spotCosCutoff, constantAttenuation,
+    // linearAttenuation, quadraticAttenuation — per light
+    float lightScalar[6][8] = {};
+    // S, T, R, Q — per texture unit
+    float eyePlanes[4][8][4] = {};
+    float objectPlanes[4][8][4] = {};
+    // size, sizeMin, sizeMax, fadeThresholdSize, distance attenuation c/l/q
+    float pointParams[7] = {1.0f, 0.0f, 8192.0f, 1.0f, 1.0f, 0.0f, 0.0f};
+};
+
 namespace appgl {
 
 // Forward declaration — defined in AppGLRuntime.cpp as an external
@@ -38310,6 +38337,88 @@ fragment float4 appgl_bptc_readback_fs(
         }
     };
     FixedFunctionLightingState lighting;
+    struct FixedFunctionPointParameters {
+        float sizeMin = 0.0f;
+        float sizeMax = 8192.0f;
+        float fadeThresholdSize = 1.0f;
+        float distanceAttenuation[3] = {1.0f, 0.0f, 0.0f};
+    };
+    FixedFunctionPointParameters pointParams;
+
+    void fillSynthesizedFixedFunctionState(
+        ::SynthesizedFixedFunctionState& out) const
+    {
+        const auto& mat = material;
+        auto copy4 = [](float* dst, const float* src) {
+            dst[0] = src[0]; dst[1] = src[1]; dst[2] = src[2]; dst[3] = src[3];
+        };
+        copy4(out.frontMaterial[0], mat.front.ambient);
+        copy4(out.frontMaterial[1], mat.front.diffuse);
+        copy4(out.frontMaterial[2], mat.front.specular);
+        copy4(out.frontMaterial[3], mat.front.emission);
+        out.frontShininess = mat.front.shininess;
+        copy4(out.backMaterial[0], mat.back.ambient);
+        copy4(out.backMaterial[1], mat.back.diffuse);
+        copy4(out.backMaterial[2], mat.back.specular);
+        copy4(out.backMaterial[3], mat.back.emission);
+        out.backShininess = mat.back.shininess;
+        copy4(out.lightModelAmbient, lighting.modelAmbient);
+        for (int l = 0; l < 8; ++l) {
+            const auto& light =
+                lighting.lights[static_cast<std::size_t>(l)];
+            copy4(out.lightVec4[0][l], light.ambient);
+            copy4(out.lightVec4[1][l], light.diffuse);
+            copy4(out.lightVec4[2][l], light.specular);
+            copy4(out.lightVec4[3][l], light.position);
+            out.lightSpotDirection[l][0] = light.spotDirection[0];
+            out.lightSpotDirection[l][1] = light.spotDirection[1];
+            out.lightSpotDirection[l][2] = light.spotDirection[2];
+            out.lightScalar[0][l] = light.spotExponent;
+            out.lightScalar[1][l] = light.spotCutoff;
+            out.lightScalar[2][l] = std::cos(
+                light.spotCutoff * 3.14159265358979323846f / 180.0f);
+            out.lightScalar[3][l] = light.constantAttenuation;
+            out.lightScalar[4][l] = light.linearAttenuation;
+            out.lightScalar[5][l] = light.quadraticAttenuation;
+            // halfVector for the infinite viewer: normalize the light
+            // direction, add the +Z eye vector, renormalize (the conformance
+            // reference computes exactly this from the position it set).
+            float h[3] = {light.position[0], light.position[1],
+                          light.position[2]};
+            float len = std::sqrt(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
+            if (len > 0.0f) {
+                h[0] /= len; h[1] /= len; h[2] /= len;
+            }
+            h[2] += 1.0f;
+            len = std::sqrt(h[0] * h[0] + h[1] * h[1] + h[2] * h[2]);
+            if (len > 0.0f) {
+                h[0] /= len; h[1] /= len; h[2] /= len;
+            }
+            out.lightHalfVector[l][0] = h[0];
+            out.lightHalfVector[l][1] = h[1];
+            out.lightHalfVector[l][2] = h[2];
+            out.lightHalfVector[l][3] = 1.0f;
+        }
+        const std::size_t units =
+            std::min<std::size_t>(texGenUnits.size(), 8);
+        for (std::size_t u = 0; u < units; ++u) {
+            for (std::size_t c = 0; c < 4; ++c) {
+                const auto& gen = texGenUnits[u][c];
+                copy4(out.eyePlanes[c][u], gen.eyePlane);
+                copy4(out.objectPlanes[c][u], gen.objectPlane);
+            }
+        }
+        out.pointParams[0] = state != nullptr
+            ? state->rasterState().pointSize
+            : 1.0f;
+        out.pointParams[1] = pointParams.sizeMin;
+        out.pointParams[2] = pointParams.sizeMax;
+        out.pointParams[3] = pointParams.fadeThresholdSize;
+        out.pointParams[4] = pointParams.distanceAttenuation[0];
+        out.pointParams[5] = pointParams.distanceAttenuation[1];
+        out.pointParams[6] = pointParams.distanceAttenuation[2];
+    }
+
     struct FixedFunctionTexGenCoord {
         GLenum mode = GL_EYE_LINEAR;
         float objectPlane[4] = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -49393,6 +49502,7 @@ static void setPipelineEmulationStageUniformSnapshot(
 //
 // OPT-7: uses the precomputed layout to avoid per-draw string comparisons.
 // The layout maps struct members directly to uniform locations.
+
 // Push synthesized fixed-function matrix uniform values into the
 // program's uniformValues map so the next buildStageUniformBuffer
 // pack picks them up. Reads from the per-context MatrixStateMirror
@@ -49472,7 +49582,8 @@ static bool pushSynthesizedMatrixUniforms(
     std::uint8_t legacyClipPlaneMask = 0,
     GLfloat depthRangeNear = 0.0f,
     GLfloat depthRangeFar = 1.0f,
-    const Matrix4* modelViewProjectionOverride = nullptr)
+    const Matrix4* modelViewProjectionOverride = nullptr,
+    const SynthesizedFixedFunctionState* ffState = nullptr)
 {
     bool changed = false;
     if (program.shaderDrawIDUniformLocation >= 0) {
@@ -49590,12 +49701,13 @@ static bool pushSynthesizedMatrixUniforms(
     if (slots.legacyClipPlanes >= 0) {
         std::array<GLfloat, kSynthesizedLegacyClipPlaneCount * 4> packed = {};
         if (legacyClipPlanes != nullptr) {
+            // The gl_ClipPlane uniform mirrors the stored plane equations
+            // for every index; the enable mask governs clipping, not the
+            // value a shader reads (built-in-uniform-state sets planes it
+            // never enables).
             for (unsigned int i = 0;
                  i < kSynthesizedLegacyClipPlaneCount;
                  ++i) {
-                if ((legacyClipPlaneMask & (1u << i)) == 0) {
-                    continue;
-                }
                 for (unsigned int component = 0; component < 4; ++component) {
                     packed[i * 4 + component] = static_cast<GLfloat>(
                         (*legacyClipPlanes)[i][component]);
@@ -49693,6 +49805,145 @@ static bool pushSynthesizedMatrixUniforms(
         changed |= assignSynthesizedUniformFloats(
             value, GL_FLOAT, 1, &fogEnd, 1);
     }
+    if (ffState != nullptr && slots.hasAnyFixedFunctionAggregate()) {
+        auto storeVec4 = [&](GLint loc, const float* v) {
+            if (loc < 0) return;
+            auto& value = program.uniformValues[loc];
+            changed |= assignSynthesizedUniformFloats(
+                value, GL_FLOAT_VEC4, 1, v, 4);
+        };
+        auto storeFloat = [&](GLint loc, float f) {
+            if (loc < 0) return;
+            auto& value = program.uniformValues[loc];
+            changed |= assignSynthesizedUniformFloats(
+                value, GL_FLOAT, 1, &f, 1);
+        };
+        auto storeVec4Array8 = [&](GLint loc, const float (*arr)[4]) {
+            if (loc < 0) return;
+            auto& value = program.uniformValues[loc];
+            changed |= assignSynthesizedUniformFloats(
+                value, GL_FLOAT_VEC4, 8, &arr[0][0], 32);
+        };
+        auto storeVec3Array8 = [&](GLint loc, const float (*arr)[3]) {
+            if (loc < 0) return;
+            auto& value = program.uniformValues[loc];
+            changed |= assignSynthesizedUniformFloats(
+                value, GL_FLOAT_VEC3, 8, &arr[0][0], 24);
+        };
+        auto storeFloatArray8 = [&](GLint loc, const float* arr) {
+            if (loc < 0) return;
+            auto& value = program.uniformValues[loc];
+            changed |= assignSynthesizedUniformFloats(
+                value, GL_FLOAT, 8, arr, 8);
+        };
+        auto transpose4 = [](const Matrix4& m) {
+            Matrix4 out;
+            for (std::size_t r = 0; r < 4; ++r) {
+                for (std::size_t c = 0; c < 4; ++c) {
+                    out.m[c * 4 + r] = m.m[r * 4 + c];
+                }
+            }
+            return out;
+        };
+        auto storeMat4Array8 = [&](GLint loc, auto&& makeMatrix) {
+            if (loc < 0) return;
+            std::array<GLfloat, kSynthesizedTextureMatrixCount * 16> packed = {};
+            for (unsigned int i = 0; i < kSynthesizedTextureMatrixCount; ++i) {
+                const Matrix4 m = makeMatrix(i);
+                std::memcpy(packed.data() + i * 16, m.m.data(),
+                            16 * sizeof(float));
+            }
+            auto& value = program.uniformValues[loc];
+            changed |= assignSynthesizedUniformFloats(
+                value, GL_FLOAT_MAT4,
+                static_cast<GLint>(kSynthesizedTextureMatrixCount),
+                packed.data(), packed.size());
+        };
+        storeMat4Array8(slots.textureMatrixTranspose, [&](unsigned int i) {
+            return transpose4(matrixState.textureMatrix(i));
+        });
+        storeMat4Array8(slots.textureMatrixInverse, [&](unsigned int i) {
+            return matrixState.textureMatrix(i).inverse();
+        });
+        storeMat4Array8(slots.textureMatrixInverseTranspose,
+                        [&](unsigned int i) {
+            return transpose4(matrixState.textureMatrix(i).inverse());
+        });
+        for (int m = 0; m < 4; ++m) {
+            storeVec4(slots.frontMaterial[static_cast<std::size_t>(m)],
+                      ffState->frontMaterial[m]);
+            storeVec4(slots.backMaterial[static_cast<std::size_t>(m)],
+                      ffState->backMaterial[m]);
+        }
+        storeFloat(slots.frontMaterial[4], ffState->frontShininess);
+        storeFloat(slots.backMaterial[4], ffState->backShininess);
+        // GL 2.1 §2.14.1: sceneColor = emission + ambient * lightModelAmbient,
+        // with alpha taken from the material's DIFFUSE alpha ("the value of A
+        // produced by lighting is the alpha value associated with d_cm") —
+        // Mesa and NVIDIA both do this and built-in-uniform-state checks it.
+        float sceneColor[4];
+        for (int c = 0; c < 3; ++c) {
+            sceneColor[c] = ffState->frontMaterial[3][c] +
+                            ffState->frontMaterial[0][c] *
+                                ffState->lightModelAmbient[c];
+        }
+        sceneColor[3] = ffState->frontMaterial[1][3];
+        storeVec4(slots.frontLightModelProductSceneColor, sceneColor);
+        for (int c = 0; c < 3; ++c) {
+            sceneColor[c] = ffState->backMaterial[3][c] +
+                            ffState->backMaterial[0][c] *
+                                ffState->lightModelAmbient[c];
+        }
+        sceneColor[3] = ffState->backMaterial[1][3];
+        storeVec4(slots.backLightModelProductSceneColor, sceneColor);
+        // Light products: material term times the light term componentwise,
+        // alpha taken from the MATERIAL term alone (Mesa/NVIDIA behavior,
+        // pinned by built-in-uniform-state).
+        for (int m = 0; m < 3; ++m) {
+            float product[8][4];
+            for (int l = 0; l < 8; ++l) {
+                for (int c = 0; c < 3; ++c) {
+                    product[l][c] = ffState->frontMaterial[m][c] *
+                                    ffState->lightVec4[m][l][c];
+                }
+                product[l][3] = ffState->frontMaterial[m][3];
+            }
+            storeVec4Array8(
+                slots.frontLightProduct[static_cast<std::size_t>(m)], product);
+            for (int l = 0; l < 8; ++l) {
+                for (int c = 0; c < 3; ++c) {
+                    product[l][c] = ffState->backMaterial[m][c] *
+                                    ffState->lightVec4[m][l][c];
+                }
+                product[l][3] = ffState->backMaterial[m][3];
+            }
+            storeVec4Array8(
+                slots.backLightProduct[static_cast<std::size_t>(m)], product);
+        }
+        for (int m = 0; m < 7; ++m) {
+            storeFloat(slots.pointParameters[static_cast<std::size_t>(m)],
+                       ffState->pointParams[m]);
+        }
+        for (int c = 0; c < 4; ++c) {
+            storeVec4Array8(slots.eyePlanes[static_cast<std::size_t>(c)],
+                            ffState->eyePlanes[c]);
+            storeVec4Array8(slots.objectPlanes[static_cast<std::size_t>(c)],
+                            ffState->objectPlanes[c]);
+        }
+        for (int f = 0; f < 4; ++f) {
+            storeVec4Array8(slots.lightSourceFields[static_cast<std::size_t>(f)],
+                            ffState->lightVec4[f]);
+        }
+        storeVec4Array8(slots.lightSourceFields[4], ffState->lightHalfVector);
+        storeVec3Array8(slots.lightSourceFields[5],
+                        ffState->lightSpotDirection);
+        for (int f = 0; f < 6; ++f) {
+            storeFloatArray8(
+                slots.lightSourceFields[static_cast<std::size_t>(f + 6)],
+                ffState->lightScalar[f]);
+        }
+    }
+
     if (slots.fogScale >= 0) {
         const GLfloat fogScale = 1.0f / (fogEnd - fogStart);
         auto& value = program.uniformValues[slots.fogScale];
@@ -49851,7 +50102,8 @@ static void prepareTranslatedDrawUniformBuffers(
     const char* path,
     GLfloat depthRangeNear = 0.0f,
     GLfloat depthRangeFar = 1.0f,
-    const Matrix4* modelViewProjectionOverride = nullptr)
+    const Matrix4* modelViewProjectionOverride = nullptr,
+    const SynthesizedFixedFunctionState* ffState = nullptr)
 {
     if (!program.uniformLayoutComputed) {
         computeStageUniformLayout(program.vertexUniformLayout,
@@ -49869,7 +50121,7 @@ static void prepareTranslatedDrawUniformBuffers(
             fogColor, fogDensity, fogStart, fogEnd,
             legacyClipPlanes, legacyClipPlaneMask,
             depthRangeNear, depthRangeFar,
-            modelViewProjectionOverride)) {
+            modelViewProjectionOverride, ffState)) {
         program.markUniformsDirty();
     }
 
@@ -52837,6 +53089,8 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
             uniformsForEmulationStage(program, 4));
     }
     if (!program.fragmentUniformLayout.empty()) {
+        SynthesizedFixedFunctionState synthesizedFfState;
+        fillSynthesizedFixedFunctionState(synthesizedFfState);
         if (pushSynthesizedMatrixUniforms(
                 program, matrixState,
                 state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE), 0, 0, 0,
@@ -52844,7 +53098,8 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
                 fog.color, fog.density, fog.start, fog.end,
                 nullptr, 0,
                 static_cast<GLfloat>(state->depthRange().nearValue),
-                static_cast<GLfloat>(state->depthRange().farValue))) {
+                static_cast<GLfloat>(state->depthRange().farValue),
+                nullptr, &synthesizedFfState)) {
             program.markUniformsDirty();
         }
         buildStageUniformBuffer(fragUniformScratch,
@@ -53493,6 +53748,8 @@ bool GLContext::Impl::tryMetalMeshGSDraw(GLProgramObject& program,
     thread_local std::vector<std::uint8_t> meshGsFragUniformScratch;
     thread_local std::vector<std::uint8_t> meshGsGeomUniformScratch;
     thread_local std::vector<GLProgramObject::UniformLayoutEntry> meshGsGeomUniformLayout;
+    SynthesizedFixedFunctionState synthesizedFfState;
+    fillSynthesizedFixedFunctionState(synthesizedFfState);
     if (pushSynthesizedMatrixUniforms(
             program, matrixState,
             state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE), 0, 0, 0,
@@ -53500,7 +53757,8 @@ bool GLContext::Impl::tryMetalMeshGSDraw(GLProgramObject& program,
             fog.color, fog.density, fog.start, fog.end,
             nullptr, 0,
             static_cast<GLfloat>(state->depthRange().nearValue),
-            static_cast<GLfloat>(state->depthRange().farValue))) {
+            static_cast<GLfloat>(state->depthRange().farValue),
+            nullptr, &synthesizedFfState)) {
         program.markUniformsDirty();
     }
     computeStageUniformLayout(meshGsGeomUniformLayout,
@@ -53659,6 +53917,8 @@ double GLContext::Impl::prepareBindingConstructionUniformBuffers(
             legacyClipPlaneMask |= static_cast<std::uint8_t>(1u << i);
         }
     }
+    SynthesizedFixedFunctionState synthesizedFfState;
+    fillSynthesizedFixedFunctionState(synthesizedFfState);
     prepareTranslatedDrawUniformBuffers(
         program, programName, matrixState,
         state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
@@ -53668,7 +53928,7 @@ double GLContext::Impl::prepareBindingConstructionUniformBuffers(
         drawID, info, label,
         static_cast<GLfloat>(state->depthRange().nearValue),
         static_cast<GLfloat>(state->depthRange().farValue),
-        modelViewProjectionOverride);
+        modelViewProjectionOverride, &synthesizedFfState);
     return bindingConstructionSizingProfile.enabled
         ? glDrawProfileElapsedUs(start, glDrawProfileNow())
         : 0.0;

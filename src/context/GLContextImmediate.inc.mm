@@ -1125,6 +1125,32 @@ void GLContext::setLightFloatCompat(GLenum light, GLenum pname, const GLfloat* p
     }
 }
 
+void GLContext::setPointParameterFloatCompat(GLenum pname,
+                                             const GLfloat* params) {
+    if (params == nullptr) {
+        return;
+    }
+    auto& point = impl_->pointParams;
+    switch (pname) {
+        case 0x8126:  // GL_POINT_SIZE_MIN
+            point.sizeMin = params[0];
+            return;
+        case 0x8127:  // GL_POINT_SIZE_MAX
+            point.sizeMax = params[0];
+            return;
+        case 0x8128:  // GL_POINT_FADE_THRESHOLD_SIZE
+            point.fadeThresholdSize = params[0];
+            return;
+        case 0x8129:  // GL_POINT_DISTANCE_ATTENUATION
+            point.distanceAttenuation[0] = params[0];
+            point.distanceAttenuation[1] = params[1];
+            point.distanceAttenuation[2] = params[2];
+            return;
+        default:
+            return;
+    }
+}
+
 void GLContext::setLightModelFloatCompat(GLenum pname, const GLfloat* params) {
     if (params == nullptr) {
         return;

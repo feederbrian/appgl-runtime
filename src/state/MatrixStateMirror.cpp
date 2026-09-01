@@ -242,18 +242,13 @@ Matrix4 Matrix4::normalFromModelView() const {
     // re-zero the unused row/column. Cheaper than writing a separate 3x3
     // inversion routine and produces identical results for affine
     // modelview matrices.
-    Matrix4 padded = Matrix4::identity();
-    padded.m[idx(0, 0)] = m[idx(0, 0)];
-    padded.m[idx(0, 1)] = m[idx(0, 1)];
-    padded.m[idx(0, 2)] = m[idx(0, 2)];
-    padded.m[idx(1, 0)] = m[idx(1, 0)];
-    padded.m[idx(1, 1)] = m[idx(1, 1)];
-    padded.m[idx(1, 2)] = m[idx(1, 2)];
-    padded.m[idx(2, 0)] = m[idx(2, 0)];
-    padded.m[idx(2, 1)] = m[idx(2, 1)];
-    padded.m[idx(2, 2)] = m[idx(2, 2)];
-
-    Matrix4 inv = padded.inverse();
+    // The reference implementations (Mesa, and piglit's
+    // compute_normal_matrix which built-in-matrix-state checks against)
+    // invert the FULL modelview and then take the upper 3x3 of the
+    // transpose. For affine matrices this equals inverting the 3x3
+    // submatrix; for a general matrix (the conformance test loads 16
+    // random floats) the two differ, so match the full-inverse form.
+    Matrix4 inv = inverse();
 
     Matrix4 out;
     out.m.fill(0.0f);

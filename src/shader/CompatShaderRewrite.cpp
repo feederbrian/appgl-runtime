@@ -1408,6 +1408,188 @@ bool usesLegacyColorBuiltinProfile(const std::string& source) {
     return effectiveArbCompatibilityEnabled(source);
 }
 
+bool rewriteIndexedInterfaceMemberAccess(
+    std::string& source,
+    std::string_view interfaceName,
+    std::string_view memberName,
+    std::string_view replacementArray);
+
+// Bridges the compat fixed-function uniform aggregates (materials, light
+// products, texture-matrix variants, point parameters, texgen planes,
+// clip planes, depth range) to appgl_* uniforms, appending the matching
+// declarations to `preamble`. Extracted verbatim from the
+// ARB_geometry_shader4 rewrite so the default-mode rewriter can share it;
+// every rewrite is identifier-gated, so running it after another pass has
+// already bridged a name is a no-op.
+void appendFixedFunctionAggregateBridges(std::string& source,
+                                         std::string& preamble)
+{
+    if (source.find("gl_DepthRange.") != std::string::npos) {
+        replaceLiteral(source, "gl_DepthRange.near",
+                       "appgl_DepthRangeNear");
+        replaceLiteral(source, "gl_DepthRange.far",
+                       "appgl_DepthRangeFar");
+        replaceLiteral(source, "gl_DepthRange.diff",
+                       "appgl_DepthRangeDiff");
+        preamble +=
+            "uniform float appgl_DepthRangeNear;\n"
+            "uniform float appgl_DepthRangeFar;\n"
+            "uniform float appgl_DepthRangeDiff;\n";
+    }
+    auto bridgeUniform = [&](const char* legacyName,
+                             const char* replacement,
+                             const char* declaration) {
+        if (!containsCodeIdentifier(source, legacyName)) return false;
+        replaceCodeIdentifier(source, legacyName, replacement);
+        preamble += declaration;
+        return true;
+    };
+    replaceCodeIdentifier(source, "gl_ModelViewMatrixInverseTranspose",
+                          "transpose(gl_ModelViewMatrixInverse)");
+    replaceCodeIdentifier(source, "gl_ProjectionMatrixInverseTranspose",
+                          "transpose(gl_ProjectionMatrixInverse)");
+    replaceCodeIdentifier(source,
+                          "gl_ModelViewProjectionMatrixInverseTranspose",
+                          "transpose(gl_ModelViewProjectionMatrixInverse)");
+    replaceCodeIdentifier(source, "gl_ModelViewMatrixTranspose",
+                          "transpose(gl_ModelViewMatrix)");
+    replaceCodeIdentifier(source, "gl_ProjectionMatrixTranspose",
+                          "transpose(gl_ProjectionMatrix)");
+    replaceCodeIdentifier(source, "gl_ModelViewProjectionMatrixTranspose",
+                          "transpose(gl_ModelViewProjectionMatrix)");
+    bridgeUniform("gl_TextureMatrixInverseTranspose",
+                  "appgl_TextureMatrixInverseTranspose",
+                  "uniform mat4 appgl_TextureMatrixInverseTranspose[8];\n");
+    bridgeUniform("gl_TextureMatrixTranspose", "appgl_TextureMatrixTranspose",
+                  "uniform mat4 appgl_TextureMatrixTranspose[8];\n");
+    bridgeUniform("gl_TextureMatrixInverse", "appgl_TextureMatrixInverse",
+                  "uniform mat4 appgl_TextureMatrixInverse[8];\n");
+    bridgeUniform("gl_NormalScale", "appgl_NormalScale",
+                  "uniform float appgl_NormalScale;\n");
+    // Uses the same uniform the vertex-side clip-plane synthesis binds,
+    // so the existing slot and draw-time push cover both stages.
+    bridgeUniform("gl_ClipPlane", "appgl_LegacyClipPlanes",
+                  "uniform vec4 appgl_LegacyClipPlanes[8];\n");
+    // gl_Point.* / material / product aggregates flatten to basic-type
+    // uniforms (the gl_Fog / gl_LightSource shape) so the GLSL uniform
+    // scanner, the SPIR-V default-block layout and the draw-time push all
+    // see ordinary vec4/float entries. Longer member names replace first
+    // so `gl_Point.size` cannot eat the prefix of `gl_Point.sizeMin`.
+    auto bridgeMemberUniform = [&](const char* memberExpr,
+                                   const char* replacement,
+                                   const char* declaration) {
+        if (source.find(memberExpr) == std::string::npos) return;
+        replaceLiteral(source, memberExpr, replacement);
+        preamble += declaration;
+    };
+    bridgeMemberUniform("gl_Point.distanceQuadraticAttenuation",
+                        "appgl_PointDistanceQuadraticAttenuation",
+                        "uniform float appgl_PointDistanceQuadraticAttenuation;\n");
+    bridgeMemberUniform("gl_Point.distanceLinearAttenuation",
+                        "appgl_PointDistanceLinearAttenuation",
+                        "uniform float appgl_PointDistanceLinearAttenuation;\n");
+    bridgeMemberUniform("gl_Point.distanceConstantAttenuation",
+                        "appgl_PointDistanceConstantAttenuation",
+                        "uniform float appgl_PointDistanceConstantAttenuation;\n");
+    bridgeMemberUniform("gl_Point.fadeThresholdSize",
+                        "appgl_PointFadeThresholdSize",
+                        "uniform float appgl_PointFadeThresholdSize;\n");
+    bridgeMemberUniform("gl_Point.sizeMin", "appgl_PointSizeMin",
+                        "uniform float appgl_PointSizeMin;\n");
+    bridgeMemberUniform("gl_Point.sizeMax", "appgl_PointSizeMax",
+                        "uniform float appgl_PointSizeMax;\n");
+    bridgeMemberUniform("gl_Point.size", "appgl_PointSize",
+                        "uniform float appgl_PointSize;\n");
+    for (const char* face : {"Front", "Back"}) {
+        const std::string glName = std::string("gl_") + face + "Material.";
+        const std::string apName = std::string("appgl_") + face + "Material";
+        struct Member { const char* name; const char* cap; const char* type; };
+        static const Member kMembers[] = {
+            {"ambient", "Ambient", "vec4"},
+            {"diffuse", "Diffuse", "vec4"},
+            {"specular", "Specular", "vec4"},
+            {"emission", "Emission", "vec4"},
+            {"shininess", "Shininess", "float"},
+        };
+        for (const Member& m : kMembers) {
+            const std::string expr = glName + m.name;
+            if (source.find(expr) == std::string::npos) continue;
+            const std::string repl = apName + m.cap;
+            replaceLiteral(source, expr.c_str(), repl.c_str());
+            preamble += std::string("uniform ") + m.type + " " + repl + ";\n";
+        }
+        const std::string glProduct =
+            std::string("gl_") + face + "LightModelProduct.sceneColor";
+        if (source.find(glProduct) != std::string::npos) {
+            const std::string repl =
+                std::string("appgl_") + face + "LightModelProductSceneColor";
+            replaceLiteral(source, glProduct.c_str(), repl.c_str());
+            preamble += "uniform vec4 " + repl + ";\n";
+        }
+        const std::string glLp = std::string("gl_") + face + "LightProduct";
+        for (const char* member : {"ambient", "diffuse", "specular"}) {
+            std::string cap = member;
+            cap[0] = static_cast<char>(std::toupper(
+                static_cast<unsigned char>(cap[0])));
+            const std::string repl =
+                std::string("appgl_") + face + "LightProduct" + cap;
+            if (rewriteIndexedInterfaceMemberAccess(
+                    source, glLp.c_str(), member, repl.c_str())) {
+                preamble += "uniform vec4 " + repl + "[8];\n";
+            }
+        }
+    }
+    bridgeUniform("gl_EyePlaneS", "appgl_EyePlaneS",
+                  "uniform vec4 appgl_EyePlaneS[8];\n");
+    bridgeUniform("gl_EyePlaneT", "appgl_EyePlaneT",
+                  "uniform vec4 appgl_EyePlaneT[8];\n");
+    bridgeUniform("gl_EyePlaneR", "appgl_EyePlaneR",
+                  "uniform vec4 appgl_EyePlaneR[8];\n");
+    bridgeUniform("gl_EyePlaneQ", "appgl_EyePlaneQ",
+                  "uniform vec4 appgl_EyePlaneQ[8];\n");
+    bridgeUniform("gl_ObjectPlaneS", "appgl_ObjectPlaneS",
+                  "uniform vec4 appgl_ObjectPlaneS[8];\n");
+    bridgeUniform("gl_ObjectPlaneT", "appgl_ObjectPlaneT",
+                  "uniform vec4 appgl_ObjectPlaneT[8];\n");
+    bridgeUniform("gl_ObjectPlaneR", "appgl_ObjectPlaneR",
+                  "uniform vec4 appgl_ObjectPlaneR[8];\n");
+    bridgeUniform("gl_ObjectPlaneQ", "appgl_ObjectPlaneQ",
+                  "uniform vec4 appgl_ObjectPlaneQ[8];\n");
+}
+
+// Scan used by the default-mode rewriter to decide whether the bridge
+// pass (and therefore a rewrite) is needed at all. Lists only the names
+// the default-mode rewriter does NOT already handle elsewhere -- the
+// clip-plane/depth-range/normal-scale/matrix-transpose surfaces have
+// their own paths and must not force didRewrite on their own.
+bool sourceReferencesFixedFunctionAggregates(const std::string& source)
+{
+    static const char* kNames[] = {
+        // The vertex-side default path has its own clip-plane synthesis;
+        // a fragment shader reading gl_ClipPlane only reaches it here.
+        "gl_ClipPlane",
+        "gl_TextureMatrixInverseTranspose",
+        "gl_TextureMatrixTranspose",
+        "gl_TextureMatrixInverse",
+        "gl_Point",
+        "gl_FrontMaterial",
+        "gl_BackMaterial",
+        "gl_FrontLightModelProduct",
+        "gl_BackLightModelProduct",
+        "gl_FrontLightProduct",
+        "gl_BackLightProduct",
+        "gl_EyePlaneS", "gl_EyePlaneT", "gl_EyePlaneR", "gl_EyePlaneQ",
+        "gl_ObjectPlaneS", "gl_ObjectPlaneT", "gl_ObjectPlaneR",
+        "gl_ObjectPlaneQ",
+    };
+    for (const char* name : kNames) {
+        if (containsCodeIdentifier(source, name)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool stripArbCompatibilityDirectives(std::string& source) {
     const std::string masked = maskCommentsAndStrings(source);
     bool changed = false;
@@ -3141,138 +3323,8 @@ GeometryShader4RewriteResult rewriteGeometryShader4Source(
     // through rewriteCompatShader; declare the remaining aggregate surfaces
     // only when this geometry source actually references them.
     std::string geometryCompatibilityPreamble;
-    if (result.source.find("gl_DepthRange.") != std::string::npos) {
-        replaceLiteral(result.source, "gl_DepthRange.near",
-                       "appgl_DepthRangeNear");
-        replaceLiteral(result.source, "gl_DepthRange.far",
-                       "appgl_DepthRangeFar");
-        replaceLiteral(result.source, "gl_DepthRange.diff",
-                       "appgl_DepthRangeDiff");
-        geometryCompatibilityPreamble +=
-            "uniform float appgl_DepthRangeNear;\n"
-            "uniform float appgl_DepthRangeFar;\n"
-            "uniform float appgl_DepthRangeDiff;\n";
-    }
-    auto bridgeUniform = [&](const char* legacyName,
-                             const char* replacement,
-                             const char* declaration) {
-        if (!containsCodeIdentifier(result.source, legacyName)) return false;
-        replaceCodeIdentifier(result.source, legacyName, replacement);
-        geometryCompatibilityPreamble += declaration;
-        return true;
-    };
-    replaceCodeIdentifier(result.source, "gl_ModelViewMatrixInverseTranspose",
-                          "transpose(gl_ModelViewMatrixInverse)");
-    replaceCodeIdentifier(result.source, "gl_ProjectionMatrixInverseTranspose",
-                          "transpose(gl_ProjectionMatrixInverse)");
-    replaceCodeIdentifier(result.source,
-                          "gl_ModelViewProjectionMatrixInverseTranspose",
-                          "transpose(gl_ModelViewProjectionMatrixInverse)");
-    replaceCodeIdentifier(result.source, "gl_ModelViewMatrixTranspose",
-                          "transpose(gl_ModelViewMatrix)");
-    replaceCodeIdentifier(result.source, "gl_ProjectionMatrixTranspose",
-                          "transpose(gl_ProjectionMatrix)");
-    replaceCodeIdentifier(result.source, "gl_ModelViewProjectionMatrixTranspose",
-                          "transpose(gl_ModelViewProjectionMatrix)");
-    bridgeUniform("gl_TextureMatrixInverseTranspose",
-                  "appgl_TextureMatrixInverseTranspose",
-                  "uniform mat4 appgl_TextureMatrixInverseTranspose[8];\n");
-    bridgeUniform("gl_TextureMatrixTranspose", "appgl_TextureMatrixTranspose",
-                  "uniform mat4 appgl_TextureMatrixTranspose[8];\n");
-    bridgeUniform("gl_TextureMatrixInverse", "appgl_TextureMatrixInverse",
-                  "uniform mat4 appgl_TextureMatrixInverse[8];\n");
-    bridgeUniform("gl_NormalScale", "appgl_NormalScale",
-                  "uniform float appgl_NormalScale;\n");
-    bridgeUniform("gl_ClipPlane", "appgl_ClipPlane",
-                  "uniform vec4 appgl_ClipPlane[8];\n");
-    if (bridgeUniform("gl_Point", "appgl_Point",
-                      "uniform AppGLPointParameters appgl_Point;\n")) {
-        geometryCompatibilityPreamble.insert(
-            0,
-            "struct AppGLPointParameters { float size; float sizeMin; "
-            "float sizeMax; float fadeThresholdSize; "
-            "float distanceConstantAttenuation; "
-            "float distanceLinearAttenuation; "
-            "float distanceQuadraticAttenuation; };\n");
-    }
-    const bool usesFrontMaterial = containsCodeIdentifier(
-        result.source, "gl_FrontMaterial");
-    const bool usesBackMaterial = containsCodeIdentifier(
-        result.source, "gl_BackMaterial");
-    if (usesFrontMaterial || usesBackMaterial) {
-        geometryCompatibilityPreamble +=
-            "struct AppGLMaterialParameters { vec4 emission; vec4 ambient; "
-            "vec4 diffuse; vec4 specular; float shininess; };\n";
-        if (usesFrontMaterial) {
-            replaceCodeIdentifier(result.source, "gl_FrontMaterial",
-                                  "appgl_FrontMaterial");
-            geometryCompatibilityPreamble +=
-                "uniform AppGLMaterialParameters appgl_FrontMaterial;\n";
-        }
-        if (usesBackMaterial) {
-            replaceCodeIdentifier(result.source, "gl_BackMaterial",
-                                  "appgl_BackMaterial");
-            geometryCompatibilityPreamble +=
-                "uniform AppGLMaterialParameters appgl_BackMaterial;\n";
-        }
-    }
-    const bool usesFrontLightModelProduct = containsCodeIdentifier(
-        result.source, "gl_FrontLightModelProduct");
-    const bool usesBackLightModelProduct = containsCodeIdentifier(
-        result.source, "gl_BackLightModelProduct");
-    if (usesFrontLightModelProduct || usesBackLightModelProduct) {
-        geometryCompatibilityPreamble +=
-            "struct AppGLLightModelProducts { vec4 sceneColor; };\n";
-        if (usesFrontLightModelProduct) {
-            replaceCodeIdentifier(result.source, "gl_FrontLightModelProduct",
-                                  "appgl_FrontLightModelProduct");
-            geometryCompatibilityPreamble +=
-                "uniform AppGLLightModelProducts appgl_FrontLightModelProduct;\n";
-        }
-        if (usesBackLightModelProduct) {
-            replaceCodeIdentifier(result.source, "gl_BackLightModelProduct",
-                                  "appgl_BackLightModelProduct");
-            geometryCompatibilityPreamble +=
-                "uniform AppGLLightModelProducts appgl_BackLightModelProduct;\n";
-        }
-    }
-    const bool usesFrontLightProduct = containsCodeIdentifier(
-        result.source, "gl_FrontLightProduct");
-    const bool usesBackLightProduct = containsCodeIdentifier(
-        result.source, "gl_BackLightProduct");
-    if (usesFrontLightProduct || usesBackLightProduct) {
-        geometryCompatibilityPreamble +=
-            "struct AppGLLightProducts { vec4 ambient; vec4 diffuse; "
-            "vec4 specular; };\n";
-        if (usesFrontLightProduct) {
-            replaceCodeIdentifier(result.source, "gl_FrontLightProduct",
-                                  "appgl_FrontLightProduct");
-            geometryCompatibilityPreamble +=
-                "uniform AppGLLightProducts appgl_FrontLightProduct[8];\n";
-        }
-        if (usesBackLightProduct) {
-            replaceCodeIdentifier(result.source, "gl_BackLightProduct",
-                                  "appgl_BackLightProduct");
-            geometryCompatibilityPreamble +=
-                "uniform AppGLLightProducts appgl_BackLightProduct[8];\n";
-        }
-    }
-    bridgeUniform("gl_EyePlaneS", "appgl_EyePlaneS",
-                  "uniform vec4 appgl_EyePlaneS[8];\n");
-    bridgeUniform("gl_EyePlaneT", "appgl_EyePlaneT",
-                  "uniform vec4 appgl_EyePlaneT[8];\n");
-    bridgeUniform("gl_EyePlaneR", "appgl_EyePlaneR",
-                  "uniform vec4 appgl_EyePlaneR[8];\n");
-    bridgeUniform("gl_EyePlaneQ", "appgl_EyePlaneQ",
-                  "uniform vec4 appgl_EyePlaneQ[8];\n");
-    bridgeUniform("gl_ObjectPlaneS", "appgl_ObjectPlaneS",
-                  "uniform vec4 appgl_ObjectPlaneS[8];\n");
-    bridgeUniform("gl_ObjectPlaneT", "appgl_ObjectPlaneT",
-                  "uniform vec4 appgl_ObjectPlaneT[8];\n");
-    bridgeUniform("gl_ObjectPlaneR", "appgl_ObjectPlaneR",
-                  "uniform vec4 appgl_ObjectPlaneR[8];\n");
-    bridgeUniform("gl_ObjectPlaneQ", "appgl_ObjectPlaneQ",
-                  "uniform vec4 appgl_ObjectPlaneQ[8];\n");
+    appendFixedFunctionAggregateBridges(result.source,
+                                        geometryCompatibilityPreamble);
 
     auto inputToken = [](GLenum type) -> const char* {
         switch (type) {
@@ -3755,6 +3807,14 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     // scan operates on the original source (pre-rewrite) so the later
     // source-text rewrites don't race the detection.
     LegacyCompatUsage& legacy = result.legacy;
+    // Fixed-function uniform aggregates (gl_FrontMaterial, gl_Point,
+    // gl_TextureMatrixTranspose, texgen planes, ...) historically bridged
+    // only on the ARB_geometry_shader4 path. Version/profile-gated: bare
+    // 1.40+ core sources must keep failing to compile on these names
+    // (the glsl-1.40 expected-FAIL parser rows rely on it).
+    const bool usesFfAggregates =
+        usesLegacyColorBuiltinProfile(result.source) &&
+        sourceReferencesFixedFunctionAggregates(result.source);
     legacy.hadVarying = containsIdentifier(source, "varying");
     legacy.usesFtransform =
         isVertex && usesLegacyCompatProfile(result.source) &&
@@ -4311,7 +4371,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     const bool needPreamble = result.usage.any() || legacy.any();
     const bool didAnyRewrite =
         result.wasCompatProfile || legacy.upgradedVersion || needPreamble ||
-        didAdvancedBlendFixup;
+        didAdvancedBlendFixup || usesFfAggregates;
     // ---- 3b. Unconditional CTS fixups — run before early-return ----------
     // `sampler` is used as a plain variable name in CTS shaders (e.g.
     // `uniform usampler2DArray sampler;`). glslang rejects it as a
@@ -4815,6 +4875,16 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         versionStart = newVersionStart;
     }
 
+    // Bridge the fixed-function uniform aggregates after every other
+    // rewrite: each bridge is identifier-gated, so names another pass has
+    // already handled (clip planes, depth range, matrix transposes) no-op
+    // here and only the GS4-only surface is picked up.
+    std::string ffAggregatePreamble;
+    if (usesFfAggregates) {
+        appendFixedFunctionAggregateBridges(result.source,
+                                            ffAggregatePreamble);
+    }
+
     // ---- 5. Build preamble -----------------------------------------------
     std::string preamble;
     preamble.reserve(2048);
@@ -5315,6 +5385,8 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     }
 
     // ---- 6. Inject preamble ----------------------------------------------
+    preamble.append(ffAggregatePreamble);
+
     // The preamble must come AFTER `#version` (GLSL forbids any non-
     // whitespace before `#version`) and after the contiguous initial
     // `#extension` block (GLSL requires extension directives to precede
@@ -5649,5 +5721,6 @@ bool validateStructMemberQualifiers(std::string_view source,
     errorMessage.clear();
     return true;
 }
+
 
 }  // namespace appgl

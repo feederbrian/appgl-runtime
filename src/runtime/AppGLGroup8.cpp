@@ -1299,12 +1299,24 @@ static void APIENTRY glPointParameterf(GLenum pname, GLfloat param) {
         if (auto* ctx = currentContextOrNull()) {
             (void)ctx->setPointSpriteCoordOrigin(static_cast<GLenum>(static_cast<GLint>(param)));
         }
+        return;
+    }
+    if (auto* ctx = currentContextOrNull()) {
+        const GLfloat values[3] = {param, param, param};
+        ctx->setPointParameterFloatCompat(pname, values);
     }
 }
 
 static void APIENTRY glPointParameterfv(GLenum pname, const GLfloat *params) {
-    if (pname == GL_POINT_SPRITE_COORD_ORIGIN && params != nullptr) {
+    if (params == nullptr) {
+        return;
+    }
+    if (pname == GL_POINT_SPRITE_COORD_ORIGIN) {
         glPointParameterf(pname, params[0]);
+        return;
+    }
+    if (auto* ctx = currentContextOrNull()) {
+        ctx->setPointParameterFloatCompat(pname, params);
     }
 }
 

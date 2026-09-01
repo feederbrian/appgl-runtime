@@ -15,6 +15,8 @@
 #include "MetalMemoryPressure.h"
 #include "MetalResourceResidency.h"
 
+struct SynthesizedFixedFunctionState;  // defined in GLContext.mm
+
 namespace appgl {
 
 class GLCapabilities;
@@ -760,6 +762,7 @@ public:
     void setFogFloat(GLenum pname, GLfloat value);
     void setFogFloatVector(GLenum pname, const GLfloat* params);
     void setLightFloatCompat(GLenum light, GLenum pname, const GLfloat* params);
+    void setPointParameterFloatCompat(GLenum pname, const GLfloat* params);
     void setLightModelFloatCompat(GLenum pname, const GLfloat* params);
     void setNormalCompat(GLfloat x, GLfloat y, GLfloat z);
     void setClipPlaneCompat(GLenum plane, const GLdouble* equation);

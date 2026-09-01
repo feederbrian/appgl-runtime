@@ -1035,6 +1035,50 @@ struct GLSynthesizedMatrixSlots {
     // gl_NormalScale — derived from the normal matrix, not a separate
     // piece of tracked state.
     GLint normalScale = -1;
+    // Fixed-function uniform aggregates bridged by
+    // appendFixedFunctionAggregateBridges (P4): texture-matrix variants,
+    // materials, light-model/light products, point parameters, texgen
+    // planes and the per-field gl_LightSource arrays.
+    GLint textureMatrixTranspose = -1;
+    GLint textureMatrixInverse = -1;
+    GLint textureMatrixInverseTranspose = -1;
+    // ambient, diffuse, specular, emission, shininess
+    std::array<GLint, 5> frontMaterial{{-1, -1, -1, -1, -1}};
+    std::array<GLint, 5> backMaterial{{-1, -1, -1, -1, -1}};
+    GLint frontLightModelProductSceneColor = -1;
+    GLint backLightModelProductSceneColor = -1;
+    // ambient, diffuse, specular — each a vec4[8] array uniform base.
+    std::array<GLint, 3> frontLightProduct{{-1, -1, -1}};
+    std::array<GLint, 3> backLightProduct{{-1, -1, -1}};
+    // size, sizeMin, sizeMax, fadeThresholdSize, distanceConstantAttenuation,
+    // distanceLinearAttenuation, distanceQuadraticAttenuation
+    std::array<GLint, 7> pointParameters{{-1, -1, -1, -1, -1, -1, -1}};
+    // S, T, R, Q
+    std::array<GLint, 4> eyePlanes{{-1, -1, -1, -1}};
+    std::array<GLint, 4> objectPlanes{{-1, -1, -1, -1}};
+    // ambient, diffuse, specular, position, halfVector, spotDirection,
+    // spotExponent, spotCutoff, spotCosCutoff, constantAttenuation,
+    // linearAttenuation, quadraticAttenuation — each an [8] array uniform.
+    std::array<GLint, 12> lightSourceFields{
+        {-1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1, -1}};
+
+    bool hasAnyFixedFunctionAggregate() const {
+        if (textureMatrixTranspose >= 0 || textureMatrixInverse >= 0 ||
+            textureMatrixInverseTranspose >= 0 ||
+            frontLightModelProductSceneColor >= 0 ||
+            backLightModelProductSceneColor >= 0) {
+            return true;
+        }
+        for (GLint s : frontMaterial) if (s >= 0) return true;
+        for (GLint s : backMaterial) if (s >= 0) return true;
+        for (GLint s : frontLightProduct) if (s >= 0) return true;
+        for (GLint s : backLightProduct) if (s >= 0) return true;
+        for (GLint s : pointParameters) if (s >= 0) return true;
+        for (GLint s : eyePlanes) if (s >= 0) return true;
+        for (GLint s : objectPlanes) if (s >= 0) return true;
+        for (GLint s : lightSourceFields) if (s >= 0) return true;
+        return false;
+    }
 
     bool hasAny() const {
         return modelView >= 0 || projection >= 0 || modelViewProjection >= 0 ||
@@ -1044,7 +1088,8 @@ struct GLSynthesizedMatrixSlots {
                fogColor >= 0 || fogDensity >= 0 || fogStart >= 0 ||
                fogEnd >= 0 || fogScale >= 0 || legacyClipPlanes >= 0 ||
                vertexProgramTwoSide >= 0 || depthRangeNear >= 0 ||
-               depthRangeFar >= 0 || depthRangeDiff >= 0 || normalScale >= 0;
+               depthRangeFar >= 0 || depthRangeDiff >= 0 ||
+               normalScale >= 0 || hasAnyFixedFunctionAggregate();
     }
 };
 
