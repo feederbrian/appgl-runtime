@@ -782,6 +782,7 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
     // We need a writable pointer and the ability to invalidate the Metal texture.
     GLTextureObject* dstTex = nullptr;
     GLRenderbufferObject* dstRB = nullptr;
+    bool dstRbShadowWasFullyValid = false;
     GLTextureImageLevel* dstImg = nullptr;
     CopyImageTextureOperand dstOperand;
 
@@ -893,6 +894,10 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
     } else {
         dstRB = impl_->objects->renderbuffers().get(dstName);
         if (!dstRB || !dstRB->storageDefined) { pushError(GL_INVALID_VALUE); return false; }
+        // P6: remember whether the whole shadow was valid BEFORE the copy —
+        // the epilogue may grant shadow authority only in that case.
+        dstRbShadowWasFullyValid = dstRB->colorShadowAuthoritative ||
+                                   dstRB->rgba8ShadowClearPending;
         impl_->materializeRenderbufferRGBA8Clear(*dstRB);
         dstImgW = dstRB->width;
         dstImgH = dstRB->height;
@@ -950,6 +955,11 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
         }
     }
     bool dstFramebufferYFlipped = false;
+    bool dstRbTookNativeArm = false;
+    if (dstRB != nullptr) {
+        dstRbTookNativeArm =
+            dstRB->nativeBpp > 0 && !dstRB->nativeData.empty();
+    }
     if (dstImg != nullptr) {
         dstFramebufferYFlipped = dstImg->framebufferYFlipped;
     } else if (dstRB != nullptr) {
@@ -1240,7 +1250,99 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
         }
     }
     if (dstRB) {
-        dstRB->instantiated = false;
+        // P6: finish the destination renderbuffer's CPU shadow instead of
+        // de-instantiating the RB (that flag's readers are validation-side
+        // and clearing it broke glIsRenderbuffer-family queries on copy
+        // destinations). Rows were written in the dst's own storage
+        // orientation, so the coverage rect converts through the same flip.
+        const GLint copyMinX = dstX;
+        const GLint copyMaxX = dstX + srcWidth;
+        const GLint storageMinY = dstFramebufferYFlipped
+            ? dstImgH - (dstY + srcHeight)
+            : dstY;
+        const GLint storageMaxY = storageMinY + srcHeight;
+        if (dstRbShadowWasFullyValid) {
+            dstRB->colorShadowAuthoritative = true;
+            impl_->clearRenderbufferColorShadowCoverage(*dstRB);
+        } else {
+            impl_->markRenderbufferColorShadowCoverage(
+                *dstRB, copyMinX, copyMaxX, storageMinY, storageMaxY);
+        }
+        // Keep the two shadow arms coherent over the copied rect so the
+        // RGBA8 readback path cannot serve rows the copy wrote only into
+        // the native arm (and vice versa).
+        if (dstRbTookNativeArm && !dstRB->rgba8.empty() &&
+            dstRB->nativeBpp == 4) {
+            for (GLint y = storageMinY; y < storageMaxY; ++y) {
+                if (y < 0 || y >= dstRB->height) continue;
+                const std::size_t off =
+                    (static_cast<std::size_t>(y) * dstRB->width +
+                     static_cast<std::size_t>(std::max<GLint>(copyMinX, 0))) *
+                    4u;
+                const std::size_t bytes = static_cast<std::size_t>(
+                    std::min<GLint>(copyMaxX, dstRB->width) -
+                    std::max<GLint>(copyMinX, 0)) * 4u;
+                if (off + bytes <= dstRB->rgba8.size() &&
+                    off + bytes <= dstRB->nativeData.size()) {
+                    std::memcpy(dstRB->rgba8.data() + off,
+                                dstRB->nativeData.data() + off, bytes);
+                }
+            }
+        } else if (!dstRbTookNativeArm && !dstRB->nativeData.empty() &&
+                   dstRB->nativeBpp == 4) {
+            for (GLint y = storageMinY; y < storageMaxY; ++y) {
+                if (y < 0 || y >= dstRB->height) continue;
+                const std::size_t off =
+                    (static_cast<std::size_t>(y) * dstRB->width +
+                     static_cast<std::size_t>(std::max<GLint>(copyMinX, 0))) *
+                    4u;
+                const std::size_t bytes = static_cast<std::size_t>(
+                    std::min<GLint>(copyMaxX, dstRB->width) -
+                    std::max<GLint>(copyMinX, 0)) * 4u;
+                if (off + bytes <= dstRB->rgba8.size() &&
+                    off + bytes <= dstRB->nativeData.size()) {
+                    std::memcpy(dstRB->nativeData.data() + off,
+                                dstRB->rgba8.data() + off, bytes);
+                }
+            }
+        }
+        // Push the copied rect to an existing GPU texture so readFBOColorNative
+        // and GPU consumers observe the copy.
+        if (dstRB->metalTexture != nullptr && !dstRB->rgba8.empty()) {
+            id<MTLTexture> metalTex =
+                (__bridge id<MTLTexture>)dstRB->metalTexture;
+            if (metalTex.textureType == MTLTextureType2D &&
+                metalTex.sampleCount == 1 &&
+                (metalTex.pixelFormat == MTLPixelFormatRGBA8Unorm ||
+                 metalTex.pixelFormat == MTLPixelFormatRGBA8Unorm_sRGB)) {
+                const GLint upMinX = std::max<GLint>(copyMinX, 0);
+                const GLint upMaxX = std::min<GLint>(copyMaxX, dstRB->width);
+                const GLint upMinY = std::max<GLint>(storageMinY, 0);
+                const GLint upMaxY =
+                    std::min<GLint>(storageMaxY, dstRB->height);
+                const std::size_t needed =
+                    static_cast<std::size_t>(dstRB->width) *
+                    static_cast<std::size_t>(dstRB->height) * 4u;
+                if (upMinX < upMaxX && upMinY < upMaxY &&
+                    dstRB->rgba8.size() >= needed) {
+                    for (GLint y = upMinY; y < upMaxY; ++y) {
+                        const MTLRegion rowRegion = MTLRegionMake2D(
+                            static_cast<NSUInteger>(upMinX),
+                            static_cast<NSUInteger>(y),
+                            static_cast<NSUInteger>(upMaxX - upMinX), 1);
+                        [metalTex replaceRegion:rowRegion
+                                    mipmapLevel:0
+                                      withBytes:dstRB->rgba8.data() +
+                                          (static_cast<std::size_t>(y) *
+                                               dstRB->width +
+                                           static_cast<std::size_t>(upMinX)) *
+                                              4u
+                                    bytesPerRow:static_cast<NSUInteger>(
+                                        dstRB->width) * 4u];
+                    }
+                }
+            }
+        }
     }
     impl_->markGpuResourceWrites({
         {dstIsTex ? Impl::GpuResourceAccess::Kind::Texture
