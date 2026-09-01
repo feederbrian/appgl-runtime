@@ -63,6 +63,14 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "GL_ARB_texture_rg",
             "advertise-arb-texture-rg",
             "APPGL_ADVERTISE_ARB_TEXTURE_RG"),
+        // Default TRUE: the SPIR-V intake (glShaderBinary +
+        // glSpecializeShader + the default-block repack at link) is
+        // implemented; the flag keeps de-advertisement measurable.
+        resolveAdvertisingFlag(
+            "GL_ARB_gl_spirv",
+            "advertise-arb-gl-spirv",
+            "APPGL_ADVERTISE_ARB_GL_SPIRV",
+            true),
         resolveAdvertisingFlag(
             "GL_ARB_direct_state_access",
             "advertise-arb-direct-state-access",

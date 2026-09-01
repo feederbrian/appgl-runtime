@@ -238,6 +238,835 @@ void scanDefaultBlockUniformUsage(
     }
 }
 
+// ── ARB_gl_spirv default-block repack ────────────────────────────────
+// User SPIR-V declares default-block uniforms as bare UniformConstant
+// globals carrying Location decorations — a shape nothing downstream
+// understands: reflect() walks only uniform_buffers looking for the
+// glslang-synthesized `_DefaultUniforms` block, and CompilerMSL emits
+// bare UniformConstants as per-uniform entry arguments on colliding
+// buffer slots. Rather than teach every consumer a new resource class,
+// normalize at intake: repack the bare uniforms into one synthetic
+// `_DefaultUniforms` Block (std140 offsets, member names copied when
+// present, EMPTY when the module is name-stripped — the CTS
+// state-queries case asserts ACTIVE_UNIFORM_MAX_LENGTH == 1 for
+// stripped modules, so no name may ever be invented) and record a side
+// table memberIndex → {location, initializer} for the link.
+// Idempotent: a module with no repack candidates returns false
+// unchanged, so re-entry through the TF-relink stash path is safe.
+struct SpirvRepackedUniform {
+    std::string name;          // empty when the module carries no OpName
+    GLint location = -1;       // -1: module carried no Location decoration
+    // Flattened initializer constant, 32-bit words in declaration order
+    // (doubles contribute two words per component). Empty: no initializer.
+    std::vector<std::uint32_t> initWords;
+    bool initIsDouble = false;
+};
+
+bool repackSpirvPlainUniformsIntoDefaultBlock(
+    std::vector<std::uint32_t>& spirv,
+    std::vector<SpirvRepackedUniform>& sideTable,
+    std::string* diag) {
+    constexpr std::uint32_t kMagic = 0x07230203u;
+    if (spirv.size() < 5 || spirv[0] != kMagic) return false;
+
+    constexpr std::uint16_t kOpName = 5;
+    constexpr std::uint16_t kOpMemberName = 6;
+    constexpr std::uint16_t kOpEntryPoint = 15;
+    constexpr std::uint16_t kOpTypeBool = 20;
+    constexpr std::uint16_t kOpTypeInt = 21;
+    constexpr std::uint16_t kOpTypeFloat = 22;
+    constexpr std::uint16_t kOpTypeVector = 23;
+    constexpr std::uint16_t kOpTypeMatrix = 24;
+    constexpr std::uint16_t kOpTypeImage = 25;
+    constexpr std::uint16_t kOpTypeSampler = 26;
+    constexpr std::uint16_t kOpTypeSampledImage = 27;
+    constexpr std::uint16_t kOpTypeArray = 28;
+    constexpr std::uint16_t kOpTypeRuntimeArray = 29;
+    constexpr std::uint16_t kOpTypeStruct = 30;
+    constexpr std::uint16_t kOpTypePointer = 32;
+    constexpr std::uint16_t kOpConstantTrue = 41;
+    constexpr std::uint16_t kOpConstantFalse = 42;
+    constexpr std::uint16_t kOpConstant = 43;
+    constexpr std::uint16_t kOpConstantComposite = 44;
+    constexpr std::uint16_t kOpFunction = 54;
+    constexpr std::uint16_t kOpVariable = 59;
+    constexpr std::uint16_t kOpLoad = 61;
+    constexpr std::uint16_t kOpCopyMemory = 63;
+    constexpr std::uint16_t kOpAccessChain = 65;
+    constexpr std::uint16_t kOpInBoundsAccessChain = 66;
+    constexpr std::uint16_t kOpDecorate = 71;
+    constexpr std::uint16_t kOpMemberDecorate = 72;
+    constexpr std::uint32_t kStorageUniformConstant = 0;
+    constexpr std::uint32_t kStorageUniform = 2;
+    constexpr std::uint32_t kDecorationBlock = 2;
+    constexpr std::uint32_t kDecorationColMajor = 5;
+    constexpr std::uint32_t kDecorationArrayStride = 6;
+    constexpr std::uint32_t kDecorationMatrixStride = 7;
+    constexpr std::uint32_t kDecorationLocation = 30;
+    constexpr std::uint32_t kDecorationBinding = 33;
+    constexpr std::uint32_t kDecorationDescriptorSet = 34;
+    constexpr std::uint32_t kDecorationOffset = 35;
+
+    struct TypeInfo {
+        std::uint16_t opcode = 0;
+        std::vector<std::uint32_t> operands;  // words after the result id
+    };
+    std::unordered_map<std::uint32_t, TypeInfo> types;
+    std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>>
+        pointerTypes;  // id -> (storage, pointee)
+    std::unordered_map<std::uint32_t, std::string> names;
+    // constants: id -> (type id, literal words)
+    std::unordered_map<std::uint32_t,
+                       std::pair<std::uint32_t, std::vector<std::uint32_t>>>
+        constants;
+    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> composites;
+    std::unordered_map<std::uint32_t, std::uint32_t> boolConstants;
+    // variable id -> (pointer type, initializer id or 0, instruction offset)
+    struct VarInfo {
+        std::uint32_t ptrType = 0;
+        std::uint32_t init = 0;
+    };
+    std::unordered_map<std::uint32_t, VarInfo> uniformConstVars;
+    std::unordered_map<std::uint32_t, GLint> locations;
+    std::uint32_t version = spirv[1];
+
+    auto readString = [&](std::size_t at, std::size_t end) {
+        std::string out;
+        for (std::size_t w = at; w < end; ++w) {
+            const std::uint32_t word = spirv[w];
+            for (int b = 0; b < 4; ++b) {
+                const char c = static_cast<char>((word >> (8 * b)) & 0xFFu);
+                if (c == '\0') return out;
+                out.push_back(c);
+            }
+        }
+        return out;
+    };
+
+    for (std::size_t pc = 5; pc < spirv.size();) {
+        const std::uint32_t inst = spirv[pc];
+        const std::uint16_t opcode = static_cast<std::uint16_t>(inst & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(inst >> 16);
+        if (wc == 0 || pc + wc > spirv.size()) return false;
+        switch (opcode) {
+            case kOpName:
+                if (wc >= 3) names[spirv[pc + 1]] = readString(pc + 2, pc + wc);
+                break;
+            case kOpTypePointer:
+                if (wc >= 4)
+                    pointerTypes[spirv[pc + 1]] = {spirv[pc + 2], spirv[pc + 3]};
+                break;
+            case kOpTypeBool:
+            case kOpTypeInt:
+            case kOpTypeFloat:
+            case kOpTypeVector:
+            case kOpTypeMatrix:
+            case kOpTypeImage:
+            case kOpTypeSampler:
+            case kOpTypeSampledImage:
+            case kOpTypeArray:
+            case kOpTypeRuntimeArray:
+            case kOpTypeStruct: {
+                TypeInfo info;
+                info.opcode = opcode;
+                for (std::uint16_t i = 2; i < wc; ++i)
+                    info.operands.push_back(spirv[pc + i]);
+                types[spirv[pc + 1]] = std::move(info);
+                break;
+            }
+            case kOpConstant:
+                if (wc >= 4) {
+                    std::vector<std::uint32_t> lit(spirv.begin() + pc + 3,
+                                                   spirv.begin() + pc + wc);
+                    constants[spirv[pc + 2]] = {spirv[pc + 1], std::move(lit)};
+                }
+                break;
+            case kOpConstantTrue:
+                if (wc >= 3) boolConstants[spirv[pc + 2]] = 1;
+                break;
+            case kOpConstantFalse:
+                if (wc >= 3) boolConstants[spirv[pc + 2]] = 0;
+                break;
+            case kOpConstantComposite:
+                if (wc >= 3) {
+                    std::vector<std::uint32_t> parts(spirv.begin() + pc + 3,
+                                                     spirv.begin() + pc + wc);
+                    composites[spirv[pc + 2]] = std::move(parts);
+                }
+                break;
+            case kOpVariable:
+                if (wc >= 4 && spirv[pc + 3] == kStorageUniformConstant) {
+                    VarInfo v;
+                    v.ptrType = spirv[pc + 1];
+                    v.init = wc >= 5 ? spirv[pc + 4] : 0;
+                    uniformConstVars[spirv[pc + 2]] = v;
+                }
+                break;
+            case kOpDecorate:
+                if (wc >= 4 && spirv[pc + 2] == kDecorationLocation)
+                    locations[spirv[pc + 1]] = static_cast<GLint>(spirv[pc + 3]);
+                break;
+            default:
+                break;
+        }
+        pc += wc;
+    }
+
+    // Non-opaque check: the pointee type tree must not reach an image,
+    // sampler, or runtime array.
+    std::function<bool(std::uint32_t)> isOpaque = [&](std::uint32_t id) -> bool {
+        auto it = types.find(id);
+        if (it == types.end()) return true;  // unknown: leave it alone
+        switch (it->second.opcode) {
+            case kOpTypeImage:
+            case kOpTypeSampler:
+            case kOpTypeSampledImage:
+            case kOpTypeRuntimeArray:
+                return true;
+            case kOpTypeArray:
+                return isOpaque(it->second.operands[0]);
+            case kOpTypeStruct:
+                for (std::uint32_t m : it->second.operands)
+                    if (isOpaque(m)) return true;
+                return false;
+            default:
+                return false;
+        }
+    };
+
+    struct Candidate {
+        std::uint32_t varId = 0;
+        std::uint32_t pointee = 0;
+        GLint location = -1;
+        std::uint32_t init = 0;
+    };
+    std::vector<Candidate> candidates;
+    for (const auto& [varId, info] : uniformConstVars) {
+        auto ptr = pointerTypes.find(info.ptrType);
+        if (ptr == pointerTypes.end()) continue;
+        if (isOpaque(ptr->second.second)) continue;
+        Candidate c;
+        c.varId = varId;
+        c.pointee = ptr->second.second;
+        auto locIt = locations.find(varId);
+        c.location = locIt != locations.end() ? locIt->second : -1;
+        c.init = info.init;
+        candidates.push_back(c);
+    }
+    if (candidates.empty()) return false;
+    std::sort(candidates.begin(), candidates.end(),
+              [](const Candidate& a, const Candidate& b) {
+                  if (a.location != b.location) {
+                      // Located members first, ascending; unlocated last.
+                      if (a.location < 0) return false;
+                      if (b.location < 0) return true;
+                      return a.location < b.location;
+                  }
+                  return a.varId < b.varId;
+              });
+
+    // std140 layout for the synthetic block.
+    std::function<bool(std::uint32_t, std::uint32_t&, std::uint32_t&)>
+        std140SizeAlign = [&](std::uint32_t id, std::uint32_t& size,
+                              std::uint32_t& align) -> bool {
+        auto it = types.find(id);
+        if (it == types.end()) return false;
+        const TypeInfo& t = it->second;
+        switch (t.opcode) {
+            case kOpTypeBool:
+                size = 4; align = 4; return true;
+            case kOpTypeInt:
+                size = t.operands.empty() ? 4 : t.operands[0] / 8;
+                align = size;
+                return size == 4;
+            case kOpTypeFloat:
+                size = t.operands.empty() ? 4 : t.operands[0] / 8;
+                align = size;
+                return size == 4 || size == 8;
+            case kOpTypeVector: {
+                std::uint32_t cs = 0, ca = 0;
+                if (!std140SizeAlign(t.operands[0], cs, ca)) return false;
+                const std::uint32_t n = t.operands[1];
+                size = cs * n;
+                align = cs * (n == 2 ? 2 : 4);
+                return n >= 2 && n <= 4;
+            }
+            case kOpTypeMatrix: {
+                // Column-major array of column vectors, stride rounded to 16.
+                std::uint32_t cs = 0, ca = 0;
+                if (!std140SizeAlign(t.operands[0], cs, ca)) return false;
+                const std::uint32_t stride = (std::max<std::uint32_t>(ca, 16u));
+                size = stride * t.operands[1];
+                align = stride;
+                return true;
+            }
+            case kOpTypeArray: {
+                std::uint32_t es = 0, ea = 0;
+                if (!std140SizeAlign(t.operands[0], es, ea)) return false;
+                auto lenIt = constants.find(t.operands[1]);
+                if (lenIt == constants.end() ||
+                    lenIt->second.second.empty()) return false;
+                const std::uint32_t len = lenIt->second.second[0];
+                const std::uint32_t stride =
+                    ((std::max<std::uint32_t>(es, ea) + 15u) / 16u) * 16u;
+                size = stride * len;
+                align = 16;
+                return true;
+            }
+            case kOpTypeStruct: {
+                std::uint32_t off = 0, maxAlign = 16;
+                for (std::uint32_t m : t.operands) {
+                    std::uint32_t ms = 0, ma = 0;
+                    if (!std140SizeAlign(m, ms, ma)) return false;
+                    maxAlign = std::max(maxAlign, ma);
+                    off = ((off + ma - 1) / ma) * ma;
+                    off += ms;
+                }
+                align = ((maxAlign + 15u) / 16u) * 16u;
+                size = ((off + align - 1) / align) * align;
+                return true;
+            }
+            default:
+                return false;
+        }
+    };
+
+    struct MemberLayout {
+        std::uint32_t offset = 0;
+    };
+    std::vector<MemberLayout> layout(candidates.size());
+    {
+        std::uint32_t cursor = 0;
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            std::uint32_t sz = 0, al = 0;
+            if (!std140SizeAlign(candidates[i].pointee, sz, al)) {
+                if (diag) *diag = "gl_spirv repack: unsupported uniform type";
+                return false;
+            }
+            cursor = ((cursor + al - 1) / al) * al;
+            layout[i].offset = cursor;
+            cursor += sz;
+        }
+    }
+
+    // Flatten an initializer constant tree to raw words.
+    std::function<bool(std::uint32_t, std::vector<std::uint32_t>&, bool&)>
+        flattenInit = [&](std::uint32_t id, std::vector<std::uint32_t>& out,
+                          bool& isDouble) -> bool {
+        auto bIt = boolConstants.find(id);
+        if (bIt != boolConstants.end()) {
+            out.push_back(bIt->second);
+            return true;
+        }
+        auto cIt = constants.find(id);
+        if (cIt != constants.end()) {
+            if (cIt->second.second.size() == 2) isDouble = true;
+            for (std::uint32_t w : cIt->second.second) out.push_back(w);
+            return true;
+        }
+        auto compIt = composites.find(id);
+        if (compIt != composites.end()) {
+            for (std::uint32_t part : compIt->second)
+                if (!flattenInit(part, out, isDouble)) return false;
+            return true;
+        }
+        return false;  // spec constants and anything else: no seeding
+    };
+
+    // Id allocation.
+    std::uint32_t nextId = spirv[3];
+    auto newId = [&]() { return nextId++; };
+
+    // Reusable integer constants for member indices: value -> constant id.
+    std::unordered_map<std::uint32_t, std::uint32_t> indexConstants;
+    std::uint32_t uintTypeId = 0;
+    for (const auto& [id, t] : types) {
+        if (t.opcode == kOpTypeInt && t.operands.size() >= 2 &&
+            t.operands[0] == 32 && t.operands[1] == 0) {
+            uintTypeId = id;
+            break;
+        }
+    }
+    for (const auto& [cid, tv] : constants) {
+        auto tIt = types.find(tv.first);
+        if (tIt == types.end() || tIt->second.opcode != kOpTypeInt) continue;
+        if (tIt->second.operands.size() >= 1 && tIt->second.operands[0] == 32 &&
+            tv.second.size() == 1) {
+            indexConstants.emplace(tv.second[0], cid);
+        }
+    }
+    const bool needUintType = uintTypeId == 0;
+    if (needUintType) uintTypeId = newId();
+    std::vector<std::uint32_t> newIndexConstants;  // (id, value) pairs flat
+    auto indexConstant = [&](std::uint32_t value) {
+        auto it = indexConstants.find(value);
+        if (it != indexConstants.end()) return it->second;
+        const std::uint32_t id = newId();
+        indexConstants.emplace(value, id);
+        newIndexConstants.push_back(id);
+        newIndexConstants.push_back(value);
+        return id;
+    };
+
+    const std::uint32_t blockStructId = newId();
+    const std::uint32_t blockPtrId = newId();
+    const std::uint32_t blockVarId = newId();
+
+    // Uniform-storage pointer types per pointee reached by loads/chains.
+    std::unordered_map<std::uint32_t, std::uint32_t> uniformPtrFor;
+    auto uniformPtr = [&](std::uint32_t pointee) {
+        auto it = uniformPtrFor.find(pointee);
+        if (it != uniformPtrFor.end()) return it->second;
+        const std::uint32_t id = newId();
+        uniformPtrFor.emplace(pointee, id);
+        return id;
+    };
+
+    std::unordered_map<std::uint32_t, std::size_t> memberIndexOf;
+    for (std::size_t i = 0; i < candidates.size(); ++i)
+        memberIndexOf[candidates[i].varId] = i;
+
+    // Pre-scan the function bodies so every uniformPtr() id exists before
+    // we emit the type section.
+    for (std::size_t pc = 5; pc < spirv.size();) {
+        const std::uint32_t inst = spirv[pc];
+        const std::uint16_t opcode = static_cast<std::uint16_t>(inst & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(inst >> 16);
+        if (wc == 0 || pc + wc > spirv.size()) break;
+        if ((opcode == kOpAccessChain || opcode == kOpInBoundsAccessChain) &&
+            wc >= 4 && memberIndexOf.count(spirv[pc + 3])) {
+            auto ptr = pointerTypes.find(spirv[pc + 1]);
+            if (ptr != pointerTypes.end()) (void)uniformPtr(ptr->second.second);
+        } else if (opcode == kOpLoad && wc >= 4 &&
+                   memberIndexOf.count(spirv[pc + 3])) {
+            (void)uniformPtr(candidates[memberIndexOf[spirv[pc + 3]]].pointee);
+        } else if (opcode == kOpCopyMemory && wc >= 3 &&
+                   (memberIndexOf.count(spirv[pc + 1]) ||
+                    memberIndexOf.count(spirv[pc + 2]))) {
+            if (memberIndexOf.count(spirv[pc + 1]))
+                (void)uniformPtr(candidates[memberIndexOf[spirv[pc + 1]]].pointee);
+            if (memberIndexOf.count(spirv[pc + 2]))
+                (void)uniformPtr(candidates[memberIndexOf[spirv[pc + 2]]].pointee);
+        }
+        pc += wc;
+    }
+    // Member index constants exist up front too.
+    for (std::size_t i = 0; i < candidates.size(); ++i)
+        (void)indexConstant(static_cast<std::uint32_t>(i));
+
+    // Emit the new module.
+    std::vector<std::uint32_t> out;
+    out.reserve(spirv.size() + 64 * candidates.size());
+    out.insert(out.end(), spirv.begin(), spirv.begin() + 5);
+
+    auto emit = [&](std::uint16_t opcode,
+                    std::initializer_list<std::uint32_t> words) {
+        out.push_back(static_cast<std::uint32_t>(
+                          (words.size() + 1) << 16) |
+                      opcode);
+        for (std::uint32_t w : words) out.push_back(w);
+    };
+    auto emitVec = [&](std::uint16_t opcode,
+                       const std::vector<std::uint32_t>& words) {
+        out.push_back(
+            static_cast<std::uint32_t>((words.size() + 1) << 16) | opcode);
+        for (std::uint32_t w : words) out.push_back(w);
+    };
+    auto packString = [&](const std::string& s,
+                          std::vector<std::uint32_t>& words) {
+        std::uint32_t word = 0;
+        int b = 0;
+        for (char c : s) {
+            word |= static_cast<std::uint32_t>(
+                        static_cast<unsigned char>(c))
+                    << (8 * b);
+            if (++b == 4) {
+                words.push_back(word);
+                word = 0;
+                b = 0;
+            }
+        }
+        words.push_back(word);  // includes the terminator
+    };
+
+    bool emittedDebug = false;
+    bool emittedAnnotations = false;
+    bool emittedTypes = false;
+    auto emitDebugAdditions = [&]() {
+        if (emittedDebug) return;
+        emittedDebug = true;
+        {
+            std::vector<std::uint32_t> w{blockStructId};
+            packString("_DefaultUniforms", w);
+            emitVec(kOpName, w);
+        }
+        {
+            std::vector<std::uint32_t> w{blockVarId};
+            packString("_DefaultUniforms", w);
+            emitVec(kOpName, w);
+        }
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            auto nameIt = names.find(candidates[i].varId);
+            std::string memberName;
+            if (nameIt != names.end() && !nameIt->second.empty()) {
+                memberName = nameIt->second;
+            } else {
+                // Name-stripped module: the layout/value joins downstream
+                // are name-keyed, so every member needs a UNIQUE internal
+                // name. The public query surface blanks the _appgl_spv_u
+                // prefix back to "" (the CTS stripped-module contract).
+                memberName = "_appgl_spv_u" +
+                    std::to_string(candidates[i].location >= 0
+                                       ? candidates[i].location
+                                       : static_cast<GLint>(1000 + i));
+            }
+            std::vector<std::uint32_t> w{blockStructId,
+                                         static_cast<std::uint32_t>(i)};
+            packString(memberName, w);
+            emitVec(kOpMemberName, w);
+        }
+    };
+    // Member decorations for matrix-bearing and array/struct members.
+    std::function<void(std::uint32_t)> decorateInterior =
+        [&](std::uint32_t id) {
+            auto it = types.find(id);
+            if (it == types.end()) return;
+            const TypeInfo& t = it->second;
+            if (t.opcode == kOpTypeArray) {
+                std::uint32_t es = 0, ea = 0;
+                if (std140SizeAlign(t.operands[0], es, ea)) {
+                    const std::uint32_t stride =
+                        ((std::max(es, ea) + 15u) / 16u) * 16u;
+                    emit(kOpDecorate, {id, kDecorationArrayStride, stride});
+                }
+                decorateInterior(t.operands[0]);
+            } else if (t.opcode == kOpTypeStruct) {
+                std::uint32_t off = 0;
+                for (std::size_t m = 0; m < t.operands.size(); ++m) {
+                    std::uint32_t ms = 0, ma = 0;
+                    if (!std140SizeAlign(t.operands[m], ms, ma)) return;
+                    off = ((off + ma - 1) / ma) * ma;
+                    emit(kOpMemberDecorate,
+                         {id, static_cast<std::uint32_t>(m),
+                          kDecorationOffset, off});
+                    auto mt = types.find(t.operands[m]);
+                    if (mt != types.end() &&
+                        mt->second.opcode == kOpTypeMatrix) {
+                        std::uint32_t cs = 0, ca = 0;
+                        std140SizeAlign(mt->second.operands[0], cs, ca);
+                        emit(kOpMemberDecorate,
+                             {id, static_cast<std::uint32_t>(m),
+                              kDecorationColMajor});
+                        emit(kOpMemberDecorate,
+                             {id, static_cast<std::uint32_t>(m),
+                              kDecorationMatrixStride,
+                              std::max<std::uint32_t>(ca, 16u)});
+                    }
+                    off += ms;
+                    decorateInterior(t.operands[m]);
+                }
+            }
+        };
+    std::unordered_set<std::uint32_t> interiorDecorated;
+    auto emitAnnotationAdditions = [&]() {
+        if (emittedAnnotations) return;
+        emittedAnnotations = true;
+        emit(kOpDecorate, {blockStructId, kDecorationBlock});
+        emit(kOpDecorate, {blockVarId, kDecorationDescriptorSet, 0});
+        emit(kOpDecorate, {blockVarId, kDecorationBinding, 0});
+        for (std::size_t i = 0; i < candidates.size(); ++i) {
+            emit(kOpMemberDecorate,
+                 {blockStructId, static_cast<std::uint32_t>(i),
+                  kDecorationOffset, layout[i].offset});
+            auto mt = types.find(candidates[i].pointee);
+            std::uint32_t matrixType = 0;
+            if (mt != types.end()) {
+                if (mt->second.opcode == kOpTypeMatrix) {
+                    matrixType = candidates[i].pointee;
+                } else if (mt->second.opcode == kOpTypeArray) {
+                    auto et = types.find(mt->second.operands[0]);
+                    if (et != types.end() &&
+                        et->second.opcode == kOpTypeMatrix)
+                        matrixType = mt->second.operands[0];
+                }
+            }
+            if (matrixType != 0) {
+                auto mtt = types.find(matrixType);
+                std::uint32_t cs = 0, ca = 0;
+                std140SizeAlign(mtt->second.operands[0], cs, ca);
+                emit(kOpMemberDecorate,
+                     {blockStructId, static_cast<std::uint32_t>(i),
+                      kDecorationColMajor});
+                emit(kOpMemberDecorate,
+                     {blockStructId, static_cast<std::uint32_t>(i),
+                      kDecorationMatrixStride,
+                      std::max<std::uint32_t>(ca, 16u)});
+            }
+            if (interiorDecorated.insert(candidates[i].pointee).second)
+                decorateInterior(candidates[i].pointee);
+        }
+    };
+    auto emitTypeAdditions = [&]() {
+        if (emittedTypes) return;
+        emittedTypes = true;
+        if (needUintType) emit(kOpTypeInt, {uintTypeId, 32, 0});
+        for (std::size_t i = 0; i + 1 < newIndexConstants.size(); i += 2) {
+            emit(kOpConstant, {uintTypeId, newIndexConstants[i],
+                               newIndexConstants[i + 1]});
+        }
+        {
+            std::vector<std::uint32_t> w{blockStructId};
+            for (const Candidate& c : candidates) w.push_back(c.pointee);
+            emitVec(kOpTypeStruct, w);
+        }
+        emit(kOpTypePointer, {blockPtrId, kStorageUniform, blockStructId});
+        for (const auto& [pointee, ptrId] : uniformPtrFor)
+            emit(kOpTypePointer, {ptrId, kStorageUniform, pointee});
+        emit(kOpVariable, {blockPtrId, blockVarId, kStorageUniform});
+    };
+
+    // Side table. SPIRV-Cross flattens struct-typed block members into one
+    // reflection member per leaf ("s.b", "s.c"), and GL assigns each leaf
+    // its own consecutive location from the struct's base — so a plain
+    // struct candidate expands into per-leaf entries to keep the pairing
+    // with reflection order (index-matches-location pins this).
+    std::unordered_map<std::uint32_t,
+                       std::unordered_map<std::uint32_t, std::string>>
+        memberNamesByStruct;
+    for (std::size_t pc = 5; pc < spirv.size();) {
+        const std::uint32_t inst = spirv[pc];
+        const std::uint16_t opcode = static_cast<std::uint16_t>(inst & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(inst >> 16);
+        if (wc == 0 || pc + wc > spirv.size()) break;
+        if (opcode == kOpMemberName && wc >= 4) {
+            memberNamesByStruct[spirv[pc + 1]][spirv[pc + 2]] =
+                readString(pc + 3, pc + wc);
+        }
+        pc += wc;
+    }
+    sideTable.clear();
+    std::function<void(std::uint32_t, const std::string&, GLint&)>
+        expandLeaves = [&](std::uint32_t typeId, const std::string& prefix,
+                           GLint& loc) {
+            auto it = types.find(typeId);
+            if (it != types.end() && it->second.opcode == kOpTypeStruct) {
+                for (std::size_t m = 0; m < it->second.operands.size(); ++m) {
+                    std::string leafName;
+                    if (!prefix.empty()) {
+                        auto sIt = memberNamesByStruct.find(typeId);
+                        std::string memberName;
+                        if (sIt != memberNamesByStruct.end()) {
+                            auto mIt = sIt->second.find(
+                                static_cast<std::uint32_t>(m));
+                            if (mIt != sIt->second.end())
+                                memberName = mIt->second;
+                        }
+                        if (!memberName.empty())
+                            leafName = prefix + "." + memberName;
+                    }
+                    expandLeaves(it->second.operands[m], leafName, loc);
+                }
+                return;
+            }
+            SpirvRepackedUniform entry;
+            entry.name = prefix;
+            entry.location = loc;
+            if (loc >= 0) {
+                GLint span = 1;
+                if (it != types.end() && it->second.opcode == kOpTypeArray) {
+                    auto lenIt = constants.find(it->second.operands[1]);
+                    if (lenIt != constants.end() &&
+                        !lenIt->second.second.empty()) {
+                        span = static_cast<GLint>(lenIt->second.second[0]);
+                    }
+                }
+                loc += span;
+            }
+            sideTable.push_back(std::move(entry));
+        };
+    for (std::size_t i = 0; i < candidates.size(); ++i) {
+        auto tIt = types.find(candidates[i].pointee);
+        const bool isPlainStruct =
+            tIt != types.end() && tIt->second.opcode == kOpTypeStruct;
+        if (isPlainStruct) {
+            std::string base;
+            auto nameIt = names.find(candidates[i].varId);
+            if (nameIt != names.end()) base = nameIt->second;
+            GLint loc = candidates[i].location;
+            expandLeaves(candidates[i].pointee, base, loc);
+            continue;
+        }
+        SpirvRepackedUniform entry;
+        auto nameIt = names.find(candidates[i].varId);
+        if (nameIt != names.end()) entry.name = nameIt->second;
+        entry.location = candidates[i].location;
+        if (candidates[i].init != 0) {
+            bool isDouble = false;
+            std::vector<std::uint32_t> words;
+            if (flattenInit(candidates[i].init, words, isDouble)) {
+                entry.initWords = std::move(words);
+                entry.initIsDouble = isDouble;
+            }
+        }
+        sideTable.push_back(std::move(entry));
+    }
+
+    bool inFunctions = false;
+    for (std::size_t pc = 5; pc < spirv.size();) {
+        const std::uint32_t inst = spirv[pc];
+        const std::uint16_t opcode = static_cast<std::uint16_t>(inst & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(inst >> 16);
+        if (wc == 0 || pc + wc > spirv.size()) break;
+
+        // Section boundaries: debug additions go right before the first
+        // annotation or type; annotation additions right before the first
+        // type/constant/global; type additions right before OpFunction.
+        if (!emittedDebug &&
+            (opcode == kOpDecorate || opcode == kOpMemberDecorate ||
+             (opcode >= kOpTypeBool && opcode <= kOpTypePointer) ||
+             opcode == kOpConstant || opcode == kOpConstantTrue ||
+             opcode == kOpConstantFalse || opcode == kOpConstantComposite ||
+             opcode == kOpVariable || opcode == kOpFunction)) {
+            emitDebugAdditions();
+        }
+        if (!emittedAnnotations &&
+            ((opcode >= kOpTypeBool && opcode <= kOpTypePointer) ||
+             opcode == kOpConstant || opcode == kOpConstantTrue ||
+             opcode == kOpConstantFalse || opcode == kOpConstantComposite ||
+             opcode == kOpVariable || opcode == kOpFunction)) {
+            emitAnnotationAdditions();
+        }
+        if (opcode == kOpFunction && !inFunctions) {
+            inFunctions = true;
+            emitTypeAdditions();
+        }
+
+        if (opcode == kOpEntryPoint) {
+            // Drop repacked variables from the interface; on 1.4+ add the
+            // block variable (Uniform storage joins the interface there).
+            std::vector<std::uint32_t> words;
+            words.push_back(spirv[pc + 1]);  // execution model
+            words.push_back(spirv[pc + 2]);  // entry point id
+            std::size_t w = pc + 3;
+            // name literal: consume words until terminator
+            while (w < pc + wc) {
+                const std::uint32_t word = spirv[w];
+                words.push_back(word);
+                ++w;
+                bool terminated = false;
+                for (int b = 0; b < 4; ++b) {
+                    if (((word >> (8 * b)) & 0xFFu) == 0) {
+                        terminated = true;
+                        break;
+                    }
+                }
+                if (terminated) break;
+            }
+            for (; w < pc + wc; ++w) {
+                if (memberIndexOf.count(spirv[w])) continue;
+                words.push_back(spirv[w]);
+            }
+            if (version >= 0x00010400u) words.push_back(blockVarId);
+            emitVec(kOpEntryPoint, words);
+            pc += wc;
+            continue;
+        }
+        if (opcode == kOpName && wc >= 3 && memberIndexOf.count(spirv[pc + 1])) {
+            pc += wc;  // name moves to OpMemberName
+            continue;
+        }
+        if (opcode == kOpDecorate && wc >= 3 &&
+            memberIndexOf.count(spirv[pc + 1])) {
+            pc += wc;  // Location (and any other var decoration) is retired
+            continue;
+        }
+        if (opcode == kOpVariable && wc >= 4 &&
+            memberIndexOf.count(spirv[pc + 2])) {
+            pc += wc;  // replaced by the block variable
+            continue;
+        }
+        if ((opcode == kOpAccessChain || opcode == kOpInBoundsAccessChain) &&
+            wc >= 4 && memberIndexOf.count(spirv[pc + 3])) {
+            const std::size_t member = memberIndexOf[spirv[pc + 3]];
+            auto ptr = pointerTypes.find(spirv[pc + 1]);
+            std::vector<std::uint32_t> words;
+            words.push_back(ptr != pointerTypes.end()
+                                ? uniformPtr(ptr->second.second)
+                                : spirv[pc + 1]);
+            words.push_back(spirv[pc + 2]);
+            words.push_back(blockVarId);
+            words.push_back(
+                indexConstant(static_cast<std::uint32_t>(member)));
+            for (std::size_t w = pc + 4; w < pc + wc; ++w)
+                words.push_back(spirv[w]);
+            emitVec(opcode, words);
+            pc += wc;
+            continue;
+        }
+        if (opcode == kOpLoad && wc >= 4 &&
+            memberIndexOf.count(spirv[pc + 3])) {
+            const std::size_t member = memberIndexOf[spirv[pc + 3]];
+            const std::uint32_t chainId = newId();
+            emit(kOpAccessChain,
+                 {uniformPtr(candidates[member].pointee), chainId, blockVarId,
+                  indexConstant(static_cast<std::uint32_t>(member))});
+            std::vector<std::uint32_t> words;
+            words.push_back(spirv[pc + 1]);
+            words.push_back(spirv[pc + 2]);
+            words.push_back(chainId);
+            for (std::size_t w = pc + 4; w < pc + wc; ++w)
+                words.push_back(spirv[w]);
+            emitVec(kOpLoad, words);
+            pc += wc;
+            continue;
+        }
+        if (opcode == kOpCopyMemory && wc >= 3 &&
+            (memberIndexOf.count(spirv[pc + 1]) ||
+             memberIndexOf.count(spirv[pc + 2]))) {
+            std::uint32_t target = spirv[pc + 1];
+            std::uint32_t source = spirv[pc + 2];
+            if (memberIndexOf.count(target)) {
+                const std::size_t member = memberIndexOf[target];
+                const std::uint32_t chainId = newId();
+                emit(kOpAccessChain,
+                     {uniformPtr(candidates[member].pointee), chainId,
+                      blockVarId,
+                      indexConstant(static_cast<std::uint32_t>(member))});
+                target = chainId;
+            }
+            if (memberIndexOf.count(source)) {
+                const std::size_t member = memberIndexOf[source];
+                const std::uint32_t chainId = newId();
+                emit(kOpAccessChain,
+                     {uniformPtr(candidates[member].pointee), chainId,
+                      blockVarId,
+                      indexConstant(static_cast<std::uint32_t>(member))});
+                source = chainId;
+            }
+            std::vector<std::uint32_t> words;
+            words.push_back(target);
+            words.push_back(source);
+            for (std::size_t w = pc + 3; w < pc + wc; ++w)
+                words.push_back(spirv[w]);
+            emitVec(kOpCopyMemory, words);
+            pc += wc;
+            continue;
+        }
+
+        for (std::size_t w = pc; w < pc + wc; ++w) out.push_back(spirv[w]);
+        pc += wc;
+    }
+    // A module with no functions (impossible for a shader) would leave the
+    // additions unemitted; guard anyway.
+    emitDebugAdditions();
+    emitAnnotationAdditions();
+    if (!inFunctions) emitTypeAdditions();
+
+    out[3] = nextId;
+    spirv = std::move(out);
+    return true;
+}
+
 }  // namespace
 
 bool GLContext::linkProgram(GLuint program) {
@@ -6191,6 +7020,10 @@ bool GLContext::linkProgram(GLuint program) {
     auto noteTranslationFailure = [&](const char* failedStage, std::string why) {
         stageTranslationFailures.push_back(std::string(failedStage) + ": " + std::move(why));
     };
+    // ARB_gl_spirv: per-stage side tables produced by the intake repack —
+    // member index (in _DefaultUniforms order) → location/initializer.
+    std::unordered_map<std::string, std::vector<SpirvRepackedUniform>>
+        spirvRepackedByStage;
     auto translateStage = [&](const char* stageName,
                               const std::uint32_t* spirvData,
                               std::size_t spirvWords,
@@ -6203,6 +7036,25 @@ bool GLContext::linkProgram(GLuint program) {
             // translation recorder the other five exits use.
             noteTranslationFailure(stageName, "no SPIR-V for stage");
             return false;
+        }
+        // ARB_gl_spirv: normalize user SPIR-V so every downstream consumer
+        // sees the glslang shape (_DefaultUniforms Block). Runs on every
+        // (re)entry — a module with nothing to repack returns unchanged —
+        // so the TF-relink stash path sees the same normalization.
+        std::vector<std::uint32_t> repackedSpirv;
+        if (linkedFromSpirvBinary) {
+            repackedSpirv.assign(spirvData, spirvData + spirvWords);
+            std::string repackDiag;
+            std::vector<SpirvRepackedUniform> repacked;
+            if (repackSpirvPlainUniformsIntoDefaultBlock(
+                    repackedSpirv, repacked, &repackDiag)) {
+                spirvData = repackedSpirv.data();
+                spirvWords = repackedSpirv.size();
+                spirvRepackedByStage[stageName] = std::move(repacked);
+            } else if (!repackDiag.empty()) {
+                noteTranslationFailure(stageName, repackDiag);
+                return false;
+            }
         }
         const std::string stageTag = programTag + "-" + stageName;
         const std::string hash = quickHash(sourceText);
@@ -9918,10 +10770,42 @@ bool GLContext::linkProgram(GLuint program) {
         // `uniform U j;` in the FS and expects
         // REFERENCED_BY_FRAGMENT_SHADER = 1 on every flattened leaf
         // (`j.b`, etc.) and REFERENCED_BY_VERTEX_SHADER = 0.
+        // ARB_gl_spirv: locate the repack side table for a stage bit and
+        // keep a location-keyed identity so stripped-name modules (every
+        // member named "") union across stages by LOCATION, never by name.
+        auto spirvSideTableFor =
+            [&](GLbitfield stageBit) -> const std::vector<SpirvRepackedUniform>* {
+            if (!linkedFromSpirvBinary) return nullptr;
+            const char* key = nullptr;
+            switch (stageBit) {
+                case 0x01: key = "vertex"; break;
+                case 0x02: key = "fragment"; break;
+                case 0x04: key = "geometry"; break;
+                case 0x08: key = "tess_control"; break;
+                case 0x10: key = "tess_eval"; break;
+                case 0x20: key = "compute"; break;
+                default: return nullptr;
+            }
+            auto it = spirvRepackedByStage.find(key);
+            return it != spirvRepackedByStage.end() ? &it->second : nullptr;
+        };
+        std::unordered_map<GLint, std::string> spirvUniformNameAtLocation;
         auto supplementFromReflection = [&](const ShaderReflection& refl,
                                             GLbitfield stageBit,
                                             const std::string& stageSrc) {
             if (refl.uniformBlocks.empty()) return;
+            const std::vector<SpirvRepackedUniform>* spirvSide =
+                spirvSideTableFor(stageBit);
+            std::size_t spirvMemberIndex = 0;
+            if (spirvSide != nullptr) {
+                // Auto-assignment must clear every explicit location the
+                // module carries.
+                for (const auto& e : *spirvSide) {
+                    if (e.location >= 0 && e.location >= supplementNextLoc) {
+                        supplementNextLoc = e.location + 1;
+                    }
+                }
+            }
             const ShaderReflection::ResourceBinding* defaultBlock = nullptr;
             for (const auto& candidate : refl.uniformBlocks) {
                 if (candidate.name == "_DefaultUniforms") {
@@ -9974,16 +10858,34 @@ bool GLContext::linkProgram(GLuint program) {
                 // bits because glslang's cross-stage linker fills
                 // every stage's _DefaultUniforms with the union.
                 const std::string topName = topLevelName(member.name);
-                const bool stageDeclares = stageDeclaresTopUniform(stageSrc, topName);
-                bool stageReferences = stageDeclares;
-                if (stageReferences && stageBit == kBitGeometry && !gsRefSet.empty()) {
-                    stageReferences =
-                        gsRefSet.count(member.name) != 0 ||
-                        gsRefSet.count(topName) != 0;
+                const SpirvRepackedUniform* spirvEntry = nullptr;
+                if (spirvSide != nullptr) {
+                    if (spirvMemberIndex < spirvSide->size()) {
+                        spirvEntry = &(*spirvSide)[spirvMemberIndex];
+                    }
+                    ++spirvMemberIndex;
                 }
-                if (stageReferences &&
-                    !aggregateArrayElementReferenced(stageSrc, member.name, topName)) {
-                    stageReferences = false;
+                // SPIR-V modules have no GLSL source to scan; each stage's
+                // repacked _DefaultUniforms holds exactly the uniforms that
+                // stage declared, so membership IS the reference signal.
+                bool stageReferences;
+                if (spirvSide != nullptr) {
+                    stageReferences = true;
+                } else {
+                    const bool stageDeclares =
+                        stageDeclaresTopUniform(stageSrc, topName);
+                    stageReferences = stageDeclares;
+                    if (stageReferences && stageBit == kBitGeometry &&
+                        !gsRefSet.empty()) {
+                        stageReferences =
+                            gsRefSet.count(member.name) != 0 ||
+                            gsRefSet.count(topName) != 0;
+                    }
+                    if (stageReferences &&
+                        !aggregateArrayElementReferenced(stageSrc, member.name,
+                                                         topName)) {
+                        stageReferences = false;
+                    }
                 }
                 const GLbitfield effStageBit = stageReferences ? stageBit : 0;
                 // GL 4.6 §7.3.1 canonical resource name for an array
@@ -9996,8 +10898,20 @@ bool GLContext::linkProgram(GLuint program) {
                     ? (member.name + "[0]") : member.name;
                 const bool hideFromPublicUniformResources =
                     member.name.compare(0, 6, "appgl_") == 0;
-                if (knownUniformNames.count(canonicalName) ||
-                    knownUniformNames.count(member.name)) {
+                if (spirvEntry != nullptr && spirvEntry->location >= 0 &&
+                    spirvUniformNameAtLocation.count(spirvEntry->location)) {
+                    // Same location from another stage: one uniform.
+                    for (auto& re : programObject->resourceUniforms) {
+                        if (re.location == spirvEntry->location) {
+                            re.referencedBy |= stageBit;
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                if (spirvSide == nullptr &&
+                    (knownUniformNames.count(canonicalName) ||
+                     knownUniformNames.count(member.name))) {
                     // Existing uniform (from scanner or previous
                     // stage) — just OR in this stage's referencedBy
                     // bit on its resourceUniforms entry.
@@ -10051,7 +10965,14 @@ bool GLContext::linkProgram(GLuint program) {
                         explicitUniformLocationFor(stageSrc, memberTopName);
                 }
                 bool locationSet = false;
-                if (parentExplicitLocation >= 0) {
+                if (spirvEntry != nullptr && spirvEntry->location >= 0) {
+                    info.location = spirvEntry->location;
+                    info.explicitLocation = spirvEntry->location;
+                    locationSet = true;
+                    spirvUniformNameAtLocation.emplace(spirvEntry->location,
+                                                       member.name);
+                }
+                if (!locationSet && parentExplicitLocation >= 0) {
                     // Parse the member name's subscript chain relative to the
                     // parent. `u0[i]` for a single-subscript member of an
                     // outer-dim-split array-of-arrays gives flattened offset
@@ -10124,6 +11045,29 @@ bool GLContext::linkProgram(GLuint program) {
                         value.floats.assign(cnt, 0.0f);
                         break;
                 }
+                if (spirvEntry != nullptr &&
+                    !spirvEntry->initWords.empty() &&
+                    !spirvEntry->initIsDouble) {
+                    // Seed the SPIR-V initializer: raw words reinterpreted
+                    // per the reflected storage class.
+                    const std::size_t n =
+                        std::min(cnt, spirvEntry->initWords.size());
+                    if (!value.ints.empty()) {
+                        for (std::size_t i = 0; i < n; ++i)
+                            value.ints[i] = static_cast<GLint>(
+                                spirvEntry->initWords[i]);
+                    } else if (!value.uints.empty()) {
+                        for (std::size_t i = 0; i < n; ++i)
+                            value.uints[i] = spirvEntry->initWords[i];
+                    } else if (!value.floats.empty() && value.doubles.empty()) {
+                        for (std::size_t i = 0; i < n; ++i) {
+                            float f;
+                            std::memcpy(&f, &spirvEntry->initWords[i],
+                                        sizeof(f));
+                            value.floats[i] = f;
+                        }
+                    }
+                }
                 programObject->uniformValues[info.location] = std::move(value);
 
                 // Mirror into resourceUniforms as a default-block
@@ -10134,6 +11078,11 @@ bool GLContext::linkProgram(GLuint program) {
                 // carries just this stage's bit.
                 GLProgramResourceEntry entry;
                 entry.name = canonicalName;
+                if (canonicalName.compare(0, 12, "_appgl_spv_u") == 0) {
+                    // Stripped-module synthetic member name: publicly the
+                    // uniform has NO name (ACTIVE_UNIFORM_MAX_LENGTH == 1).
+                    entry.name.clear();
+                }
                 entry.type = info.type;
                 entry.location = info.location;
                 entry.binding = -1;

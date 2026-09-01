@@ -71,9 +71,11 @@ std::vector<ActiveUniformQueryEntry> activeUniformQueryEntries(
     const GLProgramObject& program,
     GLObjectStore& objects) {
     std::vector<ActiveUniformQueryEntry> entries;
-    if (programUsesNamelessSpirvBinaries(program, objects)) {
-        return entries;
-    }
+    // Nameless SPIR-V programs USED to return an empty enumeration here —
+    // defensible only while such programs had no uniform table at all. The
+    // ARB_gl_spirv repack now builds real (possibly empty-named) entries,
+    // and simple-without-names asserts ACTIVE_UNIFORMS counts them; the
+    // stripped-name contract lives in ACTIVE_UNIFORM_MAX_LENGTH == 1.
 
     // GL 4.6 sec. 7.3.1.1: "the index of a resource in the UNIFORM interface
     // ... is the same as the active uniform index" that GetActiveUniform,
