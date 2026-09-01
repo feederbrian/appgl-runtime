@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 20 Aug 2026 20:39:40 -0700
-Subject: [PATCH 23/31] MSL: Expose sample_dref_lod_cube_as_nearest_level via
+Subject: [PATCH 23/32] MSL: Expose sample_dref_lod_cube_as_nearest_level via
  CLI and C API
 
 bf65f6c1 added sample_dref_lod_cube_as_nearest_level to
@@ -47,6 +47,24 @@ option counter, matching upstream convention. If upstream later assigns
 95 to a different option, this value will collide and must be renumbered.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
+---
+ main.cpp                                      |  8 +++++++
+ ...e-lod.cube-lod-as-nearest-level.msl23.frag | 23 +++++++++++++++++++
+ .../frag/depth-cube-texture-lod.msl23.frag    | 23 +++++++++++++++++++
+ ...e-lod.cube-lod-as-nearest-level.msl23.frag | 23 +++++++++++++++++++
+ .../frag/depth-cube-texture-lod.msl23.frag    | 23 +++++++++++++++++++
+ ...e-lod.cube-lod-as-nearest-level.msl23.frag | 11 +++++++++
+ .../frag/depth-cube-texture-lod.msl23.frag    | 11 +++++++++
+ spirv_cross_c.cpp                             |  4 ++++
+ spirv_cross_c.h                               |  4 +++-
+ test_shaders.py                               |  2 ++
+ 10 files changed, 131 insertions(+), 1 deletion(-)
+ create mode 100644 reference/opt/shaders-msl/frag/depth-cube-texture-lod.cube-lod-as-nearest-level.msl23.frag
+ create mode 100644 reference/opt/shaders-msl/frag/depth-cube-texture-lod.msl23.frag
+ create mode 100644 reference/shaders-msl/frag/depth-cube-texture-lod.cube-lod-as-nearest-level.msl23.frag
+ create mode 100644 reference/shaders-msl/frag/depth-cube-texture-lod.msl23.frag
+ create mode 100644 shaders-msl/frag/depth-cube-texture-lod.cube-lod-as-nearest-level.msl23.frag
+ create mode 100644 shaders-msl/frag/depth-cube-texture-lod.msl23.frag
 
 diff --git a/main.cpp b/main.cpp
 index 4c1ef600..0ea89470 100644
@@ -288,3 +306,6 @@ index fd46a07a..2cde8bad 100755
      if '.agx-cube-grad.' in shader:
          msl_args.append('--msl-agx-manual-cube-grad-fixup')
      if '.decoration-binding.' in shader:
+-- 
+2.50.1 (Apple Git-155)
+

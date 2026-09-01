@@ -1,8 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 10:56:07 -0700
-Subject: [PATCH 07/31] [appgl-local] R32I/R32UI atomic 3D dispatch path
+Subject: [PATCH 07/32] [appgl-local] R32I/R32UI atomic 3D dispatch path
 
+---
+ spirv_msl.cpp | 27 +++++++++++++++++++--------
+ 1 file changed, 19 insertions(+), 8 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
 index eaabb640..aaef1945 100644
@@ -74,3 +77,6 @@ index eaabb640..aaef1945 100644
  		}
  		break;
  	}
+-- 
+2.50.1 (Apple Git-155)
+

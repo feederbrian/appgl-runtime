@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 20 Aug 2026 20:39:22 -0700
-Subject: [PATCH 22/31] MSL: Add corpus coverage for emulated buffer texture
+Subject: [PATCH 22/32] MSL: Add corpus coverage for emulated buffer texture
  size queries
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -37,6 +37,20 @@ in-shader approximation available; it is strictly better than the
 previous constant row width, but it is not exact.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
+---
+ .../shaders-msl/comp/texture_buffer-size.comp   | 17 +++++++++++++++++
+ ...buffer-size.texture-buffer-native.msl21.comp | 17 +++++++++++++++++
+ .../shaders-msl/comp/texture_buffer-size.comp   | 17 +++++++++++++++++
+ ...buffer-size.texture-buffer-native.msl21.comp | 17 +++++++++++++++++
+ shaders-msl/comp/texture_buffer-size.comp       | 15 +++++++++++++++
+ ...buffer-size.texture-buffer-native.msl21.comp | 15 +++++++++++++++
+ 6 files changed, 98 insertions(+)
+ create mode 100644 reference/opt/shaders-msl/comp/texture_buffer-size.comp
+ create mode 100644 reference/opt/shaders-msl/comp/texture_buffer-size.texture-buffer-native.msl21.comp
+ create mode 100644 reference/shaders-msl/comp/texture_buffer-size.comp
+ create mode 100644 reference/shaders-msl/comp/texture_buffer-size.texture-buffer-native.msl21.comp
+ create mode 100644 shaders-msl/comp/texture_buffer-size.comp
+ create mode 100644 shaders-msl/comp/texture_buffer-size.texture-buffer-native.msl21.comp
 
 diff --git a/reference/opt/shaders-msl/comp/texture_buffer-size.comp b/reference/opt/shaders-msl/comp/texture_buffer-size.comp
 new file mode 100644
@@ -172,3 +186,6 @@ index 00000000..285925cd
 +{
 +	ssbo.sizes = ivec2(textureSize(uSamp), imageSize(uSampo));
 +}
+-- 
+2.50.1 (Apple Git-155)
+

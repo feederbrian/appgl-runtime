@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 20 Aug 2026 21:34:10 -0700
-Subject: [PATCH 25/31] [appgl-local] MSL: select emulated image-atomic
+Subject: [PATCH 25/32] [appgl-local] MSL: select emulated image-atomic
  lowering on coordinate width
 
 The emulated image atomic path lowers a texel coordinate onto an offset into a
@@ -52,6 +52,15 @@ image reserves alignedWidth * arrayLength, matching what the arrayed 2D case
 already assumes. That allocator was not inspected.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
+---
+ .../comp/image-atomic-1d-array.comp           | 39 +++++++++++++++++++
+ .../comp/image-atomic-1d-array.comp           | 39 +++++++++++++++++++
+ shaders-msl/comp/image-atomic-1d-array.comp   | 30 ++++++++++++++
+ spirv_msl.cpp                                 | 23 +++++++++--
+ 4 files changed, 128 insertions(+), 3 deletions(-)
+ create mode 100644 reference/opt/shaders-msl/comp/image-atomic-1d-array.comp
+ create mode 100644 reference/shaders-msl/comp/image-atomic-1d-array.comp
+ create mode 100644 shaders-msl/comp/image-atomic-1d-array.comp
 
 diff --git a/reference/opt/shaders-msl/comp/image-atomic-1d-array.comp b/reference/opt/shaders-msl/comp/image-atomic-1d-array.comp
 new file mode 100644
@@ -216,3 +225,6 @@ index 329dd03e..37a5c95d 100644
  			{
  				coord = join("spvImage3DAtomicCoord(", coord, ", ", to_expression(ops[2]), ")");
  			}
+-- 
+2.50.1 (Apple Git-155)
+

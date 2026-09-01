@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 20 Aug 2026 20:43:36 -0700
-Subject: [PATCH 24/31] [appgl-local] MSL: compose the atomic operand bitcast
+Subject: [PATCH 24/32] [appgl-local] MSL: compose the atomic operand bitcast
  with std140 unpacking
 
 ead5ff2c fixed a real problem -- a scalar stored in a std140-padded physical
@@ -56,6 +56,17 @@ output across all 2926 checked-in references.
       which is the point: it pins the composition rather than one half.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
+---
+ ...tomic-min-max-sign-padded-operand.asm.comp | 24 ++++++++
+ .../comp/atomic-std140-padded-operand.comp    | 30 ++++++++++
+ ...tomic-min-max-sign-padded-operand.asm.comp | 60 +++++++++++++++++++
+ .../comp/atomic-std140-padded-operand.comp    | 22 +++++++
+ spirv_msl.cpp                                 | 47 ++++++++-------
+ 5 files changed, 163 insertions(+), 20 deletions(-)
+ create mode 100644 reference/shaders-msl-no-opt/asm/comp/atomic-min-max-sign-padded-operand.asm.comp
+ create mode 100644 reference/shaders-msl-no-opt/comp/atomic-std140-padded-operand.comp
+ create mode 100644 shaders-msl-no-opt/asm/comp/atomic-min-max-sign-padded-operand.asm.comp
+ create mode 100644 shaders-msl-no-opt/comp/atomic-std140-padded-operand.comp
 
 diff --git a/reference/shaders-msl-no-opt/asm/comp/atomic-min-max-sign-padded-operand.asm.comp b/reference/shaders-msl-no-opt/asm/comp/atomic-min-max-sign-padded-operand.asm.comp
 new file mode 100644
@@ -282,3 +293,6 @@ index f0d6d75d..329dd03e 100644
  		}
  
  		if (op2)
+-- 
+2.50.1 (Apple Git-155)
+

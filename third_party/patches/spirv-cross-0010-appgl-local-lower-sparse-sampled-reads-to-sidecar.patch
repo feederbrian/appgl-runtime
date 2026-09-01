@@ -1,8 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 12:15:53 -0700
-Subject: [PATCH 10/31] [appgl-local] lower sparse sampled reads to sidecar
+Subject: [PATCH 10/32] [appgl-local] lower sparse sampled reads to sidecar
 
+---
+ spirv_msl.cpp | 64 +++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 64 insertions(+)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
 index e36a861c..900a8b34 100644
@@ -79,3 +82,6 @@ index e36a861c..900a8b34 100644
  
  		if (!msl_options.supports_msl_version(2, 3))
  			SPIRV_CROSS_THROW("Sparse texture feedback requires MSL 2.3 / macOS 11.0+.");
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,8 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 22:03:42 -0700
-Subject: [PATCH 11/31] Handle DimRect fetch coordinates in MSL
+Subject: [PATCH 11/32] Handle DimRect fetch coordinates in MSL
 
+---
+ spirv_msl.cpp | 15 +++++++++++++++
+ 1 file changed, 15 insertions(+)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
 index 900a8b34..1de2541d 100644
@@ -30,3 +33,6 @@ index 900a8b34..1de2541d 100644
  	case Dim3D:
  		if (coord_type.vecsize > 3)
  			tex_coords = enclose_expression(tex_coords) + ".xyz";
+-- 
+2.50.1 (Apple Git-155)
+

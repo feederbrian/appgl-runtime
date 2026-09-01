@@ -1,8 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 08:50:13 -0700
-Subject: [PATCH 05/31] [appgl-local] sparse feedback MSL emit
+Subject: [PATCH 05/32] [appgl-local] sparse feedback MSL emit
 
+---
+ spirv_msl.cpp | 99 ++++++++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 94 insertions(+), 5 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
 index 1cd77b64..729f87c7 100644
@@ -132,3 +135,6 @@ index 1cd77b64..729f87c7 100644
  
  		if (args.has_dref)
  			fname += "_compare";
+-- 
+2.50.1 (Apple Git-155)
+

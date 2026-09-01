@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 18 Apr 2026 08:13:07 -0700
-Subject: [PATCH 01/31] [appgl-local] unsized_array_fallback_literal +
+Subject: [PATCH 01/32] [appgl-local] unsized_array_fallback_literal +
  MSL=65536
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -23,6 +23,11 @@ to hold many elements.
 This is a local-only patch; not intended to be pushed upstream as-is
 (the upstream would likely prefer a CompilerMSL::Options knob rather
 than a backend flag, and might want a different constant).
+---
+ spirv_glsl.cpp | 11 ++++++++---
+ spirv_glsl.hpp |  8 ++++++++
+ spirv_msl.cpp  |  1 +
+ 3 files changed, 17 insertions(+), 3 deletions(-)
 
 diff --git a/spirv_glsl.cpp b/spirv_glsl.cpp
 index a20f4498..fdcd1ee2 100644
@@ -80,3 +85,6 @@ index e6136991..4f38d01b 100644
  	backend.can_declare_arrays_inline = false;
  	backend.allow_truncated_access_chain = true;
  	backend.comparison_image_samples_scalar = true;
+-- 
+2.50.1 (Apple Git-155)
+

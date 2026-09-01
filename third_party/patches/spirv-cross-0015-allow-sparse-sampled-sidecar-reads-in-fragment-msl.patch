@@ -1,8 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 16 May 2026 05:49:35 -0700
-Subject: [PATCH 15/31] Allow sparse sampled sidecar reads in fragment MSL
+Subject: [PATCH 15/32] Allow sparse sampled sidecar reads in fragment MSL
 
+---
+ spirv_msl.cpp | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
 index 23ef3762..f29c83d6 100644
@@ -19,3 +22,6 @@ index 23ef3762..f29c83d6 100644
  		    (op == OpImageSparseFetch ||
  		     op == OpImageSparseSampleImplicitLod ||
  		     op == OpImageSparseSampleExplicitLod ||
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,8 +1,13 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 19 May 2026 15:07:04 -0700
-Subject: [PATCH 17/31] Preserve sparse rectangle gather residency
+Subject: [PATCH 17/32] Preserve sparse rectangle gather residency
 
+---
+ spirv_glsl.cpp | 1 +
+ spirv_glsl.hpp | 1 +
+ spirv_msl.cpp  | 4 +++-
+ 3 files changed, 5 insertions(+), 1 deletion(-)
 
 diff --git a/spirv_glsl.cpp b/spirv_glsl.cpp
 index fdcd1ee2..329daf01 100644
@@ -50,3 +55,6 @@ index 63e7114c..c8d510a5 100644
  	    args.base.is_gather && imgtype.image.dim == DimRect && (!args.has_array_offsets || args.dref);
  
  	if (!is_dynamic_img_sampler)
+-- 
+2.50.1 (Apple Git-155)
+

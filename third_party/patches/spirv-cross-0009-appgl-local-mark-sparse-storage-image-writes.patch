@@ -1,8 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 11:37:58 -0700
-Subject: [PATCH 09/31] [appgl-local] mark sparse storage image writes
+Subject: [PATCH 09/32] [appgl-local] mark sparse storage image writes
 
+---
+ spirv_msl.cpp | 14 ++++++++++++++
+ 1 file changed, 14 insertions(+)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
 index ecf09538..e36a861c 100644
@@ -29,3 +32,6 @@ index ecf09538..e36a861c 100644
  		const bool appgl_ms_storage_image_sidecar =
  		    get_execution_model() == ExecutionModelGLCompute &&
  		    type.basetype == SPIRType::Image &&
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 27 Aug 2026 17:40:22 -0700
-Subject: [PATCH 30/31] MSL: convert bool and integer operands to df64 without
+Subject: [PATCH 30/32] MSL: convert bool and integer operands to df64 without
  losing them
 
 Two df64 conversion paths were wrong, together costing 48 rows of the
@@ -36,6 +36,9 @@ zeros and exactly-representable integers rather than precision cases, so
 its real mechanism is still unidentified.
 
 Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 75 +++++++++++++++++++++++++++++++++++++++++++++++----
+ 1 file changed, 70 insertions(+), 5 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
 index 3b750575..506683e9 100644
@@ -158,3 +161,6 @@ index 3b750575..506683e9 100644
  			emit_op(result_type, id, expr, should_forward(arg));
  			inherit_expression_dependencies(id, arg);
  		}
+-- 
+2.50.1 (Apple Git-155)
+

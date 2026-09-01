@@ -1,8 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 08:49:49 -0700
-Subject: [PATCH 04/31] [appgl-local] shading rate builtins MSL emit
+Subject: [PATCH 04/32] [appgl-local] shading rate builtins MSL emit
 
+---
+ spirv_msl.cpp | 38 ++++++++++++++++++++++++++++++++++----
+ 1 file changed, 34 insertions(+), 4 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
 index 05d2cc52..1cd77b64 100644
@@ -81,3 +84,6 @@ index 05d2cc52..1cd77b64 100644
  	default:
  		return "unsupported-built-in-type";
  	}
+-- 
+2.50.1 (Apple Git-155)
+

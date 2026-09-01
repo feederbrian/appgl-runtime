@@ -1,13 +1,18 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: AppGL-CW <appgl-cw@local>
 Date: Tue, 12 May 2026 12:40:11 -0700
-Subject: [PATCH 12/31] Decision F df64 Phase 7.1x SPIRV-Cross fp64 matrix IO
+Subject: [PATCH 12/32] Decision F df64 Phase 7.1x SPIRV-Cross fp64 matrix IO
 
 Add AppGL fp64 MSL helpers for matrix operations, writable helper columns, and interface layout reflection support.
 
 Flatten arrays of fp64 matrix stage inputs and outputs column-by-column so Metal stage structs avoid unsupported nested array-of-matrix IO while preserving GLSL indexing fixups.
 
 Verification: appgl-runtime build-fp64-phase1 and scoped CTS fp64 probes pass under temporary advertising before the extension hold is restored.
+---
+ main.cpp      |   79 ++
+ spirv_msl.cpp | 3338 +++++++++++++++++++++++++++++++++++++++++++++++--
+ spirv_msl.hpp |  451 ++++++-
+ 3 files changed, 3755 insertions(+), 113 deletions(-)
 
 diff --git a/main.cpp b/main.cpp
 index 7dc5404d..925c3c24 100644
@@ -4693,3 +4698,6 @@ index 1a28e058..88a35a1f 100644
  	};
  };
  } // namespace SPIRV_CROSS_NAMESPACE
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,8 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 22 May 2026 20:44:48 -0700
-Subject: [PATCH 19/31] Report logical size for emulated buffer textures
+Subject: [PATCH 19/32] Report logical size for emulated buffer textures
 
+---
+ spirv_msl.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
 index 535e7e8d..fc515916 100644
@@ -20,3 +23,6 @@ index 535e7e8d..fc515916 100644
  
  		// CKPT119 (AppGL): include DimRect (image2DRect / sampler2DRect) so
  		// imageSize / textureSize emit BOTH width and height. Upstream
+-- 
+2.50.1 (Apple Git-155)
+

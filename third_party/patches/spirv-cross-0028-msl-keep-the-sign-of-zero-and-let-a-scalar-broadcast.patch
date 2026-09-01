@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 26 Aug 2026 23:23:49 -0700
-Subject: [PATCH 28/31] MSL: keep the sign of zero and let a scalar broadcast
+Subject: [PATCH 28/32] MSL: keep the sign of zero and let a scalar broadcast
  compile
 
 Three separate defects in the df64 helper block, all of which the
@@ -45,6 +45,9 @@ discriminating rather than uniformly green.
 The remaining 149 conversion failures are a different class -- 100
 narrowing double->bool/int/uint/matrix and 48 widening the other way --
 and are untouched here.
+---
+ spirv_msl.cpp | 22 ++++++++++++++++++++++
+ 1 file changed, 22 insertions(+)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
 index d836b017..e865def7 100644
@@ -109,3 +112,6 @@ index d836b017..e865def7 100644
  		"    return appgl_dd_add(float2(q1, 0.0f), float2(q2, 0.0f));",
  		"}",
  		"",
+-- 
+2.50.1 (Apple Git-155)
+

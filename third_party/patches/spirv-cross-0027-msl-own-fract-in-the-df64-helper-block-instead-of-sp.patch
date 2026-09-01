@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 25 Aug 2026 21:05:18 -0700
-Subject: [PATCH 27/31] MSL: own fract() in the df64 helper block instead of
+Subject: [PATCH 27/32] MSL: own fract() in the df64 helper block instead of
  splicing it in
 
 The eight fract(appgl_df64*) overloads were never emitted here. The AppGL
@@ -26,6 +26,9 @@ only delta between two otherwise identical full-CTS sweeps: 19,716 cases,
 1 mover, 0 regressions, on the f64-off leg and again on the f64-on leg.
 
 Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 16 ++++++++++++++++
+ 1 file changed, 16 insertions(+)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
 index 387b6160..d836b017 100644
@@ -54,3 +57,6 @@ index 387b6160..d836b017 100644
  		"inline appgl_df64 operator+(appgl_df64 a, appgl_df64 b) { return appgl_df64_add(a, b); }",
  		"inline appgl_df64 operator-(appgl_df64 a, appgl_df64 b) { return appgl_df64_sub(a, b); }",
  		"inline appgl_df64 operator-(appgl_df64 a) { return appgl_df64_neg(a); }",
+-- 
+2.50.1 (Apple Git-155)
+

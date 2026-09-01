@@ -1,8 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 10:56:30 -0700
-Subject: [PATCH 08/31] [appgl-local] shadow GradClamp emit path
+Subject: [PATCH 08/32] [appgl-local] shadow GradClamp emit path
 
+---
+ spirv_msl.cpp | 12 ++++++++++--
+ 1 file changed, 10 insertions(+), 2 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
 index aaef1945..ecf09538 100644
@@ -27,3 +30,6 @@ index aaef1945..ecf09538 100644
  			{
  				lod = 0;
  				grad_x = 0;
+-- 
+2.50.1 (Apple Git-155)
+

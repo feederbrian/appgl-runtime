@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 19 Aug 2026 07:16:47 -0700
-Subject: [PATCH 21/31] Add the MSL investigation harnesses these fixes were
+Subject: [PATCH 21/32] Add the MSL investigation harnesses these fixes were
  built with
 
 Six hand-written probes plus their shader fixtures, used to work out the
@@ -11,6 +11,33 @@ the next person can reproduce a finding instead of re-deriving it.
 
 Their compiled binaries are gitignored rather than committed -- 12 MB of
 build output, which git history would keep permanently.
+---
+ .gitignore                                 |   8 +
+ tools/cross-stage-order-tcs.tesc           |  31 ++
+ tools/cross-stage-order-tes.tese           |  26 +
+ tools/gs-as-mesh-hand-target.metal         |  83 ++++
+ tools/gs-as-mesh-iface-block.geom          |  25 +
+ tools/gs-as-mesh-input.geom                |  37 ++
+ tools/gs-as-mesh-no-position.geom          |  24 +
+ tools/msl-cross-stage-order-test.cpp       | 292 ++++++++++++
+ tools/msl-cross-stage-probe-tcs-to-tes.cpp | 124 +++++
+ tools/msl-cross-stage-probe.cpp            |  74 +++
+ tools/msl-gs-as-mesh-test.cpp              | 526 +++++++++++++++++++++
+ tools/msl-split-tcs-test.cpp               |  92 ++++
+ tools/msl-tess-diff.sh                     | 223 +++++++++
+ 13 files changed, 1565 insertions(+)
+ create mode 100644 tools/cross-stage-order-tcs.tesc
+ create mode 100644 tools/cross-stage-order-tes.tese
+ create mode 100644 tools/gs-as-mesh-hand-target.metal
+ create mode 100644 tools/gs-as-mesh-iface-block.geom
+ create mode 100644 tools/gs-as-mesh-input.geom
+ create mode 100644 tools/gs-as-mesh-no-position.geom
+ create mode 100644 tools/msl-cross-stage-order-test.cpp
+ create mode 100644 tools/msl-cross-stage-probe-tcs-to-tes.cpp
+ create mode 100644 tools/msl-cross-stage-probe.cpp
+ create mode 100644 tools/msl-gs-as-mesh-test.cpp
+ create mode 100644 tools/msl-split-tcs-test.cpp
+ create mode 100755 tools/msl-tess-diff.sh
 
 diff --git a/.gitignore b/.gitignore
 index 46233d33..898fef71 100644
@@ -1657,3 +1684,6 @@ index 00000000..73da316b
 +# hiding the success of emission itself.
 +if [[ $VVAL -ne 0 || $KVAL -ne 0 ]]; then exit 3; fi
 +exit 0
+-- 
+2.50.1 (Apple Git-155)
+
