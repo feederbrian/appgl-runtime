@@ -875,13 +875,15 @@ bool rewriteVertexMatrixArrayInputs(
 // Collapsing a df64 to `float` discards the low limb, so every bit below
 // float32 precision is lost across the stage boundary -- fatal for the
 // bit-exact unpackDouble2x32 comparisons the inout tests make.
-// dvec3/dvec4 still truncate: they need a second location, and this rewrite
-// does not renumber the ones that follow.
+// dvec3/dvec4 need a second location; under widen the struct rewrite
+// splits them into a uint4+uint2 / uint4+uint4 field pair and renumbers
+// the locations that follow (gap-aware -- explicit fp64 layouts already
+// reserve the second slot per GL's two-location rule).
 std::string fp64StageTransportType(const std::string& typeName, bool widen) {
     if (typeName == "appgl_df64") return widen ? "uint2" : "float";
     if (typeName == "appgl_df64x2") return widen ? "uint4" : "float2";
-    if (typeName == "appgl_df64x3") return "float3";
-    if (typeName == "appgl_df64x4") return "float4";
+    if (typeName == "appgl_df64x3") return widen ? "uint4+uint2" : "float3";
+    if (typeName == "appgl_df64x4") return widen ? "uint4+uint4" : "float4";
     return {};
 }
 
@@ -915,6 +917,10 @@ struct Fp64StageField {
     std::string name;
     std::string typeName;
     std::string transportType;
+    // Two-location transport (dvec3/dvec4 under widen): the field is split
+    // into <name>_apw0 (uint4, first location) and <name>_apw1
+    // (uint2 for dvec3 / uint4 for dvec4, the following location).
+    bool twoField = false;
 };
 
 std::vector<Fp64StageField> rewriteFp64StageStructFields(
@@ -936,44 +942,163 @@ std::vector<Fp64StageField> rewriteFp64StageStructFields(
     if (braceClose == std::string::npos) {
         return fields;
     }
+    const std::string body = msl.substr(braceOpen + 1,
+                                        braceClose - (braceOpen + 1));
+
+    // Component-sharing layouts ([[user(locnN), component(M)]]) break the
+    // one-field-per-location model the split relies on; fall back to the
+    // float transport for the wide types in that case.
+    const bool hasComponentSharing =
+        body.find("component(") != std::string::npos;
+
+    struct Line {
+        std::string text;
+        bool isStageField = false;
+        long locn = -1;          // original location
+        std::size_t locnPos = 0; // offset of the number inside text
+        std::size_t locnLen = 0;
+        std::string typeName;    // df64 family type, empty otherwise
+        std::string name;
+    };
+    std::vector<Line> lines;
+    std::size_t lineStart = 0;
+    while (lineStart < body.size()) {
+        std::size_t lineEnd = body.find('\n', lineStart);
+        if (lineEnd == std::string::npos) lineEnd = body.size();
+        Line ln;
+        ln.text = body.substr(lineStart, lineEnd - lineStart);
+        const std::size_t locnTag = ln.text.find("[[user(locn");
+        if (locnTag != std::string::npos) {
+            std::size_t np = locnTag + std::strlen("[[user(locn");
+            std::size_t ne = np;
+            while (ne < ln.text.size() &&
+                   std::isdigit(static_cast<unsigned char>(ln.text[ne]))) {
+                ++ne;
+            }
+            if (ne > np) {
+                ln.isStageField = true;
+                ln.locn = std::strtol(ln.text.c_str() + np, nullptr, 10);
+                ln.locnPos = np;
+                ln.locnLen = ne - np;
+                const std::size_t typePos = ln.text.find("appgl_df64");
+                if (typePos != std::string::npos) {
+                    std::size_t typeEnd = typePos;
+                    while (typeEnd < ln.text.size() &&
+                           isIdentifierChar(ln.text[typeEnd])) {
+                        ++typeEnd;
+                    }
+                    ln.typeName = ln.text.substr(typePos, typeEnd - typePos);
+                    std::size_t nameStart = typeEnd;
+                    while (nameStart < ln.text.size() &&
+                           std::isspace(
+                               static_cast<unsigned char>(ln.text[nameStart]))) {
+                        ++nameStart;
+                    }
+                    std::size_t nameEnd = nameStart;
+                    while (nameEnd < ln.text.size() &&
+                           isIdentifierChar(ln.text[nameEnd])) {
+                        ++nameEnd;
+                    }
+                    if (nameEnd > nameStart) {
+                        ln.name = ln.text.substr(nameStart, nameEnd - nameStart);
+                    } else {
+                        ln.typeName.clear();
+                    }
+                }
+            }
+        }
+        lines.push_back(std::move(ln));
+        lineStart = lineEnd + 1;
+    }
+
+    // Gap-aware renumbering: walk stage fields in original-location order,
+    // keeping every original gap (an explicitly-located dvec3/dvec4 already
+    // owns its second slot) and shifting only fields that would collide with
+    // a widened predecessor. Both stages see the identical original layout
+    // (the caller gates on a monolithic vs+fs link), so the walk is
+    // deterministic and stage-symmetric.
+    std::vector<std::size_t> order;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (lines[i].isStageField) order.push_back(i);
+    }
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        return lines[a].locn < lines[b].locn;
+    });
+    std::vector<long> newLocn(lines.size(), -1);
+    long cursor = 0;
+    bool anyWide = false;
+    for (std::size_t idx : order) {
+        const Line& ln = lines[idx];
+        long width = 1;
+        if (widen && !hasComponentSharing &&
+            (ln.typeName == "appgl_df64x3" || ln.typeName == "appgl_df64x4")) {
+            width = 2;
+        }
+        long loc = ln.locn > cursor ? ln.locn : cursor;
+        newLocn[idx] = loc;
+        cursor = loc + width;
+        if (width == 2) anyWide = true;
+        // Metal user-location budget: bail to the float transport for wide
+        // fields rather than emit an out-of-range location.
+        if (cursor > 31) {
+            anyWide = false;
+            break;
+        }
+    }
+    const bool splitWide =
+        widen && !hasComponentSharing && anyWide && cursor <= 31;
 
     std::string rewrittenBody;
-    rewrittenBody.reserve(braceClose - braceOpen);
-    std::size_t lineStart = braceOpen + 1;
-    while (lineStart < braceClose) {
-        std::size_t lineEnd = msl.find('\n', lineStart);
-        if (lineEnd == std::string::npos || lineEnd > braceClose) {
-            lineEnd = braceClose;
-        }
-        std::string line = msl.substr(lineStart, lineEnd - lineStart);
-        const std::size_t typePos = line.find("appgl_df64");
-        const bool stageField =
-            line.find("[[user(locn") != std::string::npos;
-        if (typePos != std::string::npos && stageField) {
-            std::size_t typeEnd = typePos;
-            while (typeEnd < line.size() && isIdentifierChar(line[typeEnd])) {
-                ++typeEnd;
-            }
-            const std::string typeName = line.substr(typePos, typeEnd - typePos);
-            const std::string transportType =
-                fp64StageTransportType(typeName, widen);
-            if (!transportType.empty()) {
-                std::size_t nameStart = typeEnd;
-                while (nameStart < line.size() &&
-                       std::isspace(static_cast<unsigned char>(line[nameStart]))) {
-                    ++nameStart;
+    rewrittenBody.reserve(body.size());
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        Line& ln = lines[i];
+        std::string line = ln.text;
+        if (ln.isStageField && !ln.typeName.empty()) {
+            const bool wide =
+                splitWide &&
+                (ln.typeName == "appgl_df64x3" || ln.typeName == "appgl_df64x4");
+            if (wide) {
+                const long loc = newLocn[i];
+                std::string indent;
+                for (char c : line) {
+                    if (c == ' ' || c == '\t') indent.push_back(c);
+                    else break;
                 }
-                std::size_t nameEnd = nameStart;
-                while (nameEnd < line.size() && isIdentifierChar(line[nameEnd])) {
-                    ++nameEnd;
-                }
-                if (nameEnd > nameStart) {
-                    fields.push_back({
-                        line.substr(nameStart, nameEnd - nameStart),
-                        typeName,
-                        transportType
-                    });
-                    line.replace(typePos, typeName.size(), transportType);
+                const char* secondType =
+                    ln.typeName == "appgl_df64x3" ? "uint2" : "uint4";
+                line = indent + "uint4 " + ln.name + "_apw0 [[user(locn" +
+                       std::to_string(loc) + "), flat]];\n" +
+                       indent + secondType + " " + ln.name +
+                       "_apw1 [[user(locn" + std::to_string(loc + 1) +
+                       "), flat]];";
+                fields.push_back({ln.name, ln.typeName,
+                                  std::string("uint4+") + secondType, true});
+            } else {
+                // A wide type reaching this branch (fallback or narrow
+                // path) takes the float transport; df64/df64x2 honour widen.
+                const bool widenThis = widen &&
+                    (ln.typeName == "appgl_df64" ||
+                     ln.typeName == "appgl_df64x2");
+                const std::string transportType =
+                    fp64StageTransportType(ln.typeName, widenThis);
+                if (!transportType.empty()) {
+                    const std::size_t typePos = line.find(ln.typeName);
+                    line.replace(typePos, ln.typeName.size(), transportType);
+                    if (splitWide && newLocn[i] != ln.locn) {
+                        const std::size_t np = line.find("[[user(locn");
+                        if (np != std::string::npos) {
+                            std::size_t digitStart =
+                                np + std::strlen("[[user(locn");
+                            std::size_t digitEnd = digitStart;
+                            while (digitEnd < line.size() &&
+                                   std::isdigit(static_cast<unsigned char>(
+                                       line[digitEnd]))) {
+                                ++digitEnd;
+                            }
+                            line.replace(digitStart, digitEnd - digitStart,
+                                         std::to_string(newLocn[i]));
+                        }
+                    }
                     if (fp64StageTransportIsWords(transportType) &&
                         !lineDeclaresFlat(line)) {
                         const std::size_t semi = line.rfind(';');
@@ -981,14 +1106,31 @@ std::vector<Fp64StageField> rewriteFp64StageStructFields(
                             line.insert(semi, " [[flat]]");
                         }
                     }
+                    fields.push_back({ln.name, ln.typeName, transportType,
+                                      false});
                 }
+            }
+        } else if (ln.isStageField && splitWide && newLocn[i] != ln.locn) {
+            // Non-df64 neighbour shifted past a widened field.
+            const std::size_t np = line.find("[[user(locn");
+            if (np != std::string::npos) {
+                std::size_t digitStart = np + std::strlen("[[user(locn");
+                std::size_t digitEnd = digitStart;
+                while (digitEnd < line.size() &&
+                       std::isdigit(static_cast<unsigned char>(
+                           line[digitEnd]))) {
+                    ++digitEnd;
+                }
+                line.replace(digitStart, digitEnd - digitStart,
+                             std::to_string(newLocn[i]));
             }
         }
         rewrittenBody += line;
-        if (lineEnd < braceClose) {
-            rewrittenBody += '\n';
-        }
-        lineStart = lineEnd + 1;
+        rewrittenBody += '\n';
+    }
+    if (!rewrittenBody.empty() && body.size() > 0 &&
+        body.back() != '\n' && rewrittenBody.back() == '\n') {
+        rewrittenBody.pop_back();
     }
 
     if (!fields.empty()) {
@@ -997,7 +1139,6 @@ std::vector<Fp64StageField> rewriteFp64StageStructFields(
     }
     return fields;
 }
-
 bool rewriteVertexFp64StageOutputTransport(std::string& msl, bool widen) {
     auto fields = rewriteFp64StageStructFields(msl, "main0_out", widen);
     if (fields.empty()) {
@@ -1024,12 +1165,14 @@ bool rewriteVertexFp64StageOutputTransport(std::string& msl, bool widen) {
     // ("assigning to 'unsigned int' from incompatible type 'appgl_df64'"),
     // which drops every draw. Component i of a df64x2 occupies words 2i,2i+1.
     for (const auto& field : fields) {
-        if (field.transportType != "uint4") {
+        if (field.transportType != "uint4" && !field.twoField) {
             continue;
         }
-        static const char* kComp[2] = {"x", "y"};
-        static const char* kWords[2] = {"xy", "zw"};
-        for (int i = 0; i < 2; ++i) {
+        static const char* kComp[4] = {"x", "y", "z", "w"};
+        const int compCount = field.twoField
+            ? (field.typeName == "appgl_df64x3" ? 3 : 4)
+            : 2;
+        for (int i = 0; i < compCount; ++i) {
             const std::string needle =
                 "out." + field.name + "." + kComp[i] + " = ";
             std::size_t pos = bodyOpen + 1;
@@ -1040,8 +1183,19 @@ bool rewriteVertexFp64StageOutputTransport(std::string& msl, bool widen) {
                     break;
                 }
                 const std::string rhs = msl.substr(rhsStart, semi - rhsStart);
-                const std::string lhs =
-                    "out." + field.name + "." + kWords[i] + " = ";
+                std::string lhs;
+                if (!field.twoField) {
+                    lhs = "out." + field.name + "." +
+                          (i == 0 ? "xy" : "zw") + " = ";
+                } else if (i < 2) {
+                    lhs = "out." + field.name + "_apw0." +
+                          (i == 0 ? "xy" : "zw") + " = ";
+                } else if (field.typeName == "appgl_df64x3") {
+                    lhs = "out." + field.name + "_apw1 = ";
+                } else {
+                    lhs = "out." + field.name + "_apw1." +
+                          (i == 2 ? "xy" : "zw") + " = ";
+                }
                 const std::string rep =
                     lhs + "appgl_df64_words(" + rhs + ")";
                 msl.replace(pos, semi - pos, rep);
@@ -1060,6 +1214,22 @@ bool rewriteVertexFp64StageOutputTransport(std::string& msl, bool widen) {
                 break;
             }
             const std::string rhs = msl.substr(rhsStart, semi - rhsStart);
+            if (field.twoField) {
+                // Whole-field store becomes a braced pair of word stores.
+                const bool isX3 = field.typeName == "appgl_df64x3";
+                std::string rep = "{ " + field.typeName + " _apv = " + rhs +
+                    "; out." + field.name +
+                    "_apw0 = uint4(appgl_df64_words(_apv.x), "
+                    "appgl_df64_words(_apv.y)); out." + field.name +
+                    "_apw1 = ";
+                rep += isX3
+                    ? "appgl_df64_words(_apv.z); }"
+                    : "uint4(appgl_df64_words(_apv.z), "
+                      "appgl_df64_words(_apv.w)); }";
+                msl.replace(pos, semi + 1 - pos, rep);
+                pos = pos + rep.size();
+                continue;
+            }
             std::string replacement;
             if (field.transportType == "uint2") {
                 replacement = "appgl_df64_words(" + rhs + ")";
@@ -1098,7 +1268,20 @@ bool rewriteFragmentFp64StageInputTransport(std::string& msl, bool widen) {
     for (const auto& field : fields) {
         const std::string needle = "in." + field.name;
         std::string replacement;
-        if (field.transportType == "uint2") {
+        if (field.twoField) {
+            const std::string w0 = needle + "_apw0";
+            const std::string w1 = needle + "_apw1";
+            if (field.typeName == "appgl_df64x3") {
+                replacement = "appgl_df64x3(appgl_df64_from_words2(" + w0 +
+                    ".xy), appgl_df64_from_words2(" + w0 +
+                    ".zw), appgl_df64_from_words2(" + w1 + "))";
+            } else {
+                replacement = "appgl_df64x4(appgl_df64_from_words2(" + w0 +
+                    ".xy), appgl_df64_from_words2(" + w0 +
+                    ".zw), appgl_df64_from_words2(" + w1 +
+                    ".xy), appgl_df64_from_words2(" + w1 + ".zw))";
+            }
+        } else if (field.transportType == "uint2") {
             replacement = "appgl_df64_from_words2(" + needle + ")";
         } else if (field.transportType == "uint4") {
             replacement = "appgl_df64x2(appgl_df64_from_words2(" + needle +
