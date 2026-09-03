@@ -1572,6 +1572,10 @@ bool GLContext::compileShader(GLuint shader) {
             ? afterSsboRuntimeArrayRewrite
             : sourceAfterImageSamplesRewrite;
     std::string afterVertexInputAliasRewrite;
+    // Tess-eval sources without a primitive-mode layout are compiled from an
+    // injected copy; it must go through the common compile below so a
+    // link-only diagnostic reaches the same-stage escape hatch.
+    std::string tessEvalGlslangCompileSource;
     const std::string* glslangCompileSource = &compileSource;
     if (object->stage == GL_VERTEX_SHADER) {
         afterVertexInputAliasRewrite =
@@ -2026,26 +2030,13 @@ bool GLContext::compileShader(GLuint shader) {
                     ? injected.size() : eol + 1;
             }
             injected.insert(insertAt, "layout(triangles) in;\n");
-            // Compile the injected copy directly and stash on the
-            // shader for SPIR-V generation.
-            ShaderTranslator translatorTmp;
-            std::string compileLogTmp;
-            std::vector<std::uint32_t> spirvTmp = translatorTmp.compileGLSL(
-                injected, object->stage, 330, &compileLogTmp);
-            object->compileLog = std::move(compileLogTmp);
-            if (spirvTmp.empty()) {
-                Runtime::shared().recordShaderTranslation({
-                    shaderTag, "compile", sourceHash, "", "",
-                    object->compileLog, "", false
-                });
-                return false;
-            }
-            object->spirv = std::move(spirvTmp);
-            object->compiled = true;
-            Runtime::shared().recordShaderTranslation({
-                shaderTag, "compile", sourceHash, "", "", "", "", true
-            });
-            return true;
+            // Hand the injected copy to the common compile (the geometry
+            // block below does the same). Compiling it here through a private
+            // translator returned before the same-stage escape hatch, so a
+            // tess-eval source with no entry point -- legal at compile time --
+            // reported compiled = false.
+            tessEvalGlslangCompileSource = std::move(injected);
+            glslangCompileSource = &tessEvalGlslangCompileSource;
         }
     }
 
@@ -2083,6 +2074,10 @@ bool GLContext::compileShader(GLuint shader) {
             glslangCompileSource = &geometryGlslangCompileSource;
         }
     }
+    if (std::getenv("APPGL_TRACE_GLSLANG") != nullptr) {
+        std::fprintf(stderr, "[appgl-common-compile] shader=%u stage=0x%04x injected=%d\n",
+            shader, object->stage, glslangCompileSource != &compileSource ? 1 : 0);
+    }
     std::vector<std::uint32_t> spirv =
         translator.compileGLSL(*glslangCompileSource, object->stage, 330, &compileLog);
 
@@ -2102,6 +2097,10 @@ bool GLContext::compileShader(GLuint shader) {
         const bool computeSameStageLinkOnlyFailure =
             sameStageLinkOnlyDiagnostic && object->stage == GL_COMPUTE_SHADER;
         if (graphicSameStageLinkOnlyFailure) {
+            if (std::getenv("APPGL_TRACE_GLSLANG") != nullptr) {
+                std::fprintf(stderr, "[appgl-same-stage-link-only] accept shader=%u stage=0x%04x\n",
+                    shader, object->stage);
+            }
             object->compiled = true;
             object->compileLog.clear();
             object->spirv.clear();
