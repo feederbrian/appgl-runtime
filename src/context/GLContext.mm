@@ -38730,8 +38730,15 @@ fragment float4 appgl_bptc_readback_fs(
         switch (tex.textureType) {
             case MTLTextureType1DArray:
             case MTLTextureType2DArray:
-            case MTLTextureType2DMultisampleArray:
                 return std::max<NSUInteger>(tex.arrayLength, 1);
+            // A multisample image's atomics are emulated sample-as-layer (the
+            // sidecar layout the image reads and writes already use), so the
+            // buffer needs one cell per sample, not one per texel.
+            case MTLTextureType2DMultisample:
+                return std::max<NSUInteger>(tex.sampleCount, 1);
+            case MTLTextureType2DMultisampleArray:
+                return std::max<NSUInteger>(tex.arrayLength, 1) *
+                       std::max<NSUInteger>(tex.sampleCount, 1);
             case MTLTextureTypeCube:
                 return 6;
             case MTLTextureTypeCubeArray:

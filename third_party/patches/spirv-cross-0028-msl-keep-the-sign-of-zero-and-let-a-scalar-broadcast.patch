@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 26 Aug 2026 23:23:49 -0700
-Subject: [PATCH 28/32] MSL: keep the sign of zero and let a scalar broadcast
+Subject: [PATCH 28/33] MSL: keep the sign of zero and let a scalar broadcast
  compile
 
 Three separate defects in the df64 helper block, all of which the

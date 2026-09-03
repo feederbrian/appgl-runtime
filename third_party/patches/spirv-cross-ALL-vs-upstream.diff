@@ -161,6 +161,67 @@ index 8cbc02b0..0ea89470 100644
  	cbs.add("--msl-no-readwrite-texture-fences", [&args](CLIParser &) { args.msl_readwrite_texture_fences = false; });
  	cbs.add("--msl-agx-manual-cube-grad-fixup", [&args](CLIParser &) { args.msl_agx_manual_cube_grad_fixup = true; });
  	cbs.add("--msl-combined-sampler-suffix", [&args](CLIParser &parser) {
+diff --git a/reference/opt/shaders-hlsl/asm/comp/replicated-composites.spv16.vk.asm.comp b/reference/opt/shaders-hlsl/asm/comp/replicated-composites.spv16.vk.asm.comp
+index c01b291e..23f0f509 100644
+--- a/reference/opt/shaders-hlsl/asm/comp/replicated-composites.spv16.vk.asm.comp
++++ b/reference/opt/shaders-hlsl/asm/comp/replicated-composites.spv16.vk.asm.comp
+@@ -2,7 +2,7 @@
+ #define SPIRV_CROSS_CONSTANT_ID_0 0.0f
+ #endif
+ static const float spec_const = SPIRV_CROSS_CONSTANT_ID_0;
+-static const float4 _20 = (float4)spec_const;
++static const float4 _20 = float4(spec_const);
+ static float _42;
+ 
+ static const float _26[8] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+@@ -15,10 +15,10 @@ cbuffer UBO : register(b0)
+ 
+ void comp_main()
+ {
+-    float4 a = (float4)0.0f;
+-    float4x4 b = float4x4((float4)1.0f, (float4)1.0f, (float4)1.0f, (float4)1.0f);
++    float4 a = float4(0.0f);
++    float4x4 b = float4x4(float4(1.0f), float4(1.0f), float4(1.0f), float4(1.0f));
+     float4 c = _20;
+-    float4 _36 = (float4)ubo_uniform_float;
++    float4 _36 = float4(ubo_uniform_float);
+     float4 d = _36;
+     float4x4 e = float4x4(_36, _36, _36, _36);
+ }
+diff --git a/reference/opt/shaders-hlsl/asm/frag/implicit-read-dep-phi.asm.frag b/reference/opt/shaders-hlsl/asm/frag/implicit-read-dep-phi.asm.frag
+index 389041d4..a991b64c 100644
+--- a/reference/opt/shaders-hlsl/asm/frag/implicit-read-dep-phi.asm.frag
++++ b/reference/opt/shaders-hlsl/asm/frag/implicit-read-dep-phi.asm.frag
+@@ -25,8 +25,7 @@ void frag_main()
+     for (;;)
+     {
+         FragColor = _45;
+-        bool _22 = _57 < 4;
+-        if (_22)
++        if (_57 < 4)
+         {
+             if (v0[_57] > 0.0f)
+             {
+diff --git a/reference/opt/shaders-hlsl/comp/ssbo-store-array.comp b/reference/opt/shaders-hlsl/comp/ssbo-store-array.comp
+index 7244b0e7..d8bce8d5 100644
+--- a/reference/opt/shaders-hlsl/comp/ssbo-store-array.comp
++++ b/reference/opt/shaders-hlsl/comp/ssbo-store-array.comp
+@@ -1,15 +1,5 @@
+-struct Data
+-{
+-    uint arr[3];
+-};
+-
+-RWByteAddressBuffer _21 : register(u0);
+-
+ void comp_main()
+ {
+-    _21.Store(0, 1u);
+-    _21.Store(4, 2u);
+-    _21.Store(8, 3u);
+ }
+ 
+ [numthreads(1, 1, 1)]
 diff --git a/reference/opt/shaders-msl/asm/frag/depth-array-texture-lod.lod-as-grad.1d-as-2d.agx-cube-grad.msl23.asm.frag b/reference/opt/shaders-msl/asm/frag/depth-array-texture-lod.lod-as-grad.1d-as-2d.agx-cube-grad.msl23.asm.frag
 index 8eb54127..090df2b2 100644
 --- a/reference/opt/shaders-msl/asm/frag/depth-array-texture-lod.lod-as-grad.1d-as-2d.agx-cube-grad.msl23.asm.frag
@@ -209,6 +270,20 @@ index 8eb54127..090df2b2 100644
      return out;
  }
  
+diff --git a/reference/opt/shaders-msl/asm/frag/implicit-read-dep-phi.asm.frag b/reference/opt/shaders-msl/asm/frag/implicit-read-dep-phi.asm.frag
+index 39d82b7a..b72c12f8 100644
+--- a/reference/opt/shaders-msl/asm/frag/implicit-read-dep-phi.asm.frag
++++ b/reference/opt/shaders-msl/asm/frag/implicit-read-dep-phi.asm.frag
+@@ -25,8 +25,7 @@ fragment main0_out main0(main0_in in [[stage_in]], texture2d<float> uImage [[tex
+     for (;;)
+     {
+         out.FragColor = _45;
+-        bool _22 = _57 < 4;
+-        if (_22)
++        if (_57 < 4)
+         {
+             if (in.v0[_57] > 0.0)
+             {
 diff --git a/reference/opt/shaders-msl/asm/frag/reserved-msl-type-names.asm.frag b/reference/opt/shaders-msl/asm/frag/reserved-msl-type-names.asm.frag
 deleted file mode 100644
 index 0f4710ba..00000000
@@ -386,6 +461,19 @@ index 00000000..d18aa7c1
 +    ssbo.v3 = _46;
 +}
 +
+diff --git a/reference/opt/shaders-msl/comp/ray-query.spv14.vk.ios.msl24..invalid.comp b/reference/opt/shaders-msl/comp/ray-query.spv14.vk.ios.msl24..invalid.comp
+index 0a39993c..09802dd2 100644
+--- a/reference/opt/shaders-msl/comp/ray-query.spv14.vk.ios.msl24..invalid.comp
++++ b/reference/opt/shaders-msl/comp/ray-query.spv14.vk.ios.msl24..invalid.comp
+@@ -66,7 +66,7 @@ kernel void main0(constant Params& _18 [[buffer(1)]], raytracing::acceleration_s
+     uint type = _80;
+     uint _83 = uint(q2[0].get_candidate_intersection_type()) - 1;
+     type = _83;
+-    bool _85 = (!q2[1].is_candidate_non_opaque_bounding_box());
++    bool _85 = q2[1].is_candidate_non_opaque_bounding_box();
+     res = _85;
+     float _87 = q2[1].get_committed_distance();
+     fval = _87;
 diff --git a/reference/opt/shaders-msl/comp/texture_buffer-size.comp b/reference/opt/shaders-msl/comp/texture_buffer-size.comp
 new file mode 100644
 index 00000000..341142c5
@@ -1059,6 +1147,195 @@ index 137f5886..6e1836d2 100644
      }
      else
      {
+diff --git a/reference/opt/shaders/asm/frag/implicit-read-dep-phi.asm.frag b/reference/opt/shaders/asm/frag/implicit-read-dep-phi.asm.frag
+index 02bfff1c..e2bac3f9 100644
+--- a/reference/opt/shaders/asm/frag/implicit-read-dep-phi.asm.frag
++++ b/reference/opt/shaders/asm/frag/implicit-read-dep-phi.asm.frag
+@@ -16,8 +16,7 @@ void main()
+     for (;;)
+     {
+         FragColor = _45;
+-        bool _22 = _57 < 4;
+-        if (_22)
++        if (_57 < 4)
+         {
+             if (v0[_57] > 0.0)
+             {
+diff --git a/reference/opt/shaders/asm/vert/push-constant-row-major-matrix.asm.vk.vert b/reference/opt/shaders/asm/vert/push-constant-row-major-matrix.asm.vk.vert
+deleted file mode 100644
+index ac49a876..00000000
+--- a/reference/opt/shaders/asm/vert/push-constant-row-major-matrix.asm.vk.vert
++++ /dev/null
+@@ -1,16 +0,0 @@
+-#version 450
+-
+-struct type_PushConstant_Matrix
+-{
+-    mat4 transform;
+-};
+-
+-uniform type_PushConstant_Matrix matrix_constants;
+-
+-layout(location = 0) in vec4 in_var_POSITION;
+-
+-void main()
+-{
+-    gl_Position = matrix_constants.transform * in_var_POSITION;
+-}
+-
+diff --git a/reference/opt/shaders/asm/vert/push-constant-row-major-matrix.asm.vk.vert.vk b/reference/opt/shaders/asm/vert/push-constant-row-major-matrix.asm.vk.vert.vk
+deleted file mode 100644
+index 12c49da3..00000000
+--- a/reference/opt/shaders/asm/vert/push-constant-row-major-matrix.asm.vk.vert.vk
++++ /dev/null
+@@ -1,14 +0,0 @@
+-#version 450
+-
+-layout(push_constant, std430) uniform type_PushConstant_Matrix
+-{
+-    layout(row_major) mat4 transform;
+-} matrix_constants;
+-
+-layout(location = 0) in vec4 in_var_POSITION;
+-
+-void main()
+-{
+-    gl_Position = in_var_POSITION * matrix_constants.transform;
+-}
+-
+diff --git a/reference/shaders-hlsl-no-opt/asm/vert/push-constant-row-major-matrix.asm.vk.vert b/reference/shaders-hlsl-no-opt/asm/vert/push-constant-row-major-matrix.asm.vk.vert
+deleted file mode 100644
+index 24821e89..00000000
+--- a/reference/shaders-hlsl-no-opt/asm/vert/push-constant-row-major-matrix.asm.vk.vert
++++ /dev/null
+@@ -1,32 +0,0 @@
+-cbuffer type_PushConstant_Matrix
+-{
+-    column_major float4x4 matrix_constants_transform : packoffset(c0);
+-};
+-
+-
+-static float4 gl_Position;
+-static float4 in_var_POSITION;
+-
+-struct SPIRV_Cross_Input
+-{
+-    float4 in_var_POSITION : TEXCOORD0;
+-};
+-
+-struct SPIRV_Cross_Output
+-{
+-    float4 gl_Position : SV_Position;
+-};
+-
+-void vert_main()
+-{
+-    gl_Position = mul(matrix_constants_transform, in_var_POSITION);
+-}
+-
+-SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
+-{
+-    in_var_POSITION = stage_input.in_var_POSITION;
+-    vert_main();
+-    SPIRV_Cross_Output stage_output;
+-    stage_output.gl_Position = gl_Position;
+-    return stage_output;
+-}
+diff --git a/reference/shaders-hlsl-no-opt/asm/vert/push-constant-row-major-matrix.sm30.asm.vk.vert b/reference/shaders-hlsl-no-opt/asm/vert/push-constant-row-major-matrix.sm30.asm.vk.vert
+deleted file mode 100644
+index 4a254528..00000000
+--- a/reference/shaders-hlsl-no-opt/asm/vert/push-constant-row-major-matrix.sm30.asm.vk.vert
++++ /dev/null
+@@ -1,35 +0,0 @@
+-cbuffer type_PushConstant_Matrix
+-{
+-    column_major float4x4 matrix_constants_transform : packoffset(c0);
+-};
+-
+-uniform float4 gl_HalfPixel;
+-
+-static float4 gl_Position;
+-static float4 in_var_POSITION;
+-
+-struct SPIRV_Cross_Input
+-{
+-    float4 in_var_POSITION : TEXCOORD0;
+-};
+-
+-struct SPIRV_Cross_Output
+-{
+-    float4 gl_Position : POSITION;
+-};
+-
+-void vert_main()
+-{
+-    gl_Position = mul(matrix_constants_transform, in_var_POSITION);
+-    gl_Position.x = gl_Position.x - gl_HalfPixel.x * gl_Position.w;
+-    gl_Position.y = gl_Position.y + gl_HalfPixel.y * gl_Position.w;
+-}
+-
+-SPIRV_Cross_Output main(SPIRV_Cross_Input stage_input)
+-{
+-    in_var_POSITION = stage_input.in_var_POSITION;
+-    vert_main();
+-    SPIRV_Cross_Output stage_output;
+-    stage_output.gl_Position = gl_Position;
+-    return stage_output;
+-}
+diff --git a/reference/shaders-hlsl/asm/comp/replicated-composites.spv16.vk.asm.comp b/reference/shaders-hlsl/asm/comp/replicated-composites.spv16.vk.asm.comp
+index 27ee6d3a..2ae45ff8 100644
+--- a/reference/shaders-hlsl/asm/comp/replicated-composites.spv16.vk.asm.comp
++++ b/reference/shaders-hlsl/asm/comp/replicated-composites.spv16.vk.asm.comp
+@@ -2,7 +2,7 @@
+ #define SPIRV_CROSS_CONSTANT_ID_0 0.0f
+ #endif
+ static const float spec_const = SPIRV_CROSS_CONSTANT_ID_0;
+-static const float4 _20 = (float4)spec_const;
++static const float4 _20 = float4(spec_const);
+ 
+ static const float _26[8] = { 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f, 1.0f };
+ 
+@@ -14,10 +14,10 @@ cbuffer UBO : register(b0)
+ 
+ void comp_main()
+ {
+-    float4 a = (float4)0.0f;
+-    float4x4 b = float4x4((float4)1.0f, (float4)1.0f, (float4)1.0f, (float4)1.0f);
++    float4 a = float4(0.0f);
++    float4x4 b = float4x4(float4(1.0f), float4(1.0f), float4(1.0f), float4(1.0f));
+     float4 c = _20;
+-    float4 d = (float4)ubo_uniform_float;
++    float4 d = float4(ubo_uniform_float);
+     float4x4 e = float4x4(d, d, d, d);
+     float f[8] = {ubo_uniform_float, ubo_uniform_float, ubo_uniform_float, ubo_uniform_float, ubo_uniform_float, ubo_uniform_float, ubo_uniform_float, ubo_uniform_float};
+ }
+diff --git a/reference/shaders-hlsl/comp/ssbo-store-array.comp b/reference/shaders-hlsl/comp/ssbo-store-array.comp
+index a7b6d773..2512118a 100644
+--- a/reference/shaders-hlsl/comp/ssbo-store-array.comp
++++ b/reference/shaders-hlsl/comp/ssbo-store-array.comp
+@@ -3,17 +3,14 @@ struct Data
+     uint arr[3];
+ };
+ 
+-static const uint _14[3] = { 1u, 2u, 3u };
+-static const Data _15 = { { 1u, 2u, 3u } };
+-
+-RWByteAddressBuffer _21 : register(u0);
++RWByteAddressBuffer _13 : register(u0);
+ 
+ void comp_main()
+ {
+-    Data d1 = _15;
+-    _21.Store(0, d1.arr[0]);
+-    _21.Store(4, d1.arr[1]);
+-    _21.Store(8, d1.arr[2]);
++    Data d1;
++    _13.Store(0, d1.arr[0]);
++    _13.Store(4, d1.arr[1]);
++    _13.Store(8, d1.arr[2]);
+ }
+ 
+ [numthreads(1, 1, 1)]
 diff --git a/reference/shaders-msl-no-opt/asm/comp/atomic-min-max-sign-padded-operand.asm.comp b/reference/shaders-msl-no-opt/asm/comp/atomic-min-max-sign-padded-operand.asm.comp
 new file mode 100644
 index 00000000..bf412bba
@@ -1089,6 +1366,166 @@ index 00000000..bf412bba
 +    uint _35 = uint(atomic_fetch_max_explicit((device atomic_int*)&ssbo.counter, int(ubo.values[2].x), memory_order_relaxed));
 +}
 +
+diff --git a/reference/shaders-msl-no-opt/asm/comp/compilation-loop-edge-case.spv16.asm.comp b/reference/shaders-msl-no-opt/asm/comp/compilation-loop-edge-case.spv16.asm.comp
+deleted file mode 100644
+index 88421c38..00000000
+--- a/reference/shaders-msl-no-opt/asm/comp/compilation-loop-edge-case.spv16.asm.comp
++++ /dev/null
+@@ -1,154 +0,0 @@
+-#pragma clang diagnostic ignored "-Wmissing-prototypes"
+-
+-#include <metal_stdlib>
+-#include <simd/simd.h>
+-
+-using namespace metal;
+-
+-template<typename T>
+-[[clang::optnone]] T spvFMul(T l, T r)
+-{
+-    return fma(l, r, T(0));
+-}
+-
+-template<typename T, int Cols, int Rows>
+-[[clang::optnone]] vec<T, Cols> spvFMulVectorMatrix(vec<T, Rows> v, matrix<T, Cols, Rows> m)
+-{
+-    vec<T, Cols> res = vec<T, Cols>(0);
+-    for (uint i = Rows; i > 0; --i)
+-    {
+-        vec<T, Cols> tmp(0);
+-        for (uint j = 0; j < Cols; ++j)
+-        {
+-            tmp[j] = m[j][i - 1];
+-        }
+-        res = fma(tmp, vec<T, Cols>(v[i - 1]), res);
+-    }
+-    return res;
+-}
+-
+-template<typename T, int Cols, int Rows>
+-[[clang::optnone]] vec<T, Rows> spvFMulMatrixVector(matrix<T, Cols, Rows> m, vec<T, Cols> v)
+-{
+-    vec<T, Rows> res = vec<T, Rows>(0);
+-    for (uint i = Cols; i > 0; --i)
+-    {
+-        res = fma(m[i - 1], vec<T, Rows>(v[i - 1]), res);
+-    }
+-    return res;
+-}
+-
+-template<typename T, int LCols, int LRows, int RCols, int RRows>
+-[[clang::optnone]] matrix<T, RCols, LRows> spvFMulMatrixMatrix(matrix<T, LCols, LRows> l, matrix<T, RCols, RRows> r)
+-{
+-    static_assert(LCols == RRows, "column-row configuration mismatch");
+-    matrix<T, RCols, LRows> res;
+-    for (uint i = 0; i < RCols; i++)
+-    {
+-        vec<T, LRows> tmp(0);
+-        for (uint j = 0; j < LCols; j++)
+-        {
+-            tmp = fma(vec<T, LRows>(r[i][j]), l[j], tmp);
+-        }
+-        res[i] = tmp;
+-    }
+-    return res;
+-}
+-
+-template<typename T>
+-[[clang::optnone]] T spvFAdd(T l, T r)
+-{
+-    return fma(T(1), l, r);
+-}
+-
+-template<typename T>
+-[[clang::optnone]] T spvFSub(T l, T r)
+-{
+-    return fma(T(-1), r, l);
+-}
+-
+-template <typename ImageT>
+-void spvImageFence(ImageT img) { img.fence(); }
+-
+-struct _8
+-{
+-    float2 _m0;
+-    float2 _m1;
+-    packed_float3 _m2;
+-    uint _m3;
+-    float _m4;
+-    uint _m5;
+-    uint _m6;
+-    uint _m7;
+-};
+-
+-kernel void main0(constant _8& _4 [[buffer(0)]], texture3d<uint, access::read_write> _5 [[texture(0)]], texture3d<uint, access::read_write> _6 [[texture(1)]], texture2d<float> _7 [[texture(2)]], uint3 gl_GlobalInvocationID [[thread_position_in_grid]])
+-{
+-    float _23 = 1.0 / fast::normalize(float3(spvFAdd(spvFMul(float2(gl_GlobalInvocationID.xy), _4._m0), _4._m1), 1.0)).z;
+-    uint _115 = uint(ceil(spvFMul(_7.read(uint2(gl_GlobalInvocationID.xy), 0u).x, float(_4._m3))));
+-    float _39 = spvFAdd(spvFMul(precise::exp2(spvFMul(0.0, _4._m2[0])), _4._m2[1]), _4._m2[2]);
+-    float3 _123;
+-    float3 _125;
+-    float _126;
+-    int _127;
+-    _123 = float3(0.0);
+-    _125 = float3(1.0);
+-    _126 = _39;
+-    _127 = 0;
+-    float3 _34;
+-    float3 _35;
+-    float _42;
+-    uint3 _133;
+-    uint4 _139;
+-    uint _140;
+-    uint4 _152;
+-    uint _153;
+-    float3 _164;
+-    float _166;
+-    float3 _167;
+-    float3 _168;
+-    float _177;
+-    uint3 _179;
+-    float3 _192;
+-    float _201;
+-    uint3 _203;
+-    uint _128;
+-    for (;;)
+-    {
+-        _128 = uint(_127);
+-        if (_128 < _115)
+-        {
+-            _133 = uint3(gl_GlobalInvocationID.xy, _128);
+-            _42 = spvFAdd(spvFMul(precise::exp2(spvFMul(spvFMul(spvFAdd(float(_127), 1.0), _4._m4), _4._m2[0])), _4._m2[1]), _4._m2[2]);
+-            spvImageFence(_5);
+-            _139 = _5.read(uint3(_133));
+-            _140 = _139.x;
+-            spvImageFence(_6);
+-            _152 = _6.read(uint3(_133));
+-            _153 = _152.x;
+-            _164 = precise::exp((-spvFMul(float3(uint3(_153, _153 >> 9u, _153 >> 18u) & uint3(511u)), precise::exp2(float3(float(int(_153 >> 27u) - 24))))) * spvFMul(spvFSub(_42, _126), _23));
+-            _34 = spvFAdd(_123, spvFMul(spvFMul(spvFMul(float3(uint3(_140, _140 >> 9u, _140 >> 18u) & uint3(511u)), precise::exp2(float3(float(int(_140 >> 27u) - 24)))), spvFSub(float3(1.0), _164)), _125));
+-            _35 = spvFMul(_125, _164);
+-            _166 = as_type<float>(931135488u);
+-            _167 = float3(as_type<float>(1199538176u));
+-            _168 = fast::clamp(_34, float3(0.0), _167);
+-            _177 = as_type<float>((as_type<uint>(precise::max(precise::max(_166, _168.x), precise::max(_168.y, _168.z))) + 125845504u) & 2139095040u);
+-            _179 = as_type<uint3>(spvFAdd(_168, float3(_177)));
+-            _5.write(uint4(((((as_type<uint>(_177) << 4u) + 268435456u) | (_179.z << 18u)) | (_179.y << 9u)) | (_179.x & 511u)), uint3(_133));
+-            _192 = fast::clamp(_35, float3(0.0), _167);
+-            _201 = as_type<float>((as_type<uint>(precise::max(precise::max(_166, _192.x), precise::max(_192.y, _192.z))) + 125845504u) & 2139095040u);
+-            _203 = as_type<uint3>(spvFAdd(_192, float3(_201)));
+-            _6.write(uint4(((((as_type<uint>(_201) << 4u) + 268435456u) | (_203.z << 18u)) | (_203.y << 9u)) | (_203.x & 511u)), uint3(_133));
+-            _123 = _34;
+-            _125 = _35;
+-            _126 = _42;
+-            _127++;
+-            continue;
+-        }
+-        else
+-        {
+-            break;
+-        }
+-    }
+-}
+-
 diff --git a/reference/shaders-msl-no-opt/asm/frag/image-type-normal-comparison-usage.asm.frag b/reference/shaders-msl-no-opt/asm/frag/image-type-normal-comparison-usage.asm.frag
 index 23cec815..2e43ab0c 100644
 --- a/reference/shaders-msl-no-opt/asm/frag/image-type-normal-comparison-usage.asm.frag
@@ -1441,6 +1878,73 @@ index 5d551768..4587fe67 100644
 +    c = spvGatherCompareSwizzle(depthCubeArray, depthCubeArraySamp, depthCubeArraySwzl, float4(0.0).xyz, uint(rint(float4(0.0).w)), 1.0);
  }
  
+diff --git a/reference/shaders-msl-no-opt/asm/vert/push-constant-row-major-matrix.asm.vk.vert b/reference/shaders-msl-no-opt/asm/vert/push-constant-row-major-matrix.asm.vk.vert
+deleted file mode 100644
+index f5d33b74..00000000
+--- a/reference/shaders-msl-no-opt/asm/vert/push-constant-row-major-matrix.asm.vk.vert
++++ /dev/null
+@@ -1,27 +0,0 @@
+-#include <metal_stdlib>
+-#include <simd/simd.h>
+-
+-using namespace metal;
+-
+-struct type_PushConstant_Matrix
+-{
+-    float4x4 transform;
+-};
+-
+-struct main0_out
+-{
+-    float4 gl_Position [[position]];
+-};
+-
+-struct main0_in
+-{
+-    float4 in_var_POSITION [[attribute(0)]];
+-};
+-
+-vertex main0_out main0(main0_in in [[stage_in]], constant type_PushConstant_Matrix& matrix_constants [[buffer(0)]])
+-{
+-    main0_out out = {};
+-    out.gl_Position = matrix_constants.transform * in.in_var_POSITION;
+-    return out;
+-}
+-
+diff --git a/reference/shaders-msl-no-opt/comp/argument-buffer-set-limit.msl2.argument.argument-tier-1.comp b/reference/shaders-msl-no-opt/comp/argument-buffer-set-limit.msl2.argument.argument-tier-1.comp
+deleted file mode 100644
+index 80106d2e..00000000
+--- a/reference/shaders-msl-no-opt/comp/argument-buffer-set-limit.msl2.argument.argument-tier-1.comp
++++ /dev/null
+@@ -1,28 +0,0 @@
+-#include <metal_stdlib>
+-#include <simd/simd.h>
+-
+-using namespace metal;
+-
+-struct SSBO
+-{
+-    float wr;
+-};
+-
+-struct UBO
+-{
+-    float rd;
+-};
+-
+-struct spvDescriptorSetBuffer15
+-{
+-    device SSBO* m_9 [[id(0)]];
+-    texture2d<float> Samp [[id(1)]];
+-    sampler SampSmplr [[id(2)]];
+-    constant UBO* m_28 [[id(3)]];
+-};
+-
+-kernel void main0(constant spvDescriptorSetBuffer15& spvDescriptorSet15 [[buffer(15)]])
+-{
+-    (*spvDescriptorSet15.m_9).wr = spvDescriptorSet15.Samp.sample(spvDescriptorSet15.SampSmplr, float2(0.5), level(0.0)).x + (*spvDescriptorSet15.m_28).rd;
+-}
+-
 diff --git a/reference/shaders-msl-no-opt/comp/atomic-std140-padded-operand.comp b/reference/shaders-msl-no-opt/comp/atomic-std140-padded-operand.comp
 new file mode 100644
 index 00000000..612cb28f
@@ -2246,6 +2750,19 @@ index de2ce23b..33fd5746 100644
      constant auto &t41 = reinterpret_cast<constant texture2d<uint> &>(spvDescriptorSet4.b40);
      constant auto &t42 = reinterpret_cast<constant texture2d<int> &>(spvDescriptorSet4.b40);
      constant auto &u4 = reinterpret_cast<constant texture_buffer<uint, access::read_write> &>(spvDescriptorSet4.b40);
+diff --git a/reference/shaders-msl/comp/ray-query.spv14.vk.ios.msl24..invalid.comp b/reference/shaders-msl/comp/ray-query.spv14.vk.ios.msl24..invalid.comp
+index 0a39993c..09802dd2 100644
+--- a/reference/shaders-msl/comp/ray-query.spv14.vk.ios.msl24..invalid.comp
++++ b/reference/shaders-msl/comp/ray-query.spv14.vk.ios.msl24..invalid.comp
+@@ -66,7 +66,7 @@ kernel void main0(constant Params& _18 [[buffer(1)]], raytracing::acceleration_s
+     uint type = _80;
+     uint _83 = uint(q2[0].get_candidate_intersection_type()) - 1;
+     type = _83;
+-    bool _85 = (!q2[1].is_candidate_non_opaque_bounding_box());
++    bool _85 = q2[1].is_candidate_non_opaque_bounding_box();
+     res = _85;
+     float _87 = q2[1].get_committed_distance();
+     fval = _87;
 diff --git a/reference/shaders-msl/comp/texture_buffer-size.comp b/reference/shaders-msl/comp/texture_buffer-size.comp
 new file mode 100644
 index 00000000..341142c5
@@ -2879,6 +3396,21 @@ index b7d287a4..1ef450a2 100644
      out.FragColor = uSampler1D.sample(uSampler1DSmplr, in.vClip2.x / in.vClip2.y).x;
      out.FragColor = uSampler2D.sample(uSampler2DSmplr, in.vClip3.xy / in.vClip3.z).x;
      out.FragColor = uSampler3D.sample(uSampler3DSmplr, in.vClip4.xyz / in.vClip4.w).x;
+diff --git a/reference/shaders-no-opt/asm/comp/fuzz-collapse-degenerate-loop.asm.comp b/reference/shaders-no-opt/asm/comp/fuzz-collapse-degenerate-loop.asm.comp
+index 7b23a20a..5a5f212f 100644
+--- a/reference/shaders-no-opt/asm/comp/fuzz-collapse-degenerate-loop.asm.comp
++++ b/reference/shaders-no-opt/asm/comp/fuzz-collapse-degenerate-loop.asm.comp
+@@ -28,9 +28,8 @@ void main()
+         _10._m0[_34] = 9u;
+         _34++;
+         uint _44 = _35;
+-        uint _46 = _8._m0[_44];
+         _35 = _44 + 1u;
+-        if (_46 == 1u)
++        if (_8._m0[_44] == 1u)
+         {
+             _10._m0[_34] = 12u;
+             _34++;
 diff --git a/reference/shaders-no-opt/vulkan/comp/shared-explicit-layout.vk.nocompat.spv14.comp.vk b/reference/shaders-no-opt/vulkan/comp/shared-explicit-layout.vk.nocompat.spv14.comp.vk
 deleted file mode 100644
 index f21c9fc6..00000000
@@ -2989,6 +3521,207 @@ index a35ca8d8..ef86380c 100644
      }
      else
      {
+diff --git a/reference/shaders/asm/vert/push-constant-row-major-matrix.asm.vk.vert b/reference/shaders/asm/vert/push-constant-row-major-matrix.asm.vk.vert
+deleted file mode 100644
+index ac49a876..00000000
+--- a/reference/shaders/asm/vert/push-constant-row-major-matrix.asm.vk.vert
++++ /dev/null
+@@ -1,16 +0,0 @@
+-#version 450
+-
+-struct type_PushConstant_Matrix
+-{
+-    mat4 transform;
+-};
+-
+-uniform type_PushConstant_Matrix matrix_constants;
+-
+-layout(location = 0) in vec4 in_var_POSITION;
+-
+-void main()
+-{
+-    gl_Position = matrix_constants.transform * in_var_POSITION;
+-}
+-
+diff --git a/reference/shaders/asm/vert/push-constant-row-major-matrix.asm.vk.vert.vk b/reference/shaders/asm/vert/push-constant-row-major-matrix.asm.vk.vert.vk
+deleted file mode 100644
+index 12c49da3..00000000
+--- a/reference/shaders/asm/vert/push-constant-row-major-matrix.asm.vk.vert.vk
++++ /dev/null
+@@ -1,14 +0,0 @@
+-#version 450
+-
+-layout(push_constant, std430) uniform type_PushConstant_Matrix
+-{
+-    layout(row_major) mat4 transform;
+-} matrix_constants;
+-
+-layout(location = 0) in vec4 in_var_POSITION;
+-
+-void main()
+-{
+-    gl_Position = in_var_POSITION * matrix_constants.transform;
+-}
+-
+diff --git a/shaders-hlsl-no-opt/asm/vert/push-constant-row-major-matrix.asm.vk.vert b/shaders-hlsl-no-opt/asm/vert/push-constant-row-major-matrix.asm.vk.vert
+deleted file mode 100644
+index afe5581b..00000000
+--- a/shaders-hlsl-no-opt/asm/vert/push-constant-row-major-matrix.asm.vk.vert
++++ /dev/null
+@@ -1,66 +0,0 @@
+-; SPIR-V
+-; Version: 1.0
+-; Generator: Google spiregg; 0
+-; Bound: 23
+-; Schema: 0
+-               OpCapability Shader
+-               OpExtension "SPV_GOOGLE_hlsl_functionality1"
+-               OpMemoryModel Logical GLSL450
+-               OpEntryPoint Vertex %main "main" %in_var_POSITION %gl_Position
+-          %4 = OpString ".\\push-constant-row-major-matrix.hlsl"
+-               OpSource HLSL 600 %4 "
+-struct Matrix {
+-    float4x4 transform;
+-};
+-
+-[[vk::push_constant]] Matrix matrix_constants;
+-
+-float4 main(float4 in_position : POSITION) : SV_Position {
+-    return mul(matrix_constants.transform, in_position);
+-}
+-"
+-               OpName %type_PushConstant_Matrix "type.PushConstant.Matrix"
+-               OpMemberName %type_PushConstant_Matrix 0 "transform"
+-               OpName %matrix_constants "matrix_constants"
+-               OpName %in_var_POSITION "in.var.POSITION"
+-               OpName %main "main"
+-               OpDecorateString %in_var_POSITION UserSemantic "POSITION"
+-               OpDecorate %gl_Position BuiltIn Position
+-               OpDecorateString %gl_Position UserSemantic "SV_Position"
+-               OpDecorate %in_var_POSITION Location 0
+-               OpMemberDecorate %type_PushConstant_Matrix 0 Offset 0
+-               OpMemberDecorate %type_PushConstant_Matrix 0 MatrixStride 16
+-               OpMemberDecorate %type_PushConstant_Matrix 0 RowMajor
+-               OpDecorate %type_PushConstant_Matrix Block
+-        %int = OpTypeInt 32 1
+-      %int_0 = OpConstant %int 0
+-      %float = OpTypeFloat 32
+-    %v4float = OpTypeVector %float 4
+-%mat4v4float = OpTypeMatrix %v4float 4
+-%type_PushConstant_Matrix = OpTypeStruct %mat4v4float
+-%_ptr_PushConstant_type_PushConstant_Matrix = OpTypePointer PushConstant %type_PushConstant_Matrix
+-%_ptr_Input_v4float = OpTypePointer Input %v4float
+-%_ptr_Output_v4float = OpTypePointer Output %v4float
+-       %void = OpTypeVoid
+-         %16 = OpTypeFunction %void
+-%_ptr_PushConstant_mat4v4float = OpTypePointer PushConstant %mat4v4float
+-%matrix_constants = OpVariable %_ptr_PushConstant_type_PushConstant_Matrix PushConstant
+-%in_var_POSITION = OpVariable %_ptr_Input_v4float Input
+-%gl_Position = OpVariable %_ptr_Output_v4float Output
+-               OpLine %4 8 1
+-       %main = OpFunction %void None %16
+-               OpNoLine
+-         %18 = OpLabel
+-               OpLine %4 8 1
+-         %19 = OpLoad %v4float %in_var_POSITION
+-               OpLine %4 9 16
+-         %20 = OpAccessChain %_ptr_PushConstant_mat4v4float %matrix_constants %int_0
+-               OpLine %4 9 33
+-         %21 = OpLoad %mat4v4float %20
+-               OpLine %4 9 12
+-         %22 = OpVectorTimesMatrix %v4float %19 %21
+-               OpLine %4 8 1
+-               OpStore %gl_Position %22
+-               OpLine %4 10 1
+-               OpReturn
+-               OpFunctionEnd
+\ No newline at end of file
+diff --git a/shaders-hlsl-no-opt/asm/vert/push-constant-row-major-matrix.sm30.asm.vk.vert b/shaders-hlsl-no-opt/asm/vert/push-constant-row-major-matrix.sm30.asm.vk.vert
+deleted file mode 100644
+index afe5581b..00000000
+--- a/shaders-hlsl-no-opt/asm/vert/push-constant-row-major-matrix.sm30.asm.vk.vert
++++ /dev/null
+@@ -1,66 +0,0 @@
+-; SPIR-V
+-; Version: 1.0
+-; Generator: Google spiregg; 0
+-; Bound: 23
+-; Schema: 0
+-               OpCapability Shader
+-               OpExtension "SPV_GOOGLE_hlsl_functionality1"
+-               OpMemoryModel Logical GLSL450
+-               OpEntryPoint Vertex %main "main" %in_var_POSITION %gl_Position
+-          %4 = OpString ".\\push-constant-row-major-matrix.hlsl"
+-               OpSource HLSL 600 %4 "
+-struct Matrix {
+-    float4x4 transform;
+-};
+-
+-[[vk::push_constant]] Matrix matrix_constants;
+-
+-float4 main(float4 in_position : POSITION) : SV_Position {
+-    return mul(matrix_constants.transform, in_position);
+-}
+-"
+-               OpName %type_PushConstant_Matrix "type.PushConstant.Matrix"
+-               OpMemberName %type_PushConstant_Matrix 0 "transform"
+-               OpName %matrix_constants "matrix_constants"
+-               OpName %in_var_POSITION "in.var.POSITION"
+-               OpName %main "main"
+-               OpDecorateString %in_var_POSITION UserSemantic "POSITION"
+-               OpDecorate %gl_Position BuiltIn Position
+-               OpDecorateString %gl_Position UserSemantic "SV_Position"
+-               OpDecorate %in_var_POSITION Location 0
+-               OpMemberDecorate %type_PushConstant_Matrix 0 Offset 0
+-               OpMemberDecorate %type_PushConstant_Matrix 0 MatrixStride 16
+-               OpMemberDecorate %type_PushConstant_Matrix 0 RowMajor
+-               OpDecorate %type_PushConstant_Matrix Block
+-        %int = OpTypeInt 32 1
+-      %int_0 = OpConstant %int 0
+-      %float = OpTypeFloat 32
+-    %v4float = OpTypeVector %float 4
+-%mat4v4float = OpTypeMatrix %v4float 4
+-%type_PushConstant_Matrix = OpTypeStruct %mat4v4float
+-%_ptr_PushConstant_type_PushConstant_Matrix = OpTypePointer PushConstant %type_PushConstant_Matrix
+-%_ptr_Input_v4float = OpTypePointer Input %v4float
+-%_ptr_Output_v4float = OpTypePointer Output %v4float
+-       %void = OpTypeVoid
+-         %16 = OpTypeFunction %void
+-%_ptr_PushConstant_mat4v4float = OpTypePointer PushConstant %mat4v4float
+-%matrix_constants = OpVariable %_ptr_PushConstant_type_PushConstant_Matrix PushConstant
+-%in_var_POSITION = OpVariable %_ptr_Input_v4float Input
+-%gl_Position = OpVariable %_ptr_Output_v4float Output
+-               OpLine %4 8 1
+-       %main = OpFunction %void None %16
+-               OpNoLine
+-         %18 = OpLabel
+-               OpLine %4 8 1
+-         %19 = OpLoad %v4float %in_var_POSITION
+-               OpLine %4 9 16
+-         %20 = OpAccessChain %_ptr_PushConstant_mat4v4float %matrix_constants %int_0
+-               OpLine %4 9 33
+-         %21 = OpLoad %mat4v4float %20
+-               OpLine %4 9 12
+-         %22 = OpVectorTimesMatrix %v4float %19 %21
+-               OpLine %4 8 1
+-               OpStore %gl_Position %22
+-               OpLine %4 10 1
+-               OpReturn
+-               OpFunctionEnd
+\ No newline at end of file
+diff --git a/shaders-hlsl/comp/ssbo-store-array.comp b/shaders-hlsl/comp/ssbo-store-array.comp
+index 8b74586b..dc2a508d 100644
+--- a/shaders-hlsl/comp/ssbo-store-array.comp
++++ b/shaders-hlsl/comp/ssbo-store-array.comp
+@@ -12,7 +12,7 @@ layout(set = 0, binding = 0, std430) buffer B0
+ 
+ void main()
+ {
+-    Data d1 = Data( uint[3](1, 2, 3) );
++    Data d1;
+     d[0].arr = d1.arr;
+ }
+ 
 diff --git a/shaders-msl-no-opt/asm/comp/atomic-min-max-sign-padded-operand.asm.comp b/shaders-msl-no-opt/asm/comp/atomic-min-max-sign-padded-operand.asm.comp
 new file mode 100644
 index 00000000..ea84ad07
@@ -3055,6 +3788,287 @@ index 00000000..ea84ad07
 +         %35 = OpAtomicSMax %uint %13 %uint_1 %uint_0 %32
 +               OpReturn
 +               OpFunctionEnd
+diff --git a/shaders-msl-no-opt/asm/comp/compilation-loop-edge-case.spv16.asm.comp b/shaders-msl-no-opt/asm/comp/compilation-loop-edge-case.spv16.asm.comp
+deleted file mode 100644
+index 35b1a110..00000000
+--- a/shaders-msl-no-opt/asm/comp/compilation-loop-edge-case.spv16.asm.comp
++++ /dev/null
+@@ -1,275 +0,0 @@
+-; SPIR-V
+-; Version: 1.5
+-; Generator: Google spiregg; 0
+-; Bound: 216
+-; Schema: 0
+-               OpCapability SignedZeroInfNanPreserve
+-               OpCapability Shader
+-               OpExtension "SPV_KHR_float_controls"
+-          %1 = OpExtInstImport "GLSL.std.450"
+-               OpMemoryModel Logical GLSL450
+-               OpEntryPoint GLCompute %2 "main" %gl_GlobalInvocationID %4 %5 %6 %7
+-               OpExecutionMode %2 LocalSize 8 8 1
+-               OpExecutionMode %2 SignedZeroInfNanPreserve 32
+-               OpDecorate %gl_GlobalInvocationID BuiltIn GlobalInvocationId
+-               OpDecorate %4 DescriptorSet 0
+-               OpDecorate %4 Binding 0
+-               OpDecorate %5 DescriptorSet 0
+-               OpDecorate %5 Binding 1
+-               OpDecorate %6 DescriptorSet 0
+-               OpDecorate %6 Binding 2
+-               OpDecorate %7 DescriptorSet 0
+-               OpDecorate %7 Binding 3
+-               OpMemberDecorate %_struct_18 0 Offset 0
+-               OpMemberDecorate %_struct_18 1 Offset 8
+-               OpMemberDecorate %_struct_18 2 Offset 16
+-               OpMemberDecorate %_struct_18 3 Offset 28
+-               OpMemberDecorate %_struct_18 4 Offset 32
+-               OpMemberDecorate %_struct_18 5 Offset 36
+-               OpMemberDecorate %_struct_18 6 Offset 40
+-               OpMemberDecorate %_struct_18 7 Offset 44
+-               OpDecorate %_struct_18 Block
+-               OpDecorate %21 NoContraction
+-               OpDecorate %22 NoContraction
+-               OpDecorate %23 NoContraction
+-               OpDecorate %24 NoContraction
+-               OpDecorate %25 NoContraction
+-               OpDecorate %26 NoContraction
+-               OpDecorate %27 NoContraction
+-               OpDecorate %28 NoContraction
+-               OpDecorate %29 NoContraction
+-               OpDecorate %30 NoContraction
+-               OpDecorate %31 NoContraction
+-               OpDecorate %32 NoContraction
+-               OpDecorate %33 NoContraction
+-               OpDecorate %34 NoContraction
+-               OpDecorate %35 NoContraction
+-               OpDecorate %36 NoContraction
+-               OpDecorate %37 NoContraction
+-               OpDecorate %38 NoContraction
+-               OpDecorate %39 NoContraction
+-               OpDecorate %40 NoContraction
+-               OpDecorate %41 NoContraction
+-               OpDecorate %42 NoContraction
+-               OpDecorate %43 NoContraction
+-               OpDecorate %44 NoContraction
+-               OpDecorate %45 NoContraction
+-               OpDecorate %46 NoContraction
+-               OpDecorate %47 NoContraction
+-               OpDecorate %48 NoContraction
+-               OpDecorate %49 NoContraction
+-               OpDecorate %50 NoContraction
+-               OpDecorate %51 NoContraction
+-               OpDecorate %52 NoContraction
+-      %float = OpTypeFloat 32
+-       %uint = OpTypeInt 32 0
+-    %float_1 = OpConstant %float 1
+-    %v3float = OpTypeVector %float 3
+-         %57 = OpConstantComposite %v3float %float_1 %float_1 %float_1
+-    %float_0 = OpConstant %float 0
+-         %59 = OpConstantComposite %v3float %float_0 %float_0 %float_0
+-        %int = OpTypeInt 32 1
+-      %int_0 = OpConstant %int 0
+-      %int_1 = OpConstant %int 1
+-      %int_2 = OpConstant %int 2
+-     %uint_0 = OpConstant %uint 0
+-      %int_3 = OpConstant %int 3
+-      %int_4 = OpConstant %int 4
+-     %uint_9 = OpConstant %uint 9
+-    %uint_18 = OpConstant %uint 18
+-   %uint_511 = OpConstant %uint 511
+-     %v3uint = OpTypeVector %uint 3
+-         %71 = OpConstantComposite %v3uint %uint_511 %uint_511 %uint_511
+-    %uint_27 = OpConstant %uint 27
+-     %int_24 = OpConstant %int 24
+-%uint_1199538176 = OpConstant %uint 1199538176
+-%uint_931135488 = OpConstant %uint 931135488
+-%uint_125845504 = OpConstant %uint 125845504
+-%uint_2139095040 = OpConstant %uint 2139095040
+-     %uint_4 = OpConstant %uint 4
+-%uint_268435456 = OpConstant %uint 268435456
+-    %v2float = OpTypeVector %float 2
+- %_struct_18 = OpTypeStruct %v2float %v2float %v3float %uint %float %uint %uint %uint
+-%_ptr_Uniform__struct_18 = OpTypePointer Uniform %_struct_18
+-         %19 = OpTypeImage %uint 3D 2 0 0 2 R32ui
+-%_ptr_UniformConstant_19 = OpTypePointer UniformConstant %19
+-         %20 = OpTypeImage %float 2D 2 0 0 1 Unknown
+-%_ptr_UniformConstant_20 = OpTypePointer UniformConstant %20
+-%_ptr_Input_v3uint = OpTypePointer Input %v3uint
+-       %void = OpTypeVoid
+-         %86 = OpTypeFunction %void
+-     %v2uint = OpTypeVector %uint 2
+-%_ptr_Uniform_v2float = OpTypePointer Uniform %v2float
+-    %v4float = OpTypeVector %float 4
+-%_ptr_Uniform_uint = OpTypePointer Uniform %uint
+-%_ptr_Uniform_v3float = OpTypePointer Uniform %v3float
+-       %bool = OpTypeBool
+-%_ptr_Uniform_float = OpTypePointer Uniform %float
+-     %v4uint = OpTypeVector %uint 4
+-          %4 = OpVariable %_ptr_Uniform__struct_18 Uniform
+-          %5 = OpVariable %_ptr_UniformConstant_19 UniformConstant
+-          %6 = OpVariable %_ptr_UniformConstant_19 UniformConstant
+-          %7 = OpVariable %_ptr_UniformConstant_20 UniformConstant
+-%gl_GlobalInvocationID = OpVariable %_ptr_Input_v3uint Input
+-          %2 = OpFunction %void None %86
+-         %95 = OpLabel
+-         %96 = OpLoad %v3uint %gl_GlobalInvocationID
+-         %97 = OpVectorShuffle %v2uint %96 %96 0 1
+-         %98 = OpConvertUToF %v2float %97
+-         %99 = OpAccessChain %_ptr_Uniform_v2float %4 %int_0
+-        %100 = OpLoad %v2float %99
+-         %21 = OpFMul %v2float %98 %100
+-        %101 = OpAccessChain %_ptr_Uniform_v2float %4 %int_1
+-        %102 = OpLoad %v2float %101
+-         %22 = OpFAdd %v2float %21 %102
+-        %103 = OpCompositeExtract %float %22 0
+-        %104 = OpCompositeExtract %float %22 1
+-        %105 = OpCompositeConstruct %v3float %103 %104 %float_1
+-        %106 = OpExtInst %v3float %1 Normalize %105
+-        %107 = OpCompositeExtract %float %106 2
+-         %23 = OpFDiv %float %float_1 %107
+-        %108 = OpLoad %20 %7
+-        %109 = OpImageFetch %v4float %108 %97 Lod %uint_0
+-        %110 = OpCompositeExtract %float %109 0
+-        %111 = OpAccessChain %_ptr_Uniform_uint %4 %int_3
+-        %112 = OpLoad %uint %111
+-        %113 = OpConvertUToF %float %112
+-         %24 = OpFMul %float %110 %113
+-        %114 = OpExtInst %float %1 Ceil %24
+-        %115 = OpConvertFToU %uint %114
+-        %116 = OpAccessChain %_ptr_Uniform_v3float %4 %int_2
+-        %117 = OpLoad %v3float %116
+-        %118 = OpCompositeExtract %float %117 0
+-         %37 = OpFMul %float %float_0 %118
+-        %119 = OpExtInst %float %1 Exp2 %37
+-        %120 = OpCompositeExtract %float %117 1
+-         %38 = OpFMul %float %119 %120
+-        %121 = OpCompositeExtract %float %117 2
+-         %39 = OpFAdd %float %38 %121
+-               OpBranch %122
+-        %122 = OpLabel
+-        %123 = OpPhi %v3float %59 %95 %34 %124
+-        %125 = OpPhi %v3float %57 %95 %35 %124
+-        %126 = OpPhi %float %39 %95 %42 %124
+-        %127 = OpPhi %int %int_0 %95 %36 %124
+-        %128 = OpBitcast %uint %127
+-        %129 = OpULessThan %bool %128 %115
+-               OpLoopMerge %130 %124 None
+-               OpBranchConditional %129 %124 %130
+-        %124 = OpLabel
+-        %131 = OpCompositeExtract %uint %96 0
+-        %132 = OpCompositeExtract %uint %96 1
+-        %133 = OpCompositeConstruct %v3uint %131 %132 %128
+-        %134 = OpConvertSToF %float %127
+-         %25 = OpFAdd %float %134 %float_1
+-        %135 = OpAccessChain %_ptr_Uniform_float %4 %int_4
+-        %136 = OpLoad %float %135
+-         %26 = OpFMul %float %25 %136
+-         %40 = OpFMul %float %26 %118
+-        %137 = OpExtInst %float %1 Exp2 %40
+-         %41 = OpFMul %float %137 %120
+-         %42 = OpFAdd %float %41 %121
+-         %27 = OpFSub %float %42 %126
+-         %28 = OpFMul %float %27 %23
+-        %138 = OpLoad %19 %5
+-        %139 = OpImageRead %v4uint %138 %133 None
+-        %140 = OpCompositeExtract %uint %139 0
+-        %141 = OpShiftRightLogical %uint %140 %uint_9
+-        %142 = OpShiftRightLogical %uint %140 %uint_18
+-        %143 = OpCompositeConstruct %v3uint %140 %141 %142
+-        %144 = OpBitwiseAnd %v3uint %143 %71
+-        %145 = OpConvertUToF %v3float %144
+-        %146 = OpShiftRightLogical %uint %140 %uint_27
+-        %147 = OpBitcast %int %146
+-         %43 = OpISub %int %147 %int_24
+-        %148 = OpConvertSToF %float %43
+-        %149 = OpCompositeConstruct %v3float %148 %148 %148
+-        %150 = OpExtInst %v3float %1 Exp2 %149
+-         %44 = OpFMul %v3float %145 %150
+-        %151 = OpLoad %19 %6
+-        %152 = OpImageRead %v4uint %151 %133 None
+-        %153 = OpCompositeExtract %uint %152 0
+-        %154 = OpShiftRightLogical %uint %153 %uint_9
+-        %155 = OpShiftRightLogical %uint %153 %uint_18
+-        %156 = OpCompositeConstruct %v3uint %153 %154 %155
+-        %157 = OpBitwiseAnd %v3uint %156 %71
+-        %158 = OpConvertUToF %v3float %157
+-        %159 = OpShiftRightLogical %uint %153 %uint_27
+-        %160 = OpBitcast %int %159
+-         %45 = OpISub %int %160 %int_24
+-        %161 = OpConvertSToF %float %45
+-        %162 = OpCompositeConstruct %v3float %161 %161 %161
+-        %163 = OpExtInst %v3float %1 Exp2 %162
+-         %46 = OpFMul %v3float %158 %163
+-         %29 = OpFNegate %v3float %46
+-         %30 = OpVectorTimesScalar %v3float %29 %28
+-        %164 = OpExtInst %v3float %1 Exp %30
+-         %31 = OpFSub %v3float %57 %164
+-         %32 = OpFMul %v3float %44 %31
+-         %33 = OpFMul %v3float %32 %125
+-         %34 = OpFAdd %v3float %123 %33
+-         %35 = OpFMul %v3float %125 %164
+-        %165 = OpBitcast %float %uint_1199538176
+-        %166 = OpBitcast %float %uint_931135488
+-        %167 = OpCompositeConstruct %v3float %165 %165 %165
+-        %168 = OpExtInst %v3float %1 FClamp %34 %59 %167
+-        %169 = OpCompositeExtract %float %168 0
+-        %170 = OpExtInst %float %1 NMax %166 %169
+-        %171 = OpCompositeExtract %float %168 1
+-        %172 = OpCompositeExtract %float %168 2
+-        %173 = OpExtInst %float %1 NMax %171 %172
+-        %174 = OpExtInst %float %1 NMax %170 %173
+-        %175 = OpBitcast %uint %174
+-         %47 = OpIAdd %uint %175 %uint_125845504
+-        %176 = OpBitwiseAnd %uint %47 %uint_2139095040
+-        %177 = OpBitcast %float %176
+-        %178 = OpCompositeConstruct %v3float %177 %177 %177
+-         %48 = OpFAdd %v3float %168 %178
+-        %179 = OpBitcast %v3uint %48
+-        %180 = OpBitcast %uint %177
+-        %181 = OpShiftLeftLogical %uint %180 %uint_4
+-         %49 = OpIAdd %uint %181 %uint_268435456
+-        %182 = OpCompositeExtract %uint %179 2
+-        %183 = OpShiftLeftLogical %uint %182 %uint_18
+-        %184 = OpBitwiseOr %uint %49 %183
+-        %185 = OpCompositeExtract %uint %179 1
+-        %186 = OpShiftLeftLogical %uint %185 %uint_9
+-        %187 = OpBitwiseOr %uint %184 %186
+-        %188 = OpCompositeExtract %uint %179 0
+-        %189 = OpBitwiseAnd %uint %188 %uint_511
+-        %190 = OpBitwiseOr %uint %187 %189
+-        %191 = OpLoad %19 %5
+-               OpImageWrite %191 %133 %190 None
+-        %192 = OpExtInst %v3float %1 FClamp %35 %59 %167
+-        %193 = OpCompositeExtract %float %192 0
+-        %194 = OpExtInst %float %1 NMax %166 %193
+-        %195 = OpCompositeExtract %float %192 1
+-        %196 = OpCompositeExtract %float %192 2
+-        %197 = OpExtInst %float %1 NMax %195 %196
+-        %198 = OpExtInst %float %1 NMax %194 %197
+-        %199 = OpBitcast %uint %198
+-         %50 = OpIAdd %uint %199 %uint_125845504
+-        %200 = OpBitwiseAnd %uint %50 %uint_2139095040
+-        %201 = OpBitcast %float %200
+-        %202 = OpCompositeConstruct %v3float %201 %201 %201
+-         %51 = OpFAdd %v3float %192 %202
+-        %203 = OpBitcast %v3uint %51
+-        %204 = OpBitcast %uint %201
+-        %205 = OpShiftLeftLogical %uint %204 %uint_4
+-         %52 = OpIAdd %uint %205 %uint_268435456
+-        %206 = OpCompositeExtract %uint %203 2
+-        %207 = OpShiftLeftLogical %uint %206 %uint_18
+-        %208 = OpBitwiseOr %uint %52 %207
+-        %209 = OpCompositeExtract %uint %203 1
+-        %210 = OpShiftLeftLogical %uint %209 %uint_9
+-        %211 = OpBitwiseOr %uint %208 %210
+-        %212 = OpCompositeExtract %uint %203 0
+-        %213 = OpBitwiseAnd %uint %212 %uint_511
+-        %214 = OpBitwiseOr %uint %211 %213
+-        %215 = OpLoad %19 %6
+-               OpImageWrite %215 %133 %214 None
+-         %36 = OpIAdd %int %127 %int_1
+-               OpBranch %122
+-        %130 = OpLabel
+-               OpReturn
+-               OpFunctionEnd
 diff --git a/shaders-msl-no-opt/asm/frag/spec-constant-dead-branch-comparison-array.asm.frag b/shaders-msl-no-opt/asm/frag/spec-constant-dead-branch-comparison-array.asm.frag
 deleted file mode 100644
 index 321dc813..00000000
@@ -3298,6 +4312,103 @@ index ab6afaf8..00000000
 -               OpStore %out_var_SV_Target0 %45
 -               OpReturn
 -               OpFunctionEnd
+diff --git a/shaders-msl-no-opt/asm/vert/push-constant-row-major-matrix.asm.vk.vert b/shaders-msl-no-opt/asm/vert/push-constant-row-major-matrix.asm.vk.vert
+deleted file mode 100644
+index afe5581b..00000000
+--- a/shaders-msl-no-opt/asm/vert/push-constant-row-major-matrix.asm.vk.vert
++++ /dev/null
+@@ -1,66 +0,0 @@
+-; SPIR-V
+-; Version: 1.0
+-; Generator: Google spiregg; 0
+-; Bound: 23
+-; Schema: 0
+-               OpCapability Shader
+-               OpExtension "SPV_GOOGLE_hlsl_functionality1"
+-               OpMemoryModel Logical GLSL450
+-               OpEntryPoint Vertex %main "main" %in_var_POSITION %gl_Position
+-          %4 = OpString ".\\push-constant-row-major-matrix.hlsl"
+-               OpSource HLSL 600 %4 "
+-struct Matrix {
+-    float4x4 transform;
+-};
+-
+-[[vk::push_constant]] Matrix matrix_constants;
+-
+-float4 main(float4 in_position : POSITION) : SV_Position {
+-    return mul(matrix_constants.transform, in_position);
+-}
+-"
+-               OpName %type_PushConstant_Matrix "type.PushConstant.Matrix"
+-               OpMemberName %type_PushConstant_Matrix 0 "transform"
+-               OpName %matrix_constants "matrix_constants"
+-               OpName %in_var_POSITION "in.var.POSITION"
+-               OpName %main "main"
+-               OpDecorateString %in_var_POSITION UserSemantic "POSITION"
+-               OpDecorate %gl_Position BuiltIn Position
+-               OpDecorateString %gl_Position UserSemantic "SV_Position"
+-               OpDecorate %in_var_POSITION Location 0
+-               OpMemberDecorate %type_PushConstant_Matrix 0 Offset 0
+-               OpMemberDecorate %type_PushConstant_Matrix 0 MatrixStride 16
+-               OpMemberDecorate %type_PushConstant_Matrix 0 RowMajor
+-               OpDecorate %type_PushConstant_Matrix Block
+-        %int = OpTypeInt 32 1
+-      %int_0 = OpConstant %int 0
+-      %float = OpTypeFloat 32
+-    %v4float = OpTypeVector %float 4
+-%mat4v4float = OpTypeMatrix %v4float 4
+-%type_PushConstant_Matrix = OpTypeStruct %mat4v4float
+-%_ptr_PushConstant_type_PushConstant_Matrix = OpTypePointer PushConstant %type_PushConstant_Matrix
+-%_ptr_Input_v4float = OpTypePointer Input %v4float
+-%_ptr_Output_v4float = OpTypePointer Output %v4float
+-       %void = OpTypeVoid
+-         %16 = OpTypeFunction %void
+-%_ptr_PushConstant_mat4v4float = OpTypePointer PushConstant %mat4v4float
+-%matrix_constants = OpVariable %_ptr_PushConstant_type_PushConstant_Matrix PushConstant
+-%in_var_POSITION = OpVariable %_ptr_Input_v4float Input
+-%gl_Position = OpVariable %_ptr_Output_v4float Output
+-               OpLine %4 8 1
+-       %main = OpFunction %void None %16
+-               OpNoLine
+-         %18 = OpLabel
+-               OpLine %4 8 1
+-         %19 = OpLoad %v4float %in_var_POSITION
+-               OpLine %4 9 16
+-         %20 = OpAccessChain %_ptr_PushConstant_mat4v4float %matrix_constants %int_0
+-               OpLine %4 9 33
+-         %21 = OpLoad %mat4v4float %20
+-               OpLine %4 9 12
+-         %22 = OpVectorTimesMatrix %v4float %19 %21
+-               OpLine %4 8 1
+-               OpStore %gl_Position %22
+-               OpLine %4 10 1
+-               OpReturn
+-               OpFunctionEnd
+\ No newline at end of file
+diff --git a/shaders-msl-no-opt/comp/argument-buffer-set-limit.msl2.argument.argument-tier-1.comp b/shaders-msl-no-opt/comp/argument-buffer-set-limit.msl2.argument.argument-tier-1.comp
+deleted file mode 100644
+index 7b6b5197..00000000
+--- a/shaders-msl-no-opt/comp/argument-buffer-set-limit.msl2.argument.argument-tier-1.comp
++++ /dev/null
+@@ -1,18 +0,0 @@
+-#version 450
+-
+-layout(set = 15, binding = 0) uniform UBO
+-{
+-	float rd;
+-};
+-
+-layout(set = 15, binding = 1) buffer SSBO
+-{
+-	float wr;
+-};
+-
+-layout(set = 15, binding = 2) uniform sampler2D Samp;
+-
+-void main()
+-{
+-	wr = textureLod(Samp, vec2(0.5), 0.0).x + rd;
+-}
 diff --git a/shaders-msl-no-opt/comp/atomic-std140-padded-operand.comp b/shaders-msl-no-opt/comp/atomic-std140-padded-operand.comp
 new file mode 100644
 index 00000000..77d1b263
@@ -3534,6 +4645,79 @@ index 5b33e1ac..00000000
 -    b = uvec3(1, 2, 3);
 -}
 \ No newline at end of file
+diff --git a/shaders/asm/vert/push-constant-row-major-matrix.asm.vk.vert b/shaders/asm/vert/push-constant-row-major-matrix.asm.vk.vert
+deleted file mode 100644
+index afe5581b..00000000
+--- a/shaders/asm/vert/push-constant-row-major-matrix.asm.vk.vert
++++ /dev/null
+@@ -1,66 +0,0 @@
+-; SPIR-V
+-; Version: 1.0
+-; Generator: Google spiregg; 0
+-; Bound: 23
+-; Schema: 0
+-               OpCapability Shader
+-               OpExtension "SPV_GOOGLE_hlsl_functionality1"
+-               OpMemoryModel Logical GLSL450
+-               OpEntryPoint Vertex %main "main" %in_var_POSITION %gl_Position
+-          %4 = OpString ".\\push-constant-row-major-matrix.hlsl"
+-               OpSource HLSL 600 %4 "
+-struct Matrix {
+-    float4x4 transform;
+-};
+-
+-[[vk::push_constant]] Matrix matrix_constants;
+-
+-float4 main(float4 in_position : POSITION) : SV_Position {
+-    return mul(matrix_constants.transform, in_position);
+-}
+-"
+-               OpName %type_PushConstant_Matrix "type.PushConstant.Matrix"
+-               OpMemberName %type_PushConstant_Matrix 0 "transform"
+-               OpName %matrix_constants "matrix_constants"
+-               OpName %in_var_POSITION "in.var.POSITION"
+-               OpName %main "main"
+-               OpDecorateString %in_var_POSITION UserSemantic "POSITION"
+-               OpDecorate %gl_Position BuiltIn Position
+-               OpDecorateString %gl_Position UserSemantic "SV_Position"
+-               OpDecorate %in_var_POSITION Location 0
+-               OpMemberDecorate %type_PushConstant_Matrix 0 Offset 0
+-               OpMemberDecorate %type_PushConstant_Matrix 0 MatrixStride 16
+-               OpMemberDecorate %type_PushConstant_Matrix 0 RowMajor
+-               OpDecorate %type_PushConstant_Matrix Block
+-        %int = OpTypeInt 32 1
+-      %int_0 = OpConstant %int 0
+-      %float = OpTypeFloat 32
+-    %v4float = OpTypeVector %float 4
+-%mat4v4float = OpTypeMatrix %v4float 4
+-%type_PushConstant_Matrix = OpTypeStruct %mat4v4float
+-%_ptr_PushConstant_type_PushConstant_Matrix = OpTypePointer PushConstant %type_PushConstant_Matrix
+-%_ptr_Input_v4float = OpTypePointer Input %v4float
+-%_ptr_Output_v4float = OpTypePointer Output %v4float
+-       %void = OpTypeVoid
+-         %16 = OpTypeFunction %void
+-%_ptr_PushConstant_mat4v4float = OpTypePointer PushConstant %mat4v4float
+-%matrix_constants = OpVariable %_ptr_PushConstant_type_PushConstant_Matrix PushConstant
+-%in_var_POSITION = OpVariable %_ptr_Input_v4float Input
+-%gl_Position = OpVariable %_ptr_Output_v4float Output
+-               OpLine %4 8 1
+-       %main = OpFunction %void None %16
+-               OpNoLine
+-         %18 = OpLabel
+-               OpLine %4 8 1
+-         %19 = OpLoad %v4float %in_var_POSITION
+-               OpLine %4 9 16
+-         %20 = OpAccessChain %_ptr_PushConstant_mat4v4float %matrix_constants %int_0
+-               OpLine %4 9 33
+-         %21 = OpLoad %mat4v4float %20
+-               OpLine %4 9 12
+-         %22 = OpVectorTimesMatrix %v4float %19 %21
+-               OpLine %4 8 1
+-               OpStore %gl_Position %22
+-               OpLine %4 10 1
+-               OpReturn
+-               OpFunctionEnd
+\ No newline at end of file
 diff --git a/spirv_cross.cpp b/spirv_cross.cpp
 index aa33b8e5..a6763256 100644
 --- a/spirv_cross.cpp
@@ -3612,7 +4796,7 @@ index 30f1c459..5f46cde3 100644
  } spvc_compiler_option;
  
 diff --git a/spirv_glsl.cpp b/spirv_glsl.cpp
-index 0b7e75ab..422ea498 100644
+index 0918c0a6..422ea498 100644
 --- a/spirv_glsl.cpp
 +++ b/spirv_glsl.cpp
 @@ -2347,7 +2347,6 @@ string CompilerGLSL::layout_for_variable(const SPIRVariable &var)
@@ -3680,7 +4864,22 @@ index 0b7e75ab..422ea498 100644
  		bool has_block_flags = ir.meta[type.self].decoration.decoration_flags.get(DecorationBlock) ||
  		                       ir.meta[type.self].decoration.decoration_flags.get(DecorationBufferBlock);
  
-@@ -8592,6 +8587,7 @@ std::string CompilerGLSL::to_texture_op(const Instruction &i, bool sparse, bool
+@@ -6391,13 +6386,7 @@ string CompilerGLSL::constant_expression(const SPIRConstant &c,
+ 		}
+ 		else
+ 		{
+-			// HLSL needs to emit scalar-to-vector constructors as C-style type casts, e.g. `(float4)1.0` vs. `vec4(1.0)`.
+-			std::string subconst_expr = to_expression(c.subconstants[0]);
+-			if (!backend.use_constructor_splatting &&
+-				type.vecsize > 1 && type.columns == 1 && is_scalar(get<SPIRType>(expression_type_id(c.subconstants[0]))))
+-				return join("(", type_to_glsl(type), ")", subconst_expr);
+-			else
+-				return join(type_to_glsl(type), "(", subconst_expr, ")");
++			return join(type_to_glsl(type), "(", to_expression(c.subconstants[0]), ")");
+ 		}
+ 	}
+ 	else if (!c.subconstants.empty())
+@@ -8598,6 +8587,7 @@ std::string CompilerGLSL::to_texture_op(const Instruction &i, bool sparse, bool
  	args.sparse_texel = sparse_texel_id;
  	args.min_lod = minlod;
  	args.nonuniform_expression = nonuniform_expression;
@@ -3688,7 +4887,51 @@ index 0b7e75ab..422ea498 100644
  	expr += to_function_args(args, forward);
  	expr += ")";
  
-@@ -17254,12 +17250,17 @@ string CompilerGLSL::to_array_size(const SPIRType &type, uint32_t index)
+@@ -11313,13 +11303,7 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
+ 			else
+ 				physical_type = 0;
+ 
+-			// GLSL does not allow `layout(row_major)` qualifier inside bare struct declarations.
+-			// Structs used as members of UBO/SSBO blocks can have layout qualifiers applied at the block level.
+-			// Push constant blocks in OpenGL are also emitted as bare structs (without Block decoration in output).
+-			auto *var = maybe_get_backing_variable(base);
+-			const bool is_push_constant_emulated = !options.vulkan_semantics && var != nullptr && var->storage == StorageClassPushConstant;
+-
+-			row_major_matrix_needs_conversion = member_is_non_native_row_major_matrix(*type, index, is_push_constant_emulated);
++			row_major_matrix_needs_conversion = member_is_non_native_row_major_matrix(*type, index);
+ 			type_id = type->member_types[index];
+ 			type = &get<SPIRType>(type->member_types[index]);
+ 		}
+@@ -16641,12 +16625,7 @@ void CompilerGLSL::emit_instruction(const Instruction &instruction)
+ 		}
+ 		else
+ 		{
+-			// HLSL needs to emit scalar-to-vector constructors as C-style type casts, e.g. `(float4)1.0` vs. `vec4(1.0)`.
+-			if (!backend.use_constructor_splatting &&
+-				type.vecsize > 1 && type.columns == 1 && is_scalar(get<SPIRType>(expression_type_id(ops[2]))))
+-				rhs = join("(", type_to_glsl(type), ")", to_enclosed_expression(ops[2]));
+-			else
+-				rhs = join(type_to_glsl(type), "(", to_expression(ops[2]), ")");
++			rhs = join(type_to_glsl(type), "(", to_expression(ops[2]), ")");
+ 		}
+ 		emit_op(result_type, id, rhs, true);
+ 		break;
+@@ -16800,11 +16779,10 @@ bool CompilerGLSL::is_non_native_row_major_matrix(uint32_t id)
+ }
+ 
+ // Checks whether the member is a row_major matrix that requires conversion before use
+-bool CompilerGLSL::member_is_non_native_row_major_matrix(const SPIRType &type, uint32_t index, bool is_layout_disabled)
++bool CompilerGLSL::member_is_non_native_row_major_matrix(const SPIRType &type, uint32_t index)
+ {
+-	// Natively supported row-major matrices do not need to be converted,
+-	// unless layout qualifiers are disabled, which is the case for Vulkan push_constant to OpenGL struct translation.
+-	if (backend.native_row_major_matrix && !is_legacy() && !is_layout_disabled)
++	// Natively supported row-major matrices do not need to be converted.
++	if (backend.native_row_major_matrix && !is_legacy())
+ 		return false;
+ 
+ 	// Non-matrix or column-major matrix types do not need to be converted.
+@@ -17272,12 +17250,17 @@ string CompilerGLSL::to_array_size(const SPIRType &type, uint32_t index)
  	else if (!backend.unsized_array_supported)
  	{
  		// For runtime-sized arrays, we can work around
@@ -3709,7 +4952,18 @@ index 0b7e75ab..422ea498 100644
  	}
  	else
  		return "";
-@@ -20045,7 +20046,6 @@ void CompilerGLSL::reset_name_caches()
+@@ -18720,10 +18703,6 @@ bool CompilerGLSL::attempt_emit_loop_header(SPIRBlock &block, SPIRBlock::Method
+ 		{
+ 			block.disable_block_optimization = true;
+ 			force_recompile();
+-			// We're skipping the emission of the continue block, so this is kinda redundant.
+-			// However, it's important that we run the codegen part, since we might need to do fixups for a future pass.
+-			// This avoids a potentially "unbounded" number of recompilation chains.
+-			emit_continue_block(block.continue_block, false, false);
+ 			begin_scope(); // We'll see an end_scope() later.
+ 			return false;
+ 		}
+@@ -20067,7 +20046,6 @@ void CompilerGLSL::reset_name_caches()
  	block_output_names.clear();
  	block_ubo_names.clear();
  	block_ssbo_names.clear();
@@ -3718,7 +4972,7 @@ index 0b7e75ab..422ea498 100644
  	function_overloads.clear();
  }
 diff --git a/spirv_glsl.hpp b/spirv_glsl.hpp
-index 15726484..de0f61d2 100644
+index fd373306..de0f61d2 100644
 --- a/spirv_glsl.hpp
 +++ b/spirv_glsl.hpp
 @@ -504,6 +504,7 @@ protected:
@@ -3729,6 +4983,15 @@ index 15726484..de0f61d2 100644
  	};
  	virtual std::string to_function_args(const TextureFunctionArguments &args, bool *p_forward);
  
+@@ -604,7 +605,7 @@ protected:
+ 	void add_function_overload(const SPIRFunction &func);
+ 
+ 	virtual bool is_non_native_row_major_matrix(uint32_t id);
+-	virtual bool member_is_non_native_row_major_matrix(const SPIRType &type, uint32_t index, bool is_layout_disabled = false);
++	virtual bool member_is_non_native_row_major_matrix(const SPIRType &type, uint32_t index);
+ 	bool member_is_remapped_physical_type(const SPIRType &type, uint32_t index) const;
+ 	bool member_is_packed_physical_type(const SPIRType &type, uint32_t index) const;
+ 	virtual std::string convert_row_major_matrix(std::string exp_str, const SPIRType &exp_type,
 @@ -617,7 +618,6 @@ protected:
  	std::unordered_set<std::string> block_output_names;
  	std::unordered_set<std::string> block_ubo_names;
@@ -3753,7 +5016,7 @@ index 15726484..de0f61d2 100644
  		bool use_initializer_list = false;
  		bool use_typed_initializer_list = false;
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index b32d509d..14cf63dd 100644
+index beaa001f..25f202ce 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
 @@ -26,6 +26,8 @@
@@ -7085,7 +8348,7 @@ index b32d509d..14cf63dd 100644
  	case OpImageTexelPointer:
  	{
  		// When using the pointer, we need to know which variable it is actually loaded from.
-@@ -9898,11 +12520,32 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9898,11 +12520,76 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  			uint32_t id = ops[1];
  
  			std::string coord = to_expression(ops[3]);
@@ -7109,7 +8372,51 @@ index b32d509d..14cf63dd 100644
 +			// carries its layer-face in .z -- so nothing reaches the trailing fall-through
 +			// except the genuinely scalar non-arrayed 1D case, which needs no lowering.
 +			uint32_t coord_components = expression_type(ops[3]).vecsize;
-+			if (coord_components == 2)
++			// [appgl-local] A multisample storage image is emulated through a sample-as-layer
++			// sidecar (the layout OpImageRead/OpImageWrite already use), so the atomic's
++			// linear cell must carry the sample -- otherwise every sample of a texel shares
++			// one cell and sample 1 observes sample 0's write. And ARB_sparse_texture2 requires
++			// an atomic on an uncommitted texel to return 0 and have no effect, so the atomic
++			// is guarded on the real sparse texture, appgl_ms_storage_sparse_<slot> (bound at
++			// slot+96 by the runtime, injected by the marker below) -- never on the sidecar
++			// view, which always reads resident. Mirrors the OpImageRead sidecar path exactly.
++			auto &appgl_img_type = expression_type(ops[2]);
++			const bool appgl_ms_atomic =
++			    get_execution_model() == ExecutionModelGLCompute &&
++			    appgl_img_type.basetype == SPIRType::Image &&
++			    appgl_img_type.image.sampled == 2 &&
++			    appgl_img_type.image.ms &&
++			    appgl_img_type.image.dim == Dim2D &&
++			    instruction.length >= 5 && ops[4] != 0;
++			if (appgl_ms_atomic)
++			{
++				auto &coord_type = expression_type(ops[3]);
++				const bool coord_is_fp = type_is_floating_point(coord_type);
++				string xy = coord;
++				if (coord_type.vecsize > 2)
++					xy = enclose_expression(coord) + ".xy";
++				string tex_coords = "uint2(" + round_fp_tex_coords(xy, coord_is_fp) + ")";
++				string sample_expr = "uint(" + to_unpacked_expression(ops[4]) + ")";
++				string slice_expr = sample_expr;
++				string residency_args = tex_coords + ", " + sample_expr;
++				uint32_t resource_index = get_automatic_msl_resource_binding(var->self);
++				if (appgl_img_type.image.arrayed)
++				{
++					string layer = "uint(" +
++					    round_fp_tex_coords(to_extract_component_expression(ops[3], 2), coord_is_fp) + ")";
++					slice_expr = join("((", layer, " * appgl_ms_storage_image_samples[", resource_index,
++					                  "]) + ", sample_expr, ")");
++					residency_args = tex_coords + ", " + layer + ", " + sample_expr;
++				}
++				statement("// APPGL_MS_STORAGE_SPARSE_RESIDENCY_SLOT_", resource_index,
++				          "_ARRAY_", appgl_img_type.image.arrayed ? 1 : 0);
++				appgl_image_atomic_residency[id] = join("appgl_ms_storage_sparse_", resource_index,
++				                                        ".sparse_read(", residency_args, ").resident()");
++				coord = join("spvImage3DAtomicCoord(uint3(", tex_coords, ", ", slice_expr, "), ",
++				             to_expression(ops[2]), ")");
++				inherit_expression_dependencies(id, ops[4]);
++			}
++			else if (coord_components == 2)
  			{
  				coord = join("spvImage2DAtomicCoord(", coord, ", ", to_expression(ops[2]), ")");
  			}
@@ -7120,7 +8427,7 @@ index b32d509d..14cf63dd 100644
  
  			auto &e = set<SPIRExpression>(id, join(to_expression(ops[2]), "_atomic[", coord, "]"), result_type, true);
  			e.loaded_from = var ? var->self : ID(0);
-@@ -9986,9 +12629,75 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9986,9 +12673,75 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		string expr;
  		if (needs_frag_discard_checks())
  			expr = join("(", builtin_to_glsl(BuiltInHelperInvocation, StorageClassInput), " ? ((void)0) : ");
@@ -7199,7 +8506,7 @@ index b32d509d..14cf63dd 100644
  		if (needs_frag_discard_checks())
  			expr += ")";
  		statement(expr, ";");
-@@ -10026,9 +12735,17 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10026,9 +12779,17 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		}
  
  		string expr = type_to_glsl(rslt_type) + "(";
@@ -7220,7 +8527,16 @@ index b32d509d..14cf63dd 100644
  			expr += ", " + img_exp + ".get_height(" + lod + ")";
  
  		if (img_dim == Dim3D)
-@@ -10116,6 +12833,32 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10070,7 +12831,7 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 		case Dim1D:
+ 			if (!msl_options.texture_1D_as_2D)
+ 				SPIRV_CROSS_THROW("ImageQueryLod is not supported on 1D textures.");
+-			/* fallthrough */
++			[[fallthrough]];
+ 		case Dim2D:
+ 			if (coord_type.vecsize > 2)
+ 				coord_expr = enclose_expression(coord_expr) + ".xy";
+@@ -10116,6 +12877,32 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		MSL_ImgQry(samples);
  		break;
  
@@ -7253,7 +8569,7 @@ index b32d509d..14cf63dd 100644
  	case OpImage:
  	{
  		uint32_t result_type = ops[0];
-@@ -10174,6 +12917,63 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10174,6 +12961,63 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		if (is_out_of_bounds_tessellation_level(ops[0]))
  			break;
  
@@ -7317,7 +8633,7 @@ index b32d509d..14cf63dd 100644
  		if (needs_frag_discard_checks() &&
  		    (type.storage == StorageClassStorageBuffer || type.storage == StorageClassUniform))
  		{
-@@ -10197,6 +12997,91 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10197,6 +13041,91 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		if (has_decoration(ops[0], DecorationBuiltIn) && get_decoration(ops[0], DecorationBuiltIn) == BuiltInPointSize)
  			writes_to_point_size = true;
  
@@ -7409,7 +8725,7 @@ index b32d509d..14cf63dd 100644
  		break;
  	}
  
-@@ -10241,6 +13126,12 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10241,6 +13170,12 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  	case OpVectorTimesMatrix:
  	case OpMatrixTimesVector:
  	{
@@ -7422,7 +8738,7 @@ index b32d509d..14cf63dd 100644
  		if (!msl_options.invariant_float_math && !has_legacy_nocontract(ops[0], ops[1]))
  		{
  			CompilerGLSL::emit_instruction(instruction);
-@@ -10283,6 +13174,12 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10283,6 +13218,12 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  
  	case OpMatrixTimesMatrix:
  	{
@@ -7435,7 +8751,16 @@ index b32d509d..14cf63dd 100644
  		if (!msl_options.invariant_float_math && !has_legacy_nocontract(ops[0], ops[1]))
  		{
  			CompilerGLSL::emit_instruction(instruction);
-@@ -10735,6 +13632,50 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10542,7 +13483,7 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 	case OpRayQueryGetIntersectionCandidateAABBOpaqueKHR:
+ 	{
+ 		flush_variable_declaration(ops[0]);
+-		emit_op(ops[0], ops[1], join("(!", to_expression(ops[2]), ".is_candidate_non_opaque_bounding_box())"), false);
++		emit_op(ops[0], ops[1], join(to_expression(ops[2]), ".is_candidate_non_opaque_bounding_box()"), false);
+ 		break;
+ 	}
+ 	case OpRayQueryConfirmIntersectionKHR:
+@@ -10735,6 +13676,50 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  	}
  
@@ -7486,7 +8811,7 @@ index b32d509d..14cf63dd 100644
  	case OpAssumeTrueKHR:
  	{
  		auto condition = ops[0];
-@@ -11000,8 +13941,448 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -11000,8 +13985,448 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  
  void CompilerMSL::emit_texture_op(const Instruction &i, bool sparse)
  {
@@ -7936,7 +9261,20 @@ index b32d509d..14cf63dd 100644
  
  	if (msl_options.use_framebuffer_fetch_subpasses)
  	{
-@@ -11564,7 +14945,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11416,6 +14841,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+ 
+ 	bool is_atomic_compare_exchange_strong = op1_is_pointer && op1;
+ 
++	// [appgl-local] residency guard recorded by the OpImageTexelPointer lowering for
++	// emulated multisample storage-image atomics; the pointer operand IS that id.
++	const auto appgl_res_it = appgl_image_atomic_residency.find(obj);
++	const bool appgl_guard = !use_native_image_atomic && appgl_res_it != appgl_image_atomic_residency.end();
++	const string appgl_pred = appgl_guard ? appgl_res_it->second : string();
++
+ 	bool check_discard = opcode != OpAtomicLoad && needs_frag_discard_checks() &&
+ 	                     ptr_type.storage != StorageClassWorkgroup;
+ 
+@@ -11564,7 +14995,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  		exp += ", &";
  		exp += to_name(vec4_temporary_id ? vec4_temporary_id : result_id);
  		exp += ", ";
@@ -7950,7 +9288,20 @@ index b32d509d..14cf63dd 100644
  
  		if (!use_native_image_atomic)
  		{
-@@ -11597,8 +14983,13 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11588,6 +15024,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+ 				emit_uninitialized_temporary_expression(vec4_temporary_id + 1, vec4_temporary_id);
+ 		}
+ 
++		if (appgl_guard)
++		{
++			statement(to_expression(result_id), " = ", type_to_glsl(get<SPIRType>(result_type)), "(0);");
++			statement("if (", appgl_pred, ")");
++			begin_scope();
++		}
+ 		statement("do");
+ 		begin_scope();
+ 
+@@ -11597,10 +15039,17 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  		else
  			scalar_expression = to_expression(result_id);
  
@@ -7965,8 +9316,12 @@ index b32d509d..14cf63dd 100644
 +		end_scope_decl(join("while (!", exp, " && ", scalar_expression, " == ", to_enclosed_unpacked_expression(op1), ")"));
  		if (vec4_temporary_id)
  			statement(to_expression(result_id), " = ", scalar_expression, ";");
++		if (appgl_guard)
++			end_scope();
  
-@@ -11622,11 +15013,30 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+ 		// Vulkan: (section 9.29: ...  and values returned by atomic instructions in helper invocations are undefined)
+ 		if (check_discard)
+@@ -11622,11 +15071,30 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  			if (op1_is_literal)
  				exp += to_string(op1);
  			else
@@ -7999,7 +9354,21 @@ index b32d509d..14cf63dd 100644
  
  		if (!use_native_image_atomic)
  		{
-@@ -11685,6 +15095,71 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -11655,8 +15123,13 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+ 		if (expected_type != type.basetype)
+ 			exp = bitcast_expression(type, expected_type, exp);
+ 
++		if (appgl_guard && strcmp(op, "atomic_store") != 0)
++			exp = join("(", appgl_pred, " ? ", exp, " : ", type_to_glsl(get<SPIRType>(result_type)), "(0))");
++
+ 		if (strcmp(op, "atomic_store") != 0)
+ 			emit_op(result_type, result_id, exp, false);
++		else if (appgl_guard)
++			statement("if (", appgl_pred, ") { ", exp, "; }");
+ 		else
+ 			statement(exp, ";");
+ 	}
+@@ -11685,6 +15158,71 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  
  	auto &restype = get<SPIRType>(result_type);
  
@@ -8071,7 +9440,7 @@ index b32d509d..14cf63dd 100644
  	// Only precise:: preserves NaN in trancendentals (supposedly, cannot find documentation for this).
  	const auto drop_nan_inf = FPFastMathModeNotInfMask | FPFastMathModeNotNaNMask;
  	bool preserve_nan = (get_fp_fast_math_flags_for_op(result_type, id) & drop_nan_inf) != drop_nan_inf;
-@@ -11978,11 +15453,19 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -11978,11 +15516,19 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  				component = join(".", index_to_swizzle(c->scalar()));
  		}
  		// Like Direct3D, Metal puts the (0, 0) at the upper-left corner, not the center as SPIR-V and GLSL do.
@@ -8094,7 +9463,7 @@ index b32d509d..14cf63dd 100644
  		        should_forward(args[0]) && should_forward(args[1]));
  		break;
  	}
-@@ -12321,11 +15804,28 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
+@@ -12321,11 +15867,28 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
  		is_dynamic_img_sampler = has_extended_decoration(var->self, SPIRVCrossDecorationDynamicImageSampler);
  	}
  
@@ -8124,7 +9493,7 @@ index b32d509d..14cf63dd 100644
  		add_spv_func_and_recompile(is_compare ? SPVFuncImplGatherCompareSwizzle : SPVFuncImplGatherSwizzle);
  		return is_compare ? "spvGatherCompareSwizzle" : "spvGatherSwizzle";
  	}
-@@ -12334,7 +15834,7 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
+@@ -12334,7 +15897,7 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
  	if (args.has_array_offsets && !is_dynamic_img_sampler &&
  	    (!constexpr_sampler || !constexpr_sampler->ycbcr_conversion_enable))
  	{
@@ -8133,7 +9502,7 @@ index b32d509d..14cf63dd 100644
  		add_spv_func_and_recompile(is_compare ? SPVFuncImplGatherCompareConstOffsets : SPVFuncImplGatherConstOffsets);
  		return is_compare ? "spvGatherCompareConstOffsets" : "spvGatherConstOffsets";
  	}
-@@ -12449,26 +15949,19 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
+@@ -12449,26 +16012,19 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
  	}
  	else
  	{
@@ -8169,7 +9538,7 @@ index b32d509d..14cf63dd 100644
  
  		if (args.has_dref)
  			fname += "_compare";
-@@ -12512,56 +16005,50 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12512,56 +16068,50 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  
  	string farg_str;
  	bool forward = true;
@@ -8246,7 +9615,7 @@ index b32d509d..14cf63dd 100644
  		    msl_options.swizzle_texture_samples && args.base.is_gather)
  		{
  			// Add the swizzle constant from the swizzle buffer.
-@@ -12570,14 +16057,14 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12570,14 +16120,14 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  		}
  
  		// Const offsets gather puts the const offsets before the other args.
@@ -8263,7 +9632,7 @@ index b32d509d..14cf63dd 100644
  		{
  			forward = forward && should_forward(args.component);
  			farg_str += ", " + to_component_argument(args.component);
-@@ -12665,6 +16152,21 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12665,6 +16215,21 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  		alt_coord_component = 2;
  		break;
  
@@ -8285,7 +9654,7 @@ index b32d509d..14cf63dd 100644
  	case Dim3D:
  		if (coord_type.vecsize > 3)
  			tex_coords = enclose_expression(tex_coords) + ".xyz";
-@@ -12822,8 +16324,16 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12822,8 +16387,16 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  			// We will detect a compile-time constant 0 value for gradient and promote that to level(0) on MSL.
  			bool constant_zero_x = !grad_x || expression_is_constant_null(grad_x);
  			bool constant_zero_y = !grad_y || expression_is_constant_null(grad_y);
@@ -8304,7 +9673,7 @@ index b32d509d..14cf63dd 100644
  			{
  				lod = 0;
  				grad_x = 0;
-@@ -12855,20 +16365,35 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12855,20 +16428,35 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  
  	// LOD Options
  	// Metal does not support LOD for 1D textures.
@@ -8342,7 +9711,7 @@ index b32d509d..14cf63dd 100644
  		else if (msl_options.sample_dref_lod_array_as_grad && args.dref && imgtype.image.arrayed)
  		{
  			if (msl_options.is_macos() && !msl_options.supports_msl_version(2, 3))
-@@ -12941,7 +16466,10 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12941,7 +16529,10 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  	}
  
  	// Metal does not support LOD for 1D textures.
@@ -8354,7 +9723,7 @@ index b32d509d..14cf63dd 100644
  	{
  		forward = forward && should_forward(grad_x);
  		forward = forward && should_forward(grad_y);
-@@ -13011,6 +16539,7 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -13011,6 +16602,7 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  			break;
  
  		case Dim2D:
@@ -8362,7 +9731,7 @@ index b32d509d..14cf63dd 100644
  			if (offset_type->vecsize > 2)
  				offset_expr = enclose_expression(offset_expr) + ".xy";
  
-@@ -13032,19 +16561,25 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -13032,19 +16624,25 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  	if (args.component && !args.has_array_offsets)
  	{
  		// If 2D has gather component, ensure it also has an offset arg
@@ -8396,7 +9765,16 @@ index b32d509d..14cf63dd 100644
  				farg_str += ", " + to_component_argument(args.component);
  		}
  	}
-@@ -13651,6 +17186,11 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -13573,7 +17171,7 @@ bool CompilerMSL::is_non_native_row_major_matrix(uint32_t id)
+ }
+ 
+ // Checks whether the member is a row_major matrix that requires conversion before use
+-bool CompilerMSL::member_is_non_native_row_major_matrix(const SPIRType &type, uint32_t index, bool /*is_layout_disabled*/)
++bool CompilerMSL::member_is_non_native_row_major_matrix(const SPIRType &type, uint32_t index)
+ {
+ 	return has_member_decoration(type.self, index, DecorationRowMajor);
+ }
+@@ -13651,6 +17249,11 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
  
  	SPIRType row_major_physical_type { OpTypeMatrix };
  	const SPIRType *declared_type = &physical_type;
@@ -8408,7 +9786,7 @@ index b32d509d..14cf63dd 100644
  
  	// If a struct is being declared with physical layout,
  	// do not use array<T> wrappers.
-@@ -13750,9 +17290,14 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -13750,9 +17353,14 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
  		BuiltIn builtin = BuiltInMax;
  		if (is_member_builtin(type, index, &builtin))
  		{
@@ -8425,7 +9803,7 @@ index b32d509d..14cf63dd 100644
  				is_using_builtin_array = false;
  				return "";
  			}
-@@ -13760,7 +17305,8 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -13760,7 +17368,8 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
  			SPIRType metallic_type = *declared_type;
  			if (builtin == BuiltInCullPrimitiveEXT)
  				metallic_type.basetype = SPIRType::Boolean;
@@ -8435,7 +9813,7 @@ index b32d509d..14cf63dd 100644
  				metallic_type.basetype = SPIRType::UInt;
  
  			is_using_builtin_array = true;
-@@ -13812,6 +17358,8 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -13812,6 +17421,8 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
  	}
  	else
  		decl_type = type_to_glsl(*declared_type, orig_id, true);
@@ -8444,7 +9822,7 @@ index b32d509d..14cf63dd 100644
  
  	if (physical_type.basetype == SPIRType::Struct &&
  	    has_decoration(physical_type.self, DecorationArrayStride) &&
-@@ -13858,8 +17406,20 @@ void CompilerMSL::emit_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -13858,8 +17469,20 @@ void CompilerMSL::emit_struct_member(const SPIRType &type, uint32_t member_type_
  	{
  		if (!has_active_builtin(builtin, StorageClassOutput) && !has_active_builtin(builtin, StorageClassInput))
  		{
@@ -8467,7 +9845,7 @@ index b32d509d..14cf63dd 100644
  		}
  	}
  
-@@ -13923,7 +17483,13 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
+@@ -13923,7 +17546,13 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
  			return string(" [[attribute(") + convert_to_string(locn) + ")]]";
  	}
  
@@ -8482,7 +9860,7 @@ index b32d509d..14cf63dd 100644
  	                                 (execution.model == ExecutionModelVertex && !msl_options.vertex_for_tessellation);
  
  	// Vertex, mesh and tessellation evaluation function outputs
-@@ -13982,6 +17548,19 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
+@@ -13982,6 +17611,19 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
  		return "";
  	}
  
@@ -8502,7 +9880,7 @@ index b32d509d..14cf63dd 100644
  	// Tessellation control function inputs
  	if (is_tesc_shader() && type.storage == StorageClassInput)
  	{
-@@ -14087,6 +17666,7 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
+@@ -14087,6 +17729,7 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
  			case BuiltInLayer:
  			case BuiltInBaryCoordKHR:
  			case BuiltInBaryCoordNoPerspKHR:
@@ -8510,7 +9888,7 @@ index b32d509d..14cf63dd 100644
  				quals = builtin_qualifier(builtin);
  				break;
  
-@@ -14382,6 +17962,12 @@ bool CompilerMSL::entry_point_returns_stage_output() const
+@@ -14382,6 +18025,12 @@ bool CompilerMSL::entry_point_returns_stage_output() const
  {
  	if (get_execution_model() == ExecutionModelVertex && msl_options.vertex_for_tessellation)
  		return false;
@@ -8523,7 +9901,7 @@ index b32d509d..14cf63dd 100644
  	bool ep_should_return_output = !get_is_rasterization_disabled();
  	return stage_out_var_id && ep_should_return_output;
  }
-@@ -14417,9 +18003,24 @@ string CompilerMSL::func_type_decl(SPIRType &type)
+@@ -14417,9 +18066,24 @@ string CompilerMSL::func_type_decl(SPIRType &type)
  	case ExecutionModelTessellationEvaluation:
  		if (!msl_options.supports_msl_version(1, 2))
  			SPIRV_CROSS_THROW("Tessellation requires Metal 1.2.");
@@ -8550,7 +9928,7 @@ index b32d509d..14cf63dd 100644
  			entry_type = join("[[ patch(", is_tessellating_triangles() ? "triangle" : "quad", ") ]] vertex");
  		else
  			entry_type = join("[[ patch(", is_tessellating_triangles() ? "triangle" : "quad", ", ",
-@@ -14444,6 +18045,20 @@ string CompilerMSL::func_type_decl(SPIRType &type)
+@@ -14444,6 +18108,20 @@ string CompilerMSL::func_type_decl(SPIRType &type)
  	case ExecutionModelTaskEXT:
  		entry_type = "[[object]]";
  		break;
@@ -8571,7 +9949,7 @@ index b32d509d..14cf63dd 100644
  	default:
  		entry_type = "unknown";
  		break;
-@@ -14464,7 +18079,17 @@ bool CompilerMSL::is_tese_shader() const
+@@ -14464,7 +18142,17 @@ bool CompilerMSL::is_tese_shader() const
  
  bool CompilerMSL::is_mesh_shader() const
  {
@@ -8590,7 +9968,7 @@ index b32d509d..14cf63dd 100644
  }
  
  bool CompilerMSL::uses_explicit_early_fragment_test()
-@@ -14679,7 +18304,9 @@ string CompilerMSL::entry_point_arg_stage_in()
+@@ -14679,7 +18367,9 @@ string CompilerMSL::entry_point_arg_stage_in()
  	string decl;
  
  	if ((is_tesc_shader() && msl_options.multi_patch_workgroup) ||
@@ -8601,7 +9979,7 @@ index b32d509d..14cf63dd 100644
  		return decl;
  
  	// Stage-in structure
-@@ -14705,6 +18332,24 @@ string CompilerMSL::entry_point_arg_stage_in()
+@@ -14705,6 +18395,24 @@ string CompilerMSL::entry_point_arg_stage_in()
  // and false for builtins that should be passed or calculated some other way.
  bool CompilerMSL::is_direct_input_builtin(BuiltIn bi_type)
  {
@@ -8626,7 +10004,7 @@ index b32d509d..14cf63dd 100644
  	switch (bi_type)
  	{
  	// Vertex function in
-@@ -14734,6 +18379,7 @@ bool CompilerMSL::is_direct_input_builtin(BuiltIn bi_type)
+@@ -14734,6 +18442,7 @@ bool CompilerMSL::is_direct_input_builtin(BuiltIn bi_type)
  	case BuiltInHelperInvocation:
  	case BuiltInBaryCoordKHR:
  	case BuiltInBaryCoordNoPerspKHR:
@@ -8634,7 +10012,7 @@ index b32d509d..14cf63dd 100644
  		return false;
  	case BuiltInViewIndex:
  		return get_execution_model() == ExecutionModelFragment && msl_options.multiview &&
-@@ -14853,7 +18499,14 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14853,7 +18562,14 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  			if (!ep_args.empty())
  				ep_args += ", ";
  
@@ -8650,7 +10028,7 @@ index b32d509d..14cf63dd 100644
  		}
  	});
  
-@@ -14887,10 +18540,32 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14887,10 +18603,32 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  		{
  			if (!ep_args.empty())
  				ep_args += ", ";
@@ -8684,7 +10062,7 @@ index b32d509d..14cf63dd 100644
  		if (is_tesc_shader())
  		{
  			if (!ep_args.empty())
-@@ -14907,6 +18582,25 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14907,6 +18645,25 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  			    join("device uint* spvIndirectParams [[buffer(", msl_options.indirect_params_buffer_index, ")]]");
  		}
  
@@ -8710,7 +10088,7 @@ index b32d509d..14cf63dd 100644
  		if (get_execution_model() == ExecutionModelVertex && msl_options.vertex_for_tessellation &&
  		    (active_input_builtins.get(BuiltInVertexIndex) || active_input_builtins.get(BuiltInVertexId)) &&
  		    msl_options.vertex_index_type != Options::IndexType::None)
-@@ -14948,6 +18642,20 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14948,6 +18705,20 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  			ep_args += join("device ", get_tess_factor_struct_name(), "* ", tess_factor_buffer_var_name, " [[buffer(",
  			                convert_to_string(msl_options.shader_tess_factor_buffer_index), ")]]");
  
@@ -8731,7 +10109,7 @@ index b32d509d..14cf63dd 100644
  			// Initializer for tess factors must be handled specially since it's never declared as a normal variable.
  			uint32_t outer_factor_initializer_id = 0;
  			uint32_t inner_factor_initializer_id = 0;
-@@ -15038,6 +18746,21 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -15038,6 +18809,21 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  				ep_args += ", ";
  			ep_args += join("const device ", get_tess_factor_struct_name(), "* ", tess_factor_buffer_var_name,
  			                " [[buffer(", convert_to_string(msl_options.shader_tess_factor_buffer_index), ")]]");
@@ -8753,7 +10131,7 @@ index b32d509d..14cf63dd 100644
  		}
  
  		if (stage_in_var_id)
-@@ -15051,6 +18774,26 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -15051,6 +18837,26 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  
  	if (is_mesh_shader())
  	{
@@ -8780,7 +10158,7 @@ index b32d509d..14cf63dd 100644
  		if (!ep_args.empty())
  			ep_args += ", ";
  		ep_args += join("spvMesh_t spvMesh");
-@@ -15492,14 +19235,370 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+@@ -15492,14 +19298,370 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
  			          " >= ", to_expression(builtin_stage_input_size_id), "))");
  			statement("    return;");
  		});
@@ -9155,7 +10533,7 @@ index b32d509d..14cf63dd 100644
  	}
  
  	// Look for sampled images and buffer. Add hooks to set up the swizzle constants or array lengths.
-@@ -15620,6 +19719,21 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+@@ -15620,6 +19782,21 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
  			case BuiltInPrimitiveId:
  				// This is natively supported by fragment and tessellation evaluation shaders.
  				// In tessellation control shaders, this is direct-mapped without multi-patch workgroups.
@@ -9177,7 +10555,7 @@ index b32d509d..14cf63dd 100644
  				if (!is_tesc_shader() || !msl_options.multi_patch_workgroup)
  					break;
  
-@@ -15634,10 +19748,33 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+@@ -15634,10 +19811,33 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
  				{
  					if (msl_options.raw_buffer_tese_input)
  					{
@@ -9213,7 +10591,7 @@ index b32d509d..14cf63dd 100644
  						    });
  					}
  					else
-@@ -15658,6 +19795,27 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+@@ -15658,6 +19858,27 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
  				}
  				break;
  			case BuiltInTessCoord:
@@ -9241,7 +10619,7 @@ index b32d509d..14cf63dd 100644
  				if (get_entry_point().flags.get(ExecutionModeQuads))
  				{
  					// The entry point will only have a float2 TessCoord variable.
-@@ -16619,30 +20777,6 @@ const std::unordered_set<std::string> &CompilerMSL::get_reserved_keyword_set()
+@@ -16619,30 +20840,6 @@ const std::unordered_set<std::string> &CompilerMSL::get_reserved_keyword_set()
  		"gradientcube",
  		"gradient3d",
  		"min_lod_clamp",
@@ -9272,7 +10650,7 @@ index b32d509d..14cf63dd 100644
  		"assert",
  		"VARIABLE_TRACEPOINT",
  		"STATIC_DATA_TRACEPOINT",
-@@ -17028,6 +21162,7 @@ string CompilerMSL::to_qualifiers_glsl(uint32_t id)
+@@ -17028,6 +21225,7 @@ string CompilerMSL::to_qualifiers_glsl(uint32_t id)
  string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
  {
  	string type_name;
@@ -9280,7 +10658,7 @@ index b32d509d..14cf63dd 100644
  
  	// Pointer?
  	if (is_pointer(type) || type_is_array_of_pointers(type))
-@@ -17233,7 +21368,13 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
+@@ -17233,7 +21431,13 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
  		type_name = "float";
  		break;
  	case SPIRType::Double:
@@ -9295,7 +10673,7 @@ index b32d509d..14cf63dd 100644
  		break;
  	case SPIRType::BFloat16:
  		if (!msl_options.supports_msl_version(3, 1))
-@@ -17258,7 +21399,7 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
+@@ -17258,7 +21462,7 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
  	}
  
  	// Matrix?
@@ -9304,7 +10682,7 @@ index b32d509d..14cf63dd 100644
  	{
  		auto *var = maybe_get_backing_variable(id);
  		if (var && var->basevariable)
-@@ -17279,7 +21420,7 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
+@@ -17279,7 +21483,7 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
  	}
  
  	// Vector or Matrix?
@@ -9313,7 +10691,7 @@ index b32d509d..14cf63dd 100644
  		type_name += to_string(type.vecsize);
  
  	if (type.array.empty() || using_builtin_array())
-@@ -17353,6 +21494,33 @@ string CompilerMSL::constant_op_expression(const SPIRConstantOp &cop)
+@@ -17353,6 +21557,33 @@ string CompilerMSL::constant_op_expression(const SPIRConstantOp &cop)
  	}
  }
  
@@ -9347,7 +10725,7 @@ index b32d509d..14cf63dd 100644
  bool CompilerMSL::variable_decl_is_remapped_storage(const SPIRVariable &variable, StorageClass storage) const
  {
  	if (variable.storage == storage)
-@@ -17506,67 +21674,135 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -17506,67 +21737,135 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  
  	auto &img_type = type.image;
  
@@ -9535,7 +10913,7 @@ index b32d509d..14cf63dd 100644
  	}
  
  	// Append the pixel type
-@@ -17609,6 +21845,25 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -17609,6 +21908,25 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  
  				img_type_name += "write";
  			}
@@ -9561,7 +10939,7 @@ index b32d509d..14cf63dd 100644
  			else
  			{
  				has_access_qualifier = false;
-@@ -18258,6 +22513,17 @@ string CompilerMSL::builtin_to_glsl(BuiltIn builtin, StorageClass storage)
+@@ -18258,6 +22576,17 @@ string CompilerMSL::builtin_to_glsl(BuiltIn builtin, StorageClass storage)
  			return stage_in_var_name + "." + CompilerGLSL::builtin_to_glsl(builtin, storage);
  		break;
  
@@ -9579,7 +10957,7 @@ index b32d509d..14cf63dd 100644
  	case BuiltInTessLevelOuter:
  		if (is_tesc_shader() && storage != StorageClassInput && current_function &&
  		    (current_function->self == ir.default_entry_point))
-@@ -18515,6 +22781,22 @@ string CompilerMSL::builtin_qualifier(BuiltIn builtin)
+@@ -18515,6 +22844,22 @@ string CompilerMSL::builtin_qualifier(BuiltIn builtin)
  	case BuiltInCullPrimitiveEXT:
  		return "primitive_culled";
  
@@ -9602,7 +10980,7 @@ index b32d509d..14cf63dd 100644
  	default:
  		return "unsupported-built-in";
  	}
-@@ -18639,6 +22921,13 @@ string CompilerMSL::builtin_type_decl(BuiltIn builtin, uint32_t id)
+@@ -18639,6 +22984,13 @@ string CompilerMSL::builtin_type_decl(BuiltIn builtin, uint32_t id)
  	case BuiltInPrimitiveTriangleIndicesEXT:
  		return "uint3";
  
@@ -9616,7 +10994,7 @@ index b32d509d..14cf63dd 100644
  	default:
  		return "unsupported-built-in-type";
  	}
-@@ -18934,7 +23223,16 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
+@@ -18934,7 +23286,16 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
  		SPIRV_CROSS_THROW("Querying alignment of opaque object.");
  
  	case SPIRType::Double:
@@ -9634,7 +11012,7 @@ index b32d509d..14cf63dd 100644
  
  	case SPIRType::Struct:
  	{
-@@ -18997,6 +23295,138 @@ void CompilerMSL::analyze_sampled_image_usage()
+@@ -18997,6 +23358,138 @@ void CompilerMSL::analyze_sampled_image_usage()
  	}
  }
  
@@ -9773,7 +11151,7 @@ index b32d509d..14cf63dd 100644
  void CompilerMSL::analyze_workgroup_variables()
  {
  	ir.for_each_typed_id<SPIRVariable>([&](uint32_t, SPIRVariable &var) {
-@@ -19111,7 +23541,7 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -19111,7 +23604,7 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  		check_resource_write(args[0]);
  		break;
  
@@ -9782,7 +11160,7 @@ index b32d509d..14cf63dd 100644
  	case OpAtomicExchange:
  	case OpAtomicCompareExchange:
  	case OpAtomicCompareExchangeWeak:
-@@ -19420,8 +23850,12 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
+@@ -19420,8 +23913,12 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
  		if (it != image_pointers_emulated.end())
  		{
  			uint32_t tid = get<SPIRVariable>(it->second).basetype;
@@ -9797,7 +11175,7 @@ index b32d509d..14cf63dd 100644
  		}
  		break;
  	}
-@@ -19644,6 +24078,48 @@ bool CompilerMSL::MemberSorter::operator()(uint32_t mbr_idx1, uint32_t mbr_idx2)
+@@ -19644,6 +24141,48 @@ bool CompilerMSL::MemberSorter::operator()(uint32_t mbr_idx1, uint32_t mbr_idx2)
  		else
  			return mbr_meta1.location < mbr_meta2.location;
  	}
@@ -9847,7 +11225,7 @@ index b32d509d..14cf63dd 100644
  		return mbr_meta1.offset < mbr_meta2.offset;
  }
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index bdcc023d..1e2d7f34 100644
+index 0dc78e4d..181d8df0 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
 @@ -82,6 +82,48 @@ struct MSLShaderInterfaceVariable
@@ -9899,7 +11277,17 @@ index bdcc023d..1e2d7f34 100644
  };
  
  // Matches the binding index of a MSL resource for a binding within a descriptor set.
-@@ -431,6 +473,285 @@ public:
+@@ -286,8 +328,7 @@ static const uint32_t kBufferSizeBufferBinding = ~(2u);
+ // will start at max(kArgumentBufferBinding) + 1.
+ static const uint32_t kArgumentBufferBinding = ~(3u);
+ 
+-// Somewhat arbitrary. Can't be too large or it starts eating into builtin magic buffers, etc.
+-static const uint32_t kMaxArgumentBuffers = 16;
++static const uint32_t kMaxArgumentBuffers = 8;
+ 
+ // Decompiles SPIR-V to Metal Shading Language
+ class CompilerMSL : public CompilerGLSL
+@@ -432,6 +473,285 @@ public:
  		// to index the output buffer.
  		bool vertex_for_tessellation = false;
  
@@ -10185,7 +11573,7 @@ index bdcc023d..1e2d7f34 100644
  		// Assume that SubpassData images have multiple layers. Layered input attachments
  		// are addressed relative to the Layer output from the vertex pipeline. This option
  		// has no effect with multiview, since all input attachments are assumed to be layered
-@@ -502,6 +823,12 @@ public:
+@@ -503,6 +823,12 @@ public:
  		// so it can be enabled only when the bug is present.
  		bool sample_dref_lod_array_as_grad = false;
  
@@ -10198,7 +11586,7 @@ index bdcc023d..1e2d7f34 100644
  		// MSL doesn't guarantee coherence between writes and subsequent reads of read_write textures.
  		// This inserts fences before each read of a read_write texture to ensure coherency.
  		// If you're sure you never rely on this, you can set this to false for a possible performance improvement.
-@@ -677,6 +1004,29 @@ public:
+@@ -678,6 +1004,29 @@ public:
  	// calling ::compile() if the location were used by the MSL code.
  	void add_msl_shader_output(const MSLShaderInterfaceVariable &output);
  
@@ -10228,7 +11616,7 @@ index bdcc023d..1e2d7f34 100644
  	// resource is a resource binding to indicate the MSL buffer,
  	// texture or sampler index to use for a particular SPIR-V description set
  	// and binding. If resource bindings are provided,
-@@ -831,6 +1181,9 @@ protected:
+@@ -832,6 +1181,9 @@ protected:
  		SPVFuncImplGatherCompareSwizzle,
  		SPVFuncImplGatherConstOffsets,
  		SPVFuncImplGatherCompareConstOffsets,
@@ -10238,7 +11626,7 @@ index bdcc023d..1e2d7f34 100644
  		SPVFuncImplSubgroupBroadcast,
  		SPVFuncImplSubgroupBroadcastFirst,
  		SPVFuncImplSubgroupBallot,
-@@ -901,7 +1254,6 @@ protected:
+@@ -902,7 +1254,6 @@ protected:
  		SPVFuncImplReduceAdd,
  		SPVFuncImplImageFence,
  		SPVFuncImplTextureCast,
@@ -10246,7 +11634,7 @@ index bdcc023d..1e2d7f34 100644
  		SPVFuncImplMulExtended,
  		SPVFuncImplSetMeshOutputsEXT,
  		SPVFuncImplAssume,
-@@ -919,6 +1271,7 @@ protected:
+@@ -920,6 +1271,7 @@ protected:
  	void emit_spv_amd_shader_trinary_minmax_op(uint32_t result_type, uint32_t result_id, uint32_t op,
  	                                           const uint32_t *args, uint32_t count) override;
  	void emit_header() override;
@@ -10254,7 +11642,7 @@ index bdcc023d..1e2d7f34 100644
  	void emit_function_prototype(SPIRFunction &func, const Bitset &return_flags) override;
  	void emit_sampled_image_op(uint32_t result_type, uint32_t result_id, uint32_t image_id, uint32_t samp_id) override;
  	void emit_subgroup_op(const Instruction &i) override;
-@@ -945,6 +1298,7 @@ protected:
+@@ -946,6 +1298,7 @@ protected:
  	// Allow Metal to use the array<T> template to make arrays a value type
  	std::string type_to_array_glsl(const SPIRType &type, uint32_t variable_id) override;
  	std::string constant_op_expression(const SPIRConstantOp &cop) override;
@@ -10262,7 +11650,7 @@ index bdcc023d..1e2d7f34 100644
  
  	bool variable_decl_is_remapped_storage(const SPIRVariable &variable, StorageClass storage) const override;
  
-@@ -964,6 +1318,13 @@ protected:
+@@ -965,6 +1318,13 @@ protected:
  	std::string unpack_expression_type(std::string expr_str, const SPIRType &type, uint32_t physical_type_id,
  	                                   bool is_packed, bool row_major) override;
  
@@ -10276,7 +11664,16 @@ index bdcc023d..1e2d7f34 100644
  	// Returns true for BuiltInSampleMask because gl_SampleMask[] is an array in SPIR-V, but [[sample_mask]] is a scalar in Metal.
  	bool builtin_translates_to_nonarray(BuiltIn builtin) const override;
  
-@@ -1009,6 +1370,58 @@ protected:
+@@ -987,7 +1347,7 @@ protected:
+ 
+ 	bool is_patch_block(const SPIRType &type);
+ 	bool is_non_native_row_major_matrix(uint32_t id) override;
+-	bool member_is_non_native_row_major_matrix(const SPIRType &type, uint32_t index, bool is_layout_disabled = false) override;
++	bool member_is_non_native_row_major_matrix(const SPIRType &type, uint32_t index) override;
+ 	std::string convert_row_major_matrix(std::string exp_str, const SPIRType &exp_type, uint32_t physical_type_id,
+ 	                                     bool is_packed, bool relaxed) override;
+ 
+@@ -1010,6 +1370,58 @@ protected:
  	uint32_t add_interface_block_pointer(uint32_t ib_var_id, StorageClass storage);
  	uint32_t add_meshlet_block(bool per_primitive);
  
@@ -10335,7 +11732,7 @@ index bdcc023d..1e2d7f34 100644
  	struct InterfaceBlockMeta
  	{
  		struct LocationMeta
-@@ -1231,6 +1644,28 @@ protected:
+@@ -1232,6 +1644,28 @@ protected:
  	std::set<SPVFuncImpl> spv_function_implementations;
  	// Must be ordered to ensure declarations are in a specific order.
  	std::map<LocationComponentPair, MSLShaderInterfaceVariable> inputs_by_location;
@@ -10364,7 +11761,17 @@ index bdcc023d..1e2d7f34 100644
  	std::unordered_map<uint32_t, MSLShaderInterfaceVariable> inputs_by_builtin;
  	std::map<LocationComponentPair, MSLShaderInterfaceVariable> outputs_by_location;
  	std::unordered_map<uint32_t, MSLShaderInterfaceVariable> outputs_by_builtin;
-@@ -1351,6 +1786,15 @@ protected:
+@@ -1239,6 +1673,9 @@ protected:
+ 	std::unordered_set<uint32_t> location_inputs_in_use_fallback;
+ 	std::unordered_set<uint32_t> location_outputs_in_use;
+ 	std::unordered_set<uint32_t> location_outputs_in_use_fallback;
++	// [appgl-local] texel-pointer id -> MSL residency predicate for emulated
++	// multisample storage-image atomics; consumed by emit_atomic_func_op.
++	std::unordered_map<uint32_t, std::string> appgl_image_atomic_residency;
+ 	std::unordered_map<uint32_t, uint32_t> fragment_output_components;
+ 	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_input_location;
+ 	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_output_location;
+@@ -1352,6 +1789,15 @@ protected:
  	                                             const SPIRVariable &base_var);
  
  	void analyze_argument_buffers();
@@ -10380,7 +11787,7 @@ index bdcc023d..1e2d7f34 100644
  	bool descriptor_set_is_argument_buffer(uint32_t desc_set) const;
  	const MSLResourceBinding &get_argument_buffer_resource(uint32_t desc_set, uint32_t arg_idx) const;
  	void add_argument_buffer_padding_buffer_type(SPIRType &struct_type, uint32_t &mbr_idx, uint32_t &arg_buff_index, MSLResourceBinding &rez_bind);
-@@ -1437,7 +1881,15 @@ protected:
+@@ -1438,7 +1884,15 @@ protected:
  		enum SortAspect
  		{
  			LocationThenBuiltInType,
@@ -10397,7 +11804,7 @@ index bdcc023d..1e2d7f34 100644
  		};
  
  		void sort();
-@@ -1447,6 +1899,11 @@ protected:
+@@ -1448,6 +1902,11 @@ protected:
  		SPIRType &type;
  		Meta &meta;
  		SortAspect sort_aspect;
@@ -10410,7 +11817,7 @@ index bdcc023d..1e2d7f34 100644
  };
  } // namespace SPIRV_CROSS_NAMESPACE
 diff --git a/test_shaders.py b/test_shaders.py
-index fd46a07a..2cde8bad 100755
+index 58998f50..2cde8bad 100755
 --- a/test_shaders.py
 +++ b/test_shaders.py
 @@ -383,6 +383,8 @@ def cross_compile_msl(shader, spirv, opt, iterations, paths):
@@ -10422,6 +11829,25 @@ index fd46a07a..2cde8bad 100755
      if '.agx-cube-grad.' in shader:
          msl_args.append('--msl-agx-manual-cube-grad-fixup')
      if '.decoration-binding.' in shader:
+@@ -485,16 +487,12 @@ def validate_shader_hlsl(shader, force_no_external_validation, paths):
+     if test_glslang:
+         subprocess.check_call(hlsl_args)
+ 
+-    # FXC cannot compile shaders above shader model 5
+-    shader_model = shader_model_hlsl(shader)
+-    is_valid_fxc_shader_model = shader_model and len(shader_model) >= 3 and int(shader_model[-3]) <= 5
+-
+     is_no_fxc = '.nofxc.' in shader
+     global ignore_fxc
+-    if (not ignore_fxc) and (not force_no_external_validation) and (not is_no_fxc) and is_valid_fxc_shader_model:
++    if (not ignore_fxc) and (not force_no_external_validation) and (not is_no_fxc):
+         try:
+             win_path = shader_to_win_path(shader)
+-            args = ['fxc', '-nologo', shader_model, win_path]
++            args = ['fxc', '-nologo', shader_model_hlsl(shader), win_path]
+             if '.nonuniformresource.' in shader:
+                 args.append('/enable_unbounded_descriptor_tables')
+             subprocess.check_call(args)
 diff --git a/tools/cross-stage-order-tcs.tesc b/tools/cross-stage-order-tcs.tesc
 new file mode 100644
 index 00000000..2e519b38

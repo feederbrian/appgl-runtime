@@ -1,0 +1,161 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 3 Sep 2026 07:00:14 -0700
+Subject: [PATCH 33/33] MSL: residency-guard emulated multisample image atomics
+ and give the sidecar a sample dimension
+
+A multisample storage image is emulated through a sample-as-layer sidecar,
+the layout OpImageRead and OpImageWrite already use -- but the
+OpImageTexelPointer lowering built the atomic's linear cell from the
+texel coordinate alone and never read the sample operand, so every sample
+of a texel shared one cell and sample 1 observed sample 0's write. And
+emit_atomic_func_op carried no residency logic at all, while the read and
+write emitters wrap every multisample access in
+`appgl_ms_storage_sparse_<slot>.sparse_read(...).resident()`.
+ARB_sparse_texture2 requires an atomic on an uncommitted texel to return 0
+and have no effect.
+
+The texel-pointer lowering now mirrors the read path for compute-stage
+multisample 2D storage images: the cell carries (layer * samples + sample)
+through spvImage3DAtomicCoord, the residency marker is emitted so the
+translator injects the sparse texture at slot+96, and a per-pointer
+predicate is recorded. emit_atomic_func_op consumes it on the emulated
+path: value atomics become `(resident ? atomic : T(0))`, a store becomes
+`if (resident) { store; }`, and the compare-exchange loop is initialised to
+0 and wrapped whole. The predicate is built on the real sparse texture,
+never on the sidecar view, which always reads resident.
+
+Measured on the device before the change: sparse_read().resident() is true
+2048/2048 on mapped tiles and false 0/2048 on unmapped ones for both
+samples; a guarded exchange returns 0 on the unmapped half. The four
+KHR-GL46 sparse_texture2 UncommittedRegionsAccess multisample r32i/r32ui
+cases -- the CTS residue since 2026-07-01 -- fail on exactly this: sample 1
+reads 15 where 0 is required.
+---
+ spirv_msl.cpp | 65 ++++++++++++++++++++++++++++++++++++++++++++++++++-
+ spirv_msl.hpp |  3 +++
+ 2 files changed, 67 insertions(+), 1 deletion(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 14cf63dd..25f202ce 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -12538,7 +12538,51 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 			// carries its layer-face in .z -- so nothing reaches the trailing fall-through
+ 			// except the genuinely scalar non-arrayed 1D case, which needs no lowering.
+ 			uint32_t coord_components = expression_type(ops[3]).vecsize;
+-			if (coord_components == 2)
++			// [appgl-local] A multisample storage image is emulated through a sample-as-layer
++			// sidecar (the layout OpImageRead/OpImageWrite already use), so the atomic's
++			// linear cell must carry the sample -- otherwise every sample of a texel shares
++			// one cell and sample 1 observes sample 0's write. And ARB_sparse_texture2 requires
++			// an atomic on an uncommitted texel to return 0 and have no effect, so the atomic
++			// is guarded on the real sparse texture, appgl_ms_storage_sparse_<slot> (bound at
++			// slot+96 by the runtime, injected by the marker below) -- never on the sidecar
++			// view, which always reads resident. Mirrors the OpImageRead sidecar path exactly.
++			auto &appgl_img_type = expression_type(ops[2]);
++			const bool appgl_ms_atomic =
++			    get_execution_model() == ExecutionModelGLCompute &&
++			    appgl_img_type.basetype == SPIRType::Image &&
++			    appgl_img_type.image.sampled == 2 &&
++			    appgl_img_type.image.ms &&
++			    appgl_img_type.image.dim == Dim2D &&
++			    instruction.length >= 5 && ops[4] != 0;
++			if (appgl_ms_atomic)
++			{
++				auto &coord_type = expression_type(ops[3]);
++				const bool coord_is_fp = type_is_floating_point(coord_type);
++				string xy = coord;
++				if (coord_type.vecsize > 2)
++					xy = enclose_expression(coord) + ".xy";
++				string tex_coords = "uint2(" + round_fp_tex_coords(xy, coord_is_fp) + ")";
++				string sample_expr = "uint(" + to_unpacked_expression(ops[4]) + ")";
++				string slice_expr = sample_expr;
++				string residency_args = tex_coords + ", " + sample_expr;
++				uint32_t resource_index = get_automatic_msl_resource_binding(var->self);
++				if (appgl_img_type.image.arrayed)
++				{
++					string layer = "uint(" +
++					    round_fp_tex_coords(to_extract_component_expression(ops[3], 2), coord_is_fp) + ")";
++					slice_expr = join("((", layer, " * appgl_ms_storage_image_samples[", resource_index,
++					                  "]) + ", sample_expr, ")");
++					residency_args = tex_coords + ", " + layer + ", " + sample_expr;
++				}
++				statement("// APPGL_MS_STORAGE_SPARSE_RESIDENCY_SLOT_", resource_index,
++				          "_ARRAY_", appgl_img_type.image.arrayed ? 1 : 0);
++				appgl_image_atomic_residency[id] = join("appgl_ms_storage_sparse_", resource_index,
++				                                        ".sparse_read(", residency_args, ").resident()");
++				coord = join("spvImage3DAtomicCoord(uint3(", tex_coords, ", ", slice_expr, "), ",
++				             to_expression(ops[2]), ")");
++				inherit_expression_dependencies(id, ops[4]);
++			}
++			else if (coord_components == 2)
+ 			{
+ 				coord = join("spvImage2DAtomicCoord(", coord, ", ", to_expression(ops[2]), ")");
+ 			}
+@@ -14797,6 +14841,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+ 
+ 	bool is_atomic_compare_exchange_strong = op1_is_pointer && op1;
+ 
++	// [appgl-local] residency guard recorded by the OpImageTexelPointer lowering for
++	// emulated multisample storage-image atomics; the pointer operand IS that id.
++	const auto appgl_res_it = appgl_image_atomic_residency.find(obj);
++	const bool appgl_guard = !use_native_image_atomic && appgl_res_it != appgl_image_atomic_residency.end();
++	const string appgl_pred = appgl_guard ? appgl_res_it->second : string();
++
+ 	bool check_discard = opcode != OpAtomicLoad && needs_frag_discard_checks() &&
+ 	                     ptr_type.storage != StorageClassWorkgroup;
+ 
+@@ -14974,6 +15024,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+ 				emit_uninitialized_temporary_expression(vec4_temporary_id + 1, vec4_temporary_id);
+ 		}
+ 
++		if (appgl_guard)
++		{
++			statement(to_expression(result_id), " = ", type_to_glsl(get<SPIRType>(result_type)), "(0);");
++			statement("if (", appgl_pred, ")");
++			begin_scope();
++		}
+ 		statement("do");
+ 		begin_scope();
+ 
+@@ -14992,6 +15048,8 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+ 		end_scope_decl(join("while (!", exp, " && ", scalar_expression, " == ", to_enclosed_unpacked_expression(op1), ")"));
+ 		if (vec4_temporary_id)
+ 			statement(to_expression(result_id), " = ", scalar_expression, ";");
++		if (appgl_guard)
++			end_scope();
+ 
+ 		// Vulkan: (section 9.29: ...  and values returned by atomic instructions in helper invocations are undefined)
+ 		if (check_discard)
+@@ -15065,8 +15123,13 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+ 		if (expected_type != type.basetype)
+ 			exp = bitcast_expression(type, expected_type, exp);
+ 
++		if (appgl_guard && strcmp(op, "atomic_store") != 0)
++			exp = join("(", appgl_pred, " ? ", exp, " : ", type_to_glsl(get<SPIRType>(result_type)), "(0))");
++
+ 		if (strcmp(op, "atomic_store") != 0)
+ 			emit_op(result_type, result_id, exp, false);
++		else if (appgl_guard)
++			statement("if (", appgl_pred, ") { ", exp, "; }");
+ 		else
+ 			statement(exp, ";");
+ 	}
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index 1e2d7f34..181d8df0 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1673,6 +1673,9 @@ protected:
+ 	std::unordered_set<uint32_t> location_inputs_in_use_fallback;
+ 	std::unordered_set<uint32_t> location_outputs_in_use;
+ 	std::unordered_set<uint32_t> location_outputs_in_use_fallback;
++	// [appgl-local] texel-pointer id -> MSL residency predicate for emulated
++	// multisample storage-image atomics; consumed by emit_atomic_func_op.
++	std::unordered_map<uint32_t, std::string> appgl_image_atomic_residency;
+ 	std::unordered_map<uint32_t, uint32_t> fragment_output_components;
+ 	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_input_location;
+ 	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_output_location;
+-- 
+2.50.1 (Apple Git-155)
+

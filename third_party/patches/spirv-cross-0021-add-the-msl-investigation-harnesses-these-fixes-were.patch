@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 19 Aug 2026 07:16:47 -0700
-Subject: [PATCH 21/32] Add the MSL investigation harnesses these fixes were
+Subject: [PATCH 21/33] Add the MSL investigation harnesses these fixes were
  built with
 
 Six hand-written probes plus their shader fixtures, used to work out the

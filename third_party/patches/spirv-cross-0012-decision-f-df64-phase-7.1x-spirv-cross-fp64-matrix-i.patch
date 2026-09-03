@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: AppGL-CW <appgl-cw@local>
 Date: Tue, 12 May 2026 12:40:11 -0700
-Subject: [PATCH 12/32] Decision F df64 Phase 7.1x SPIRV-Cross fp64 matrix IO
+Subject: [PATCH 12/33] Decision F df64 Phase 7.1x SPIRV-Cross fp64 matrix IO
 
 Add AppGL fp64 MSL helpers for matrix operations, writable helper columns, and interface layout reflection support.
 

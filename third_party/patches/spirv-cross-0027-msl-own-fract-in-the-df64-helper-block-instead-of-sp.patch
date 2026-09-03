@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 25 Aug 2026 21:05:18 -0700
-Subject: [PATCH 27/32] MSL: own fract() in the df64 helper block instead of
+Subject: [PATCH 27/33] MSL: own fract() in the df64 helper block instead of
  splicing it in
 
 The eight fract(appgl_df64*) overloads were never emitted here. The AppGL

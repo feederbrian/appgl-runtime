@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 12:15:53 -0700
-Subject: [PATCH 10/32] [appgl-local] lower sparse sampled reads to sidecar
+Subject: [PATCH 10/33] [appgl-local] lower sparse sampled reads to sidecar
 
 ---
  spirv_msl.cpp | 64 +++++++++++++++++++++++++++++++++++++++++++++++++++
