@@ -40,7 +40,14 @@ SPIRV_CROSS_REPO="${APPGL_SPIRV_CROSS_REPO:-https://github.com/feederbrian/SPIRV
 # fetch_pinned will fail with "commit not found", which is the correct loud failure.
 # The fork branch was rewritten on 2026-08-31 to normalise authorship before its
 # first publication, so this revision supersedes the pre-rewrite 572043c6.
-SPIRV_CROSS_PIN="30604c8ab4c177f675420b3c49fde1eb086a5141"
+# Bumped 2026-09-03 from 30604c8a, which the fork had passed twice without this line
+# moving: 46cbb610 (the df64 surface series, 2026-08-31) and e275e30f (the multisample
+# image-atomic sidecar, 2026-09-03). Both regenerated the patch series; neither
+# re-pointed the pin, so patches/ described one tree and a clean fetch would have
+# produced another. The configure-time check in CMakeLists.txt did not fire because
+# nothing reconfigured between the advances; it now re-runs when the fork HEAD moves.
+# ⚠ Still local-only: valid once origin/appgl-fp64-exact-transport is pushed at it.
+SPIRV_CROSS_PIN="e275e30f93c5c972f4c1075d794644831923e779"
 
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
@@ -57,7 +64,7 @@ GLSLANG_FORK_PIN="99bebb84616d32814fbadeb371a53296ba7621d5"
 # conformance number in this campaign was measured against.
 #
 #   SPIRV-Cross  fork feederbrian/SPIRV-Cross, branch appgl-fp64-exact-transport.
-#                30 AppGL commits. History is NON-LINEAR (contains an upstream
+#                33 AppGL commits. History is NON-LINEAR (contains an upstream
 #                merge), so the numbered per-commit patches are topic
 #                documentation and do NOT replay in isolation; the artifact that
 #                provably reproduces the tree is spirv-cross-ALL-vs-upstream.diff.

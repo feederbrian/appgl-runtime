@@ -335,12 +335,24 @@ if(APPGL_VENDOR_THIRD_PARTY)
   # Read the pin from that script instead of restating it here. Two copies of a
   # constant drift, and this check exists because one already did.
   #
-  # glslang is deliberately NOT checked this way: its model is a base pin plus
-  # replayed patches, so its HEAD is expected to sit above GLSLANG_PIN and an
-  # equality assertion would fail by design.
+  # glslang cannot use a single equality: its model is a base pin plus replayed
+  # patches, so a fetched tree sits at GLSLANG_PIN with the series applied on
+  # top while a fork checkout sits at GLSLANG_FORK_PIN. HEAD must be one of
+  # the two; anything else is a tree nothing was gated on.
+  #
+  # Both checks run at configure time only. Two SPIRV-Cross advances (46cbb610,
+  # e275e30f) went unnoticed because the build directory was already configured
+  # and nothing forced a reconfigure until an unrelated edit here did. Each
+  # fork's HEAD and reflog are therefore listed as configure dependencies, so a
+  # moved tip re-runs the check on the next build.
   set(_appgl_fetch_script "${CMAKE_CURRENT_SOURCE_DIR}/scripts/fetch_third_party.sh")
   set(_appgl_sc_dir "${CMAKE_CURRENT_SOURCE_DIR}/third_party/SPIRV-Cross")
   if(EXISTS "${_appgl_fetch_script}" AND IS_DIRECTORY "${_appgl_sc_dir}/.git")
+    foreach(_appgl_dep "${_appgl_sc_dir}/.git/HEAD" "${_appgl_sc_dir}/.git/logs/HEAD")
+      if(EXISTS "${_appgl_dep}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_appgl_dep}")
+      endif()
+    endforeach()
     file(STRINGS "${_appgl_fetch_script}" _appgl_pin_line
          REGEX "^SPIRV_CROSS_PIN=\"[0-9a-f]+\"")
     if(_appgl_pin_line)
@@ -364,6 +376,39 @@ if(APPGL_VENDOR_THIRD_PARTY)
               "was advanced deliberately.")
           endif()
           message(STATUS "AppGL: SPIRV-Cross pin verified (${_appgl_want})")
+          set(_appgl_gl_dir "${CMAKE_CURRENT_SOURCE_DIR}/third_party/glslang")
+          if(IS_DIRECTORY "${_appgl_gl_dir}/.git")
+            file(STRINGS "${_appgl_fetch_script}" _appgl_gl_pin_lines
+                 REGEX "^GLSLANG(_FORK)?_PIN=\"[0-9a-f]+\"")
+            set(_appgl_gl_want "")
+            foreach(_appgl_gl_line IN LISTS _appgl_gl_pin_lines)
+              string(REGEX REPLACE "^GLSLANG(_FORK)?_PIN=\"([0-9a-f]+)\".*" "\\2"
+                     _appgl_gl_sha "${_appgl_gl_line}")
+              list(APPEND _appgl_gl_want "${_appgl_gl_sha}")
+            endforeach()
+            execute_process(
+              COMMAND "${GIT_EXECUTABLE}" -C "${_appgl_gl_dir}" rev-parse HEAD
+              OUTPUT_VARIABLE _appgl_gl_have
+              OUTPUT_STRIP_TRAILING_WHITESPACE
+              ERROR_QUIET
+              RESULT_VARIABLE _appgl_gl_rc)
+            if(_appgl_gl_rc EQUAL 0)
+              list(FIND _appgl_gl_want "${_appgl_gl_have}" _appgl_gl_idx)
+              if(_appgl_gl_idx EQUAL -1)
+                message(FATAL_ERROR
+                  "third_party/glslang is at ${_appgl_gl_have} but this tree "
+                  "requires the fork tip or the patched base (${_appgl_gl_want}). "
+                  "Run scripts/fetch_third_party.sh to correct the checkout, or "
+                  "update GLSLANG_FORK_PIN if the fork was advanced deliberately.")
+              endif()
+              message(STATUS "AppGL: glslang pin verified (${_appgl_gl_have})")
+              foreach(_appgl_dep "${_appgl_gl_dir}/.git/HEAD" "${_appgl_gl_dir}/.git/logs/HEAD")
+                if(EXISTS "${_appgl_dep}")
+                  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_appgl_dep}")
+                endif()
+              endforeach()
+            endif()
+          endif()
         endif()
       endif()
     endif()
