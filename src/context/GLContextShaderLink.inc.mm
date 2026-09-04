@@ -260,6 +260,10 @@ struct SpirvRepackedUniform {
     // (doubles contribute two words per component). Empty: no initializer.
     std::vector<std::uint32_t> initWords;
     bool initIsDouble = false;
+    // 1..4 when the module declared bool / bvecN: the Block member is stored
+    // as uint / uvecN (SPIR-V allows no OpTypeBool in Uniform storage) and the
+    // link restores GL_BOOL / GL_BOOL_VECn from this. 0 for every other type.
+    GLint boolVecSize = 0;
 };
 
 bool repackSpirvPlainUniformsIntoDefaultBlock(
@@ -296,6 +300,7 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
     constexpr std::uint16_t kOpInBoundsAccessChain = 66;
     constexpr std::uint16_t kOpDecorate = 71;
     constexpr std::uint16_t kOpMemberDecorate = 72;
+    constexpr std::uint16_t kOpINotEqual = 171;
     constexpr std::uint32_t kStorageUniformConstant = 0;
     constexpr std::uint32_t kStorageUniform = 2;
     constexpr std::uint32_t kDecorationBlock = 2;
@@ -465,6 +470,57 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
                   return a.varId < b.varId;
               });
 
+    // Bool uniforms. A bare `bool`/`bvecN` reaches this repack as OpTypeBool in
+    // UniformConstant storage (glslang emits the logical type for a bare
+    // uniform; only an explicitly laid-out block gets the std140 uint form).
+    // Inside the synthetic Block it must be uint / uvecN: SPIR-V allows no
+    // OpTypeBool in Uniform storage, and SPIRV-Cross sizes Boolean at width 1,
+    // so a bool member at a non-zero offset throws "Found a buffer packing
+    // case which we cannot represent in MSL" and a sole member at offset 0 is
+    // emitted as a 2-byte MSL `short` that misreads the 4-byte upload. Mirror
+    // glslang's block convention (GlslangToSpv.cpp
+    // convertLoadedBoolInUniformToUint): store uint, convert every load back
+    // with OpINotEqual 0. Scalars and vectors only; a bool nested in an array
+    // or struct member is refused rather than passed through mis-sized.
+    auto boolVecSizeOf = [&](std::uint32_t id) -> std::uint32_t {
+        auto it = types.find(id);
+        if (it == types.end()) return 0;
+        if (it->second.opcode == kOpTypeBool) return 1;
+        if (it->second.opcode == kOpTypeVector &&
+            it->second.operands.size() >= 2) {
+            auto et = types.find(it->second.operands[0]);
+            if (et != types.end() && et->second.opcode == kOpTypeBool)
+                return it->second.operands[1];
+        }
+        return 0;
+    };
+    std::function<bool(std::uint32_t)> containsBool =
+        [&](std::uint32_t id) -> bool {
+            auto it = types.find(id);
+            if (it == types.end()) return false;
+            switch (it->second.opcode) {
+                case kOpTypeBool:
+                    return true;
+                case kOpTypeVector:
+                case kOpTypeMatrix:
+                case kOpTypeArray:
+                    return !it->second.operands.empty() &&
+                           containsBool(it->second.operands[0]);
+                case kOpTypeStruct:
+                    for (std::uint32_t m : it->second.operands)
+                        if (containsBool(m)) return true;
+                    return false;
+                default:
+                    return false;
+            }
+        };
+    for (const Candidate& c : candidates) {
+        if (containsBool(c.pointee) && boolVecSizeOf(c.pointee) == 0) {
+            if (diag) *diag = "gl_spirv repack: bool inside an array or struct uniform is unsupported";
+            return false;
+        }
+    }
+
     // std140 layout for the synthetic block.
     std::function<bool(std::uint32_t, std::uint32_t&, std::uint32_t&)>
         std140SizeAlign = [&](std::uint32_t id, std::uint32_t& size,
@@ -597,6 +653,46 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
     }
     const bool needUintType = uintTypeId == 0;
     if (needUintType) uintTypeId = newId();
+    // Storage types for bool members: uint / uvecN. An existing uvecN of the
+    // module's uint is reused (SPIR-V forbids duplicate non-aggregate type
+    // declarations); zero constants are fresh (duplicate constants are legal).
+    std::unordered_map<std::uint32_t, std::uint32_t> uvecTypeFor;  // N -> type
+    std::vector<std::uint32_t> newUvecTypes;                       // (id, N) flat
+    std::unordered_map<std::uint32_t, std::uint32_t> boolZeroFor;  // N -> const
+    if (!needUintType) {
+        for (const auto& [id, t] : types) {
+            if (t.opcode == kOpTypeVector && t.operands.size() >= 2 &&
+                t.operands[0] == uintTypeId)
+                uvecTypeFor.emplace(t.operands[1], id);
+        }
+    }
+    std::unordered_map<std::uint32_t, std::uint32_t> storageTypeFor;
+    auto storageOf = [&](std::uint32_t typeId) -> std::uint32_t {
+        const std::uint32_t n = boolVecSizeOf(typeId);
+        if (n == 0) return typeId;
+        auto it = storageTypeFor.find(typeId);
+        if (it != storageTypeFor.end()) return it->second;
+        std::uint32_t storage = uintTypeId;
+        if (n > 1) {
+            auto vt = uvecTypeFor.find(n);
+            if (vt == uvecTypeFor.end()) {
+                storage = newId();
+                uvecTypeFor.emplace(n, storage);
+                newUvecTypes.push_back(storage);
+                newUvecTypes.push_back(n);
+            } else {
+                storage = vt->second;
+            }
+        }
+        if (!boolZeroFor.count(1)) boolZeroFor.emplace(1, newId());
+        if (n > 1 && !boolZeroFor.count(n)) boolZeroFor.emplace(n, newId());
+        storageTypeFor.emplace(typeId, storage);
+        return storage;
+    };
+    for (const Candidate& c : candidates) (void)storageOf(c.pointee);
+    // Id bound once the type section has been emitted: a bool storage type or
+    // zero constant first seen after that point was never declared.
+    std::uint32_t typeIdBound = 0;
     std::vector<std::uint32_t> newIndexConstants;  // (id, value) pairs flat
     auto indexConstant = [&](std::uint32_t value) {
         auto it = indexConstants.find(value);
@@ -636,13 +732,22 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
         if ((opcode == kOpAccessChain || opcode == kOpInBoundsAccessChain) &&
             wc >= 4 && memberIndexOf.count(spirv[pc + 3])) {
             auto ptr = pointerTypes.find(spirv[pc + 1]);
-            if (ptr != pointerTypes.end()) (void)uniformPtr(ptr->second.second);
+            if (ptr != pointerTypes.end())
+                (void)uniformPtr(storageOf(ptr->second.second));
         } else if (opcode == kOpLoad && wc >= 4 &&
                    memberIndexOf.count(spirv[pc + 3])) {
-            (void)uniformPtr(candidates[memberIndexOf[spirv[pc + 3]]].pointee);
+            (void)uniformPtr(
+                storageOf(candidates[memberIndexOf[spirv[pc + 3]]].pointee));
         } else if (opcode == kOpCopyMemory && wc >= 3 &&
                    (memberIndexOf.count(spirv[pc + 1]) ||
                     memberIndexOf.count(spirv[pc + 2]))) {
+            for (std::size_t w = pc + 1; w <= pc + 2; ++w) {
+                if (memberIndexOf.count(spirv[w]) &&
+                    boolVecSizeOf(candidates[memberIndexOf[spirv[w]]].pointee) != 0) {
+                    if (diag) *diag = "gl_spirv repack: OpCopyMemory of a bool uniform is unsupported";
+                    return false;
+                }
+            }
             if (memberIndexOf.count(spirv[pc + 1]))
                 (void)uniformPtr(candidates[memberIndexOf[spirv[pc + 1]]].pointee);
             if (memberIndexOf.count(spirv[pc + 2]))
@@ -810,15 +915,26 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
         if (emittedTypes) return;
         emittedTypes = true;
         if (needUintType) emit(kOpTypeInt, {uintTypeId, 32, 0});
+        for (std::size_t i = 0; i + 1 < newUvecTypes.size(); i += 2)
+            emit(kOpTypeVector, {newUvecTypes[i], uintTypeId, newUvecTypes[i + 1]});
         for (std::size_t i = 0; i + 1 < newIndexConstants.size(); i += 2) {
             emit(kOpConstant, {uintTypeId, newIndexConstants[i],
                                newIndexConstants[i + 1]});
         }
+        if (boolZeroFor.count(1))
+            emit(kOpConstant, {uintTypeId, boolZeroFor.at(1), 0});
+        for (const auto& [n, zeroId] : boolZeroFor) {
+            if (n == 1) continue;
+            std::vector<std::uint32_t> w{uvecTypeFor.at(n), zeroId};
+            for (std::uint32_t k = 0; k < n; ++k) w.push_back(boolZeroFor.at(1));
+            emitVec(kOpConstantComposite, w);
+        }
         {
             std::vector<std::uint32_t> w{blockStructId};
-            for (const Candidate& c : candidates) w.push_back(c.pointee);
+            for (const Candidate& c : candidates) w.push_back(storageOf(c.pointee));
             emitVec(kOpTypeStruct, w);
         }
+        typeIdBound = nextId;
         emit(kOpTypePointer, {blockPtrId, kStorageUniform, blockStructId});
         for (const auto& [pointee, ptrId] : uniformPtrFor)
             emit(kOpTypePointer, {ptrId, kStorageUniform, pointee});
@@ -900,6 +1016,8 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
         auto nameIt = names.find(candidates[i].varId);
         if (nameIt != names.end()) entry.name = nameIt->second;
         entry.location = candidates[i].location;
+        entry.boolVecSize =
+            static_cast<GLint>(boolVecSizeOf(candidates[i].pointee));
         if (candidates[i].init != 0) {
             bool isDouble = false;
             std::vector<std::uint32_t> words;
@@ -912,6 +1030,9 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
     }
 
     bool inFunctions = false;
+    // Access chains whose result now points at bool STORAGE (uint / uvecN):
+    // a load through one must convert back to the declared bool type.
+    std::unordered_set<std::uint32_t> boolChains;
     for (std::size_t pc = 5; pc < spirv.size();) {
         const std::uint32_t inst = spirv[pc];
         const std::uint16_t opcode = static_cast<std::uint16_t>(inst & 0xFFFFu);
@@ -990,9 +1111,13 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
             const std::size_t member = memberIndexOf[spirv[pc + 3]];
             auto ptr = pointerTypes.find(spirv[pc + 1]);
             std::vector<std::uint32_t> words;
-            words.push_back(ptr != pointerTypes.end()
-                                ? uniformPtr(ptr->second.second)
-                                : spirv[pc + 1]);
+            if (ptr != pointerTypes.end()) {
+                const std::uint32_t storage = storageOf(ptr->second.second);
+                if (storage != ptr->second.second) boolChains.insert(spirv[pc + 2]);
+                words.push_back(uniformPtr(storage));
+            } else {
+                words.push_back(spirv[pc + 1]);
+            }
             words.push_back(spirv[pc + 2]);
             words.push_back(blockVarId);
             words.push_back(
@@ -1004,19 +1129,43 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
             continue;
         }
         if (opcode == kOpLoad && wc >= 4 &&
-            memberIndexOf.count(spirv[pc + 3])) {
-            const std::size_t member = memberIndexOf[spirv[pc + 3]];
-            const std::uint32_t chainId = newId();
-            emit(kOpAccessChain,
-                 {uniformPtr(candidates[member].pointee), chainId, blockVarId,
-                  indexConstant(static_cast<std::uint32_t>(member))});
+            (memberIndexOf.count(spirv[pc + 3]) ||
+             boolChains.count(spirv[pc + 3]))) {
+            std::uint32_t pointer = spirv[pc + 3];
+            if (memberIndexOf.count(pointer)) {
+                const std::size_t member = memberIndexOf[pointer];
+                const std::uint32_t chainId = newId();
+                emit(kOpAccessChain,
+                     {uniformPtr(storageOf(candidates[member].pointee)), chainId,
+                      blockVarId,
+                      indexConstant(static_cast<std::uint32_t>(member))});
+                pointer = chainId;
+            }
+            const std::uint32_t resultType = spirv[pc + 1];
+            const std::uint32_t storage = storageOf(resultType);
+            std::uint32_t zeroId = 0;
+            if (storage != resultType) {
+                auto zero = boolZeroFor.find(boolVecSizeOf(resultType));
+                if (zero == boolZeroFor.end() || zero->second >= typeIdBound ||
+                    storage >= typeIdBound) {
+                    if (diag) *diag = "gl_spirv repack: bool uniform storage type reached after type emission";
+                    return false;
+                }
+                zeroId = zero->second;
+            }
+            // Load the storage type; a bool member then converts back with
+            // OpINotEqual 0 (non-zero is true, the GLSL convention).
+            const std::uint32_t loadedId =
+                storage != resultType ? newId() : spirv[pc + 2];
             std::vector<std::uint32_t> words;
-            words.push_back(spirv[pc + 1]);
-            words.push_back(spirv[pc + 2]);
-            words.push_back(chainId);
+            words.push_back(storage);
+            words.push_back(loadedId);
+            words.push_back(pointer);
             for (std::size_t w = pc + 4; w < pc + wc; ++w)
                 words.push_back(spirv[w]);
             emitVec(kOpLoad, words);
+            if (storage != resultType)
+                emit(kOpINotEqual, {resultType, spirv[pc + 2], loadedId, zeroId});
             pc += wc;
             continue;
         }
@@ -10931,6 +11080,17 @@ bool GLContext::linkProgram(GLuint program) {
                 GLProgramUniformInfo info;
                 info.name = member.name;
                 info.type = member.type;
+                // ARB_gl_spirv: the intake repack stores a declared bool / bvecN
+                // as uint / uvecN (SPIR-V allows no OpTypeBool in Uniform
+                // storage). Restore the declared type from the side table so
+                // glGetActiveUniform reports GL_BOOL* and glUniform*{i,ui,f}
+                // take the bool write path, as they do for a GLSL bool uniform.
+                if (spirvEntry != nullptr && spirvEntry->boolVecSize >= 1 &&
+                    spirvEntry->boolVecSize <= 4) {
+                    static const GLenum kBoolTypes[4] = {
+                        GL_BOOL, GL_BOOL_VEC2, GL_BOOL_VEC3, GL_BOOL_VEC4};
+                    info.type = kBoolTypes[spirvEntry->boolVecSize - 1];
+                }
                 info.arraySize = (member.arraySize > 0)
                     ? static_cast<GLint>(member.arraySize) : 1;
                 info.isArray = member.isArray;
