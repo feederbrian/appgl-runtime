@@ -9218,6 +9218,15 @@ std::string appglGlslangPreamble(std::string_view source, EShLanguage eshStage) 
         source.find(" buffer ") != std::string_view::npos ||
         source.find(") buffer") != std::string_view::npos ||
         source.find("\nbuffer ") != std::string_view::npos;
+    // GL_ARB_compute_shader adds GLSL 4.20's atomic memory functions for
+    // `shared` variables (its section 8.11 addition), but glslang keys the
+    // eight atomic* built-ins on GL_ARB_shader_storage_buffer_object
+    // alone below 4.30 (Initialize.cpp). A 4.20 kernel with only shared
+    // atomics therefore fails with "required extension not requested".
+    // Every desktop compute stage gets the SSBO enable: it is advertised,
+    // its macro is already defined, and at 4.30+ the directive is inert.
+    const bool desktopComputeStage =
+        eshStage == EShLangCompute && !appglSourceIsEsProfile(source);
     const bool redeclaresPerVertexBlock =
         source.find("gl_PerVertex") != std::string_view::npos &&
         source.find('{') != std::string_view::npos;
@@ -9233,7 +9242,7 @@ std::string appglGlslangPreamble(std::string_view source, EShLanguage eshStage) 
         preamble += "#extension GL_ARB_shader_atomic_counters : enable\n";
         preamble += "#extension GL_ARB_shader_atomic_counter_ops : enable\n";
     }
-    if (usesAtomicCounters || usesShaderStorageBuffers) {
+    if (usesAtomicCounters || usesShaderStorageBuffers || desktopComputeStage) {
         preamble += "#extension GL_ARB_shading_language_420pack : enable\n";
         preamble += "#extension GL_ARB_shader_storage_buffer_object : enable\n";
     }

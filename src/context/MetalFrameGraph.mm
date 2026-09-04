@@ -4099,14 +4099,39 @@ static void buildComputeTextureBufferLogicalSizes(
     const std::vector<ComputeDispatchInfo::TextureBinding>& textures,
     std::vector<std::uint32_t>& sizes) {
     bool any = false;
+    bool sizesSlotClaimedByImageAtomic = false;
     std::uint32_t maxSlot = 0;
     for (const auto& binding : textures) {
+        if (binding.imageAtomicMetalBuffer != nullptr &&
+            binding.imageAtomicBufferSlot ==
+                static_cast<std::uint32_t>(kAppGLComputeTextureBufferSizesBufferSlot)) {
+            sizesSlotClaimedByImageAtomic = true;
+        }
         if (binding.metalTexture == nullptr ||
             binding.textureBufferLogicalSize == 0) {
             continue;
         }
         any = true;
         maxSlot = std::max(maxSlot, binding.metalSlot);
+    }
+    // Compute image atomics are emulated through `<image>_atomic
+    // [[buffer(24 + i)]]` sidecars, so the sixth storage image of a
+    // kernel owns slot 29 -- the slot this sidecar uses. The translator
+    // already refuses to inject `_appgl_TextureBufferSizes` when the
+    // kernel signature carries `[[buffer(29)]]`, so nothing in the MSL
+    // reads these bytes; binding them anyway replaced the atomic sidecar
+    // bound a moment earlier and every atomic on that image ran against
+    // an inline constant buffer (basic-allTargets-atomicCS: seven images,
+    // one of them an imageBuffer).
+    if (any && sizesSlotClaimedByImageAtomic) {
+        static const bool traceTextureBufferSize =
+            std::getenv("APPGL_TRACE_TBO_SIZE") != nullptr;
+        if (traceTextureBufferSize) {
+            std::fprintf(stderr,
+                         "[APPGL_TRACE_TBO_SIZE] compute sizes withheld: slot %u is an image-atomic sidecar\n",
+                         static_cast<unsigned>(kAppGLComputeTextureBufferSizesBufferSlot));
+        }
+        any = false;
     }
     if (!any) {
         sizes.clear();

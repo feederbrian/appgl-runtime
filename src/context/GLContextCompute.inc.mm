@@ -605,8 +605,62 @@ bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint
                 metalSamplerState = texObj->metalSampler;
             }
 
+            // Resolve the Metal texture the way the draw path does
+            // (resolveSamplerBindings). Binding texObj->metalTexture
+            // directly skips every GL sampling rule the draw path
+            // applies on the texture object:
+            //  - an incomplete colour texture samples (0,0,0,1)
+            //    (resolveIncompleteSampledColorFallbackTexture);
+            //  - GL_TEXTURE_BASE_LEVEL / MAX_LEVEL become a mip-range view,
+            //    the swizzle becomes a swizzled view, and
+            //    GL_DEPTH_STENCIL_TEXTURE_MODE = GL_STENCIL_INDEX becomes the
+            //    R8Uint stencil proxy (resolveSwizzledTexture); a depth texture
+            //    under GL_COMPARE_REF_TO_TEXTURE binds the compare view.
+            // The sampler object's parameters, when one is bound to the
+            // unit, are the ones GL completeness is judged against.
+            const GLTextureParameters* completenessParams = &texObj->params;
+            if (samplerName != 0) {
+                if (const GLSamplerObject* completenessSampler =
+                        impl_->objects->samplers().get(samplerName)) {
+                    completenessParams = &completenessSampler->params;
+                }
+            }
+            void* resolvedMetalTexture = nullptr;
+            {
+                const GLenum resolvedSamplerTarget =
+                    preferredTarget != 0 ? preferredTarget : discoveredTarget;
+                const bool sampledComplete =
+                    impl_->sampledTextureCompleteForSampler(*texObj,
+                                                            *completenessParams);
+                const bool kernelQueriesLevels =
+                    programObject->computeMSL.find("get_num_mip_levels(") !=
+                        std::string::npos;
+                const bool sparseSampled =
+                    extensions::sparse_texture::textureSparse(
+                        extensionContext, texObj) == GL_TRUE;
+                if (!sampledComplete && !kernelQueriesLevels && !sparseSampled &&
+                    Impl::supportsIncompleteSampledColorFallback(
+                        samplerGLType, resolvedSamplerTarget, *texObj)) {
+                    resolvedMetalTexture =
+                        impl_->resolveIncompleteSampledColorFallbackTexture(
+                            resolvedSamplerTarget);
+                }
+            }
+            if (resolvedMetalTexture == nullptr) {
+                const bool depthCompareSampling =
+                    completenessParams->compareMode == GL_COMPARE_REF_TO_TEXTURE &&
+                    isDepthFormat(texObj->desc.internalFormat);
+                resolvedMetalTexture =
+                    (depthCompareSampling && texObj->viewSourceTexture == 0)
+                        ? impl_->resolveDepthCompareTexture(*texObj)
+                        : impl_->resolveSwizzledTexture(*texObj);
+            }
+            if (resolvedMetalTexture == nullptr) {
+                resolvedMetalTexture = texObj->metalTexture;
+            }
+
             ComputeDispatchInfo::TextureBinding tb;
-            tb.metalTexture = texObj->metalTexture;
+            tb.metalTexture = resolvedMetalTexture;
             tb.metalSamplerState = metalSamplerState;
             if (texObj->target == GL_TEXTURE_BUFFER &&
                 texObj->desc.sourceBuffer != 0) {
@@ -1276,8 +1330,62 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
                 }
                 metalSamplerState = texObj->metalSampler;
             }
+            // Resolve the Metal texture the way the draw path does
+            // (resolveSamplerBindings). Binding texObj->metalTexture
+            // directly skips every GL sampling rule the draw path
+            // applies on the texture object:
+            //  - an incomplete colour texture samples (0,0,0,1)
+            //    (resolveIncompleteSampledColorFallbackTexture);
+            //  - GL_TEXTURE_BASE_LEVEL / MAX_LEVEL become a mip-range view,
+            //    the swizzle becomes a swizzled view, and
+            //    GL_DEPTH_STENCIL_TEXTURE_MODE = GL_STENCIL_INDEX becomes the
+            //    R8Uint stencil proxy (resolveSwizzledTexture); a depth texture
+            //    under GL_COMPARE_REF_TO_TEXTURE binds the compare view.
+            // The sampler object's parameters, when one is bound to the
+            // unit, are the ones GL completeness is judged against.
+            const GLTextureParameters* completenessParams = &texObj->params;
+            if (samplerName != 0) {
+                if (const GLSamplerObject* completenessSampler =
+                        impl_->objects->samplers().get(samplerName)) {
+                    completenessParams = &completenessSampler->params;
+                }
+            }
+            void* resolvedMetalTexture = nullptr;
+            {
+                const GLenum resolvedSamplerTarget =
+                    preferredTarget != 0 ? preferredTarget : discoveredTarget;
+                const bool sampledComplete =
+                    impl_->sampledTextureCompleteForSampler(*texObj,
+                                                            *completenessParams);
+                const bool kernelQueriesLevels =
+                    programObject->computeMSL.find("get_num_mip_levels(") !=
+                        std::string::npos;
+                const bool sparseSampled =
+                    extensions::sparse_texture::textureSparse(
+                        extensionContext, texObj) == GL_TRUE;
+                if (!sampledComplete && !kernelQueriesLevels && !sparseSampled &&
+                    Impl::supportsIncompleteSampledColorFallback(
+                        samplerGLType, resolvedSamplerTarget, *texObj)) {
+                    resolvedMetalTexture =
+                        impl_->resolveIncompleteSampledColorFallbackTexture(
+                            resolvedSamplerTarget);
+                }
+            }
+            if (resolvedMetalTexture == nullptr) {
+                const bool depthCompareSampling =
+                    completenessParams->compareMode == GL_COMPARE_REF_TO_TEXTURE &&
+                    isDepthFormat(texObj->desc.internalFormat);
+                resolvedMetalTexture =
+                    (depthCompareSampling && texObj->viewSourceTexture == 0)
+                        ? impl_->resolveDepthCompareTexture(*texObj)
+                        : impl_->resolveSwizzledTexture(*texObj);
+            }
+            if (resolvedMetalTexture == nullptr) {
+                resolvedMetalTexture = texObj->metalTexture;
+            }
+
             ComputeDispatchInfo::TextureBinding tb;
-            tb.metalTexture = texObj->metalTexture;
+            tb.metalTexture = resolvedMetalTexture;
             tb.metalSamplerState = metalSamplerState;
             if (texObj->target == GL_TEXTURE_BUFFER &&
                 texObj->desc.sourceBuffer != 0) {

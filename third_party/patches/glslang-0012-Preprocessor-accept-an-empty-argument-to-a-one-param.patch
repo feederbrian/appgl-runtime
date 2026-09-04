@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 4 Sep 2026 11:46:18 -0700
+Subject: [PATCH 12/12] Preprocessor: accept an empty argument to a
+ one-parameter macro
+
+A function-like macro with one parameter invoked as M() was reported as
+having too few arguments. C99 6.10.3p4, which GLSL's preprocessor
+follows, makes the empty argument list a single empty argument, so the
+invocation is valid. The early-out that reported it goes; the parameter
+receives the empty token sequence. glslang's own badMacroArgs and
+tokenPaste expectations change accordingly and are not maintained here.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/preprocessor/Pp.cpp | 9 ++++-----
+ 1 file changed, 4 insertions(+), 5 deletions(-)
+
+diff --git a/glslang/MachineIndependent/preprocessor/Pp.cpp b/glslang/MachineIndependent/preprocessor/Pp.cpp
+index 74afa4d..3f72144 100644
+--- a/glslang/MachineIndependent/preprocessor/Pp.cpp
++++ b/glslang/MachineIndependent/preprocessor/Pp.cpp
+@@ -1339,7 +1339,6 @@ MacroExpandResult TPpContext::MacroExpand(TPpToken* ppToken, bool expandUndef, b
+         for (size_t i = 0; i < in->mac->args.size(); i++)
+             in->expandedArgs[i] = nullptr;
+         size_t arg = 0;
+-        bool tokenRecorded = false;
+         do {
+             TVector<char> nestStack;
+             while (true) {
+@@ -1378,14 +1377,14 @@ MacroExpandResult TPpContext::MacroExpand(TPpToken* ppToken, bool expandUndef, b
+                     ppToken->ival = parseContext.getCurrentLoc().line;
+ 
+                 in->args[arg]->putToken(token, ppToken);
+-                tokenRecorded = true;
+             }
+             // end of single argument scan
+ 
+             if (token == ')') {
+-                // closing paren of call
+-                if (in->mac->args.size() == 1 && !tokenRecorded)
+-                    break;
++                // closing paren of call. A one-parameter macro invoked as
++                // `M()` receives one argument consisting of no tokens
++                // (C99 6.10.3p4, which GLSL's preprocessor follows); the
++                // early-out that used to sit here reported it as too few.
+                 arg++;
+                 break;
+             }
+-- 
+2.50.1 (Apple Git-155)
+

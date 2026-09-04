@@ -61,8 +61,10 @@ def main() -> int:
     ok &= report("known-without-macro-list-correct",
                  bool(gap) and gap <= set(names) and not (gap & preamble_macros) and "GL_ARB_shader_atomic_counters" in preamble_macros,
                  f"gap={sorted(gap)} unknown-to-glslang={sorted(gap - set(names))} already-defined={sorted(gap & preamble_macros)} preamble-macros={len(preamble_macros)}")
-    ok &= report("es-profile-answered-by-glslang", src.count("appglSourceIsEsProfile(source)") == 2 and src.count("appglApplyExtensionSets(") == 3,
-                 f"predicate uses {src.count('appglSourceIsEsProfile(source)')} (preamble + setters), call sites {src.count('appglApplyExtensionSets(') - 1}")
+    bypass_preamble = "appglSourceIsEsProfile(source)\n        ? std::string()" in src
+    bypass_setters = "if (appglSourceIsEsProfile(source)) {\n        return;" in src
+    ok &= report("es-profile-answered-by-glslang", bypass_preamble and bypass_setters and src.count("appglApplyExtensionSets(") == 3,
+                 f"preamble bypass {bypass_preamble}, setter bypass {bypass_setters}, call sites {src.count('appglApplyExtensionSets(') - 1}")
     ok &= report("single-preamble-builder", src.count("#extension GL_ARB_sample_shading : enable") == 1,
                  f"literal count {src.count('#extension GL_ARB_sample_shading : enable')}")
     # glslang declares gl_CullDistance only from GLSL 4.50, so a shader that requires the

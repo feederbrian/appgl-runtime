@@ -537,7 +537,7 @@ index 209a724..818fb3a 100644
      int numEntryPoints;
      int numErrors;
 diff --git a/glslang/MachineIndependent/preprocessor/Pp.cpp b/glslang/MachineIndependent/preprocessor/Pp.cpp
-index 2f4a79b..74afa4d 100644
+index 2f4a79b..3f72144 100644
 --- a/glslang/MachineIndependent/preprocessor/Pp.cpp
 +++ b/glslang/MachineIndependent/preprocessor/Pp.cpp
 @@ -266,11 +266,27 @@ int TPpContext::CPPundef(TPpToken* ppToken)
@@ -604,6 +604,33 @@ index 2f4a79b..74afa4d 100644
              token = scanToken(ppToken);
              if (needclose) {
                  if (token != ')') {
+@@ -1301,7 +1339,6 @@ MacroExpandResult TPpContext::MacroExpand(TPpToken* ppToken, bool expandUndef, b
+         for (size_t i = 0; i < in->mac->args.size(); i++)
+             in->expandedArgs[i] = nullptr;
+         size_t arg = 0;
+-        bool tokenRecorded = false;
+         do {
+             TVector<char> nestStack;
+             while (true) {
+@@ -1340,14 +1377,14 @@ MacroExpandResult TPpContext::MacroExpand(TPpToken* ppToken, bool expandUndef, b
+                     ppToken->ival = parseContext.getCurrentLoc().line;
+ 
+                 in->args[arg]->putToken(token, ppToken);
+-                tokenRecorded = true;
+             }
+             // end of single argument scan
+ 
+             if (token == ')') {
+-                // closing paren of call
+-                if (in->mac->args.size() == 1 && !tokenRecorded)
+-                    break;
++                // closing paren of call. A one-parameter macro invoked as
++                // `M()` receives one argument consisting of no tokens
++                // (C99 6.10.3p4, which GLSL's preprocessor follows); the
++                // early-out that used to sit here reported it as too few.
+                 arg++;
+                 break;
+             }
 diff --git a/glslang/Public/ShaderLang.h b/glslang/Public/ShaderLang.h
 index 07e4ca5..40604f7 100644
 --- a/glslang/Public/ShaderLang.h
