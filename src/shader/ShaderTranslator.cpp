@@ -9080,6 +9080,21 @@ const std::vector<std::string>& appglPreambleInjectedExtensions() {
     return names;
 }
 
+// Extensions glslang REGISTERS (so a directive naming one is honoured and the
+// derivation below counts it as known) but whose macro its own preamble never
+// #defines, unlike the other desktop extensions it registers. A GL driver
+// defines the macro for every extension it advertises, and the piglit
+// preprocessor rows check exactly that, so the advertised names in this gap
+// get their `#define` from AppGL's preamble. The full gap is 59 names
+// (Versions.cpp extensionBehavior minus getPreamble's desktop block); only
+// the advertised ones matter, and only this one is exercised by a test today.
+const std::vector<std::string>& appglGlslangKnownWithoutMacro() {
+    static const std::vector<std::string> names = {
+        "GL_ARB_shader_atomic_counter_ops",
+    };
+    return names;
+}
+
 // The runtime's view of extension support, derived once from the resolved
 // GL_EXTENSIONS string and glslang's registered extension table (a generated
 // header). The two tables could not see each other: glslang accepted
@@ -9147,6 +9162,15 @@ const AppGLExtensionSets& appglExtensionSets() {
         for (const std::string& name : advertised) {
             if (known.count(name) == 0) {
                 s.advertisedUnknown.push_back(name);
+                s.preambleDirectives += "#define " + name + " 1\n";
+            }
+        }
+        // Known to glslang, macro absent from its preamble: define it when
+        // advertised, exactly as for the unknown names above. Unadvertised
+        // (gate off) leaves it undefined, which is what the negated-require
+        // preprocessor rows measure.
+        for (const std::string& name : appglGlslangKnownWithoutMacro()) {
+            if (advertised.count(name) != 0) {
                 s.preambleDirectives += "#define " + name + " 1\n";
             }
         }

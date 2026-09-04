@@ -1206,6 +1206,15 @@ bool GLContext::getProgramInterfaceiv(GLuint program, GLenum programInterface, G
             *params = isLinked ? static_cast<GLint>(table->size()) : 0;
             return true;
         case GL_MAX_NAME_LENGTH: {
+            // GL 4.6 s7.3.1: active atomic counter buffer resources are
+            // not assigned name strings, so MAX_NAME_LENGTH on that
+            // interface is INVALID_OPERATION. The conformance suite never
+            // queries it there (empty-shaders skips the pair); piglit
+            // getprograminterfaceiv does.
+            if (programInterface == GL_ATOMIC_COUNTER_BUFFER) {
+                pushError(GL_INVALID_OPERATION);
+                return false;
+            }
             if (!isLinked) {
                 *params = 0;
                 return true;

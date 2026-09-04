@@ -115,6 +115,31 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-shader-image-size",
             "APPGL_ADVERTISE_ARB_SHADER_IMAGE_SIZE",
             false),
+        // Default TRUE: atomic counters are implemented end to end (the
+        // ATOMIC_COUNTER_BUFFER binding point and its indexed queries,
+        // glGetActiveAtomicCounterBufferiv, the program-interface buffer
+        // resources, the compile- and link-time layout checks, and the
+        // fragment, geometry and compute execution paths the conformance
+        // suite's core-profile atomic-counter groups exercise). The shader
+        // front end already injected both extension directives for every
+        // atomic_uint user; advertising the names lets applications and
+        // tests that gate on the strings reach that machinery. Sources
+        // written against the extension below GLSL 4.20 are raised to the
+        // 4.20 floor by the compat rewriter.
+        resolveAdvertisingFlag(
+            "GL_ARB_shader_atomic_counters",
+            "advertise-arb-shader-atomic-counters",
+            "APPGL_ADVERTISE_ARB_SHADER_ATOMIC_COUNTERS",
+            true),
+        // Default TRUE with the counters: the GLSL 4.60 forms of the
+        // ARB_shader_atomic_counter_ops functions are lowered by the front
+        // end; the ARB-suffixed forms are a known front-end gap recorded
+        // against the piglit rows that use them.
+        resolveAdvertisingFlag(
+            "GL_ARB_shader_atomic_counter_ops",
+            "advertise-arb-shader-atomic-counter-ops",
+            "APPGL_ADVERTISE_ARB_SHADER_ATOMIC_COUNTER_OPS",
+            true),
     }};
     return snapshot;
 }

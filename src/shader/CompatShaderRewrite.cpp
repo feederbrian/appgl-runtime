@@ -201,6 +201,46 @@ bool containsCodeIdentifier(const std::string& src, std::string_view needle) {
     return false;
 }
 
+// True when the source carries an `#extension <name> ...` directive naming
+// exactly `name` (identifier boundary after it). containsCodeIdentifier
+// skips every preprocessor line by design, so a source whose only mention
+// of an extension is its directive -- the normal case -- is invisible to
+// it; a version-floor rule keyed on a directive needs this scan instead.
+// `#if defined GL_X`, comments and code mentions do not count.
+bool hasExtensionDirective(const std::string& src, std::string_view name) {
+    std::size_t pos = 0;
+    while (pos < src.size()) {
+        std::size_t eol = src.find('\n', pos);
+        if (eol == std::string::npos) {
+            eol = src.size();
+        }
+        std::size_t i = pos;
+        while (i < eol && (src[i] == ' ' || src[i] == '\t' || src[i] == '\r')) {
+            ++i;
+        }
+        if (i < eol && src[i] == '#') {
+            ++i;
+            while (i < eol && (src[i] == ' ' || src[i] == '\t')) {
+                ++i;
+            }
+            if (src.compare(i, 9, "extension") == 0) {
+                i += 9;
+                while (i < eol && (src[i] == ' ' || src[i] == '\t')) {
+                    ++i;
+                }
+                if (src.compare(i, name.size(), name) == 0) {
+                    const std::size_t end = i + name.size();
+                    if (end >= eol || !isIdentChar(src[end])) {
+                        return true;
+                    }
+                }
+            }
+        }
+        pos = eol + 1;
+    }
+    return false;
+}
+
 bool replaceCodeIdentifier(std::string& src,
                            std::string_view from,
                            std::string_view to) {
@@ -4102,13 +4142,35 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         const bool needsComputeFloor =
             stage == GL_COMPUTE_SHADER && versionNumber > 0 &&
             versionNumber < 420 && !containsIdentifier(versionLine, "es");
+        // A source written against GL_ARB_shader_atomic_counters (or the
+        // _ops extension) below GLSL 4.20 cannot compile through the
+        // Vulkan-relaxed front end at its own version: the front end remaps
+        // atomicCounterIncrement/Decrement by name onto atomicAdd, which its
+        // built-in table declares from desktop 4.00 only (the SSBO atomics
+        // the same corpus pairs them with likewise), and it declares the
+        // gl_Max*AtomicCounters constants from 4.20 only. Real GL drivers
+        // accept these shaders at 1.40 with the extension. Raise to 4.20,
+        // the version at which the extension became core, so the same
+        // built-ins the 4.20+ conformance shaders use are available; the
+        // preamble's extension directives keep the layout qualifiers legal.
+        // Keyed on the `#extension` DIRECTIVE, not on a code mention: the
+        // directive is the only place these sources name the extension, and
+        // the code scanner skips preprocessor lines. A 4.00/4.10 source that
+        // merely declares atomic_uint without the directive is untouched.
+        // ES sources are left alone.
+        const bool needsAtomicCounterFloor =
+            versionNumber > 0 && versionNumber < 420 &&
+            !containsIdentifier(versionLine, "es") &&
+            (hasExtensionDirective(result.source, "GL_ARB_shader_atomic_counters") ||
+             hasExtensionDirective(result.source, "GL_ARB_shader_atomic_counter_ops"));
         const bool needsFloorUpgrade =
             versionNumber > 0 &&
             ((versionNumber < 140 && !isCompat) ||
              (isTessStage && versionNumber < 150) ||
              (hasGpuShader4Directive && versionNumber < 150) ||
              (needsExplicitLocationPreamble && versionNumber < 330) ||
-             needsLineContinuationFloor || needsComputeFloor);
+             needsLineContinuationFloor || needsComputeFloor ||
+             needsAtomicCounterFloor);
         if (needsFloorUpgrade) {
             legacy.upgradedVersion = true;
             // Glslang exposes preprocessor line continuations to its Vulkan
@@ -4117,7 +4179,8 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             // when legacy colors and a continued directive occur together;
             // ordinary legacy inputs continue to use the 3.30 floor.
             const std::string_view replacement =
-                (needsLineContinuationFloor || needsComputeFloor)
+                (needsLineContinuationFloor || needsComputeFloor ||
+                 needsAtomicCounterFloor)
                     ? "#version 420 core"
                     : "#version 330 core";
             const std::size_t lineLen = versionEol - versionStart;

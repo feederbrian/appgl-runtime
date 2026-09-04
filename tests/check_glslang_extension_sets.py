@@ -51,6 +51,16 @@ def main() -> int:
     lenient = set(re.findall(r'"(GL_\w+)"', m2.group(1))) if m2 else set()
     ok &= report("implemented-unadvertised-known-and-distinct", bool(lenient) and lenient <= set(names) and not (lenient & exempt),
                  f"lenient={len(lenient)} unknown-to-glslang={sorted(lenient - set(names))} also-injected={sorted(lenient & exempt)}")
+    # The known-without-macro list must name extensions glslang registers whose macro its desktop
+    # preamble does NOT define; the positive control proves the preamble parse sees the macros it does.
+    m3 = re.search(r'appglGlslangKnownWithoutMacro\(\)\s*\{.*?static const std::vector<std::string> names = \{(.*?)\};', src, re.S)
+    gap = set(re.findall(r'"(GL_\w+)"', m3.group(1))) if m3 else set()
+    versions_cpp = (ROOT / "third_party" / "glslang" / "glslang" / "MachineIndependent" / "Versions.cpp").read_text()
+    desktop = versions_cpp[versions_cpp.find("} else { // !isEsProfile()"):]
+    preamble_macros = set(re.findall(r'#define (GL_\w+) 1', desktop[:desktop.find("if (spvVersion.vulkan")] if "if (spvVersion.vulkan" in desktop else desktop))
+    ok &= report("known-without-macro-list-correct",
+                 bool(gap) and gap <= set(names) and not (gap & preamble_macros) and "GL_ARB_shader_atomic_counters" in preamble_macros,
+                 f"gap={sorted(gap)} unknown-to-glslang={sorted(gap - set(names))} already-defined={sorted(gap & preamble_macros)} preamble-macros={len(preamble_macros)}")
     ok &= report("es-profile-answered-by-glslang", src.count("appglSourceIsEsProfile(source)") == 2 and src.count("appglApplyExtensionSets(") == 3,
                  f"predicate uses {src.count('appglSourceIsEsProfile(source)')} (preamble + setters), call sites {src.count('appglApplyExtensionSets(') - 1}")
     ok &= report("single-preamble-builder", src.count("#extension GL_ARB_sample_shading : enable") == 1,
