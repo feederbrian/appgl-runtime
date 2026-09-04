@@ -1,10 +1,13 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: AppGL <appgl@localhost>
 Date: Fri, 28 Aug 2026 21:44:38 -0700
-Subject: [PATCH 5/8] flat-qualification-block-members
+Subject: [PATCH 5/9] flat-qualification-block-members
 
 Local modification to vendored glslang, carried as
 third_party/patches/glslang-flat-qualification-block-members.patch before this fork existed.
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 26 ++++++++++++++++++++++
+ 1 file changed, 26 insertions(+)
 
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
 index be5e890..e0012c9 100644
@@ -43,3 +46,6 @@ index be5e890..e0012c9 100644
          inheritMemoryQualifiers(currentBlockQualifier, memberQualifier);
          if (currentBlockQualifier.perPrimitiveNV)
              memberQualifier.perPrimitiveNV = currentBlockQualifier.perPrimitiveNV;
+-- 
+2.50.1 (Apple Git-155)
+

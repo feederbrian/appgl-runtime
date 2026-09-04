@@ -1,10 +1,13 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: AppGL <appgl@localhost>
 Date: Fri, 28 Aug 2026 21:44:38 -0700
-Subject: [PATCH 3/8] desktop-builtin-override-precision
+Subject: [PATCH 3/9] desktop-builtin-override-precision
 
 Local modification to vendored glslang, carried as
 third_party/patches/glslang-desktop-builtin-override-precision.patch before this fork existed.
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 18 +++++++++++++++++-
+ 1 file changed, 17 insertions(+), 1 deletion(-)
 
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
 index 99771e1..be5e890 100644
@@ -35,3 +38,6 @@ index 99771e1..be5e890 100644
                  error(loc, "overloaded functions must have the same parameter precision qualifiers for argument", function[i].type->getPrecisionQualifierString(), "%d", i+1);
  
              if (*(*prevDec)[i].type != *function[i].type)
+-- 
+2.50.1 (Apple Git-155)
+

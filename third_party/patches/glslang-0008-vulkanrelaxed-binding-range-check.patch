@@ -1,10 +1,13 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: AppGL <appgl@localhost>
 Date: Fri, 28 Aug 2026 21:44:38 -0700
-Subject: [PATCH 8/8] vulkanrelaxed-binding-range-check
+Subject: [PATCH 8/9] vulkanrelaxed-binding-range-check
 
 Local modification to vendored glslang, carried as
 third_party/patches/glslang-vulkanrelaxed-binding-range-check.patch before this fork existed.
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 32 ++++++++++++++++++++--
+ 1 file changed, 29 insertions(+), 3 deletions(-)
 
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
 index e0012c9..320d777 100644
@@ -50,3 +53,6 @@ index e0012c9..320d777 100644
              if (qualifier.layoutBinding >= (unsigned int)resources.maxAtomicCounterBindings) {
                  error(loc, "atomic_uint binding is too large; see gl_MaxAtomicCounterBindings", "binding", "");
                  return;
+-- 
+2.50.1 (Apple Git-155)
+

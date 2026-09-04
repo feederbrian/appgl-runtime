@@ -52,7 +52,7 @@ SPIRV_CROSS_PIN="e275e30f93c5c972f4c1075d794644831923e779"
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree. Use once the fork remote is attached.
-GLSLANG_FORK_PIN="99bebb84616d32814fbadeb371a53296ba7621d5"
+GLSLANG_FORK_PIN="219ec5a5d983b1d396dfbc3ded130b86d73a0237"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -69,8 +69,8 @@ GLSLANG_FORK_PIN="99bebb84616d32814fbadeb371a53296ba7621d5"
 #                documentation and do NOT replay in isolation; the artifact that
 #                provably reproduces the tree is spirv-cross-ALL-vs-upstream.diff.
 #
-#   glslang      fork branch appgl-main @ 99bebb84616d32814fbadeb371a53296ba7621d5,
-#                8 commits on base dcf1aaa. Linear, so the 8 numbered patches DO
+#   glslang      fork branch appgl-main @ 219ec5a5d983b1d396dfbc3ded130b86d73a0237,
+#                9 commits on base dcf1aaa. Linear, so the 9 numbered patches DO
 #                replay and were verified to reproduce the fork tree exactly.
 #                ⚠ THE FORK REMOTE IS NOT YET ATTACHED. Until it is, this script
 #                still fetches Khronos at the base pin and applies the 8 patches
@@ -78,13 +78,14 @@ GLSLANG_FORK_PIN="99bebb84616d32814fbadeb371a53296ba7621d5"
 
 GLSLANG_PATCHES=(
     "glslang-0001-constant-fold-comparisons-matrices-hyperbolics.patch"
-    "glslang-0002-cull-distance-builtin-constants-and-gl_numsamples-un.patch"
+    "glslang-0002-cull-distance-builtin-constants-and-gl_NumSamples-un.patch"
     "glslang-0003-desktop-builtin-override-precision.patch"
     "glslang-0004-determinant-inverse-desktop-140-gate.patch"
     "glslang-0005-flat-qualification-block-members.patch"
     "glslang-0006-preprocessor-defined-sees-predefined-macros.patch"
     "glslang-0007-shader-texture-image-samples-version-gate.patch"
     "glslang-0008-vulkanrelaxed-binding-range-check.patch"
+    "glslang-0009-Let-the-GL-implementation-decide-extension-support-a.patch"
 )
 
 # sha256 of each patched file, in the order listed. Verified post-application.
@@ -92,9 +93,12 @@ GLSLANG_EXPECT=(
     "glslang/MachineIndependent/Constant.cpp        231e6a0880f330bb99c929db6c1c3579c23c5e8b9ca5b0cdf8ad2f7633ce9738"
     "glslang/MachineIndependent/Initialize.cpp      fef6c44fd9863840c8b82ac58318c95b1bbb827ae24d23d2f5c786960b08ee3a"
     "glslang/MachineIndependent/ParseHelper.cpp     5521e774af58fbde1f56768ffb1930137e6bc0c509a0d2c1b8372d839ee36472"
-    "glslang/MachineIndependent/Versions.cpp        9c53b8075b664b873150396c32423145bbb1fd557604b98fad0c7a2cb32c37ca"
+    "glslang/MachineIndependent/ShaderLang.cpp      0527d374e16189976e5a225d82f8c734c748d028e133c1ecf446442b99bd7095"
+    "glslang/MachineIndependent/Versions.cpp        c778f71e68354a9670f58a08c29b1d7bea836d4e638add112628adbdedacd351"
     "glslang/MachineIndependent/Versions.h          f774164de32c98f4e5543d3e78fa4f33ef9ae44a3439c0598121a7e2b7c548ad"
-    "glslang/MachineIndependent/preprocessor/Pp.cpp 9d90ead1fb721db26ef427dea0f81c096a664af8654fce1c0effc9d6a869a629"
+    "glslang/MachineIndependent/localintermediate.h 4479e9bb08d26926be455315419e0049ac4b4e3fa5b07f304bb9d23e1c4af632"
+    "glslang/MachineIndependent/preprocessor/Pp.cpp 9ac6f6ba6d0c3055d7de17508fcf3ff702c6ac95d84cdc14ba12d71cf500847c"
+    "glslang/Public/ShaderLang.h                    c1e1acc0a3f2f0124791e656ea5a7c539cf1260f5163128ae98dd8ac58b86002"
 )
 
 # ---------------------------------------------------------------------------

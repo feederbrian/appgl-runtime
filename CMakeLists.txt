@@ -246,6 +246,11 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_arb_geometry_shader4_codegen.py"
   )
+  add_test(
+    NAME appgl_glslang_extension_sets
+    COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/check_glslang_extension_sets.py"
+  )
 endif()
 
 # Standalone ASAN reproducer for the SpirvModule heap-corruption bug

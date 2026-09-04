@@ -1,10 +1,13 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: AppGL <appgl@localhost>
 Date: Fri, 28 Aug 2026 21:44:38 -0700
-Subject: [PATCH 6/8] preprocessor-defined-sees-predefined-macros
+Subject: [PATCH 6/9] preprocessor-defined-sees-predefined-macros
 
 Local modification to vendored glslang, carried as
 third_party/patches/glslang-preprocessor-defined-sees-predefined-macros.patch before this fork existed.
+---
+ .../MachineIndependent/preprocessor/Pp.cpp    | 41 +++++++++++++++++--
+ 1 file changed, 37 insertions(+), 4 deletions(-)
 
 diff --git a/glslang/MachineIndependent/preprocessor/Pp.cpp b/glslang/MachineIndependent/preprocessor/Pp.cpp
 index 2f4a79b..17e331a 100644
@@ -66,3 +69,6 @@ index 2f4a79b..17e331a 100644
              token = scanToken(ppToken);
              if (needclose) {
                  if (token != ')') {
+-- 
+2.50.1 (Apple Git-155)
+

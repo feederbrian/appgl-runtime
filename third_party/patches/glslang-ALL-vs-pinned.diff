@@ -370,8 +370,23 @@ index 99771e1..320d777 100644
          inheritMemoryQualifiers(currentBlockQualifier, memberQualifier);
          if (currentBlockQualifier.perPrimitiveNV)
              memberQualifier.perPrimitiveNV = currentBlockQualifier.perPrimitiveNV;
+diff --git a/glslang/MachineIndependent/ShaderLang.cpp b/glslang/MachineIndependent/ShaderLang.cpp
+index 7a0433c..f60eb1d 100644
+--- a/glslang/MachineIndependent/ShaderLang.cpp
++++ b/glslang/MachineIndependent/ShaderLang.cpp
+@@ -1816,6 +1816,10 @@ void TShader::setInvertY(bool invert)                   { intermediate->setInver
+ void TShader::setDxPositionW(bool invert)               { intermediate->setDxPositionW(invert); }
+ void TShader::setEnhancedMsgs()                         { intermediate->setEnhancedMsgs(); }
+ void TShader::setNanMinMaxClamp(bool useNonNan)         { intermediate->setNanMinMaxClamp(useNonNan); }
++void TShader::setAppGLUnadvertisedExtensions(const std::vector<std::string>& names)
++{ intermediate->setAppGLUnadvertisedExtensions(names); }
++void TShader::setAppGLAdvertisedUnknownExtensions(const std::vector<std::string>& names)
++{ intermediate->setAppGLAdvertisedUnknownExtensions(names); }
+ 
+ // Set binding base for given resource type
+ void TShader::setShiftBinding(TResourceType res, unsigned int base) {
 diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
-index ce705a3..d560f11 100644
+index ce705a3..220e5d0 100644
 --- a/glslang/MachineIndependent/Versions.cpp
 +++ b/glslang/MachineIndependent/Versions.cpp
 @@ -212,7 +212,7 @@ void TParseVersions::initializeExtensionBehavior()
@@ -392,6 +407,34 @@ index ce705a3..d560f11 100644
              "#define GL_ARB_post_depth_coverage 1\n"
              "#define GL_ARB_fragment_shader_interlock 1\n"
              "#define GL_ARB_uniform_buffer_object 1\n"
+@@ -1132,6 +1132,27 @@ void TParseVersions::updateExtensionBehavior(const char* extension, TExtensionBe
+                 iter->second = behavior;
+         }
+     } else {
++        // [appgl-local] The GL implementation, not this table, decides whether an
++        // extension is supported. A name the runtime does not advertise is unsupported
++        // even when the front end could compile it: `require` is an error and `enable`
++        // a warning that leaves it disabled, exactly as for an unknown name. A name the
++        // runtime advertises that this table does not know is supported: accept it
++        // silently rather than erroring on a directive the driver honours.
++        if (intermediate.isAppGLUnadvertisedExtension(extension)) {
++            switch (behavior) {
++            case EBhRequire:
++                error(getCurrentLoc(), "extension not supported:", "#extension", extension);
++                return;
++            case EBhEnable:
++                warn(getCurrentLoc(), "extension not supported:", "#extension", extension);
++                return;
++            default:
++                break;
++            }
++        } else if (intermediate.isAppGLAdvertisedUnknownExtension(extension) &&
++                   extensionBehavior.find(TString(extension)) == extensionBehavior.end()) {
++            return;
++        }
+         // Do the update for this single extension
+         auto iter = extensionBehavior.find(TString(extension));
+         if (iter == extensionBehavior.end()) {
 diff --git a/glslang/MachineIndependent/Versions.h b/glslang/MachineIndependent/Versions.h
 index bb17dc9..cfb7428 100644
 --- a/glslang/MachineIndependent/Versions.h
@@ -405,13 +448,59 @@ index bb17dc9..cfb7428 100644
  const char* const E_GL_ARB_post_depth_coverage          = "GL_ARB_post_depth_coverage";
  const char* const E_GL_ARB_shader_viewport_layer_array  = "GL_ARB_shader_viewport_layer_array";
  const char* const E_GL_ARB_fragment_shader_interlock    = "GL_ARB_fragment_shader_interlock";
+diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
+index 209a724..818fb3a 100644
+--- a/glslang/MachineIndependent/localintermediate.h
++++ b/glslang/MachineIndependent/localintermediate.h
+@@ -463,6 +463,24 @@ public:
+     EShLanguage getStage() const { return language; }
+     void addRequestedExtension(const char* extension) { requestedExtensions.insert(extension); }
+     const std::set<std::string>& getRequestedExtensions() const { return requestedExtensions; }
++    // [appgl-local] The GL implementation's view of extension support, so #extension
++    // directives answer for the runtime rather than for this table: names the runtime does
++    // not advertise (refuse `require`, warn without enabling on `enable`) and names it
++    // advertises that this front end does not know (accept silently).
++    void setAppGLUnadvertisedExtensions(const std::vector<std::string>& names) {
++        appglUnadvertisedExtensions.clear();
++        appglUnadvertisedExtensions.insert(names.begin(), names.end());
++    }
++    void setAppGLAdvertisedUnknownExtensions(const std::vector<std::string>& names) {
++        appglAdvertisedUnknownExtensions.clear();
++        appglAdvertisedUnknownExtensions.insert(names.begin(), names.end());
++    }
++    bool isAppGLUnadvertisedExtension(const char* extension) const {
++        return appglUnadvertisedExtensions.count(extension) != 0;
++    }
++    bool isAppGLAdvertisedUnknownExtension(const char* extension) const {
++        return appglAdvertisedUnknownExtensions.count(extension) != 0;
++    }
+     bool isRayTracingStage() const {
+         return language >= EShLangRayGen && language <= EShLangCallableNV;
+     }
+@@ -1228,6 +1246,8 @@ protected:
+     SpvVersion spvVersion;
+     TIntermNode* treeRoot;
+     std::set<std::string> requestedExtensions;  // cumulation of all enabled or required extensions; not connected to what subset of the shader used them
++    std::set<std::string> appglUnadvertisedExtensions;       // [appgl-local]
++    std::set<std::string> appglAdvertisedUnknownExtensions;  // [appgl-local]
+     MustBeAssigned<TBuiltInResource> resources;
+     int numEntryPoints;
+     int numErrors;
 diff --git a/glslang/MachineIndependent/preprocessor/Pp.cpp b/glslang/MachineIndependent/preprocessor/Pp.cpp
-index 2f4a79b..17e331a 100644
+index 2f4a79b..74afa4d 100644
 --- a/glslang/MachineIndependent/preprocessor/Pp.cpp
 +++ b/glslang/MachineIndependent/preprocessor/Pp.cpp
-@@ -268,9 +268,20 @@ int TPpContext::CPPundef(TPpToken* ppToken)
+@@ -266,11 +266,27 @@ int TPpContext::CPPundef(TPpToken* ppToken)
+         return token;
+     }
  
-     parseContext.reservedPpErrorCheck(ppToken->loc, ppToken->name, "#undef");
+-    parseContext.reservedPpErrorCheck(ppToken->loc, ppToken->name, "#undef");
++    if (ppToken->loc.string >= 0) {
++        // We are in user code; check for reserved name use. [appgl-local] A preamble
++        // (string index < 0) may #undef GL_* macros the front end predefines for
++        // extensions the GL implementation does not support, mirroring CPPdefine.
++        parseContext.reservedPpErrorCheck(ppToken->loc, ppToken->name, "#undef");
++    }
  
 -    MacroSymbol* macro = lookupMacroDef(atomStrings.getAtom(ppToken->name));
 -    if (macro != nullptr)
@@ -432,7 +521,7 @@ index 2f4a79b..17e331a 100644
      token = scanToken(ppToken);
      if (token != '\n')
          parseContext.ppError(ppToken->loc, "can only be followed by a single macro name", "#undef", "");
-@@ -487,8 +498,30 @@ int TPpContext::eval(int token, int precedence, bool shortCircuit, int& res, boo
+@@ -487,8 +503,30 @@ int TPpContext::eval(int token, int precedence, bool shortCircuit, int& res, boo
                  return token;
              }
  
@@ -465,3 +554,17 @@ index 2f4a79b..17e331a 100644
              token = scanToken(ppToken);
              if (needclose) {
                  if (token != ')') {
+diff --git a/glslang/Public/ShaderLang.h b/glslang/Public/ShaderLang.h
+index 07e4ca5..40604f7 100644
+--- a/glslang/Public/ShaderLang.h
++++ b/glslang/Public/ShaderLang.h
+@@ -508,6 +508,9 @@ public:
+ #endif
+     void setNoStorageFormat(bool useUnknownFormat);
+     void setNanMinMaxClamp(bool nanMinMaxClamp);
++    // [appgl-local] see TIntermediate::setAppGL*Extensions
++    void setAppGLUnadvertisedExtensions(const std::vector<std::string>& names);
++    void setAppGLAdvertisedUnknownExtensions(const std::vector<std::string>& names);
+     void setTextureSamplerTransformMode(EShTextureSamplerTransformMode mode);
+     void addBlockStorageOverride(const char* nameStr, glslang::TBlockStorageClass backing);
+ 

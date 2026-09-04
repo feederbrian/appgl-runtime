@@ -1,10 +1,13 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: AppGL <appgl@localhost>
 Date: Fri, 28 Aug 2026 21:44:38 -0700
-Subject: [PATCH 7/8] shader-texture-image-samples-version-gate
+Subject: [PATCH 7/9] shader-texture-image-samples-version-gate
 
 Local modification to vendored glslang, carried as
 third_party/patches/glslang-shader-texture-image-samples-version-gate.patch before this fork existed.
+---
+ glslang/MachineIndependent/Initialize.cpp | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
 
 diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
 index 2fdcf8f..446c90b 100644
@@ -34,3 +37,6 @@ index 2fdcf8f..446c90b 100644
          commonBuiltins.append("int ");
          if (sampler.isImage())
              commonBuiltins.append("imageSamples(readonly writeonly volatile coherent nontemporal ");
+-- 
+2.50.1 (Apple Git-155)
+

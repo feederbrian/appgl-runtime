@@ -1,10 +1,13 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: AppGL <appgl@localhost>
 Date: Fri, 28 Aug 2026 21:44:38 -0700
-Subject: [PATCH 1/8] constant-fold-comparisons-matrices-hyperbolics
+Subject: [PATCH 1/9] constant-fold-comparisons-matrices-hyperbolics
 
 Local modification to vendored glslang, carried as
 third_party/patches/glslang-constant-fold-comparisons-matrices-hyperbolics.patch before this fork existed.
+---
+ glslang/MachineIndependent/Constant.cpp | 113 ++++++++++++++++++++++--
+ 1 file changed, 106 insertions(+), 7 deletions(-)
 
 diff --git a/glslang/MachineIndependent/Constant.cpp b/glslang/MachineIndependent/Constant.cpp
 index d6528b7..f54612a 100644
@@ -165,3 +168,6 @@ index d6528b7..f54612a 100644
  
          case EOpFloatBitsToInt:
          case EOpFloatBitsToUint:
+-- 
+2.50.1 (Apple Git-155)
+

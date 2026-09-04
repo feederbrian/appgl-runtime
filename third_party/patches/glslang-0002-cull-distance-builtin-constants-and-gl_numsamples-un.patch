@@ -1,13 +1,18 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: AppGL <appgl@localhost>
 Date: Fri, 28 Aug 2026 21:44:38 -0700
-Subject: [PATCH 2/8] cull-distance builtin constants, and gl_NumSamples under
+Subject: [PATCH 2/9] cull-distance builtin constants, and gl_NumSamples under
  SPIR-V
 
 Carries TWO topics. third_party/patches/glslang-cull-distance-builtin-constants.patch
 had grown to subsume glslang-gl-numsamples-spv.patch entirely -- the second file was
 a strict duplicate and applied to nothing once this one landed. Recorded here so the
 regenerated patch set has one file per change instead of two that overlap.
+---
+ glslang/MachineIndependent/Initialize.cpp | 49 ++++++++++++++++++-----
+ glslang/MachineIndependent/Versions.cpp   |  4 +-
+ glslang/MachineIndependent/Versions.h     |  2 +-
+ 3 files changed, 42 insertions(+), 13 deletions(-)
 
 diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
 index d4f87a4..f1673e6 100644
@@ -118,3 +123,6 @@ index bb17dc9..cfb7428 100644
  const char* const E_GL_ARB_post_depth_coverage          = "GL_ARB_post_depth_coverage";
  const char* const E_GL_ARB_shader_viewport_layer_array  = "GL_ARB_shader_viewport_layer_array";
  const char* const E_GL_ARB_fragment_shader_interlock    = "GL_ARB_fragment_shader_interlock";
+-- 
+2.50.1 (Apple Git-155)
+

@@ -9,7 +9,9 @@
 #include <SPIRV/GlslangToSpv.h>
 #include <spirv_msl.hpp>
 
+#include "../extensions/ExtensionAdvertising.h"
 #include "../extensions/ExtensionRegistry.h"
+#include "../generated/glslang_known_extensions.gen.h"
 
 #include <algorithm>
 #include <atomic>
@@ -9054,6 +9056,200 @@ LayoutQualifierFormResult validateLayoutQualifierDeclarationForm(
     return result;
 }
 
+namespace {
+
+// Names AppGL's own glslang preamble injects (appglGlslangPreamble below).
+// Exported so the unadvertised-extension derivation can exempt them, for two
+// reasons. glslang would otherwise refuse its own preamble. And the same
+// names are implemented but not yet advertised, while CTS requires them by
+// name in shaders it compiles on every GL 4.6 driver (pipeline statistics,
+// frag-coord conventions, sample variables, multisample interpolation), so a
+// user directive for them stays honoured until they are advertised; the
+// Piglit rows that measure their refusal retire when that happens.
+const std::vector<std::string>& appglPreambleInjectedExtensions() {
+    static const std::vector<std::string> names = {
+        "GL_ARB_shader_atomic_counters",
+        "GL_ARB_shader_atomic_counter_ops",
+        "GL_ARB_shading_language_420pack",
+        "GL_ARB_shader_storage_buffer_object",
+        "GL_ARB_separate_shader_objects",
+        "GL_ARB_sample_shading",
+        "GL_OES_sample_variables",
+        "GL_OES_shader_multisample_interpolation",
+    };
+    return names;
+}
+
+// The runtime's view of extension support, derived once from the resolved
+// GL_EXTENSIONS string and glslang's registered extension table (a generated
+// header). The two tables could not see each other: glslang accepted
+// `#extension X : require` for extensions AppGL never advertised and rejected
+// directives for extensions AppGL supports but glslang does not know.
+struct AppGLExtensionSets {
+    std::vector<std::string> unadvertised;       // known to glslang, not advertised
+    std::vector<std::string> advertisedUnknown;  // advertised, unknown to glslang
+    std::string preambleDirectives;              // #undef / #define lines
+};
+
+// Extensions AppGL implements but does not yet advertise. A user directive
+// naming one is honoured and its macro stays defined: the conformance suite,
+// and applications written for conformant 4.6 drivers, require these by name
+// in shaders they compile wherever the extension is advertised. Refusing them
+// was measured against the suite and regressed 73 cases (cull distance 33,
+// image bindings 16, image size 12, image load/store 11, texture size
+// promotion 1); Piglit likewise, where 43 multisample texel-fetch rows
+// require fragment_coord_conventions in a shader the test compiles on any
+// GL 3.2 driver. Each advertisement removes its entry, and the Piglit rows
+// that measure refusal of a name listed here retire when it is advertised.
+const std::vector<std::string>& appglImplementedUnadvertisedExtensions() {
+    static const std::vector<std::string> names = {
+        "GL_ARB_shader_image_load_store",
+        "GL_ARB_shader_image_size",
+        "GL_ARB_cull_distance",
+        "GL_ARB_compute_shader",
+        "GL_ARB_fragment_coord_conventions",
+    };
+    return names;
+}
+
+const AppGLExtensionSets& appglExtensionSets() {
+    static const AppGLExtensionSets sets = [] {
+        AppGLExtensionSets s;
+        std::set<std::string> advertised;
+        const std::size_t count = extensions::ExtensionRegistry::extensionCount();
+        for (std::size_t i = 0; i < count; ++i) {
+            if (const char* name = extensions::ExtensionRegistry::extensionAt(i)) {
+                advertised.insert(name);
+            }
+        }
+        const std::set<std::string> known(std::begin(kGlslangKnownExtensions),
+                                          std::end(kGlslangKnownExtensions));
+        std::set<std::string> exempt(appglPreambleInjectedExtensions().begin(),
+                                     appglPreambleInjectedExtensions().end());
+        exempt.insert(appglImplementedUnadvertisedExtensions().begin(),
+                      appglImplementedUnadvertisedExtensions().end());
+        // Extensions behind an advertising gate exist in the runtime by
+        // construction; while a gate is off the extension is implemented but
+        // unadvertised, and its directives are honoured for the same reason.
+        for (const extensions::ExtensionAdvertisingState& gate :
+             extensions::extensionAdvertisingSnapshot()) {
+            if (gate.extensionName != nullptr && !gate.resolution.enabled) {
+                exempt.insert(gate.extensionName);
+            }
+        }
+        for (const std::string& name : known) {
+            if (advertised.count(name) == 0 && exempt.count(name) == 0) {
+                s.unadvertised.push_back(name);
+                // glslang's own preamble #defines every extension macro it
+                // knows; an unsupported extension's macro must be absent.
+                s.preambleDirectives += "#undef " + name + "\n";
+            }
+        }
+        for (const std::string& name : advertised) {
+            if (known.count(name) == 0) {
+                s.advertisedUnknown.push_back(name);
+                s.preambleDirectives += "#define " + name + " 1\n";
+            }
+        }
+        return s;
+    }();
+    return sets;
+}
+
+// The one preamble both glslang paths (single-stage compile and linked-pair
+// compile) use. Two copies of this logic once drifted, leaving the two paths
+// disagreeing about which macros were defined.
+// An ES-profile source is compiled through the ES compatibility extensions,
+// whose extension surface GL_EXTENSIONS does not describe: the OES names such
+// a source may require (image atomics, sample variables) are implemented
+// behind ARB_ES3_1_compatibility. glslang's own table answers for it.
+bool appglSourceIsEsProfile(std::string_view source) {
+    std::size_t pos = 0;
+    while (pos < source.size()) {
+        std::size_t eol = source.find('\n', pos);
+        if (eol == std::string_view::npos) eol = source.size();
+        std::string_view line = source.substr(pos, eol - pos);
+        std::size_t i = line.find_first_not_of(" \t\r");
+        if (i != std::string_view::npos && line[i] == '#') {
+            std::size_t k = line.find_first_not_of(" \t", i + 1);
+            if (k != std::string_view::npos && line.substr(k, 7) == "version") {
+                std::size_t d = line.find_first_not_of(" \t", k + 7);
+                while (d != std::string_view::npos && d < line.size() && line[d] >= '0' && line[d] <= '9') ++d;
+                std::size_t p = (d == std::string_view::npos) ? d : line.find_first_not_of(" \t", d);
+                return p != std::string_view::npos && line.substr(p, 2) == "es" &&
+                       (p + 2 == line.size() || line[p + 2] == ' ' || line[p + 2] == '\t' ||
+                        line[p + 2] == '\r' || line[p + 2] == '/');
+            }
+        }
+        pos = eol + 1;
+    }
+    return false;
+}
+
+std::string appglGlslangPreamble(std::string_view source, EShLanguage eshStage) {
+    const bool usesAtomicCounters =
+        source.find("atomic_uint") != std::string_view::npos ||
+        source.find("atomicCounter") != std::string_view::npos;
+    const bool usesShaderStorageBuffers =
+        source.find("shader_storage_buffer_object") != std::string_view::npos ||
+        source.find(" buffer ") != std::string_view::npos ||
+        source.find(") buffer") != std::string_view::npos ||
+        source.find("\nbuffer ") != std::string_view::npos;
+    const bool redeclaresPerVertexBlock =
+        source.find("gl_PerVertex") != std::string_view::npos &&
+        source.find('{') != std::string_view::npos;
+
+    std::string preamble = appglSourceIsEsProfile(source)
+        ? std::string()
+        : appglExtensionSets().preambleDirectives;
+    if (usesAtomicCounters) {
+        // glslang's Vulkan path gates the GL 4.2/4.6 atomic-counter built-ins
+        // more strictly than desktop GL drivers. CTS supplies #version 420/450
+        // shaders without explicit extension lines; inject the desktop-GL
+        // extensions as a preamble so atomic_uint and atomicCounter* parse.
+        preamble += "#extension GL_ARB_shader_atomic_counters : enable\n";
+        preamble += "#extension GL_ARB_shader_atomic_counter_ops : enable\n";
+    }
+    if (usesAtomicCounters || usesShaderStorageBuffers) {
+        preamble += "#extension GL_ARB_shading_language_420pack : enable\n";
+        preamble += "#extension GL_ARB_shader_storage_buffer_object : enable\n";
+    }
+    if (redeclaresPerVertexBlock) {
+        // Glslang gates built-in block redeclaration at GLSL 4.10 or
+        // ARB_separate_shader_objects. Desktop GL 4.x CTS shaders often
+        // redeclare gl_PerVertex in #version 400/420 sources, so enable
+        // the GL extension for the glslang-visible frontend only.
+        preamble += "#extension GL_ARB_separate_shader_objects : enable\n";
+    }
+    if (eshStage == EShLangFragment) {
+        // The sample-variables built-ins are version-gated below 450 without
+        // an explicit directive; real GL drivers accept them anyway. The third
+        // directive is split out because it -- and only it -- reclassifies the
+        // token `sample` as a keyword (see fragmentPreambleMaySampleQualify).
+        preamble += "#extension GL_ARB_sample_shading : enable\n";
+        preamble += "#extension GL_OES_sample_variables : enable\n";
+        if (fragmentPreambleMaySampleQualify(source)) {
+            preamble += "#extension GL_OES_shader_multisample_interpolation : enable\n";
+        } else if (std::getenv("APPGL_TRACE_GLSLANG") != nullptr) {
+            std::fprintf(stderr,
+                "[glslang-preamble] `sample` used as an identifier; "
+                "GL_OES_shader_multisample_interpolation withheld\n");
+        }
+    }
+    return preamble;
+}
+
+void appglApplyExtensionSets(glslang::TShader& shader, std::string_view source) {
+    if (appglSourceIsEsProfile(source)) {
+        return;  // glslang's table answers for ES-profile sources
+    }
+    const AppGLExtensionSets& sets = appglExtensionSets();
+    shader.setAppGLUnadvertisedExtensions(sets.unadvertised);
+    shader.setAppGLAdvertisedUnknownExtensions(sets.advertisedUnknown);
+}
+
+}  // namespace
+
 std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source, GLenum stage, int version, std::string* log) const {
     ensureGlslangInit();
 
@@ -9093,41 +9289,7 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source
     // only it — reclassifies the token `sample` as a keyword at every
     // version (glslang Scan.cpp `case SAMPLE`). See
     // fragmentPreambleMaySampleQualify above.
-    static const char* kFragmentSamplePreamble =
-        "#extension GL_ARB_sample_shading : enable\n"
-        "#extension GL_OES_sample_variables : enable\n";
-    static const char* kFragmentSampleQualifierPreamble =
-        "#extension GL_OES_shader_multisample_interpolation : enable\n";
-    std::string preamble;
-    if (usesAtomicCounters) {
-        // glslang's Vulkan path gates the GL 4.2/4.6 atomic-counter built-ins
-        // more strictly than desktop GL drivers. CTS supplies #version 420/450
-        // shaders without explicit extension lines; inject the desktop-GL
-        // extensions as a preamble so atomic_uint and atomicCounter* parse.
-        preamble += "#extension GL_ARB_shader_atomic_counters : enable\n";
-        preamble += "#extension GL_ARB_shader_atomic_counter_ops : enable\n";
-    }
-    if (usesAtomicCounters || usesShaderStorageBuffers) {
-        preamble += "#extension GL_ARB_shading_language_420pack : enable\n";
-        preamble += "#extension GL_ARB_shader_storage_buffer_object : enable\n";
-    }
-    if (redeclaresPerVertexBlock) {
-        // Glslang gates built-in block redeclaration at GLSL 4.10 or
-        // ARB_separate_shader_objects. Desktop GL 4.x CTS shaders often
-        // redeclare gl_PerVertex in #version 400/420 sources, so enable
-        // the GL extension for the glslang-visible frontend only.
-        preamble += "#extension GL_ARB_separate_shader_objects : enable\n";
-    }
-    if (eshStage == EShLangFragment) {
-        preamble += kFragmentSamplePreamble;
-        if (fragmentPreambleMaySampleQualify(source)) {
-            preamble += kFragmentSampleQualifierPreamble;
-        } else if (std::getenv("APPGL_TRACE_GLSLANG") != nullptr) {
-            std::fprintf(stderr,
-                "[glslang-preamble] `sample` used as an identifier; "
-                "GL_OES_shader_multisample_interpolation withheld\n");
-        }
-    }
+    const std::string preamble = appglGlslangPreamble(source, eshStage);
     if (!preamble.empty()) {
         shader.setPreamble(preamble.c_str());
         if (std::getenv("APPGL_TRACE_GLSLANG") != nullptr) {
@@ -9135,6 +9297,7 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source
                 static_cast<int>(eshStage), preamble.size());
         }
     }
+    appglApplyExtensionSets(shader, source);
 
     // Target Vulkan SPIR-V with relaxed rules so glslang accepts bare
     // uniforms from OpenGL GLSL. Bare uniforms are wrapped into a single
@@ -9232,40 +9395,7 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSLStageProgram(
     shaders.reserve(sources.size());
 
     auto makePreamble = [&](std::string_view source) {
-        const bool usesAtomicCounters =
-            source.find("atomic_uint") != std::string_view::npos ||
-            source.find("atomicCounter") != std::string_view::npos;
-        const bool usesShaderStorageBuffers =
-            source.find("shader_storage_buffer_object") != std::string_view::npos ||
-            source.find(" buffer ") != std::string_view::npos ||
-            source.find(") buffer") != std::string_view::npos ||
-            source.find("\nbuffer ") != std::string_view::npos;
-        const bool redeclaresPerVertexBlock =
-            source.find("gl_PerVertex") != std::string_view::npos &&
-            source.find('{') != std::string_view::npos;
-
-        std::string preamble;
-        if (usesAtomicCounters) {
-            preamble += "#extension GL_ARB_shader_atomic_counters : enable\n";
-            preamble += "#extension GL_ARB_shader_atomic_counter_ops : enable\n";
-        }
-        if (usesAtomicCounters || usesShaderStorageBuffers) {
-            preamble += "#extension GL_ARB_shading_language_420pack : enable\n";
-            preamble += "#extension GL_ARB_shader_storage_buffer_object : enable\n";
-        }
-        if (redeclaresPerVertexBlock) {
-            preamble += "#extension GL_ARB_separate_shader_objects : enable\n";
-        }
-        if (eshStage == EShLangFragment) {
-            preamble += "#extension GL_ARB_sample_shading : enable\n";
-            preamble += "#extension GL_OES_sample_variables : enable\n";
-            // R1.0-b item #13 — see fragmentPreambleMaySampleQualify.
-            if (fragmentPreambleMaySampleQualify(source)) {
-                preamble +=
-                    "#extension GL_OES_shader_multisample_interpolation : enable\n";
-            }
-        }
-        return preamble;
+        return appglGlslangPreamble(source, eshStage);
     };
 
     for (std::size_t i = 0; i < sources.size(); ++i) {
@@ -9286,6 +9416,7 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSLStageProgram(
         shader->setEnvTarget(glslang::EShTargetSpv,
                              glslang::EShTargetSpv_1_0);
         shader->setEnvInputVulkanRulesRelaxed();
+        appglApplyExtensionSets(*shader, std::string_view(sourcePtrs[i], static_cast<std::size_t>(sourceLens[i])));
         shader->setAutoMapLocations(true);
         shader->setAutoMapBindings(true);
         shader->setGlobalUniformBlockName("_DefaultUniforms");
