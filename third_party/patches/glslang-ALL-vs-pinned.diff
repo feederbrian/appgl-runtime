@@ -269,7 +269,7 @@ index d4f87a4..446c90b 100644
          s.append(builtInConstant);
          snprintf(builtInConstant, maxSize, "const int gl_MaxCombinedClipAndCullDistances = %d;", resources.maxCombinedClipAndCullDistances);
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..320d777 100644
+index 99771e1..e1ace7d 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -1239,7 +1239,23 @@ TFunction* TParseContext::handleFunctionDeclarator(const TSourceLoc& loc, TFunct
@@ -297,7 +297,20 @@ index 99771e1..320d777 100644
                  error(loc, "overloaded functions must have the same parameter precision qualifiers for argument", function[i].type->getPrecisionQualifierString(), "%d", i+1);
  
              if (*(*prevDec)[i].type != *function[i].type)
-@@ -7813,10 +7829,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -5499,7 +5515,11 @@ void TParseContext::arraySizeCheck(const TSourceLoc& loc, TIntermTyped* expr, TA
+             return;
+         }
+     } else {
+-        if (! isConst || (expr->getBasicType() != EbtInt && expr->getBasicType() != EbtUint)) {
++        // An array size is an integral constant expression, which is scalar: a folded int
++        // vector (or a const int array) has the right basic type but is not one, and the
++        // component-0 read above would silently take its first element as the size.
++        if (! isConst || ! expr->getType().isScalar() ||
++            (expr->getBasicType() != EbtInt && expr->getBasicType() != EbtUint)) {
+             error(loc, sizeType, "", "must be a constant integer expression");
+             return;
+         }
+@@ -7813,10 +7833,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
                      }
                  }
              }
@@ -337,7 +350,7 @@ index 99771e1..320d777 100644
              if (qualifier.layoutBinding >= (unsigned int)resources.maxAtomicCounterBindings) {
                  error(loc, "atomic_uint binding is too large; see gl_MaxAtomicCounterBindings", "binding", "");
                  return;
-@@ -10411,6 +10453,32 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10411,6 +10457,32 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
          memberQualifier.storage = currentBlockQualifier.storage;
          globalQualifierFixCheck(memberLoc, memberQualifier);

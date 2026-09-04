@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 3 Sep 2026 20:33:44 -0700
+Subject: [PATCH 10/10] Reject a vector or matrix constant as an array size
+
+arraySizeCheck accepted any constant of integer basic type and read its
+first component, so `float a[ivec2(1, 2)]` declared a one-element array
+instead of failing as the specification requires. The check now also
+requires the constant to be scalar; the diagnostic is unchanged.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 320d777..e1ace7d 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -5515,7 +5515,11 @@ void TParseContext::arraySizeCheck(const TSourceLoc& loc, TIntermTyped* expr, TA
+             return;
+         }
+     } else {
+-        if (! isConst || (expr->getBasicType() != EbtInt && expr->getBasicType() != EbtUint)) {
++        // An array size is an integral constant expression, which is scalar: a folded int
++        // vector (or a const int array) has the right basic type but is not one, and the
++        // component-0 read above would silently take its first element as the size.
++        if (! isConst || ! expr->getType().isScalar() ||
++            (expr->getBasicType() != EbtInt && expr->getBasicType() != EbtUint)) {
+             error(loc, sizeType, "", "must be a constant integer expression");
+             return;
+         }
+-- 
+2.50.1 (Apple Git-155)
+
