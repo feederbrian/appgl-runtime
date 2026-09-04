@@ -4088,13 +4088,27 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         // at the shader's own #version.
         const bool isTessStage =
             stage == GL_TESS_CONTROL_SHADER || stage == GL_TESS_EVALUATION_SHADER;
+        // A compute stage below GLSL 4.20 never reaches an #extension line:
+        // glslang refuses the stage at #version processing time ("compute
+        // shaders require ... non-es profile with version 420 or above",
+        // ShaderLang.cpp). GL_ARB_compute_shader admits compute from 3.30
+        // with the directive, and piglit's arb_compute_shader corpus is
+        // written that way. Raise to 420 EXACTLY, not 430: a 4.20 kernel
+        // that omits the directive must still fail to compile
+        // (compute_shader.glsl-compile-time-errors expects that error, and
+        // glslang gates the built-ins on 430-or-directive from 420). ES
+        // sources are left alone: `#version 310 es` is below 420 but is
+        // already the ES compute floor (es_31_compatibility kernels).
+        const bool needsComputeFloor =
+            stage == GL_COMPUTE_SHADER && versionNumber > 0 &&
+            versionNumber < 420 && !containsIdentifier(versionLine, "es");
         const bool needsFloorUpgrade =
             versionNumber > 0 &&
             ((versionNumber < 140 && !isCompat) ||
              (isTessStage && versionNumber < 150) ||
              (hasGpuShader4Directive && versionNumber < 150) ||
              (needsExplicitLocationPreamble && versionNumber < 330) ||
-             needsLineContinuationFloor);
+             needsLineContinuationFloor || needsComputeFloor);
         if (needsFloorUpgrade) {
             legacy.upgradedVersion = true;
             // Glslang exposes preprocessor line continuations to its Vulkan
@@ -4103,7 +4117,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             // when legacy colors and a continued directive occur together;
             // ordinary legacy inputs continue to use the 3.30 floor.
             const std::string_view replacement =
-                needsLineContinuationFloor
+                (needsLineContinuationFloor || needsComputeFloor)
                     ? "#version 420 core"
                     : "#version 330 core";
             const std::size_t lineLen = versionEol - versionStart;

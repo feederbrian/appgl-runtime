@@ -84,6 +84,19 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-ext-direct-state-access",
             "APPGL_ADVERTISE_EXT_DIRECT_STATE_ACCESS",
             true),
+        // Default TRUE: compute dispatch (direct and indirect), shared
+        // memory, barriers and the GL_COMPUTE_WORK_GROUP_SIZE query are
+        // implemented and exercised by the conformance suite's core-profile
+        // compute groups; the flag keeps de-advertisement measurable on the
+        // same binary. Advertising the name lets the suite's ARB-style
+        // kernels (`#version 420 core` + `#extension GL_ARB_compute_shader`)
+        // run where they used to skip, and admits the sub-4.20 compute
+        // shaders the compat rewriter now raises to the 4.20 floor.
+        resolveAdvertisingFlag(
+            "GL_ARB_compute_shader",
+            "advertise-arb-compute-shader",
+            "APPGL_ADVERTISE_ARB_COMPUTE_SHADER",
+            false),
     }};
     return snapshot;
 }

@@ -9106,7 +9106,6 @@ const std::vector<std::string>& appglImplementedUnadvertisedExtensions() {
         "GL_ARB_shader_image_load_store",
         "GL_ARB_shader_image_size",
         "GL_ARB_cull_distance",
-        "GL_ARB_compute_shader",
         "GL_ARB_fragment_coord_conventions",
     };
     return names;
