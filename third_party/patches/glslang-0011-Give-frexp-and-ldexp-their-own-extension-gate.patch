@@ -1,0 +1,65 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 3 Sep 2026 20:33:49 -0700
+Subject: [PATCH 11/11] Give frexp and ldexp their own extension gate
+
+frexp and ldexp shared one hard-coded gate with fma below GLSL 4.00.
+They now check a separate extension list with the same contents, so a
+future extension that admits the integer built-ins but not fma can be
+added to that list alone. No behaviour changes: the check is a
+disjunction over the list in order and the diagnostic prints the list.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 12 +++++++++++-
+ glslang/MachineIndependent/Versions.h      |  7 +++++++
+ 2 files changed, 18 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index e1ace7d..4ffa712 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -3562,11 +3562,21 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+         }
+     break;
+     case EOpFma:
++        if (profile != EEsProfile && version < 400) {
++            if ((*argp)[0]->getAsTyped()->getBasicType() == EbtFloat) {
++                requireExtensions(loc, Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5, fnCandidate.getName().c_str());
++            }
++        }
++
++        break;
+     case EOpFrexp:
+     case EOpLdexp:
++        // [appgl-local] frexp/ldexp carry their own extension list (Versions.h
++        // AEP_core_frexp_ldexp, today identical to AEP_core_gpu_shader5) so that an
++        // extension admitting them without admitting fma can be added there alone.
+         if (profile != EEsProfile && version < 400) {
+             if ((*argp)[0]->getAsTyped()->getBasicType() == EbtFloat) {
+-                requireExtensions(loc, Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5, fnCandidate.getName().c_str());
++                requireExtensions(loc, Num_AEP_core_frexp_ldexp, AEP_core_frexp_ldexp, fnCandidate.getName().c_str());
+             }
+         }
+ 
+diff --git a/glslang/MachineIndependent/Versions.h b/glslang/MachineIndependent/Versions.h
+index cfb7428..c99bd9a 100644
+--- a/glslang/MachineIndependent/Versions.h
++++ b/glslang/MachineIndependent/Versions.h
+@@ -390,6 +390,13 @@ const int Num_AEP_gpu_shader5 = sizeof(AEP_gpu_shader5)/sizeof(AEP_gpu_shader5[0
+ const char* const AEP_core_gpu_shader5[] = { E_GL_ARB_gpu_shader5, E_GL_NV_gpu_shader5};
+ const int Num_AEP_core_gpu_shader5 = sizeof(AEP_core_gpu_shader5)/sizeof(AEP_core_gpu_shader5[0]);
+ 
++// [appgl-local] The extensions that admit frexp/ldexp below desktop 4.00. Today the same
++// two names as AEP_core_gpu_shader5; kept as its own array so an extension that admits
++// frexp/ldexp without admitting fma (GL_MESA_shader_integer_functions) can be added here
++// without widening the 20+ other consumers of AEP_core_gpu_shader5.
++const char* const AEP_core_frexp_ldexp[] = { E_GL_ARB_gpu_shader5, E_GL_NV_gpu_shader5 };
++const int Num_AEP_core_frexp_ldexp = sizeof(AEP_core_frexp_ldexp)/sizeof(AEP_core_frexp_ldexp[0]);
++
+ const char* const AEP_primitive_bounding_box[] = { E_GL_EXT_primitive_bounding_box, E_GL_OES_primitive_bounding_box };
+ const int Num_AEP_primitive_bounding_box = sizeof(AEP_primitive_bounding_box)/sizeof(AEP_primitive_bounding_box[0]);
+ 
+-- 
+2.50.1 (Apple Git-155)
+

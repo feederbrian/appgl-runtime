@@ -269,7 +269,7 @@ index d4f87a4..446c90b 100644
          s.append(builtInConstant);
          snprintf(builtInConstant, maxSize, "const int gl_MaxCombinedClipAndCullDistances = %d;", resources.maxCombinedClipAndCullDistances);
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..e1ace7d 100644
+index 99771e1..4ffa712 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -1239,7 +1239,23 @@ TFunction* TParseContext::handleFunctionDeclarator(const TSourceLoc& loc, TFunct
@@ -297,7 +297,30 @@ index 99771e1..e1ace7d 100644
                  error(loc, "overloaded functions must have the same parameter precision qualifiers for argument", function[i].type->getPrecisionQualifierString(), "%d", i+1);
  
              if (*(*prevDec)[i].type != *function[i].type)
-@@ -5499,7 +5515,11 @@ void TParseContext::arraySizeCheck(const TSourceLoc& loc, TIntermTyped* expr, TA
+@@ -3546,11 +3562,21 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+         }
+     break;
+     case EOpFma:
++        if (profile != EEsProfile && version < 400) {
++            if ((*argp)[0]->getAsTyped()->getBasicType() == EbtFloat) {
++                requireExtensions(loc, Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5, fnCandidate.getName().c_str());
++            }
++        }
++
++        break;
+     case EOpFrexp:
+     case EOpLdexp:
++        // [appgl-local] frexp/ldexp carry their own extension list (Versions.h
++        // AEP_core_frexp_ldexp, today identical to AEP_core_gpu_shader5) so that an
++        // extension admitting them without admitting fma can be added there alone.
+         if (profile != EEsProfile && version < 400) {
+             if ((*argp)[0]->getAsTyped()->getBasicType() == EbtFloat) {
+-                requireExtensions(loc, Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5, fnCandidate.getName().c_str());
++                requireExtensions(loc, Num_AEP_core_frexp_ldexp, AEP_core_frexp_ldexp, fnCandidate.getName().c_str());
+             }
+         }
+ 
+@@ -5499,7 +5525,11 @@ void TParseContext::arraySizeCheck(const TSourceLoc& loc, TIntermTyped* expr, TA
              return;
          }
      } else {
@@ -310,7 +333,7 @@ index 99771e1..e1ace7d 100644
              error(loc, sizeType, "", "must be a constant integer expression");
              return;
          }
-@@ -7813,10 +7833,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7813,10 +7843,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
                      }
                  }
              }
@@ -350,7 +373,7 @@ index 99771e1..e1ace7d 100644
              if (qualifier.layoutBinding >= (unsigned int)resources.maxAtomicCounterBindings) {
                  error(loc, "atomic_uint binding is too large; see gl_MaxAtomicCounterBindings", "binding", "");
                  return;
-@@ -10411,6 +10457,32 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10411,6 +10467,32 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
          memberQualifier.storage = currentBlockQualifier.storage;
          globalQualifierFixCheck(memberLoc, memberQualifier);
@@ -449,7 +472,7 @@ index ce705a3..220e5d0 100644
          auto iter = extensionBehavior.find(TString(extension));
          if (iter == extensionBehavior.end()) {
 diff --git a/glslang/MachineIndependent/Versions.h b/glslang/MachineIndependent/Versions.h
-index bb17dc9..cfb7428 100644
+index bb17dc9..c99bd9a 100644
 --- a/glslang/MachineIndependent/Versions.h
 +++ b/glslang/MachineIndependent/Versions.h
 @@ -149,7 +149,7 @@ const char* const E_GL_ARB_shader_ballot                = "GL_ARB_shader_ballot"
@@ -461,6 +484,20 @@ index bb17dc9..cfb7428 100644
  const char* const E_GL_ARB_post_depth_coverage          = "GL_ARB_post_depth_coverage";
  const char* const E_GL_ARB_shader_viewport_layer_array  = "GL_ARB_shader_viewport_layer_array";
  const char* const E_GL_ARB_fragment_shader_interlock    = "GL_ARB_fragment_shader_interlock";
+@@ -390,6 +390,13 @@ const int Num_AEP_gpu_shader5 = sizeof(AEP_gpu_shader5)/sizeof(AEP_gpu_shader5[0
+ const char* const AEP_core_gpu_shader5[] = { E_GL_ARB_gpu_shader5, E_GL_NV_gpu_shader5};
+ const int Num_AEP_core_gpu_shader5 = sizeof(AEP_core_gpu_shader5)/sizeof(AEP_core_gpu_shader5[0]);
+ 
++// [appgl-local] The extensions that admit frexp/ldexp below desktop 4.00. Today the same
++// two names as AEP_core_gpu_shader5; kept as its own array so an extension that admits
++// frexp/ldexp without admitting fma (GL_MESA_shader_integer_functions) can be added here
++// without widening the 20+ other consumers of AEP_core_gpu_shader5.
++const char* const AEP_core_frexp_ldexp[] = { E_GL_ARB_gpu_shader5, E_GL_NV_gpu_shader5 };
++const int Num_AEP_core_frexp_ldexp = sizeof(AEP_core_frexp_ldexp)/sizeof(AEP_core_frexp_ldexp[0]);
++
+ const char* const AEP_primitive_bounding_box[] = { E_GL_EXT_primitive_bounding_box, E_GL_OES_primitive_bounding_box };
+ const int Num_AEP_primitive_bounding_box = sizeof(AEP_primitive_bounding_box)/sizeof(AEP_primitive_bounding_box[0]);
+ 
 diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
 index 209a724..818fb3a 100644
 --- a/glslang/MachineIndependent/localintermediate.h
