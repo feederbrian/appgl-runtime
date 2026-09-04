@@ -17,6 +17,12 @@
 namespace appgl::extensions::sparse_texture {
 namespace {
 
+// Metal's documented ceiling for MTLTextureDescriptor.arrayLength on a 2D
+// array texture (1...2048). The sidecar spends one slice per (layer, sample)
+// pair, so a multisample array texture can ask for more than the device
+// will allocate.
+constexpr NSUInteger kMetalMaxTextureArrayLength = 2048;
+
 struct SidecarState {
     MultisampleStorageImageSidecarInfo info;
 };
@@ -203,6 +209,17 @@ bool requestForTexture(ExtensionContext& ctx,
         return false;
     }
     request.arrayLength = request.layers * request.samples;
+    // Refuse, never clamp. A 2048-layer multisample array at 4 samples asks
+    // for 8192 slices and newTextureWithDescriptor aborts the process inside
+    // validateWithDevice. Capping arrayLength while `layers` stays 2048 would
+    // leave every slice above 2047 addressing outside the texture
+    // (multisampleStorageImageSidecarSlice computes layer * samples + sample):
+    // a loud abort traded for a silent wrong read. Without a sidecar the
+    // callers skip the image binding, the documented "sidecar unavailable"
+    // route they already take for an unsupported device.
+    if (request.arrayLength > kMetalMaxTextureArrayLength) {
+        return false;
+    }
     return request.arrayLength > 0;
 }
 

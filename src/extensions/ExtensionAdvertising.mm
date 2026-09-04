@@ -97,6 +97,24 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-compute-shader",
             "APPGL_ADVERTISE_ARB_COMPUTE_SHADER",
             false),
+        // Image load/store (glBindImageTexture, glMemoryBarrier, image
+        // atomics, the multisample storage-image sidecar) and imageSize()
+        // are implemented and exercised by the conformance suite through
+        // `#extension ... : require`. Default FALSE here so this commit
+        // advertises byte-for-byte what it did before; the flags exist now
+        // so the sidecar's array-length refusal can be reached end-to-end
+        // by a focused run with the variable set. The advertisement commit
+        // flips the defaults.
+        resolveAdvertisingFlag(
+            "GL_ARB_shader_image_load_store",
+            "advertise-arb-shader-image-load-store",
+            "APPGL_ADVERTISE_ARB_SHADER_IMAGE_LOAD_STORE",
+            false),
+        resolveAdvertisingFlag(
+            "GL_ARB_shader_image_size",
+            "advertise-arb-shader-image-size",
+            "APPGL_ADVERTISE_ARB_SHADER_IMAGE_SIZE",
+            false),
     }};
     return snapshot;
 }
