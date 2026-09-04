@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 27 Aug 2026 07:37:35 -0700
-Subject: [PATCH 29/33] MSL: do not let the limb sum overflow a representable
+Subject: [PATCH 29/34] MSL: do not let the limb sum overflow a representable
  df64
 
 appgl_df64_to_float returns v.x + v.y. At the top of float32's range that

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 08:49:49 -0700
-Subject: [PATCH 04/33] [appgl-local] shading rate builtins MSL emit
+Subject: [PATCH 04/34] [appgl-local] shading rate builtins MSL emit
 
 Co-Authored-By: Claude <noreply@anthropic.com>
 ---

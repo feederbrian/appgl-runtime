@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 31 Aug 2026 19:07:48 -0700
-Subject: [PATCH 32/33] MSL: complete the df64 type and overload surface
+Subject: [PATCH 32/34] MSL: complete the df64 type and overload surface
  SPIRV-Cross emits
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8

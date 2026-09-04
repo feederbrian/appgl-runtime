@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 3 Sep 2026 20:33:54 -0700
+Subject: [PATCH 34/34] MSL: emit a precise asinh instead of the library call
+
+Metal's asinh loses all precision for large negative arguments and
+returns -inf where GLSL requires a finite value. GLSLstd450Asinh now
+lowers to a helper that evaluates the positive branch in a
+cancellation-free form and applies the sign symmetry, accurate across
+the float range including the small-magnitude region.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 25 +++++++++++++++++++++++++
+ spirv_msl.hpp |  1 +
+ 2 files changed, 26 insertions(+)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 25f202ce..b27fe1cb 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -8410,6 +8410,25 @@ void CompilerMSL::emit_custom_functions()
+ 			statement("");
+ 			break;
+ 
++		case SPVFuncImplAsinh:
++			// [appgl-local] Metal's asinh is not sign-symmetric: asinh(-1e10) is not finite while
++			// asinh(1e10) is (log(x + sqrt(x*x + 1)) cancels for large negative x). Evaluate on
++			// |x| and restore the sign; a series below 1/8 avoids log(1 + eps) cancellation and
++			// the large branch avoids x*x overflow (its threshold also keeps half types finite).
++			statement("// Implementation of the GLSL asinh() function (sign-symmetric, overflow-free)");
++			statement("template<typename T>");
++			statement("inline T spvAsinh(T x)");
++			begin_scope();
++			statement("T ax = abs(x);");
++			statement("T x2 = ax * ax;");
++			statement("T r = log(ax + sqrt(x2 + T(1)));");
++			statement("r = select(r, log(ax) + T(0.69314718) + T(0.25) / x2, ax > T(128));");
++			statement("r = select(r, ax * (T(1) + x2 * (T(-0.16666667) + x2 * T(0.075))), ax < T(0.125));");
++			statement("return copysign(r, x);");
++			end_scope();
++			statement("");
++			break;
++
+ 		case SPVFuncImplSSign:
+ 			statement("// Implementation of the GLSL sign() function for integer types");
+ 			statement("template<typename T, typename E = typename enable_if<is_integral<T>::value>::type>");
+@@ -15299,6 +15318,10 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+ 		else
+ 			emit_unary_func_op(result_type, id, args[0], "precise::tanh");
+ 		break;
++	case GLSLstd450Asinh:
++		// [appgl-local] see SPVFuncImplAsinh; the MSL library asinh loses large negative arguments.
++		emit_unary_func_op(result_type, id, args[0], "spvAsinh");
++		break;
+ 	case GLSLstd450Atan2:
+ 		if (restype.basetype == SPIRType::Half)
+ 		{
+@@ -23954,6 +23977,8 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
+ 				return SPVFuncImplFindUMsb;
+ 			case GLSLstd450SSign:
+ 				return SPVFuncImplSSign;
++			case GLSLstd450Asinh: // [appgl-local]
++				return SPVFuncImplAsinh;
+ 			case GLSLstd450Reflect:
+ 			{
+ 				auto &type = get<SPIRType>(args[0]);
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index 181d8df0..7023c86a 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1155,6 +1155,7 @@ protected:
+ 		SPVFuncImplFindSMsb,
+ 		SPVFuncImplFindUMsb,
+ 		SPVFuncImplSSign,
++		SPVFuncImplAsinh, // [appgl-local]
+ 		SPVFuncImplArrayCopy,
+ 		SPVFuncImplArrayCopyMultidim,
+ 		SPVFuncImplArrayCopyExtendedSrc,
+-- 
+2.50.1 (Apple Git-155)
+

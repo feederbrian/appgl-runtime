@@ -49,7 +49,7 @@ SPIRV_CROSS_REPO="${APPGL_SPIRV_CROSS_REPO:-https://github.com/feederbrian/SPIRV
 # ⚠ Still local-only: valid once origin/appgl-fp64-exact-transport is pushed at it.
 # Both fork histories were rewritten on 2026-09-03 to the runtime's authorship
 # convention (trees unchanged); every earlier revision named here is superseded.
-SPIRV_CROSS_PIN="8732d0dcf9138d789c99749e3dc8246c7c506812"
+SPIRV_CROSS_PIN="87f63716929710cb87e8e0c2574b2d28bdd841cc"
 
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
@@ -66,7 +66,7 @@ GLSLANG_FORK_PIN="10e8f2da93be3700909aa91579926479f01755aa"
 # conformance number in this campaign was measured against.
 #
 #   SPIRV-Cross  fork feederbrian/SPIRV-Cross, branch appgl-fp64-exact-transport.
-#                33 AppGL commits. History is NON-LINEAR (contains an upstream
+#                34 AppGL commits. History is NON-LINEAR (contains an upstream
 #                merge), so the numbered per-commit patches are topic
 #                documentation and do NOT replay in isolation; the artifact that
 #                provably reproduces the tree is spirv-cross-ALL-vs-upstream.diff.

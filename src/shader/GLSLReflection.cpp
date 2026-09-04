@@ -482,6 +482,35 @@ bool parseNumericDefaultLiteral(const std::string& tok, double& outValue) {
     }
 
     std::string literal = tok;
+    // GLSL 4.60 §4.1.3: a hexadecimal integer literal is `0x`/`0X`, hex digits, and an optional
+    // integer suffix. `f`/`F` are DIGITS there, so the suffix strip below eats value bits
+    // (`0xff` -> `0x`, which parses as nothing; `0x000000ff` -> `0x000000`, which strtod reads
+    // as the hex-float 0.0). piglit glsl-1.30 fs-shift-left-of-shift-left and the two
+    // fs-uint-to-float-of-extract-int* rows seed `uniform int a = 0x...` with 0 for exactly
+    // this reason. Read hexadecimal on its own: strip only integer suffixes, parse base 16,
+    // and hand the bit pattern to the caller, which narrows it to the declared type so
+    // `uniform int a = 0xffffffff;` becomes -1 as the two's-complement reading requires.
+    {
+        const std::size_t digits = (first == '-' || first == '+') ? 1u : 0u;
+        if (digits + 1 < literal.size() && literal[digits] == '0' &&
+            (literal[digits + 1] == 'x' || literal[digits + 1] == 'X')) {
+            while (!literal.empty() && (literal.back() == 'u' || literal.back() == 'U' ||
+                                        literal.back() == 'l' || literal.back() == 'L')) {
+                literal.pop_back();
+            }
+            const char* hexBegin = literal.c_str() + digits + 2;
+            char* hexEnd = nullptr;
+            const unsigned long long hexValue = std::strtoull(hexBegin, &hexEnd, 16);
+            if (hexEnd == hexBegin || *hexEnd != '\0') {
+                return false;
+            }
+            outValue = static_cast<double>(hexValue);
+            if (first == '-') {
+                outValue = -outValue;
+            }
+            return true;
+        }
+    }
     while (!literal.empty()) {
         const char c = literal.back();
         if (c == 'u' || c == 'U' || c == 'l' || c == 'L' || c == 'f' || c == 'F') {
@@ -731,6 +760,14 @@ void parseDefaultInitializer(
         return;
     }
 
+    // Integer targets take the low 32 bits of the literal's integer value, so a 32-bit
+    // unsigned pattern (`0xffffffff`) lands in an `int` as -1 and `uint(-1)` as 0xffffffff.
+    // A direct double -> GLint cast of an out-of-range value is undefined (it saturates on
+    // arm64). Literals are bounded to the exactly-representable integer range first.
+    auto lowWord = [](double v) -> GLuint {
+        const double bounded = std::max(-9007199254740992.0, std::min(9007199254740992.0, v));
+        return static_cast<GLuint>(static_cast<long long>(bounded));
+    };
     switch (scalarKindForType(varEntry.type)) {
         case UniformScalarKind::Float:
             out.defaultFloats.reserve(expectedComponents);
@@ -741,13 +778,13 @@ void parseDefaultInitializer(
         case UniformScalarKind::Int:
             out.defaultInts.reserve(expectedComponents);
             for (double v : values) {
-                out.defaultInts.push_back(static_cast<GLint>(v));
+                out.defaultInts.push_back(static_cast<GLint>(lowWord(v)));
             }
             break;
         case UniformScalarKind::UInt:
             out.defaultUints.reserve(expectedComponents);
             for (double v : values) {
-                out.defaultUints.push_back(static_cast<GLuint>(v));
+                out.defaultUints.push_back(lowWord(v));
             }
             break;
     }
@@ -1004,6 +1041,12 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
     std::size_t initializerBraceDepth = 0;
     std::size_t parenDepth = 0;
     std::string statement;
+    // GLSL 4.60 §4.3.3: a `const` global is a constant expression and may initialise a
+    // uniform (`const uint c = uint(39); uniform uint u = c;`). The literal parser below
+    // reads only numbers and constructors, so each global constant's initialiser tokens are
+    // recorded here and spliced in place of the name wherever a later `uniform` (or `const`)
+    // initialiser refers to it. piglit uniform-initializer *-from-const (glsl-1.20/1.30).
+    std::unordered_map<std::string, std::vector<std::string>> constInitializers;
     auto statementLooksLikeUniformInitializer = [](const std::string& text) {
         if (text.find('=') == std::string::npos) {
             return false;
@@ -1028,6 +1071,82 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
     auto processStatement = [&](std::string raw) {
         std::vector<std::string> tokens = tokenize(raw);
         if (tokens.empty()) {
+            return;
+        }
+        // Splice recorded `const` initialisers into this statement's own initialiser: the
+        // tokens after the first `=` at parenthesis depth 0 (a `layout(location = N)` `=`
+        // sits inside parentheses and is left alone). Only `uniform` and `const`
+        // declarations carry initialisers the scanner reads.
+        if (!constInitializers.empty() &&
+            (std::find(tokens.begin(), tokens.end(), "uniform") != tokens.end() ||
+             tokens.front() == "const")) {
+            std::size_t depth = 0;
+            std::size_t eq = tokens.size();
+            for (std::size_t i = 0; i < tokens.size(); ++i) {
+                if (tokens[i] == "(" || tokens[i] == "[") {
+                    ++depth;
+                } else if (tokens[i] == ")" || tokens[i] == "]") {
+                    if (depth > 0) --depth;
+                } else if (tokens[i] == "=" && depth == 0) {
+                    eq = i;
+                    break;
+                }
+            }
+            if (eq < tokens.size()) {
+                std::vector<std::string> spliced(tokens.begin(), tokens.begin() + eq + 1);
+                for (std::size_t i = eq + 1; i < tokens.size(); ++i) {
+                    const auto found = constInitializers.find(tokens[i]);
+                    if (found != constInitializers.end()) {
+                        spliced.insert(spliced.end(), found->second.begin(), found->second.end());
+                    } else {
+                        spliced.push_back(tokens[i]);
+                    }
+                }
+                tokens = std::move(spliced);
+            }
+        }
+        // Record a global `const [precision] <type> [dims] <name> [dims] = <initializer>`
+        // (first declarator only; the range ends at a top-level comma). The statement is
+        // not a declaration the scanner reports, so it returns here as it always has.
+        if (tokens.front() == "const") {
+            std::size_t i = 1;
+            while (i < tokens.size() && (tokens[i] == "highp" || tokens[i] == "mediump" ||
+                                         tokens[i] == "lowp" || tokens[i] == "precise")) {
+                ++i;
+            }
+            if (i < tokens.size() && lookupType(tokens[i]) != nullptr) {
+                ++i;
+                auto skipDims = [&]() {
+                    while (i < tokens.size() && tokens[i] == "[") {
+                        while (i < tokens.size() && tokens[i] != "]") ++i;
+                        if (i < tokens.size()) ++i;
+                    }
+                };
+                skipDims();
+                if (i < tokens.size()) {
+                    std::string constName = tokens[i++];
+                    const auto bracket = constName.find('[');
+                    if (bracket != std::string::npos) {
+                        constName.erase(bracket);
+                    }
+                    skipDims();
+                    if (!constName.empty() && i + 1 < tokens.size() && tokens[i] == "=") {
+                        std::size_t depth = 0;
+                        std::size_t end = i + 1;
+                        for (; end < tokens.size(); ++end) {
+                            if (tokens[end] == "(" || tokens[end] == "[") {
+                                ++depth;
+                            } else if (tokens[end] == ")" || tokens[end] == "]") {
+                                if (depth > 0) --depth;
+                            } else if (tokens[end] == "," && depth == 0) {
+                                break;
+                            }
+                        }
+                        constInitializers[constName] =
+                            std::vector<std::string>(tokens.begin() + i + 1, tokens.begin() + end);
+                    }
+                }
+            }
             return;
         }
         // Merge a per-layout-block result into the accumulator. Later
