@@ -1,10 +1,12 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: AppGL <appgl@localhost>
+From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 28 Aug 2026 21:44:38 -0700
 Subject: [PATCH 5/9] flat-qualification-block-members
 
 Local modification to vendored glslang, carried as
 third_party/patches/glslang-flat-qualification-block-members.patch before this fork existed.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  glslang/MachineIndependent/ParseHelper.cpp | 26 ++++++++++++++++++++++
  1 file changed, 26 insertions(+)

@@ -1,10 +1,12 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: AppGL <appgl@localhost>
+From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 28 Aug 2026 21:44:38 -0700
 Subject: [PATCH 4/9] determinant-inverse-desktop-140-gate
 
 Local modification to vendored glslang, carried as
 third_party/patches/glslang-determinant-inverse-desktop-140-gate.patch before this fork existed.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  glslang/MachineIndependent/Initialize.cpp | 6 ++++--
  1 file changed, 4 insertions(+), 2 deletions(-)

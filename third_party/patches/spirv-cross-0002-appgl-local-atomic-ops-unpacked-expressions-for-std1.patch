@@ -31,6 +31,8 @@ loop body).
 Fixes CTS shader_storage_buffer_object.basic-atomic-case1-cs in
 isolation. Without these patches the pipeline build fails at
 MTLCompile time and dispatchCompute returns GL_INVALID_OPERATION.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  spirv_msl.cpp | 32 +++++++++++++++++++++++++++-----
  1 file changed, 27 insertions(+), 5 deletions(-)

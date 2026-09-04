@@ -23,6 +23,8 @@ to hold many elements.
 This is a local-only patch; not intended to be pushed upstream as-is
 (the upstream would likely prefer a CompilerMSL::Options knob rather
 than a backend flag, and might want a different constant).
+
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  spirv_glsl.cpp | 11 ++++++++---
  spirv_glsl.hpp |  8 ++++++++

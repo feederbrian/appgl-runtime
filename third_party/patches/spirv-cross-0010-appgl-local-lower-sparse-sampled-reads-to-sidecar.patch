@@ -3,6 +3,7 @@ From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 12:15:53 -0700
 Subject: [PATCH 10/33] [appgl-local] lower sparse sampled reads to sidecar
 
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  spirv_msl.cpp | 64 +++++++++++++++++++++++++++++++++++++++++++++++++++
  1 file changed, 64 insertions(+)

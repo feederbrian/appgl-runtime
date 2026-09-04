@@ -45,6 +45,8 @@ discriminating rather than uniformly green.
 The remaining 149 conversion failures are a different class -- 100
 narrowing double->bool/int/uint/matrix and 48 widening the other way --
 and are untouched here.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  spirv_msl.cpp | 22 ++++++++++++++++++++++
  1 file changed, 22 insertions(+)

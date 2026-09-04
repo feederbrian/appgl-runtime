@@ -34,6 +34,8 @@ Predicted 52 before running and measured exactly 52.
 The gate was re-run from scratch after a WindowServer session teardown
 voided the first attempt mid-run; the numbers above are from the clean
 re-run on a rebooted machine.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  spirv_msl.cpp | 10 +++++++++-
  1 file changed, 9 insertions(+), 1 deletion(-)

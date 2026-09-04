@@ -6,6 +6,8 @@ Subject: [PATCH 03/33] [appgl-local] lower MS storage images to sidecars
 Decision H4 / Item 55: keep the runtime shim in AppGL while the MSL emit rewrite stays in the SPIRV-Cross fork.
 
 Item 32: lower compute image2DMS/image2DMSArray imageLoad/imageStore to sample-expanded texture2d_array sidecars, using appgl_ms_storage_image_samples for array layer flattening.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  spirv_msl.cpp | 138 +++++++++++++++++++++++++++++++++++++++++++++++---
  1 file changed, 132 insertions(+), 6 deletions(-)

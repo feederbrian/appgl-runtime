@@ -3,6 +3,7 @@ From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 14 May 2026 05:34:07 -0700
 Subject: [PATCH 13/33] Path A: allow vertex primitive shading rate in MSL
 
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  spirv_msl.cpp | 15 +++++++++++++--
  1 file changed, 13 insertions(+), 2 deletions(-)

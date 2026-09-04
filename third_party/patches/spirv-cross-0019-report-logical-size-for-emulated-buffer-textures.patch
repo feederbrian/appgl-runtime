@@ -3,6 +3,7 @@ From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 22 May 2026 20:44:48 -0700
 Subject: [PATCH 19/33] Report logical size for emulated buffer textures
 
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  spirv_msl.cpp | 5 ++++-
  1 file changed, 4 insertions(+), 1 deletion(-)

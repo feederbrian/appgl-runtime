@@ -18,6 +18,8 @@ strings only, mirroring #define: an implementation preamble must be able
 to #undef the GL_* macros this front end predefines for every extension it
 knows, so that an unsupported extension's macro is absent as the GLSL
 specification requires.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
 ---
  glslang/MachineIndependent/ShaderLang.cpp     |  4 ++++
  glslang/MachineIndependent/Versions.cpp       | 21 +++++++++++++++++++

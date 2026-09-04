@@ -1,10 +1,12 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: AppGL <appgl@localhost>
+From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 28 Aug 2026 21:44:38 -0700
 Subject: [PATCH 1/9] constant-fold-comparisons-matrices-hyperbolics
 
 Local modification to vendored glslang, carried as
 third_party/patches/glslang-constant-fold-comparisons-matrices-hyperbolics.patch before this fork existed.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  glslang/MachineIndependent/Constant.cpp | 113 ++++++++++++++++++++++--
  1 file changed, 106 insertions(+), 7 deletions(-)

@@ -47,12 +47,14 @@ SPIRV_CROSS_REPO="${APPGL_SPIRV_CROSS_REPO:-https://github.com/feederbrian/SPIRV
 # produced another. The configure-time check in CMakeLists.txt did not fire because
 # nothing reconfigured between the advances; it now re-runs when the fork HEAD moves.
 # ⚠ Still local-only: valid once origin/appgl-fp64-exact-transport is pushed at it.
-SPIRV_CROSS_PIN="e275e30f93c5c972f4c1075d794644831923e779"
+# Both fork histories were rewritten on 2026-09-03 to the runtime's authorship
+# convention (trees unchanged); every earlier revision named here is superseded.
+SPIRV_CROSS_PIN="8732d0dcf9138d789c99749e3dc8246c7c506812"
 
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree. Use once the fork remote is attached.
-GLSLANG_FORK_PIN="219ec5a5d983b1d396dfbc3ded130b86d73a0237"
+GLSLANG_FORK_PIN="4a1e771c049fe9ee4ec295e8cb0ce2a8abc77dee"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -69,7 +71,7 @@ GLSLANG_FORK_PIN="219ec5a5d983b1d396dfbc3ded130b86d73a0237"
 #                documentation and do NOT replay in isolation; the artifact that
 #                provably reproduces the tree is spirv-cross-ALL-vs-upstream.diff.
 #
-#   glslang      fork branch appgl-main @ 219ec5a5d983b1d396dfbc3ded130b86d73a0237,
+#   glslang      fork branch appgl-main @ 4a1e771c049fe9ee4ec295e8cb0ce2a8abc77dee,
 #                9 commits on base dcf1aaa. Linear, so the 9 numbered patches DO
 #                replay and were verified to reproduce the fork tree exactly.
 #                ⚠ THE FORK REMOTE IS NOT YET ATTACHED. Until it is, this script

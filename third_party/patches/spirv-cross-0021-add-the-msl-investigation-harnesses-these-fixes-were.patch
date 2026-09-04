@@ -11,6 +11,8 @@ the next person can reproduce a finding instead of re-deriving it.
 
 Their compiled binaries are gitignored rather than committed -- 12 MB of
 build output, which git history would keep permanently.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  .gitignore                                 |   8 +
  tools/cross-stage-order-tcs.tesc           |  31 ++

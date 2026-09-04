@@ -44,6 +44,8 @@ Scope is narrower than it sounds: this removes one of three
 struct flattening still throw. And member_flat_index_expr nearby still
 captures by reference -- whether it escapes into a fixup hook is
 unverified, and if it does it carries this same bug.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  spirv_msl.cpp | 64 ++++++++++++++++++++++++++++++++++++++++++---------
  1 file changed, 53 insertions(+), 11 deletions(-)

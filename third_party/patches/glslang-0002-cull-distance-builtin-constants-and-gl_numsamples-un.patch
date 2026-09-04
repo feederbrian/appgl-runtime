@@ -1,5 +1,5 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: AppGL <appgl@localhost>
+From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 28 Aug 2026 21:44:38 -0700
 Subject: [PATCH 2/9] cull-distance builtin constants, and gl_NumSamples under
  SPIR-V
@@ -8,6 +8,8 @@ Carries TWO topics. third_party/patches/glslang-cull-distance-builtin-constants.
 had grown to subsume glslang-gl-numsamples-spv.patch entirely -- the second file was
 a strict duplicate and applied to nothing once this one landed. Recorded here so the
 regenerated patch set has one file per change instead of two that overlap.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  glslang/MachineIndependent/Initialize.cpp | 49 ++++++++++++++++++-----
  glslang/MachineIndependent/Versions.cpp   |  4 +-

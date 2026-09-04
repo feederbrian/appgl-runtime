@@ -25,6 +25,8 @@ sensitivity control that turns the gate red and names the right test.
 The payoff is gated behind exact transport and the vertex-descriptor
 work. Landing it first means those steps are built on arithmetic that
 does what it claims.
+
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  spirv_msl.cpp | 206 +++++++++++++++++++++++++++++++++++++++++++++-----
  1 file changed, 187 insertions(+), 19 deletions(-)

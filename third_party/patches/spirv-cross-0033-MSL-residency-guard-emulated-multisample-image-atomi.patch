@@ -31,6 +31,8 @@ samples; a guarded exchange returns 0 on the unmapped half. The four
 KHR-GL46 sparse_texture2 UncommittedRegionsAccess multisample r32i/r32ui
 cases -- the CTS residue since 2026-07-01 -- fail on exactly this: sample 1
 reads 15 where 0 is required.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
 ---
  spirv_msl.cpp | 65 ++++++++++++++++++++++++++++++++++++++++++++++++++-
  spirv_msl.hpp |  3 +++

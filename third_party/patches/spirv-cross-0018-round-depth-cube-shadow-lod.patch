@@ -3,6 +3,7 @@ From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 22 May 2026 00:48:28 -0700
 Subject: [PATCH 18/33] Round depth cube shadow LOD
 
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  spirv_msl.cpp | 5 +++++
  spirv_msl.hpp | 6 ++++++

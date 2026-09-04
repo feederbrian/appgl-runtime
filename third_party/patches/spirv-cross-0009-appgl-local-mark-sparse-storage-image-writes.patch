@@ -3,6 +3,7 @@ From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 11:37:58 -0700
 Subject: [PATCH 09/33] [appgl-local] mark sparse storage image writes
 
+Co-Authored-By: Claude <noreply@anthropic.com>
 ---
  spirv_msl.cpp | 14 ++++++++++++++
  1 file changed, 14 insertions(+)
