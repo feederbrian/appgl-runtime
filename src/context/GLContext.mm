@@ -24002,8 +24002,137 @@ struct GLContext::Impl {
         return false;
     }
 
+    // A respecify (glBufferData) allocated a fresh Metal buffer and CPU shadow
+    // every time and released the previous pair on the spot. The release is
+    // immediate, but each freed 128-512 MiB Metal allocation stayed resident
+    // well past it (eight 512 MiB objects at the peak of a row whose live set
+    // is five), and a process footprint backstop counts resident bytes. For
+    // large stores, reuse the allocation in place when it fits and no GPU
+    // work can still read it, and give large allocations a zeroed tail so
+    // respecifies a few texels apart, and the padded last row of a buffer
+    // texture, fit without a fresh allocation or an expansion copy.
+    // APPGL_BUFFER_RESPECIFY_REALLOCATE=1 restores the previous behaviour.
+    static constexpr GLsizeiptr kLargeBufferStorageBytes = 64u << 20;
+    static constexpr NSUInteger kLargeBufferStorageSlackBytes = 1u << 20;
+
+    static bool bufferRespecifyReallocateRequested() {
+        static const bool enabled =
+            appglEnvEnabledDefaultOff("APPGL_BUFFER_RESPECIFY_REALLOCATE");
+        return enabled;
+    }
+
+    static bool bufferRespecifyTraceEnabled() {
+        static const bool enabled =
+            appglEnvEnabledDefaultOff("APPGL_TRACE_BUFFER_RESPECIFY");
+        return enabled;
+    }
+
+    static NSUInteger bufferStorageAllocationLength(GLsizeiptr size) {
+        const NSUInteger bytes = static_cast<NSUInteger>(size);
+        if (size < kLargeBufferStorageBytes || bufferRespecifyReallocateRequested()) {
+            return bytes;
+        }
+        const NSUInteger slack = kLargeBufferStorageSlackBytes;
+        return ((bytes + slack - 1u) / slack) * slack + slack;
+    }
+
+    void traceBufferRespecify(const GLBufferObject& object, GLsizeiptr size,
+                              NSUInteger length, const char* mode, bool flushed,
+                              const char* why) const {
+        if (!bufferRespecifyTraceEnabled() || size < kLargeBufferStorageBytes) {
+            return;
+        }
+        std::fprintf(stderr,
+                     "[APPGL_BUFFER_RESPECIFY] mode=%s size=%lld length=%llu tbo=%d flushed=%d why=%s\n",
+                     mode, static_cast<long long>(size),
+                     static_cast<unsigned long long>(length),
+                     object.textureBufferSource ? 1 : 0, flushed ? 1 : 0, why);
+        std::fflush(stderr);
+    }
+
+    // `why` names the first precondition that declined (traced on the
+    // allocation path), so a reuse that never fires is diagnosable from a
+    // run's stderr instead of from a rebuild.
+    bool respecifyBufferStorageInPlace(GLBufferObject& object, GLsizeiptr size,
+                                       const void* data, GLenum usage,
+                                       const char** why) {
+        *why = "ok";
+        if (bufferRespecifyReallocateRequested()) { *why = "optout"; return false; }
+        if (size < kLargeBufferStorageBytes) { *why = "small"; return false; }
+        if (device == nil || object.metalBuffer == nullptr) { *why = "nobuffer"; return false; }
+        if (object.sparseStorage) { *why = "sparse"; return false; }
+        if (object.mapped) { *why = "mapped"; return false; }
+        if (!object.fp64TransportSidecars.empty()) { *why = "sidecar"; return false; }
+        if (object.shadowBytes.capacity() < static_cast<std::size_t>(size)) {
+            *why = "shadowcap"; return false;
+        }
+        id<MTLBuffer> metalBuffer = metalBufferFromRaw(object.metalBuffer);
+        if (metalBuffer == nil) { *why = "nobuffer"; return false; }
+        const NSUInteger length = [metalBuffer length];
+        if (length < static_cast<NSUInteger>(size)) { *why = "length"; return false; }
+        // Compare the modes the resource reports, not resourceOptions: a
+        // buffer created with the default hazard-tracking mode reports the
+        // resolved (tracked) mode there, so the raw options never equal the
+        // requested ones and the reuse would never fire.
+        const MTLResourceOptions wanted = metalBufferOptionsForUsage(usage);
+        const MTLStorageMode wantedStorage = static_cast<MTLStorageMode>(
+            (wanted & MTLResourceStorageModeMask) >> MTLResourceStorageModeShift);
+        const MTLCPUCacheMode wantedCache = static_cast<MTLCPUCacheMode>(
+            (wanted & MTLResourceCPUCacheModeMask) >> MTLResourceCPUCacheModeShift);
+        if (metalBuffer.storageMode != wantedStorage ||
+            metalBuffer.cpuCacheMode != wantedCache) {
+            *why = "options"; return false;
+        }
+        std::uint8_t* contents = static_cast<std::uint8_t*>([metalBuffer contents]);
+        if (contents == nullptr) { *why = "contents"; return false; }
+        // Nothing on the GPU may still read the old bytes: commit the open
+        // command buffer and wait for everything outstanding. A no-op on an
+        // idle queue, which a respecify after a readback or a map always is.
+        bool flushed = false;
+        if (frameGraph != nullptr) {
+            flushed = frameGraph->hasPendingDeferredDrawBatch() ||
+                      frameGraph->openCommandBufferSubmitIndex() >
+                          frameGraph->completedCommandBufferWatermark() + 1u;
+            frameGraph->flushForReadback();
+        }
+        object.shadowBytes.assign(static_cast<std::size_t>(size), 0);
+        if (data != nullptr) {
+            std::memcpy(object.shadowBytes.data(), data, static_cast<std::size_t>(size));
+        }
+        std::memcpy(contents, object.shadowBytes.data(), static_cast<std::size_t>(size));
+        if (length > static_cast<NSUInteger>(size)) {
+            std::memset(contents + size, 0, length - static_cast<NSUInteger>(size));
+        }
+        object.size = size;
+        object.usage = usage;
+        object.cachedExpandedIndices.clear();
+        object.cachedExpansionGeneration = 0;
+        object.r5ExpandedIndexLastUseSerial = 0;
+        object.r5ExpandedIndexLastUseBoundarySerial = 0;
+        object.r5ExpandedIndexEvicted = false;
+        object.gpuAuthoredSinceCpuWrite = false;
+        object.liveBindSubmitIndex = 0;
+        clearAllPendingGpuProducers(object);
+        resetBufferMapping(object);
+        ++object.indexExpansionGeneration;
+        ++bufferRespecifyInPlace;
+        bufferRespecifyInPlaceBytes += static_cast<std::uint64_t>(size);
+        if (flushed) {
+            ++bufferRespecifyFlushes;
+        }
+        traceBufferRespecify(object, size, length, "inplace", flushed, "ok");
+        return true;
+    }
+
     bool replaceBufferStorage(GLBufferObject& object, GLsizeiptr size, const void* data, GLenum usage) {
-        std::vector<std::uint8_t> shadowBytes(static_cast<std::size_t>(size), 0);
+        const char* why = "ok";
+        if (respecifyBufferStorageInPlace(object, size, data, usage, &why)) {
+            return true;
+        }
+        const NSUInteger allocationLength = bufferStorageAllocationLength(size);
+        std::vector<std::uint8_t> shadowBytes;
+        shadowBytes.reserve(static_cast<std::size_t>(allocationLength));
+        shadowBytes.assign(static_cast<std::size_t>(size), 0);
         if (data != nullptr && size > 0) {
             std::memcpy(shadowBytes.data(), data, static_cast<std::size_t>(size));
         }
@@ -24011,12 +24140,21 @@ struct GLContext::Impl {
         void* retainedMetalBuffer = nullptr;
         if (size > 0 && device != nil) {
             id<MTLBuffer> metalBuffer =
-                [device newBufferWithLength:static_cast<NSUInteger>(size) options:metalBufferOptionsForUsage(usage)];
+                [device newBufferWithLength:allocationLength options:metalBufferOptionsForUsage(usage)];
             if (metalBuffer == nil) {
                 return false;
             }
-            std::memcpy([metalBuffer contents], shadowBytes.data(), static_cast<std::size_t>(size));
+            std::uint8_t* contents = static_cast<std::uint8_t*>([metalBuffer contents]);
+            std::memcpy(contents, shadowBytes.data(), static_cast<std::size_t>(size));
+            if (allocationLength > static_cast<NSUInteger>(size)) {
+                std::memset(contents + size, 0, allocationLength - static_cast<NSUInteger>(size));
+            }
             retainedMetalBuffer = transferRetainedMetalObject(metalBuffer);
+            if (size >= kLargeBufferStorageBytes) {
+                ++bufferRespecifyReallocations;
+                bufferRespecifyReallocationBytes += static_cast<std::uint64_t>(size);
+                traceBufferRespecify(object, size, allocationLength, "alloc", false, why);
+            }
         }
 
         releaseBufferStorage(object);
@@ -24697,6 +24835,14 @@ struct GLContext::Impl {
     std::uint64_t bufferRenameKeepalives = 0;
     std::uint64_t bufferBoundaryFlushesForced = 0;
     std::uint64_t bufferBoundaryFlushesNarrowed = 0;
+    // Respecify counters (>= kLargeBufferStorageBytes stores only): in-place
+    // reuse vs fresh allocation, and how often the reuse had to wait for
+    // outstanding GPU work.
+    std::uint64_t bufferRespecifyInPlace = 0;
+    std::uint64_t bufferRespecifyInPlaceBytes = 0;
+    std::uint64_t bufferRespecifyReallocations = 0;
+    std::uint64_t bufferRespecifyReallocationBytes = 0;
+    std::uint64_t bufferRespecifyFlushes = 0;
 
     bool refreshRGB32BufferTextureView(GLTextureObject& object) {
         clearTextureBufferViewCache(object);
@@ -40332,6 +40478,11 @@ GLContext::MetalResourceInventory GLContext::metalResourceInventory() const {
         inventory.bufferRenameKeepalives = impl_->bufferRenameKeepalives;
         inventory.bufferBoundaryFlushesForced = impl_->bufferBoundaryFlushesForced;
         inventory.bufferBoundaryFlushesNarrowed = impl_->bufferBoundaryFlushesNarrowed;
+        inventory.bufferRespecifyInPlace = impl_->bufferRespecifyInPlace;
+        inventory.bufferRespecifyInPlaceBytes = impl_->bufferRespecifyInPlaceBytes;
+        inventory.bufferRespecifyReallocations = impl_->bufferRespecifyReallocations;
+        inventory.bufferRespecifyReallocationBytes = impl_->bufferRespecifyReallocationBytes;
+        inventory.bufferRespecifyFlushes = impl_->bufferRespecifyFlushes;
         inventory.frameGraphFboClearsDeferred =
             frameGraphMetal.fboClearsDeferred;
         inventory.frameGraphFboClearsFolded =

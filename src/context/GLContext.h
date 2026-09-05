@@ -1011,6 +1011,11 @@ public:
         std::uint64_t bufferRenameKeepalives = 0;
         std::uint64_t bufferBoundaryFlushesForced = 0;
         std::uint64_t bufferBoundaryFlushesNarrowed = 0;
+        std::uint64_t bufferRespecifyInPlace = 0;
+        std::uint64_t bufferRespecifyInPlaceBytes = 0;
+        std::uint64_t bufferRespecifyReallocations = 0;
+        std::uint64_t bufferRespecifyReallocationBytes = 0;
+        std::uint64_t bufferRespecifyFlushes = 0;
         std::uint64_t frameGraphFboClearsDeferred = 0;
         std::uint64_t frameGraphFboClearsFolded = 0;
         std::uint64_t frameGraphFboClearsMaterialized = 0;
