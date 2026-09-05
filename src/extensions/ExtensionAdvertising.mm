@@ -96,7 +96,7 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "GL_ARB_compute_shader",
             "advertise-arb-compute-shader",
             "APPGL_ADVERTISE_ARB_COMPUTE_SHADER",
-            false),
+            true),
         // Default TRUE: image load/store (glBindImageTexture, glMemoryBarrier,
         // image atomics, the multisample storage-image sidecar) and imageSize()
         // are implemented and exercised by the conformance suite's image
