@@ -11494,6 +11494,14 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         threadTextureReductionModesThroughHelpers(
             msl, "appgl_ms_storage_image_samples");
         (void)injectMultisampleStorageSparseResidencyTextures(msl);
+        // The fork guards every multisample storage-image read, write and
+        // atomic of a kernel on `appgl_ms_storage_sparse_<slot>` at the access
+        // site. The parameter is injected into main0 only; an access inside a
+        // helper (the piglit grid framework's `op()`) left the identifier
+        // undeclared there, Metal refused the library, and the program linked
+        // with no compute pipeline. Thread it like the two sidecars above.
+        threadMainTextureParamsThroughHelpers(
+            msl, "appgl_ms_storage_sparse_");
 
         // SPIRV-Cross lowers GLSL image coordinates as signed integer
         // temporaries (`int2`, `int3`), but Metal storage texture

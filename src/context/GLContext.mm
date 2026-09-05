@@ -24874,7 +24874,12 @@ struct GLContext::Impl {
             return refreshRGB32BufferTextureView(object);
         }
 
-        releaseTextureBufferExpansion(object);
+        // The padded expansion is released by the native-view path below and
+        // reused or replaced by the padded path; releasing it here, before the
+        // cachedPadded check, made that check dead and re-allocated, zero-filled
+        // and re-copied a full-size expansion on every refresh of a buffer
+        // texture whose texel count is not a multiple of 8192, while the previous
+        // expansion stayed alive under the old view.
         if (device == nil || object.desc.sourceBuffer == 0 ||
             object.desc.bufferOffset < 0 ||
             (!object.desc.bufferWholeStorage && object.desc.bufferSize <= 0)) {
