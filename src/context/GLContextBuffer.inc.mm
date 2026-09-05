@@ -325,6 +325,10 @@ bool GLContext::bufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, c
         return false;
     }
     if (size > 0) {
+        // Before the write's own ordering (which may rename the buffer for live GPU
+        // readers): a pending GPU write must land first, and the shadow the rename
+        // would copy must already carry it.
+        impl_->refreshShadowAfterGpuProducers(*object);
         // S25 Rung 1.5: narrowed — flush only when the write lands in
         // place on a Metal buffer a pending deferred record binds.
         impl_->flushEncodeBoundaryForBufferWrite(*object);

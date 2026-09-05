@@ -14622,6 +14622,7 @@ struct GLContext::Impl {
         if (offset > bufSize || requiredBytes > bufSize - offset) {
             return {nullptr, false};
         }
+        refreshShadowAfterGpuProducers(*buf);
         if (buf->sparseStorage) {
             syncSparseShadowFromMetalAndMask(
                 *buf,
@@ -22928,6 +22929,8 @@ struct GLContext::Impl {
 
                     GLBufferObject* bufObj = objects->buffers().get(binding.buffer);
                     if (bufObj == nullptr || bufObj->shadowBytes.empty()) continue;
+                    // The <= 4 KiB path below uploads the shadow by value.
+                    refreshShadowAfterGpuProducers(*bufObj);
 
                     const std::uint8_t* dataPtr = bufObj->shadowBytes.data();
                     std::size_t dataSize = bufObj->shadowBytes.size();
@@ -24505,6 +24508,21 @@ struct GLContext::Impl {
             return static_cast<const std::uint8_t*>([metalBuffer contents]);
         }
         return object.shadowBytes.empty() ? nullptr : object.shadowBytes.data();
+    }
+
+    // A buffer the GPU has written since the CPU last touched it (an imageStore through a
+    // buffer texture, an SSBO or atomic-counter write) has a stale shadow. Every CPU-side
+    // reader of the shadow, and every CPU write that a GPU write could otherwise land on
+    // top of, calls this first: wait for the producer, then bring the shadow up to date.
+    // Buffers with no pending producer return at the first test.
+    void refreshShadowAfterGpuProducers(GLBufferObject& object) {
+        if (!object.producerPending.hasAny(kProducerAll) || object.metalBuffer == nullptr) {
+            return;
+        }
+        drainPendingGpuProducers(object);
+        if (!object.sparseStorage && !object.shadowBytes.empty()) {
+            syncShadowFromMetal(object, 0, static_cast<GLsizeiptr>(object.shadowBytes.size()));
+        }
     }
 
     void syncShadowFromMetal(GLBufferObject& object, GLintptr offset, GLsizeiptr length) {
