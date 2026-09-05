@@ -9118,8 +9118,6 @@ struct AppGLExtensionSets {
 // that measure refusal of a name listed here retire when it is advertised.
 const std::vector<std::string>& appglImplementedUnadvertisedExtensions() {
     static const std::vector<std::string> names = {
-        "GL_ARB_shader_image_load_store",
-        "GL_ARB_shader_image_size",
         "GL_ARB_cull_distance",
         "GL_ARB_fragment_coord_conventions",
     };
