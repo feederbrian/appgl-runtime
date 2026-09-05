@@ -158,7 +158,7 @@ index d6528b7..f54612a 100644
          case EOpFloatBitsToInt:
          case EOpFloatBitsToUint:
 diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
-index d4f87a4..446c90b 100644
+index d4f87a4..c4082e1 100644
 --- a/glslang/MachineIndependent/Initialize.cpp
 +++ b/glslang/MachineIndependent/Initialize.cpp
 @@ -1754,8 +1754,10 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
@@ -225,7 +225,19 @@ index d4f87a4..446c90b 100644
          }
          stageBuiltins[EShLangFragment].append(
              "highp float gl_FragDepthEXT;"       // GL_EXT_frag_depth
-@@ -7477,7 +7498,22 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+@@ -7450,7 +7471,10 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+ 
+     int sizeDims = dimMap[sampler.dim] + (sampler.arrayed ? 1 : 0) - (sampler.dim == EsdCube ? 1 : 0);
+ 
+-    if (sampler.isImage() && ((profile == EEsProfile && version < 310) || (profile != EEsProfile && version < 420)))
++    // Desktop image types exist from 130 under GL_ARB_shader_image_load_store, and imageSize() is gated on
++    // GL_ARB_shader_image_size below 430 (see the setFunctionExtensions call), so declare the query for them
++    // from 130 rather than 420: a `#version 150` shader enabling the extension needs the overload.
++    if (sampler.isImage() && ((profile == EEsProfile && version < 310) || (profile != EEsProfile && version < 130)))
+         return;
+ 
+     if (profile == EEsProfile)
+@@ -7477,7 +7501,22 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
  
      // GL_ARB_shader_texture_image_samples
      // TODO: spec issue? there are no memory qualifiers; how to query a writeonly/readonly image, etc?
@@ -249,7 +261,7 @@ index d4f87a4..446c90b 100644
          commonBuiltins.append("int ");
          if (sampler.isImage())
              commonBuiltins.append("imageSamples(readonly writeonly volatile coherent nontemporal ");
-@@ -8774,7 +8810,17 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
+@@ -8774,7 +8813,17 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
      }
  
      // GL_ARB_cull_distance

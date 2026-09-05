@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 5 Sep 2026 12:36:40 -0700
+Subject: [PATCH 13/13] Declare imageSize() for desktop image types from GLSL
+ 1.30
+
+The image query built-ins were declared only from 4.20 on desktop
+profiles, while the image types themselves, imageLoad and imageStore
+exist from 1.30 under GL_ARB_shader_image_load_store and imageSize is
+already tied to GL_ARB_shader_image_size below 4.30. A 1.50 shader that
+enables the extension therefore found no overload. The declaration now
+follows the types; the extension gate at the call site is unchanged.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Initialize.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index 446c90b..c4082e1 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -7471,7 +7471,10 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+ 
+     int sizeDims = dimMap[sampler.dim] + (sampler.arrayed ? 1 : 0) - (sampler.dim == EsdCube ? 1 : 0);
+ 
+-    if (sampler.isImage() && ((profile == EEsProfile && version < 310) || (profile != EEsProfile && version < 420)))
++    // Desktop image types exist from 130 under GL_ARB_shader_image_load_store, and imageSize() is gated on
++    // GL_ARB_shader_image_size below 430 (see the setFunctionExtensions call), so declare the query for them
++    // from 130 rather than 420: a `#version 150` shader enabling the extension needs the overload.
++    if (sampler.isImage() && ((profile == EEsProfile && version < 310) || (profile != EEsProfile && version < 130)))
+         return;
+ 
+     if (profile == EEsProfile)
+-- 
+2.50.1 (Apple Git-155)
+
