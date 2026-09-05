@@ -8821,9 +8821,44 @@ struct MetalFrameGraph::Impl {
         // shader_storage_buffer_object.*-vs tests create — is a valid draw.
         const bool hasFragmentStage = (info.fragmentMSL != nullptr && !info.fragmentMSL->empty());
         if (!hasFragmentStage && !info.rasterizerDiscard) {
-            FG_TRACE(@"encodeTranslatedDraw: no fragment MSL and raster enabled, returning false");
-            return false;
+            // A program with no fragment shader still runs its vertex stage;
+            // GL leaves the fragment results undefined (core profile) and the
+            // compatibility profile substitutes fixed-function fragment
+            // processing. When that vertex stage has side effects the app can
+            // observe -- atomic counters, SSBO writes, image stores -- the draw
+            // must execute, and the only Metal pipeline shape a fragment-less
+            // program can take is the GL_RASTERIZER_DISCARD one (fragment
+            // function nil, rasterizationEnabled = NO, below). Encode it as a
+            // discarding draw. CTS sparse_buffer_tests BufferStorageTest_case_e
+            // draws a VS-only atomic-counter program with rasterization on and
+            // reads the counters back. Fragment-less draws WITHOUT side effects
+            // keep returning false: drawArrays / drawElements then fall through
+            // to the compatibility solid-colour fallback, which is how fixed-
+            // function-fragment programs render today.
+            bool vertexSideEffects =
+                !info.atomicCounterBindings.empty() ||
+                !info.writtenImageTextureNames.empty();
+            for (const auto& ssbo : info.ssboBindings) {
+                if (ssbo.shaderWrites) { vertexSideEffects = true; break; }
+            }
+            if (!vertexSideEffects) {
+                FG_TRACE(@"encodeTranslatedDraw: no fragment MSL and raster enabled, returning false");
+                return false;
+            }
+            FG_TRACE(@"encodeTranslatedDraw: no fragment MSL, raster enabled, vertex side effects: encoding as rasterizer discard");
+            info.rasterizerDiscard = true;
         }
+        // GL_RASTERIZER_DISCARD has two Metal shapes. A vertex function that
+        // returns void (SPIRV-Cross emits one for GL shaders with no outputs)
+        // takes rasterizationEnabled = NO. A vertex function that returns
+        // [[position]] cannot: Metal rejects that pipeline ("RasterizationEnabled
+        // is false but the vertex shader's return type is not void"), so the
+        // draw keeps rasterization on and rasterizes nothing instead -- no
+        // fragment function, colour writes masked, a zero-area scissor.
+        const bool vertexReturnsVoid =
+            info.vertexMSL != nullptr &&
+            info.vertexMSL->find("vertex void ") != std::string::npos;
+        const bool rasterOnDiscard = info.rasterizerDiscard && !vertexReturnsVoid;
         std::string pointCoordFragmentMSL;
         if (info.mode == GL_POINTS &&
             info.pointSpriteCoordOrigin == GL_LOWER_LEFT &&
@@ -9924,7 +9959,7 @@ struct MetalFrameGraph::Impl {
             // only Metal pipeline shape that accepts SPIRV-Cross's
             // `vertex void main0(...)` output for GL shaders that write
             // SSBOs without setting gl_Position.
-            if (info.rasterizerDiscard) {
+            if (info.rasterizerDiscard && vertexReturnsVoid) {
                 desc.rasterizationEnabled = NO;
             }
 
@@ -9994,6 +10029,15 @@ struct MetalFrameGraph::Impl {
                     extraTex.pixelFormat,
                     info.blend,
                     info.fboColorAlphaModes[ei + 1]);
+            }
+            if (rasterOnDiscard) {
+                // Rasterization stays on for this discard shape; make sure no
+                // colour attachment can be written even if a fragment ran.
+                for (NSUInteger ai = 0; ai < 8; ++ai) {
+                    if (desc.colorAttachments[ai].pixelFormat != MTLPixelFormatInvalid) {
+                        desc.colorAttachments[ai].writeMask = MTLColorWriteMaskNone;
+                    }
+                }
             }
 
             // Phase 8X Group 4d follow-up¹³ — one-shot per-program
@@ -11467,6 +11511,20 @@ struct MetalFrameGraph::Impl {
                 traceScissorSet = true;
                 traceScissorCount = 1;
             }
+        }
+        if (rasterOnDiscard) {
+            // Raster-on discard: a zero-area scissor rasterizes nothing, so no
+            // depth, stencil or occlusion side effect survives either. The
+            // scissor cache is invalidated so the next draw restores its own.
+            const MTLScissorRect none = {0, 0, 0, 0};
+            if (info.viewportArrayCount > 1) {
+                MTLScissorRect nones[TranslatedDrawInfo::kMaxDrawViewports];
+                for (std::size_t i = 0; i < info.viewportArrayCount; ++i) nones[i] = none;
+                [currentRenderEncoder setScissorRects:nones count:info.viewportArrayCount];
+            } else {
+                [currentRenderEncoder setScissorRect:none];
+            }
+            cachedScissorValid = false;
         }
 
         if (shouldEmitDrawTargetTrace(info.program)) {

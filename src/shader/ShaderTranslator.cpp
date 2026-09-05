@@ -7929,8 +7929,9 @@ static TBuiltInResource makeAppGLBuiltInResources() {
     r.maxVertexTextureImageUnits = 48;
     r.maxVertexOutputComponents = 128;
     r.maxVertexOutputVectors = 32;
-    r.maxVertexAtomicCounters = 0;
-    r.maxVertexAtomicCounterBuffers = 0;
+    // Lockstep with GLCapabilities.mm (2 buffers / 8 counters).
+    r.maxVertexAtomicCounters = 8;
+    r.maxVertexAtomicCounterBuffers = 2;
     r.maxVertexImageUniforms = 16;
     // Fragment stage.
     r.maxFragmentUniformComponents = 4096;
@@ -9290,9 +9291,6 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source
     int sourceLen = static_cast<int>(source.size());
     shader.setStringsWithLengths(&sourcePtr, &sourceLen, 1);
 
-    const bool usesAtomicCounters =
-        source.find("atomic_uint") != std::string_view::npos ||
-        source.find("atomicCounter") != std::string_view::npos;
     const bool usesShaderStorageBuffers =
         source.find("shader_storage_buffer_object") != std::string_view::npos ||
         source.find(" buffer ") != std::string_view::npos ||
@@ -9346,22 +9344,9 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source
     // reported by GLCapabilities.mm so CTS limits tests (which
     // compare GLSL gl_Max* constants against glGetIntegerv) pass.
     static const TBuiltInResource appglResources = makeAppGLBuiltInResources();
-    const TBuiltInResource* resources = &appglResources;
-    TBuiltInResource atomicVertexResources;
-    if (usesAtomicCounters && eshStage == EShLangVertex) {
-        atomicVertexResources = appglResources;
-        // Public GL caps still advertise zero vertex atomic counters, which
-        // preserves cap-gated tests. The SSO atomicCounters case nonetheless
-        // compiles a vertex shader containing atomic_uint; allow glslang to
-        // produce SPIR-V so the already-supported Metal atomic-counter binding
-        // path can execute it.
-        atomicVertexResources.maxVertexAtomicCounters = 8;
-        atomicVertexResources.maxVertexAtomicCounterBuffers = 1;
-        resources = &atomicVertexResources;
-    }
     EShMessages messages = static_cast<EShMessages>(EShMsgSpvRules | EShMsgVulkanRules);
 
-    if (!shader.parse(resources, version, false, messages)) {
+    if (!shader.parse(&appglResources, version, false, messages)) {
         if (log != nullptr) {
             *log = shader.getInfoLog();
         }

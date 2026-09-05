@@ -14711,7 +14711,8 @@ bool runVsForVertex(
     const SampledTextureMap* sampledTextures,
     const SampledTextureMap* storageImages,
     const Interpreter::UniformBufferMap* uniformBuffers,
-    std::vector<PendingImageWrite>* pendingImageWrites)
+    std::vector<PendingImageWrite>* pendingImageWrites,
+    const TesSsboMap* ssboMap)
 {
     if (vsSpirv == nullptr || vsWordCount < 5) {
         if (diagnostic) *diagnostic = "runVsForVertex: empty SPIR-V";
@@ -14797,6 +14798,20 @@ bool runVsForVertex(
     if (uniformBuffers != nullptr) {
         vsInterp.setUniformBuffers(uniformBuffers);
     }
+    // Convert the public TesSsboMap -> Interpreter::StorageBufferMap (same
+    // shape; separate types keep the Interpreter out of GSE.h), exactly as
+    // runTesForVertex does. Installed only when the caller supplied a map,
+    // so every caller that passes nothing keeps the null-map behaviour.
+    Interpreter::StorageBufferMap vsSsboInterp;
+    if (ssboMap != nullptr && !ssboMap->empty()) {
+        for (const auto& [binding, region] : *ssboMap) {
+            Interpreter::StorageBufferRegion r;
+            r.ptr = region.ptr;
+            r.size = region.size;
+            vsSsboInterp[binding] = r;
+        }
+        vsInterp.setStorageBuffers(&vsSsboInterp);
+    }
 
     outVertex.position[0] = outVertex.position[1] = outVertex.position[2] = 0.0f;
     outVertex.position[3] = 1.0f;
@@ -14826,6 +14841,48 @@ TesUniformMap buildTesUniformMap(const GLProgramObject& program) {
 TesUniformMap buildTesUniformMapForStage(const GLProgramObject& program,
                                          int stageIndex) {
     return buildUniformMapForStage(program, stageIndex);
+}
+
+// Atomic-counter buffers for a CPU-interpreted vertex stage outside the GS
+// emulator (the tessellation emulator's VS pre-pass). Mirrors the
+// `addAtomicCounterBuffersForGs` lambda in emulateGeometryDraw: one entry per
+// program atomic-counter buffer, resolved against the GL_ATOMIC_COUNTER_BUFFER
+// indexed binding and pointing straight at the shared-storage MTLBuffer
+// contents, so atomic results land in the GL buffer with no write-back step.
+// Keyed by kAtomicCounterStorageBindingBase + GL binding, which is how
+// resolveAccessChain / initVariables key an atomic-counter root.
+void addAtomicCounterBuffersToSsboMap(const GLProgramObject& program,
+                                      GLObjectStore& objects,
+                                      const GLStateTracker& state,
+                                      TesSsboMap& out)
+{
+    for (const auto& ac : program.resourceAtomicCounterBuffers) {
+        const std::uint32_t glBinding =
+            static_cast<std::uint32_t>(ac.binding < 0 ? 0 : ac.binding);
+        const std::uint32_t mapBinding =
+            kAtomicCounterStorageBindingBase + glBinding;
+        if (out.find(mapBinding) != out.end()) continue;
+        const GLIndexedBufferBinding bb =
+            state.indexedBufferBinding(GL_ATOMIC_COUNTER_BUFFER, glBinding);
+        if (bb.buffer == 0) continue;
+        GLBufferObject* bufObj = objects.buffers().get(bb.buffer);
+        if (bufObj == nullptr || bufObj->metalBuffer == nullptr) continue;
+        void* base = metalBufferContents(bufObj->metalBuffer);
+        if (base == nullptr) continue;
+        const std::size_t totalSize =
+            static_cast<std::size_t>(bufObj->size);
+        const std::size_t off =
+            static_cast<std::size_t>(bb.offset < 0 ? 0 : bb.offset);
+        if (off >= totalSize) continue;
+        const std::size_t span = (bb.size > 0)
+            ? std::min<std::size_t>(static_cast<std::size_t>(bb.size),
+                                    totalSize - off)
+            : (totalSize - off);
+        TesSsboRegion r;
+        r.ptr = static_cast<std::uint8_t*>(base) + off;
+        r.size = span;
+        out[mapBinding] = r;
+    }
 }
 
 bool runTesForVertex(

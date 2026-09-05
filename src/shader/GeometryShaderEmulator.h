@@ -530,6 +530,13 @@ EmulatedDraw emulateGeometryDraw(
     // sequential vertices).
     const EmulatedDraw* priorStageOutput = nullptr);
 
+// Phase 3f-3 SSBO region map. `TesSsboRegion` is defined with the TES-runner
+// docs below; the alias is declared here so `runVsForVertex` can accept the
+// same map the TES / TCS runners take (vertex-stage atomic counters under
+// tessellation emulation).
+struct TesSsboRegion;
+using TesSsboMap = std::unordered_map<std::uint32_t, TesSsboRegion>;
+
 // Run a single VS invocation on CPU for the vertex at `vboSlot`.
 // Exposed so the tess-CPU emulator can reuse the same interpreter
 // to produce per-patch-vertex outputs (position + named varyings)
@@ -573,7 +580,15 @@ bool runVsForVertex(
     // arr[N]` declared in the VS. Default nullptr preserves
     // backward-compat (programs without UBO arrays don't need it).
     const appgl::interp::UniformBufferMap* uniformBuffers = nullptr,
-    std::vector<PendingImageWrite>* pendingImageWrites = nullptr);
+    std::vector<PendingImageWrite>* pendingImageWrites = nullptr,
+    // Storage-buffer regions for the VS interpreter, keyed the way the
+    // interpreter resolves roots (SSBO: the variable's DecorationBinding;
+    // atomic counters: the interpreter's atomic-counter namespace, see
+    // `addAtomicCounterBuffersToSsboMap`). The tess emulator's VS pre-pass
+    // passes its atomic-counter map so a VS calling atomicCounter* reaches
+    // the bound GL_ATOMIC_COUNTER_BUFFER instead of bailing with "no storage
+    // buffer map set". Default nullptr keeps every other caller as before.
+    const TesSsboMap* ssboMap = nullptr);
 
 // Run a single TES invocation on CPU for the vertex whose tess-space
 // barycentric / parametric coord is `tessCoord`. Exposed so the tess-
@@ -615,7 +630,7 @@ struct TesSsboRegion {
     void* ptr = nullptr;
     std::size_t size = 0;
 };
-using TesSsboMap = std::unordered_map<std::uint32_t, TesSsboRegion>;
+// `TesSsboMap` (the map alias) is declared ahead of `runVsForVertex` above.
 
 // Phase 3f-12: pre-built uniform map shape the tess emulator's
 // runners expect. Matches `Interpreter::UniformValues` defined
@@ -635,6 +650,16 @@ using TesUniformMap = std::unordered_map<std::string, std::vector<float>>;
 TesUniformMap buildTesUniformMap(const GLProgramObject& program);
 TesUniformMap buildTesUniformMapForStage(const GLProgramObject& program,
                                          int stageIndex);
+
+// Resolve the program's atomic-counter buffers (GL_ATOMIC_COUNTER_BUFFER
+// indexed bindings) into `out`, keyed in the interpreter's atomic-counter
+// namespace so the map can be handed to `runVsForVertex` as-is. Mirrors the
+// GS emulator's per-draw `addAtomicCounterBuffersForGs`; entries already in
+// `out` are left alone and unbound bindings are skipped.
+void addAtomicCounterBuffersToSsboMap(const GLProgramObject& program,
+                                      GLObjectStore& objects,
+                                      const GLStateTracker& state,
+                                      TesSsboMap& out);
 
 // Phase 3f-14: per-patch varying map shared across the TCS
 // invocations for a single patch AND the TES vertices generated

@@ -48194,6 +48194,44 @@ bool applyAtomicCounterLayoutsFromSources(
     int maxBufferSize,
     std::string& error)
 {
+    // Cross-shader rules (ARB_shader_atomic_counters, GLSL 4.60 §4.4.6): an
+    // atomic counter declared in more than one shader of the program must
+    // carry the same binding, offset and array shape in every declaration,
+    // whether the qualifiers were written or implied, and two counters of
+    // different names must not overlap within one binding across shaders.
+    // glslang cannot report either: under the Vulkan-relaxed rules it lowers
+    // each binding's counters into their own gl_AtomicCounterBlock_<binding>
+    // buffer block, so `atomic0` at binding 1 in the vertex shader and
+    // `atomic0` at binding 3 in the fragment shader are two unrelated blocks
+    // that link cleanly. CTS layout_binding.atomic_uint_*_VertexShader
+    // (binding_link_errors) and Piglit arb_shader_atomic_counters/linker/
+    // different-bindings-atomic-counter expect glLinkProgram to fail.
+    auto stageName = [](GLenum stage) -> const char* {
+        switch (stage) {
+            case GL_VERTEX_SHADER:          return "vertex";
+            case GL_TESS_CONTROL_SHADER:    return "tess-control";
+            case GL_TESS_EVALUATION_SHADER: return "tess-evaluation";
+            case GL_GEOMETRY_SHADER:        return "geometry";
+            case GL_FRAGMENT_SHADER:        return "fragment";
+            case GL_COMPUTE_SHADER:         return "compute";
+            default:                        return "unknown";
+        }
+    };
+    struct SeenCounter {
+        int binding = 0;
+        int offset = 0;
+        int arraySize = 1;
+        bool isArray = false;
+        GLenum stage = 0;
+    };
+    struct UsedRange {
+        int begin = 0;
+        int end = 0;
+        std::string name;
+        GLenum stage = 0;
+    };
+    std::unordered_map<std::string, SeenCounter> seenByName;
+    std::unordered_map<int, std::vector<UsedRange>> usedRangesByBinding;
     for (const GLShaderObject* shader : shaders) {
         if (shader == nullptr) continue;
         std::vector<ParsedAtomicCounterLayoutDecl> parsedDecls;
@@ -48202,6 +48240,59 @@ bool applyAtomicCounterLayoutsFromSources(
             return false;
         }
         for (const auto& parsed : parsedDecls) {
+            const auto seen = seenByName.find(parsed.name);
+            if (seen != seenByName.end()) {
+                const SeenCounter& prior = seen->second;
+                const char* what = nullptr;
+                std::string priorValue;
+                std::string thisValue;
+                if (prior.binding != parsed.binding) {
+                    what = "layout(binding)";
+                    priorValue = std::to_string(prior.binding);
+                    thisValue = std::to_string(parsed.binding);
+                } else if (prior.offset != parsed.offset) {
+                    what = "layout(offset)";
+                    priorValue = std::to_string(prior.offset);
+                    thisValue = std::to_string(parsed.offset);
+                } else if (prior.isArray != parsed.isArray ||
+                           prior.arraySize != parsed.arraySize) {
+                    what = "array size";
+                    priorValue = prior.isArray
+                        ? "[" + std::to_string(prior.arraySize) + "]"
+                        : std::string("(not an array)");
+                    thisValue = parsed.isArray
+                        ? "[" + std::to_string(parsed.arraySize) + "]"
+                        : std::string("(not an array)");
+                }
+                if (what != nullptr) {
+                    error = std::string("atomic_uint '") + parsed.name + "' " +
+                            what + " differs between shaders: " + priorValue +
+                            " in the " + stageName(prior.stage) + " shader, " +
+                            thisValue + " in the " + stageName(shader->stage) +
+                            " shader";
+                    return false;
+                }
+                // Same counter, same layout, another shader: already recorded
+                // (its range must not be checked against itself).
+            } else {
+                const int endByte = parsed.offset + 4 * parsed.arraySize;
+                auto& ranges = usedRangesByBinding[parsed.binding];
+                for (const auto& used : ranges) {
+                    if (parsed.offset < used.end && endByte > used.begin) {
+                        error = std::string("atomic_uint '") + parsed.name +
+                                "' (" + stageName(shader->stage) +
+                                " shader) overlaps '" + used.name + "' (" +
+                                stageName(used.stage) +
+                                " shader) within binding " +
+                                std::to_string(parsed.binding);
+                        return false;
+                    }
+                }
+                ranges.push_back({parsed.offset, endByte, parsed.name, shader->stage});
+                seenByName[parsed.name] = {parsed.binding, parsed.offset,
+                                           parsed.arraySize, parsed.isArray,
+                                           shader->stage};
+            }
             for (auto& uniform : uniforms) {
                 if (uniform.type != GL_UNSIGNED_INT_ATOMIC_COUNTER ||
                     uniform.name != parsed.name) {

@@ -2584,6 +2584,17 @@ EmulatedDraw emulateTessellationDraw(
         (program.tessellationEmulated || program.tessellationInterpreted) &&
         !program.vertexSpirv.empty();
     if (needVsPrePass) {
+        // Vertex-stage atomic counters. The VS interpreter resolves an
+        // atomicCounter* root through its storage map; without one it bails
+        // ("no storage buffer map set"), the vertex is zeroed and the patch
+        // degenerates. Resolve the program's counter buffers once per draw
+        // (mirror of the GS emulator's map) and hand them to every
+        // runVsForVertex call below. A program without counter buffers, or
+        // with none bound, gets an empty map and therefore a nullptr.
+        TesSsboMap vsAtomicCounterMap;
+        addAtomicCounterBuffersToSsboMap(program, objects, state, vsAtomicCounterMap);
+        const TesSsboMap* vsAtomicCounterMapPtr =
+            vsAtomicCounterMap.empty() ? nullptr : &vsAtomicCounterMap;
         patchInputs.assign(numPatches,
             std::vector<EmulatedVertex>(static_cast<std::size_t>(patchVertices)));
         for (std::size_t p = 0; p < numPatches; ++p) {
@@ -2613,7 +2624,7 @@ EmulatedDraw emulateTessellationDraw(
                     crossStageVsToTcs, crossStageVsToTcsWidths,
                     patchInputs[p][static_cast<std::size_t>(pv)], &vsDiag,
                     vsSampledTextures, vsStorageImages, tessUboMapPtr,
-                    &d.pendingImageWrites);
+                    &d.pendingImageWrites, vsAtomicCounterMapPtr);
                 if (!vsOk) {
                     ++vsFailures;
                     auto& pos = patchInputs[p][static_cast<std::size_t>(pv)].position;

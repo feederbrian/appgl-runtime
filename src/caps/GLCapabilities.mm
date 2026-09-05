@@ -1329,8 +1329,17 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     integerLimits_[GL_MAX_ATOMIC_COUNTER_BUFFER_SIZE] = 32;
     integerLimits_[GL_MAX_COMBINED_ATOMIC_COUNTER_BUFFERS] = 8;
     integerLimits_[GL_MAX_COMBINED_ATOMIC_COUNTERS] = 12;
-    integerLimits_[GL_MAX_VERTEX_ATOMIC_COUNTER_BUFFERS] = 0;
-    integerLimits_[GL_MAX_VERTEX_ATOMIC_COUNTERS] = 0;
+    // Vertex-stage atomic counters mirror the fragment stage (2 buffers /
+    // 8 counters). The Metal binding path already serves vertex-referenced
+    // counter buffers (shader_image_load_store.advanced-sso-atomicCounters
+    // runs atomicCounterIncrement in a VS); the zero was a leftover gate.
+    // Keep the per-stage counter count <= 8 while
+    // GL_MAX_ATOMIC_COUNTER_BUFFER_SIZE is 32: CTS layout_binding declares
+    // (counters - 1) atomic_uints at one binding, 7 x 4 B = 28 B <= 32.
+    // ShaderTranslator.cpp's glslang resource table carries the same two
+    // values -- the CTS limits tests compare gl_Max* against glGetIntegerv.
+    integerLimits_[GL_MAX_VERTEX_ATOMIC_COUNTER_BUFFERS] = 2;
+    integerLimits_[GL_MAX_VERTEX_ATOMIC_COUNTERS] = 8;
     integerLimits_[GL_MAX_FRAGMENT_ATOMIC_COUNTER_BUFFERS] = 2;
     integerLimits_[GL_MAX_FRAGMENT_ATOMIC_COUNTERS] = 8;
     integerLimits_[GL_MAX_GEOMETRY_ATOMIC_COUNTER_BUFFERS] = 4;
