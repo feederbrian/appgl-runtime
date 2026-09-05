@@ -38,6 +38,9 @@ bool findMatchingParen(const std::string& text,
 
 std::once_flag g_glslangInitFlag;
 constexpr std::uint32_t kDefaultUniformSyntheticBinding = 1024u;
+// User uniform blocks are re-keyed for SPIRV-Cross to this base + their index in
+// the sorted order (see the MSL path); kept below the default block's key.
+constexpr std::uint32_t kUserUniformBlockSyntheticBase = 512u;
 constexpr std::uint32_t kFragCoordParamsBufferSlot = 15u;
 constexpr std::uint32_t kFragmentShadingRateParamsBufferSlot = 30u;
 constexpr std::uint32_t kMultisampleStorageImageSampleCountsBufferSlot = 30u;
@@ -10524,7 +10527,10 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                 sortedUBOs.push_back(e);
             }
             std::sort(sortedUBOs.begin(), sortedUBOs.end(),
-                      [](const UBOEntry& a, const UBOEntry& b) { return a.glBinding < b.glBinding; });
+                      [](const UBOEntry& a, const UBOEntry& b) {
+                          if (a.glBinding != b.glBinding) return a.glBinding < b.glBinding;
+                          return a.res->id < b.res->id;  // ties: same order as reflect()
+                      });
 
             // UBOs and SSBOs live in separate binding namespaces in GL but
             // share (desc_set=0, binding=N) under the Vulkan-rules-relaxed
@@ -10552,16 +10558,28 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
 
             std::uint32_t nextSlot = bindings.uniformBufferBase +
                 (defaultUniformActive ? 1u : 0u);
+            // Two blocks can legitimately share a GL binding point, and glslang
+            // leaves every unbound block at 0 on some compile paths; SPIRV-Cross
+            // refuses two Uniform variables on one (set, binding) when either is an
+            // array. The key handed to SPIRV-Cross is therefore a synthetic index in
+            // the sorted order, unique per block, exactly as storage images are keyed
+            // below. The Metal slot is what matters and is unchanged; reflect() keeps
+            // the original binding as glBinding from its own Compiler instance.
+            std::uint32_t userUniformBlockIndex = 0;
             for (auto& entry : sortedUBOs) {
                 if (isDefaultUniformBlockResource(compiler, *entry.res)) {
                     continue;
                 }
+                const std::uint32_t syntheticBinding =
+                    kUserUniformBlockSyntheticBase + userUniformBlockIndex++;
                 compiler.set_decoration(entry.res->id,
                     spv::DecorationDescriptorSet, 1);
+                compiler.set_decoration(entry.res->id,
+                    spv::DecorationBinding, syntheticBinding);
                 spirv_cross::MSLResourceBinding binding;
                 binding.stage = compiler.get_execution_model();
                 binding.desc_set = 1;  // UBO descriptor set (mirrors set_decoration above)
-                binding.binding = entry.glBinding;
+                binding.binding = syntheticBinding;
                 binding.msl_buffer = nextSlot;
                 compiler.add_msl_resource_binding(binding);
                 nextSlot += entry.arraySize;
@@ -12292,7 +12310,8 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
             std::sort(sortedUBOs.begin(), sortedUBOs.end(),
                       [](const UBORef& a, const UBORef& b) {
                           if (a.active != b.active) return a.active > b.active;
-                          return a.glBinding < b.glBinding;
+                          if (a.glBinding != b.glBinding) return a.glBinding < b.glBinding;
+                          return a.res->id < b.res->id;  // ties: same order as spirvToMSL()
                       });
 
             // Assign Metal slots to ACTIVE UBOs with running offset
