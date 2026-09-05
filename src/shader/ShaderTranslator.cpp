@@ -5082,13 +5082,22 @@ collectTextureVariableSlotsForMetalSlots(
             const std::size_t lineBegin =
                 (lineStart == std::string::npos) ? 0 : lineStart + 1u;
             std::size_t segmentBegin = lineBegin;
-            const std::size_t comma = msl.rfind(',', search);
-            if (comma != std::string::npos && comma >= segmentBegin) {
-                segmentBegin = comma + 1u;
-            }
-            const std::size_t paren = msl.rfind('(', search);
-            if (paren != std::string::npos && paren >= segmentBegin) {
-                segmentBegin = paren + 1u;
+            {
+                // The parameter starts after the last ',' or '(' at template
+                // depth 0: a type such as texture2d_array<float, access::read>
+                // carries a comma of its own, which must not cut the type off.
+                int depth = 0;
+                for (std::size_t p = search; p > lineBegin; --p) {
+                    const char ch = msl[p - 1];
+                    if (ch == '>') {
+                        ++depth;
+                    } else if (ch == '<') {
+                        if (depth > 0) --depth;
+                    } else if (depth == 0 && (ch == ',' || ch == '(')) {
+                        segmentBegin = p;
+                        break;
+                    }
+                }
             }
             const std::size_t typePos = msl.find(typePrefix, segmentBegin);
             if (typePos == std::string::npos || typePos > search) {
