@@ -169,6 +169,17 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-amd-shader-trinary-minmax",
             "APPGL_ADVERTISE_AMD_SHADER_TRINARY_MINMAX",
             true),
+        // Default TRUE: the ARB-suffixed gradient entry points and the
+        // shadow LOD forms are mapped onto the core texture family by the
+        // compat rewriter under the extension's directive (shadow forms
+        // through vec4-returning helpers); the front end already registers
+        // the name. The flag keeps de-advertisement measurable on the same
+        // binary.
+        resolveAdvertisingFlag(
+            "GL_ARB_shader_texture_lod",
+            "advertise-arb-shader-texture-lod",
+            "APPGL_ADVERTISE_ARB_SHADER_TEXTURE_LOD",
+            true),
     }};
     return snapshot;
 }

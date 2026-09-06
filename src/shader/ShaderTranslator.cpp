@@ -2470,7 +2470,27 @@ bool injectDepthCompareControl(std::string& msl) {
                     }
                 }
                 if (!receiver.cube) {
-                    if (sampleCompare && args.size() == 3u) {
+                    // The implicit compare shape carries the texture's LOD
+                    // bias; an explicit shape -- `level(...)` from the *Lod
+                    // shims, `gradient2d(...)` from the *GradARB shims,
+                    // `bias(...)` from the biased legacy forms -- keeps its
+                    // option verbatim. Both take the coordinate flip and the
+                    // GL_DEPTH_TEXTURE_MODE widening below; while only the
+                    // implicit shape did, a shim's float4 wrapper around an
+                    // explicit one baked a single mode for every texture.
+                    std::string explicitOption;
+                    if (sampleCompare && args.size() == 4u) {
+                        const std::string option = trimmed(working.substr(
+                            args[3].start,
+                            args[3].end - args[3].start));
+                        if (option.rfind("level(", 0) == 0 ||
+                            option.rfind("gradient2d(", 0) == 0 ||
+                            option.rfind("bias(", 0) == 0) {
+                            explicitOption = option;
+                        }
+                    }
+                    if (sampleCompare &&
+                        (args.size() == 3u || !explicitOption.empty())) {
                         const std::string samplerExpr = trimmed(working.substr(
                             args[0].start,
                             args[0].end - args[0].start));
@@ -2480,8 +2500,11 @@ bool injectDepthCompareControl(std::string& msl) {
                         replacement = receiver.name + ".sample_compare(" +
                             samplerExpr + ", _appgl_cmpFlip2DCoord(" +
                             coordExpr + ", " + controlExpr + ".flags), " +
-                            compareExpr + ", bias(" + controlExpr +
-                            ".lodBias))";
+                            compareExpr + ", " +
+                            (explicitOption.empty()
+                                 ? "bias(" + controlExpr + ".lodBias)"
+                                 : explicitOption) +
+                            ")";
                         // If this compare is immediately wrapped in float4(...)
                         // -- which is exactly what every legacy shadow shim emits
                         // -- absorb the wrapper so the widening honours

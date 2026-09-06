@@ -280,6 +280,94 @@ bool replaceCodeIdentifier(std::string& src,
     return didReplace;
 }
 
+// Whole-identifier replacement inside `#define` bodies. The code replacer
+// above skips every preprocessor line by design, so a source that names a
+// legacy function only as a macro's replacement text (`#define textureInst
+// texture2DGradARB`, then `textureInst(...)`) reaches the front end with the
+// name intact unless the body is rewritten too. Only the replacement text
+// after the macro name (and a function-like macro's parameter list) is
+// scanned; a continued directive is one body; comments in it are left alone.
+bool replaceDefineBodyIdentifier(std::string& src,
+                                 std::string_view from,
+                                 std::string_view to) {
+    bool didReplace = false;
+    std::size_t lineStart = 0;
+    while (lineStart < src.size()) {
+        std::size_t eol = src.find('\n', lineStart);
+        if (eol == std::string::npos) {
+            eol = src.size();
+        }
+        while (eol < src.size() && eol > lineStart && src[eol - 1] == '\\') {
+            eol = src.find('\n', eol + 1);
+            if (eol == std::string::npos) {
+                eol = src.size();
+            }
+        }
+        std::size_t i = lineStart;
+        auto skipBlanks = [&]() {
+            while (i < eol && (src[i] == ' ' || src[i] == '\t')) {
+                ++i;
+            }
+        };
+        skipBlanks();
+        bool isDefine = false;
+        if (i < eol && src[i] == '#') {
+            ++i;
+            skipBlanks();
+            if (src.compare(i, 6, "define") == 0 && i + 6 < eol &&
+                (src[i + 6] == ' ' || src[i + 6] == '\t')) {
+                i += 6;
+                isDefine = true;
+            }
+        }
+        if (!isDefine) {
+            lineStart = eol + 1;
+            continue;
+        }
+        skipBlanks();
+        while (i < eol && isIdentChar(src[i])) {
+            ++i;
+        }
+        if (i < eol && src[i] == '(') {
+            while (i < eol && src[i] != ')') {
+                ++i;
+            }
+            if (i < eol) {
+                ++i;
+            }
+        }
+        while (i < eol) {
+            if (src.compare(i, 2, "//") == 0) {
+                break;
+            }
+            if (src.compare(i, 2, "/*") == 0) {
+                const std::size_t close = src.find("*/", i + 2);
+                if (close == std::string::npos || close + 2 > eol) {
+                    break;
+                }
+                i = close + 2;
+                continue;
+            }
+            if (src.compare(i, from.size(), from) == 0) {
+                const bool leftOk = (i == 0) || !isIdentChar(src[i - 1]);
+                const std::size_t end = i + from.size();
+                const bool rightOk =
+                    (end >= src.size()) || !isIdentChar(src[end]);
+                if (leftOk && rightOk) {
+                    src.replace(i, from.size(), to);
+                    eol = eol + to.size() - from.size();
+                    i += to.size();
+                    didReplace = true;
+                    continue;
+                }
+            }
+            ++i;
+        }
+        lineStart = eol + 1;
+    }
+    return didReplace;
+}
+
 std::size_t findCodeFunctionIdentifier(const std::string& src,
                                        std::string_view name,
                                        std::size_t pos = 0) {
@@ -885,6 +973,121 @@ static const GpuShader4TextureAlias kGpuShader4TextureAliases[] = {
     {"texture2D", "texture"},
     {"texture3D", "texture"},
     {"textureCube", "texture"},
+};
+
+// GL_ARB_shader_texture_lod: the ARB-suffixed gradient entry points are the
+// core textureGrad / textureProjGrad family (the plain *Lod names the extension
+// makes fragment-legal already reach textureLod through the legacy alias path).
+// glslang declares this family only when it is not targeting SPIR-V, so the
+// rewriter maps the names the way it maps GL_EXT_gpu_shader4's legacy names;
+// applied only under the extension's directive.
+static const GpuShader4TextureAlias kShaderTextureLodAliases[] = {
+    {"texture1DGradARB", "textureGrad"},
+    {"texture1DProjGradARB", "textureProjGrad"},
+    {"texture2DGradARB", "textureGrad"},
+    {"texture2DProjGradARB", "textureProjGrad"},
+    {"texture3DGradARB", "textureGrad"},
+    {"texture3DProjGradARB", "textureProjGrad"},
+    {"textureCubeGradARB", "textureGrad"},
+    {"texture2DRectGradARB", "textureGrad"},
+    {"texture2DRectProjGradARB", "textureProjGrad"},
+};
+
+// The shadow forms -- the plain shadow*Lod names the extension admits in
+// fragment shaders and the shadow*GradARB names -- return vec4 where the core
+// functions return float; helpers restore that shape, and the translator
+// widens the comparison per GL_DEPTH_TEXTURE_MODE when it sees the wrapper.
+static const GpuShader4ShadowWrapper kShaderTextureLodShadowWrappers[] = {
+    {
+        "shadow1DLod",
+        "appgl_tex_lod_shadow1DLod",
+        "vec4 appgl_tex_lod_shadow1DLod(sampler1DShadow s, vec3 p, float lod) {\n"
+        "    return vec4(vec3(textureLod(s, p, lod)), 1.0);\n"
+        "}\n",
+        nullptr,
+        false,
+    },
+    {
+        "shadow1DProjLod",
+        "appgl_tex_lod_shadow1DProjLod",
+        "vec4 appgl_tex_lod_shadow1DProjLod(sampler1DShadow s, vec4 p, float lod) {\n"
+        "    return vec4(vec3(textureProjLod(s, p, lod)), 1.0);\n"
+        "}\n",
+        nullptr,
+        false,
+    },
+    {
+        "shadow2DLod",
+        "appgl_tex_lod_shadow2DLod",
+        "vec4 appgl_tex_lod_shadow2DLod(sampler2DShadow s, vec3 p, float lod) {\n"
+        "    return vec4(vec3(textureLod(s, p, lod)), 1.0);\n"
+        "}\n",
+        nullptr,
+        false,
+    },
+    {
+        "shadow2DProjLod",
+        "appgl_tex_lod_shadow2DProjLod",
+        "vec4 appgl_tex_lod_shadow2DProjLod(sampler2DShadow s, vec4 p, float lod) {\n"
+        "    return vec4(vec3(textureProjLod(s, p, lod)), 1.0);\n"
+        "}\n",
+        nullptr,
+        false,
+    },
+    {
+        "shadow1DGradARB",
+        "appgl_tex_lod_shadow1DGradARB",
+        "vec4 appgl_tex_lod_shadow1DGradARB(sampler1DShadow s, vec3 p, float dx, float dy) {\n"
+        "    return vec4(vec3(textureGrad(s, p, dx, dy)), 1.0);\n"
+        "}\n",
+        nullptr,
+        false,
+    },
+    {
+        "shadow1DProjGradARB",
+        "appgl_tex_lod_shadow1DProjGradARB",
+        "vec4 appgl_tex_lod_shadow1DProjGradARB(sampler1DShadow s, vec4 p, float dx, float dy) {\n"
+        "    return vec4(vec3(textureProjGrad(s, p, dx, dy)), 1.0);\n"
+        "}\n",
+        nullptr,
+        false,
+    },
+    {
+        "shadow2DGradARB",
+        "appgl_tex_lod_shadow2DGradARB",
+        "vec4 appgl_tex_lod_shadow2DGradARB(sampler2DShadow s, vec3 p, vec2 dx, vec2 dy) {\n"
+        "    return vec4(vec3(textureGrad(s, p, dx, dy)), 1.0);\n"
+        "}\n",
+        nullptr,
+        false,
+    },
+    {
+        "shadow2DProjGradARB",
+        "appgl_tex_lod_shadow2DProjGradARB",
+        "vec4 appgl_tex_lod_shadow2DProjGradARB(sampler2DShadow s, vec4 p, vec2 dx, vec2 dy) {\n"
+        "    return vec4(vec3(textureProjGrad(s, p, dx, dy)), 1.0);\n"
+        "}\n",
+        nullptr,
+        false,
+    },
+    {
+        "shadow2DRectGradARB",
+        "appgl_tex_lod_shadow2DRectGradARB",
+        "vec4 appgl_tex_lod_shadow2DRectGradARB(sampler2DRectShadow s, vec3 p, vec2 dx, vec2 dy) {\n"
+        "    return vec4(vec3(textureGrad(s, p, dx, dy)), 1.0);\n"
+        "}\n",
+        nullptr,
+        false,
+    },
+    {
+        "shadow2DRectProjGradARB",
+        "appgl_tex_lod_shadow2DRectProjGradARB",
+        "vec4 appgl_tex_lod_shadow2DRectProjGradARB(sampler2DRectShadow s, vec4 p, vec2 dx, vec2 dy) {\n"
+        "    return vec4(vec3(textureProjGrad(s, p, dx, dy)), 1.0);\n"
+        "}\n",
+        nullptr,
+        false,
+    },
 };
 
 bool startsWith(std::string_view text, std::string_view prefix) {
@@ -3817,6 +4020,10 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         isGeometry && !isArbGeometryShader4LinkView;
     const bool hasGpuShader4Directive =
         result.source.find("GL_EXT_gpu_shader4") != std::string::npos;
+    // The directive scan, not a substring test: a source that must fail to
+    // compile can still spell the extension's name in a comment.
+    const bool hasShaderTextureLodDirective =
+        hasExtensionDirective(result.source, "GL_ARB_shader_texture_lod");
     const bool legacyColorBuiltinsLegal =
         isArbGeometryStage || usesLegacyColorBuiltinProfile(result.source);
 
@@ -4561,6 +4768,34 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                                               alias.legacyName,
                                               alias.coreName) ||
                 didGpuShader4TextureAliasFixup;
+        }
+    }
+    if (hasShaderTextureLodDirective) {
+        // Both replacers: the corpus names these functions through #define
+        // bodies as often as at call sites.
+        for (const auto& wrapper : kShaderTextureLodShadowWrappers) {
+            if (!containsIdentifier(result.source, wrapper.legacyName)) {
+                continue;
+            }
+            const bool inCode = replaceCodeIdentifier(
+                result.source, wrapper.legacyName, wrapper.helperName);
+            const bool inMacro = replaceDefineBodyIdentifier(
+                result.source, wrapper.legacyName, wrapper.helperName);
+            if (inCode || inMacro) {
+                gpuShader4ShadowPreamble.append(wrapper.commonSource);
+                didGpuShader4ShadowFixup = true;
+            }
+        }
+        for (const auto& alias : kShaderTextureLodAliases) {
+            if (!containsIdentifier(result.source, alias.legacyName)) {
+                continue;
+            }
+            const bool inCode = replaceCodeIdentifier(
+                result.source, alias.legacyName, alias.coreName);
+            const bool inMacro = replaceDefineBodyIdentifier(
+                result.source, alias.legacyName, alias.coreName);
+            didGpuShader4TextureAliasFixup =
+                inCode || inMacro || didGpuShader4TextureAliasFixup;
         }
     }
     const bool legacyTextureAliasPath =
