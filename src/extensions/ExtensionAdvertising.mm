@@ -201,6 +201,17 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-amd-conservative-depth",
             "APPGL_ADVERTISE_AMD_CONSERVATIVE_DEPTH",
             true),
+        // Default TRUE: pure advertisement of the GLSL 1.10-era name for
+        // multiple colour outputs (gl_FragData[], glDrawBuffers), which the
+        // implementation has always provided; the front end lacks the name
+        // and the preamble machinery defines its macro and accepts its
+        // directives. The flag keeps de-advertisement measurable on the same
+        // binary.
+        resolveAdvertisingFlag(
+            "GL_ARB_draw_buffers",
+            "advertise-arb-draw-buffers",
+            "APPGL_ADVERTISE_ARB_DRAW_BUFFERS",
+            true),
     }};
     return snapshot;
 }
