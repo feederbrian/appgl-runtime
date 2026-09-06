@@ -138,6 +138,17 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-shader-atomic-counter-ops",
             "APPGL_ADVERTISE_ARB_SHADER_ATOMIC_COUNTER_OPS",
             true),
+        // Default TRUE: the front end knows the extension's float16 types
+        // and built-ins (its table registers them for desktop profiles from
+        // GLSL 4.50), and the compat rewriter raises any source that enables
+        // the extension below 4.50 to that floor, so the corpus written at
+        // `#version 400` against the extension compiles. The flag keeps
+        // de-advertisement measurable on the same binary.
+        resolveAdvertisingFlag(
+            "GL_AMD_gpu_shader_half_float",
+            "advertise-amd-gpu-shader-half-float",
+            "APPGL_ADVERTISE_AMD_GPU_SHADER_HALF_FLOAT",
+            true),
     }};
     return snapshot;
 }

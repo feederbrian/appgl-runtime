@@ -4163,6 +4163,17 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             !containsIdentifier(versionLine, "es") &&
             (hasExtensionDirective(result.source, "GL_ARB_shader_atomic_counters") ||
              hasExtensionDirective(result.source, "GL_ARB_shader_atomic_counter_ops"));
+        // A source that enables GL_AMD_gpu_shader_half_float below GLSL 4.50
+        // cannot compile through the front end at its own version: the
+        // front end registers its float16 types and built-ins for desktop
+        // profiles from 4.50 only, while the corpus written against the
+        // extension declares `#version 400`. Raise to 4.50 -- keyed on the
+        // `#extension` directive, the only place these sources name the
+        // extension. ES sources are left alone.
+        const bool needsHalfFloatFloor =
+            versionNumber > 0 && versionNumber < 450 &&
+            !containsIdentifier(versionLine, "es") &&
+            hasExtensionDirective(result.source, "GL_AMD_gpu_shader_half_float");
         const bool needsFloorUpgrade =
             versionNumber > 0 &&
             ((versionNumber < 140 && !isCompat) ||
@@ -4170,7 +4181,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
              (hasGpuShader4Directive && versionNumber < 150) ||
              (needsExplicitLocationPreamble && versionNumber < 330) ||
              needsLineContinuationFloor || needsComputeFloor ||
-             needsAtomicCounterFloor);
+             needsAtomicCounterFloor || needsHalfFloatFloor);
         if (needsFloorUpgrade) {
             legacy.upgradedVersion = true;
             // Glslang exposes preprocessor line continuations to its Vulkan
@@ -4179,10 +4190,12 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             // when legacy colors and a continued directive occur together;
             // ordinary legacy inputs continue to use the 3.30 floor.
             const std::string_view replacement =
-                (needsLineContinuationFloor || needsComputeFloor ||
-                 needsAtomicCounterFloor)
-                    ? "#version 420 core"
-                    : "#version 330 core";
+                needsHalfFloatFloor
+                    ? "#version 450 core"
+                    : (needsLineContinuationFloor || needsComputeFloor ||
+                       needsAtomicCounterFloor)
+                          ? "#version 420 core"
+                          : "#version 330 core";
             const std::size_t lineLen = versionEol - versionStart;
             result.source.replace(versionStart, lineLen, replacement);
             versionEol = versionStart + replacement.size();
