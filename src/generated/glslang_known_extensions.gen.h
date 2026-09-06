@@ -167,6 +167,7 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_KHR_shader_subgroup_shuffle",
     "GL_KHR_shader_subgroup_shuffle_relative",
     "GL_KHR_shader_subgroup_vote",
+    "GL_MESA_shader_integer_functions",
     "GL_NVX_multiview_per_view_attributes",
     "GL_NV_cluster_acceleration_structure",
     "GL_NV_compute_shader_derivatives",
@@ -219,6 +220,6 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_QCOM_image_processing2",
     "GL_QCOM_tile_shading",
 };
-inline constexpr std::size_t kGlslangKnownExtensionCount = 212;
+inline constexpr std::size_t kGlslangKnownExtensionCount = 213;
 
 }  // namespace appgl

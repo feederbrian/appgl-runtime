@@ -1,5 +1,5 @@
 diff --git a/glslang/MachineIndependent/Constant.cpp b/glslang/MachineIndependent/Constant.cpp
-index d6528b7..204aaf2 100644
+index d6528b7..4483c93 100644
 --- a/glslang/MachineIndependent/Constant.cpp
 +++ b/glslang/MachineIndependent/Constant.cpp
 @@ -344,11 +344,17 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TIntermTyped* right
@@ -128,7 +128,86 @@ index d6528b7..204aaf2 100644
  
      default:
          assert(componentWise);
-@@ -818,14 +905,26 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+@@ -700,6 +787,78 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+         case EOpBitwiseNot:
+             newConstArray[i] = ~unionArray[i];
+             break;
++        // [appgl-local] The GLSL 4.00 integer built-ins on 32-bit int/uint
++        // operands. bitCount, findLSB and findMSB return int for both operand
++        // types; bitfieldReverse keeps the operand's type. A wider or narrower
++        // integer operand is not folded.
++        case EOpBitCount: {
++            if (unionArray[i].getType() != EbtInt && unionArray[i].getType() != EbtUint)
++                return nullptr;
++            uint32_t v = unionArray[i].getType() == EbtUint
++                             ? unionArray[i].getUConst()
++                             : static_cast<uint32_t>(unionArray[i].getIConst());
++            int count = 0;
++            for (; v != 0u; v &= v - 1u)
++                ++count;
++            newConstArray[i].setIConst(count);
++            break;
++        }
++        case EOpBitFieldReverse: {
++            if (unionArray[i].getType() != EbtInt && unionArray[i].getType() != EbtUint)
++                return nullptr;
++            const bool isUnsigned = unionArray[i].getType() == EbtUint;
++            uint32_t v = isUnsigned ? unionArray[i].getUConst()
++                                    : static_cast<uint32_t>(unionArray[i].getIConst());
++            uint32_t r = 0u;
++            for (int b = 0; b < 32; ++b) {
++                r = (r << 1) | (v & 1u);
++                v >>= 1;
++            }
++            if (isUnsigned)
++                newConstArray[i].setUConst(r);
++            else
++                newConstArray[i].setIConst(static_cast<int>(r));
++            break;
++        }
++        case EOpFindLSB: {
++            if (unionArray[i].getType() != EbtInt && unionArray[i].getType() != EbtUint)
++                return nullptr;
++            const uint32_t v = unionArray[i].getType() == EbtUint
++                                   ? unionArray[i].getUConst()
++                                   : static_cast<uint32_t>(unionArray[i].getIConst());
++            int index = -1;
++            for (int b = 0; b < 32; ++b) {
++                if (v & (1u << b)) {
++                    index = b;
++                    break;
++                }
++            }
++            newConstArray[i].setIConst(index);
++            break;
++        }
++        case EOpFindMSB: {
++            // Unsigned: the highest set bit. Signed: the highest set bit of a
++            // non-negative value, the highest clear bit of a negative one; 0
++            // and -1 have neither and give -1.
++            if (unionArray[i].getType() != EbtInt && unionArray[i].getType() != EbtUint)
++                return nullptr;
++            uint32_t v;
++            if (unionArray[i].getType() == EbtUint) {
++                v = unionArray[i].getUConst();
++            } else {
++                const int s = unionArray[i].getIConst();
++                v = static_cast<uint32_t>(s < 0 ? ~s : s);
++            }
++            int index = -1;
++            for (int b = 31; b >= 0; --b) {
++                if (v & (1u << b)) {
++                    index = b;
++                    break;
++                }
++            }
++            newConstArray[i].setIConst(index);
++            break;
++        }
+         case EOpRadians:
+             newConstArray[i].setDConst(unionArray[i].getDConst() * pi / 180.0);
+             break;
+@@ -818,14 +977,26 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
          case EOpConstructReference:
              newConstArray[i].setU64Const(unionArray[i].getU64Const()); break;
  
@@ -157,17 +236,19 @@ index d6528b7..204aaf2 100644
  
          case EOpFloatBitsToInt:
          case EOpFloatBitsToUint:
-@@ -881,6 +980,9 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
+@@ -881,6 +1052,11 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
      case EOpMix:
      case EOpMod:
      case EOpClamp:
 +    case EOpMin3:
 +    case EOpMax3:
 +    case EOpMid3:
++    case EOpBitfieldExtract:
++    case EOpBitfieldInsert:
      case EOpLessThan:
      case EOpGreaterThan:
      case EOpLessThanEqual:
-@@ -1030,6 +1132,123 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
+@@ -1030,6 +1206,123 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
                  default: assert(false && "Default missing");
                  }
                  break;
@@ -291,8 +372,70 @@ index d6528b7..204aaf2 100644
              case EOpClamp:
                  switch(children[0]->getAsTyped()->getBasicType()) {
                  case EbtFloat16:
+@@ -1076,6 +1369,61 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
+                 default: assert(false && "Default missing");
+                 }
+                 break;
++            case EOpBitfieldExtract: {
++                // [appgl-local] value[comp] with a scalar offset and width. A
++                // signed result is sign-extended from the field's top bit; a
++                // zero width gives 0. A field outside 32 bits is undefined by
++                // the specification and is left unfolded.
++                const int offset = childConstUnions[1][0].getIConst();
++                const int bits = childConstUnions[2][0].getIConst();
++                if (offset < 0 || bits < 0 || offset + bits > 32)
++                    return aggrNode;
++                const uint32_t mask = bits >= 32 ? 0xFFFFFFFFu : ((1u << bits) - 1u);
++                switch (children[0]->getAsTyped()->getBasicType()) {
++                case EbtUint: {
++                    const uint32_t v = childConstUnions[0][arg0comp].getUConst();
++                    newConstArray[comp].setUConst(bits == 0 ? 0u : (v >> offset) & mask);
++                    break;
++                }
++                case EbtInt: {
++                    const uint32_t v = static_cast<uint32_t>(childConstUnions[0][arg0comp].getIConst());
++                    uint32_t field = bits == 0 ? 0u : (v >> offset) & mask;
++                    if (bits > 0 && bits < 32 && (field & (1u << (bits - 1))) != 0u)
++                        field |= ~mask;
++                    newConstArray[comp].setIConst(static_cast<int>(field));
++                    break;
++                }
++                default:
++                    return aggrNode;
++                }
++                break;
++            }
++            case EOpBitfieldInsert: {
++                // [appgl-local] base[comp] with insert[comp]'s low `bits` bits
++                // placed at `offset`; a zero width returns base unchanged.
++                const int offset = childConstUnions[2][0].getIConst();
++                const int bits = childConstUnions[3][0].getIConst();
++                if (offset < 0 || bits < 0 || offset + bits > 32)
++                    return aggrNode;
++                const uint32_t mask = bits == 0 ? 0u : (bits >= 32 ? 0xFFFFFFFFu : ((1u << bits) - 1u)) << offset;
++                switch (children[0]->getAsTyped()->getBasicType()) {
++                case EbtUint: {
++                    const uint32_t base = childConstUnions[0][arg0comp].getUConst();
++                    const uint32_t insert = childConstUnions[1][arg1comp].getUConst();
++                    newConstArray[comp].setUConst((base & ~mask) | ((insert << offset) & mask));
++                    break;
++                }
++                case EbtInt: {
++                    const uint32_t base = static_cast<uint32_t>(childConstUnions[0][arg0comp].getIConst());
++                    const uint32_t insert = static_cast<uint32_t>(childConstUnions[1][arg1comp].getIConst());
++                    newConstArray[comp].setIConst(static_cast<int>((base & ~mask) | ((insert << offset) & mask)));
++                    break;
++                }
++                default:
++                    return aggrNode;
++                }
++                break;
++            }
+             case EOpLessThan:
+                 newConstArray[comp].setBConst(childConstUnions[0][arg0comp] < childConstUnions[1][arg1comp]);
+                 break;
 diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
-index d4f87a4..7e2133c 100644
+index d4f87a4..54118f1 100644
 --- a/glslang/MachineIndependent/Initialize.cpp
 +++ b/glslang/MachineIndependent/Initialize.cpp
 @@ -1335,7 +1335,11 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
@@ -427,8 +570,47 @@ index d4f87a4..7e2133c 100644
          snprintf(builtInConstant, maxSize, "const int gl_MaxCullDistances = %d;",                resources.maxCullDistances);
          s.append(builtInConstant);
          snprintf(builtInConstant, maxSize, "const int gl_MaxCombinedClipAndCullDistances = %d;", resources.maxCombinedClipAndCullDistances);
+@@ -9510,16 +9563,16 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+ 
+         // E_GL_ARB_gpu_shader5/E_GL_NV_gpu_shader5 
+         if (profile != EEsProfile && version < 400) {
+-            symbolTable.setFunctionExtensions("bitfieldExtract", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
+-            symbolTable.setFunctionExtensions("bitfieldInsert", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
+-            symbolTable.setFunctionExtensions("bitfieldReverse", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
+-            symbolTable.setFunctionExtensions("bitCount", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
+-            symbolTable.setFunctionExtensions("findLSB", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
+-            symbolTable.setFunctionExtensions("findMSB", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
+-            symbolTable.setFunctionExtensions("uaddCarry", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
+-            symbolTable.setFunctionExtensions("usubBorrow", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
+-            symbolTable.setFunctionExtensions("umulExtended", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
+-            symbolTable.setFunctionExtensions("imulExtended", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
++            symbolTable.setFunctionExtensions("bitfieldExtract", Num_AEP_core_integer_functions, AEP_core_integer_functions);
++            symbolTable.setFunctionExtensions("bitfieldInsert", Num_AEP_core_integer_functions, AEP_core_integer_functions);
++            symbolTable.setFunctionExtensions("bitfieldReverse", Num_AEP_core_integer_functions, AEP_core_integer_functions);
++            symbolTable.setFunctionExtensions("bitCount", Num_AEP_core_integer_functions, AEP_core_integer_functions);
++            symbolTable.setFunctionExtensions("findLSB", Num_AEP_core_integer_functions, AEP_core_integer_functions);
++            symbolTable.setFunctionExtensions("findMSB", Num_AEP_core_integer_functions, AEP_core_integer_functions);
++            symbolTable.setFunctionExtensions("uaddCarry", Num_AEP_core_integer_functions, AEP_core_integer_functions);
++            symbolTable.setFunctionExtensions("usubBorrow", Num_AEP_core_integer_functions, AEP_core_integer_functions);
++            symbolTable.setFunctionExtensions("umulExtended", Num_AEP_core_integer_functions, AEP_core_integer_functions);
++            symbolTable.setFunctionExtensions("imulExtended", Num_AEP_core_integer_functions, AEP_core_integer_functions);
+             symbolTable.setFunctionExtensions("interpolateAtCentroid", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
+             symbolTable.setFunctionExtensions("interpolateAtSample", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
+             symbolTable.setFunctionExtensions("interpolateAtOffset", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
+diff --git a/glslang/MachineIndependent/Intermediate.cpp b/glslang/MachineIndependent/Intermediate.cpp
+index 68e57e3..7479f5c 100644
+--- a/glslang/MachineIndependent/Intermediate.cpp
++++ b/glslang/MachineIndependent/Intermediate.cpp
+@@ -1582,6 +1582,7 @@ bool TIntermediate::canImplicitlyPromote(TBasicType from, TBasicType to, TOperat
+             case EbtInt:
+                 return version >= 400 || getSource() == EShSourceHlsl || 
+ 						IsRequestedExtension(E_GL_ARB_gpu_shader5) ||
++						IsRequestedExtension(E_GL_MESA_shader_integer_functions) ||
+ 						numericFeatures.contains(TNumericFeatures::nv_gpu_shader5_types);
+             case EbtBool:
+                 return getSource() == EShSourceHlsl;
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..4ffa712 100644
+index 99771e1..5889bfa 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -1239,7 +1239,23 @@ TFunction* TParseContext::handleFunctionDeclarator(const TSourceLoc& loc, TFunct
@@ -532,7 +714,17 @@ index 99771e1..4ffa712 100644
              if (qualifier.layoutBinding >= (unsigned int)resources.maxAtomicCounterBindings) {
                  error(loc, "atomic_uint binding is too large; see gl_MaxAtomicCounterBindings", "binding", "");
                  return;
-@@ -10411,6 +10467,32 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -8268,7 +8324,8 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
+     else if (version < 400) {
+         bool needfindFunction400 = extensionTurnedOn(E_GL_ARB_gpu_shader_fp64)
+                                   || extensionTurnedOn(E_GL_ARB_gpu_shader5)
+-                                  || extensionTurnedOn(E_GL_NV_gpu_shader5);
++                                  || extensionTurnedOn(E_GL_NV_gpu_shader5)
++                                  || extensionTurnedOn(E_GL_MESA_shader_integer_functions);
+         function = needfindFunction400 ? findFunction400(loc, call, builtIn) : findFunction120(loc, call, builtIn);
+     }
+     else if (explicitTypesEnabled)
+@@ -10411,6 +10468,32 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
          memberQualifier.storage = currentBlockQualifier.storage;
          globalQualifierFixCheck(memberLoc, memberQualifier);
@@ -581,7 +773,7 @@ index 7a0433c..f60eb1d 100644
  // Set binding base for given resource type
  void TShader::setShiftBinding(TResourceType res, unsigned int base) {
 diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
-index ce705a3..3840eab 100644
+index ce705a3..4a0db12 100644
 --- a/glslang/MachineIndependent/Versions.cpp
 +++ b/glslang/MachineIndependent/Versions.cpp
 @@ -212,7 +212,7 @@ void TParseVersions::initializeExtensionBehavior()
@@ -593,26 +785,28 @@ index ce705a3..3840eab 100644
      extensionBehavior[E_GL_ARB_post_depth_coverage]          = EBhDisable;
      extensionBehavior[E_GL_ARB_shader_viewport_layer_array]  = EBhDisable;
      extensionBehavior[E_GL_ARB_fragment_shader_interlock]    = EBhDisable;
-@@ -221,6 +221,7 @@ void TParseVersions::initializeExtensionBehavior()
+@@ -221,6 +221,8 @@ void TParseVersions::initializeExtensionBehavior()
      extensionBehavior[E_GL_ARB_sample_shading]               = EBhDisable;
      extensionBehavior[E_GL_ARB_shader_bit_encoding]          = EBhDisable;
      extensionBehavior[E_GL_ARB_shader_image_size]            = EBhDisable;
 +    extensionBehavior[E_GL_ARB_shader_precision]             = EBhDisable;
++    extensionBehavior[E_GL_MESA_shader_integer_functions]    = EBhDisable;
      extensionBehavior[E_GL_ARB_shader_storage_buffer_object] = EBhDisable;
      extensionBehavior[E_GL_ARB_shading_language_packing]     = EBhDisable;
      extensionBehavior[E_GL_ARB_texture_query_lod]            = EBhDisable;
-@@ -520,8 +521,9 @@ void TParseVersions::getPreamble(std::string& preamble)
+@@ -520,8 +522,10 @@ void TParseVersions::getPreamble(std::string& preamble)
              "#define GL_ARB_shader_stencil_export 1\n"
              "#define GL_ARB_sample_shading 1\n"
              "#define GL_ARB_shader_image_size 1\n"
 +            "#define GL_ARB_shader_precision 1\n"
++            "#define GL_MESA_shader_integer_functions 1\n"
              "#define GL_ARB_shading_language_packing 1\n"
 -//            "#define GL_ARB_cull_distance 1\n"    // present for 4.5, but need extension control over block members
 +            "#define GL_ARB_cull_distance 1\n"    // AppGL Sprint 15 Day 19 (CKPT192): emit the preprocessor define so `#ifdef GL_ARB_cull_distance` blocks compile.
              "#define GL_ARB_post_depth_coverage 1\n"
              "#define GL_ARB_fragment_shader_interlock 1\n"
              "#define GL_ARB_uniform_buffer_object 1\n"
-@@ -1132,6 +1134,27 @@ void TParseVersions::updateExtensionBehavior(const char* extension, TExtensionBe
+@@ -1132,6 +1136,27 @@ void TParseVersions::updateExtensionBehavior(const char* extension, TExtensionBe
                  iter->second = behavior;
          }
      } else {
@@ -641,7 +835,7 @@ index ce705a3..3840eab 100644
          auto iter = extensionBehavior.find(TString(extension));
          if (iter == extensionBehavior.end()) {
 diff --git a/glslang/MachineIndependent/Versions.h b/glslang/MachineIndependent/Versions.h
-index bb17dc9..3c45afb 100644
+index bb17dc9..39aa48e 100644
 --- a/glslang/MachineIndependent/Versions.h
 +++ b/glslang/MachineIndependent/Versions.h
 @@ -149,7 +149,7 @@ const char* const E_GL_ARB_shader_ballot                = "GL_ARB_shader_ballot"
@@ -653,24 +847,32 @@ index bb17dc9..3c45afb 100644
  const char* const E_GL_ARB_post_depth_coverage          = "GL_ARB_post_depth_coverage";
  const char* const E_GL_ARB_shader_viewport_layer_array  = "GL_ARB_shader_viewport_layer_array";
  const char* const E_GL_ARB_fragment_shader_interlock    = "GL_ARB_fragment_shader_interlock";
-@@ -158,6 +158,7 @@ const char* const E_GL_ARB_uniform_buffer_object        = "GL_ARB_uniform_buffer
+@@ -158,6 +158,8 @@ const char* const E_GL_ARB_uniform_buffer_object        = "GL_ARB_uniform_buffer
  const char* const E_GL_ARB_sample_shading               = "GL_ARB_sample_shading";
  const char* const E_GL_ARB_shader_bit_encoding          = "GL_ARB_shader_bit_encoding";
  const char* const E_GL_ARB_shader_image_size            = "GL_ARB_shader_image_size";
 +const char* const E_GL_ARB_shader_precision             = "GL_ARB_shader_precision";
++const char* const E_GL_MESA_shader_integer_functions    = "GL_MESA_shader_integer_functions";
  const char* const E_GL_ARB_shader_storage_buffer_object = "GL_ARB_shader_storage_buffer_object";
  const char* const E_GL_ARB_shading_language_packing     = "GL_ARB_shading_language_packing";
  const char* const E_GL_ARB_texture_query_lod            = "GL_ARB_texture_query_lod";
-@@ -390,6 +391,13 @@ const int Num_AEP_gpu_shader5 = sizeof(AEP_gpu_shader5)/sizeof(AEP_gpu_shader5[0
+@@ -390,6 +392,20 @@ const int Num_AEP_gpu_shader5 = sizeof(AEP_gpu_shader5)/sizeof(AEP_gpu_shader5[0
  const char* const AEP_core_gpu_shader5[] = { E_GL_ARB_gpu_shader5, E_GL_NV_gpu_shader5};
  const int Num_AEP_core_gpu_shader5 = sizeof(AEP_core_gpu_shader5)/sizeof(AEP_core_gpu_shader5[0]);
  
-+// [appgl-local] The extensions that admit frexp/ldexp below desktop 4.00. Today the same
-+// two names as AEP_core_gpu_shader5; kept as its own array so an extension that admits
-+// frexp/ldexp without admitting fma (GL_MESA_shader_integer_functions) can be added here
-+// without widening the 20+ other consumers of AEP_core_gpu_shader5.
-+const char* const AEP_core_frexp_ldexp[] = { E_GL_ARB_gpu_shader5, E_GL_NV_gpu_shader5 };
++// [appgl-local] The extensions that admit frexp/ldexp below desktop 4.00: the two
++// gpu_shader5 names plus GL_MESA_shader_integer_functions, which admits frexp/ldexp
++// without admitting fma. Its own array, so the 20+ other consumers of
++// AEP_core_gpu_shader5 are not widened.
++const char* const AEP_core_frexp_ldexp[] = { E_GL_ARB_gpu_shader5, E_GL_NV_gpu_shader5, E_GL_MESA_shader_integer_functions };
 +const int Num_AEP_core_frexp_ldexp = sizeof(AEP_core_frexp_ldexp)/sizeof(AEP_core_frexp_ldexp[0]);
++
++// [appgl-local] The extensions that admit the GLSL 4.00 integer built-ins (bitfieldExtract,
++// bitfieldInsert, bitfieldReverse, bitCount, findLSB, findMSB, uaddCarry, usubBorrow,
++// umulExtended, imulExtended) below desktop 4.00. GL_MESA_shader_integer_functions admits
++// these without admitting interpolateAt*, textureGather* or the precise/sample qualifiers.
++const char* const AEP_core_integer_functions[] = { E_GL_ARB_gpu_shader5, E_GL_NV_gpu_shader5, E_GL_MESA_shader_integer_functions };
++const int Num_AEP_core_integer_functions = sizeof(AEP_core_integer_functions)/sizeof(AEP_core_integer_functions[0]);
 +
  const char* const AEP_primitive_bounding_box[] = { E_GL_EXT_primitive_bounding_box, E_GL_OES_primitive_bounding_box };
  const int Num_AEP_primitive_bounding_box = sizeof(AEP_primitive_bounding_box)/sizeof(AEP_primitive_bounding_box[0]);

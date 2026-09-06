@@ -180,6 +180,17 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-shader-texture-lod",
             "APPGL_ADVERTISE_ARB_SHADER_TEXTURE_LOD",
             true),
+        // Default TRUE: the front end admits the GLSL 4.00 integer built-ins,
+        // frexp/ldexp, the int->uint implicit conversion and the 4.00
+        // overload rules at GLSL 1.30 under this name, and folds the pure
+        // integer built-ins in constant expressions; the operations
+        // themselves already translate for GLSL 4.00 sources. The flag keeps
+        // de-advertisement measurable on the same binary.
+        resolveAdvertisingFlag(
+            "GL_MESA_shader_integer_functions",
+            "advertise-mesa-shader-integer-functions",
+            "APPGL_ADVERTISE_MESA_SHADER_INTEGER_FUNCTIONS",
+            true),
     }};
     return snapshot;
 }
