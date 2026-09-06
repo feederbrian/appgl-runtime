@@ -222,6 +222,17 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-fragment-layer-viewport",
             "APPGL_ADVERTISE_ARB_FRAGMENT_LAYER_VIEWPORT",
             true),
+        // Default TRUE: the front end registers the name and admits every
+        // enhanced-layouts feature (component, block-member locations and
+        // offsets, xfb qualifiers, compile-time-constant layout ids) at
+        // GLSL 4.40 or under the extension; the linker and the translator
+        // already consume the qualifiers for 4.40+ sources. The flag keeps
+        // de-advertisement measurable on the same binary.
+        resolveAdvertisingFlag(
+            "GL_ARB_enhanced_layouts",
+            "advertise-arb-enhanced-layouts",
+            "APPGL_ADVERTISE_ARB_ENHANCED_LAYOUTS",
+            true),
     }};
     return snapshot;
 }
