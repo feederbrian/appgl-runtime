@@ -97,6 +97,11 @@ public:
 
     static std::size_t extensionCount();
     static const char* extensionAt(std::size_t index);
+    // SPIR-V extensions (GL_NUM_SPIR_V_EXTENSIONS / GL_SPIR_V_EXTENSIONS): the
+    // SPIR-V counterparts of advertised GL extensions, so both lists move under
+    // one flag on one binary.
+    static std::size_t spirvExtensionCount();
+    static const char* spirvExtensionAt(std::size_t index);
     static const std::string& extensionString();
     static bool isExtensionActive(std::string_view extensionName);
 

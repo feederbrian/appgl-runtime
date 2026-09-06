@@ -54,7 +54,7 @@ SPIRV_CROSS_PIN="87f63716929710cb87e8e0c2574b2d28bdd841cc"
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree. Use once the fork remote is attached.
-GLSLANG_FORK_PIN="f162e29d74a4b844c013216c86ec32fab67b0a81"
+GLSLANG_FORK_PIN="59130c9d2066156040288eaa380999a07e75f240"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -71,8 +71,8 @@ GLSLANG_FORK_PIN="f162e29d74a4b844c013216c86ec32fab67b0a81"
 #                documentation and do NOT replay in isolation; the artifact that
 #                provably reproduces the tree is spirv-cross-ALL-vs-upstream.diff.
 #
-#   glslang      fork branch appgl-main @ f162e29d74a4b844c013216c86ec32fab67b0a81,
-#                14 commits on base dcf1aaa. Linear, so the 14 numbered patches DO
+#   glslang      fork branch appgl-main @ 59130c9d2066156040288eaa380999a07e75f240,
+#                15 commits on base dcf1aaa. Linear, so the 15 numbered patches DO
 #                replay and were verified to reproduce the fork tree exactly.
 #                ⚠ THE FORK REMOTE IS NOT YET ATTACHED. Until it is, this script
 #                still fetches Khronos at the base pin and applies the 8 patches
@@ -93,12 +93,13 @@ GLSLANG_PATCHES=(
     "glslang-0012-Preprocessor-accept-an-empty-argument-to-a-one-param.patch"
     "glslang-0013-Declare-imageSize-for-desktop-image-types-from-GLSL-.patch"
     "glslang-0014-Register-GL_ARB_shader_precision.patch"
+    "glslang-0015-Declare-and-fold-the-trinary-min-max-built-ins-where.patch"
 )
 
 # sha256 of each patched file, in the order listed. Verified post-application.
 GLSLANG_EXPECT=(
-    "glslang/MachineIndependent/Constant.cpp        231e6a0880f330bb99c929db6c1c3579c23c5e8b9ca5b0cdf8ad2f7633ce9738"
-    "glslang/MachineIndependent/Initialize.cpp      c23d1b7ecebaa94a87d6f329de456f802bc4329f7ce2d1bd92961b9bacc1f6b2"
+    "glslang/MachineIndependent/Constant.cpp        2f6b454ef6750143d6fadd2b6f3610f9ab739b41f3764db805212fb066efcb8a"
+    "glslang/MachineIndependent/Initialize.cpp      dcc3642f3a3e30dddf2eaf2854a0e62bf9c7f156c8eecb16caf7c01b8d419d9e"
     "glslang/MachineIndependent/ParseHelper.cpp     fee1f5c9dee832284c7add3a49346ca40b9f8b6dff96ea12a4ea2cfbee9e3472"
     "glslang/MachineIndependent/ShaderLang.cpp      0527d374e16189976e5a225d82f8c734c748d028e133c1ecf446442b99bd7095"
     "glslang/MachineIndependent/Versions.cpp        b3193fe18638064534d474a74d8bc671c76d7545f4896b1d3db07c717487e20f"

@@ -205,6 +205,10 @@ bool GLCapabilities::queryInteger(GLenum pname, GLint* out) const {
         *out = static_cast<GLint>(extensions::ExtensionRegistry::extensionCount());
         return true;
     }
+    if (pname == GL_NUM_SPIR_V_EXTENSIONS) {
+        *out = static_cast<GLint>(extensions::ExtensionRegistry::spirvExtensionCount());
+        return true;
+    }
     if (pname == GL_NUM_SHADING_LANGUAGE_VERSIONS) {
         *out = 1;
         return true;
@@ -279,6 +283,10 @@ bool GLCapabilities::queryInteger64(GLenum pname, GLint64* out) const {
     }
     if (pname == GL_NUM_EXTENSIONS) {
         *out = static_cast<GLint64>(extensions::ExtensionRegistry::extensionCount());
+        return true;
+    }
+    if (pname == GL_NUM_SPIR_V_EXTENSIONS) {
+        *out = static_cast<GLint64>(extensions::ExtensionRegistry::spirvExtensionCount());
         return true;
     }
     if (pname == GL_MAX_VIEWPORT_DIMS) {
@@ -953,9 +961,9 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     // GL 4.6 SPIR-V extension queries.  The SPIR-V extensions CTS test
     // (KHR-GL46.spirv_extensions.spirv_extensions_queries) calls
     // glGetIntegerv(GL_NUM_SPIR_V_EXTENSIONS) and then iterates with
-    // glGetStringi(GL_SPIR_V_EXTENSIONS, i).  Report 0 — AppGL does not
-    // consume SPIR-V shaders directly, so no SPIR-V extensions are exposed.
-    integerLimits_[GL_NUM_SPIR_V_EXTENSIONS] = 0;
+    // glGetStringi(GL_SPIR_V_EXTENSIONS, i). Both are served dynamically by
+    // ExtensionRegistry (the SPIR-V counterparts of advertised GL extensions),
+    // so the count is not a static limit here.
     integerLimits_[GL_NUM_SHADING_LANGUAGE_VERSIONS] = 1;
     // GL 3.0+ core: applications query the context version via
     // glGetIntegerv(GL_MAJOR_VERSION/GL_MINOR_VERSION) rather than parsing

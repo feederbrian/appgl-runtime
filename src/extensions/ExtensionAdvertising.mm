@@ -159,6 +159,16 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-shader-precision",
             "APPGL_ADVERTISE_ARB_SHADER_PRECISION",
             true),
+        // Default TRUE: min3/max3/mid3 are declared and lowered by the front
+        // end (folded in constant expressions), evaluated by the CPU SPIR-V
+        // interpreter for the emulated stages, and mirrored to the SPIR-V
+        // extension list. The flag keeps de-advertisement measurable on the
+        // same binary.
+        resolveAdvertisingFlag(
+            "GL_AMD_shader_trinary_minmax",
+            "advertise-amd-shader-trinary-minmax",
+            "APPGL_ADVERTISE_AMD_SHADER_TRINARY_MINMAX",
+            true),
     }};
     return snapshot;
 }

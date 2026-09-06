@@ -2257,7 +2257,9 @@ static const GLubyte * APIENTRY glGetStringi(GLenum name, GLuint index) {
         return nullptr;
     }
     if (name == GL_SPIR_V_EXTENSIONS) {
-        // No SPIR-V extensions exposed; any index is out of range.
+        if (const char* extension = extensions::ExtensionRegistry::spirvExtensionAt(index)) {
+            return reinterpret_cast<const GLubyte*>(extension);
+        }
         auto* ctx = currentContextOrNull();
         if (ctx) ctx->pushError(GL_INVALID_VALUE, "glGetStringi",
                                 "index exceeds GL_NUM_SPIR_V_EXTENSIONS");

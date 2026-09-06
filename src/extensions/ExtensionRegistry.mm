@@ -1,5 +1,7 @@
 #include "ExtensionRegistry.h"
 
+#include <cstring>
+
 #include "ExtensionAdvertising.h"
 #include "ExtensionContext.h"
 
@@ -316,6 +318,56 @@ const char* ExtensionRegistry::extensionAt(std::size_t index) {
         return nullptr;
     }
     return state.activeExtensions[index];
+}
+
+namespace {
+// A SPIR-V module may use a SPIR-V extension exactly when the GL extension that
+// carries it is advertised; the two lists therefore derive from one source.
+struct SpirvExtensionMapping {
+    const char* glName;
+    const char* spvName;
+};
+constexpr SpirvExtensionMapping kSpirvExtensionMappings[] = {
+    {"GL_AMD_shader_trinary_minmax", "SPV_AMD_shader_trinary_minmax"},
+};
+bool activeExtensionPresentLocked(const RegistryState& state, const char* name) {
+    for (const char* ext : state.activeExtensions) {
+        if (std::strcmp(ext, name) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+}  // namespace
+
+std::size_t ExtensionRegistry::spirvExtensionCount() {
+    std::lock_guard<std::mutex> lock(registryMutex());
+    RegistryState& state = registryState();
+    ensureInitializedLocked(state);
+    std::size_t count = 0;
+    for (const auto& mapping : kSpirvExtensionMappings) {
+        if (activeExtensionPresentLocked(state, mapping.glName)) {
+            ++count;
+        }
+    }
+    return count;
+}
+
+const char* ExtensionRegistry::spirvExtensionAt(std::size_t index) {
+    std::lock_guard<std::mutex> lock(registryMutex());
+    RegistryState& state = registryState();
+    ensureInitializedLocked(state);
+    std::size_t seen = 0;
+    for (const auto& mapping : kSpirvExtensionMappings) {
+        if (!activeExtensionPresentLocked(state, mapping.glName)) {
+            continue;
+        }
+        if (seen == index) {
+            return mapping.spvName;
+        }
+        ++seen;
+    }
+    return nullptr;
 }
 
 const std::string& ExtensionRegistry::extensionString() {

@@ -454,6 +454,8 @@ bool SpirvModule::parse(
                     std::string name = readLiteralString(data, j, count);
                     if (name == "GLSL.std.450") {
                         extInstImports[w[0]] = 1;
+                    } else if (name == "SPV_AMD_shader_trinary_minmax") {
+                        extInstImports[w[0]] = 2;
                     }
                 }
                 break;

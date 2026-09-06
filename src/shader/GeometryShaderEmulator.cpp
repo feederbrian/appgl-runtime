@@ -1616,6 +1616,9 @@ private:
     // Apply GLSL.std.450 extended instruction.
     Value evalExtInst(std::uint32_t glslOp, const std::uint32_t* operands,
                       std::uint32_t nOperands, bool resultIsDouble);
+    // Apply a SPV_AMD_shader_trinary_minmax extended instruction.
+    Value evalTrinaryExtInst(std::uint32_t op, const std::uint32_t* operands,
+                             std::uint32_t nOperands);
 
     // Quick lookup in constants or valueStore.
     bool tryGetValue(std::uint32_t id, Value& out) {
@@ -4572,6 +4575,56 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
         didWritePrimitiveID_ = true;
     }
     out.push_back(std::move(ev));
+}
+
+// SPV_AMD_shader_trinary_minmax: FMin3AMD 1, UMin3AMD 2, SMin3AMD 3, FMax3AMD 4,
+// UMax3AMD 5, SMax3AMD 6, FMid3AMD 7, UMid3AMD 8, SMid3AMD 9. Componentwise; the
+// result takes the first operand's kind. Signed and unsigned forms compare the
+// same 32-bit storage under the respective interpretation.
+Value Interpreter::evalTrinaryExtInst(std::uint32_t op,
+                                      const std::uint32_t* operands,
+                                      std::uint32_t nOperands) {
+    Value a, b, c;
+    if (nOperands < 3 || !tryGetValue(operands[0], a) ||
+        !tryGetValue(operands[1], b) || !tryGetValue(operands[2], c)) {
+        bail("OpExtInst: trinary min/max needs three known operands");
+        return a;
+    }
+    const bool isMin = (op == 1u || op == 2u || op == 3u);
+    const bool isMax = (op == 4u || op == 5u || op == 6u);
+    const bool isMid = (op == 7u || op == 8u || op == 9u);
+    if (!(isMin || isMax || isMid)) {
+        bail("OpExtInst: unsupported SPV_AMD_shader_trinary_minmax op " + std::to_string(op));
+        return a;
+    }
+    const bool isFloat = (op == 1u || op == 4u || op == 7u);
+    const bool isUnsigned = (op == 2u || op == 5u || op == 8u);
+    Value r = a;
+    const int n = a.componentCount();
+    for (int k = 0; k < n; ++k) {
+        if (isFloat) {
+            const float x = a.f[k], y = b.f[k], z = c.f[k];
+            r.f[k] = isMin ? std::min(std::min(x, y), z)
+                   : isMax ? std::max(std::max(x, y), z)
+                           : std::max(std::min(x, y), std::min(std::max(x, y), z));
+            r.d[k] = static_cast<double>(r.f[k]);
+        } else if (isUnsigned) {
+            const std::uint32_t x = static_cast<std::uint32_t>(a.i[k]);
+            const std::uint32_t y = static_cast<std::uint32_t>(b.i[k]);
+            const std::uint32_t z = static_cast<std::uint32_t>(c.i[k]);
+            const std::uint32_t v = isMin ? std::min(std::min(x, y), z)
+                                  : isMax ? std::max(std::max(x, y), z)
+                                          : std::max(std::min(x, y), std::min(std::max(x, y), z));
+            r.i[k] = static_cast<std::int32_t>(v);
+        } else {
+            const std::int32_t x = a.i[k], y = b.i[k], z = c.i[k];
+            r.i[k] = isMin ? std::min(std::min(x, y), z)
+                   : isMax ? std::max(std::max(x, y), z)
+                           : std::max(std::min(x, y), std::min(std::max(x, y), z));
+        }
+    }
+    r.hasDouble = false;
+    return r;
 }
 
 Value Interpreter::evalExtInst(std::uint32_t glslOp,
@@ -8785,6 +8838,13 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 // `min(a.x, b.x)` to compute an AABB).
                 if (module_.extInstImports.count(w[2]) == 0) {
                     bail("OpExtInst: unsupported instruction set");
+                    break;
+                }
+                if (module_.extInstImports.find(w[2])->second == 2u) {
+                    // SPV_AMD_shader_trinary_minmax: three operands, no result-type
+                    // special cases.
+                    valueStore_[w[1]] = evalTrinaryExtInst(w[3], &w[4], wc - 5);
+                    pc += wc;
                     break;
                 }
                 if (w[3] == ::GLSLstd450Determinant ||

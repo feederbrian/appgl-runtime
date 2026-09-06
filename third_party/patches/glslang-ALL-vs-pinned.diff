@@ -1,5 +1,5 @@
 diff --git a/glslang/MachineIndependent/Constant.cpp b/glslang/MachineIndependent/Constant.cpp
-index d6528b7..f54612a 100644
+index d6528b7..204aaf2 100644
 --- a/glslang/MachineIndependent/Constant.cpp
 +++ b/glslang/MachineIndependent/Constant.cpp
 @@ -344,11 +344,17 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TIntermTyped* right
@@ -157,11 +157,158 @@ index d6528b7..f54612a 100644
  
          case EOpFloatBitsToInt:
          case EOpFloatBitsToUint:
+@@ -881,6 +980,9 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
+     case EOpMix:
+     case EOpMod:
+     case EOpClamp:
++    case EOpMin3:
++    case EOpMax3:
++    case EOpMid3:
+     case EOpLessThan:
+     case EOpGreaterThan:
+     case EOpLessThanEqual:
+@@ -1030,6 +1132,123 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
+                 default: assert(false && "Default missing");
+                 }
+                 break;
++            case EOpMin3:
++                switch(children[0]->getAsTyped()->getBasicType()) {
++                case EbtFloat16:
++                    newConstArray[comp].setDConst(std::min(std::min(childConstUnions[0][arg0comp].getDConst(), childConstUnions[1][arg1comp].getDConst()), childConstUnions[2][arg2comp].getDConst()));
++                    break;
++                case EbtBFloat16:
++                case EbtFloatE5M2:
++                case EbtFloatE4M3:
++                case EbtFloat:
++                case EbtDouble:
++                    newConstArray[comp].setDConst(std::min(std::min(childConstUnions[0][arg0comp].getDConst(), childConstUnions[1][arg1comp].getDConst()), childConstUnions[2][arg2comp].getDConst()));
++                    break;
++                case EbtInt:
++                    newConstArray[comp].setIConst(std::min(std::min(childConstUnions[0][arg0comp].getIConst(), childConstUnions[1][arg1comp].getIConst()), childConstUnions[2][arg2comp].getIConst()));
++                    break;
++                case EbtUint:
++                    newConstArray[comp].setUConst(std::min(std::min(childConstUnions[0][arg0comp].getUConst(), childConstUnions[1][arg1comp].getUConst()), childConstUnions[2][arg2comp].getUConst()));
++                    break;
++                case EbtInt8:
++                    newConstArray[comp].setI8Const(std::min(std::min(childConstUnions[0][arg0comp].getI8Const(), childConstUnions[1][arg1comp].getI8Const()), childConstUnions[2][arg2comp].getI8Const()));
++                    break;
++                case EbtUint8:
++                    newConstArray[comp].setU8Const(std::min(std::min(childConstUnions[0][arg0comp].getU8Const(), childConstUnions[1][arg1comp].getU8Const()), childConstUnions[2][arg2comp].getU8Const()));
++                    break;
++                case EbtInt16:
++                    newConstArray[comp].setI16Const(std::min(std::min(childConstUnions[0][arg0comp].getI16Const(), childConstUnions[1][arg1comp].getI16Const()), childConstUnions[2][arg2comp].getI16Const()));
++                    break;
++                case EbtUint16:
++                    newConstArray[comp].setU16Const(std::min(std::min(childConstUnions[0][arg0comp].getU16Const(), childConstUnions[1][arg1comp].getU16Const()), childConstUnions[2][arg2comp].getU16Const()));
++                    break;
++                case EbtInt64:
++                    newConstArray[comp].setI64Const(std::min(std::min(childConstUnions[0][arg0comp].getI64Const(), childConstUnions[1][arg1comp].getI64Const()), childConstUnions[2][arg2comp].getI64Const()));
++                    break;
++                case EbtUint64:
++                    newConstArray[comp].setU64Const(std::min(std::min(childConstUnions[0][arg0comp].getU64Const(), childConstUnions[1][arg1comp].getU64Const()), childConstUnions[2][arg2comp].getU64Const()));
++                    break;
++                default: assert(false && "Default missing");
++                }
++                break;
++            case EOpMax3:
++                switch(children[0]->getAsTyped()->getBasicType()) {
++                case EbtFloat16:
++                    newConstArray[comp].setDConst(std::max(std::max(childConstUnions[0][arg0comp].getDConst(), childConstUnions[1][arg1comp].getDConst()), childConstUnions[2][arg2comp].getDConst()));
++                    break;
++                case EbtBFloat16:
++                case EbtFloatE5M2:
++                case EbtFloatE4M3:
++                case EbtFloat:
++                case EbtDouble:
++                    newConstArray[comp].setDConst(std::max(std::max(childConstUnions[0][arg0comp].getDConst(), childConstUnions[1][arg1comp].getDConst()), childConstUnions[2][arg2comp].getDConst()));
++                    break;
++                case EbtInt:
++                    newConstArray[comp].setIConst(std::max(std::max(childConstUnions[0][arg0comp].getIConst(), childConstUnions[1][arg1comp].getIConst()), childConstUnions[2][arg2comp].getIConst()));
++                    break;
++                case EbtUint:
++                    newConstArray[comp].setUConst(std::max(std::max(childConstUnions[0][arg0comp].getUConst(), childConstUnions[1][arg1comp].getUConst()), childConstUnions[2][arg2comp].getUConst()));
++                    break;
++                case EbtInt8:
++                    newConstArray[comp].setI8Const(std::max(std::max(childConstUnions[0][arg0comp].getI8Const(), childConstUnions[1][arg1comp].getI8Const()), childConstUnions[2][arg2comp].getI8Const()));
++                    break;
++                case EbtUint8:
++                    newConstArray[comp].setU8Const(std::max(std::max(childConstUnions[0][arg0comp].getU8Const(), childConstUnions[1][arg1comp].getU8Const()), childConstUnions[2][arg2comp].getU8Const()));
++                    break;
++                case EbtInt16:
++                    newConstArray[comp].setI16Const(std::max(std::max(childConstUnions[0][arg0comp].getI16Const(), childConstUnions[1][arg1comp].getI16Const()), childConstUnions[2][arg2comp].getI16Const()));
++                    break;
++                case EbtUint16:
++                    newConstArray[comp].setU16Const(std::max(std::max(childConstUnions[0][arg0comp].getU16Const(), childConstUnions[1][arg1comp].getU16Const()), childConstUnions[2][arg2comp].getU16Const()));
++                    break;
++                case EbtInt64:
++                    newConstArray[comp].setI64Const(std::max(std::max(childConstUnions[0][arg0comp].getI64Const(), childConstUnions[1][arg1comp].getI64Const()), childConstUnions[2][arg2comp].getI64Const()));
++                    break;
++                case EbtUint64:
++                    newConstArray[comp].setU64Const(std::max(std::max(childConstUnions[0][arg0comp].getU64Const(), childConstUnions[1][arg1comp].getU64Const()), childConstUnions[2][arg2comp].getU64Const()));
++                    break;
++                default: assert(false && "Default missing");
++                }
++                break;
++            case EOpMid3:
++                switch(children[0]->getAsTyped()->getBasicType()) {
++                case EbtFloat16:
++                    newConstArray[comp].setDConst(std::max(std::min(childConstUnions[0][arg0comp].getDConst(), childConstUnions[1][arg1comp].getDConst()), std::min(std::max(childConstUnions[0][arg0comp].getDConst(), childConstUnions[1][arg1comp].getDConst()), childConstUnions[2][arg2comp].getDConst())));
++                    break;
++                case EbtBFloat16:
++                case EbtFloatE5M2:
++                case EbtFloatE4M3:
++                case EbtFloat:
++                case EbtDouble:
++                    newConstArray[comp].setDConst(std::max(std::min(childConstUnions[0][arg0comp].getDConst(), childConstUnions[1][arg1comp].getDConst()), std::min(std::max(childConstUnions[0][arg0comp].getDConst(), childConstUnions[1][arg1comp].getDConst()), childConstUnions[2][arg2comp].getDConst())));
++                    break;
++                case EbtInt:
++                    newConstArray[comp].setIConst(std::max(std::min(childConstUnions[0][arg0comp].getIConst(), childConstUnions[1][arg1comp].getIConst()), std::min(std::max(childConstUnions[0][arg0comp].getIConst(), childConstUnions[1][arg1comp].getIConst()), childConstUnions[2][arg2comp].getIConst())));
++                    break;
++                case EbtUint:
++                    newConstArray[comp].setUConst(std::max(std::min(childConstUnions[0][arg0comp].getUConst(), childConstUnions[1][arg1comp].getUConst()), std::min(std::max(childConstUnions[0][arg0comp].getUConst(), childConstUnions[1][arg1comp].getUConst()), childConstUnions[2][arg2comp].getUConst())));
++                    break;
++                case EbtInt8:
++                    newConstArray[comp].setI8Const(std::max(std::min(childConstUnions[0][arg0comp].getI8Const(), childConstUnions[1][arg1comp].getI8Const()), std::min(std::max(childConstUnions[0][arg0comp].getI8Const(), childConstUnions[1][arg1comp].getI8Const()), childConstUnions[2][arg2comp].getI8Const())));
++                    break;
++                case EbtUint8:
++                    newConstArray[comp].setU8Const(std::max(std::min(childConstUnions[0][arg0comp].getU8Const(), childConstUnions[1][arg1comp].getU8Const()), std::min(std::max(childConstUnions[0][arg0comp].getU8Const(), childConstUnions[1][arg1comp].getU8Const()), childConstUnions[2][arg2comp].getU8Const())));
++                    break;
++                case EbtInt16:
++                    newConstArray[comp].setI16Const(std::max(std::min(childConstUnions[0][arg0comp].getI16Const(), childConstUnions[1][arg1comp].getI16Const()), std::min(std::max(childConstUnions[0][arg0comp].getI16Const(), childConstUnions[1][arg1comp].getI16Const()), childConstUnions[2][arg2comp].getI16Const())));
++                    break;
++                case EbtUint16:
++                    newConstArray[comp].setU16Const(std::max(std::min(childConstUnions[0][arg0comp].getU16Const(), childConstUnions[1][arg1comp].getU16Const()), std::min(std::max(childConstUnions[0][arg0comp].getU16Const(), childConstUnions[1][arg1comp].getU16Const()), childConstUnions[2][arg2comp].getU16Const())));
++                    break;
++                case EbtInt64:
++                    newConstArray[comp].setI64Const(std::max(std::min(childConstUnions[0][arg0comp].getI64Const(), childConstUnions[1][arg1comp].getI64Const()), std::min(std::max(childConstUnions[0][arg0comp].getI64Const(), childConstUnions[1][arg1comp].getI64Const()), childConstUnions[2][arg2comp].getI64Const())));
++                    break;
++                case EbtUint64:
++                    newConstArray[comp].setU64Const(std::max(std::min(childConstUnions[0][arg0comp].getU64Const(), childConstUnions[1][arg1comp].getU64Const()), std::min(std::max(childConstUnions[0][arg0comp].getU64Const(), childConstUnions[1][arg1comp].getU64Const()), childConstUnions[2][arg2comp].getU64Const())));
++                    break;
++                default: assert(false && "Default missing");
++                }
++                break;
+             case EOpClamp:
+                 switch(children[0]->getAsTyped()->getBasicType()) {
+                 case EbtFloat16:
 diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
-index d4f87a4..c4082e1 100644
+index d4f87a4..7e2133c 100644
 --- a/glslang/MachineIndependent/Initialize.cpp
 +++ b/glslang/MachineIndependent/Initialize.cpp
-@@ -1754,8 +1754,10 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -1335,7 +1335,11 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+     }
+ 
+     // GL_AMD_shader_trinary_minmax
+-    if (profile != EEsProfile && version >= 430) {
++    // Declared for every desktop version: the extension gate below (setFunctionExtensions on
++    // min3/max3/mid3, all desktop profiles) is what makes them callable, and the corpus written
++    // against the extension declares 1.20 to 4.00. The 4.30 floor left every such source with
++    // "no matching overloaded function".
++    if (profile != EEsProfile && version >= 110) {
+         commonBuiltins.append(
+             "float min3(float, float, float);"
+             "vec2  min3(vec2,  vec2,  vec2);"
+@@ -1754,8 +1758,10 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
  
              "\n");
  
@@ -174,7 +321,7 @@ index d4f87a4..c4082e1 100644
              commonBuiltins.append(
                  "float determinant(mat2 m);"
                  "float determinant(mat3 m);"
-@@ -6754,11 +6756,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -6754,11 +6760,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "     out int  gl_SampleMask[];"
                  );
  
@@ -200,7 +347,7 @@ index d4f87a4..c4082e1 100644
          }
  
          if (version >= 150)
-@@ -6846,10 +6857,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -6846,10 +6861,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "flat  in highp    int gl_SampleMaskIn[];"
                  "     out highp    int gl_SampleMask[];"
                  );
@@ -225,7 +372,7 @@ index d4f87a4..c4082e1 100644
          }
          stageBuiltins[EShLangFragment].append(
              "highp float gl_FragDepthEXT;"       // GL_EXT_frag_depth
-@@ -7450,7 +7471,10 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+@@ -7450,7 +7475,10 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
  
      int sizeDims = dimMap[sampler.dim] + (sampler.arrayed ? 1 : 0) - (sampler.dim == EsdCube ? 1 : 0);
  
@@ -237,7 +384,7 @@ index d4f87a4..c4082e1 100644
          return;
  
      if (profile == EEsProfile)
-@@ -7477,7 +7501,22 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+@@ -7477,7 +7505,22 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
  
      // GL_ARB_shader_texture_image_samples
      // TODO: spec issue? there are no memory qualifiers; how to query a writeonly/readonly image, etc?
@@ -261,7 +408,7 @@ index d4f87a4..c4082e1 100644
          commonBuiltins.append("int ");
          if (sampler.isImage())
              commonBuiltins.append("imageSamples(readonly writeonly volatile coherent nontemporal ");
-@@ -8774,7 +8813,17 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
+@@ -8774,7 +8817,17 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
      }
  
      // GL_ARB_cull_distance
