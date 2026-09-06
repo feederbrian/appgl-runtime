@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 5 Sep 2026 22:39:27 -0700
+Subject: [PATCH 14/14] Register GL_ARB_shader_precision
+
+The extension adds no language: it pins precision requirements for the
+built-in functions. Registering the name lets an #extension directive
+for it be accepted and the macro be predefined, the way the other
+language-neutral ARB extensions are handled.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Versions.cpp | 2 ++
+ glslang/MachineIndependent/Versions.h   | 1 +
+ 2 files changed, 3 insertions(+)
+
+diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
+index 220e5d0..3840eab 100644
+--- a/glslang/MachineIndependent/Versions.cpp
++++ b/glslang/MachineIndependent/Versions.cpp
+@@ -221,6 +221,7 @@ void TParseVersions::initializeExtensionBehavior()
+     extensionBehavior[E_GL_ARB_sample_shading]               = EBhDisable;
+     extensionBehavior[E_GL_ARB_shader_bit_encoding]          = EBhDisable;
+     extensionBehavior[E_GL_ARB_shader_image_size]            = EBhDisable;
++    extensionBehavior[E_GL_ARB_shader_precision]             = EBhDisable;
+     extensionBehavior[E_GL_ARB_shader_storage_buffer_object] = EBhDisable;
+     extensionBehavior[E_GL_ARB_shading_language_packing]     = EBhDisable;
+     extensionBehavior[E_GL_ARB_texture_query_lod]            = EBhDisable;
+@@ -520,6 +521,7 @@ void TParseVersions::getPreamble(std::string& preamble)
+             "#define GL_ARB_shader_stencil_export 1\n"
+             "#define GL_ARB_sample_shading 1\n"
+             "#define GL_ARB_shader_image_size 1\n"
++            "#define GL_ARB_shader_precision 1\n"
+             "#define GL_ARB_shading_language_packing 1\n"
+             "#define GL_ARB_cull_distance 1\n"    // AppGL Sprint 15 Day 19 (CKPT192): emit the preprocessor define so `#ifdef GL_ARB_cull_distance` blocks compile.
+             "#define GL_ARB_post_depth_coverage 1\n"
+diff --git a/glslang/MachineIndependent/Versions.h b/glslang/MachineIndependent/Versions.h
+index c99bd9a..3c45afb 100644
+--- a/glslang/MachineIndependent/Versions.h
++++ b/glslang/MachineIndependent/Versions.h
+@@ -158,6 +158,7 @@ const char* const E_GL_ARB_uniform_buffer_object        = "GL_ARB_uniform_buffer
+ const char* const E_GL_ARB_sample_shading               = "GL_ARB_sample_shading";
+ const char* const E_GL_ARB_shader_bit_encoding          = "GL_ARB_shader_bit_encoding";
+ const char* const E_GL_ARB_shader_image_size            = "GL_ARB_shader_image_size";
++const char* const E_GL_ARB_shader_precision             = "GL_ARB_shader_precision";
+ const char* const E_GL_ARB_shader_storage_buffer_object = "GL_ARB_shader_storage_buffer_object";
+ const char* const E_GL_ARB_shading_language_packing     = "GL_ARB_shading_language_packing";
+ const char* const E_GL_ARB_texture_query_lod            = "GL_ARB_texture_query_lod";
+-- 
+2.50.1 (Apple Git-155)
+

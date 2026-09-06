@@ -45,6 +45,7 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_ARB_shader_group_vote",
     "GL_ARB_shader_image_load_store",
     "GL_ARB_shader_image_size",
+    "GL_ARB_shader_precision",
     "GL_ARB_shader_stencil_export",
     "GL_ARB_shader_storage_buffer_object",
     "GL_ARB_shader_texture_image_samples",
@@ -218,6 +219,6 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_QCOM_image_processing2",
     "GL_QCOM_tile_shading",
 };
-inline constexpr std::size_t kGlslangKnownExtensionCount = 211;
+inline constexpr std::size_t kGlslangKnownExtensionCount = 212;
 
 }  // namespace appgl

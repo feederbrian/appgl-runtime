@@ -149,6 +149,16 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-amd-gpu-shader-half-float",
             "APPGL_ADVERTISE_AMD_GPU_SHADER_HALF_FLOAT",
             true),
+        // Default TRUE: pure advertisement. The extension only pins ULP
+        // tolerances for the built-in functions, which this GPU meets; the
+        // front end registers the name so `#extension` directives are
+        // accepted and the macro is predefined. The flag keeps
+        // de-advertisement measurable on the same binary.
+        resolveAdvertisingFlag(
+            "GL_ARB_shader_precision",
+            "advertise-arb-shader-precision",
+            "APPGL_ADVERTISE_ARB_SHADER_PRECISION",
+            true),
     }};
     return snapshot;
 }
