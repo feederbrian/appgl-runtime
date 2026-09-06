@@ -435,7 +435,7 @@ index d6528b7..4483c93 100644
                  newConstArray[comp].setBConst(childConstUnions[0][arg0comp] < childConstUnions[1][arg1comp]);
                  break;
 diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
-index d4f87a4..148d23f 100644
+index d4f87a4..edf2d3c 100644
 --- a/glslang/MachineIndependent/Initialize.cpp
 +++ b/glslang/MachineIndependent/Initialize.cpp
 @@ -1335,7 +1335,11 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
@@ -464,7 +464,41 @@ index d4f87a4..148d23f 100644
              commonBuiltins.append(
                  "float determinant(mat2 m);"
                  "float determinant(mat3 m);"
-@@ -6754,11 +6760,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -1912,7 +1918,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+ 
+                 "\n");
+         }
+-        if (profile != EEsProfile && version == 450) {
++        // [appgl-local] GL_ARB_shader_atomic_counter_ops requires GLSL 4.20;
++        // upstream declared its ARB-suffixed functions at exactly 4.50.
++        if (profile != EEsProfile && version >= 420) {
+             commonBuiltins.append(
+                 "uint atomicCounterAddARB(atomic_uint, uint);"
+                 "uint atomicCounterSubtractARB(atomic_uint, uint);"
+@@ -1970,6 +1978,22 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+                 "uint atomicCounterExchange(volatile coherent nontemporal uint, uint);"
+                 "uint atomicCounterCompSwap(volatile coherent nontemporal uint, uint, uint);"
+ 
++                "\n");
++        }
++        // [appgl-local] GL_ARB_shader_atomic_counter_ops' ARB-suffixed forms take the
++        // same relaxed aliasing, from GLSL 4.20 (the version the extension requires).
++        if (profile != EEsProfile && version >= 420) {
++            commonBuiltins.append(
++                "uint atomicCounterAddARB(volatile coherent nontemporal uint, uint);"
++                "uint atomicCounterSubtractARB(volatile coherent nontemporal uint, uint);"
++                "uint atomicCounterMinARB(volatile coherent nontemporal uint, uint);"
++                "uint atomicCounterMaxARB(volatile coherent nontemporal uint, uint);"
++                "uint atomicCounterAndARB(volatile coherent nontemporal uint, uint);"
++                "uint atomicCounterOrARB(volatile coherent nontemporal uint, uint);"
++                "uint atomicCounterXorARB(volatile coherent nontemporal uint, uint);"
++                "uint atomicCounterExchangeARB(volatile coherent nontemporal uint, uint);"
++                "uint atomicCounterCompSwapARB(volatile coherent nontemporal uint, uint, uint);"
++
+                 "\n");
+         }
+     }
+@@ -6754,11 +6778,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "     out int  gl_SampleMask[];"
                  );
  
@@ -490,7 +524,7 @@ index d4f87a4..148d23f 100644
          }
  
          if (version >= 150)
-@@ -6766,7 +6781,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -6766,7 +6799,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "flat in  int  gl_SampleMaskIn[];"
              );
  
@@ -501,7 +535,7 @@ index d4f87a4..148d23f 100644
              stageBuiltins[EShLangFragment].append(
                  "flat in int gl_Layer;"
                  "flat in int gl_ViewportIndex;"
-@@ -6846,10 +6863,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -6846,10 +6881,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "flat  in highp    int gl_SampleMaskIn[];"
                  "     out highp    int gl_SampleMask[];"
                  );
@@ -526,7 +560,7 @@ index d4f87a4..148d23f 100644
          }
          stageBuiltins[EShLangFragment].append(
              "highp float gl_FragDepthEXT;"       // GL_EXT_frag_depth
-@@ -7450,7 +7477,10 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+@@ -7450,7 +7495,10 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
  
      int sizeDims = dimMap[sampler.dim] + (sampler.arrayed ? 1 : 0) - (sampler.dim == EsdCube ? 1 : 0);
  
@@ -538,7 +572,7 @@ index d4f87a4..148d23f 100644
          return;
  
      if (profile == EEsProfile)
-@@ -7477,7 +7507,22 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+@@ -7477,7 +7525,22 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
  
      // GL_ARB_shader_texture_image_samples
      // TODO: spec issue? there are no memory qualifiers; how to query a writeonly/readonly image, etc?
@@ -562,7 +596,7 @@ index d4f87a4..148d23f 100644
          commonBuiltins.append("int ");
          if (sampler.isImage())
              commonBuiltins.append("imageSamples(readonly writeonly volatile coherent nontemporal ");
-@@ -8774,7 +8819,17 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
+@@ -8774,7 +8837,17 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
      }
  
      // GL_ARB_cull_distance
@@ -581,7 +615,7 @@ index d4f87a4..148d23f 100644
          snprintf(builtInConstant, maxSize, "const int gl_MaxCullDistances = %d;",                resources.maxCullDistances);
          s.append(builtInConstant);
          snprintf(builtInConstant, maxSize, "const int gl_MaxCombinedClipAndCullDistances = %d;", resources.maxCombinedClipAndCullDistances);
-@@ -9424,6 +9479,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9424,6 +9497,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  
          BuiltInVariable("gl_Layer",           EbvLayer,          symbolTable);
          BuiltInVariable("gl_ViewportIndex",   EbvViewportIndex,  symbolTable);
@@ -594,7 +628,7 @@ index d4f87a4..148d23f 100644
  
          // Compatibility variables
  
-@@ -9510,16 +9571,16 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9510,16 +9589,16 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  
          // E_GL_ARB_gpu_shader5/E_GL_NV_gpu_shader5 
          if (profile != EEsProfile && version < 400) {
@@ -621,6 +655,24 @@ index d4f87a4..148d23f 100644
              symbolTable.setFunctionExtensions("interpolateAtCentroid", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
              symbolTable.setFunctionExtensions("interpolateAtSample", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
              symbolTable.setFunctionExtensions("interpolateAtOffset", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
+@@ -9540,7 +9619,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+         }
+ 
+         // E_GL_ARB_shader_atomic_counter_ops
+-        if (profile != EEsProfile && version == 450) {
++        if (profile != EEsProfile && version >= 420) {   // [appgl-local] was == 450
+             symbolTable.setFunctionExtensions("atomicCounterAddARB"     , 1, &E_GL_ARB_shader_atomic_counter_ops);
+             symbolTable.setFunctionExtensions("atomicCounterSubtractARB", 1, &E_GL_ARB_shader_atomic_counter_ops);
+             symbolTable.setFunctionExtensions("atomicCounterMinARB"     , 1, &E_GL_ARB_shader_atomic_counter_ops);
+@@ -10992,7 +11071,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+     symbolTable.relateToOperator("clockRealtimeEXT",     EOpReadClockDeviceKHR);
+     symbolTable.relateToOperator("clockRealtime2x32EXT", EOpReadClockDeviceKHR);
+ 
+-    if (profile != EEsProfile && version == 450) {
++    if (profile != EEsProfile && version >= 420) {   // [appgl-local] was == 450
+         symbolTable.relateToOperator("atomicCounterAddARB",      EOpAtomicCounterAdd);
+         symbolTable.relateToOperator("atomicCounterSubtractARB", EOpAtomicCounterSubtract);
+         symbolTable.relateToOperator("atomicCounterMinARB",      EOpAtomicCounterMin);
 diff --git a/glslang/MachineIndependent/Intermediate.cpp b/glslang/MachineIndependent/Intermediate.cpp
 index 68e57e3..7479f5c 100644
 --- a/glslang/MachineIndependent/Intermediate.cpp
