@@ -2316,6 +2316,14 @@ bool GLContext::texSubImage(
         (void)impl_->syncDepth32FTextureLevelNativeFromMetal(
             *storageObject, storageLevel);
     }
+    // An imageStore from a draw or a dispatch may have written this texture since its CPU
+    // copy was last current; the sub-image below is a read-modify-write of that copy and
+    // the level is re-uploaded from it, so refresh the copy from Metal first. Framebuffer
+    // producers keep their own path and are deliberately not included here.
+    if (storageObject->producerPending.hasAny(kProducerStorageImageWrite |
+                                              kProducerComputeWrite)) {
+        (void)impl_->refreshTextureLevelNativeFromMetal(*storageObject, storageLevel);
+    }
     if (!impl_->materializeTextureMipShadowFromMetal(
             *storageObject,
             storageLevel,

@@ -30449,6 +30449,104 @@ struct GLContext::Impl {
         return true;
     }
 
+    // A GPU image store (from a draw or a dispatch) leaves a level's native CPU copy behind
+    // the Metal texture. Bring the copy up to date in the texture's own byte layout so a CPU
+    // read-modify-write (glTexSubImage) starts from what the GPU wrote instead of writing the
+    // stale copy back over it. Only a level that carries a native copy of the texture's own
+    // byte width is refreshed; every other case leaves the state exactly as it was.
+    bool refreshTextureLevelNativeFromMetal(GLTextureObject& object, GLint level) {
+        if (object.metalTexture == nullptr) {
+            return false;
+        }
+        auto levelIt = object.levels.find(level);
+        if (levelIt == object.levels.end() || !levelIt->second.defined) {
+            return false;
+        }
+        GLTextureImageLevel& image = levelIt->second;
+        if (image.nativeBpp == 0 || image.nativeData.empty() || image.framebufferYFlipped) {
+            return false;
+        }
+        id<MTLTexture> metalTex = (__bridge id<MTLTexture>)object.metalTexture;
+        if (metalTex == nil || metalTex.sampleCount > 1 ||
+            static_cast<NSUInteger>(level) >= nonZeroMipLevelCount(metalTex.mipmapLevelCount)) {
+            return false;
+        }
+        const NativeFormatInfo info = nativeFormatInfo(metalTex.pixelFormat);
+        if (info.bytesPerPixel <= 0 ||
+            static_cast<std::size_t>(info.bytesPerPixel) != image.nativeBpp) {
+            return false;
+        }
+        const NSUInteger mipLevel = static_cast<NSUInteger>(level);
+        const NSUInteger texWidth = mipDimensionAtLevel(metalTex.width, mipLevel);
+        const NSUInteger texHeight = mipDimensionAtLevel(metalTex.height, mipLevel);
+        NSUInteger slices = 1;
+        NSUInteger depth3D = 1;
+        switch (object.target) {
+            case GL_TEXTURE_1D:
+            case GL_TEXTURE_2D:
+            case GL_TEXTURE_RECTANGLE:
+                break;
+            case GL_TEXTURE_1D_ARRAY:
+            case GL_TEXTURE_2D_ARRAY:
+                slices = std::max<NSUInteger>(metalTex.arrayLength, 1);
+                break;
+            case GL_TEXTURE_3D:
+                depth3D = std::max<NSUInteger>(mipDimensionAtLevel(metalTex.depth, mipLevel), 1);
+                break;
+            default:
+                return false;
+        }
+        const NSUInteger bpp = static_cast<NSUInteger>(info.bytesPerPixel);
+        const NSUInteger bytesPerRow = texWidth * bpp;
+        const NSUInteger bytesPerImage = bytesPerRow * texHeight;
+        const NSUInteger totalBytes = bytesPerImage * slices * depth3D;
+        if (totalBytes == 0 || image.nativeData.size() < static_cast<std::size_t>(totalBytes)) {
+            return false;
+        }
+        drainPendingGpuProducers(object);
+        const MTLRegion region = depth3D > 1
+            ? MTLRegionMake3D(0, 0, 0, texWidth, texHeight, depth3D)
+            : MTLRegionMake2D(0, 0, texWidth, texHeight);
+        std::uint8_t* dst = image.nativeData.data();
+        if (metalTex.storageMode != MTLStorageModePrivate) {
+            for (NSUInteger slice = 0; slice < slices; ++slice) {
+                [metalTex getBytes:dst + slice * bytesPerImage
+                       bytesPerRow:bytesPerRow
+                     bytesPerImage:bytesPerImage
+                        fromRegion:region
+                       mipmapLevel:mipLevel
+                             slice:slice];
+            }
+            return true;
+        }
+        if (device == nil) {
+            return false;
+        }
+        id<MTLBuffer> staging = [device newBufferWithLength:totalBytes
+                                                    options:MTLResourceStorageModeShared];
+        if (staging == nil) {
+            return false;
+        }
+        auto lease = makeCommandBuffer(AppGLCommandReason::FlushForReadback);
+        id<MTLCommandBuffer> cmd = lease.get();
+        id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+        for (NSUInteger slice = 0; slice < slices; ++slice) {
+            [blit copyFromTexture:metalTex
+                      sourceSlice:slice
+                      sourceLevel:mipLevel
+                     sourceOrigin:region.origin
+                       sourceSize:region.size
+                         toBuffer:staging
+                destinationOffset:slice * bytesPerImage
+           destinationBytesPerRow:bytesPerRow
+         destinationBytesPerImage:bytesPerImage];
+        }
+        [blit endEncoding];
+        lease.commitAndWait(AppGLCommandReason::FlushForReadback);
+        std::memcpy(dst, [staging contents], totalBytes);
+        return true;
+    }
+
     bool syncDepthStencilTextureLevelNativeFromMetal(GLTextureObject& object,
                                                      GLint level,
                                                      bool syncDepthPlane,
