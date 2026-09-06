@@ -7,6 +7,7 @@ namespace appgl {
 
 inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_3DL_array_objects",
+    "GL_AMD_conservative_depth",
     "GL_AMD_gcn_shader",
     "GL_AMD_gpu_shader_half_float",
     "GL_AMD_gpu_shader_half_float_fetch",
@@ -220,6 +221,6 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_QCOM_image_processing2",
     "GL_QCOM_tile_shading",
 };
-inline constexpr std::size_t kGlslangKnownExtensionCount = 213;
+inline constexpr std::size_t kGlslangKnownExtensionCount = 214;
 
 }  // namespace appgl

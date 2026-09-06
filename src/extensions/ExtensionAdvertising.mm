@@ -191,6 +191,16 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-mesa-shader-integer-functions",
             "APPGL_ADVERTISE_MESA_SHADER_INTEGER_FUNCTIONS",
             true),
+        // Default TRUE: the front end admits the conservative-depth layouts
+        // and the gl_FragDepth redeclaration from GLSL 1.30 under this name,
+        // exactly as under GL_ARB_conservative_depth; the depth layouts are
+        // hints and need no runtime work. The flag keeps de-advertisement
+        // measurable on the same binary.
+        resolveAdvertisingFlag(
+            "GL_AMD_conservative_depth",
+            "advertise-amd-conservative-depth",
+            "APPGL_ADVERTISE_AMD_CONSERVATIVE_DEPTH",
+            true),
     }};
     return snapshot;
 }

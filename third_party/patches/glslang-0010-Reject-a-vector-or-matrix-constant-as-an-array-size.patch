@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 3 Sep 2026 20:33:44 -0700
-Subject: [PATCH 10/16] Reject a vector or matrix constant as an array size
+Subject: [PATCH 10/17] Reject a vector or matrix constant as an array size
 
 arraySizeCheck accepted any constant of integer basic type and read its
 first component, so `float a[ivec2(1, 2)]` declared a one-element array
