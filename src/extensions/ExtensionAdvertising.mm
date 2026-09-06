@@ -212,6 +212,16 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-draw-buffers",
             "APPGL_ADVERTISE_ARB_DRAW_BUFFERS",
             true),
+        // Default TRUE: the front end declares the fragment-stage gl_Layer and
+        // gl_ViewportIndex inputs from GLSL 1.50 under this name (core from
+        // 4.30); the translator maps them to Metal's render-target and
+        // viewport array indices. The flag keeps de-advertisement measurable
+        // on the same binary.
+        resolveAdvertisingFlag(
+            "GL_ARB_fragment_layer_viewport",
+            "advertise-arb-fragment-layer-viewport",
+            "APPGL_ADVERTISE_ARB_FRAGMENT_LAYER_VIEWPORT",
+            true),
     }};
     return snapshot;
 }

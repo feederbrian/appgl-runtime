@@ -30,6 +30,7 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_ARB_explicit_attrib_location",
     "GL_ARB_explicit_uniform_location",
     "GL_ARB_fragment_coord_conventions",
+    "GL_ARB_fragment_layer_viewport",
     "GL_ARB_fragment_shader_interlock",
     "GL_ARB_gpu_shader5",
     "GL_ARB_gpu_shader_fp64",
@@ -221,6 +222,6 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_QCOM_image_processing2",
     "GL_QCOM_tile_shading",
 };
-inline constexpr std::size_t kGlslangKnownExtensionCount = 214;
+inline constexpr std::size_t kGlslangKnownExtensionCount = 215;
 
 }  // namespace appgl

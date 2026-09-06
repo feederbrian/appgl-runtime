@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 3 Sep 2026 20:33:49 -0700
-Subject: [PATCH 11/17] Give frexp and ldexp their own extension gate
+Subject: [PATCH 11/18] Give frexp and ldexp their own extension gate
 
 frexp and ldexp shared one hard-coded gate with fma below GLSL 4.00.
 They now check a separate extension list with the same contents, so a

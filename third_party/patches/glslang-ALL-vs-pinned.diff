@@ -435,7 +435,7 @@ index d6528b7..4483c93 100644
                  newConstArray[comp].setBConst(childConstUnions[0][arg0comp] < childConstUnions[1][arg1comp]);
                  break;
 diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
-index d4f87a4..54118f1 100644
+index d4f87a4..148d23f 100644
 --- a/glslang/MachineIndependent/Initialize.cpp
 +++ b/glslang/MachineIndependent/Initialize.cpp
 @@ -1335,7 +1335,11 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
@@ -490,7 +490,18 @@ index d4f87a4..54118f1 100644
          }
  
          if (version >= 150)
-@@ -6846,10 +6861,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -6766,7 +6781,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+                 "flat in  int  gl_SampleMaskIn[];"
+             );
+ 
+-        if (version >= 430)
++        // [appgl-local] Declared from 1.50 for GL_ARB_fragment_layer_viewport;
++        // below 4.30 the symbols require the extension (identifyBuiltIns).
++        if (version >= 150)
+             stageBuiltins[EShLangFragment].append(
+                 "flat in int gl_Layer;"
+                 "flat in int gl_ViewportIndex;"
+@@ -6846,10 +6863,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "flat  in highp    int gl_SampleMaskIn[];"
                  "     out highp    int gl_SampleMask[];"
                  );
@@ -515,7 +526,7 @@ index d4f87a4..54118f1 100644
          }
          stageBuiltins[EShLangFragment].append(
              "highp float gl_FragDepthEXT;"       // GL_EXT_frag_depth
-@@ -7450,7 +7475,10 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+@@ -7450,7 +7477,10 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
  
      int sizeDims = dimMap[sampler.dim] + (sampler.arrayed ? 1 : 0) - (sampler.dim == EsdCube ? 1 : 0);
  
@@ -527,7 +538,7 @@ index d4f87a4..54118f1 100644
          return;
  
      if (profile == EEsProfile)
-@@ -7477,7 +7505,22 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+@@ -7477,7 +7507,22 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
  
      // GL_ARB_shader_texture_image_samples
      // TODO: spec issue? there are no memory qualifiers; how to query a writeonly/readonly image, etc?
@@ -551,7 +562,7 @@ index d4f87a4..54118f1 100644
          commonBuiltins.append("int ");
          if (sampler.isImage())
              commonBuiltins.append("imageSamples(readonly writeonly volatile coherent nontemporal ");
-@@ -8774,7 +8817,17 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
+@@ -8774,7 +8819,17 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
      }
  
      // GL_ARB_cull_distance
@@ -570,7 +581,20 @@ index d4f87a4..54118f1 100644
          snprintf(builtInConstant, maxSize, "const int gl_MaxCullDistances = %d;",                resources.maxCullDistances);
          s.append(builtInConstant);
          snprintf(builtInConstant, maxSize, "const int gl_MaxCombinedClipAndCullDistances = %d;", resources.maxCombinedClipAndCullDistances);
-@@ -9510,16 +9563,16 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9424,6 +9479,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+ 
+         BuiltInVariable("gl_Layer",           EbvLayer,          symbolTable);
+         BuiltInVariable("gl_ViewportIndex",   EbvViewportIndex,  symbolTable);
++        // [appgl-local] GL_ARB_fragment_layer_viewport: core from 4.30, an
++        // extension below it (the declarations start at 1.50).
++        if (profile != EEsProfile && version < 430) {
++            symbolTable.setVariableExtensions("gl_Layer",         1, &E_GL_ARB_fragment_layer_viewport);
++            symbolTable.setVariableExtensions("gl_ViewportIndex", 1, &E_GL_ARB_fragment_layer_viewport);
++        }
+ 
+         // Compatibility variables
+ 
+@@ -9510,16 +9571,16 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  
          // E_GL_ARB_gpu_shader5/E_GL_NV_gpu_shader5 
          if (profile != EEsProfile && version < 400) {
@@ -800,7 +824,7 @@ index 7a0433c..f60eb1d 100644
  // Set binding base for given resource type
  void TShader::setShiftBinding(TResourceType res, unsigned int base) {
 diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
-index ce705a3..edfe2f9 100644
+index ce705a3..647e6c2 100644
 --- a/glslang/MachineIndependent/Versions.cpp
 +++ b/glslang/MachineIndependent/Versions.cpp
 @@ -212,7 +212,7 @@ void TParseVersions::initializeExtensionBehavior()
@@ -812,22 +836,24 @@ index ce705a3..edfe2f9 100644
      extensionBehavior[E_GL_ARB_post_depth_coverage]          = EBhDisable;
      extensionBehavior[E_GL_ARB_shader_viewport_layer_array]  = EBhDisable;
      extensionBehavior[E_GL_ARB_fragment_shader_interlock]    = EBhDisable;
-@@ -221,6 +221,9 @@ void TParseVersions::initializeExtensionBehavior()
+@@ -221,6 +221,10 @@ void TParseVersions::initializeExtensionBehavior()
      extensionBehavior[E_GL_ARB_sample_shading]               = EBhDisable;
      extensionBehavior[E_GL_ARB_shader_bit_encoding]          = EBhDisable;
      extensionBehavior[E_GL_ARB_shader_image_size]            = EBhDisable;
 +    extensionBehavior[E_GL_ARB_shader_precision]             = EBhDisable;
 +    extensionBehavior[E_GL_MESA_shader_integer_functions]    = EBhDisable;
++    extensionBehavior[E_GL_ARB_fragment_layer_viewport]       = EBhDisable;
 +    extensionBehavior[E_GL_AMD_conservative_depth]            = EBhDisable;
      extensionBehavior[E_GL_ARB_shader_storage_buffer_object] = EBhDisable;
      extensionBehavior[E_GL_ARB_shading_language_packing]     = EBhDisable;
      extensionBehavior[E_GL_ARB_texture_query_lod]            = EBhDisable;
-@@ -520,8 +523,11 @@ void TParseVersions::getPreamble(std::string& preamble)
+@@ -520,8 +524,12 @@ void TParseVersions::getPreamble(std::string& preamble)
              "#define GL_ARB_shader_stencil_export 1\n"
              "#define GL_ARB_sample_shading 1\n"
              "#define GL_ARB_shader_image_size 1\n"
 +            "#define GL_ARB_shader_precision 1\n"
 +            "#define GL_MESA_shader_integer_functions 1\n"
++            "#define GL_ARB_fragment_layer_viewport 1\n"
 +            "#define GL_AMD_conservative_depth 1\n"
              "#define GL_ARB_shading_language_packing 1\n"
 -//            "#define GL_ARB_cull_distance 1\n"    // present for 4.5, but need extension control over block members
@@ -835,7 +861,7 @@ index ce705a3..edfe2f9 100644
              "#define GL_ARB_post_depth_coverage 1\n"
              "#define GL_ARB_fragment_shader_interlock 1\n"
              "#define GL_ARB_uniform_buffer_object 1\n"
-@@ -1132,6 +1138,27 @@ void TParseVersions::updateExtensionBehavior(const char* extension, TExtensionBe
+@@ -1132,6 +1140,27 @@ void TParseVersions::updateExtensionBehavior(const char* extension, TExtensionBe
                  iter->second = behavior;
          }
      } else {
@@ -864,7 +890,7 @@ index ce705a3..edfe2f9 100644
          auto iter = extensionBehavior.find(TString(extension));
          if (iter == extensionBehavior.end()) {
 diff --git a/glslang/MachineIndependent/Versions.h b/glslang/MachineIndependent/Versions.h
-index bb17dc9..2d990cc 100644
+index bb17dc9..6bbe36a 100644
 --- a/glslang/MachineIndependent/Versions.h
 +++ b/glslang/MachineIndependent/Versions.h
 @@ -149,7 +149,7 @@ const char* const E_GL_ARB_shader_ballot                = "GL_ARB_shader_ballot"
@@ -876,17 +902,18 @@ index bb17dc9..2d990cc 100644
  const char* const E_GL_ARB_post_depth_coverage          = "GL_ARB_post_depth_coverage";
  const char* const E_GL_ARB_shader_viewport_layer_array  = "GL_ARB_shader_viewport_layer_array";
  const char* const E_GL_ARB_fragment_shader_interlock    = "GL_ARB_fragment_shader_interlock";
-@@ -158,6 +158,9 @@ const char* const E_GL_ARB_uniform_buffer_object        = "GL_ARB_uniform_buffer
+@@ -158,6 +158,10 @@ const char* const E_GL_ARB_uniform_buffer_object        = "GL_ARB_uniform_buffer
  const char* const E_GL_ARB_sample_shading               = "GL_ARB_sample_shading";
  const char* const E_GL_ARB_shader_bit_encoding          = "GL_ARB_shader_bit_encoding";
  const char* const E_GL_ARB_shader_image_size            = "GL_ARB_shader_image_size";
 +const char* const E_GL_ARB_shader_precision             = "GL_ARB_shader_precision";
 +const char* const E_GL_MESA_shader_integer_functions    = "GL_MESA_shader_integer_functions";
++const char* const E_GL_ARB_fragment_layer_viewport       = "GL_ARB_fragment_layer_viewport";
 +const char* const E_GL_AMD_conservative_depth            = "GL_AMD_conservative_depth";
  const char* const E_GL_ARB_shader_storage_buffer_object = "GL_ARB_shader_storage_buffer_object";
  const char* const E_GL_ARB_shading_language_packing     = "GL_ARB_shading_language_packing";
  const char* const E_GL_ARB_texture_query_lod            = "GL_ARB_texture_query_lod";
-@@ -390,6 +393,20 @@ const int Num_AEP_gpu_shader5 = sizeof(AEP_gpu_shader5)/sizeof(AEP_gpu_shader5[0
+@@ -390,6 +394,20 @@ const int Num_AEP_gpu_shader5 = sizeof(AEP_gpu_shader5)/sizeof(AEP_gpu_shader5[0
  const char* const AEP_core_gpu_shader5[] = { E_GL_ARB_gpu_shader5, E_GL_NV_gpu_shader5};
  const int Num_AEP_core_gpu_shader5 = sizeof(AEP_core_gpu_shader5)/sizeof(AEP_core_gpu_shader5[0]);
  
