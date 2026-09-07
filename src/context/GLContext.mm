@@ -55412,39 +55412,13 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
     // for scissor[1..N-1] vs scissor[0] routes those tests through
     // the array path so the `[[viewport_array_index]]` rasteriser
     // walk picks up the matching scissor rect.
-    const bool routeViewportIndex = ed.hasViewportIndex &&
-        [this]() -> bool {
-            appgl::GLStateTracker::IndexedViewportEntry vparr[
-                appgl::TranslatedDrawInfo::kMaxDrawViewports];
-            std::size_t got = 0;
-            this->state->getViewportArray(vparr,
-                appgl::TranslatedDrawInfo::kMaxDrawViewports, &got);
-            for (std::size_t i = 1; i < got; ++i) {
-                if (vparr[i].x != vparr[0].x ||
-                    vparr[i].y != vparr[0].y ||
-                    vparr[i].width != vparr[0].width ||
-                    vparr[i].height != vparr[0].height ||
-                    vparr[i].depthNear != vparr[0].depthNear ||
-                    vparr[i].depthFar != vparr[0].depthFar) {
-                    return true;
-                }
-            }
-            appgl::GLStateTracker::IndexedScissorEntry scarr[
-                appgl::TranslatedDrawInfo::kMaxDrawViewports];
-            std::size_t scgot = 0;
-            this->state->getScissorArray(scarr,
-                appgl::TranslatedDrawInfo::kMaxDrawViewports, &scgot);
-            for (std::size_t i = 1; i < scgot; ++i) {
-                if (scarr[i].x != scarr[0].x ||
-                    scarr[i].y != scarr[0].y ||
-                    scarr[i].width != scarr[0].width ||
-                    scarr[i].height != scarr[0].height ||
-                    scarr[i].enabled != scarr[0].enabled) {
-                    return true;
-                }
-            }
-            return false;
-        }();
+    // F26a: a GS-written gl_ViewportIndex always routes through the viewport
+    // array path. The previous test (viewport or scissor entries 1..N
+    // differing from slot 0) left the sixteen default viewports on the
+    // single-viewport path, so the synth VS emitted no
+    // [[viewport_array_index]] slot and a fragment shader reading
+    // gl_ViewportIndex saw 0. Equal entries are bound as an array below.
+    const bool routeViewportIndex = ed.hasViewportIndex;
 
     // Sprint 17 Day 1 (CKPT236) [A.2 narrow gate]: mark the bound
     // draw-FBO's colour attachments as viewport-rendered-to ONLY
@@ -56083,6 +56057,42 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
         tdi.markColorAttachmentReadbackFlip,
         tdi.clipOrigin == GL_LOWER_LEFT &&
             (routeViewportIndex || cpuExpandedDomain));
+    // F26a: bind the full per-index viewport and scissor arrays even when
+    // the entries agree, so the [[viewport_array_index]] the synth VS emits
+    // selects a bound viewport (the frame graph binds the array only for
+    // viewportArrayCount > 1). Mirrors populateTranslatedDrawFixedFunctionState.
+    if (routeViewportIndex && tdi.viewportArrayCount <= 1) {
+        appgl::GLStateTracker::IndexedViewportEntry vparr[
+            appgl::TranslatedDrawInfo::kMaxDrawViewports];
+        std::size_t got = 0;
+        state->getViewportArray(vparr,
+            appgl::TranslatedDrawInfo::kMaxDrawViewports, &got);
+        if (got > 1) {
+            for (std::size_t i = 0; i < got; ++i) {
+                tdi.viewportArray[i].originX = vparr[i].x;
+                tdi.viewportArray[i].originY = vparr[i].y;
+                tdi.viewportArray[i].width = vparr[i].width;
+                tdi.viewportArray[i].height = vparr[i].height;
+                tdi.viewportArray[i].depthNear = vparr[i].depthNear;
+                tdi.viewportArray[i].depthFar = vparr[i].depthFar;
+            }
+            tdi.viewportArrayCount = got;
+            appgl::GLStateTracker::IndexedScissorEntry scarr[
+                appgl::TranslatedDrawInfo::kMaxDrawViewports];
+            std::size_t scgot = 0;
+            state->getScissorArray(scarr,
+                appgl::TranslatedDrawInfo::kMaxDrawViewports, &scgot);
+            const std::size_t cap = std::min(got, scgot);
+            for (std::size_t i = 0; i < cap; ++i) {
+                tdi.scissorArray[i].x = scarr[i].x;
+                tdi.scissorArray[i].y = scarr[i].y;
+                tdi.scissorArray[i].width = scarr[i].width;
+                tdi.scissorArray[i].height = scarr[i].height;
+                tdi.scissorArray[i].enabled = scarr[i].enabled;
+            }
+            phase2PlanRefreshFixedStateSegmentHash(tdi, "gs_viewport_index_array");
+        }
+    }
     tdi.vertexMSL = &program.gsPassThroughVertexMSL;
     tdi.programObjectSerial = program.objectSerial;  // S25 memo realloc guard
     tdi.programObjectExecutableGeneration =
