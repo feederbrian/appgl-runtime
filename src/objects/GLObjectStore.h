@@ -800,6 +800,10 @@ struct GLShaderDeclaration {
 struct GLShaderObject {
     GLenum stage = 0;
     std::string source;
+    // ARB_shading_language_include: the search points of the last
+    // CompileShaderIncludeARB (empty after CompileShader); the link-time
+    // re-parse of this source resolves #include with them.
+    std::vector<std::string> includeSearchPaths;
     std::vector<std::uint32_t> spirv;
     std::string compileLog;
     bool compiled = false;

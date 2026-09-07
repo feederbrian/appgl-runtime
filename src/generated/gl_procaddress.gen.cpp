@@ -1000,6 +1000,12 @@ void APIENTRY glWindowPos3s(GLshort x, GLshort y, GLshort z);
 void APIENTRY glWindowPos3sv(const GLshort *v);
 void APIENTRY glMaxShaderCompilerThreadsARB(GLuint count);
 void APIENTRY glMaxShaderCompilerThreadsKHR(GLuint count);
+void APIENTRY glNamedStringARB(GLenum type, GLint namelen, const GLchar *name, GLint stringlen, const GLchar *string);
+void APIENTRY glDeleteNamedStringARB(GLint namelen, const GLchar *name);
+void APIENTRY glCompileShaderIncludeARB(GLuint shader, GLsizei count, const GLchar *const*path, const GLint *length);
+GLboolean APIENTRY glIsNamedStringARB(GLint namelen, const GLchar *name);
+void APIENTRY glGetNamedStringARB(GLint namelen, const GLchar *name, GLsizei bufSize, GLint *stringlen, GLchar *string);
+void APIENTRY glGetNamedStringivARB(GLint namelen, const GLchar *name, GLenum pname, GLint *params);
 void APIENTRY glNamedBufferDataEXT(GLuint buffer, GLsizeiptr size, const void *data, GLenum usage);
 void APIENTRY glGetNamedBufferPointervEXT(GLuint buffer, GLenum pname, void **params);
 void APIENTRY glBindMultiTextureEXT(GLenum texunit, GLenum target, GLuint texture);
@@ -1379,6 +1385,7 @@ const ProcEntry kProcTable[] = {
     {"glColorPointer", reinterpret_cast<AppGLProc>(&::glColorPointer)},
     {"glCompileShader", reinterpret_cast<AppGLProc>(&::glCompileShader)},
     {"glCompileShaderARB", reinterpret_cast<AppGLProc>(&::glCompileShaderARB)},
+    {"glCompileShaderIncludeARB", reinterpret_cast<AppGLProc>(&::glCompileShaderIncludeARB)},
     {"glCompressedTexImage1D", reinterpret_cast<AppGLProc>(&::glCompressedTexImage1D)},
     {"glCompressedTexImage1DARB", reinterpret_cast<AppGLProc>(&::glCompressedTexImage1DARB)},
     {"glCompressedTexImage2D", reinterpret_cast<AppGLProc>(&::glCompressedTexImage2D)},
@@ -1453,6 +1460,7 @@ const ProcEntry kProcTable[] = {
     {"glDeleteFramebuffers", reinterpret_cast<AppGLProc>(&::glDeleteFramebuffers)},
     {"glDeleteFramebuffersEXT", reinterpret_cast<AppGLProc>(&::glDeleteFramebuffersEXT)},
     {"glDeleteLists", reinterpret_cast<AppGLProc>(&::glDeleteLists)},
+    {"glDeleteNamedStringARB", reinterpret_cast<AppGLProc>(&::glDeleteNamedStringARB)},
     {"glDeleteProgram", reinterpret_cast<AppGLProc>(&::glDeleteProgram)},
     {"glDeleteProgramPipelines", reinterpret_cast<AppGLProc>(&::glDeleteProgramPipelines)},
     {"glDeleteQueries", reinterpret_cast<AppGLProc>(&::glDeleteQueries)},
@@ -1748,6 +1756,8 @@ const ProcEntry kProcTable[] = {
     {"glGetNamedFramebufferParameterivEXT", reinterpret_cast<AppGLProc>(&::glGetNamedFramebufferParameterivEXT)},
     {"glGetNamedRenderbufferParameteriv", reinterpret_cast<AppGLProc>(&::glGetNamedRenderbufferParameteriv)},
     {"glGetNamedRenderbufferParameterivEXT", reinterpret_cast<AppGLProc>(&::glGetNamedRenderbufferParameterivEXT)},
+    {"glGetNamedStringARB", reinterpret_cast<AppGLProc>(&::glGetNamedStringARB)},
+    {"glGetNamedStringivARB", reinterpret_cast<AppGLProc>(&::glGetNamedStringivARB)},
     {"glGetObjectLabel", reinterpret_cast<AppGLProc>(&::glGetObjectLabel)},
     {"glGetObjectLabelKHR", reinterpret_cast<AppGLProc>(&::glGetObjectLabelKHR)},
     {"glGetObjectPtrLabel", reinterpret_cast<AppGLProc>(&::glGetObjectPtrLabel)},
@@ -1941,6 +1951,7 @@ const ProcEntry kProcTable[] = {
     {"glIsFramebuffer", reinterpret_cast<AppGLProc>(&::glIsFramebuffer)},
     {"glIsFramebufferEXT", reinterpret_cast<AppGLProc>(&::glIsFramebufferEXT)},
     {"glIsList", reinterpret_cast<AppGLProc>(&::glIsList)},
+    {"glIsNamedStringARB", reinterpret_cast<AppGLProc>(&::glIsNamedStringARB)},
     {"glIsProgram", reinterpret_cast<AppGLProc>(&::glIsProgram)},
     {"glIsProgramPipeline", reinterpret_cast<AppGLProc>(&::glIsProgramPipeline)},
     {"glIsQuery", reinterpret_cast<AppGLProc>(&::glIsQuery)},
@@ -2175,6 +2186,7 @@ const ProcEntry kProcTable[] = {
     {"glNamedRenderbufferStorageMultisample", reinterpret_cast<AppGLProc>(&::glNamedRenderbufferStorageMultisample)},
     {"glNamedRenderbufferStorageMultisampleCoverageEXT", reinterpret_cast<AppGLProc>(&::glNamedRenderbufferStorageMultisampleCoverageEXT)},
     {"glNamedRenderbufferStorageMultisampleEXT", reinterpret_cast<AppGLProc>(&::glNamedRenderbufferStorageMultisampleEXT)},
+    {"glNamedStringARB", reinterpret_cast<AppGLProc>(&::glNamedStringARB)},
     {"glNewList", reinterpret_cast<AppGLProc>(&::glNewList)},
     {"glNormal3b", reinterpret_cast<AppGLProc>(&::glNormal3b)},
     {"glNormal3bv", reinterpret_cast<AppGLProc>(&::glNormal3bv)},

@@ -40,6 +40,7 @@
 #include <mach/mach.h>
 #include <malloc/malloc.h>
 
+#include <map>
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -9824,6 +9825,20 @@ static bool textureSampleMipRangeFramebufferYFlipped(
 }  // namespace
 
 struct GLContext::Impl {
+    // ARB_shading_language_include: the named-string tree, keyed by canonical
+    // path, and the resolver the translator consults for #include.
+    struct NamedStringResolver final : public appgl::ShaderIncludeResolver {
+        const std::map<std::string, std::string>* tree = nullptr;
+        bool lookupNamedString(const std::string& absolutePath, std::string& text) const override {
+            if (tree == nullptr) return false;
+            const auto it = tree->find(absolutePath);
+            if (it == tree->end()) return false;
+            text = it->second;
+            return true;
+        }
+    };
+    std::map<std::string, std::string> namedStrings;
+    NamedStringResolver namedStringResolver;
     CompatPolicy compatPolicy = appglCurrentCompatPolicy();
     bool hotpathInvariantEnvCacheEnabled =
         appglHotpathInvariantHoistSubflagEnabled(

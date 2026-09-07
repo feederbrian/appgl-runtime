@@ -233,6 +233,15 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-enhanced-layouts",
             "APPGL_ADVERTISE_ARB_ENHANCED_LAYOUTS",
             true),
+        // Default TRUE: the six named-string entry points, the per-context
+        // tree and the translator's includer implement the extension; the
+        // front end already registers the name and handles #include. The
+        // flag keeps de-advertisement measurable on the same binary.
+        resolveAdvertisingFlag(
+            "GL_ARB_shading_language_include",
+            "advertise-arb-shading-language-include",
+            "APPGL_ADVERTISE_ARB_SHADING_LANGUAGE_INCLUDE",
+            true),
     }};
     return snapshot;
 }

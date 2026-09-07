@@ -101,7 +101,7 @@ bool GLContext::shaderSource(GLuint shader, GLsizei count, const GLchar* const* 
     return true;
 }
 
-bool GLContext::compileShader(GLuint shader) {
+bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
     GLShaderObject* object = impl_->objects->shaders().get(shader);
     if (object == nullptr) {
         pushError(GL_INVALID_VALUE);
@@ -123,6 +123,9 @@ bool GLContext::compileShader(GLuint shader) {
     // starts from a clean slate (matches the GL spec, which allows source
     // replacement followed by another glCompileShader call).
     object->compiled = false;
+    // CompileShader compiles without search points; CompileShaderIncludeARB
+    // sets them on the object first and keeps them.
+    if (clearIncludeSearchPaths) object->includeSearchPaths.clear();
     object->compileLog.clear();
     object->spirv.clear();
     object->spirvEntryPoint.clear();
@@ -2041,6 +2044,8 @@ bool GLContext::compileShader(GLuint shader) {
     }
 
     ShaderTranslator translator;
+    impl_->namedStringResolver.tree = &impl_->namedStrings;
+    translator.setIncludeEnvironment(&impl_->namedStringResolver, object->includeSearchPaths);
     std::string compileLog;
     std::string geometryGlslangCompileSource;
     // 3c. Geometry-stage layout injection — the same manoeuvre as the
@@ -2182,4 +2187,190 @@ bool GLContext::compileShader(GLuint shader) {
         shaderTag, "compile", sourceHash, "", "", "", "", true
     });
     return true;
+}
+
+// ---------------------------------------------------------------------------
+// ARB_shading_language_include
+// ---------------------------------------------------------------------------
+#ifndef GL_SHADER_INCLUDE_ARB
+#define GL_SHADER_INCLUDE_ARB 0x8DAE
+#endif
+#ifndef GL_NAMED_STRING_LENGTH_ARB
+#define GL_NAMED_STRING_LENGTH_ARB 0x8DE9
+#endif
+#ifndef GL_NAMED_STRING_TYPE_ARB
+#define GL_NAMED_STRING_TYPE_ARB 0x8DEA
+#endif
+
+namespace {
+
+std::string namedStringArgument(const GLchar* text, GLint length) {
+    const char* chars = reinterpret_cast<const char*>(text);
+    return length < 0 ? std::string(chars) : std::string(chars, static_cast<std::size_t>(length));
+}
+
+// "A path is invalid if: <path> contains any characters not listed in
+// Section 3.1 "Character Set", or the double quote character, or angled
+// brackets, or any white space characters other than the space character;
+// <path> has consecutive forward slashes; <path> ends with a forward slash;
+// or <path> contains no characters." Tree paths are absolute.
+bool namedStringPathIsValid(const std::string& path) {
+    if (path.empty() || path.front() != '/' || path.back() == '/') return false;
+    if (path.find("//") != std::string::npos) return false;
+    static const std::string punctuation = "_./+-*%[](){}^|&~=!:;,? ";
+    for (unsigned char c : path) {
+        if (std::isalnum(c)) continue;
+        if (punctuation.find(static_cast<char>(c)) != std::string::npos) continue;
+        return false;
+    }
+    return true;
+}
+
+// The tree location a path names: "/"-separated tokens with "." and ".."
+// resolved (the translator's includer canonicalises the same way).
+std::string canonicalNamedStringPath(const std::string& path) {
+    std::vector<std::string> tokens;
+    std::string token;
+    auto flush = [&]() {
+        if (token.empty() || token == ".") {
+        } else if (token == "..") {
+            if (!tokens.empty()) tokens.pop_back();
+        } else {
+            tokens.push_back(token);
+        }
+        token.clear();
+    };
+    for (char c : path) {
+        if (c == '/') flush(); else token.push_back(c);
+    }
+    flush();
+    std::string out;
+    for (const auto& t : tokens) { out.push_back('/'); out += t; }
+    return out.empty() ? std::string("/") : out;
+}
+
+}  // namespace
+
+void GLContext::namedStringARB(GLenum type, GLint namelen, const GLchar* name,
+                               GLint stringlen, const GLchar* string) {
+    // The piglit api test expects INVALID_VALUE for a wrong <type>.
+    if (type != GL_SHADER_INCLUDE_ARB || name == nullptr || string == nullptr) {
+        pushError(GL_INVALID_VALUE);
+        return;
+    }
+    const std::string path = namedStringArgument(name, namelen);
+    if (!namedStringPathIsValid(path)) {
+        pushError(GL_INVALID_VALUE);
+        return;
+    }
+    impl_->namedStrings[canonicalNamedStringPath(path)] = namedStringArgument(string, stringlen);
+}
+
+void GLContext::deleteNamedStringARB(GLint namelen, const GLchar* name) {
+    if (name == nullptr) {
+        pushError(GL_INVALID_VALUE);
+        return;
+    }
+    const std::string path = namedStringArgument(name, namelen);
+    if (!namedStringPathIsValid(path)) {
+        pushError(GL_INVALID_VALUE);
+        return;
+    }
+    if (impl_->namedStrings.erase(canonicalNamedStringPath(path)) == 0) {
+        pushError(GL_INVALID_OPERATION);
+    }
+}
+
+bool GLContext::compileShaderIncludeARB(GLuint shader, GLsizei count,
+                                        const GLchar* const* path, const GLint* length) {
+    if (immediateModeActiveCompat()) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    GLShaderObject* object = impl_->objects->shaders().get(shader);
+    if (object == nullptr) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    if (count < 0 || (count > 0 && path == nullptr)) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
+    std::vector<std::string> searchPaths;
+    searchPaths.reserve(static_cast<std::size_t>(count));
+    for (GLsizei i = 0; i < count; ++i) {
+        if (path[i] == nullptr) {
+            pushError(GL_INVALID_VALUE);
+            return false;
+        }
+        const std::string searchPath = namedStringArgument(path[i], length != nullptr ? length[i] : -1);
+        if (!namedStringPathIsValid(searchPath)) {
+            pushError(GL_INVALID_VALUE);
+            return false;
+        }
+        searchPaths.push_back(canonicalNamedStringPath(searchPath));
+    }
+    object->includeSearchPaths = std::move(searchPaths);
+    return compileShader(shader, /*clearIncludeSearchPaths=*/false);
+}
+
+GLboolean GLContext::isNamedStringARB(GLint namelen, const GLchar* name) const {
+    if (name == nullptr) return GL_FALSE;
+    const std::string path = namedStringArgument(name, namelen);
+    if (!namedStringPathIsValid(path)) return GL_FALSE;
+    return impl_->namedStrings.count(canonicalNamedStringPath(path)) != 0 ? GL_TRUE : GL_FALSE;
+}
+
+void GLContext::getNamedStringARB(GLint namelen, const GLchar* name, GLsizei bufSize,
+                                  GLint* stringlen, GLchar* string) {
+    if (name == nullptr || bufSize < 0) {
+        pushError(GL_INVALID_VALUE);
+        return;
+    }
+    const std::string path = namedStringArgument(name, namelen);
+    if (!namedStringPathIsValid(path)) {
+        pushError(GL_INVALID_VALUE);
+        return;
+    }
+    const auto it = impl_->namedStrings.find(canonicalNamedStringPath(path));
+    if (it == impl_->namedStrings.end()) {
+        pushError(GL_INVALID_OPERATION);
+        return;
+    }
+    const std::size_t available = bufSize > 0 ? static_cast<std::size_t>(bufSize - 1) : 0;
+    const std::size_t copied = std::min(available, it->second.size());
+    if (string != nullptr && bufSize > 0) {
+        std::memcpy(string, it->second.data(), copied);
+        string[copied] = 0;
+    }
+    if (stringlen != nullptr) *stringlen = static_cast<GLint>(copied);
+}
+
+void GLContext::getNamedStringivARB(GLint namelen, const GLchar* name, GLenum pname, GLint* params) {
+    if (name == nullptr) {
+        pushError(GL_INVALID_VALUE);
+        return;
+    }
+    const std::string path = namedStringArgument(name, namelen);
+    if (!namedStringPathIsValid(path)) {
+        pushError(GL_INVALID_VALUE);
+        return;
+    }
+    const auto it = impl_->namedStrings.find(canonicalNamedStringPath(path));
+    if (it == impl_->namedStrings.end()) {
+        pushError(GL_INVALID_OPERATION);
+        return;
+    }
+    switch (pname) {
+    case GL_NAMED_STRING_LENGTH_ARB:
+        // "the length of the named string, including a null terminator"
+        if (params != nullptr) *params = static_cast<GLint>(it->second.size() + 1);
+        return;
+    case GL_NAMED_STRING_TYPE_ARB:
+        if (params != nullptr) *params = GL_SHADER_INCLUDE_ARB;
+        return;
+    default:
+        pushError(GL_INVALID_ENUM);
+        return;
+    }
 }

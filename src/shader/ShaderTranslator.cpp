@@ -9156,6 +9156,13 @@ const std::vector<std::string>& appglImplementedUnadvertisedExtensions() {
     static const std::vector<std::string> names = {
         "GL_ARB_cull_distance",
         "GL_ARB_fragment_coord_conventions",
+        // ARB_shading_language_include's #include machinery in the front end:
+        // enabling the ARB name implicitly enables the cpp-style line
+        // directive (Versions.cpp), and the include prologue emits a
+        // filename-based #line that requires it. Refusing the name breaks
+        // every #include; it is never advertised to GL clients.
+        "GL_GOOGLE_cpp_style_line_directive",
+        "GL_GOOGLE_include_directive",
     };
     return names;
 }
@@ -9316,6 +9323,93 @@ void appglApplyExtensionSets(glslang::TShader& shader, std::string_view source) 
 
 }  // namespace
 
+namespace {
+
+// ARB_shading_language_include path form: "/"-separated tokens; "." and ".."
+// are resolved so that "/shader/./include/../pa th" names "/shader/pa th".
+std::string canonicalIncludePath(const std::string& raw) {
+    std::vector<std::string> tokens;
+    std::string token;
+    auto flush = [&]() {
+        if (token.empty() || token == ".") {
+        } else if (token == "..") {
+            if (!tokens.empty()) tokens.pop_back();
+        } else {
+            tokens.push_back(token);
+        }
+        token.clear();
+    };
+    for (char c : raw) {
+        if (c == '/') flush(); else token.push_back(c);
+    }
+    flush();
+    std::string out;
+    for (const auto& t : tokens) { out.push_back('/'); out += t; }
+    return out.empty() ? std::string("/") : out;
+}
+
+std::string includeDirectoryOf(const std::string& canonicalPath) {
+    const std::size_t slash = canonicalPath.rfind('/');
+    return slash == std::string::npos || slash == 0 ? std::string() : canonicalPath.substr(0, slash);
+}
+
+class AppGLIncluder final : public glslang::TShader::Includer {
+public:
+    AppGLIncluder(const appgl::ShaderIncludeResolver* resolver,
+                  const std::vector<std::string>& searchPaths)
+        : resolver_(resolver), searchPaths_(searchPaths) {}
+
+    // <path>: absolute, else each search point in order.
+    IncludeResult* includeSystem(const char* headerName, const char*, size_t depth) override {
+        return resolve(headerName, std::string(), depth);
+    }
+    // "path": absolute, else the including string's location first when that
+    // string was itself included (the top-level source has none), then the
+    // search points in order.
+    IncludeResult* includeLocal(const char* headerName, const char* includerName, size_t depth) override {
+        const std::string includer = includerName != nullptr ? includerName : "";
+        return resolve(headerName, includer.empty() ? std::string() : includeDirectoryOf(includer), depth);
+    }
+    void releaseInclude(IncludeResult* result) override {
+        if (result != nullptr) {
+            delete static_cast<std::string*>(result->userData);
+            delete result;
+        }
+    }
+
+private:
+    IncludeResult* resolve(const char* headerName, const std::string& firstDirectory, size_t depth) {
+        if (resolver_ == nullptr || headerName == nullptr || depth > 64) return nullptr;
+        const std::string header(headerName);
+        auto tryPath = [&](const std::string& candidate) -> IncludeResult* {
+            const std::string canonical = canonicalIncludePath(candidate);
+            std::string text;
+            if (!resolver_->lookupNamedString(canonical, text)) return nullptr;
+            auto* owned = new std::string(std::move(text));
+            return new IncludeResult(canonical, owned->data(), owned->size(), owned);
+        };
+        if (!header.empty() && header[0] == '/') return tryPath(header);
+        if (!firstDirectory.empty()) {
+            if (IncludeResult* r = tryPath(firstDirectory + "/" + header)) return r;
+        }
+        for (const auto& searchPath : searchPaths_) {
+            if (IncludeResult* r = tryPath(searchPath + "/" + header)) return r;
+        }
+        return nullptr;
+    }
+
+    const appgl::ShaderIncludeResolver* resolver_;
+    const std::vector<std::string>& searchPaths_;
+};
+
+}  // namespace
+
+void ShaderTranslator::setIncludeEnvironment(const ShaderIncludeResolver* resolver,
+                                             std::vector<std::string> searchPaths) {
+    includeResolver_ = resolver;
+    includeSearchPaths_ = std::move(searchPaths);
+}
+
 std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source, GLenum stage, int version, std::string* log) const {
     ensureGlslangInit();
 
@@ -9381,7 +9475,8 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source
     static const TBuiltInResource appglResources = makeAppGLBuiltInResources();
     EShMessages messages = static_cast<EShMessages>(EShMsgSpvRules | EShMsgVulkanRules);
 
-    if (!shader.parse(&appglResources, version, false, messages)) {
+    AppGLIncluder includer(includeResolver_, includeSearchPaths_);
+    if (!shader.parse(&appglResources, version, false, messages, includer)) {
         if (log != nullptr) {
             *log = shader.getInfoLog();
         }
@@ -9481,8 +9576,9 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSLStageProgram(
         static_cast<EShMessages>(EShMsgSpvRules | EShMsgVulkanRules);
 
     glslang::TProgram program;
+    AppGLIncluder includer(includeResolver_, includeSearchPaths_);
     for (std::size_t i = 0; i < shaders.size(); ++i) {
-        if (!shaders[i]->parse(resources, version, false, messages)) {
+        if (!shaders[i]->parse(resources, version, false, messages, includer)) {
             if (log != nullptr) {
                 *log = std::string("source ") + std::to_string(i) +
                     " parse: " + shaders[i]->getInfoLog();
@@ -9590,14 +9686,15 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     const TBuiltInResource* resources = &appglResources;
     EShMessages messages = static_cast<EShMessages>(EShMsgSpvRules | EShMsgVulkanRules);
 
-    if (!producerShader.parse(resources, version, false, messages)) {
+    AppGLIncluder includer(includeResolver_, includeSearchPaths_);
+    if (!producerShader.parse(resources, version, false, messages, includer)) {
         if (log != nullptr) {
             *log = std::string("producer parse: ") +
                    producerShader.getInfoLog();
         }
         return result;
     }
-    if (!fsShader.parse(resources, version, false, messages)) {
+    if (!fsShader.parse(resources, version, false, messages, includer)) {
         if (log != nullptr) {
             *log = std::string("fragment parse: ") + fsShader.getInfoLog();
         }
@@ -13691,6 +13788,12 @@ StageOutputLayout ShaderTranslator::reflectStageOutputLayout(
 #else  // !APPGL_HAS_SHADER_COMPILER
 
 namespace appgl {
+
+void ShaderTranslator::setIncludeEnvironment(const ShaderIncludeResolver* resolver,
+                                             std::vector<std::string> searchPaths) {
+    includeResolver_ = resolver;
+    includeSearchPaths_ = std::move(searchPaths);
+}
 
 std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source, GLenum stage, int version, std::string* log) const {
     (void)source;

@@ -287,7 +287,15 @@ public:
     bool deleteShader(GLuint shader);
     bool isShader(GLuint shader) const;
     bool shaderSource(GLuint shader, GLsizei count, const GLchar* const* strings, const GLint* length);
-    bool compileShader(GLuint shader);
+    bool compileShader(GLuint shader, bool clearIncludeSearchPaths = true);
+    // ARB_shading_language_include: the named-string tree and the compile
+    // with search points. Error semantics follow the extension spec.
+    void namedStringARB(GLenum type, GLint namelen, const GLchar* name, GLint stringlen, const GLchar* string);
+    void deleteNamedStringARB(GLint namelen, const GLchar* name);
+    bool compileShaderIncludeARB(GLuint shader, GLsizei count, const GLchar* const* path, const GLint* length);
+    GLboolean isNamedStringARB(GLint namelen, const GLchar* name) const;
+    void getNamedStringARB(GLint namelen, const GLchar* name, GLsizei bufSize, GLint* stringlen, GLchar* string);
+    void getNamedStringivARB(GLint namelen, const GLchar* name, GLenum pname, GLint* params);
     bool getShaderiv(GLuint shader, GLenum pname, GLint* params);
     bool getShaderInfoLog(GLuint shader, GLsizei bufSize, GLsizei* length, GLchar* infoLog);
     bool getShaderSource(GLuint shader, GLsizei bufSize, GLsizei* length, GLchar* source);

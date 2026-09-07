@@ -605,8 +605,26 @@ struct LayoutQualifierFormResult {
 LayoutQualifierFormResult validateLayoutQualifierDeclarationForm(
     std::string_view source);
 
+// ARB_shading_language_include: the named-string tree lives in the GL
+// context. The translator receives a resolver over it plus the ordered
+// search points of the compile in flight and answers the preprocessor's
+// #include directives with the extension's rules: absolute paths directly,
+// <path> against the search points in order, "path" first relative to the
+// including string's own location when that string was itself included.
+class ShaderIncludeResolver {
+public:
+    virtual ~ShaderIncludeResolver() = default;
+    virtual bool lookupNamedString(const std::string& absolutePath,
+                                   std::string& text) const = 0;
+};
+
 class ShaderTranslator {
 public:
+    // ARB_shading_language_include: resolver over the context's named-string
+    // tree and the search points of the compile(s) that follow. Without a
+    // resolver every #include is refused, as before.
+    void setIncludeEnvironment(const ShaderIncludeResolver* resolver,
+                               std::vector<std::string> searchPaths);
     std::vector<std::uint32_t> compileGLSL(std::string_view source, GLenum stage, int version, std::string* log) const;
     std::vector<std::uint32_t> compileGLSLStageProgram(const std::vector<std::string>& sources, GLenum stage, int version, std::string* log) const;
     std::string spirvToMSL(const std::uint32_t* spirv, std::size_t wordCount, const BindingMap& bindings, std::string* log) const;
@@ -639,6 +657,10 @@ public:
         std::string_view fragmentSource,
         int version,
         std::string* log) const;
+
+private:
+    const ShaderIncludeResolver* includeResolver_ = nullptr;
+    std::vector<std::string> includeSearchPaths_;
 };
 
 }  // namespace appgl

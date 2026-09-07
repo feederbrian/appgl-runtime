@@ -116,6 +116,18 @@ MANUAL_EXTENSION_COMMANDS = [
     # round-trips but has no threading effect.
     ("glMaxShaderCompilerThreadsARB", "void", "GLuint count"),
     ("glMaxShaderCompilerThreadsKHR", "void", "GLuint count"),
+    # GL_ARB_shading_language_include — hand-written in src/runtime/AppGLGroup8.cpp;
+    # the context keeps the named-string tree and hands the translator an includer.
+    ("glNamedStringARB", "void",
+     "GLenum type, GLint namelen, const GLchar *name, GLint stringlen, const GLchar *string"),
+    ("glDeleteNamedStringARB", "void", "GLint namelen, const GLchar *name"),
+    ("glCompileShaderIncludeARB", "void",
+     "GLuint shader, GLsizei count, const GLchar *const*path, const GLint *length"),
+    ("glIsNamedStringARB", "GLboolean", "GLint namelen, const GLchar *name"),
+    ("glGetNamedStringARB", "void",
+     "GLint namelen, const GLchar *name, GLsizei bufSize, GLint *stringlen, GLchar *string"),
+    ("glGetNamedStringivARB", "void",
+     "GLint namelen, const GLchar *name, GLenum pname, GLint *params"),
     # GL_EXT_direct_state_access named-buffer creation. NOT a plain alias:
     # EXT DSA says an unknown or since-deleted buffer name is created on
     # first use ("the GL first creates a new state vector"), while core

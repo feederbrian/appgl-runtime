@@ -4188,3 +4188,45 @@ void markGroup8SurfaceSmoke() {
 }
 
 }  // namespace appgl
+
+// GL_ARB_shading_language_include — hand-written; the context owns the
+// named-string tree and hands the translator an includer over it.
+extern "C" void APIENTRY glNamedStringARB(GLenum type, GLint namelen, const GLchar* name,
+                                          GLint stringlen, const GLchar* string) {
+    auto* context = appgl::currentContextOrNull();
+    if (context == nullptr) return;
+    context->namedStringARB(type, namelen, name, stringlen, string);
+}
+
+extern "C" void APIENTRY glDeleteNamedStringARB(GLint namelen, const GLchar* name) {
+    auto* context = appgl::currentContextOrNull();
+    if (context == nullptr) return;
+    context->deleteNamedStringARB(namelen, name);
+}
+
+extern "C" void APIENTRY glCompileShaderIncludeARB(GLuint shader, GLsizei count,
+                                                   const GLchar* const* path, const GLint* length) {
+    auto* context = appgl::currentContextOrNull();
+    if (context == nullptr) return;
+    context->compileShaderIncludeARB(shader, count, path, length);
+}
+
+extern "C" GLboolean APIENTRY glIsNamedStringARB(GLint namelen, const GLchar* name) {
+    auto* context = appgl::currentContextOrNull();
+    if (context == nullptr) return GL_FALSE;
+    return context->isNamedStringARB(namelen, name);
+}
+
+extern "C" void APIENTRY glGetNamedStringARB(GLint namelen, const GLchar* name, GLsizei bufSize,
+                                             GLint* stringlen, GLchar* string) {
+    auto* context = appgl::currentContextOrNull();
+    if (context == nullptr) return;
+    context->getNamedStringARB(namelen, name, bufSize, stringlen, string);
+}
+
+extern "C" void APIENTRY glGetNamedStringivARB(GLint namelen, const GLchar* name, GLenum pname,
+                                               GLint* params) {
+    auto* context = appgl::currentContextOrNull();
+    if (context == nullptr) return;
+    context->getNamedStringivARB(namelen, name, pname, params);
+}

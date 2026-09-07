@@ -6513,6 +6513,21 @@ bool GLContext::linkProgram(GLuint program) {
     programObject->needsCullDistancePrepass = false;
 
     ShaderTranslator translator;
+    {
+        // ARB_shading_language_include: the link re-parses every attached
+        // source, so it resolves #include with the union of the attached
+        // shaders' search points over the context's named-string tree.
+        std::vector<std::string> includeSearchPaths;
+        for (GLuint attachedId : programObject->attachedShaders) {
+            if (const GLShaderObject* attached = impl_->objects->shaders().get(attachedId)) {
+                includeSearchPaths.insert(includeSearchPaths.end(),
+                                          attached->includeSearchPaths.begin(),
+                                          attached->includeSearchPaths.end());
+            }
+        }
+        impl_->namedStringResolver.tree = &impl_->namedStrings;
+        translator.setIncludeEnvironment(&impl_->namedStringResolver, std::move(includeSearchPaths));
+    }
     BindingMap bindings;
     ExtensionContext fp64ExtensionContext(*this);
     const bool fp64EmulationAvailable =
