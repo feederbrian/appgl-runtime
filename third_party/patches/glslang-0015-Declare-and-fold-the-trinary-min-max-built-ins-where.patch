@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 5 Sep 2026 22:39:33 -0700
-Subject: [PATCH 15/19] Declare and fold the trinary min/max built-ins wherever
+Subject: [PATCH 15/20] Declare and fold the trinary min/max built-ins wherever
  the extension is
 
 The GL_AMD_shader_trinary_minmax built-ins were declared only from GLSL

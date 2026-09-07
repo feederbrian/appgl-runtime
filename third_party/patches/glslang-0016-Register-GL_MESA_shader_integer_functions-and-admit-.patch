@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 6 Sep 2026 01:38:01 -0700
-Subject: [PATCH 16/19] Register GL_MESA_shader_integer_functions and admit
+Subject: [PATCH 16/20] Register GL_MESA_shader_integer_functions and admit
  what it adds
 
 The extension brings the GLSL 4.00 integer built-ins, frexp and ldexp,

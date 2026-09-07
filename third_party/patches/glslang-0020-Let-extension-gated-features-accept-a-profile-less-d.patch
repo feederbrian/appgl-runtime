@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sun, 6 Sep 2026 19:18:10 -0700
+Subject: [PATCH 20/20] Let extension-gated features accept a profile-less
+ desktop source
+
+A desktop source below GLSL 1.50 declares no profile. The gates for the
+enhanced-layouts features -- non-literal layout ids, uniform-member
+align, component, the transform-feedback qualifiers, location on in/out
+blocks and on their members -- for shader storage blocks and std430
+packing, and for the index qualifier on a fragment output, required a
+declared profile before the extension could admit the feature, so
+`#version 140` with the extension enabled was refused as "not supported
+with this profile". Those gates now take every non-ES profile, as the
+420pack gates already do; the version-or-extension rules are unchanged.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 34 +++++++++++-----------
+ 1 file changed, 17 insertions(+), 17 deletions(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 7bdd7b5..fd0fe70 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -6738,8 +6738,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+         return;
+     }
+     if (id == TQualifier::getLayoutPackingString(ElpStd430)) {
+-        requireProfile(loc, EEsProfile | ECoreProfile | ECompatibilityProfile, "std430");
+-        profileRequires(loc, ECoreProfile | ECompatibilityProfile, 430, E_GL_ARB_shader_storage_buffer_object, "std430");
++        requireProfile(loc, EEsProfile | ECoreProfile | ECompatibilityProfile | ENoProfile, "std430");   // [appgl-local] a profile-less desktop source too
++        profileRequires(loc, ~EEsProfile, 430, E_GL_ARB_shader_storage_buffer_object, "std430");
+         profileRequires(loc, EEsProfile, 310, nullptr, "std430");
+         publicType.qualifier.layoutPacking = ElpStd430;
+         return;
+@@ -7102,8 +7102,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+     if (constUnion) {
+         value = constUnion->getConstArray()[0].getIConst();
+         if (! constUnion->isLiteral()) {
+-            requireProfile(loc, ECoreProfile | ECompatibilityProfile, nonLiteralFeature);
+-            profileRequires(loc, ECoreProfile | ECompatibilityProfile, 440, E_GL_ARB_enhanced_layouts, nonLiteralFeature);
++            requireProfile(loc, ~EEsProfile, nonLiteralFeature);   // [appgl-local] a profile-less desktop source too
++            profileRequires(loc, ~EEsProfile, 440, E_GL_ARB_enhanced_layouts, nonLiteralFeature);
+         }
+     } else {
+         // grammar should have give out the error message
+@@ -7137,8 +7137,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+     } else if (id == "align") {
+         const char* feature = "uniform buffer-member align";
+         if (spvVersion.spv == 0) {
+-            requireProfile(loc, ECoreProfile | ECompatibilityProfile, feature);
+-            profileRequires(loc, ECoreProfile | ECompatibilityProfile, 440, E_GL_ARB_enhanced_layouts, feature);
++            requireProfile(loc, ~EEsProfile, feature);   // [appgl-local] a profile-less desktop source too
++            profileRequires(loc, ~EEsProfile, 440, E_GL_ARB_enhanced_layouts, feature);
+         }
+         // "The specified alignment must be a power of 2, or a compile-time error results."
+         if (! IsPow2(value))
+@@ -7196,8 +7196,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+         return;
+     }
+     if (id == "component") {
+-        requireProfile(loc, ECoreProfile | ECompatibilityProfile, "component");
+-        profileRequires(loc, ECoreProfile | ECompatibilityProfile, 440, E_GL_ARB_enhanced_layouts, "component");
++        requireProfile(loc, ~EEsProfile, "component");   // [appgl-local] a profile-less desktop source too
++        profileRequires(loc, ~EEsProfile, 440, E_GL_ARB_enhanced_layouts, "component");
+         if ((unsigned)value >= TQualifier::layoutComponentEnd)
+             error(loc, "component is too large", id.c_str(), "");
+         else
+@@ -7214,8 +7214,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+         intermediate.setXfbMode();
+         const char* feature = "transform feedback qualifier";
+         requireStage(loc, (EShLanguageMask)(EShLangVertexMask | EShLangGeometryMask | EShLangTessControlMask | EShLangTessEvaluationMask), feature);
+-        requireProfile(loc, ECoreProfile | ECompatibilityProfile, feature);
+-        profileRequires(loc, ECoreProfile | ECompatibilityProfile, 440, E_GL_ARB_enhanced_layouts, feature);
++        requireProfile(loc, ~EEsProfile, feature);   // [appgl-local] a profile-less desktop source too
++        profileRequires(loc, ~EEsProfile, 440, E_GL_ARB_enhanced_layouts, feature);
+         if (id == "xfb_buffer") {
+             // "It is a compile-time error to specify an *xfb_buffer* that is greater than
+             // the implementation-dependent constant gl_MaxTransformFeedbackBuffers."
+@@ -7379,9 +7379,9 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+ 
+     case EShLangFragment:
+         if (id == "index") {
+-            requireProfile(loc, ECompatibilityProfile | ECoreProfile | EEsProfile, "index layout qualifier on fragment output");
++            requireProfile(loc, ECompatibilityProfile | ECoreProfile | EEsProfile | ENoProfile, "index layout qualifier on fragment output");   // [appgl-local] a profile-less desktop source too
+             const char* exts[2] = { E_GL_ARB_separate_shader_objects, E_GL_ARB_explicit_attrib_location };
+-            profileRequires(loc, ECompatibilityProfile | ECoreProfile, 330, 2, exts, "index layout qualifier on fragment output");
++            profileRequires(loc, ~EEsProfile, 330, 2, exts, "index layout qualifier on fragment output");
+             profileRequires(loc, EEsProfile ,310, E_GL_EXT_blend_func_extended, "index layout qualifier on fragment output");
+             // "It is also a compile-time error if a fragment shader sets a layout index to less than 0 or greater than 1."
+             if (value < 0 || value > 1) {
+@@ -7761,7 +7761,7 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+         case EvqVaryingIn:
+         case EvqVaryingOut:
+             if (type.getBasicType() == EbtBlock)
+-                profileRequires(loc, ECoreProfile | ECompatibilityProfile, 440, E_GL_ARB_enhanced_layouts, "location qualifier on in/out block");
++                profileRequires(loc, ~EEsProfile, 440, E_GL_ARB_enhanced_layouts, "location qualifier on in/out block");   // [appgl-local] a profile-less desktop source too
+             if (type.getQualifier().isTaskMemory())
+                 error(loc, "cannot apply to taskNV in/out blocks", "location", "");
+             break;
+@@ -10619,8 +10619,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+             switch (currentBlockQualifier.storage) {
+             case EvqVaryingIn:
+             case EvqVaryingOut:
+-                requireProfile(memberLoc, ECoreProfile | ECompatibilityProfile | EEsProfile, feature);
+-                profileRequires(memberLoc, ECoreProfile | ECompatibilityProfile, 440, E_GL_ARB_enhanced_layouts, feature);
++                requireProfile(memberLoc, ECoreProfile | ECompatibilityProfile | EEsProfile | ENoProfile, feature);   // [appgl-local] a profile-less desktop source too
++                profileRequires(memberLoc, ~EEsProfile, 440, E_GL_ARB_enhanced_layouts, feature);
+                 profileRequires(memberLoc, EEsProfile, 320, Num_AEP_shader_io_blocks, AEP_shader_io_blocks, feature);
+                 memberWithLocation = true;
+                 break;
+@@ -10813,8 +10813,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
+             requireExtensions(loc, 1, &E_GL_EXT_scalar_block_layout, "std430 requires the buffer storage qualifier");
+         break;
+     case EvqBuffer:
+-        requireProfile(loc, EEsProfile | ECoreProfile | ECompatibilityProfile, "buffer block");
+-        profileRequires(loc, ECoreProfile | ECompatibilityProfile, 430, E_GL_ARB_shader_storage_buffer_object, "buffer block");
++        requireProfile(loc, EEsProfile | ECoreProfile | ECompatibilityProfile | ENoProfile, "buffer block");   // [appgl-local] a profile-less desktop source too
++        profileRequires(loc, ~EEsProfile, 430, E_GL_ARB_shader_storage_buffer_object, "buffer block");
+         profileRequires(loc, EEsProfile, 310, nullptr, "buffer block");
+         break;
+     case EvqVaryingIn:
+-- 
+2.50.1 (Apple Git-155)
+

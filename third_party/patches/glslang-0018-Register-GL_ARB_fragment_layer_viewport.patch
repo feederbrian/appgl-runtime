@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 6 Sep 2026 10:03:46 -0700
-Subject: [PATCH 18/19] Register GL_ARB_fragment_layer_viewport
+Subject: [PATCH 18/20] Register GL_ARB_fragment_layer_viewport
 
 The extension lets a fragment shader read gl_Layer and gl_ViewportIndex
 from GLSL 1.50; the fragment-stage declarations existed only from 4.30,
