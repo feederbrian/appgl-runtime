@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 4 Sep 2026 11:46:18 -0700
-Subject: [PATCH 12/21] Preprocessor: accept an empty argument to a
+Subject: [PATCH 12/22] Preprocessor: accept an empty argument to a
  one-parameter macro
 
 A function-like macro with one parameter invoked as M() was reported as

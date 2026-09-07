@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 6 Sep 2026 13:13:42 -0700
-Subject: [PATCH 19/21] Declare the ARB atomic counter functions from GLSL 4.20
+Subject: [PATCH 19/22] Declare the ARB atomic counter functions from GLSL 4.20
 
 GL_ARB_shader_atomic_counter_ops requires GLSL 4.20, but its ARB-suffixed
 functions were declared, and gated on the extension, only when the

@@ -1,0 +1,142 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 7 Sep 2026 04:56:23 -0700
+Subject: [PATCH 22/22] Enforce the enhanced-layouts block rules under relaxed
+ Vulkan rules
+
+Five ARB_enhanced_layouts compile-time errors exist in this front end
+but never fired on the relaxed-Vulkan path an OpenGL implementation
+drives it on:
+
+- packed and shared packings were silently dropped, so the "align and
+  offset only with std140/std430" checks saw the default packing. The
+  declared packing is recorded now and remapped to the relaxed layout
+  once the checks have run, so blocks are laid out exactly as before.
+- the "offset cannot lie in previous members" rule was fenced to the
+  non-SPIR-V target; it applies under relaxed rules too.
+- a block's xfb_offset was consumed by the member walk before any
+  multiple-of-first-component (or of 8 with a double inside) check.
+- a repeated local_size_* of 1 in one layout did not override an
+  earlier value, so a later mismatching declaration went unnoticed.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/Include/Types.h                    |  4 +-
+ glslang/MachineIndependent/ParseHelper.cpp | 61 +++++++++++++++++-----
+ 2 files changed, 51 insertions(+), 14 deletions(-)
+
+diff --git a/glslang/Include/Types.h b/glslang/Include/Types.h
+index c6b89e0..dbf93f3 100644
+--- a/glslang/Include/Types.h
++++ b/glslang/Include/Types.h
+@@ -1445,7 +1445,9 @@ struct TShaderQualifiers {
+         if (src.pointMode)
+             pointMode = true;
+         for (int i = 0; i < 3; ++i) {
+-            if (src.localSize[i] > 1)
++            // [appgl-local] A later occurrence overrides an earlier one even when it is 1: a declared
++            // local_size_* of 1 is set, not default (localSizeNotDefault tells the two apart).
++            if (src.localSizeNotDefault[i] || src.localSize[i] > 1)
+                 localSize[i] = src.localSize[i];
+         }
+         for (int i = 0; i < 3; ++i) {
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index fd0fe70..540c1be 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -6714,22 +6714,20 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+         return;
+     }
+     if (id == TQualifier::getLayoutPackingString(ElpPacked)) {
+-        if (spvVersion.spv != 0) {
+-            if (spvVersion.vulkanRelaxed)
+-                return; // silently ignore qualifier
+-            else
+-                spvRemoved(loc, "packed");
+-        }
++        // [appgl-local] Under relaxed Vulkan rules the declared packing is recorded rather than dropped, so
++        // that the enhanced-layouts align/offset legality checks in declareBlock can see it; declareBlock
++        // then lays the block out exactly as it did when the packing was ignored.
++        if (spvVersion.spv != 0 && !spvVersion.vulkanRelaxed)
++            spvRemoved(loc, "packed");
+         publicType.qualifier.layoutPacking = ElpPacked;
+         return;
+     }
+     if (id == TQualifier::getLayoutPackingString(ElpShared)) {
+-        if (spvVersion.spv != 0) {
+-            if (spvVersion.vulkanRelaxed)
+-                return; // silently ignore qualifier
+-            else
+-                spvRemoved(loc, "shared");
+-        }
++        // [appgl-local] Under relaxed Vulkan rules the declared packing is recorded rather than dropped, so
++        // that the enhanced-layouts align/offset legality checks in declareBlock can see it; declareBlock
++        // then lays the block out exactly as it did when the packing was ignored.
++        if (spvVersion.spv != 0 && !spvVersion.vulkanRelaxed)
++            spvRemoved(loc, "shared");
+         publicType.qualifier.layoutPacking = ElpShared;
+         return;
+     }
+@@ -10649,6 +10647,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+         memberQualifier = newMemberQualification;
+     }
+ 
++    // [appgl-local] The declared packed/shared packing was kept through the checks above. The relaxed
++    // path lays such blocks out as std140/std430 (the relaxed defaults): drop it from the block, as if it
++    // had never been recorded, and give the default and the members that inherited it the relaxed layout.
++    if (spvVersion.vulkanRelaxed &&
++        (defaultQualification.layoutPacking == ElpPacked || defaultQualification.layoutPacking == ElpShared)) {
++        const TLayoutPacking relaxedPacking = currentBlockQualifier.storage == EvqBuffer ? ElpStd430 : ElpStd140;
++        defaultQualification.layoutPacking = relaxedPacking;
++        if (currentBlockQualifier.layoutPacking == ElpPacked || currentBlockQualifier.layoutPacking == ElpShared)
++            currentBlockQualifier.layoutPacking = ElpNone;
++        for (unsigned int member = 0; member < typeList.size(); ++member) {
++            TQualifier& memberQualifier = typeList[member].type->getQualifier();
++            if (memberQualifier.layoutPacking == ElpPacked || memberQualifier.layoutPacking == ElpShared)
++                memberQualifier.layoutPacking = relaxedPacking;
++        }
++    }
++
+     layoutMemberLocationArrayCheck(loc, memberWithLocation, arraySizes);
+ 
+     // Ensure that the block has an XfbBuffer assigned. This is needed
+@@ -10663,6 +10677,25 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+ 
+     // Process the members
+     fixBlockLocations(loc, currentBlockQualifier, typeList, memberWithLocation, memberWithoutLocation);
++    // [appgl-local] "The offset must be a multiple of the size of the first component of the first qualified
++    // variable or block member ... if applied to an aggregate containing a double or 64-bit integer, the
++    // offset must also be a multiple of 8." layoutTypeCheck applies this to variables; a block's offset is
++    // consumed by fixXfbOffsets below, so the block is checked here.
++    if (currentBlockQualifier.hasXfbOffset() && typeList.size() > 0) {
++        bool aggregate64Bit = false;
++        int firstComponentSize = 0;
++        for (unsigned int member = 0; member < typeList.size(); ++member) {
++            bool member64Bit = false, member32Bit = false, member16Bit = false;
++            intermediate.computeTypeXfbSize(*typeList[member].type, member64Bit, member32Bit, member16Bit);
++            if (member == 0)
++                firstComponentSize = member64Bit ? 8 : member32Bit ? 4 : member16Bit ? 2 : 0;
++            aggregate64Bit = aggregate64Bit || member64Bit;
++        }
++        if (firstComponentSize > 0 && ! IsMultipleOfPow2(currentBlockQualifier.layoutXfbOffset, firstComponentSize))
++            error(loc, "must be a multiple of size of first component", "xfb_offset", "");
++        else if (aggregate64Bit && ! IsMultipleOfPow2(currentBlockQualifier.layoutXfbOffset, 8))
++            error(loc, "type contains double or 64-bit integer; xfb_offset must be a multiple of 8", "xfb_offset", "");
++    }
+     fixXfbOffsets(currentBlockQualifier, typeList);
+     fixBlockUniformOffsets(currentBlockQualifier, typeList);
+     fixBlockUniformLayoutMatrix(currentBlockQualifier, &typeList, nullptr);
+@@ -11045,7 +11078,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
+ 
+             // GLSL: "It is a compile-time error to specify an offset that is smaller than the offset of the previous
+             // member in the block or that lies within the previous member of the block"
+-            if (spvVersion.spv == 0) {
++            // [appgl-local] The GLSL rule holds under relaxed Vulkan rules as well: this front end serves an
++            // OpenGL implementation, whose conformance rows expect the error.
++            if (spvVersion.spv == 0 || spvVersion.vulkanRelaxed) {
+                 if (memberQualifier.layoutOffset < offset)
+                     error(memberLoc, "cannot lie in previous members", "offset", "");
+ 
+-- 
+2.50.1 (Apple Git-155)
+

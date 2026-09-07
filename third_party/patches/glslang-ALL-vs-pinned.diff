@@ -1,3 +1,18 @@
+diff --git a/glslang/Include/Types.h b/glslang/Include/Types.h
+index c6b89e0..dbf93f3 100644
+--- a/glslang/Include/Types.h
++++ b/glslang/Include/Types.h
+@@ -1445,7 +1445,9 @@ struct TShaderQualifiers {
+         if (src.pointMode)
+             pointMode = true;
+         for (int i = 0; i < 3; ++i) {
+-            if (src.localSize[i] > 1)
++            // [appgl-local] A later occurrence overrides an earlier one even when it is 1: a declared
++            // local_size_* of 1 is set, not default (localSizeNotDefault tells the two apart).
++            if (src.localSizeNotDefault[i] || src.localSize[i] > 1)
+                 localSize[i] = src.localSize[i];
+         }
+         for (int i = 0; i < 3; ++i) {
 diff --git a/glslang/MachineIndependent/Constant.cpp b/glslang/MachineIndependent/Constant.cpp
 index d6528b7..4483c93 100644
 --- a/glslang/MachineIndependent/Constant.cpp
@@ -706,7 +721,7 @@ index 68e57e3..7479f5c 100644
              case EbtBool:
                  return getSource() == EShSourceHlsl;
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..fd0fe70 100644
+index 99771e1..540c1be 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -1239,7 +1239,23 @@ TFunction* TParseContext::handleFunctionDeclarator(const TSourceLoc& loc, TFunct
@@ -784,7 +799,40 @@ index 99771e1..fd0fe70 100644
          (identifier == "gl_FragCoord"           && ((nonEsRedecls && version >= 140) || esRedecls)) ||
           identifier == "gl_ClipDistance"                                                            ||
           identifier == "gl_CullDistance"                                                            ||
-@@ -6703,8 +6738,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6679,22 +6714,20 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+         return;
+     }
+     if (id == TQualifier::getLayoutPackingString(ElpPacked)) {
+-        if (spvVersion.spv != 0) {
+-            if (spvVersion.vulkanRelaxed)
+-                return; // silently ignore qualifier
+-            else
+-                spvRemoved(loc, "packed");
+-        }
++        // [appgl-local] Under relaxed Vulkan rules the declared packing is recorded rather than dropped, so
++        // that the enhanced-layouts align/offset legality checks in declareBlock can see it; declareBlock
++        // then lays the block out exactly as it did when the packing was ignored.
++        if (spvVersion.spv != 0 && !spvVersion.vulkanRelaxed)
++            spvRemoved(loc, "packed");
+         publicType.qualifier.layoutPacking = ElpPacked;
+         return;
+     }
+     if (id == TQualifier::getLayoutPackingString(ElpShared)) {
+-        if (spvVersion.spv != 0) {
+-            if (spvVersion.vulkanRelaxed)
+-                return; // silently ignore qualifier
+-            else
+-                spvRemoved(loc, "shared");
+-        }
++        // [appgl-local] Under relaxed Vulkan rules the declared packing is recorded rather than dropped, so
++        // that the enhanced-layouts align/offset legality checks in declareBlock can see it; declareBlock
++        // then lays the block out exactly as it did when the packing was ignored.
++        if (spvVersion.spv != 0 && !spvVersion.vulkanRelaxed)
++            spvRemoved(loc, "shared");
+         publicType.qualifier.layoutPacking = ElpShared;
+         return;
+     }
+@@ -6703,8 +6736,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == TQualifier::getLayoutPackingString(ElpStd430)) {
@@ -795,7 +843,7 @@ index 99771e1..fd0fe70 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "std430");
          publicType.qualifier.layoutPacking = ElpStd430;
          return;
-@@ -6913,7 +6948,11 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6913,7 +6946,11 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
              if (id == TQualifier::getLayoutDepthString(depth)) {
                  const char* feature = "depth layout qualifier";
                  requireProfile(loc, ECoreProfile | ECompatibilityProfile | EEsProfile, feature);
@@ -808,7 +856,7 @@ index 99771e1..fd0fe70 100644
                  profileRequires(loc, EEsProfile, 0, E_GL_EXT_conservative_depth, feature);
                  publicType.shaderQualifiers.layoutDepth = depth;
                  return;
-@@ -7063,8 +7102,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7063,8 +7100,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
      if (constUnion) {
          value = constUnion->getConstArray()[0].getIConst();
          if (! constUnion->isLiteral()) {
@@ -819,7 +867,7 @@ index 99771e1..fd0fe70 100644
          }
      } else {
          // grammar should have give out the error message
-@@ -7098,8 +7137,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7098,8 +7135,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
      } else if (id == "align") {
          const char* feature = "uniform buffer-member align";
          if (spvVersion.spv == 0) {
@@ -830,7 +878,7 @@ index 99771e1..fd0fe70 100644
          }
          // "The specified alignment must be a power of 2, or a compile-time error results."
          if (! IsPow2(value))
-@@ -7157,8 +7196,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7157,8 +7194,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == "component") {
@@ -841,7 +889,7 @@ index 99771e1..fd0fe70 100644
          if ((unsigned)value >= TQualifier::layoutComponentEnd)
              error(loc, "component is too large", id.c_str(), "");
          else
-@@ -7175,8 +7214,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7175,8 +7212,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          intermediate.setXfbMode();
          const char* feature = "transform feedback qualifier";
          requireStage(loc, (EShLanguageMask)(EShLangVertexMask | EShLangGeometryMask | EShLangTessControlMask | EShLangTessEvaluationMask), feature);
@@ -852,7 +900,7 @@ index 99771e1..fd0fe70 100644
          if (id == "xfb_buffer") {
              // "It is a compile-time error to specify an *xfb_buffer* that is greater than
              // the implementation-dependent constant gl_MaxTransformFeedbackBuffers."
-@@ -7340,9 +7379,9 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7340,9 +7377,9 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
  
      case EShLangFragment:
          if (id == "index") {
@@ -864,7 +912,7 @@ index 99771e1..fd0fe70 100644
              profileRequires(loc, EEsProfile ,310, E_GL_EXT_blend_func_extended, "index layout qualifier on fragment output");
              // "It is also a compile-time error if a fragment shader sets a layout index to less than 0 or greater than 1."
              if (value < 0 || value > 1) {
-@@ -7722,7 +7761,7 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7722,7 +7759,7 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
          case EvqVaryingIn:
          case EvqVaryingOut:
              if (type.getBasicType() == EbtBlock)
@@ -873,7 +921,7 @@ index 99771e1..fd0fe70 100644
              if (type.getQualifier().isTaskMemory())
                  error(loc, "cannot apply to taskNV in/out blocks", "location", "");
              break;
-@@ -7813,10 +7852,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7813,10 +7850,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
                      }
                  }
              }
@@ -913,7 +961,7 @@ index 99771e1..fd0fe70 100644
              if (qualifier.layoutBinding >= (unsigned int)resources.maxAtomicCounterBindings) {
                  error(loc, "atomic_uint binding is too large; see gl_MaxAtomicCounterBindings", "binding", "");
                  return;
-@@ -8268,7 +8333,8 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
+@@ -8268,7 +8331,8 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
      else if (version < 400) {
          bool needfindFunction400 = extensionTurnedOn(E_GL_ARB_gpu_shader_fp64)
                                    || extensionTurnedOn(E_GL_ARB_gpu_shader5)
@@ -923,7 +971,7 @@ index 99771e1..fd0fe70 100644
          function = needfindFunction400 ? findFunction400(loc, call, builtIn) : findFunction120(loc, call, builtIn);
      }
      else if (explicitTypesEnabled)
-@@ -10411,6 +10477,32 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10411,6 +10475,32 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
          memberQualifier.storage = currentBlockQualifier.storage;
          globalQualifierFixCheck(memberLoc, memberQualifier);
@@ -956,7 +1004,7 @@ index 99771e1..fd0fe70 100644
          inheritMemoryQualifiers(currentBlockQualifier, memberQualifier);
          if (currentBlockQualifier.perPrimitiveNV)
              memberQualifier.perPrimitiveNV = currentBlockQualifier.perPrimitiveNV;
-@@ -10527,8 +10619,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10527,8 +10617,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              switch (currentBlockQualifier.storage) {
              case EvqVaryingIn:
              case EvqVaryingOut:
@@ -967,7 +1015,56 @@ index 99771e1..fd0fe70 100644
                  profileRequires(memberLoc, EEsProfile, 320, Num_AEP_shader_io_blocks, AEP_shader_io_blocks, feature);
                  memberWithLocation = true;
                  break;
-@@ -10721,8 +10813,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
+@@ -10557,6 +10647,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+         memberQualifier = newMemberQualification;
+     }
+ 
++    // [appgl-local] The declared packed/shared packing was kept through the checks above. The relaxed
++    // path lays such blocks out as std140/std430 (the relaxed defaults): drop it from the block, as if it
++    // had never been recorded, and give the default and the members that inherited it the relaxed layout.
++    if (spvVersion.vulkanRelaxed &&
++        (defaultQualification.layoutPacking == ElpPacked || defaultQualification.layoutPacking == ElpShared)) {
++        const TLayoutPacking relaxedPacking = currentBlockQualifier.storage == EvqBuffer ? ElpStd430 : ElpStd140;
++        defaultQualification.layoutPacking = relaxedPacking;
++        if (currentBlockQualifier.layoutPacking == ElpPacked || currentBlockQualifier.layoutPacking == ElpShared)
++            currentBlockQualifier.layoutPacking = ElpNone;
++        for (unsigned int member = 0; member < typeList.size(); ++member) {
++            TQualifier& memberQualifier = typeList[member].type->getQualifier();
++            if (memberQualifier.layoutPacking == ElpPacked || memberQualifier.layoutPacking == ElpShared)
++                memberQualifier.layoutPacking = relaxedPacking;
++        }
++    }
++
+     layoutMemberLocationArrayCheck(loc, memberWithLocation, arraySizes);
+ 
+     // Ensure that the block has an XfbBuffer assigned. This is needed
+@@ -10571,6 +10677,25 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+ 
+     // Process the members
+     fixBlockLocations(loc, currentBlockQualifier, typeList, memberWithLocation, memberWithoutLocation);
++    // [appgl-local] "The offset must be a multiple of the size of the first component of the first qualified
++    // variable or block member ... if applied to an aggregate containing a double or 64-bit integer, the
++    // offset must also be a multiple of 8." layoutTypeCheck applies this to variables; a block's offset is
++    // consumed by fixXfbOffsets below, so the block is checked here.
++    if (currentBlockQualifier.hasXfbOffset() && typeList.size() > 0) {
++        bool aggregate64Bit = false;
++        int firstComponentSize = 0;
++        for (unsigned int member = 0; member < typeList.size(); ++member) {
++            bool member64Bit = false, member32Bit = false, member16Bit = false;
++            intermediate.computeTypeXfbSize(*typeList[member].type, member64Bit, member32Bit, member16Bit);
++            if (member == 0)
++                firstComponentSize = member64Bit ? 8 : member32Bit ? 4 : member16Bit ? 2 : 0;
++            aggregate64Bit = aggregate64Bit || member64Bit;
++        }
++        if (firstComponentSize > 0 && ! IsMultipleOfPow2(currentBlockQualifier.layoutXfbOffset, firstComponentSize))
++            error(loc, "must be a multiple of size of first component", "xfb_offset", "");
++        else if (aggregate64Bit && ! IsMultipleOfPow2(currentBlockQualifier.layoutXfbOffset, 8))
++            error(loc, "type contains double or 64-bit integer; xfb_offset must be a multiple of 8", "xfb_offset", "");
++    }
+     fixXfbOffsets(currentBlockQualifier, typeList);
+     fixBlockUniformOffsets(currentBlockQualifier, typeList);
+     fixBlockUniformLayoutMatrix(currentBlockQualifier, &typeList, nullptr);
+@@ -10721,8 +10846,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
              requireExtensions(loc, 1, &E_GL_EXT_scalar_block_layout, "std430 requires the buffer storage qualifier");
          break;
      case EvqBuffer:
@@ -978,6 +1075,17 @@ index 99771e1..fd0fe70 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "buffer block");
          break;
      case EvqVaryingIn:
+@@ -10953,7 +11078,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
+ 
+             // GLSL: "It is a compile-time error to specify an offset that is smaller than the offset of the previous
+             // member in the block or that lies within the previous member of the block"
+-            if (spvVersion.spv == 0) {
++            // [appgl-local] The GLSL rule holds under relaxed Vulkan rules as well: this front end serves an
++            // OpenGL implementation, whose conformance rows expect the error.
++            if (spvVersion.spv == 0 || spvVersion.vulkanRelaxed) {
+                 if (memberQualifier.layoutOffset < offset)
+                     error(memberLoc, "cannot lie in previous members", "offset", "");
+ 
 diff --git a/glslang/MachineIndependent/ShaderLang.cpp b/glslang/MachineIndependent/ShaderLang.cpp
 index 7a0433c..f60eb1d 100644
 --- a/glslang/MachineIndependent/ShaderLang.cpp

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 28 Aug 2026 21:44:38 -0700
-Subject: [PATCH 04/21] determinant-inverse-desktop-140-gate
+Subject: [PATCH 04/22] determinant-inverse-desktop-140-gate
 
 Local modification to vendored glslang, carried as
 third_party/patches/glslang-determinant-inverse-desktop-140-gate.patch before this fork existed.
