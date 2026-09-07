@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sun, 6 Sep 2026 21:59:58 -0700
+Subject: [PATCH 21/21] Declare the transform-feedback limits from GLSL 1.40
+
+gl_MaxTransformFeedbackBuffers and
+gl_MaxTransformFeedbackInterleavedComponents come with
+GL_ARB_enhanced_layouts, which is written against GLSL 1.40, but they
+were declared only from 4.30 and bound to the extension only for 4.30
+through 4.39, so a 1.40 source that enabled the extension found them
+undeclared. They are declared from 1.40 now and require the extension
+below 4.40.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Initialize.cpp | 6 ++++--
+ 1 file changed, 4 insertions(+), 2 deletions(-)
+
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index edf2d3c..8a35634 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -8739,7 +8739,9 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
+         }
+ 
+         // enhanced layouts
+-        if (version >= 430) {
++        // [appgl-local] from 1.40: GL_ARB_enhanced_layouts is written against 1.40; below
++        // 4.40 the symbols require the extension (identifyBuiltIns).
++        if (version >= 140) {
+             snprintf(builtInConstant, maxSize, "const int gl_MaxTransformFeedbackBuffers = %d;", resources.maxTransformFeedbackBuffers);
+             s.append(builtInConstant);
+             snprintf(builtInConstant, maxSize, "const int gl_MaxTransformFeedbackInterleavedComponents = %d;", resources.maxTransformFeedbackInterleavedComponents);
+@@ -11769,7 +11771,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+ //
+ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion& spvVersion, EShLanguage language, TSymbolTable& symbolTable, const TBuiltInResource &resources)
+ {
+-    if (profile != EEsProfile && version >= 430 && version < 440) {
++    if (profile != EEsProfile && version >= 140 && version < 440) {   // [appgl-local] was >= 430
+         symbolTable.setVariableExtensions("gl_MaxTransformFeedbackBuffers", 1, &E_GL_ARB_enhanced_layouts);
+         symbolTable.setVariableExtensions("gl_MaxTransformFeedbackInterleavedComponents", 1, &E_GL_ARB_enhanced_layouts);
+     }
+-- 
+2.50.1 (Apple Git-155)
+

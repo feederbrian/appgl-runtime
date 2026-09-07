@@ -435,7 +435,7 @@ index d6528b7..4483c93 100644
                  newConstArray[comp].setBConst(childConstUnions[0][arg0comp] < childConstUnions[1][arg1comp]);
                  break;
 diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
-index d4f87a4..edf2d3c 100644
+index d4f87a4..8a35634 100644
 --- a/glslang/MachineIndependent/Initialize.cpp
 +++ b/glslang/MachineIndependent/Initialize.cpp
 @@ -1335,7 +1335,11 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
@@ -596,7 +596,18 @@ index d4f87a4..edf2d3c 100644
          commonBuiltins.append("int ");
          if (sampler.isImage())
              commonBuiltins.append("imageSamples(readonly writeonly volatile coherent nontemporal ");
-@@ -8774,7 +8837,17 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
+@@ -8676,7 +8739,9 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
+         }
+ 
+         // enhanced layouts
+-        if (version >= 430) {
++        // [appgl-local] from 1.40: GL_ARB_enhanced_layouts is written against 1.40; below
++        // 4.40 the symbols require the extension (identifyBuiltIns).
++        if (version >= 140) {
+             snprintf(builtInConstant, maxSize, "const int gl_MaxTransformFeedbackBuffers = %d;", resources.maxTransformFeedbackBuffers);
+             s.append(builtInConstant);
+             snprintf(builtInConstant, maxSize, "const int gl_MaxTransformFeedbackInterleavedComponents = %d;", resources.maxTransformFeedbackInterleavedComponents);
+@@ -8774,7 +8839,17 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
      }
  
      // GL_ARB_cull_distance
@@ -615,7 +626,7 @@ index d4f87a4..edf2d3c 100644
          snprintf(builtInConstant, maxSize, "const int gl_MaxCullDistances = %d;",                resources.maxCullDistances);
          s.append(builtInConstant);
          snprintf(builtInConstant, maxSize, "const int gl_MaxCombinedClipAndCullDistances = %d;", resources.maxCombinedClipAndCullDistances);
-@@ -9424,6 +9497,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9424,6 +9499,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  
          BuiltInVariable("gl_Layer",           EbvLayer,          symbolTable);
          BuiltInVariable("gl_ViewportIndex",   EbvViewportIndex,  symbolTable);
@@ -628,7 +639,7 @@ index d4f87a4..edf2d3c 100644
  
          // Compatibility variables
  
-@@ -9510,16 +9589,16 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9510,16 +9591,16 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  
          // E_GL_ARB_gpu_shader5/E_GL_NV_gpu_shader5 
          if (profile != EEsProfile && version < 400) {
@@ -655,7 +666,7 @@ index d4f87a4..edf2d3c 100644
              symbolTable.setFunctionExtensions("interpolateAtCentroid", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
              symbolTable.setFunctionExtensions("interpolateAtSample", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
              symbolTable.setFunctionExtensions("interpolateAtOffset", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
-@@ -9540,7 +9619,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9540,7 +9621,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
          }
  
          // E_GL_ARB_shader_atomic_counter_ops
@@ -664,7 +675,7 @@ index d4f87a4..edf2d3c 100644
              symbolTable.setFunctionExtensions("atomicCounterAddARB"     , 1, &E_GL_ARB_shader_atomic_counter_ops);
              symbolTable.setFunctionExtensions("atomicCounterSubtractARB", 1, &E_GL_ARB_shader_atomic_counter_ops);
              symbolTable.setFunctionExtensions("atomicCounterMinARB"     , 1, &E_GL_ARB_shader_atomic_counter_ops);
-@@ -10992,7 +11071,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -10992,7 +11073,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
      symbolTable.relateToOperator("clockRealtimeEXT",     EOpReadClockDeviceKHR);
      symbolTable.relateToOperator("clockRealtime2x32EXT", EOpReadClockDeviceKHR);
  
@@ -673,6 +684,15 @@ index d4f87a4..edf2d3c 100644
          symbolTable.relateToOperator("atomicCounterAddARB",      EOpAtomicCounterAdd);
          symbolTable.relateToOperator("atomicCounterSubtractARB", EOpAtomicCounterSubtract);
          symbolTable.relateToOperator("atomicCounterMinARB",      EOpAtomicCounterMin);
+@@ -11690,7 +11771,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+ //
+ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion& spvVersion, EShLanguage language, TSymbolTable& symbolTable, const TBuiltInResource &resources)
+ {
+-    if (profile != EEsProfile && version >= 430 && version < 440) {
++    if (profile != EEsProfile && version >= 140 && version < 440) {   // [appgl-local] was >= 430
+         symbolTable.setVariableExtensions("gl_MaxTransformFeedbackBuffers", 1, &E_GL_ARB_enhanced_layouts);
+         symbolTable.setVariableExtensions("gl_MaxTransformFeedbackInterleavedComponents", 1, &E_GL_ARB_enhanced_layouts);
+     }
 diff --git a/glslang/MachineIndependent/Intermediate.cpp b/glslang/MachineIndependent/Intermediate.cpp
 index 68e57e3..7479f5c 100644
 --- a/glslang/MachineIndependent/Intermediate.cpp
