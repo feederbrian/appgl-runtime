@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 5 Sep 2026 12:36:40 -0700
-Subject: [PATCH 13/22] Declare imageSize() for desktop image types from GLSL
+Subject: [PATCH 13/23] Declare imageSize() for desktop image types from GLSL
  1.30
 
 The image query built-ins were declared only from 4.20 on desktop

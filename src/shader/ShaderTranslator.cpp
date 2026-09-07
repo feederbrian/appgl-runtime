@@ -10467,6 +10467,10 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         };
         auto repairDuplicateLocations = [&compiler](
             auto& vars) {
+            // Occupancy is per (location, index, component): outputs that
+            // share a location with disjoint component ranges
+            // (layout(component = N), ARB_enhanced_layouts) are not
+            // duplicates — SPIRV-Cross packs them into one member.
             std::set<std::pair<std::uint32_t, std::uint32_t>> occupied;
             auto outputIndex = [&compiler](const auto& v) -> std::uint32_t {
                 if (compiler.has_decoration(v.id, spv::DecorationIndex)) {
@@ -10474,11 +10478,48 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                 }
                 return 0u;
             };
-            auto markOccupied = [&](std::uint32_t first, std::uint32_t count,
-                                    std::uint32_t index) {
-                count = std::max<std::uint32_t>(1, count);
-                for (std::uint32_t i = 0; i < count; ++i) {
-                    occupied.emplace(first + i, index);
+            auto componentRange = [&compiler](const auto& v,
+                                              std::uint32_t& first,
+                                              std::uint32_t& count) {
+                const auto& type = compiler.get_type(v.type_id);
+                first = compiler.has_decoration(v.id, spv::DecorationComponent)
+                    ? compiler.get_decoration(v.id, spv::DecorationComponent)
+                    : 0u;
+                count = std::max<std::uint32_t>(1u, type.vecsize);
+                if (type.basetype == spirv_cross::SPIRType::Double ||
+                    type.basetype == spirv_cross::SPIRType::Int64 ||
+                    type.basetype == spirv_cross::SPIRType::UInt64) {
+                    count *= 2u;
+                }
+                if (first + count > 4u) {
+                    // Wider than one location: treat the location as whole.
+                    first = 0u;
+                    count = 4u;
+                }
+            };
+            auto slotKey = [](std::uint32_t loc, std::uint32_t index,
+                              std::uint32_t comp) {
+                return std::make_pair(loc, index * 4u + comp);
+            };
+            auto collides = [&](std::uint32_t firstLoc, std::uint32_t slots,
+                                std::uint32_t index, std::uint32_t firstComp,
+                                std::uint32_t compCount) {
+                for (std::uint32_t i = 0; i < slots; ++i) {
+                    for (std::uint32_t c = firstComp; c < firstComp + compCount; ++c) {
+                        if (occupied.count(slotKey(firstLoc + i, index, c)) != 0) {
+                            return true;
+                        }
+                    }
+                }
+                return false;
+            };
+            auto markOccupied = [&](std::uint32_t firstLoc, std::uint32_t slots,
+                                    std::uint32_t index, std::uint32_t firstComp,
+                                    std::uint32_t compCount) {
+                for (std::uint32_t i = 0; i < slots; ++i) {
+                    for (std::uint32_t c = firstComp; c < firstComp + compCount; ++c) {
+                        occupied.emplace(slotKey(firstLoc + i, index, c));
+                    }
                 }
             };
             auto arraySlots = [&compiler](const auto& v) -> std::uint32_t {
@@ -10494,31 +10535,20 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                 }
                 std::uint32_t loc =
                     compiler.get_decoration(v.id, spv::DecorationLocation);
-                const std::uint32_t slots = arraySlots(v);
+                const std::uint32_t slots =
+                    std::max<std::uint32_t>(1u, arraySlots(v));
                 const std::uint32_t index = outputIndex(v);
-                bool collides = false;
-                for (std::uint32_t i = 0; i < slots; ++i) {
-                    if (occupied.count({loc + i, index}) != 0) {
-                        collides = true;
-                        break;
-                    }
-                }
-                if (collides) {
+                std::uint32_t firstComp = 0;
+                std::uint32_t compCount = 4;
+                componentRange(v, firstComp, compCount);
+                if (collides(loc, slots, index, firstComp, compCount)) {
                     loc = 0;
-                    while (true) {
-                        bool freeRange = true;
-                        for (std::uint32_t i = 0; i < slots; ++i) {
-                            if (occupied.count({loc + i, index}) != 0) {
-                                freeRange = false;
-                                break;
-                            }
-                        }
-                        if (freeRange) break;
+                    while (collides(loc, slots, index, firstComp, compCount)) {
                         ++loc;
                     }
                     compiler.set_decoration(v.id, spv::DecorationLocation, loc);
                 }
-                markOccupied(loc, slots, index);
+                markOccupied(loc, slots, index, firstComp, compCount);
             }
         };
         if (execModel == spv::ExecutionModelVertex) {

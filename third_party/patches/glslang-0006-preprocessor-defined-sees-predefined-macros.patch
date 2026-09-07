@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 28 Aug 2026 21:44:38 -0700
-Subject: [PATCH 06/22] preprocessor-defined-sees-predefined-macros
+Subject: [PATCH 06/23] preprocessor-defined-sees-predefined-macros
 
 Local modification to vendored glslang, carried as
 third_party/patches/glslang-preprocessor-defined-sees-predefined-macros.patch before this fork existed.

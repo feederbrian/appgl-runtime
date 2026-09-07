@@ -46139,6 +46139,9 @@ std::string rewriteDuplicateVertexInputLocationsForSpirv(std::string source) {
         std::size_t numberBegin = 0;
         std::size_t numberEnd = 0;
         GLint location = -1;
+        // layout(component = N): shares its location by design
+        // (ARB_enhanced_layouts); never a duplicate to renumber.
+        bool componentQualified = false;
     };
     struct Replacement {
         std::size_t begin = 0;
@@ -46305,7 +46308,8 @@ std::string rewriteDuplicateVertexInputLocationsForSpirv(std::string source) {
                 parseLocationLiteralRange(
                     effectiveBegin, pos, location, numberBegin, numberEnd) &&
                 location >= 0) {
-                declarations.push_back({numberBegin, numberEnd, location});
+                declarations.push_back({numberBegin, numberEnd, location,
+                                        statementContainsIdentifier(tokens, "component")});
             }
         }
         stmtBegin = pos + 1;
@@ -46324,6 +46328,9 @@ std::string rewriteDuplicateVertexInputLocationsForSpirv(std::string source) {
     std::vector<Replacement> replacements;
     GLint nextLocation = 0;
     for (const auto& declaration : declarations) {
+        if (declaration.componentQualified) {
+            continue;
+        }
         if (seenLocations.insert(declaration.location).second) {
             continue;
         }
@@ -52951,28 +52958,106 @@ collectMslUserLocationsByName(const std::string& msl, const char* structName) {
     return result;
 }
 
+// A `[[user(locnN_M)]]` member shares location N from component M — SPIRV-Cross's
+// spelling of a component-qualified varying (ARB_enhanced_layouts). Slots are keyed
+// by (location, component) so members sharing a location are matched and preserved
+// individually instead of being relocated as duplicates of one another.
+static std::uint32_t mslUserLocationSlotKey(std::uint32_t loc, std::uint32_t comp) {
+    return (loc << 2) | (comp & 3u);
+}
+
+static bool parseMslUserLocationSuffix(const std::string& text,
+                                       std::size_t locEnd,
+                                       std::uint32_t& comp) {
+    comp = 0;
+    if (locEnd < text.size() && text[locEnd] == '_' &&
+        locEnd + 1 < text.size() &&
+        std::isdigit(static_cast<unsigned char>(text[locEnd + 1]))) {
+        comp = static_cast<std::uint32_t>(
+            std::strtoul(text.c_str() + locEnd + 1, nullptr, 10));
+        return true;
+    }
+    return false;
+}
+
+static std::unordered_map<std::string, std::uint32_t>
+collectMslUserLocationSlotsByName(const std::string& msl, const char* structName) {
+    std::unordered_map<std::string, std::uint32_t> result;
+    const std::string needle = std::string("struct ") + structName;
+    const std::size_t structPos = msl.find(needle);
+    if (structPos == std::string::npos) return result;
+    const std::size_t bodyBegin = msl.find('{', structPos);
+    const std::size_t bodyEnd = msl.find("};", bodyBegin);
+    if (bodyBegin == std::string::npos || bodyEnd == std::string::npos) {
+        return result;
+    }
+    std::size_t cursor = bodyBegin + 1;
+    while (cursor < bodyEnd) {
+        const std::size_t semi = msl.find(';', cursor);
+        if (semi == std::string::npos || semi > bodyEnd) break;
+        const std::string line = msl.substr(cursor, semi - cursor);
+        cursor = semi + 1;
+        const std::size_t userPos = line.find("[[user(locn");
+        if (userPos == std::string::npos) continue;
+        const std::size_t locBegin = userPos + std::strlen("[[user(locn");
+        std::size_t locEnd = locBegin;
+        while (locEnd < line.size() &&
+               std::isdigit(static_cast<unsigned char>(line[locEnd]))) {
+            ++locEnd;
+        }
+        if (locEnd == locBegin) continue;
+        std::size_t nameEnd = userPos;
+        while (nameEnd > 0 &&
+               std::isspace(static_cast<unsigned char>(line[nameEnd - 1]))) {
+            --nameEnd;
+        }
+        std::size_t nameBegin = nameEnd;
+        while (nameBegin > 0) {
+            const unsigned char ch =
+                static_cast<unsigned char>(line[nameBegin - 1]);
+            if (!(std::isalnum(ch) || ch == '_')) break;
+            --nameBegin;
+        }
+        if (nameBegin == nameEnd) continue;
+        const std::uint32_t loc = static_cast<std::uint32_t>(
+            std::strtoul(line.c_str() + locBegin, nullptr, 10));
+        std::uint32_t comp = 0;
+        parseMslUserLocationSuffix(line, locEnd, comp);
+        result[line.substr(nameBegin, nameEnd - nameBegin)] =
+            mslUserLocationSlotKey(loc, comp);
+    }
+    return result;
+}
+
 static void rewriteMslOutputLocationsForFragmentInputs(
     std::string& vertexMSL,
     const std::string& fragmentMSL) {
     const auto fsInputs =
-        collectMslUserLocationsByName(fragmentMSL, "main0_in");
+        collectMslUserLocationSlotsByName(fragmentMSL, "main0_in");
     if (fsInputs.empty()) return;
-
-    std::unordered_set<std::uint32_t> fsInputLocations;
+    std::unordered_set<std::uint32_t> fsInputSlots;
     std::uint32_t nextFree = 0;
     for (const auto& kv : fsInputs) {
-        fsInputLocations.insert(kv.second);
-        nextFree = std::max(nextFree, kv.second + 1u);
+        fsInputSlots.insert(kv.second);
+        nextFree = std::max(nextFree, (kv.second >> 2) + 1u);
     }
-    std::unordered_set<std::uint32_t> assignedLocations;
+    std::unordered_set<std::uint32_t> assignedSlots;
+    auto locationTaken = [&](std::uint32_t loc) {
+        for (std::uint32_t comp = 0; comp < 4; ++comp) {
+            const std::uint32_t key = mslUserLocationSlotKey(loc, comp);
+            if (fsInputSlots.find(key) != fsInputSlots.end() ||
+                assignedSlots.find(key) != assignedSlots.end()) {
+                return true;
+            }
+        }
+        return false;
+    };
     auto allocateFreeLocation = [&]() {
-        while (fsInputLocations.find(nextFree) != fsInputLocations.end() ||
-               assignedLocations.find(nextFree) != assignedLocations.end()) {
+        while (locationTaken(nextFree)) {
             ++nextFree;
         }
         return nextFree++;
     };
-
     const std::size_t structPos = vertexMSL.find("struct main0_out");
     if (structPos == std::string::npos) return;
     const std::size_t bodyBegin = vertexMSL.find('{', structPos);
@@ -52980,14 +53065,14 @@ static void rewriteMslOutputLocationsForFragmentInputs(
     if (bodyBegin == std::string::npos || bodyEnd == std::string::npos) {
         return;
     }
-
     auto parseUserLocationField = [](const std::string& text,
                                      std::size_t cursor,
                                      std::size_t semi,
                                      std::string& name,
                                      std::size_t& locBegin,
                                      std::size_t& locEnd,
-                                     std::uint32_t& loc) -> bool {
+                                     std::uint32_t& loc,
+                                     std::uint32_t& comp) -> bool {
         const std::size_t userPos = text.find("[[user(locn", cursor);
         if (userPos == std::string::npos || userPos > semi) {
             return false;
@@ -53001,7 +53086,6 @@ static void rewriteMslOutputLocationsForFragmentInputs(
         if (locEnd == locBegin) {
             return false;
         }
-
         std::size_t nameEnd = userPos;
         while (nameEnd > cursor &&
                std::isspace(static_cast<unsigned char>(text[nameEnd - 1]))) {
@@ -53017,13 +53101,12 @@ static void rewriteMslOutputLocationsForFragmentInputs(
         if (nameBegin == nameEnd) {
             return false;
         }
-
         name = text.substr(nameBegin, nameEnd - nameBegin);
         loc = static_cast<std::uint32_t>(
             std::strtoul(text.c_str() + locBegin, nullptr, 10));
+        parseMslUserLocationSuffix(text, locEnd, comp);
         return true;
     };
-
     // Reserve exact VS->FS matches before relocating unmatched outputs.
     // Otherwise an earlier helper varying at the same old location can
     // steal the FS input's slot and create duplicate [[user(locnN)]]
@@ -53036,16 +53119,16 @@ static void rewriteMslOutputLocationsForFragmentInputs(
         std::size_t locBegin = 0;
         std::size_t locEnd = 0;
         std::uint32_t oldLoc = 0;
+        std::uint32_t comp = 0;
         if (parseUserLocationField(vertexMSL, reserveCursor, semi,
-                                   name, locBegin, locEnd, oldLoc)) {
-            const auto locIt = fsInputs.find(name);
-            if (locIt != fsInputs.end()) {
-                assignedLocations.insert(locIt->second);
+                                   name, locBegin, locEnd, oldLoc, comp)) {
+            const auto slotIt = fsInputs.find(name);
+            if (slotIt != fsInputs.end()) {
+                assignedSlots.insert(slotIt->second);
             }
         }
         reserveCursor = semi + 1;
     }
-
     std::size_t cursor = bodyBegin + 1;
     while (cursor < bodyEnd) {
         const std::size_t semi = vertexMSL.find(';', cursor);
@@ -53054,25 +53137,27 @@ static void rewriteMslOutputLocationsForFragmentInputs(
         std::size_t locBegin = 0;
         std::size_t locEnd = 0;
         std::uint32_t oldLoc = 0;
+        std::uint32_t comp = 0;
         if (!parseUserLocationField(vertexMSL, cursor, semi,
-                                    name, locBegin, locEnd, oldLoc)) {
+                                    name, locBegin, locEnd, oldLoc, comp)) {
             cursor = semi + 1;
             continue;
         }
-
-        const auto locIt = fsInputs.find(name);
+        const auto slotIt = fsInputs.find(name);
+        const std::uint32_t oldKey = mslUserLocationSlotKey(oldLoc, comp);
         std::uint32_t newLoc = 0;
-        if (locIt != fsInputs.end()) {
-            newLoc = locIt->second;
-        } else if (fsInputLocations.find(oldLoc) != fsInputLocations.end() &&
-                   assignedLocations.find(oldLoc) == assignedLocations.end()) {
+        if (slotIt != fsInputs.end()) {
+            newLoc = slotIt->second >> 2;
+        } else if (fsInputSlots.find(oldKey) != fsInputSlots.end() &&
+                   assignedSlots.find(oldKey) == assignedSlots.end()) {
             // Preserve explicit-location interfaces whose VS/FS names differ
-            // (for example layout(location=3) out o; / in i;).
+            // (for example layout(location=3) out o; / in i;), per slot.
             newLoc = oldLoc;
         } else {
             newLoc = allocateFreeLocation();
         }
-        assignedLocations.insert(newLoc);
+        assignedSlots.insert(mslUserLocationSlotKey(newLoc, comp));
+        // Only the location digits are replaced; a `_M` component suffix stays.
         const std::string replacement = std::to_string(newLoc);
         vertexMSL.replace(locBegin, locEnd - locBegin, replacement);
         const std::ptrdiff_t delta =

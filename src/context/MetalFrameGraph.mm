@@ -30840,6 +30840,19 @@ private:
                 return nil;
             }
             ++mslLibrarySourceNSStringCreations;
+            // Diagnostic dump: APPGL_DUMP_FINAL_MSL writes the source exactly as
+            // handed to the Metal compiler, after every runtime rewrite, to
+            // final_NNNN.metal (APPGL_DUMP_MSL sees the translator's output only).
+            if (const char* finalDumpPath = std::getenv("APPGL_DUMP_FINAL_MSL")) {
+                static std::atomic<int> finalDumpCounter{0};
+                char finalPath[512];
+                std::snprintf(finalPath, sizeof(finalPath), "%s/final_%04d.metal",
+                              finalDumpPath, finalDumpCounter.fetch_add(1));
+                if (FILE* finalFile = std::fopen(finalPath, "w")) {
+                    std::fwrite(msl.data(), 1, msl.size(), finalFile);
+                    std::fclose(finalFile);
+                }
+            }
             NSError* err = nil;
             MTLCompileOptions* mslOptions = appglMslCompileOptions(msl);
             ScopedOwnedObjCObject mslOptionsRelease(mslOptions);

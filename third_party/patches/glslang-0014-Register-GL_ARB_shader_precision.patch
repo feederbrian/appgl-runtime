@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 5 Sep 2026 22:39:27 -0700
-Subject: [PATCH 14/22] Register GL_ARB_shader_precision
+Subject: [PATCH 14/23] Register GL_ARB_shader_precision
 
 The extension adds no language: it pins precision requirements for the
 built-in functions. Registering the name lets an #extension directive

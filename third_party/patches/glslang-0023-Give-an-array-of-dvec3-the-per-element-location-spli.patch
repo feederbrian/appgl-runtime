@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 7 Sep 2026 08:18:30 -0700
+Subject: [PATCH 23/23] Give an array of dvec3 the per-element location split
+
+A lone dvec3 pipe input or output already registers its true footprint,
+all four components of its first location and components 0 and 1 of
+the second, leaving components 2 and 3 of the second location free for
+a component-qualified declaration. An array of dvec3 fell to the generic
+path and claimed every component of every location it spans, so a
+double placed at component 2 of the second location was reported as an
+overlapping use of that location. Each element now takes the same split;
+a lone dvec3 is handled exactly as before and a vertex-shader input array
+keeps the generic path.
+
+The desktop exemption that lets vertex-shader inputs alias components
+("the one exception where component aliasing is permitted") was defeated
+by the Vulkan client this front end is driven with; under relaxed Vulkan
+rules it holds again, so aliased vertex inputs of differing types compile
+as GLSL allows.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/linkValidate.cpp | 58 +++++++++++++--------
+ 1 file changed, 37 insertions(+), 21 deletions(-)
+
+diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
+index 0879fa7..70bdff8 100644
+--- a/glslang/MachineIndependent/linkValidate.cpp
++++ b/glslang/MachineIndependent/linkValidate.cpp
+@@ -2035,31 +2035,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+             usedIoRT[set].push_back(range);
+         return collision;
+     }
+-    if (size == 2 && type.getBasicType() == EbtDouble && type.getVectorSize() == 3 &&
+-        (qualifier.isPipeInput() || qualifier.isPipeOutput())) {
++    // [appgl-local] An array of dvec3 has the same split per element: element e takes all four components
++    // of location L+2e and components 0 and 1 of location L+2e+1, leaving 2 and 3 of the latter free. A lone
++    // dvec3 (size 2) is handled exactly as before; a vertex-shader input array keeps the generic path.
++    const bool dvec3PipeIo = type.getBasicType() == EbtDouble && type.getVectorSize() == 3 &&
++                             (qualifier.isPipeInput() || qualifier.isPipeOutput());
++    int dvec3Elements = 0;
++    if (dvec3PipeIo && size == 2)
++        dvec3Elements = 1;
++    else if (dvec3PipeIo && size > 2 && size % 2 == 0 && !(qualifier.isPipeInput() && language == EShLangVertex))
++        dvec3Elements = size / 2;
++    if (dvec3Elements > 0) {
+         // Dealing with dvec3 in/out split across two locations.
+-        // Need two io-ranges.
++        // Need two io-ranges per element.
+         // The case where the dvec3 doesn't start at component 0 was previously caught as overflow.
++        for (int element = 0; element < dvec3Elements && collision < 0; ++element) {
++            const int location = qualifier.layoutLocation + 2 * element;
+ 
+-        // First range:
+-        TRange locationRange(qualifier.layoutLocation, qualifier.layoutLocation);
+-        TRange componentRange(0, 3);
+-        TIoRange range(locationRange, componentRange, type.getBasicType(), 0, qualifier.centroid, qualifier.smooth, qualifier.flat, qualifier.sample, qualifier.patch);
+-
+-        // check for collisions
+-        collision = checkLocationRange(set, range, type, typeCollision);
+-        if (collision < 0) {
+-            usedIo[set].push_back(range);
+-
+-            // Second range:
+-            TRange locationRange2(qualifier.layoutLocation + 1, qualifier.layoutLocation + 1);
+-            TRange componentRange2(0, 1);
+-            TIoRange range2(locationRange2, componentRange2, type.getBasicType(), 0, qualifier.centroid, qualifier.smooth, qualifier.flat, qualifier.sample, qualifier.patch);
++            // First range:
++            TRange locationRange(location, location);
++            TRange componentRange(0, 3);
++            TIoRange range(locationRange, componentRange, type.getBasicType(), 0, qualifier.centroid, qualifier.smooth, qualifier.flat, qualifier.sample, qualifier.patch);
+ 
+             // check for collisions
+-            collision = checkLocationRange(set, range2, type, typeCollision);
+-            if (collision < 0)
+-                usedIo[set].push_back(range2);
++            collision = checkLocationRange(set, range, type, typeCollision);
++            if (collision < 0) {
++                usedIo[set].push_back(range);
++
++                // Second range:
++                TRange locationRange2(location + 1, location + 1);
++                TRange componentRange2(0, 1);
++                TIoRange range2(locationRange2, componentRange2, type.getBasicType(), 0, qualifier.centroid, qualifier.smooth, qualifier.flat, qualifier.sample, qualifier.patch);
++
++                // check for collisions
++                collision = checkLocationRange(set, range2, type, typeCollision);
++                if (collision < 0)
++                    usedIo[set].push_back(range2);
++            }
+         }
+         return collision;
+     }
+@@ -2083,7 +2095,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+     TIoRange range(locationRange, componentRange, basicTy, qualifier.hasIndex() ? qualifier.getIndex() : 0, qualifier.centroid, qualifier.smooth, qualifier.flat, qualifier.sample, qualifier.patch);
+ 
+     // check for collisions, except for vertex inputs on desktop targeting OpenGL
+-    if (! (!isEsProfile() && language == EShLangVertex && qualifier.isPipeInput()) || spvVersion.vulkan > 0)
++    // [appgl-local] ... which an OpenGL implementation driving this front end under relaxed Vulkan rules still
++    // is: "The one exception where component aliasing is permitted is for two input variables (not block
++    // members) to a vertex shader" (GLSL 4.60 4.4.1). The Vulkan client alone no longer re-enables the check.
++    if (! (!isEsProfile() && language == EShLangVertex && qualifier.isPipeInput()) ||
++        (spvVersion.vulkan > 0 && !spvVersion.vulkanRelaxed))
+         collision = checkLocationRange(set, range, type, typeCollision);
+ 
+     if (collision < 0)
+-- 
+2.50.1 (Apple Git-155)
+
