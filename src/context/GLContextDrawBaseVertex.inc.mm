@@ -249,7 +249,6 @@ static bool appglBuildBaseVertexGenericClientDraw(
     return true;
 }
 
-#line 935 "/private/tmp/appgl-bug3-clean/src/context/GLContextDraw.inc.mm" // Preserve source identity so this relocation stays codegen-neutral; __FILE__/__LINE__/debug-info intentionally report the original GLContextDraw.inc.mm.
 bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, const void* indices, GLint basevertex, GLuint drawID, bool forceDrawPrepReset) {
     // GL 4.6 §10.5: mode must be a valid primitive-assembly enum.
     if (!isValidDrawMode(mode)) {

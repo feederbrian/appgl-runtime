@@ -1,7 +1,6 @@
 // This file is textually included by GLContextDraw.inc.mm. Do not compile it directly.
 // It contains the GLContext draw indirect method definitions split out for navigation only.
 
-#line 58 "/private/tmp/appgl-bug3-clean/src/context/GLContextDraw.inc.mm" // Preserve source identity so this relocation stays codegen-neutral; __FILE__/__LINE__/debug-info intentionally report the original GLContextDraw.inc.mm.
 GLuint GLContext::getBoundVertexArray() const {
     return impl_->state->boundVertexArray();
 }
