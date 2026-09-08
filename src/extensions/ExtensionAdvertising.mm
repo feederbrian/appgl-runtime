@@ -71,10 +71,13 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-gl-spirv",
             "APPGL_ADVERTISE_ARB_GL_SPIRV",
             true),
+        // Default TRUE since L04a: the DSA machinery ships and the flag had
+        // never been turned on by any configuration.
         resolveAdvertisingFlag(
             "GL_ARB_direct_state_access",
             "advertise-arb-direct-state-access",
-            "APPGL_ADVERTISE_ARB_DIRECT_STATE_ACCESS"),
+            "APPGL_ADVERTISE_ARB_DIRECT_STATE_ACCESS",
+            true),
         // Default TRUE: GL_EXT_direct_state_access used to live in
         // kBaseExtensions unconditionally. Moving it here keeps the default
         // advertisement byte-identical while making de-advertisement
@@ -241,6 +244,55 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "GL_ARB_shading_language_include",
             "advertise-arb-shading-language-include",
             "APPGL_ADVERTISE_ARB_SHADING_LANGUAGE_INCLUDE",
+            true),
+        // Default TRUE: the bit-encoding functions are core from GLSL 3.30 and the
+        // front end registers the name; the string alone was missing.
+        resolveAdvertisingFlag(
+            "GL_ARB_shader_bit_encoding",
+            "advertise-arb-shader-bit-encoding",
+            "APPGL_ADVERTISE_ARB_SHADER_BIT_ENCODING",
+            true),
+        // Default TRUE: gl_CullDistance is translated (the name sat on the honoured-
+        // unadvertised list until now); advertising retires the refusal rows.
+        resolveAdvertisingFlag(
+            "GL_ARB_cull_distance",
+            "advertise-arb-cull-distance",
+            "APPGL_ADVERTISE_ARB_CULL_DISTANCE",
+            true),
+        // Default TRUE: the fragment-coordinate layout qualifiers are translated (the
+        // name sat on the honoured-unadvertised list until now).
+        resolveAdvertisingFlag(
+            "GL_ARB_fragment_coord_conventions",
+            "advertise-arb-fragment-coord-conventions",
+            "APPGL_ADVERTISE_ARB_FRAGMENT_COORD_CONVENTIONS",
+            true),
+        // Default TRUE: the sRGB formats are core from GL 2.1; the legacy sLuminance
+        // and compressed sRGB S3TC enums are known holes, declared by row.
+        resolveAdvertisingFlag(
+            "GL_EXT_texture_sRGB",
+            "advertise-ext-texture-srgb",
+            "APPGL_ADVERTISE_EXT_TEXTURE_SRGB",
+            true),
+        // Default TRUE: cube maps are core from GL 1.3; two per-face bookkeeping
+        // defects are known and declared by row.
+        resolveAdvertisingFlag(
+            "GL_ARB_texture_cube_map",
+            "advertise-arb-texture-cube-map",
+            "APPGL_ADVERTISE_ARB_TEXTURE_CUBE_MAP",
+            true),
+        // Default TRUE: the fine/coarse derivative functions are core from GLSL 4.50
+        // and the front end registers the name; Metal computes one derivative.
+        resolveAdvertisingFlag(
+            "GL_ARB_derivative_control",
+            "advertise-arb-derivative-control",
+            "APPGL_ADVERTISE_ARB_DERIVATIVE_CONTROL",
+            true),
+        // Default TRUE: GetInternalformativ and its 64-bit form are implemented; the
+        // per-pname answers are measured by the rows.
+        resolveAdvertisingFlag(
+            "GL_ARB_internalformat_query2",
+            "advertise-arb-internalformat-query2",
+            "APPGL_ADVERTISE_ARB_INTERNALFORMAT_QUERY2",
             true),
     }};
     return snapshot;

@@ -9154,8 +9154,6 @@ struct AppGLExtensionSets {
 // that measure refusal of a name listed here retire when it is advertised.
 const std::vector<std::string>& appglImplementedUnadvertisedExtensions() {
     static const std::vector<std::string> names = {
-        "GL_ARB_cull_distance",
-        "GL_ARB_fragment_coord_conventions",
         // ARB_shading_language_include's #include machinery in the front end:
         // enabling the ARB name implicitly enables the cpp-style line
         // directive (Versions.cpp), and the include prologue emits a
