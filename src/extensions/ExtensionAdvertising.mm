@@ -363,6 +363,40 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-clear-buffer-object",
             "APPGL_ADVERTISE_ARB_CLEAR_BUFFER_OBJECT",
             true),
+        // Default TRUE: MinSampleShading and SAMPLE_SHADING ship and the fragment
+        // preamble already enables the name; the multisample rows measure the rest.
+        resolveAdvertisingFlag(
+            "GL_ARB_sample_shading",
+            "advertise-arb-sample-shading",
+            "APPGL_ADVERTISE_ARB_SAMPLE_SHADING",
+            true),
+        // Default TRUE: the front end registers the name and the group-vote
+        // operations reach Metal's SIMD-group any/all.
+        resolveAdvertisingFlag(
+            "GL_ARB_shader_group_vote",
+            "advertise-arb-shader-group-vote",
+            "APPGL_ADVERTISE_ARB_SHADER_GROUP_VOTE",
+            true),
+        // Default TRUE: the front end registers the name; the interlock reaches
+        // Metal's raster order groups.
+        resolveAdvertisingFlag(
+            "GL_ARB_fragment_shader_interlock",
+            "advertise-arb-fragment-shader-interlock",
+            "APPGL_ADVERTISE_ARB_FRAGMENT_SHADER_INTERLOCK",
+            true),
+        // Default TRUE: the front end registers the name; the fragment stencil
+        // reference reaches Metal's [[stencil]] output.
+        resolveAdvertisingFlag(
+            "GL_ARB_shader_stencil_export",
+            "advertise-arb-shader-stencil-export",
+            "APPGL_ADVERTISE_ARB_SHADER_STENCIL_EXPORT",
+            true),
+        // Default TRUE: the NV entry points alias the core conditional render.
+        resolveAdvertisingFlag(
+            "GL_NV_conditional_render",
+            "advertise-nv-conditional-render",
+            "APPGL_ADVERTISE_NV_CONDITIONAL_RENDER",
+            true),
     }};
     return snapshot;
 }
