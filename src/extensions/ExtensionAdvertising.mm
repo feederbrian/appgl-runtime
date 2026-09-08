@@ -397,6 +397,50 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-nv-conditional-render",
             "APPGL_ADVERTISE_NV_CONDITIONAL_RENDER",
             true),
+        // Default TRUE: ClampColor and CLAMP_READ_COLOR ship; float clamping
+        // semantics are measured by the rows.
+        resolveAdvertisingFlag(
+            "GL_ARB_color_buffer_float",
+            "advertise-arb-color-buffer-float",
+            "APPGL_ADVERTISE_ARB_COLOR_BUFFER_FLOAT",
+            true),
+        // Default TRUE: TexStorage2DMultisample / 3D are core from 4.3.
+        resolveAdvertisingFlag(
+            "GL_ARB_texture_storage_multisample",
+            "advertise-arb-texture-storage-multisample",
+            "APPGL_ADVERTISE_ARB_TEXTURE_STORAGE_MULTISAMPLE",
+            true),
+        // Default TRUE: GetTextureSubImage and its compressed form are core from 4.5.
+        resolveAdvertisingFlag(
+            "GL_ARB_get_texture_sub_image",
+            "advertise-arb-get-texture-sub-image",
+            "APPGL_ADVERTISE_ARB_GET_TEXTURE_SUB_IMAGE",
+            true),
+        // Default TRUE: the overflow query targets are core from 4.6.
+        resolveAdvertisingFlag(
+            "GL_ARB_transform_feedback_overflow_query",
+            "advertise-arb-transform-feedback-overflow-query",
+            "APPGL_ADVERTISE_ARB_TRANSFORM_FEEDBACK_OVERFLOW_QUERY",
+            true),
+        // Default TRUE: the front end declares gl_Layer / gl_ViewportIndex for the
+        // vertex and tessellation stages under this name; the translation is measured.
+        resolveAdvertisingFlag(
+            "GL_ARB_shader_viewport_layer_array",
+            "advertise-arb-shader-viewport-layer-array",
+            "APPGL_ADVERTISE_ARB_SHADER_VIEWPORT_LAYER_ARRAY",
+            true),
+        // Default TRUE: the front end binds the same built-ins under this name.
+        resolveAdvertisingFlag(
+            "GL_NV_viewport_array2",
+            "advertise-nv-viewport-array2",
+            "APPGL_ADVERTISE_NV_VIEWPORT_ARRAY2",
+            true),
+        // Default TRUE: the EXT entry point aliases the core buffer-texture path.
+        resolveAdvertisingFlag(
+            "GL_EXT_texture_buffer_object",
+            "advertise-ext-texture-buffer-object",
+            "APPGL_ADVERTISE_EXT_TEXTURE_BUFFER_OBJECT",
+            true),
     }};
     return snapshot;
 }
