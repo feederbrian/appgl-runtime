@@ -7,7 +7,7 @@
 
 namespace appgl::extensions {
 
-inline constexpr std::size_t kExtensionAdvertisingFlagCount = 35;
+inline constexpr std::size_t kExtensionAdvertisingFlagCount = 46;
 
 struct ExtensionAdvertisingState {
     const char* extensionName = nullptr;

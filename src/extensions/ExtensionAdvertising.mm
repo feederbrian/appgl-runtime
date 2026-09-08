@@ -294,6 +294,75 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-internalformat-query2",
             "APPGL_ADVERTISE_ARB_INTERNALFORMAT_QUERY2",
             true),
+        // Default TRUE: the indexed query and stream draw entry points ship; multi-
+        // stream geometry output is measured by the rows.
+        resolveAdvertisingFlag(
+            "GL_ARB_transform_feedback3",
+            "advertise-arb-transform-feedback3",
+            "APPGL_ADVERTISE_ARB_TRANSFORM_FEEDBACK3",
+            true),
+        // Default TRUE: the signed-normalised formats are core from GL 3.1.
+        resolveAdvertisingFlag(
+            "GL_EXT_texture_snorm",
+            "advertise-ext-texture-snorm",
+            "APPGL_ADVERTISE_EXT_TEXTURE_SNORM",
+            true),
+        // Default TRUE: DrawArraysIndirect / DrawElementsIndirect are core from 4.0.
+        resolveAdvertisingFlag(
+            "GL_ARB_draw_indirect",
+            "advertise-arb-draw-indirect",
+            "APPGL_ADVERTISE_ARB_DRAW_INDIRECT",
+            true),
+        // Default TRUE: ETC2/EAC formats, PRIMITIVE_RESTART_FIXED_INDEX and the
+        // conservative occlusion query are core from 4.3.
+        resolveAdvertisingFlag(
+            "GL_ARB_ES3_compatibility",
+            "advertise-arb-es3-compatibility",
+            "APPGL_ADVERTISE_ARB_ES3_COMPATIBILITY",
+            true),
+        // Default TRUE: R11F_G11F_B10F is core from GL 3.0.
+        resolveAdvertisingFlag(
+            "GL_EXT_packed_float",
+            "advertise-ext-packed-float",
+            "APPGL_ADVERTISE_EXT_PACKED_FLOAT",
+            true),
+        // Default TRUE: buffer textures are core from GL 3.1.
+        resolveAdvertisingFlag(
+            "GL_ARB_texture_buffer_object",
+            "advertise-arb-texture-buffer-object",
+            "APPGL_ADVERTISE_ARB_TEXTURE_BUFFER_OBJECT",
+            true),
+        // Default TRUE: pixel pack/unpack buffers are core from GL 2.1.
+        resolveAdvertisingFlag(
+            "GL_ARB_pixel_buffer_object",
+            "advertise-arb-pixel-buffer-object",
+            "APPGL_ADVERTISE_ARB_PIXEL_BUFFER_OBJECT",
+            true),
+        // Default TRUE: ReleaseShaderCompiler, ShaderBinary, GetShaderPrecisionFormat
+        // and RGB565 are core from 4.1.
+        resolveAdvertisingFlag(
+            "GL_ARB_ES2_compatibility",
+            "advertise-arb-es2-compatibility",
+            "APPGL_ADVERTISE_ARB_ES2_COMPATIBILITY",
+            true),
+        // Default TRUE: ProvokingVertex is core from GL 3.2.
+        resolveAdvertisingFlag(
+            "GL_EXT_provoking_vertex",
+            "advertise-ext-provoking-vertex",
+            "APPGL_ADVERTISE_EXT_PROVOKING_VERTEX",
+            true),
+        // Default TRUE: DEPTH_STENCIL_TEXTURE_MODE is core from 4.3.
+        resolveAdvertisingFlag(
+            "GL_ARB_stencil_texturing",
+            "advertise-arb-stencil-texturing",
+            "APPGL_ADVERTISE_ARB_STENCIL_TEXTURING",
+            true),
+        // Default TRUE: ClearBufferData / ClearBufferSubData are core from 4.3.
+        resolveAdvertisingFlag(
+            "GL_ARB_clear_buffer_object",
+            "advertise-arb-clear-buffer-object",
+            "APPGL_ADVERTISE_ARB_CLEAR_BUFFER_OBJECT",
+            true),
     }};
     return snapshot;
 }
