@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 28 Aug 2026 21:44:38 -0700
-Subject: [PATCH 03/23] desktop-builtin-override-precision
+Subject: [PATCH 03/24] desktop-builtin-override-precision
 
 Local modification to vendored glslang, carried as
 third_party/patches/glslang-desktop-builtin-override-precision.patch before this fork existed.

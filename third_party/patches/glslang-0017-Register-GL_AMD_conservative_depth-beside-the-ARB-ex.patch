@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 6 Sep 2026 04:46:38 -0700
-Subject: [PATCH 17/23] Register GL_AMD_conservative_depth beside the ARB
+Subject: [PATCH 17/24] Register GL_AMD_conservative_depth beside the ARB
  extension
 
 The AMD extension is the ARB one's ancestor: the same four depth layouts

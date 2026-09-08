@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 7 Sep 2026 04:56:23 -0700
-Subject: [PATCH 22/23] Enforce the enhanced-layouts block rules under relaxed
+Subject: [PATCH 22/24] Enforce the enhanced-layouts block rules under relaxed
  Vulkan rules
 
 Five ARB_enhanced_layouts compile-time errors exist in this front end

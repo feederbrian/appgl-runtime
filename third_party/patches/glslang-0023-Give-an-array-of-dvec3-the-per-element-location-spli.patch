@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 7 Sep 2026 08:18:30 -0700
-Subject: [PATCH 23/23] Give an array of dvec3 the per-element location split
+Subject: [PATCH 23/24] Give an array of dvec3 the per-element location split
 
 A lone dvec3 pipe input or output already registers its true footprint,
 all four components of its first location and components 0 and 1 of

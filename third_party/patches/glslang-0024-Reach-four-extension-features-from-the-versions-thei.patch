@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Tue, 8 Sep 2026 14:30:48 -0700
+Subject: [PATCH 24/24] Reach four extension features from the versions their
+ sources use
+
+The derivative-control functions were declared for the fragment stage
+only from GLSL 4.00 and the group-vote functions only from 4.30, so a
+1.50 source that enabled GL_ARB_derivative_control or
+GL_ARB_shader_group_vote found them undeclared; both are declared from
+1.50 now, still bound to their extensions below the core versions. The
+fragment-shader-interlock layout qualifiers required 4.50 with no
+extension able to enable them; they accept GL_ARB_fragment_shader_interlock.
+ldexp folds in constant expressions, so a constant array size written
+with it is accepted.
+
+Co-Authored-By: Claude Opus 5 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Constant.cpp    | 43 ++++++++++++++++++++--
+ glslang/MachineIndependent/Initialize.cpp  | 14 ++++---
+ glslang/MachineIndependent/ParseHelper.cpp |  2 +-
+ 3 files changed, 49 insertions(+), 10 deletions(-)
+
+diff --git a/glslang/MachineIndependent/Constant.cpp b/glslang/MachineIndependent/Constant.cpp
+index 4483c93..8d88a23 100644
+--- a/glslang/MachineIndependent/Constant.cpp
++++ b/glslang/MachineIndependent/Constant.cpp
+@@ -41,6 +41,7 @@
+ #include <cfloat>
+ #include <cstdlib>
+ #include <climits>
++#include <cstring>
+ 
+ namespace {
+ 
+@@ -998,10 +999,28 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+ 
+         // TODO: 3.0 Functionality: unary constant folding: the rest of the ops have to be fleshed out
+ 
+-        case EOpFloatBitsToInt:
+-        case EOpFloatBitsToUint:
+-        case EOpIntBitsToFloat:
+-        case EOpUintBitsToFloat:
++        // [appgl-local] the 32-bit bit-cast functions fold (a constant array
++        // size may be written with them); the value is rounded to float first.
++        case EOpFloatBitsToInt: {
++            float f = static_cast<float>(unionArray[i].getDConst()); int v; std::memcpy(&v, &f, sizeof(v));
++            newConstArray[i].setIConst(v);
++            break;
++        }
++        case EOpFloatBitsToUint: {
++            float f = static_cast<float>(unionArray[i].getDConst()); unsigned int v; std::memcpy(&v, &f, sizeof(v));
++            newConstArray[i].setUConst(v);
++            break;
++        }
++        case EOpIntBitsToFloat: {
++            int v = unionArray[i].getIConst(); float f; std::memcpy(&f, &v, sizeof(f));
++            newConstArray[i].setDConst(f);
++            break;
++        }
++        case EOpUintBitsToFloat: {
++            unsigned int v = unionArray[i].getUConst(); float f; std::memcpy(&f, &v, sizeof(f));
++            newConstArray[i].setDConst(f);
++            break;
++        }
+         case EOpDoubleBitsToInt64:
+         case EOpDoubleBitsToUint64:
+         case EOpInt64BitsToDouble:
+@@ -1047,6 +1066,7 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
+     switch (aggrNode->getOp()) {
+     case EOpAtan:
+     case EOpPow:
++    case EOpLdexp:
+     case EOpMin:
+     case EOpMax:
+     case EOpMix:
+@@ -1124,6 +1144,21 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
+             case EOpPow:
+                 newConstArray[comp].setDConst(pow(childConstUnions[0][arg0comp].getDConst(), childConstUnions[1][arg1comp].getDConst()));
+                 break;
++            case EOpLdexp: {
++                // [appgl-local] ldexp(x, exp) with constant arguments folds (a
++                // constant array size may be written with it). A subnormal result
++                // flushes to a signed zero, which GLSL permits and the conformance
++                // sources expect; float operands are evaluated at float precision.
++                int e = childConstUnions[1][arg1comp].getIConst();
++                if (children[0]->getAsTyped()->getBasicType() == EbtDouble) {
++                    double x = childConstUnions[0][arg0comp].getDConst(), r = std::ldexp(x, e);
++                    newConstArray[comp].setDConst(std::isnormal(r) ? r : std::copysign(0.0, x));
++                } else {
++                    float x = static_cast<float>(childConstUnions[0][arg0comp].getDConst()), r = std::ldexp(x, e);
++                    newConstArray[comp].setDConst(std::isnormal(r) ? r : std::copysign(0.0f, x));
++                }
++                break;
++            }
+             case EOpMod:
+             {
+                 double arg0 = childConstUnions[0][arg0comp].getDConst();
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index 8a35634..2413b95 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -2312,7 +2312,8 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+     }
+ 
+     // GL_ARB_shader_group_vote
+-    if (profile != EEsProfile && version >= 430) {
++    // [appgl-local] from 1.50 under the extension (bound below).
++    if (profile != EEsProfile && version >= 150) {
+         commonBuiltins.append(
+             "bool anyInvocationARB(bool);"
+             "bool allInvocationsARB(bool);"
+@@ -5452,7 +5453,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+     }
+ 
+     // GL_ARB_derivative_control
+-    if (profile != EEsProfile && version >= 400) {
++    // [appgl-local] declared from 1.50 (the extension gate below 4.50 is set in
++    // identifyBuiltIns); the conformance sources enable the extension on 1.50.
++    if (profile != EEsProfile && version >= 150) {
+         stageBuiltins[EShLangFragment].append(derivativeControls);
+         stageBuiltins[EShLangFragment].append("\n");
+     }
+@@ -9045,7 +9048,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+             symbolTable.setFunctionExtensions("readInvocationARB",      1, &E_GL_ARB_shader_ballot);
+             symbolTable.setFunctionExtensions("readFirstInvocationARB", 1, &E_GL_ARB_shader_ballot);
+ 
+-            if (version >= 430) {
++            if (version >= 150) {
+                 symbolTable.setFunctionExtensions("anyInvocationARB",       1, &E_GL_ARB_shader_group_vote);
+                 symbolTable.setFunctionExtensions("allInvocationsARB",      1, &E_GL_ARB_shader_group_vote);
+                 symbolTable.setFunctionExtensions("allInvocationsEqualARB", 1, &E_GL_ARB_shader_group_vote);
+@@ -11263,7 +11266,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+             symbolTable.relateToOperator("readInvocationARB",               EOpReadInvocation);
+             symbolTable.relateToOperator("readFirstInvocationARB",          EOpReadFirstInvocation);
+ 
+-            if (version >= 430) {
++            if (version >= 150) {
+                 symbolTable.relateToOperator("anyInvocationARB",            EOpAnyInvocation);
+                 symbolTable.relateToOperator("allInvocationsARB",           EOpAllInvocations);
+                 symbolTable.relateToOperator("allInvocationsEqualARB",      EOpAllInvocationsEqual);
+@@ -11503,7 +11506,8 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+         break;
+ 
+     case EShLangFragment:
+-        if (profile != EEsProfile && version >= 400) {
++        // [appgl-local] bound from 1.50 to match the declaration above.
++        if (profile != EEsProfile && version >= 150) {
+             symbolTable.relateToOperator("dFdxFine",     EOpDPdxFine);
+             symbolTable.relateToOperator("dFdyFine",     EOpDPdyFine);
+             symbolTable.relateToOperator("fwidthFine",   EOpFwidthFine);
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 540c1be..1ef6ea0 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -6967,7 +6967,7 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+         for (TInterlockOrdering order = (TInterlockOrdering)(EioNone + 1); order < EioCount; order = (TInterlockOrdering)(order+1)) {
+             if (id == TQualifier::getInterlockOrderingString(order)) {
+                 requireProfile(loc, ECoreProfile | ECompatibilityProfile, "fragment shader interlock layout qualifier");
+-                profileRequires(loc, ECoreProfile | ECompatibilityProfile, 450, nullptr, "fragment shader interlock layout qualifier");
++                profileRequires(loc, ECoreProfile | ECompatibilityProfile, 450, E_GL_ARB_fragment_shader_interlock, "fragment shader interlock layout qualifier");
+                 requireExtensions(loc, 1, &E_GL_ARB_fragment_shader_interlock, TQualifier::getInterlockOrderingString(order));
+                 if (order == EioShadingRateInterlockOrdered || order == EioShadingRateInterlockUnordered)
+                     requireExtensions(loc, 1, &E_GL_NV_shading_rate_image, TQualifier::getInterlockOrderingString(order));
+-- 
+2.50.1 (Apple Git-155)
+
