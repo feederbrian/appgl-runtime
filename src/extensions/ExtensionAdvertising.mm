@@ -441,6 +441,15 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-ext-texture-buffer-object",
             "APPGL_ADVERTISE_EXT_TEXTURE_BUFFER_OBJECT",
             true),
+        // Default TRUE: STENCIL_INDEX8 textures are core from 4.4; the string
+        // was withdrawn from the L04 batches until the stencil read-back
+        // (glGetTexImage of a Stencil8 texture or of the stencil plane of a
+        // packed depth-stencil texture) worked, which it does now.
+        resolveAdvertisingFlag(
+            "GL_ARB_texture_stencil8",
+            "advertise-arb-texture-stencil8",
+            "APPGL_ADVERTISE_ARB_TEXTURE_STENCIL8",
+            true),
     }};
     return snapshot;
 }

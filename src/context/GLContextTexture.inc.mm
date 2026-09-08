@@ -3926,6 +3926,118 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
     // depth-stencil isn't directly addressable. Pre-patch this case
     // hit the source-format-switch UNSUPPORTED-PF default arm and
     // pushed INVALID_OPERATION (CKPT203 trace finding).
+    // GL_STENCIL_INDEX read-back of a stencil-only texture, or of the
+    // stencil plane of a packed depth-stencil texture. Metal hands the
+    // plane over through the stencil blit option; a Stencil8 texture is
+    // copied whole. Mirrors the GL_DEPTH_STENCIL branch below.
+    if (format == GL_STENCIL_INDEX &&
+        (type == GL_UNSIGNED_BYTE || type == GL_BYTE ||
+         type == GL_UNSIGNED_SHORT || type == GL_SHORT ||
+         type == GL_UNSIGNED_INT || type == GL_INT ||
+         type == GL_FLOAT || type == GL_HALF_FLOAT)) {
+        const MTLPixelFormat pf = metalTex.pixelFormat;
+        const bool packedDepthStencil =
+            pf == MTLPixelFormatDepth24Unorm_Stencil8 ||
+            pf == MTLPixelFormatDepth32Float_Stencil8;
+        if (packedDepthStencil || pf == MTLPixelFormatStencil8) {
+            id<MTLDevice> mtlDevice = impl_->device;
+            id<MTLCommandQueue> mtlQueue = impl_->commandQueue;
+            if (mtlDevice == nil || mtlQueue == nil) {
+                pushError(GL_INVALID_OPERATION);
+                return false;
+            }
+            const NSUInteger stencilBytesPerRow = texWidth * 1;
+            const NSUInteger stencilBytesPerImage = stencilBytesPerRow * texHeight;
+            const NSUInteger numSlices = imageSliceCount;
+            id<MTLBuffer> stencilBuf =
+                [mtlDevice newBufferWithLength:stencilBytesPerImage * numSlices
+                                       options:MTLResourceStorageModeShared];
+            if (stencilBuf == nil) {
+                pushError(GL_OUT_OF_MEMORY);
+                return false;
+            }
+            auto lease = impl_->makeCommandBuffer(AppGLCommandReason::FlushForReadback);
+            id<MTLCommandBuffer> cmd = lease.get();
+            id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+            MTLRegion region = MTLRegionMake2D(0, 0, texWidth, texHeight);
+            for (NSUInteger slice = 0; slice < numSlices; ++slice) {
+                [blit copyFromTexture:metalTex
+                           sourceSlice:sourceSliceStart + slice
+                           sourceLevel:mipLevel
+                         sourceOrigin:region.origin sourceSize:region.size
+                             toBuffer:stencilBuf destinationOffset:slice * stencilBytesPerImage
+                destinationBytesPerRow:stencilBytesPerRow
+              destinationBytesPerImage:stencilBytesPerImage
+                              options:(packedDepthStencil
+                                           ? MTLBlitOptionStencilFromDepthStencil
+                                           : MTLBlitOptionNone)];
+            }
+            [blit endEncoding];
+            lease.commitAndWait(AppGLCommandReason::FlushForReadback);
+            const std::uint8_t* stencilBytes =
+                static_cast<const std::uint8_t*>([stencilBuf contents]);
+            const std::size_t pixCount = static_cast<std::size_t>(texWidth) *
+                                         static_cast<std::size_t>(texHeight);
+            const std::size_t dstPixelBytes =
+                (type == GL_UNSIGNED_BYTE || type == GL_BYTE) ? 1 :
+                (type == GL_UNSIGNED_SHORT || type == GL_SHORT || type == GL_HALF_FLOAT) ? 2 : 4;
+            const auto& packStore = impl_->state->pixelStore();
+            const std::size_t dstRowStridePixels = packStore.packRowLength > 0
+                ? static_cast<std::size_t>(packStore.packRowLength)
+                : static_cast<std::size_t>(texWidth);
+            const std::size_t dstRowBytes = alignByteCount(
+                dstRowStridePixels * dstPixelBytes, packStore.packAlignment);
+            const std::size_t dstSliceBytes = dstRowBytes *
+                (packStore.packImageHeight > 0
+                 ? static_cast<std::size_t>(packStore.packImageHeight)
+                 : static_cast<std::size_t>(texHeight));
+            auto* outBytes = static_cast<std::uint8_t*>(pixels)
+                + static_cast<std::size_t>(packStore.packSkipImages) * dstSliceBytes
+                + static_cast<std::size_t>(packStore.packSkipRows) * dstRowBytes
+                + static_cast<std::size_t>(packStore.packSkipPixels) * dstPixelBytes;
+            const bool yFlipReadbackStencil = obj->wasViewportRenderedTo;
+            const bool packSwapBytes = (packStore.packSwapBytes == GL_TRUE);
+            for (NSUInteger slice = 0; slice < numSlices; ++slice) {
+                for (NSUInteger row = 0; row < texHeight; ++row) {
+                    const NSUInteger srcRow = yFlipReadbackStencil
+                        ? (texHeight - 1 - row) : row;
+                    const std::uint8_t* src = stencilBytes
+                        + static_cast<std::size_t>(slice) * pixCount
+                        + static_cast<std::size_t>(srcRow) * texWidth;
+                    std::uint8_t* dstRow = outBytes
+                        + static_cast<std::size_t>(slice) * dstSliceBytes
+                        + static_cast<std::size_t>(row) * dstRowBytes;
+                    if (dstPixelBytes == 1) {
+                        std::memcpy(dstRow, src, static_cast<std::size_t>(texWidth));
+                        continue;
+                    }
+                    for (NSUInteger col = 0; col < texWidth; ++col) {
+                        std::uint8_t* dst = dstRow + static_cast<std::size_t>(col) * dstPixelBytes;
+                        const std::uint32_t v = src[col];
+                        if (type == GL_FLOAT) {
+                            const float f = static_cast<float>(v);
+                            std::memcpy(dst, &f, 4);
+                        } else if (type == GL_HALF_FLOAT) {
+                            // Stencil values fit a half exactly (integers below 2048).
+                            const std::uint16_t h = static_cast<std::uint16_t>(
+                                v == 0 ? 0 : ((15 + 31 - __builtin_clz(v) - 16) << 10 |
+                                              ((v << (10 - (31 - __builtin_clz(v)))) & 0x3FF)));
+                            std::memcpy(dst, &h, 2);
+                        } else if (dstPixelBytes == 2) {
+                            const std::uint16_t s16 = static_cast<std::uint16_t>(v);
+                            std::memcpy(dst, &s16, 2);
+                        } else {
+                            std::memcpy(dst, &v, 4);
+                        }
+                        if (packSwapBytes) {
+                            Impl::swapPixelStoreBytes(dst, dstPixelBytes);
+                        }
+                    }
+                }
+            }
+            return true;
+        }
+    }
     if (format == GL_DEPTH_STENCIL &&
         (type == GL_UNSIGNED_INT_24_8 ||
          type == GL_FLOAT_32_UNSIGNED_INT_24_8_REV)) {
