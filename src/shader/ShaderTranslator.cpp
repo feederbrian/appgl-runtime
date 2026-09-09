@@ -10513,17 +10513,67 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         // therefore the same Location values. Keep any glslang-assigned
         // Location untouched; only fill in missing ones starting from
         // the next-available slot.
+        // How many consecutive locations a variable of this type occupies
+        // (GLSL 4.60 §4.4.1 / §15.2). A local struct so it can recurse.
+        struct LocationSpan {
+            static std::uint32_t of(const spirv_cross::Compiler& c,
+                                    const spirv_cross::SPIRType& type) {
+                if (!type.array.empty()) {
+                    // Outermost dimension times the span of one element. A
+                    // non-literal (spec-constant) bound is unknowable here;
+                    // count it as one rather than guess a stride.
+                    spirv_cross::SPIRType element = type;
+                    element.array.pop_back();
+                    if (!element.array_size_literal.empty()) {
+                        element.array_size_literal.pop_back();
+                    }
+                    std::uint32_t n = 1u;
+                    const bool literal = type.array_size_literal.empty()
+                        ? true
+                        : type.array_size_literal.back();
+                    if (literal && type.array.back() > 0) {
+                        n = static_cast<std::uint32_t>(type.array.back());
+                    }
+                    return n * of(c, element);
+                }
+                if (type.basetype == spirv_cross::SPIRType::Struct) {
+                    std::uint32_t total = 0;
+                    for (const auto member : type.member_types) {
+                        total += of(c, c.get_type(member));
+                    }
+                    return total > 0u ? total : 1u;
+                }
+                // A 64-bit vector wider than two components spans two
+                // locations (dvec3, dvec4); everything else spans one per
+                // matrix column.
+                std::uint32_t perColumn = 1u;
+                const bool is64 =
+                    type.basetype == spirv_cross::SPIRType::Double ||
+                    type.basetype == spirv_cross::SPIRType::Int64 ||
+                    type.basetype == spirv_cross::SPIRType::UInt64;
+                if (is64 && type.vecsize > 2u) {
+                    perColumn = 2u;
+                }
+                const std::uint32_t columns =
+                    type.columns > 0u ? type.columns : 1u;
+                return columns * perColumn;
+            }
+        };
         auto assignMissingLocations = [&compiler](
             auto& vars) {
-            // Determine the highest already-used Location so we don't
-            // collide with explicit `layout(location=N)` qualifiers.
+            // Determine the first location past every explicit
+            // `layout(location=N)` qualifier, so a synthesized one cannot land
+            // inside a variable that is already placed. Stepping by 1 here
+            // would seed on top of an explicitly-located array or matrix.
             std::uint32_t nextLoc = 0;
             bool anyExplicit = false;
             for (auto& v : vars) {
                 if (compiler.has_decoration(v.id, spv::DecorationLocation)) {
                     auto loc = compiler.get_decoration(v.id, spv::DecorationLocation);
-                    if (!anyExplicit || loc >= nextLoc) {
-                        nextLoc = loc + 1;
+                    const std::uint32_t end =
+                        loc + LocationSpan::of(compiler, compiler.get_type(v.type_id));
+                    if (!anyExplicit || end > nextLoc) {
+                        nextLoc = end;
                         anyExplicit = true;
                     }
                 }
@@ -10534,6 +10584,7 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             // for matching blocks per GLSL 4.60 §4.4.1).
             struct Pending {
                 std::uint32_t id;
+                std::uint32_t typeId;
                 std::string sortKey;
             };
             std::vector<Pending> pending;
@@ -10543,6 +10594,7 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                 }
                 Pending p;
                 p.id = v.id;
+                p.typeId = v.type_id;
                 // Prefer the block type name (stable across VS/FS);
                 // fall back to variable name when not an interface block.
                 p.sortKey = compiler.get_name(v.base_type_id);
@@ -10557,7 +10609,13 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                 });
             for (const auto& p : pending) {
                 compiler.set_decoration(p.id, spv::DecorationLocation, nextLoc);
-                nextLoc++;
+                // ⭐ Advance by what this variable OCCUPIES, not by one. A
+                // `float x[2]` output took locations N and N+1 while this
+                // counter moved only to N+1, so the next variable collided and
+                // SPIRV-Cross emitted two members with the same
+                // [[user(locnN)]] — which Metal rejects outright, dropping
+                // every draw that used the program.
+                nextLoc += LocationSpan::of(compiler, compiler.get_type(p.typeId));
             }
         };
         auto repairDuplicateLocations = [&compiler](
