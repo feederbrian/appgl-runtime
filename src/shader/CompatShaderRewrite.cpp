@@ -4423,6 +4423,21 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                 versionEol -= (kCompatLen - kCoreLen);
             }
         }
+        // The Vulkan front end accepts ES sources from 3.10 only ("ES
+        // shaders for SPIR-V require version 310 or above"). Desktop GL
+        // admits an ES 3.00 source through GL_ARB_ES3_compatibility; raise
+        // it to 3.10, whose language is a superset of 3.00. The __VERSION__
+        // fidelity step (3c) restores 300 in the macro's references.
+        {
+            const std::string_view currentLine(
+                result.source.data() + versionStart, versionEol - versionStart);
+            if (parseVersionNumber(currentLine) == 300 && isEsVersionLine(currentLine)) {
+                legacy.upgradedVersion = true;
+                const std::string_view replacement = "#version 310 es";
+                result.source.replace(versionStart, currentLine.size(), replacement);
+                versionEol = versionStart + replacement.size();
+            }
+        }
     }
     if (legacy.attrColor || legacy.attrSecondaryColor ||
         legacy.usesFrontColor || legacy.usesBackColor ||
