@@ -1912,9 +1912,9 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
     // for width/height/depth/internalformat/*SIZE/*TYPE/samples/compressed.
     // CTS textures_get_level_parameter cross-checks legacy vs DSA and
     // fails unless both paths agree.
-    auto it = obj->levels.find(level);
-    const bool hasMip = (it != obj->levels.end() && it->second.defined);
-    const auto& desc = hasMip ? it->second.desc : obj->desc;
+    const GLTextureImageLevel* levelImage = obj->levelForQuery(requestTarget, level);
+    const bool hasMip = (levelImage != nullptr);
+    const auto& desc = hasMip ? levelImage->desc : obj->desc;
     const bool isBufferTexture =
         obj->target == GL_TEXTURE_BUFFER || desc.target == GL_TEXTURE_BUFFER;
     auto textureBufferWidth = [&]() -> GLint {
@@ -5374,6 +5374,29 @@ static void canonicalizeTextureReadbackRGBA8ForInternalFormat(GLenum internalFor
     }
 }
 
+// Byte order the shadow's R,G,B,A must be written in for `type`. Returns false
+// for a type this path must not answer.
+static bool rgba8ShadowNeedsByteReverse(GLenum type, bool packSwapBytes, bool* reverse) {
+    // The packed forms are defined on the whole 32-bit word, so
+    // GL_PACK_SWAP_BYTES composes with the packing rather than replacing it.
+    // Nothing here has been measured against that combination, so refuse it and
+    // let the caller fall through to its existing answer.
+    if (packSwapBytes && type != GL_UNSIGNED_BYTE) {
+        return false;
+    }
+    switch (type) {
+        case GL_UNSIGNED_BYTE:
+        case GL_UNSIGNED_INT_8_8_8_8_REV:
+            *reverse = false;
+            return true;
+        case GL_UNSIGNED_INT_8_8_8_8:
+            *reverse = true;
+            return true;
+        default:
+            return false;
+    }
+}
+
 static bool copyRGBA8TextureSubImageShadow(const GLTextureObject& obj,
                                            GLint level,
                                            GLint xoffset,
@@ -5384,7 +5407,8 @@ static bool copyRGBA8TextureSubImageShadow(const GLTextureObject& obj,
                                            GLsizei depth,
                                            const GLPixelStoreState& packStore,
                                            void* pixels,
-                                           bool yFlipDepthReadback) {
+                                           bool yFlipDepthReadback,
+                                           bool reverseBytes) {
     if (pixels == nullptr) {
         return true;
     }
@@ -5537,6 +5561,15 @@ static bool copyRGBA8TextureSubImageShadow(const GLTextureObject& obj,
                     canonicalizeTextureReadbackRGBA8ForInternalFormat(
                         image.desc.internalFormat,
                         dstRow + dstOffset);
+                    if (reverseBytes) {
+                        // GL_UNSIGNED_INT_8_8_8_8 puts R in the most
+                        // significant byte, so on a little-endian target the
+                        // word's bytes run A,B,G,R. Done here, per pixel, so
+                        // the pack-store stride keeps applying.
+                        std::uint8_t* p = dstRow + dstOffset;
+                        std::swap(p[0], p[3]);
+                        std::swap(p[1], p[2]);
+                    }
                 }
             }
         }
@@ -5763,7 +5796,11 @@ bool GLContext::getTextureSubImage(GLuint texture, GLint level, GLint xoffset, G
                                                yFlipDepthReadback)) {
         return true;
     }
-    if (format == GL_RGBA && type == GL_UNSIGNED_BYTE &&
+    bool reverseRGBA8Bytes = false;
+    if (format == GL_RGBA &&
+        rgba8ShadowNeedsByteReverse(type,
+                                    impl_->state->pixelStore().packSwapBytes != GL_FALSE,
+                                    &reverseRGBA8Bytes) &&
         copyRGBA8TextureSubImageShadow(*obj,
                                        level,
                                        xoffset,
@@ -5774,7 +5811,8 @@ bool GLContext::getTextureSubImage(GLuint texture, GLint level, GLint xoffset, G
                                        depth,
                                        impl_->state->pixelStore(),
                                        pixels,
-                                       yFlipDepthReadback)) {
+                                       yFlipDepthReadback,
+                                       reverseRGBA8Bytes)) {
         return true;
     }
     if (format == GL_RGBA &&

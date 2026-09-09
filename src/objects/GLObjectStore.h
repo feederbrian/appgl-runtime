@@ -303,6 +303,25 @@ struct GLTextureParameters {
     GLint reductionMode = GL_WEIGHTED_AVERAGE_ARB;
 };
 
+struct GLTextureObject;
+
+// GL cube-face queries name ONE face; the level record lives in that face's map.
+// Both glGetTexLevelParameteriv implementations used to read the object-wide
+// `levels` map with no face indexing, so every face answered with whichever face
+// was written last. One funnel for both, so a third query path cannot pick the
+// same defect up independently.
+inline int appglCubeFaceIndexForTarget(GLenum target) {
+    switch (target) {
+        case GL_TEXTURE_CUBE_MAP_POSITIVE_X: return 0;
+        case GL_TEXTURE_CUBE_MAP_NEGATIVE_X: return 1;
+        case GL_TEXTURE_CUBE_MAP_POSITIVE_Y: return 2;
+        case GL_TEXTURE_CUBE_MAP_NEGATIVE_Y: return 3;
+        case GL_TEXTURE_CUBE_MAP_POSITIVE_Z: return 4;
+        case GL_TEXTURE_CUBE_MAP_NEGATIVE_Z: return 5;
+        default: return -1;
+    }
+}
+
 struct GLTextureObject {
     void* metalTexture = nullptr;
     GLenum target = 0;
@@ -311,6 +330,30 @@ struct GLTextureObject {
     std::unordered_map<GLint, GLTextureImageLevel> levels;
     std::array<std::unordered_map<GLint, GLTextureImageLevel>, 6> cubeFaceLevels;
     bool instantiated = false;
+
+    // The level record a (requestTarget, level) query should read, or nullptr.
+    // A cube-face target reads that face; anything else -- including DSA, which
+    // carries no target and passes 0 -- reads the object-wide map.
+    //
+    // The fallback is load-bearing, not caution: glTexStorage2D on a cube fills
+    // all six face maps, but a level recorded through a non-face path exists
+    // only in `levels`, and refusing it here would answer 0 for a texture that
+    // answers correctly today.
+    const GLTextureImageLevel* levelForQuery(GLenum requestTarget, GLint level) const {
+        const int face = appglCubeFaceIndexForTarget(requestTarget);
+        if (target == GL_TEXTURE_CUBE_MAP && face >= 0) {
+            const auto& faceLevels = cubeFaceLevels[static_cast<std::size_t>(face)];
+            const auto faceIt = faceLevels.find(level);
+            if (faceIt != faceLevels.end() && faceIt->second.defined) {
+                return &faceIt->second;
+            }
+        }
+        const auto it = levels.find(level);
+        if (it != levels.end() && it->second.defined) {
+            return &it->second;
+        }
+        return nullptr;
+    }
 
     // ARB_texture_view source metadata. A view object owns a Metal
     // texture view in metalTexture when materialized, but the source

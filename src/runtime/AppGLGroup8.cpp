@@ -466,9 +466,11 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
         *params = 0;
         return;
     }
-    auto it = tex->levels.find(level);
-    bool hasMip = (it != tex->levels.end() && it->second.defined);
-    const auto& desc = hasMip ? it->second.desc : tex->desc;
+    // `target` is still the FACE enum here -- bindTarget above was widened to
+    // GL_TEXTURE_CUBE_MAP only to find the bound object.
+    const GLTextureImageLevel* levelImage = tex->levelForQuery(target, level);
+    const bool hasMip = (levelImage != nullptr);
+    const auto& desc = hasMip ? levelImage->desc : tex->desc;
     const bool isBufferTexture =
         target == GL_TEXTURE_BUFFER || tex->target == GL_TEXTURE_BUFFER ||
         desc.target == GL_TEXTURE_BUFFER;
