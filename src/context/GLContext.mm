@@ -35916,6 +35916,19 @@ fragment float4 appgl_bptc_readback_fs(
     // non-zero. WAIT vs NO_WAIT differ only in whether the driver may
     // silently proceed with stale data — we always have a flushed
     // result since our queries are CPU-credited synchronously.
+    // NV_conditional_render / occlusion: raise sawDrawInScope on every active
+    // query. The EndQuery synthetic positive is gated on it, so an EMPTY scope
+    // reads 0 (the false condition these tests need) while a real draw reads
+    // non-zero. Raised at the draw ENTRY because the fixed-function / compat
+    // route returns before the pipeline-statistics helpers where the flag was
+    // originally set, which made a TRUE condition read as false and discarded
+    // the draw that should have run.
+    void noteDrawInQueryScope() {
+        objects->queries().forEach([](GLuint /*id*/, GLQueryObject& q) {
+            if (q.active) q.sawDrawInScope = true;
+        });
+    }
+
     bool shouldSkipDrawForConditionalRender() const {
         if (conditionalRenderMode == 0) return false;
         const auto* q = objects->queries().get(conditionalRenderQueryId);
@@ -42760,6 +42773,7 @@ void GLContext::Impl::updatePrimitiveCountersForNonGsDraw(
     // pipeline_statistics_query_tests_ARB.functional_*_invocations.
     objects->queries().forEach([&](GLuint /*id*/, GLQueryObject& q) {
         if (!q.active) return;
+        q.sawDrawInScope = true;
         switch (q.target) {
             case GL_PRIMITIVES_GENERATED:
                 q.result += static_cast<GLuint64>(prims);
@@ -42862,6 +42876,7 @@ void GLContext::Impl::updateSubmittedPipelineStatsForNonGsDraw(
     const std::size_t vertsTotal = submittedRaw * static_cast<std::size_t>(instanceCount);
     objects->queries().forEach([&](GLuint /*id*/, GLQueryObject& q) {
         if (!q.active) return;
+        q.sawDrawInScope = true;
         switch (q.target) {
             case GL_PRIMITIVES_SUBMITTED:
             case GL_CLIPPING_INPUT_PRIMITIVES:
@@ -43483,6 +43498,7 @@ void GLContext::Impl::writeTessTFAndUpdateCounters(
     // Accumulate counts — mirror the writeGsXfbAndCheckDiscard path.
     objects->queries().forEach([&](GLuint /*id*/, GLQueryObject& q) {
         if (!q.active) return;
+        q.sawDrawInScope = true;
         const bool overflowed =
             tfActive && !isTfPausedOnBoundImpl() && primsGenerated > primsWritten;
         switch (q.target) {
@@ -43715,6 +43731,7 @@ void GLContext::Impl::writeVsTfFromComputeOutput(
     // Accumulate counts — mirror the writeTessTFAndUpdateCounters path.
     objects->queries().forEach([&](GLuint /*id*/, GLQueryObject& q) {
         if (!q.active) return;
+        q.sawDrawInScope = true;
         const bool overflowed =
             tfActive && !isTfPausedOnBoundImpl() && primsGenerated > primsWritten;
         switch (q.target) {
@@ -45254,6 +45271,7 @@ bool GLContext::Impl::writeGsXfbAndCheckDiscard(
     if (!APPGL_DCR_SENTINEL_HOOK("APPGL_DCR4E_SKIP_QUERY_UPDATES")) {
         objects->queries().forEach([&](GLuint /*id*/, GLQueryObject& q) {
             if (!q.active) return;
+            q.sawDrawInScope = true;
             const bool tfCapturing = tfActive && !isTfPausedOnBoundImpl();
             auto streamOverflowed = [&](GLuint stream) {
                 return tfCapturing &&

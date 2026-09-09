@@ -2082,6 +2082,11 @@ bool GLContext::beginConditionalRender(GLuint id, GLenum mode) {
             pushError(GL_INVALID_ENUM);
             return false;
     }
+    // NV_conditional_render: id must name a query object; zero is INVALID_VALUE.
+    if (id == 0) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
     auto* q = impl_->objects->queries().get(id);
     if (q == nullptr || !q->instantiated) {
         pushError(GL_INVALID_OPERATION);

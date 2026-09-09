@@ -274,6 +274,7 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
     if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;
     }
+    impl_->noteDrawInQueryScope();
     if (isTransformFeedbackActive()) {
         return drawElementsInstancedBaseVertex(
             mode, count, type, indices, 1, basevertex, 0, drawID,
@@ -874,6 +875,7 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
     if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;
     }
+    impl_->noteDrawInQueryScope();
     // GL 4.6 §11.3.1: draw-mode / GS-input-topology compat. See
     // drawArraysInstanced for the rationale — the drawElements
     // indirect path lands here so the gate must live at this level

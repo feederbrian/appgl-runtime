@@ -45,6 +45,10 @@ void GLContext::clear(GLbitfield mask) {
     if (impl_->state->isEnabled(GL_RASTERIZER_DISCARD)) {
         return;
     }
+    // NV_conditional_render: a false condition discards the clear.
+    if (impl_->shouldSkipDrawForConditionalRender()) {
+        return;
+    }
     if (impl_->state->boundDrawFramebuffer() != 0) {
         if (!impl_->clearBoundFramebuffer(mask)) {
             pushError(GL_INVALID_FRAMEBUFFER_OPERATION);

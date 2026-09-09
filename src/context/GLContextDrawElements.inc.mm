@@ -29,6 +29,7 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
     if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;
     }
+    impl_->noteDrawInQueryScope();
     const GLuint currentProgramNameForLegacyTf = impl_->state->currentProgram();
     const GLProgramObject* currentProgramForLegacyTf =
         currentProgramNameForLegacyTf != 0

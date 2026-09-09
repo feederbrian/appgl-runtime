@@ -1570,6 +1570,10 @@ bool GLContext::copyTexSubImage1D(
     if (width == 0) {
         return true;
     }
+    // NV_conditional_render: a false condition discards this operation.
+    if (impl_->shouldSkipDrawForConditionalRender()) {
+        return true;
+    }
 
     std::vector<std::uint8_t> uploadBytes(
         static_cast<std::size_t>(width) * 4u, 0);
@@ -1615,6 +1619,10 @@ bool GLContext::copyTexSubImage2D(
         return false;
     }
     if (width == 0 || height == 0) {
+        return true;
+    }
+    // NV_conditional_render: a false condition discards this operation.
+    if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;
     }
     if (impl_->boundReadFramebufferHasMultipleViews()) {
@@ -1854,6 +1862,10 @@ bool GLContext::copyTexSubImage3D(
         return false;
     }
     if (width == 0 || height == 0) {
+        return true;
+    }
+    // NV_conditional_render: a false condition discards this operation.
+    if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;
     }
     if (impl_->boundReadFramebufferHasMultipleViews()) {

@@ -2044,6 +2044,10 @@ struct GLQueryObject {
     // EndQuery keeps the legacy synthetic-positive fallback only when
     // this remains false.
     bool samplesPassedResolved = false;
+    // True once a draw was submitted inside the active scope. EndQuery's
+    // synthetic-positive fallback for an unresolved sample query applies
+    // only then: an empty scope passed nothing.
+    bool sawDrawInScope = false;
     // GL 4.6 §22.2 — GL_TIME_ELAPSED / GL_TIMESTAMP record CPU clock
     // nanoseconds between BeginQuery and EndQuery. CTS
     // `direct_state_access.queries_functional` expects EndQuery on a

@@ -872,6 +872,10 @@ bool GLContext::blitFramebuffer(GLint srcX0, GLint srcY0, GLint srcX1, GLint src
             return false;
         }
     }
+    // NV_conditional_render: a false condition discards this operation.
+    if (impl_->shouldSkipDrawForConditionalRender()) {
+        return true;
+    }
     if (!impl_->blitFramebuffer(srcX0, srcY0, srcX1, srcY1, dstX0, dstY0, dstX1, dstY1, mask, filter)) {
         pushError(GL_INVALID_OPERATION);
         return false;

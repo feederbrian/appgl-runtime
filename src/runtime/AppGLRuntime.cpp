@@ -9401,6 +9401,7 @@ void APIENTRY glBeginQueryIndexed(GLenum target, GLuint index, GLuint id) {
     query->active = true;
     query->result = 0;
     query->samplesPassedResolved = false;
+    query->sawDrawInScope = false;
     context->noteQueryBegan(target);
     markStateFunction(FunctionId::glBeginQueryIndexed, "Indexed query begin tracks per-(target,index).");
     Runtime::shared().recordBootstrapTrace("glBeginQueryIndexed(target=" + std::to_string(target) + ", index=" + std::to_string(index) + ", id=" + std::to_string(id) + ")");
@@ -9441,7 +9442,7 @@ void APIENTRY glEndQueryIndexed(GLenum target, GLuint index) {
                     case GL_SAMPLES_PASSED:
                     case GL_ANY_SAMPLES_PASSED:
                     case GL_ANY_SAMPLES_PASSED_CONSERVATIVE:
-                        if (!q.samplesPassedResolved) {
+                        if (!q.samplesPassedResolved && q.sawDrawInScope) {
                             q.result = 1;
                         }
                         break;

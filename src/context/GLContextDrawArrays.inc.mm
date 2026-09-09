@@ -39,6 +39,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
     if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;
     }
+    impl_->noteDrawInQueryScope();
     auto programUsesCompatVertexInput = [](const GLProgramObject* program) {
         if (program == nullptr || !program->linked ||
             !program->hasTranslatedPipeline) {
@@ -3451,6 +3452,7 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
     if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;
     }
+    impl_->noteDrawInQueryScope();
     // GL 4.6 §11.3.1: draw-mode / GS-input-topology compat applies
     // to EVERY draw entry that targets a GS-linked program, not just
     // glDrawArrays. CTS `draw_indirect.negative-gshIncompatible-arrays`

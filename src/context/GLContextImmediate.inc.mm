@@ -2129,6 +2129,10 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         impl_->state->isEnabled(GL_RASTERIZER_DISCARD)) {
         return true;
     }
+    // NV_conditional_render: a false condition discards this operation.
+    if (impl_->shouldSkipDrawForConditionalRender()) {
+        return true;
+    }
     const bool packedRGB =
         type == GL_UNSIGNED_BYTE_3_3_2 ||
         type == GL_UNSIGNED_BYTE_2_3_3_REV ||
@@ -4074,6 +4078,10 @@ bool GLContext::copyPixelsCompat(GLint x,
     if (width == 0 || height == 0 ||
         !impl_->fixedFunctionRasterPositionValid ||
         impl_->state->isEnabled(GL_RASTERIZER_DISCARD)) {
+        return true;
+    }
+    // NV_conditional_render: a false condition discards this operation.
+    if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;
     }
     const GLfloat zoomX = impl_->fixedFunctionPixelZoomX;
