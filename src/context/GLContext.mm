@@ -553,6 +553,28 @@ static bool appglHotpathInvariantHoistSubflagEnabled(const char* name) {
 #ifndef GL_LUMINANCE_ALPHA8UI_EXT
 #define GL_LUMINANCE_ALPHA8UI_EXT 0x8D81
 #endif
+// EXT_texture_snorm — the unsized rows and the legacy ALPHA / LUMINANCE /
+// LUMINANCE_ALPHA / INTENSITY signed-normalized rows (not in the core header).
+#ifndef GL_RED_SNORM
+#define GL_RED_SNORM 0x8F90
+#define GL_RG_SNORM 0x8F91
+#define GL_RGB_SNORM 0x8F92
+#define GL_RGBA_SNORM 0x8F93
+#endif
+#ifndef GL_ALPHA_SNORM
+#define GL_ALPHA_SNORM 0x9010
+#define GL_LUMINANCE_SNORM 0x9011
+#define GL_LUMINANCE_ALPHA_SNORM 0x9012
+#define GL_INTENSITY_SNORM 0x9013
+#define GL_ALPHA8_SNORM 0x9014
+#define GL_LUMINANCE8_SNORM 0x9015
+#define GL_LUMINANCE8_ALPHA8_SNORM 0x9016
+#define GL_INTENSITY8_SNORM 0x9017
+#define GL_ALPHA16_SNORM 0x9018
+#define GL_LUMINANCE16_SNORM 0x9019
+#define GL_LUMINANCE16_ALPHA16_SNORM 0x901A
+#define GL_INTENSITY16_SNORM 0x901B
+#endif
 #ifndef GL_ALPHA8I_EXT
 #define GL_ALPHA8I_EXT 0x8D90
 #endif
@@ -6657,6 +6679,31 @@ MTLPixelFormat metalRenderbufferFormat(GLenum internalFormat) {
             return appglCompatProfileEnabled()
                 ? MTLPixelFormatRGBA8Unorm
                 : MTLPixelFormatInvalid;
+        // EXT_texture_snorm legacy rows: four-channel signed storage with the GL
+        // lane order the compat upload expansion produces, like the unorm rows
+        // above; the unsized rows resolve to their 8-bit sized members.
+        case GL_ALPHA_SNORM:
+        case GL_LUMINANCE_SNORM:
+        case GL_LUMINANCE_ALPHA_SNORM:
+        case GL_INTENSITY_SNORM:
+        case GL_ALPHA8_SNORM:
+        case GL_LUMINANCE8_SNORM:
+        case GL_LUMINANCE8_ALPHA8_SNORM:
+        case GL_INTENSITY8_SNORM:
+            return appglCompatProfileEnabled()
+                ? MTLPixelFormatRGBA8Snorm
+                : MTLPixelFormatInvalid;
+        case GL_ALPHA16_SNORM:
+        case GL_LUMINANCE16_SNORM:
+        case GL_LUMINANCE16_ALPHA16_SNORM:
+        case GL_INTENSITY16_SNORM:
+            return appglCompatProfileEnabled()
+                ? MTLPixelFormatRGBA16Snorm
+                : MTLPixelFormatInvalid;
+        case GL_RED_SNORM:         return MTLPixelFormatR8Snorm;
+        case GL_RG_SNORM:          return MTLPixelFormatRG8Snorm;
+        case GL_RGB_SNORM:
+        case GL_RGBA_SNORM:        return MTLPixelFormatRGBA8Snorm;
         case GL_ALPHA16F_ARB:
         case GL_LUMINANCE16F_ARB:
         case GL_LUMINANCE_ALPHA16F_ARB:
@@ -7200,6 +7247,18 @@ bool isLegacyCompatTextureInternalFormat(GLenum internalFormat) {
         case GL_INTENSITY8UI_EXT:
         case GL_LUMINANCE_ALPHA8I_EXT:
         case GL_LUMINANCE_ALPHA8UI_EXT:
+        case GL_ALPHA_SNORM:
+        case GL_LUMINANCE_SNORM:
+        case GL_LUMINANCE_ALPHA_SNORM:
+        case GL_INTENSITY_SNORM:
+        case GL_ALPHA8_SNORM:
+        case GL_LUMINANCE8_SNORM:
+        case GL_LUMINANCE8_ALPHA8_SNORM:
+        case GL_INTENSITY8_SNORM:
+        case GL_ALPHA16_SNORM:
+        case GL_LUMINANCE16_SNORM:
+        case GL_LUMINANCE16_ALPHA16_SNORM:
+        case GL_INTENSITY16_SNORM:
         // R1.0-c item #10 — 16/32-bit rows.
         case GL_ALPHA16I_EXT:
         case GL_ALPHA16UI_EXT:
@@ -7269,6 +7328,16 @@ std::size_t compatTextureInternalBaseComponentCount(GLenum internalFormat) {
         case GL_INTENSITY32UI_EXT:
         case GL_COMPRESSED_ALPHA:
         case GL_COMPRESSED_LUMINANCE:
+        case GL_ALPHA_SNORM:
+        case GL_LUMINANCE_SNORM:
+        case GL_INTENSITY_SNORM:
+        case GL_ALPHA8_SNORM:
+        case GL_LUMINANCE8_SNORM:
+        case GL_INTENSITY8_SNORM:
+        case GL_ALPHA16_SNORM:
+        case GL_LUMINANCE16_SNORM:
+        case GL_INTENSITY16_SNORM:
+        case GL_RED_SNORM:
         case GL_COMPRESSED_INTENSITY:
             return 1;
         case 2:
@@ -7292,11 +7361,16 @@ std::size_t compatTextureInternalBaseComponentCount(GLenum internalFormat) {
         case GL_LUMINANCE_ALPHA16UI_EXT:
         case GL_LUMINANCE_ALPHA32I_EXT:
         case GL_LUMINANCE_ALPHA32UI_EXT:
+        case GL_LUMINANCE_ALPHA_SNORM:
+        case GL_LUMINANCE8_ALPHA8_SNORM:
+        case GL_LUMINANCE16_ALPHA16_SNORM:
+        case GL_RG_SNORM:
         case GL_COMPRESSED_LUMINANCE_ALPHA:
             return 2;
         case 3:
         case GL_RGB:
         case GL_RGB_INTEGER:
+        case GL_RGB_SNORM:
         case GL_R3_G3_B2:
         case GL_RGB4:
         case GL_RGB5:
@@ -7349,6 +7423,7 @@ bool isRGBFamilyWithoutAlpha(GLenum internalFormat) {
         case GL_RGB:
         case GL_RGB8:
         case GL_RGB8_SNORM:
+        case GL_RGB_SNORM:
         case GL_RGB16:
         case GL_RGB16_SNORM:
         case GL_RGB16F:
@@ -7580,6 +7655,22 @@ bool isSupportedInternalTextureFormat(const GLCapabilities& caps, GLenum interna
         case GL_INTENSITY8UI_EXT:
         case GL_LUMINANCE_ALPHA8I_EXT:
         case GL_LUMINANCE_ALPHA8UI_EXT:
+        case GL_ALPHA_SNORM:
+        case GL_LUMINANCE_SNORM:
+        case GL_LUMINANCE_ALPHA_SNORM:
+        case GL_INTENSITY_SNORM:
+        case GL_ALPHA8_SNORM:
+        case GL_LUMINANCE8_SNORM:
+        case GL_LUMINANCE8_ALPHA8_SNORM:
+        case GL_INTENSITY8_SNORM:
+        case GL_ALPHA16_SNORM:
+        case GL_LUMINANCE16_SNORM:
+        case GL_LUMINANCE16_ALPHA16_SNORM:
+        case GL_INTENSITY16_SNORM:
+        case GL_RED_SNORM:
+        case GL_RG_SNORM:
+        case GL_RGB_SNORM:
+        case GL_RGBA_SNORM:
         // R1.0-c item #10 — 16/32-bit rows of the same EXT_texture_integer
         // table. This is the third and last gate an A/L/I integer upload has
         // to clear (after isValidLegacyUploadInternalFormat and
@@ -12646,6 +12737,7 @@ struct GLContext::Impl {
             case GL_R16UI:
             case GL_R32I:
             case GL_R32UI:
+            case GL_RED_SNORM:
                 return CompatUploadBase::Red;
             case GL_RG:
             case GL_RG_INTEGER:
@@ -12661,8 +12753,10 @@ struct GLContext::Impl {
             case GL_RG16UI:
             case GL_RG32I:
             case GL_RG32UI:
+            case GL_RG_SNORM:
                 return CompatUploadBase::Rg;
             case GL_RGB:
+            case GL_RGB_SNORM:
             case GL_RGB_INTEGER:
             case GL_R3_G3_B2:
             case GL_RGB4:
@@ -12702,6 +12796,9 @@ struct GLContext::Impl {
             case GL_ALPHA16UI_EXT:
             case GL_ALPHA32I_EXT:
             case GL_ALPHA32UI_EXT:
+            case GL_ALPHA_SNORM:
+            case GL_ALPHA8_SNORM:
+            case GL_ALPHA16_SNORM:
             case GL_COMPRESSED_ALPHA:
                 return CompatUploadBase::Alpha;
             case GL_LUMINANCE:
@@ -12718,6 +12815,9 @@ struct GLContext::Impl {
             case GL_LUMINANCE16UI_EXT:
             case GL_LUMINANCE32I_EXT:
             case GL_LUMINANCE32UI_EXT:
+            case GL_LUMINANCE_SNORM:
+            case GL_LUMINANCE8_SNORM:
+            case GL_LUMINANCE16_SNORM:
             case GL_COMPRESSED_LUMINANCE:
                 return CompatUploadBase::Luminance;
             case GL_LUMINANCE_ALPHA:
@@ -12736,6 +12836,9 @@ struct GLContext::Impl {
             case GL_LUMINANCE_ALPHA16UI_EXT:
             case GL_LUMINANCE_ALPHA32I_EXT:
             case GL_LUMINANCE_ALPHA32UI_EXT:
+            case GL_LUMINANCE_ALPHA_SNORM:
+            case GL_LUMINANCE8_ALPHA8_SNORM:
+            case GL_LUMINANCE16_ALPHA16_SNORM:
             case GL_COMPRESSED_LUMINANCE_ALPHA:
                 return CompatUploadBase::LuminanceAlpha;
             case GL_INTENSITY:
@@ -12751,6 +12854,9 @@ struct GLContext::Impl {
             case GL_INTENSITY16UI_EXT:
             case GL_INTENSITY32I_EXT:
             case GL_INTENSITY32UI_EXT:
+            case GL_INTENSITY_SNORM:
+            case GL_INTENSITY8_SNORM:
+            case GL_INTENSITY16_SNORM:
             case GL_COMPRESSED_INTENSITY:
                 return CompatUploadBase::Intensity;
             case GL_RGBA:

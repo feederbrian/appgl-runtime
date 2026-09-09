@@ -118,6 +118,28 @@
 #ifndef GL_LUMINANCE_ALPHA8I_EXT
 #define GL_LUMINANCE_ALPHA8I_EXT 0x8D93
 #endif
+// EXT_texture_snorm — the unsized rows and the legacy ALPHA / LUMINANCE /
+// LUMINANCE_ALPHA / INTENSITY signed-normalized rows (not in the core header).
+#ifndef GL_RED_SNORM
+#define GL_RED_SNORM 0x8F90
+#define GL_RG_SNORM 0x8F91
+#define GL_RGB_SNORM 0x8F92
+#define GL_RGBA_SNORM 0x8F93
+#endif
+#ifndef GL_ALPHA_SNORM
+#define GL_ALPHA_SNORM 0x9010
+#define GL_LUMINANCE_SNORM 0x9011
+#define GL_LUMINANCE_ALPHA_SNORM 0x9012
+#define GL_INTENSITY_SNORM 0x9013
+#define GL_ALPHA8_SNORM 0x9014
+#define GL_LUMINANCE8_SNORM 0x9015
+#define GL_LUMINANCE8_ALPHA8_SNORM 0x9016
+#define GL_INTENSITY8_SNORM 0x9017
+#define GL_ALPHA16_SNORM 0x9018
+#define GL_LUMINANCE16_SNORM 0x9019
+#define GL_LUMINANCE16_ALPHA16_SNORM 0x901A
+#define GL_INTENSITY16_SNORM 0x901B
+#endif
 // R1.0-c item #10 — EXT_texture_integer ALPHA / LUMINANCE / INTENSITY
 // sized internal formats and their integer external upload formats. The
 // 8-bit row of this table was already present; the 16- and 32-bit rows
@@ -1277,6 +1299,22 @@ bool isValidLegacyUploadInternalFormat(GLenum internalFormat) {
         case GL_INTENSITY8UI_EXT:
         case GL_LUMINANCE_ALPHA8I_EXT:
         case GL_LUMINANCE_ALPHA8UI_EXT:
+        case GL_ALPHA_SNORM:
+        case GL_LUMINANCE_SNORM:
+        case GL_LUMINANCE_ALPHA_SNORM:
+        case GL_INTENSITY_SNORM:
+        case GL_ALPHA8_SNORM:
+        case GL_LUMINANCE8_SNORM:
+        case GL_LUMINANCE8_ALPHA8_SNORM:
+        case GL_INTENSITY8_SNORM:
+        case GL_ALPHA16_SNORM:
+        case GL_LUMINANCE16_SNORM:
+        case GL_LUMINANCE16_ALPHA16_SNORM:
+        case GL_INTENSITY16_SNORM:
+        case GL_RED_SNORM:
+        case GL_RG_SNORM:
+        case GL_RGB_SNORM:
+        case GL_RGBA_SNORM:
         // R1.0-c item #10 — the 16- and 32-bit rows of the same
         // EXT_texture_integer table. Only the 8-bit row above was listed, so
         // `texwrap formats bordercolor` walked GL_RGB8I .. GL_RGBA16I and then
@@ -2092,6 +2130,22 @@ bool isValidRenderbufferFormat(GLenum internalFormat) {
         case GL_INTENSITY8:
         case GL_INTENSITY12:
         case GL_INTENSITY16:
+        case GL_ALPHA_SNORM:
+        case GL_LUMINANCE_SNORM:
+        case GL_LUMINANCE_ALPHA_SNORM:
+        case GL_INTENSITY_SNORM:
+        case GL_ALPHA8_SNORM:
+        case GL_LUMINANCE8_SNORM:
+        case GL_LUMINANCE8_ALPHA8_SNORM:
+        case GL_INTENSITY8_SNORM:
+        case GL_ALPHA16_SNORM:
+        case GL_LUMINANCE16_SNORM:
+        case GL_LUMINANCE16_ALPHA16_SNORM:
+        case GL_INTENSITY16_SNORM:
+        case GL_RED_SNORM:
+        case GL_RG_SNORM:
+        case GL_RGB_SNORM:
+        case GL_RGBA_SNORM:
             return true;
         default:
             return false;

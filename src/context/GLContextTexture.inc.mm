@@ -1963,6 +1963,11 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
         }
         if (fmt == GL_R8_SNORM || fmt == GL_RG8_SNORM || fmt == GL_RGB8_SNORM || fmt == GL_RGBA8_SNORM
             || fmt == GL_R16_SNORM || fmt == GL_RG16_SNORM || fmt == GL_RGB16_SNORM || fmt == GL_RGBA16_SNORM
+            || fmt == GL_RED_SNORM || fmt == GL_RG_SNORM || fmt == GL_RGB_SNORM || fmt == GL_RGBA_SNORM
+            || fmt == GL_ALPHA_SNORM || fmt == GL_ALPHA8_SNORM || fmt == GL_ALPHA16_SNORM
+            || fmt == GL_LUMINANCE_SNORM || fmt == GL_LUMINANCE8_SNORM || fmt == GL_LUMINANCE16_SNORM
+            || fmt == GL_LUMINANCE_ALPHA_SNORM || fmt == GL_LUMINANCE8_ALPHA8_SNORM || fmt == GL_LUMINANCE16_ALPHA16_SNORM
+            || fmt == GL_INTENSITY_SNORM || fmt == GL_INTENSITY8_SNORM || fmt == GL_INTENSITY16_SNORM
             || fmt == GL_COMPRESSED_SIGNED_RED_RGTC1 || fmt == GL_COMPRESSED_SIGNED_RG_RGTC2) {
             return GL_SIGNED_NORMALIZED;
         }
@@ -2045,6 +2050,10 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                     case GL_LUMINANCE8UI_EXT:
                     case GL_LUMINANCE_ALPHA8I_EXT:
                     case GL_LUMINANCE_ALPHA8UI_EXT:
+                    case GL_LUMINANCE_SNORM:
+                    case GL_LUMINANCE8_SNORM:
+                    case GL_LUMINANCE_ALPHA_SNORM:
+                    case GL_LUMINANCE8_ALPHA8_SNORM:
                     case GL_COMPRESSED_LUMINANCE:
                     case GL_COMPRESSED_LUMINANCE_ALPHA:
                         return 8;
@@ -2066,6 +2075,8 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                     case GL_LUMINANCE16UI_EXT:
                     case GL_LUMINANCE_ALPHA16I_EXT:
                     case GL_LUMINANCE_ALPHA16UI_EXT:
+                    case GL_LUMINANCE16_SNORM:
+                    case GL_LUMINANCE16_ALPHA16_SNORM:
                         return 16;
                     case GL_LUMINANCE32F_ARB:
                     case GL_LUMINANCE_ALPHA32F_ARB:
@@ -2084,6 +2095,8 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                     case GL_INTENSITY8:
                     case GL_INTENSITY8I_EXT:
                     case GL_INTENSITY8UI_EXT:
+                    case GL_INTENSITY_SNORM:
+                    case GL_INTENSITY8_SNORM:
                     case GL_COMPRESSED_INTENSITY:
                         return 8;
                     case GL_INTENSITY4:
@@ -2095,6 +2108,7 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                     case GL_INTENSITY16F_ARB:
                     case GL_INTENSITY16I_EXT:
                     case GL_INTENSITY16UI_EXT:
+                    case GL_INTENSITY16_SNORM:
                         return 16;
                     case GL_INTENSITY32F_ARB:
                     case GL_INTENSITY32I_EXT:
@@ -2112,6 +2126,7 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                 };
                 if (fmt == GL_ALPHA || fmt == GL_ALPHA8 ||
                     fmt == GL_ALPHA8I_EXT || fmt == GL_ALPHA8UI_EXT ||
+                    fmt == GL_ALPHA_SNORM || fmt == GL_ALPHA8_SNORM ||
                     fmt == GL_COMPRESSED_ALPHA) {
                     return channel == 3 ? 8 : 0;
                 }
@@ -2127,7 +2142,7 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                 if (fmt == GL_ALPHA16F_ARB) {
                     return channel == 3 ? 16 : 0;
                 }
-                if (fmt == GL_ALPHA16I_EXT || fmt == GL_ALPHA16UI_EXT) {
+                if (fmt == GL_ALPHA16I_EXT || fmt == GL_ALPHA16UI_EXT || fmt == GL_ALPHA16_SNORM) {
                     return channel == 3 ? 16 : 0;
                 }
                 if (fmt == GL_ALPHA32F_ARB) {
@@ -2145,6 +2160,8 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                             case GL_LUMINANCE8_ALPHA8:
                             case GL_LUMINANCE_ALPHA8I_EXT:
                             case GL_LUMINANCE_ALPHA8UI_EXT:
+                            case GL_LUMINANCE_ALPHA_SNORM:
+                            case GL_LUMINANCE8_ALPHA8_SNORM:
                             case GL_COMPRESSED_LUMINANCE_ALPHA:
                                 return 8;
                             case GL_SLUMINANCE8_ALPHA8:
@@ -2161,6 +2178,7 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                             case GL_LUMINANCE_ALPHA16F_ARB:
                             case GL_LUMINANCE_ALPHA16I_EXT:
                             case GL_LUMINANCE_ALPHA16UI_EXT:
+                            case GL_LUMINANCE16_ALPHA16_SNORM:
                                 return 16;
                             case GL_LUMINANCE_ALPHA32F_ARB:
                             case GL_LUMINANCE_ALPHA32I_EXT:
@@ -2187,7 +2205,7 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                 // Omitting them does not yield 0 — it falls to the generic tail
                 // that answers 8 on every channel, so a GL_RG texture claims
                 // blue and alpha it does not have.
-                if (match({GL_RED, GL_R8, GL_R8_SNORM, GL_R8I, GL_R8UI})) {
+                if (match({GL_RED, GL_R8, GL_R8_SNORM, GL_RED_SNORM, GL_R8I, GL_R8UI})) {
                     return channel == 0 ? 8 : 0;
                 }
                 if (match({GL_R16, GL_R16_SNORM, GL_R16I, GL_R16UI, GL_R16F})) {
@@ -2197,7 +2215,7 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                     return channel == 0 ? 32 : 0;
                 }
                 // Red+green formats.
-                if (match({GL_RG, GL_RG8, GL_RG8_SNORM, GL_RG8I, GL_RG8UI})) {
+                if (match({GL_RG, GL_RG8, GL_RG8_SNORM, GL_RG_SNORM, GL_RG8I, GL_RG8UI})) {
                     return (channel < 2) ? 8 : 0;
                 }
                 if (match({GL_RG16, GL_RG16_SNORM, GL_RG16I, GL_RG16UI, GL_RG16F})) {
@@ -2215,7 +2233,7 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                     return channel < 2 ? 8 : 0;
                 }
                 // R+G+B formats.
-                if (match({GL_RGB8, GL_RGB8_SNORM, GL_RGB8I, GL_RGB8UI, GL_SRGB, GL_SRGB8, GL_RGB,
+                if (match({GL_RGB8, GL_RGB8_SNORM, GL_RGB_SNORM, GL_RGB8I, GL_RGB8UI, GL_SRGB, GL_SRGB8, GL_RGB,
                            GL_COMPRESSED_RGB, GL_COMPRESSED_RGB_S3TC_DXT1_EXT})) {
                     return (channel < 3) ? 8 : 0;
                 }
@@ -2226,7 +2244,7 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                     return (channel < 3) ? 32 : 0;
                 }
                 // R+G+B+A formats.
-                if (match({GL_RGBA8, GL_RGBA8_SNORM, GL_RGBA8I, GL_RGBA8UI,
+                if (match({GL_RGBA8, GL_RGBA8_SNORM, GL_RGBA_SNORM, GL_RGBA8I, GL_RGBA8UI,
                            GL_SRGB8_ALPHA8, GL_SRGB_ALPHA, GL_RGBA,
                            GL_COMPRESSED_RGBA, GL_COMPRESSED_RGBA_S3TC_DXT1_EXT,
                            GL_COMPRESSED_RGBA_S3TC_DXT3_EXT,
