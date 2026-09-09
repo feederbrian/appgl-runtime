@@ -4230,3 +4230,25 @@ extern "C" void APIENTRY glGetNamedStringivARB(GLint namelen, const GLchar* name
     if (context == nullptr) return;
     context->getNamedStringivARB(namelen, name, pname, params);
 }
+
+// GL_EXT_direct_state_access named buffer clears — hand-written forwards to
+// the core named clears. EXT DSA CREATES an object named by an unused name (the GL
+// first creates a new state vector) and then applies the command, which may still
+// fail; core DSA rejects an unknown name instead, so the create lives here and
+// clearNamedBuffer*Data keep their core semantics. (EXT SubData takes a sizeiptr offset.)
+extern "C" void APIENTRY glClearNamedBufferDataEXT(GLuint buffer, GLenum internalformat, GLenum format,
+                                                    GLenum type, const void* data) {
+    auto* context = appgl::currentContextOrNull();
+    if (context == nullptr) return;
+    context->extEnsureBufferObject(buffer);
+    context->clearNamedBufferData(buffer, internalformat, format, type, data);
+}
+
+extern "C" void APIENTRY glClearNamedBufferSubDataEXT(GLuint buffer, GLenum internalformat, GLsizeiptr offset,
+                                                       GLsizeiptr size, GLenum format, GLenum type,
+                                                       const void* data) {
+    auto* context = appgl::currentContextOrNull();
+    if (context == nullptr) return;
+    context->extEnsureBufferObject(buffer);
+    context->clearNamedBufferSubData(buffer, internalformat, static_cast<GLintptr>(offset), size, format, type, data);
+}

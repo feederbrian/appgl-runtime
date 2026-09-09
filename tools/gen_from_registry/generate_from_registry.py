@@ -138,6 +138,13 @@ MANUAL_EXTENSION_COMMANDS = [
      "GLuint buffer, GLsizeiptr size, const void *data, GLenum usage"),
     ("glGetNamedBufferPointervEXT", "void",
      "GLuint buffer, GLenum pname, void **params"),
+    # GL_EXT_direct_state_access named buffer clears (ARB_clear_buffer_object's
+    # DSA interaction) — hand-written in src/runtime/AppGLGroup8.cpp as forwards
+    # to the core named clears, preceded by the EXT create-on-first-use.
+    ("glClearNamedBufferDataEXT", "void",
+     "GLuint buffer, GLenum internalformat, GLenum format, GLenum type, const void *data"),
+    ("glClearNamedBufferSubDataEXT", "void",
+     "GLuint buffer, GLenum internalformat, GLsizeiptr offset, GLsizeiptr size, GLenum format, GLenum type, const void *data"),
     # GL_EXT_direct_state_access named texture and multitexture
     # compatibility entry points. These need target-aware named-texture
     # binding, per-texture-unit fixed-function state, and display-list

@@ -1008,6 +1008,8 @@ void APIENTRY glGetNamedStringARB(GLint namelen, const GLchar *name, GLsizei buf
 void APIENTRY glGetNamedStringivARB(GLint namelen, const GLchar *name, GLenum pname, GLint *params);
 void APIENTRY glNamedBufferDataEXT(GLuint buffer, GLsizeiptr size, const void *data, GLenum usage);
 void APIENTRY glGetNamedBufferPointervEXT(GLuint buffer, GLenum pname, void **params);
+void APIENTRY glClearNamedBufferDataEXT(GLuint buffer, GLenum internalformat, GLenum format, GLenum type, const void *data);
+void APIENTRY glClearNamedBufferSubDataEXT(GLuint buffer, GLenum internalformat, GLsizeiptr offset, GLsizeiptr size, GLenum format, GLenum type, const void *data);
 void APIENTRY glBindMultiTextureEXT(GLenum texunit, GLenum target, GLuint texture);
 void APIENTRY glTextureParameterfEXT(GLuint texture, GLenum target, GLenum pname, GLfloat param);
 void APIENTRY glTextureParameterfvEXT(GLuint texture, GLenum target, GLenum pname, const GLfloat *params);
@@ -1323,7 +1325,9 @@ const ProcEntry kProcTable[] = {
     {"glClearDepthfOES", reinterpret_cast<AppGLProc>(&::glClearDepthfOES)},
     {"glClearIndex", reinterpret_cast<AppGLProc>(&::glClearIndex)},
     {"glClearNamedBufferData", reinterpret_cast<AppGLProc>(&::glClearNamedBufferData)},
+    {"glClearNamedBufferDataEXT", reinterpret_cast<AppGLProc>(&::glClearNamedBufferDataEXT)},
     {"glClearNamedBufferSubData", reinterpret_cast<AppGLProc>(&::glClearNamedBufferSubData)},
+    {"glClearNamedBufferSubDataEXT", reinterpret_cast<AppGLProc>(&::glClearNamedBufferSubDataEXT)},
     {"glClearNamedFramebufferfi", reinterpret_cast<AppGLProc>(&::glClearNamedFramebufferfi)},
     {"glClearNamedFramebufferfv", reinterpret_cast<AppGLProc>(&::glClearNamedFramebufferfv)},
     {"glClearNamedFramebufferiv", reinterpret_cast<AppGLProc>(&::glClearNamedFramebufferiv)},

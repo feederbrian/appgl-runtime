@@ -244,6 +244,18 @@ bool GLContext::multiDrawElementsIndirect(GLenum mode, GLenum type, const void* 
         pushError(GL_INVALID_VALUE);
         return false;
     }
+    // GL 4.6 §10.4: the indices come from the ELEMENT_ARRAY_BUFFER binding of
+    // the vertex array; with none bound the draw is INVALID_OPERATION.
+    {
+        const GLuint vaoForElements = impl_->state->boundVertexArray();
+        const GLVertexArrayObject* vaoObj = (vaoForElements != 0)
+            ? impl_->objects->vertexArrays().get(vaoForElements)
+            : impl_->currentVertexArrayOrDefault();
+        if (vaoObj == nullptr || vaoObj->elementArrayBuffer == 0) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+    }
     // DrawElementsIndirectCommand layout: { count, instanceCount, firstIndex, baseVertex, baseInstance }
     struct DrawElementsIndirectCommand {
         GLuint count;
@@ -327,6 +339,14 @@ bool GLContext::multiDrawElementsIndirect(GLenum mode, GLenum type, const void* 
             static_cast<GLuint>(i) != 0 ||
             cmd.baseVertex != 0 ||
             cmd.baseInstance != 0;
+        // Primitive restart is expanded by drawElements; the instanced /
+        // base-vertex path does not expand it (a follow-on), so a plain single
+        // command — one instance, no base vertex or base instance, no prep
+        // reset — takes the plain path, exactly as glDrawElements would.
+        if (cmd.instanceCount == 1 && cmd.baseVertex == 0 && cmd.baseInstance == 0 && !forceDrawPrepReset) {
+            drawElements(mode, static_cast<GLsizei>(cmd.count), type, indexOffset, static_cast<GLuint>(i));
+            continue;
+        }
         drawElementsInstancedBaseVertexBaseInstance(mode,
             static_cast<GLsizei>(cmd.count), type, indexOffset,
             static_cast<GLsizei>(cmd.instanceCount),

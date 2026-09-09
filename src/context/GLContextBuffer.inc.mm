@@ -679,24 +679,66 @@ bool GLContext::getBufferPointer(GLenum target, GLenum pname, void** params) {
 }
 
 #elif defined(APPGL_GLCONTEXT_BUFFER_CLEAR)
+// GL 4.4 §6.7: the range of a clear must be a whole number of internal-format
+// texels; the sized formats ClearBuffer*Data accept are the buffer-texture
+// formats of Table 8.16.
+static std::size_t clearBufferInternalFormatBytes(GLenum internalformat) {
+    switch (internalformat) {
+        case GL_R8: case GL_R8I: case GL_R8UI:
+            return 1;
+        case GL_R16: case GL_R16F: case GL_R16I: case GL_R16UI:
+        case GL_RG8: case GL_RG8I: case GL_RG8UI:
+            return 2;
+        case GL_R32F: case GL_R32I: case GL_R32UI:
+        case GL_RG16: case GL_RG16F: case GL_RG16I: case GL_RG16UI:
+        case GL_RGBA8: case GL_RGBA8I: case GL_RGBA8UI:
+            return 4;
+        case GL_RG32F: case GL_RG32I: case GL_RG32UI:
+        case GL_RGBA16: case GL_RGBA16F: case GL_RGBA16I: case GL_RGBA16UI:
+            return 8;
+        case GL_RGB32F: case GL_RGB32I: case GL_RGB32UI:
+            return 12;
+        case GL_RGBA32F: case GL_RGBA32I: case GL_RGBA32UI:
+            return 16;
+        default:
+            return 0;
+    }
+}
+
+// Shared validation for ClearBufferData / ClearBufferSubData (GL 4.4 §6.7).
+// The named DSA entry points bind the buffer and call these, so the
+// buffer-exists arm serves them too. With nothing bound the error is
+// INVALID_VALUE (ARB_clear_buffer_object's wording, what the conformance
+// sources expect) and it comes before any enum check. A mapped buffer refuses
+// the clear only when the range overlaps the mapped range and the mapping is
+// not persistent.
+static bool clearBufferRangeValidated(GLContext& ctx, GLBufferObject* buffer, GLenum internalformat,
+                                      GLintptr offset, GLsizeiptr size, GLenum format, GLenum type,
+                                      bool wholeBuffer, GLenum& error) {
+    error = GL_NO_ERROR;
+    if (!isValidClearBufferInternalFormat(internalformat)) { error = GL_INVALID_ENUM; return false; }
+    if (!isValidClearBufferFormat(format) || !isValidClearBufferType(type)) { error = GL_INVALID_VALUE; return false; }
+    if (offset < 0 || size < 0) { error = GL_INVALID_VALUE; return false; }
+    std::size_t texelBytes = clearBufferInternalFormatBytes(internalformat);
+    if (texelBytes == 0) texelBytes = bufferClearPatternBytes(format, type);
+    if (texelBytes > 0 &&
+        ((offset % static_cast<GLintptr>(texelBytes)) != 0 || (size % static_cast<GLsizeiptr>(texelBytes)) != 0)) {
+        error = GL_INVALID_VALUE; return false;
+    }
+    if (!wholeBuffer && offset + size > buffer->size) { error = GL_INVALID_VALUE; return false; }
+    if (buffer->mapped && (buffer->mapAccessFlags & GL_MAP_PERSISTENT_BIT) == 0) {
+        const GLintptr mapEnd = buffer->mapOffset + buffer->mapLength;
+        const bool overlaps = wholeBuffer || (offset < mapEnd && offset + size > buffer->mapOffset);
+        if (overlaps) { error = GL_INVALID_OPERATION; return false; }
+    }
+    (void)ctx;
+    return true;
+}
+
 bool GLContext::clearBufferData(GLenum target, GLenum internalformat, GLenum format, GLenum type, const void* data) {
-    // GL 4.4 §6.7 validation — order matters; CTS
-    // `direct_state_access.buffers_errors` asserts every condition.
-    if (!isValidClearBufferInternalFormat(internalformat)) {
-        pushError(GL_INVALID_ENUM);
-        return false;
-    }
-    if (!isValidClearBufferFormat(format)) {
-        pushError(GL_INVALID_VALUE);
-        return false;
-    }
-    if (!isValidClearBufferType(type)) {
-        pushError(GL_INVALID_VALUE);
-        return false;
-    }
-    GLuint boundBuffer = impl_->state->boundBuffer(target);
+    const GLuint boundBuffer = impl_->state->boundBuffer(target);
     if (boundBuffer == 0) {
-        pushError(GL_INVALID_OPERATION);
+        pushError(GL_INVALID_VALUE);
         return false;
     }
     GLBufferObject* buffer = impl_->objects->buffers().get(boundBuffer);
@@ -704,10 +746,9 @@ bool GLContext::clearBufferData(GLenum target, GLenum internalformat, GLenum for
         pushError(GL_INVALID_OPERATION);
         return false;
     }
-    // GL 4.4 §6.7: INVALID_OPERATION when the buffer is mapped
-    // without MAP_PERSISTENT_BIT.
-    if (buffer->mapped && (buffer->mapAccessFlags & GL_MAP_PERSISTENT_BIT) == 0) {
-        pushError(GL_INVALID_OPERATION);
+    GLenum error = GL_NO_ERROR;
+    if (!clearBufferRangeValidated(*this, buffer, internalformat, 0, buffer->size, format, type, true, error)) {
+        pushError(error);
         return false;
     }
     if (buffer->size == 0) {
@@ -724,37 +765,9 @@ bool GLContext::clearBufferData(GLenum target, GLenum internalformat, GLenum for
 }
 
 bool GLContext::clearBufferSubData(GLenum target, GLenum internalformat, GLintptr offset, GLsizeiptr size, GLenum format, GLenum type, const void* data) {
-    // Same GL 4.4 §6.7 validation as clearBufferData plus range +
-    // alignment constraints.
-    if (!isValidClearBufferInternalFormat(internalformat)) {
-        pushError(GL_INVALID_ENUM);
-        return false;
-    }
-    if (!isValidClearBufferFormat(format)) {
-        pushError(GL_INVALID_VALUE);
-        return false;
-    }
-    if (!isValidClearBufferType(type)) {
-        pushError(GL_INVALID_VALUE);
-        return false;
-    }
-    if (offset < 0 || size < 0) {
-        pushError(GL_INVALID_VALUE);
-        return false;
-    }
-    // GL 4.4 §6.7: offset and size must be multiples of the
-    // internal-format byte size. CTS exercises `internalformat=RGBA8`
-    // (= 4 bytes) with size=1 and asserts INVALID_VALUE.
-    const std::size_t formatBytes = bufferClearPatternBytes(format, type);
-    if (formatBytes > 0 &&
-        ((offset % static_cast<GLintptr>(formatBytes)) != 0 ||
-         (size % static_cast<GLsizeiptr>(formatBytes)) != 0)) {
-        pushError(GL_INVALID_VALUE);
-        return false;
-    }
-    GLuint boundBuffer = impl_->state->boundBuffer(target);
+    const GLuint boundBuffer = impl_->state->boundBuffer(target);
     if (boundBuffer == 0) {
-        pushError(GL_INVALID_OPERATION);
+        pushError(GL_INVALID_VALUE);
         return false;
     }
     GLBufferObject* buffer = impl_->objects->buffers().get(boundBuffer);
@@ -762,12 +775,9 @@ bool GLContext::clearBufferSubData(GLenum target, GLenum internalformat, GLintpt
         pushError(GL_INVALID_OPERATION);
         return false;
     }
-    if (buffer->mapped && (buffer->mapAccessFlags & GL_MAP_PERSISTENT_BIT) == 0) {
-        pushError(GL_INVALID_OPERATION);
-        return false;
-    }
-    if (offset + size > buffer->size) {
-        pushError(GL_INVALID_VALUE);
+    GLenum error = GL_NO_ERROR;
+    if (!clearBufferRangeValidated(*this, buffer, internalformat, offset, size, format, type, false, error)) {
+        pushError(error);
         return false;
     }
     if (size == 0) {
@@ -1097,6 +1107,20 @@ bool GLContext::flushMappedNamedBufferRange(GLuint buffer, GLintptr offset, GLsi
     bool ok = flushMappedBufferRange(target, offset, length);
     impl_->state->bindBuffer(target, prev);
     return ok;
+}
+
+// EXT_direct_state_access creates the object named by an unused name, so glIsBuffer()
+// reports it afterwards even though the command itself failed (piglit
+// arb_clear_buffer_object-no-bound-buffer asserts exactly that).
+bool GLContext::extEnsureBufferObject(GLuint buffer) {
+    if (buffer == 0) return false;
+    GLBufferObject* object = impl_->objects->buffers().get(buffer);
+    if (object == nullptr) {
+        object = impl_->objects->buffers().insertAt(buffer);
+        if (object == nullptr) return false;
+    }
+    object->instantiated = true;
+    return true;
 }
 
 bool GLContext::clearNamedBufferData(GLuint buffer, GLenum internalformat, GLenum format, GLenum type, const void* data) {

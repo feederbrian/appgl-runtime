@@ -475,6 +475,10 @@ public:
     bool mapNamedBufferRange(GLuint buffer, GLintptr offset, GLsizeiptr length, GLbitfield access, void** result);
     bool unmapNamedBuffer(GLuint buffer, GLboolean* result);
     bool flushMappedNamedBufferRange(GLuint buffer, GLintptr offset, GLsizeiptr length);
+    // GL_EXT_direct_state_access: an EXT named command on an unused name CREATES the
+    // object and then applies the command (which may still fail). Core DSA rejects an
+    // unknown name, so this is EXT-only; clearNamedBuffer*Data keep core semantics.
+    bool extEnsureBufferObject(GLuint buffer);
     bool clearNamedBufferData(GLuint buffer, GLenum internalformat, GLenum format, GLenum type, const void* data);
     bool clearNamedBufferSubData(GLuint buffer, GLenum internalformat, GLintptr offset, GLsizeiptr size, GLenum format, GLenum type, const void* data);
     bool getNamedBufferParameteriv(GLuint buffer, GLenum pname, GLint* params);
