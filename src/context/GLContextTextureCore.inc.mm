@@ -1570,10 +1570,11 @@ bool GLContext::copyTexSubImage1D(
     if (width == 0) {
         return true;
     }
-    // NV_conditional_render: a false condition discards this operation.
-    if (impl_->shouldSkipDrawForConditionalRender()) {
-        return true;
-    }
+    // NV_conditional_render does NOT condition CopyTexSubImage: it is a texture
+    // copy, not a rendering command. piglit nv_conditional_render@copytexsubimage
+    // wraps the call in a FALSE condition and requires the copy to happen --
+    // "This should not be affected by conditional rendering." Skipping it left
+    // the destination texture at its initial red and the probe read red.
 
     std::vector<std::uint8_t> uploadBytes(
         static_cast<std::size_t>(width) * 4u, 0);
@@ -1621,10 +1622,11 @@ bool GLContext::copyTexSubImage2D(
     if (width == 0 || height == 0) {
         return true;
     }
-    // NV_conditional_render: a false condition discards this operation.
-    if (impl_->shouldSkipDrawForConditionalRender()) {
-        return true;
-    }
+    // NV_conditional_render does NOT condition CopyTexSubImage: it is a texture
+    // copy, not a rendering command. piglit nv_conditional_render@copytexsubimage
+    // wraps the call in a FALSE condition and requires the copy to happen --
+    // "This should not be affected by conditional rendering." Skipping it left
+    // the destination texture at its initial red and the probe read red.
     if (impl_->boundReadFramebufferHasMultipleViews()) {
         pushError(GL_INVALID_FRAMEBUFFER_OPERATION);
         return false;
@@ -1864,10 +1866,11 @@ bool GLContext::copyTexSubImage3D(
     if (width == 0 || height == 0) {
         return true;
     }
-    // NV_conditional_render: a false condition discards this operation.
-    if (impl_->shouldSkipDrawForConditionalRender()) {
-        return true;
-    }
+    // NV_conditional_render does NOT condition CopyTexSubImage: it is a texture
+    // copy, not a rendering command. piglit nv_conditional_render@copytexsubimage
+    // wraps the call in a FALSE condition and requires the copy to happen --
+    // "This should not be affected by conditional rendering." Skipping it left
+    // the destination texture at its initial red and the probe read red.
     if (impl_->boundReadFramebufferHasMultipleViews()) {
         pushError(GL_INVALID_FRAMEBUFFER_OPERATION);
         return false;
