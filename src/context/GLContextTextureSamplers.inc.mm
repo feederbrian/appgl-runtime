@@ -62,7 +62,7 @@ bool GLContext::bindSampler(GLuint unit, GLuint sampler) {
     return true;
 }
 
-bool GLContext::samplerParameterInteger(GLuint sampler, GLenum pname, const GLint* params) {
+bool GLContext::samplerParameterInteger(GLuint sampler, GLenum pname, const GLint* params, bool normalizedBorderColor) {
     if (impl_->state) {
         impl_->state->bumpDomain(appgl::GLStateTracker::kDomainTexture);  // C51/C52(a)
     }
@@ -71,7 +71,7 @@ bool GLContext::samplerParameterInteger(GLuint sampler, GLenum pname, const GLin
         pushError(GL_INVALID_OPERATION);
         return false;
     }
-    if (!setTextureParameterInteger(object->params, pname, params)) {
+    if (!setTextureParameterInteger(object->params, pname, params, normalizedBorderColor)) {
         pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
         return false;
     }
@@ -126,13 +126,13 @@ bool GLContext::samplerParameterFloat(GLuint sampler, GLenum pname, const GLfloa
     return true;
 }
 
-bool GLContext::getSamplerParameterInteger(GLuint sampler, GLenum pname, GLint* params) {
+bool GLContext::getSamplerParameterInteger(GLuint sampler, GLenum pname, GLint* params, bool normalizedBorderColor) {
     const GLSamplerObject* object = impl_->objects->samplers().get(sampler);
     if (object == nullptr || !object->instantiated) {
         pushError(GL_INVALID_OPERATION);
         return false;
     }
-    if (!getTextureParameterInteger(object->params, pname, params)) {
+    if (!getTextureParameterInteger(object->params, pname, params, normalizedBorderColor)) {
         pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
         return false;
     }

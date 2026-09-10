@@ -240,10 +240,12 @@ public:
     bool compressedLevelImageSize(GLenum internalFormat,
                                   GLsizei width, GLsizei height, GLsizei depth,
                                   GLint* outCompressed, GLint* outImageSize) const;
-    bool texParameterInteger(GLenum target, GLenum pname, const GLint* params);
+    // normalizedBorderColor: the *iv entry points (equation 2.2 / 2.3 for
+    // GL_TEXTURE_BORDER_COLOR); the I*iv entry points pass false.
+    bool texParameterInteger(GLenum target, GLenum pname, const GLint* params, bool normalizedBorderColor = false);
     bool texParameterUnsignedInteger(GLenum target, GLenum pname, const GLuint* params);
     bool texParameterFloat(GLenum target, GLenum pname, const GLfloat* params);
-    bool getTexParameterInteger(GLenum target, GLenum pname, GLint* params);
+    bool getTexParameterInteger(GLenum target, GLenum pname, GLint* params, bool normalizedBorderColor = false);
     bool getTexParameterUnsignedInteger(GLenum target, GLenum pname, GLuint* params);
     bool getTexParameterFloat(GLenum target, GLenum pname, GLfloat* params);
     bool generateMipmap(GLenum target);
@@ -286,10 +288,10 @@ public:
     bool deleteSamplers(GLsizei count, const GLuint* samplers);
     bool isSampler(GLuint sampler) const;
     bool bindSampler(GLuint unit, GLuint sampler);
-    bool samplerParameterInteger(GLuint sampler, GLenum pname, const GLint* params);
+    bool samplerParameterInteger(GLuint sampler, GLenum pname, const GLint* params, bool normalizedBorderColor = false);
     bool samplerParameterUnsignedInteger(GLuint sampler, GLenum pname, const GLuint* params);
     bool samplerParameterFloat(GLuint sampler, GLenum pname, const GLfloat* params);
-    bool getSamplerParameterInteger(GLuint sampler, GLenum pname, GLint* params);
+    bool getSamplerParameterInteger(GLuint sampler, GLenum pname, GLint* params, bool normalizedBorderColor = false);
     bool getSamplerParameterUnsignedInteger(GLuint sampler, GLenum pname, GLuint* params);
     bool getSamplerParameterFloat(GLuint sampler, GLenum pname, GLfloat* params);
 

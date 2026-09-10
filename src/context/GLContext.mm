@@ -8954,7 +8954,8 @@ static bool isValidTexParameterEnumValue(GLenum pname, GLint v) {
     }
 }
 
-bool setTextureParameterInteger(GLTextureParameters& params, GLenum pname, const GLint* values) {
+bool setTextureParameterInteger(GLTextureParameters& params, GLenum pname, const GLint* values,
+                                bool normalizedBorderColor = false) {
     if (values == nullptr) {
         return false;
     }
@@ -9007,6 +9008,18 @@ bool setTextureParameterInteger(GLTextureParameters& params, GLenum pname, const
             params.swizzle = {values[0], values[1], values[2], values[3]};
             return true;
         case GL_TEXTURE_BORDER_COLOR:
+            // GL 4.6 §8.10: TexParameteriv / SamplerParameteriv convert the
+            // four integers by equation 2.2 (signed normalized, v / (2^31 - 1),
+            // clamped at -1); TexParameterIiv / Iuiv store them unmodified.
+            // The entry points say which they are through normalizedBorderColor
+            // (arb_direct_state_access@texture-params: 0.2 read back as 1.00).
+            if (normalizedBorderColor) {
+                for (int c = 0; c < 4; ++c) {
+                    params.borderColor[static_cast<std::size_t>(c)] =
+                        std::max(static_cast<GLfloat>(values[c]) / 2147483647.0f, -1.0f);
+                }
+                return true;
+            }
             params.borderColor = {
                 static_cast<GLfloat>(values[0]),
                 static_cast<GLfloat>(values[1]),
@@ -9096,7 +9109,8 @@ bool setTextureParameterFloat(GLTextureParameters& params, GLenum pname, const G
     }
 }
 
-bool getTextureParameterInteger(const GLTextureParameters& params, GLenum pname, GLint* values) {
+bool getTextureParameterInteger(const GLTextureParameters& params, GLenum pname, GLint* values,
+                                bool normalizedBorderColor = false) {
     if (values == nullptr) {
         return false;
     }
@@ -9153,6 +9167,16 @@ bool getTextureParameterInteger(const GLTextureParameters& params, GLenum pname,
             values[3] = params.swizzle[3];
             return true;
         case GL_TEXTURE_BORDER_COLOR:
+            // §8.11 / §2.2.2 equation 2.3 for the iv query: the stored float
+            // scaled to the integer range; the Iiv / Iuiv queries read the
+            // stored value unmodified.
+            if (normalizedBorderColor) {
+                for (int c = 0; c < 4; ++c) {
+                    const GLfloat f = std::clamp(params.borderColor[static_cast<std::size_t>(c)], -1.0f, 1.0f);
+                    values[c] = static_cast<GLint>(std::llround(static_cast<double>(f) * 2147483647.0));
+                }
+                return true;
+            }
             values[0] = static_cast<GLint>(params.borderColor[0]);
             values[1] = static_cast<GLint>(params.borderColor[1]);
             values[2] = static_cast<GLint>(params.borderColor[2]);

@@ -1767,7 +1767,7 @@ bool GLContext::textureParameteriv(GLuint texture, GLenum pname, const GLint* pa
             pushError(GL_INVALID_OPERATION);
             return false;
         }
-        bool ok = texParameterInteger(_target, pname, param);
+        bool ok = texParameterInteger(_target, pname, param, /*normalizedBorderColor=*/true);
         return ok;
     })
 }
@@ -1863,7 +1863,7 @@ bool GLContext::getTextureParameteriv(GLuint texture, GLenum pname, GLint* param
             pushError(GL_INVALID_OPERATION);
             return false;
         }
-        bool ok = getTexParameterInteger(_target, pname, params);
+        bool ok = getTexParameterInteger(_target, pname, params, /*normalizedBorderColor=*/true);
         return ok;
     })
 }

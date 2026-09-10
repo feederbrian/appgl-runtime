@@ -3740,7 +3740,7 @@ bool GLContext::texBufferRange(
     return true;
 }
 
-bool GLContext::texParameterInteger(GLenum target, GLenum pname, const GLint* params) {
+bool GLContext::texParameterInteger(GLenum target, GLenum pname, const GLint* params, bool normalizedBorderColor) {
     if (impl_->state) {
         impl_->state->bumpDomain(appgl::GLStateTracker::kDomainTexture);  // C51/C52(a)
     }
@@ -3887,7 +3887,7 @@ bool GLContext::texParameterInteger(GLenum target, GLenum pname, const GLint* pa
     // assigned. See the early-out at the end of this function.
     const GLint previousBaseLevel = object->params.baseLevel;
     const GLint previousMaxLevel = object->params.maxLevel;
-    if (!setTextureParameterInteger(object->params, pname, params)) {
+    if (!setTextureParameterInteger(object->params, pname, params, normalizedBorderColor)) {
         pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
         return false;
     }
@@ -4120,7 +4120,7 @@ bool GLContext::texParameterFloat(GLenum target, GLenum pname, const GLfloat* pa
     return true;
 }
 
-bool GLContext::getTexParameterInteger(GLenum target, GLenum pname, GLint* params) {
+bool GLContext::getTexParameterInteger(GLenum target, GLenum pname, GLint* params, bool normalizedBorderColor) {
     {
         ExtensionContext extensionContext(*this);
         const auto& sparseHooks = extensions::ExtensionRegistry::sparseTextureHooks();
@@ -4166,7 +4166,7 @@ bool GLContext::getTexParameterInteger(GLenum target, GLenum pname, GLint* param
                 return true;
         }
         const GLTextureParameters defaults;
-        if (!getTextureParameterInteger(defaults, pname, params)) {
+        if (!getTextureParameterInteger(defaults, pname, params, normalizedBorderColor)) {
             pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
             return false;
         }
@@ -4229,7 +4229,7 @@ bool GLContext::getTexParameterInteger(GLenum target, GLenum pname, GLint* param
             : extensions::sparse_texture::virtualPageSizeIndex(extensionContext, object);
         return true;
     }
-    if (!getTextureParameterInteger(object->params, pname, params)) {
+    if (!getTextureParameterInteger(object->params, pname, params, normalizedBorderColor)) {
         pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
         return false;
     }

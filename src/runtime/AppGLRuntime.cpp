@@ -6812,7 +6812,7 @@ void APIENTRY glTexParameteriv(GLenum target, GLenum pname, const GLint* params)
         recordValidationError(context, "glTexParameteriv", params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM, "parameter value is invalid");
         return;
     }
-    if (context->texParameterInteger(target, pname, params)) {
+    if (context->texParameterInteger(target, pname, params, /*normalizedBorderColor=*/true)) {
         markTextureFunction(FunctionId::glTexParameteriv, "Texture integer-vector parameters are tracked.");
         Runtime::shared().recordBootstrapTrace("glTexParameteriv(" + std::to_string(pname) + ")");
     }
@@ -6901,7 +6901,7 @@ void APIENTRY glGetTexParameteriv(GLenum target, GLenum pname, GLint* params) {
         recordValidationError(context, "glGetTexParameteriv", GL_INVALID_ENUM, "target or pname is invalid");
         return;
     }
-    if (context->getTexParameterInteger(target, pname, params)) {
+    if (context->getTexParameterInteger(target, pname, params, /*normalizedBorderColor=*/true)) {
         markTextureFunction(FunctionId::glGetTexParameteriv, "Texture integer parameter queries are live.");
         Runtime::shared().recordBootstrapTrace("glGetTexParameteriv(" + std::to_string(pname) + ")");
     }
@@ -6923,7 +6923,19 @@ void APIENTRY glGetTexParameterfv(GLenum target, GLenum pname, GLfloat* params) 
 }
 
 void APIENTRY glGetTexParameterIiv(GLenum target, GLenum pname, GLint* params) {
-    glGetTexParameteriv(target, pname, params);
+    // Not glGetTexParameteriv: the Iiv query reads GL_TEXTURE_BORDER_COLOR
+    // unmodified where the iv query scales it (GL 4.6 §8.11).
+    auto* context = requireCurrentContext("glGetTexParameterIiv");
+    if (context == nullptr) {
+        return;
+    }
+    if (!isValidTargetForGetTexParameter(target) || !isValidTextureParameterPname(pname)) {
+        recordValidationError(context, "glGetTexParameterIiv", GL_INVALID_ENUM, "target or pname is invalid");
+        return;
+    }
+    if (context->getTexParameterInteger(target, pname, params, /*normalizedBorderColor=*/false)) {
+        markTextureFunction(FunctionId::glGetTexParameterIiv, "Texture integer parameter queries are live.");
+    }
     Runtime::shared().coverageStore().markSmokeTested(FunctionId::glGetTexParameterIiv, kPhaseATextureTestId, "Texture integer parameter queries route through the canonical parameter store.");
 }
 
@@ -7674,7 +7686,7 @@ void APIENTRY glSamplerParameteriv(GLuint sampler, GLenum pname, const GLint* pa
         recordValidationError(context, "glSamplerParameteriv", param == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM, "parameter value is invalid");
         return;
     }
-    if (context->samplerParameterInteger(sampler, pname, param)) {
+    if (context->samplerParameterInteger(sampler, pname, param, /*normalizedBorderColor=*/true)) {
         markTextureFunction(FunctionId::glSamplerParameteriv, "Sampler integer-vector parameters are tracked.");
         Runtime::shared().recordBootstrapTrace("glSamplerParameteriv(" + std::to_string(sampler) + ", " + std::to_string(pname) + ")");
     }
@@ -7749,7 +7761,7 @@ void APIENTRY glGetSamplerParameteriv(GLuint sampler, GLenum pname, GLint* param
         recordValidationError(context, "glGetSamplerParameteriv", GL_INVALID_ENUM, "pname is invalid for sampler objects");
         return;
     }
-    if (context->getSamplerParameterInteger(sampler, pname, params)) {
+    if (context->getSamplerParameterInteger(sampler, pname, params, /*normalizedBorderColor=*/true)) {
         markTextureFunction(FunctionId::glGetSamplerParameteriv, "Sampler integer parameter queries are live.");
         Runtime::shared().recordBootstrapTrace("glGetSamplerParameteriv(" + std::to_string(sampler) + ", " + std::to_string(pname) + ")");
     }
