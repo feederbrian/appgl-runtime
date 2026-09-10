@@ -83,6 +83,12 @@
 #ifndef GL_INTENSITY16
 #define GL_INTENSITY16 0x804D
 #endif
+#ifndef GL_SLUMINANCE
+#define GL_SLUMINANCE 0x8C46
+#endif
+#ifndef GL_SLUMINANCE_ALPHA
+#define GL_SLUMINANCE_ALPHA 0x8C44
+#endif
 #ifndef GL_SLUMINANCE8
 #define GL_SLUMINANCE8 0x8C47
 #endif
@@ -548,6 +554,14 @@ void GLCapabilities::initializeFormatTable(void* rawMetalDevice) {
         add(GL_INTENSITY32F_ARB, MTLPixelFormatRGBA32Float, true, false, false, false, false);
         add(GL_SLUMINANCE8, MTLPixelFormatRGBA8Unorm_sRGB, true, true, false, true, false);
         add(GL_SLUMINANCE8_ALPHA8, MTLPixelFormatRGBA8Unorm_sRGB, true, true, false, true, false);
+        // EXT_texture_sRGB Table 3.16 lists the UNSIZED sRGB luminance enums beside the
+        // sized ones, exactly as GL_SRGB / GL_SRGB_ALPHA sit beside SRGB8 / SRGB8_ALPHA8
+        // below. This registry is the last gate glTexImage2D consults
+        // (isSupportedInternalTextureFormat falls through to it), so their absence
+        // alone was INVALID_ENUM: ext_texture_srgb@fbo-alphatest-formats and
+        // @fbo-generatemipmap-formats died at the first GL_SLUMINANCE_ALPHA upload.
+        add(GL_SLUMINANCE, MTLPixelFormatRGBA8Unorm_sRGB, true, true, false, true, false);
+        add(GL_SLUMINANCE_ALPHA, MTLPixelFormatRGBA8Unorm_sRGB, true, true, false, true, false);
     }
 
     // GL_RGB8 has no direct Metal equivalent. The upload path expands RGB to

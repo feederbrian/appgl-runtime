@@ -125,6 +125,12 @@
 #ifndef GL_TEXTURE_INTENSITY_TYPE
 #define GL_TEXTURE_INTENSITY_TYPE 0x8C15
 #endif
+#ifndef GL_SLUMINANCE
+#define GL_SLUMINANCE 0x8C46
+#endif
+#ifndef GL_SLUMINANCE_ALPHA
+#define GL_SLUMINANCE_ALPHA 0x8C44
+#endif
 #ifndef GL_SLUMINANCE8
 #define GL_SLUMINANCE8 0x8C47
 #endif
@@ -574,7 +580,9 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
             auto legacyLuminanceSize = [&]() -> GLint {
                 if (appglCompatProfileEnabled()) {
                     switch (fmt) {
+                        case GL_SLUMINANCE:
                         case GL_SLUMINANCE8:
+                        case GL_SLUMINANCE_ALPHA:
                         case GL_SLUMINANCE8_ALPHA8:
                             return 8;
                         default:
@@ -701,6 +709,7 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
                             case GL_LUMINANCE8_ALPHA8_SNORM:
                             case GL_COMPRESSED_LUMINANCE_ALPHA:
                                 return 8;
+                            case GL_SLUMINANCE_ALPHA:
                             case GL_SLUMINANCE8_ALPHA8:
                                 return appglCompatProfileEnabled() ? 8 : 0;
                             case GL_LUMINANCE4_ALPHA4:

@@ -212,6 +212,12 @@
 #ifndef GL_ABGR_EXT
 #define GL_ABGR_EXT 0x8000
 #endif
+#ifndef GL_SLUMINANCE
+#define GL_SLUMINANCE 0x8C46
+#endif
+#ifndef GL_SLUMINANCE_ALPHA
+#define GL_SLUMINANCE_ALPHA 0x8C44
+#endif
 #ifndef GL_SLUMINANCE8
 #define GL_SLUMINANCE8 0x8C47
 #endif
@@ -1289,7 +1295,9 @@ bool isValidLegacyUploadInternalFormat(GLenum internalFormat) {
         case GL_INTENSITY16:
         case GL_INTENSITY16F_ARB:
         case GL_INTENSITY32F_ARB:
+        case GL_SLUMINANCE:
         case GL_SLUMINANCE8:
+        case GL_SLUMINANCE_ALPHA:
         case GL_SLUMINANCE8_ALPHA8:
         case GL_ALPHA8I_EXT:
         case GL_ALPHA8UI_EXT:

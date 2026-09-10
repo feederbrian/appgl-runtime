@@ -6718,7 +6718,9 @@ MTLPixelFormat metalRenderbufferFormat(GLenum internalFormat) {
             return appglCompatProfileEnabled()
                 ? MTLPixelFormatRGBA32Float
                 : MTLPixelFormatInvalid;
+        case GL_SLUMINANCE:
         case GL_SLUMINANCE8:
+        case GL_SLUMINANCE_ALPHA:
         case GL_SLUMINANCE8_ALPHA8:
             return appglCompatProfileEnabled()
                 ? MTLPixelFormatRGBA8Unorm_sRGB
@@ -7237,7 +7239,9 @@ bool isLegacyCompatTextureInternalFormat(GLenum internalFormat) {
         case GL_LUMINANCE_ALPHA32F_ARB:
         case GL_INTENSITY16F_ARB:
         case GL_INTENSITY32F_ARB:
+        case GL_SLUMINANCE:
         case GL_SLUMINANCE8:
+        case GL_SLUMINANCE_ALPHA:
         case GL_SLUMINANCE8_ALPHA8:
         case GL_ALPHA8I_EXT:
         case GL_ALPHA8UI_EXT:
@@ -12808,6 +12812,7 @@ struct GLContext::Impl {
             case GL_LUMINANCE16:
             case GL_LUMINANCE16F_ARB:
             case GL_LUMINANCE32F_ARB:
+            case GL_SLUMINANCE:
             case GL_SLUMINANCE8:
             case GL_LUMINANCE8I_EXT:
             case GL_LUMINANCE8UI_EXT:
@@ -12829,6 +12834,7 @@ struct GLContext::Impl {
             case GL_LUMINANCE16_ALPHA16:
             case GL_LUMINANCE_ALPHA16F_ARB:
             case GL_LUMINANCE_ALPHA32F_ARB:
+            case GL_SLUMINANCE_ALPHA:
             case GL_SLUMINANCE8_ALPHA8:
             case GL_LUMINANCE_ALPHA8I_EXT:
             case GL_LUMINANCE_ALPHA8UI_EXT:
@@ -17604,6 +17610,7 @@ struct GLContext::Impl {
             case GL_LUMINANCE16:
             case GL_LUMINANCE16F_ARB:
             case GL_LUMINANCE32F_ARB:
+            case GL_SLUMINANCE:
             case GL_SLUMINANCE8:
                 swizzle = {GL_RED, GL_RED, GL_RED, GL_ONE};
                 return true;
@@ -17616,6 +17623,7 @@ struct GLContext::Impl {
             case GL_LUMINANCE16_ALPHA16:
             case GL_LUMINANCE_ALPHA16F_ARB:
             case GL_LUMINANCE_ALPHA32F_ARB:
+            case GL_SLUMINANCE_ALPHA:
             case GL_SLUMINANCE8_ALPHA8:
                 swizzle = {GL_RED, GL_RED, GL_RED, GL_ALPHA};
                 return true;
@@ -35622,6 +35630,7 @@ fragment float4 appgl_bptc_readback_fs(
                 case GL_LUMINANCE16:
                 case GL_LUMINANCE16F_ARB:
                 case GL_LUMINANCE32F_ARB:
+                case GL_SLUMINANCE:
                 case GL_SLUMINANCE8: {
                     const double l = vals[0];
                     vals[0] = l;
@@ -35639,6 +35648,7 @@ fragment float4 appgl_bptc_readback_fs(
                 case GL_LUMINANCE16_ALPHA16:
                 case GL_LUMINANCE_ALPHA16F_ARB:
                 case GL_LUMINANCE_ALPHA32F_ARB:
+                case GL_SLUMINANCE_ALPHA:
                 case GL_SLUMINANCE8_ALPHA8: {
                     const double l = vals[0];
                     const double a = vals[3];
@@ -59222,6 +59232,7 @@ static void canonicalizeSimpleTextureReadbackRGBA8(GLenum internalFormat,
         case GL_LUMINANCE16:
         case GL_LUMINANCE16F_ARB:
         case GL_LUMINANCE32F_ARB:
+        case GL_SLUMINANCE:
         case GL_SLUMINANCE8:
         case GL_COMPRESSED_LUMINANCE:
             rgba[1] = 0u;
@@ -59238,6 +59249,7 @@ static void canonicalizeSimpleTextureReadbackRGBA8(GLenum internalFormat,
         case GL_LUMINANCE16_ALPHA16:
         case GL_LUMINANCE_ALPHA16F_ARB:
         case GL_LUMINANCE_ALPHA32F_ARB:
+        case GL_SLUMINANCE_ALPHA:
         case GL_SLUMINANCE8_ALPHA8:
         case GL_COMPRESSED_LUMINANCE_ALPHA:
             rgba[1] = 0u;

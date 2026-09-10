@@ -219,6 +219,7 @@ std::uint32_t appglImmediateTextureBaseClass(
         case GL_LUMINANCE16:
         case GL_LUMINANCE16F_ARB:
         case GL_LUMINANCE32F_ARB:
+        case GL_SLUMINANCE:
         case GL_SLUMINANCE8:
         case GL_COMPRESSED_LUMINANCE:
             return kAppGLImmediateTextureBaseLuminance;
@@ -231,6 +232,7 @@ std::uint32_t appglImmediateTextureBaseClass(
         case GL_LUMINANCE16_ALPHA16:
         case GL_LUMINANCE_ALPHA16F_ARB:
         case GL_LUMINANCE_ALPHA32F_ARB:
+        case GL_SLUMINANCE_ALPHA:
         case GL_SLUMINANCE8_ALPHA8:
         case GL_COMPRESSED_LUMINANCE_ALPHA:
             return kAppGLImmediateTextureBaseLuminanceAlpha;

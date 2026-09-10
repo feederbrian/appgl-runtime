@@ -2055,7 +2055,9 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
             auto legacyLuminanceSize = [fmt, reportedCompatBits]() -> GLint {
                 if (appglCompatProfileEnabled()) {
                     switch (fmt) {
+                        case GL_SLUMINANCE:
                         case GL_SLUMINANCE8:
+                        case GL_SLUMINANCE_ALPHA:
                         case GL_SLUMINANCE8_ALPHA8:
                             return 8;
                         default:
@@ -2187,6 +2189,7 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                             case GL_LUMINANCE8_ALPHA8_SNORM:
                             case GL_COMPRESSED_LUMINANCE_ALPHA:
                                 return 8;
+                            case GL_SLUMINANCE_ALPHA:
                             case GL_SLUMINANCE8_ALPHA8:
                                 return appglCompatProfileEnabled() ? 8 : 0;
                             case GL_LUMINANCE4_ALPHA4:
@@ -3406,6 +3409,7 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
                     case GL_LUMINANCE8:
                     case GL_LUMINANCE12:
                     case GL_LUMINANCE16:
+                    case GL_SLUMINANCE:
                     case GL_SLUMINANCE8:
                     case GL_LUMINANCE_ALPHA:
                     case GL_LUMINANCE4_ALPHA4:
@@ -3414,6 +3418,7 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
                     case GL_LUMINANCE12_ALPHA4:
                     case GL_LUMINANCE12_ALPHA12:
                     case GL_LUMINANCE16_ALPHA16:
+                    case GL_SLUMINANCE_ALPHA:
                     case GL_SLUMINANCE8_ALPHA8:
                         return true;
                     default:
@@ -4819,6 +4824,7 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
             case GL_LUMINANCE16:
             case GL_LUMINANCE16F_ARB:
             case GL_LUMINANCE32F_ARB:
+            case GL_SLUMINANCE:
             case GL_SLUMINANCE8:
             case GL_LUMINANCE8I_EXT:
             case GL_LUMINANCE8UI_EXT:
@@ -4843,6 +4849,7 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
             case GL_LUMINANCE16_ALPHA16:
             case GL_LUMINANCE_ALPHA16F_ARB:
             case GL_LUMINANCE_ALPHA32F_ARB:
+            case GL_SLUMINANCE_ALPHA:
             case GL_SLUMINANCE8_ALPHA8:
             case GL_LUMINANCE_ALPHA8I_EXT:
             case GL_LUMINANCE_ALPHA8UI_EXT:
@@ -5298,6 +5305,7 @@ static void canonicalizeTextureReadbackRGBA8ForInternalFormat(GLenum internalFor
         case GL_LUMINANCE16:
         case GL_LUMINANCE16F_ARB:
         case GL_LUMINANCE32F_ARB:
+        case GL_SLUMINANCE:
         case GL_SLUMINANCE8:
             rgba[1] = 0u;
             rgba[2] = 0u;
@@ -5313,6 +5321,7 @@ static void canonicalizeTextureReadbackRGBA8ForInternalFormat(GLenum internalFor
         case GL_LUMINANCE16_ALPHA16:
         case GL_LUMINANCE_ALPHA16F_ARB:
         case GL_LUMINANCE_ALPHA32F_ARB:
+        case GL_SLUMINANCE_ALPHA:
         case GL_SLUMINANCE8_ALPHA8:
             rgba[1] = 0u;
             rgba[2] = 0u;
