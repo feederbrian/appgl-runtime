@@ -7308,6 +7308,38 @@ void GLContext::endImmediate() {
             impl_->state->isEnabled(GL_LIGHTING)) {
             return false;
         }
+        // F65: the alpha test, as paintSimpleRectToShadow applies it. The shadow
+        // is painted by a flat colour, so the test is decided once for the draw:
+        // legal only when every vertex carries the same colour; a failing test
+        // paints nothing and claims no authority, so glReadPixels reads Metal.
+        if (appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
+            impl_->state->isEnabled(GL_ALPHA_TEST)) {
+            for (std::size_t i = 1; i < drawCount; ++i) {
+                for (int c = 0; c < 4; ++c) {
+                    if (std::fabs(drawVerts[i].color[c] - drawVerts[0].color[c]) > 1.0e-6f) {
+                        return false;
+                    }
+                }
+            }
+            const auto& alphaTest = impl_->state->alphaTestState();
+            const GLfloat alpha = drawVerts[0].color[3];
+            const GLfloat ref = impl_->alphaTestReferenceForDraw();
+            bool alphaPasses = true;
+            switch (alphaTest.func) {
+                case GL_NEVER:    alphaPasses = false; break;
+                case GL_LESS:     alphaPasses = alpha < ref; break;
+                case GL_LEQUAL:   alphaPasses = alpha <= ref; break;
+                case GL_GREATER:  alphaPasses = alpha > ref; break;
+                case GL_GEQUAL:   alphaPasses = alpha >= ref; break;
+                case GL_EQUAL:    alphaPasses = alpha == ref; break;
+                case GL_NOTEQUAL: alphaPasses = alpha != ref; break;
+                case GL_ALWAYS:
+                default:          alphaPasses = true; break;
+            }
+            if (!alphaPasses) {
+                return false;
+            }
+        }
         const auto& vp = impl_->state->viewport();
         if (vp.width <= 0 || vp.height <= 0) {
             return false;
