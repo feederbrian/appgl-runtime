@@ -27781,6 +27781,12 @@ struct GLContext::Impl {
                 image.desc.internalFormat == GL_RGBA8 ||
                 image.desc.internalFormat == GL_RGB8 ||
                 image.desc.internalFormat == GL_SRGB8_ALPHA8 ||
+                // The other three sRGB formats share GL_SRGB8_ALPHA8's Metal
+                // storage (RGBA8Unorm_sRGB); routed elsewhere they lost the
+                // FRAMEBUFFER_SRGB encode on clear (F34-E, probe-f34a-fmt).
+                image.desc.internalFormat == GL_SRGB8 ||
+                image.desc.internalFormat == GL_SRGB ||
+                image.desc.internalFormat == GL_SRGB_ALPHA ||
                 image.desc.internalFormat == GL_RGBA ||
                 image.desc.internalFormat == GL_RGB;
             recordF1Classifier(
@@ -28054,6 +28060,9 @@ struct GLContext::Impl {
                 (image.desc.internalFormat == GL_RGBA8 ||
                  image.desc.internalFormat == GL_RGB8 ||
                  image.desc.internalFormat == GL_SRGB8_ALPHA8 ||
+                 image.desc.internalFormat == GL_SRGB8 ||
+                 image.desc.internalFormat == GL_SRGB ||
+                 image.desc.internalFormat == GL_SRGB_ALPHA ||
                  image.desc.internalFormat == GL_RGBA ||
                  image.desc.internalFormat == GL_RGB) &&
                 textureViewFormatMatchesStorage &&
