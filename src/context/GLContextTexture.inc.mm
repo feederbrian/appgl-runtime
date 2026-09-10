@@ -5919,9 +5919,92 @@ bool GLContext::getTextureSubImage(GLuint texture, GLint level, GLint xoffset, G
             pixels)) {
         return true;
     }
-    (void)pixels;
-    // Sub-region readback accepted — full implementation deferred to Metal readback path.
-    return true;
+    // F59: every other (format, type) pair used to fall out here with `return true`
+    // and nothing written. Read the whole level through the generic converter
+    // (getTextureImage) with a tight, neutral pack state, then extract the box into
+    // the caller's destination under the caller's pack state. The pack-addressed
+    // bufSize check above already ran; the converter pushes its own errors.
+    if (width == 0 || height == 0 || depth == 0) {
+        return true;
+    }
+    {
+        const GLuint packPBO = impl_->state->boundBuffer(GL_PIXEL_PACK_BUFFER);
+        if (pixels == nullptr && packPBO == 0) {
+            return true;
+        }
+        // Level geometry exactly as validateGetTextureSubImageCommon sees it.
+        GLsizei levelW = std::max<GLsizei>(glMipDimensionAtLevel(std::max<GLsizei>(obj->desc.width, 1), level), 1);
+        GLsizei levelH = std::max<GLsizei>(glMipDimensionAtLevel(std::max<GLsizei>(obj->desc.height, 1), level), 1);
+        GLsizei levelD = std::max<GLsizei>(glMipDimensionAtLevel(std::max<GLsizei>(obj->desc.depth, 1), level), 1);
+        switch (obj->target) {
+            case GL_TEXTURE_1D: levelH = 1; levelD = 1; break;
+            case GL_TEXTURE_1D_ARRAY:
+                levelH = std::max<GLsizei>(std::max<GLsizei>(obj->desc.height, obj->desc.layers), 1); levelD = 1; break;
+            case GL_TEXTURE_2D: case GL_TEXTURE_RECTANGLE: levelD = 1; break;
+            case GL_TEXTURE_2D_ARRAY: levelD = std::max<GLsizei>(obj->desc.layers, 1); break;
+            case GL_TEXTURE_CUBE_MAP: levelD = 6; break;
+            case GL_TEXTURE_CUBE_MAP_ARRAY:
+                levelD = std::max<GLsizei>(std::max<GLsizei>(obj->desc.depth, 1), std::max<GLsizei>(obj->desc.layers, 1)); break;
+            default: break;
+        }
+        const std::size_t pixelBytes = static_cast<std::size_t>(bpp);
+        const std::size_t levelBytes = static_cast<std::size_t>(levelW) * static_cast<std::size_t>(levelH) *
+                                       static_cast<std::size_t>(levelD) * pixelBytes;
+        constexpr std::size_t kMaxSubImageScratchBytes = static_cast<std::size_t>(1) << 31;
+        if (levelBytes == 0 || levelBytes > kMaxSubImageScratchBytes) {
+            pushError(GL_OUT_OF_MEMORY);
+            return false;
+        }
+        // Destination addressed by the caller's pack state (client memory or the pack PBO).
+        const GLPixelStoreState packStore = impl_->state->pixelStore();
+        const std::size_t dstRowStridePixels = packStore.packRowLength > 0
+            ? static_cast<std::size_t>(packStore.packRowLength) : static_cast<std::size_t>(width);
+        const std::size_t dstRowBytes = alignByteCount(dstRowStridePixels * pixelBytes, packStore.packAlignment);
+        const std::size_t dstImageHeight = packStore.packImageHeight > 0
+            ? static_cast<std::size_t>(packStore.packImageHeight) : static_cast<std::size_t>(height);
+        const std::size_t dstSliceBytes = dstRowBytes * dstImageHeight;
+        const std::size_t dstOffset =
+            static_cast<std::size_t>(std::max<GLint>(packStore.packSkipImages, 0)) * dstSliceBytes +
+            static_cast<std::size_t>(std::max<GLint>(packStore.packSkipRows, 0)) * dstRowBytes +
+            static_cast<std::size_t>(std::max<GLint>(packStore.packSkipPixels, 0)) * pixelBytes;
+        const std::size_t dstNeeded = dstOffset + static_cast<std::size_t>(depth - 1) * dstSliceBytes +
+                                      static_cast<std::size_t>(height - 1) * dstRowBytes +
+                                      static_cast<std::size_t>(width) * pixelBytes;
+        auto [dstRaw, dstOk] = impl_->resolvePackPBO(pixels, dstNeeded, std::max<std::size_t>(bytesPerComponent(type), 1));
+        if (!dstOk || dstRaw == nullptr) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        std::vector<std::uint8_t> scratch(levelBytes);
+        // Neutral pack state and no pack PBO for the inner whole-level read; SWAP_BYTES and
+        // LSB_FIRST stay so the converter applies them per pixel and the copy preserves them.
+        auto* st = impl_->state.get();
+        st->setPixelStore(GL_PACK_ROW_LENGTH, 0); st->setPixelStore(GL_PACK_IMAGE_HEIGHT, 0);
+        st->setPixelStore(GL_PACK_SKIP_ROWS, 0); st->setPixelStore(GL_PACK_SKIP_PIXELS, 0);
+        st->setPixelStore(GL_PACK_SKIP_IMAGES, 0); st->setPixelStore(GL_PACK_ALIGNMENT, 1);
+        if (packPBO != 0) st->bindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        const bool wholeLevelOk = getTextureImage(texture, level, format, type, 0, scratch.data());
+        st->setPixelStore(GL_PACK_ROW_LENGTH, packStore.packRowLength); st->setPixelStore(GL_PACK_IMAGE_HEIGHT, packStore.packImageHeight);
+        st->setPixelStore(GL_PACK_SKIP_ROWS, packStore.packSkipRows); st->setPixelStore(GL_PACK_SKIP_PIXELS, packStore.packSkipPixels);
+        st->setPixelStore(GL_PACK_SKIP_IMAGES, packStore.packSkipImages); st->setPixelStore(GL_PACK_ALIGNMENT, packStore.packAlignment);
+        if (packPBO != 0) st->bindBuffer(GL_PIXEL_PACK_BUFFER, packPBO);
+        if (!wholeLevelOk) {
+            return false;   // the converter pushed the error
+        }
+        // The whole-level pass applied any y-flip itself, so the offsets index the level as GL sees it.
+        auto* dstBase = static_cast<std::uint8_t*>(dstRaw) + dstOffset;
+        const std::size_t srcRowBytes = static_cast<std::size_t>(levelW) * pixelBytes;
+        const std::size_t srcSliceBytes = srcRowBytes * static_cast<std::size_t>(levelH);
+        for (GLsizei k = 0; k < depth; ++k) {
+            for (GLsizei row = 0; row < height; ++row) {
+                std::memcpy(dstBase + static_cast<std::size_t>(k) * dstSliceBytes + static_cast<std::size_t>(row) * dstRowBytes,
+                            scratch.data() + static_cast<std::size_t>(zoffset + k) * srcSliceBytes +
+                                static_cast<std::size_t>(yoffset + row) * srcRowBytes + static_cast<std::size_t>(xoffset) * pixelBytes,
+                            static_cast<std::size_t>(width) * pixelBytes);
+            }
+        }
+        return true;
+    }
 }
 
 bool GLContext::getCompressedTextureImage(GLuint texture, GLint level, GLsizei bufSize, void* pixels) {
