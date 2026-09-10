@@ -513,7 +513,7 @@ index d6528b7..8d88a23 100644
                  newConstArray[comp].setBConst(childConstUnions[0][arg0comp] < childConstUnions[1][arg1comp]);
                  break;
 diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
-index d4f87a4..2413b95 100644
+index d4f87a4..721d4c0 100644
 --- a/glslang/MachineIndependent/Initialize.cpp
 +++ b/glslang/MachineIndependent/Initialize.cpp
 @@ -1335,7 +1335,11 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
@@ -734,7 +734,24 @@ index d4f87a4..2413b95 100644
                  symbolTable.setFunctionExtensions("anyInvocationARB",       1, &E_GL_ARB_shader_group_vote);
                  symbolTable.setFunctionExtensions("allInvocationsARB",      1, &E_GL_ARB_shader_group_vote);
                  symbolTable.setFunctionExtensions("allInvocationsEqualARB", 1, &E_GL_ARB_shader_group_vote);
-@@ -9424,6 +9502,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9403,7 +9481,15 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+                 BuiltInVariable("gl_SampleMaskIn",    EbvSampleMask,     symbolTable);
+                 symbolTable.setVariableExtensions("gl_SampleMaskIn", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
+ 
+-                BuiltInVariable("gl_NumSamples",     EbvSampleMask,     symbolTable);
++                // [appgl-local] gl_NumSamples is a uniform (declared above for every
++                // version once the SPIR-V gate was lifted), never a built-in variable.
++                // Upstream binds it to EbvSampleMask here -- harmless while the
++                // declaration was gated off SPIR-V, but with it on, the binding
++                // decorated the uniform `BuiltIn SampleMask`, an OUTPUT, and every
++                // read of gl_NumSamples below 4.00 came out of the MSL backend as
++                // `out.gl_SampleMask`, which does not compile. The 4.00+ branch has no
++                // such binding and its shaders compile and run; this makes the two
++                // branches agree. The extension registration below still applies.
+ 
+                 symbolTable.setVariableExtensions("gl_SampleMask",     1, &E_GL_ARB_sample_shading);
+                 symbolTable.setVariableExtensions("gl_SampleID",       1, &E_GL_ARB_sample_shading);
+@@ -9424,6 +9510,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  
          BuiltInVariable("gl_Layer",           EbvLayer,          symbolTable);
          BuiltInVariable("gl_ViewportIndex",   EbvViewportIndex,  symbolTable);
@@ -747,7 +764,7 @@ index d4f87a4..2413b95 100644
  
          // Compatibility variables
  
-@@ -9510,16 +9594,16 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9510,16 +9602,16 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  
          // E_GL_ARB_gpu_shader5/E_GL_NV_gpu_shader5 
          if (profile != EEsProfile && version < 400) {
@@ -774,7 +791,7 @@ index d4f87a4..2413b95 100644
              symbolTable.setFunctionExtensions("interpolateAtCentroid", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
              symbolTable.setFunctionExtensions("interpolateAtSample", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
              symbolTable.setFunctionExtensions("interpolateAtOffset", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
-@@ -9540,7 +9624,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9540,7 +9632,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
          }
  
          // E_GL_ARB_shader_atomic_counter_ops
@@ -783,7 +800,7 @@ index d4f87a4..2413b95 100644
              symbolTable.setFunctionExtensions("atomicCounterAddARB"     , 1, &E_GL_ARB_shader_atomic_counter_ops);
              symbolTable.setFunctionExtensions("atomicCounterSubtractARB", 1, &E_GL_ARB_shader_atomic_counter_ops);
              symbolTable.setFunctionExtensions("atomicCounterMinARB"     , 1, &E_GL_ARB_shader_atomic_counter_ops);
-@@ -10992,7 +11076,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -10992,7 +11084,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
      symbolTable.relateToOperator("clockRealtimeEXT",     EOpReadClockDeviceKHR);
      symbolTable.relateToOperator("clockRealtime2x32EXT", EOpReadClockDeviceKHR);
  
@@ -792,7 +809,7 @@ index d4f87a4..2413b95 100644
          symbolTable.relateToOperator("atomicCounterAddARB",      EOpAtomicCounterAdd);
          symbolTable.relateToOperator("atomicCounterSubtractARB", EOpAtomicCounterSubtract);
          symbolTable.relateToOperator("atomicCounterMinARB",      EOpAtomicCounterMin);
-@@ -11182,7 +11266,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -11182,7 +11274,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
              symbolTable.relateToOperator("readInvocationARB",               EOpReadInvocation);
              symbolTable.relateToOperator("readFirstInvocationARB",          EOpReadFirstInvocation);
  
@@ -801,7 +818,7 @@ index d4f87a4..2413b95 100644
                  symbolTable.relateToOperator("anyInvocationARB",            EOpAnyInvocation);
                  symbolTable.relateToOperator("allInvocationsARB",           EOpAllInvocations);
                  symbolTable.relateToOperator("allInvocationsEqualARB",      EOpAllInvocationsEqual);
-@@ -11422,7 +11506,8 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -11422,7 +11514,8 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
          break;
  
      case EShLangFragment:
@@ -811,7 +828,7 @@ index d4f87a4..2413b95 100644
              symbolTable.relateToOperator("dFdxFine",     EOpDPdxFine);
              symbolTable.relateToOperator("dFdyFine",     EOpDPdyFine);
              symbolTable.relateToOperator("fwidthFine",   EOpFwidthFine);
-@@ -11690,7 +11775,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -11690,7 +11783,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  //
  void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion& spvVersion, EShLanguage language, TSymbolTable& symbolTable, const TBuiltInResource &resources)
  {

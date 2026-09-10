@@ -54,7 +54,7 @@ SPIRV_CROSS_PIN="87f63716929710cb87e8e0c2574b2d28bdd841cc"
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree. Use once the fork remote is attached.
-GLSLANG_FORK_PIN="d2ae36e781d952cc68b27889c3397b9a8a43bb94"
+GLSLANG_FORK_PIN="676790bdcacd3b1145e1aa15b1e7f7af0ff6f2ed"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches

@@ -12248,9 +12248,16 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                     ? "(*spvDescriptorSet0._RESERVED_IDENTIFIER_FIXUP_gl_NumSamples)"
                     : "_RESERVED_IDENTIFIER_FIXUP_gl_NumSamples";
             const std::string returnPattern = "    return out;";
+            // The [[sample_mask]] member is SPIRV-Cross's `gl_SampleMask` when the
+            // shader writes gl_SampleMask itself, and `appgl_SampleMask` when
+            // injectFixedFunctionSampleMask added it; a fixed spelling here did not
+            // compile in the second case (F48-A).
+            const char* sampleMaskMember =
+                msl.find("appgl_SampleMask [[sample_mask]]") != std::string::npos
+                    ? "appgl_SampleMask" : "gl_SampleMask";
             const std::string injection =
                 "    if (" + glNumSamplesExpr + " == 1) "
-                "{ out.gl_SampleMask = 0xFFFFFFFFu; }\n";
+                "{ out." + sampleMaskMember + " = 0xFFFFFFFFu; }\n";
             std::string out2;
             out2.reserve(msl.size() + 128);
             std::size_t pos = 0;

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 6 Sep 2026 21:59:58 -0700
-Subject: [PATCH 21/24] Declare the transform-feedback limits from GLSL 1.40
+Subject: [PATCH 21/25] Declare the transform-feedback limits from GLSL 1.40
 
 gl_MaxTransformFeedbackBuffers and
 gl_MaxTransformFeedbackInterleavedComponents come with

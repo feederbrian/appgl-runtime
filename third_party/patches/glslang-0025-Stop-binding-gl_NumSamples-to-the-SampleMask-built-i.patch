@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 10 Sep 2026 07:30:47 -0700
+Subject: [PATCH 25/25] Stop binding gl_NumSamples to the SampleMask built-in
+ below GLSL 4.00
+
+gl_NumSamples is a uniform. The desktop `version < 400` branch of the fragment
+built-in table also bound the name to EbvSampleMask, which GlslangToSpv turns
+into `BuiltIn SampleMask` -- an output decoration on a uniform. That was inert
+upstream, where the declaration is gated off SPIR-V targets, but once the
+declaration was lifted for AppGL every read of gl_NumSamples in a 1.30-3.30
+shader reached the MSL backend as `out.gl_SampleMask` and the library failed to
+compile; the 4.00+ branch never had the binding and its shaders run. Remove the
+binding and keep the ARB_sample_shading registration, so both branches produce
+the plain uniform the translator's gl_NumSamples fix-up expects.
+
+Measured on the exact piglit builtin-gl-num-samples shaders: before, the MSL
+does not compile and the draw is dropped (the row probes the clear colour);
+with #version 400 the same program is green.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Initialize.cpp | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index 2413b95..721d4c0 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -9481,7 +9481,15 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+                 BuiltInVariable("gl_SampleMaskIn",    EbvSampleMask,     symbolTable);
+                 symbolTable.setVariableExtensions("gl_SampleMaskIn", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
+ 
+-                BuiltInVariable("gl_NumSamples",     EbvSampleMask,     symbolTable);
++                // [appgl-local] gl_NumSamples is a uniform (declared above for every
++                // version once the SPIR-V gate was lifted), never a built-in variable.
++                // Upstream binds it to EbvSampleMask here -- harmless while the
++                // declaration was gated off SPIR-V, but with it on, the binding
++                // decorated the uniform `BuiltIn SampleMask`, an OUTPUT, and every
++                // read of gl_NumSamples below 4.00 came out of the MSL backend as
++                // `out.gl_SampleMask`, which does not compile. The 4.00+ branch has no
++                // such binding and its shaders compile and run; this makes the two
++                // branches agree. The extension registration below still applies.
+ 
+                 symbolTable.setVariableExtensions("gl_SampleMask",     1, &E_GL_ARB_sample_shading);
+                 symbolTable.setVariableExtensions("gl_SampleID",       1, &E_GL_ARB_sample_shading);
+-- 
+2.50.1 (Apple Git-155)
+

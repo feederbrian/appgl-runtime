@@ -10,7 +10,7 @@ provenance artifact, not the source of truth and not a place to author changes.
 
 ## Which artifact actually replays
 
-`glslang` history is linear, so its 24 numbered patches replay in order onto the base
+`glslang` history is linear, so its 25 numbered patches replay in order onto the base
 and were verified to reproduce the fork tree exactly (identical tree object).
 
 `SPIRV-Cross` history is NOT linear -- it contains an upstream merge, and
