@@ -60444,8 +60444,12 @@ static bool isValidVertexArrayIndexedPname(GLenum pname) {
 // ---------------------------------------------------------------------------
 
 bool GLContext::transformFeedbackBufferBase(GLuint xfb, GLuint index, GLuint buffer) {
-    auto* obj = impl_->objects->transformFeedbacks().get(xfb);
-    if (!obj) { pushError(GL_INVALID_OPERATION); return false; }
+    // GL 4.5 §6.1.1 (ARB_direct_state_access): xfb may be ZERO, the default
+    // transform feedback object, whose bindings are the context's indexed
+    // TRANSFORM_FEEDBACK_BUFFER bindings while it is current; only a non-zero
+    // name that is not an object is INVALID_OPERATION.
+    auto* obj = xfb != 0 ? impl_->objects->transformFeedbacks().get(xfb) : nullptr;
+    if (xfb != 0 && !obj) { pushError(GL_INVALID_OPERATION); return false; }
     if (index >= GLTransformFeedbackObject::kMaxTfBuffers) {
         pushError(GL_INVALID_VALUE);
         return false;
@@ -60453,14 +60457,20 @@ bool GLContext::transformFeedbackBufferBase(GLuint xfb, GLuint index, GLuint buf
     if (buffer != 0) {
         GLBufferObject* bufferObject = impl_->objects->buffers().get(buffer);
         if (bufferObject == nullptr) {
-            pushError(GL_INVALID_OPERATION);
+            // §6.1.1: "buffer is not zero or the name of an existing buffer
+            // object" is INVALID_VALUE for the DSA entries (BindBufferBase's
+            // INVALID_OPERATION was copied here; transformfeedback-bufferbase.c
+            // asserts the difference).
+            pushError(GL_INVALID_VALUE);
             return false;
         }
         bufferObject->instantiated = true;
     }
     // Record the per-TF-object binding for the DSA getter queries
     // (getTransformFeedbacki_v / getTransformFeedbacki64_v).
-    obj->bufferBindings[index] = {buffer, 0, 0};
+    // The default object keeps no record of its own: its bindings are the
+    // context state below, reachable while it is the bound object.
+    if (obj) obj->bufferBindings[index] = {buffer, 0, 0};
     if (xfb == impl_->boundTransformFeedbackId) {
         impl_->state->bindIndexedBuffer(GL_TRANSFORM_FEEDBACK_BUFFER,
                                         index, buffer, 0, 0);
@@ -60471,8 +60481,12 @@ bool GLContext::transformFeedbackBufferBase(GLuint xfb, GLuint index, GLuint buf
 }
 
 bool GLContext::transformFeedbackBufferRange(GLuint xfb, GLuint index, GLuint buffer, GLintptr offset, GLsizeiptr size) {
-    auto* obj = impl_->objects->transformFeedbacks().get(xfb);
-    if (!obj) { pushError(GL_INVALID_OPERATION); return false; }
+    // GL 4.5 §6.1.1 (ARB_direct_state_access): xfb may be ZERO, the default
+    // transform feedback object, whose bindings are the context's indexed
+    // TRANSFORM_FEEDBACK_BUFFER bindings while it is current; only a non-zero
+    // name that is not an object is INVALID_OPERATION.
+    auto* obj = xfb != 0 ? impl_->objects->transformFeedbacks().get(xfb) : nullptr;
+    if (xfb != 0 && !obj) { pushError(GL_INVALID_OPERATION); return false; }
     if (index >= GLTransformFeedbackObject::kMaxTfBuffers) {
         pushError(GL_INVALID_VALUE);
         return false;
@@ -60487,12 +60501,18 @@ bool GLContext::transformFeedbackBufferRange(GLuint xfb, GLuint index, GLuint bu
     if (buffer != 0) {
         GLBufferObject* bufferObject = impl_->objects->buffers().get(buffer);
         if (bufferObject == nullptr) {
-            pushError(GL_INVALID_OPERATION);
+            // §6.1.1: "buffer is not zero or the name of an existing buffer
+            // object" is INVALID_VALUE for the DSA entries (BindBufferBase's
+            // INVALID_OPERATION was copied here; transformfeedback-bufferbase.c
+            // asserts the difference).
+            pushError(GL_INVALID_VALUE);
             return false;
         }
         bufferObject->instantiated = true;
     }
-    obj->bufferBindings[index] = {buffer, offset, size};
+    // The default object keeps no record of its own: its bindings are the
+    // context state below, reachable while it is the bound object.
+    if (obj) obj->bufferBindings[index] = {buffer, offset, size};
     if (xfb == impl_->boundTransformFeedbackId) {
         impl_->state->bindIndexedBuffer(GL_TRANSFORM_FEEDBACK_BUFFER,
                                         index, buffer, offset, size);
@@ -60503,8 +60523,11 @@ bool GLContext::transformFeedbackBufferRange(GLuint xfb, GLuint index, GLuint bu
 }
 
 bool GLContext::getTransformFeedbackiv(GLuint xfb, GLenum pname, GLint* param) {
-    auto* obj = impl_->objects->transformFeedbacks().get(xfb);
-    if (!obj) { pushError(GL_INVALID_OPERATION); return false; }
+    // xfb 0 is the default transform feedback object (GL 4.5 §13.2.4); its
+    // active/paused state is the context's legacy pair, exactly what
+    // isTransformFeedbackActive()/Paused() answer when nothing named is bound.
+    auto* obj = xfb != 0 ? impl_->objects->transformFeedbacks().get(xfb) : nullptr;
+    if (xfb != 0 && !obj) { pushError(GL_INVALID_OPERATION); return false; }
     // GL 4.5 §13.2.4: pname restricted to the boolean state enums.
     // CTS `direct_state_access.xfb_errors` plants a bogus pname and
     // asserts INVALID_ENUM; any write to the output buffer on the
@@ -60515,15 +60538,19 @@ bool GLContext::getTransformFeedbackiv(GLuint xfb, GLenum pname, GLint* param) {
         return false;
     }
     if (param) {
-        if (pname == GL_TRANSFORM_FEEDBACK_ACTIVE) *param = obj->active ? GL_TRUE : GL_FALSE;
-        else *param = obj->paused ? GL_TRUE : GL_FALSE;
+        const bool active = obj ? obj->active : impl_->transformFeedbackActive;
+        const bool paused = obj ? obj->paused : impl_->transformFeedbackPaused;
+        *param = (pname == GL_TRANSFORM_FEEDBACK_ACTIVE ? active : paused) ? GL_TRUE : GL_FALSE;
     }
     return true;
 }
 
 bool GLContext::getTransformFeedbacki_v(GLuint xfb, GLenum pname, GLuint index, GLint* param) {
-    auto* obj = impl_->objects->transformFeedbacks().get(xfb);
-    if (!obj) { pushError(GL_INVALID_OPERATION); return false; }
+    // xfb 0 is the default transform feedback object: while it is the bound
+    // object its bindings ARE the context's indexed TRANSFORM_FEEDBACK_BUFFER
+    // bindings; while a named object is bound they are unreachable and read 0.
+    auto* obj = xfb != 0 ? impl_->objects->transformFeedbacks().get(xfb) : nullptr;
+    if (xfb != 0 && !obj) { pushError(GL_INVALID_OPERATION); return false; }
     // GL 4.5 §13.2.4: indexed 32-bit query only accepts
     // TRANSFORM_FEEDBACK_BUFFER_BINDING.
     if (pname != GL_TRANSFORM_FEEDBACK_BUFFER_BINDING) {
@@ -60540,7 +60567,11 @@ bool GLContext::getTransformFeedbacki_v(GLuint xfb, GLenum pname, GLuint index, 
         return false;
     }
     if (param) {
-        if (index < GLTransformFeedbackObject::kMaxTfBuffers) {
+        if (obj == nullptr) {
+            *param = impl_->boundTransformFeedbackId == 0
+                ? static_cast<GLint>(impl_->state->indexedBufferBinding(GL_TRANSFORM_FEEDBACK_BUFFER, index).buffer)
+                : 0;
+        } else if (index < GLTransformFeedbackObject::kMaxTfBuffers) {
             *param = static_cast<GLint>(obj->bufferBindings[index].buffer);
         } else {
             *param = 0;
@@ -60550,8 +60581,11 @@ bool GLContext::getTransformFeedbacki_v(GLuint xfb, GLenum pname, GLuint index, 
 }
 
 bool GLContext::getTransformFeedbacki64_v(GLuint xfb, GLenum pname, GLuint index, GLint64* param) {
-    auto* obj = impl_->objects->transformFeedbacks().get(xfb);
-    if (!obj) { pushError(GL_INVALID_OPERATION); return false; }
+    // xfb 0 is the default transform feedback object: while it is the bound
+    // object its bindings ARE the context's indexed TRANSFORM_FEEDBACK_BUFFER
+    // bindings; while a named object is bound they are unreachable and read 0.
+    auto* obj = xfb != 0 ? impl_->objects->transformFeedbacks().get(xfb) : nullptr;
+    if (xfb != 0 && !obj) { pushError(GL_INVALID_OPERATION); return false; }
     // GL 4.5 §13.2.4: 64-bit indexed query accepts
     // TRANSFORM_FEEDBACK_BUFFER_{START, SIZE}.
     if (pname != GL_TRANSFORM_FEEDBACK_BUFFER_START &&
@@ -60569,7 +60603,14 @@ bool GLContext::getTransformFeedbacki64_v(GLuint xfb, GLenum pname, GLuint index
         return false;
     }
     if (param) {
-        if (index < GLTransformFeedbackObject::kMaxTfBuffers) {
+        if (obj == nullptr) {
+            GLint64 value = 0;
+            if (impl_->boundTransformFeedbackId == 0) {
+                const auto bind = impl_->state->indexedBufferBinding(GL_TRANSFORM_FEEDBACK_BUFFER, index);
+                value = static_cast<GLint64>(pname == GL_TRANSFORM_FEEDBACK_BUFFER_START ? bind.offset : bind.size);
+            }
+            *param = value;
+        } else if (index < GLTransformFeedbackObject::kMaxTfBuffers) {
             const auto& bind = obj->bufferBindings[index];
             if (pname == GL_TRANSFORM_FEEDBACK_BUFFER_START) {
                 *param = static_cast<GLint64>(bind.offset);

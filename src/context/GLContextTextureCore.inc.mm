@@ -2970,6 +2970,39 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
     return true;
 }
 
+// GL 4.6 §8.19 / table 8.11: the unsized base internal formats that TexStorage*
+// and TexStorage*Multisample refuse with INVALID_ENUM (immutable storage needs an
+// exact layout). Hoisted from texStorage so the multisample entry -- reached
+// unchecked by the DSA glTextureStorage2DMultisample -- applies the same rule.
+static bool appglIsTextureStorageSizedInternalFormat(GLenum format) {
+    switch (format) {
+        case GL_RED:
+        case GL_RG:
+        case GL_RGB:
+        case GL_RGBA:
+        case GL_ALPHA:
+        case GL_LUMINANCE:
+        case GL_LUMINANCE_ALPHA:
+        case GL_INTENSITY:
+        case GL_DEPTH_COMPONENT:
+        case GL_DEPTH_STENCIL:
+        case GL_STENCIL_INDEX:
+        case GL_COMPRESSED_ALPHA:
+        case GL_COMPRESSED_LUMINANCE:
+        case GL_COMPRESSED_LUMINANCE_ALPHA:
+        case GL_COMPRESSED_INTENSITY:
+        case GL_COMPRESSED_RED:
+        case GL_COMPRESSED_RG:
+        case GL_COMPRESSED_RGB:
+        case GL_COMPRESSED_RGBA:
+        case GL_COMPRESSED_SRGB:
+        case GL_COMPRESSED_SRGB_ALPHA:
+            return false;
+        default:
+            return true;
+    }
+}
+
 bool GLContext::texStorage(
     GLenum target,
     GLsizei levels,
@@ -2979,32 +3012,7 @@ bool GLContext::texStorage(
     GLsizei depth
 ) {
     auto isTextureStorageSizedInternalFormat = [](GLenum format) -> bool {
-        switch (format) {
-            case GL_RED:
-            case GL_RG:
-            case GL_RGB:
-            case GL_RGBA:
-            case GL_ALPHA:
-            case GL_LUMINANCE:
-            case GL_LUMINANCE_ALPHA:
-            case GL_INTENSITY:
-            case GL_DEPTH_COMPONENT:
-            case GL_DEPTH_STENCIL:
-            case GL_STENCIL_INDEX:
-            case GL_COMPRESSED_ALPHA:
-            case GL_COMPRESSED_LUMINANCE:
-            case GL_COMPRESSED_LUMINANCE_ALPHA:
-            case GL_COMPRESSED_INTENSITY:
-            case GL_COMPRESSED_RED:
-            case GL_COMPRESSED_RG:
-            case GL_COMPRESSED_RGB:
-            case GL_COMPRESSED_RGBA:
-            case GL_COMPRESSED_SRGB:
-            case GL_COMPRESSED_SRGB_ALPHA:
-                return false;
-            default:
-                return true;
-        }
+        return appglIsTextureStorageSizedInternalFormat(format);
     };
 
     if (!isTextureTarget(target)) {
@@ -3327,6 +3335,13 @@ bool GLContext::texStorageMultisample(
             maxLayers > 0 && depth > maxLayers) {
             fitsProxyLimits = false;
         }
+    }
+    // §8.19: unsized base formats are INVALID_ENUM for multisample storage too.
+    // glTexStorage2DMultisample's wrapper checked this; glTextureStorage2DMultisample
+    // arrives here directly (texture-storage-multisample.c check_unsized_format).
+    if (!appglIsTextureStorageSizedInternalFormat(internalformat)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
     }
     if (!isSupportedInternalTextureFormat(*impl_->capabilities, internalformat)) {
         pushError(GL_INVALID_ENUM);

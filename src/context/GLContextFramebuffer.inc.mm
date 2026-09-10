@@ -263,7 +263,12 @@ bool GLContext::getRenderbufferParameterInteger(GLenum target, GLenum pname, GLi
             params[0] = object->height;
             return true;
         case GL_RENDERBUFFER_INTERNAL_FORMAT:
-            params[0] = static_cast<GLint>(object->internalFormat);
+            // GL 4.6 table 23.27: the initial value is RGBA. An object with no
+            // storage yet keeps internalFormat 0 internally (other code reads 0 as
+            // "no storage"), so the initial value is answered here instead
+            // (create-renderbuffers.c "default internal format == RGBA").
+            params[0] = object->internalFormat != 0
+                ? static_cast<GLint>(object->internalFormat) : GL_RGBA;
             return true;
         case GL_RENDERBUFFER_RED_SIZE:
             params[0] = componentSize(GL_RED);

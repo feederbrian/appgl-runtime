@@ -1455,6 +1455,29 @@ bool GLContext::validateCopyTextureSubImage(
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    // GL 4.6 §8.6: the destination level must already have been defined by
+    // TexImage*/TexStorage* -- INVALID_OPERATION, raised before the extent
+    // checks, which have nothing to measure against on an undefined level
+    // (texture-errors.c: CopyTextureSubImage2D at level 2 of a one-level
+    // texture must be INVALID_OPERATION, not a silent no-op). Cube maps keep
+    // their faces in cubeFaceLevels; views answer from their source and are
+    // not judged here.
+    if (obj->viewSourceTexture == 0) {
+        bool levelDefined = false;
+        if (effectiveTarget == GL_TEXTURE_CUBE_MAP) {
+            for (const auto& face : obj->cubeFaceLevels) {
+                const auto faceIt = face.find(level);
+                if (faceIt != face.end() && faceIt->second.defined) { levelDefined = true; break; }
+            }
+        } else {
+            const auto it = obj->levels.find(level);
+            levelDefined = it != obj->levels.end() && it->second.defined;
+        }
+        if (!levelDefined) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+    }
     // Target-max width/height/depth bounds per §8.6.
     const auto levelIt = obj->levels.find(level);
     if (levelIt != obj->levels.end() && levelIt->second.defined) {
@@ -6205,7 +6228,11 @@ bool GLContext::bindTextureUnit(GLuint unit, GLuint texture) {
     GLTextureObject* obj = nullptr;
     if (texture != 0) {
         obj = impl_->objects->textures().get(texture);
-        if (!obj) {
+        // GL 4.5 §8.1: "texture is not zero or the name of an existing texture
+        // object" is INVALID_OPERATION. A glGenTextures name that was never
+        // bound has an entry here with target 0 and is not an object yet
+        // (bind-texture-unit.c: "Texture name exists, but texture object does not").
+        if (!obj || obj->target == 0) {
             pushError(GL_INVALID_OPERATION);
             return false;
         }

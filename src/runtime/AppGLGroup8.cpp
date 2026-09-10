@@ -359,6 +359,14 @@ static void APIENTRY glLogicOp(GLenum opcode) {
 static void APIENTRY glGetTexImage(GLenum target, GLint level, GLenum format, GLenum type, void *pixels) {
     auto* context = currentContextOrNull();
     if (context == nullptr) return;
+    // GL 4.6 §8.11.4: GetTexImage takes the six cube-FACE targets, never
+    // GL_TEXTURE_CUBE_MAP itself (that spelling belongs to the DSA
+    // GetTextureImage). INVALID_ENUM -- the binding lookup below used to turn
+    // it into INVALID_OPERATION (arb_direct_state_access@get-textures).
+    if (target == GL_TEXTURE_CUBE_MAP) {
+        context->pushError(GL_INVALID_ENUM);
+        return;
+    }
     // Sprint 15 Day 26 (CKPT199): GL 4.6 §8.5 / §18.3.1 — when
     // GL_PIXEL_PACK_BUFFER is bound, `pixels` is a BYTE OFFSET into
     // the bound PBO, NOT a client pointer. Offset 0 is perfectly
@@ -3562,6 +3570,10 @@ static void APIENTRY glGetQueryObjectiv(GLuint id, GLenum pname, GLint* params) 
     }
     if (pname == GL_QUERY_RESULT_AVAILABLE) {
         *params = query->active ? GL_FALSE : GL_TRUE;
+    } else if (pname == GL_QUERY_TARGET) {
+        // GL 4.5 §4.2.1: the target the object was created with (CreateQueries)
+        // or first used for. Only the query-buffer path answered this before.
+        *params = static_cast<GLint>(query->target);
     } else {
         *params = static_cast<GLint>(query->result);
     }
@@ -3588,6 +3600,10 @@ static void APIENTRY glGetQueryObjectuiv(GLuint id, GLenum pname, GLuint* params
     }
     if (pname == GL_QUERY_RESULT_AVAILABLE) {
         *params = query->active ? GL_FALSE : GL_TRUE;
+    } else if (pname == GL_QUERY_TARGET) {
+        // GL 4.5 §4.2.1: the target the object was created with (CreateQueries)
+        // or first used for. Only the query-buffer path answered this before.
+        *params = static_cast<GLuint>(query->target);
     } else {
         *params = static_cast<GLuint>(query->result);
     }
@@ -3614,6 +3630,10 @@ static void APIENTRY glGetQueryObjecti64v(GLuint id, GLenum pname, GLint64* para
     }
     if (pname == GL_QUERY_RESULT_AVAILABLE) {
         *params = query->active ? GL_FALSE : GL_TRUE;
+    } else if (pname == GL_QUERY_TARGET) {
+        // GL 4.5 §4.2.1: the target the object was created with (CreateQueries)
+        // or first used for. Only the query-buffer path answered this before.
+        *params = static_cast<GLint64>(query->target);
     } else {
         *params = static_cast<GLint64>(query->result);
     }
@@ -3640,6 +3660,10 @@ static void APIENTRY glGetQueryObjectui64v(GLuint id, GLenum pname, GLuint64* pa
     }
     if (pname == GL_QUERY_RESULT_AVAILABLE) {
         *params = query->active ? GL_FALSE : GL_TRUE;
+    } else if (pname == GL_QUERY_TARGET) {
+        // GL 4.5 §4.2.1: the target the object was created with (CreateQueries)
+        // or first used for. Only the query-buffer path answered this before.
+        *params = static_cast<GLuint64>(query->target);
     } else {
         *params = query->result;
     }
