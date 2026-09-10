@@ -7723,7 +7723,24 @@ void APIENTRY glSamplerParameterfv(GLuint sampler, GLenum pname, const GLfloat* 
 }
 
 void APIENTRY glSamplerParameterIiv(GLuint sampler, GLenum pname, const GLint* param) {
-    glSamplerParameteriv(sampler, pname, param);
+    // Not glSamplerParameteriv: the Iiv entry stores GL_TEXTURE_BORDER_COLOR
+    // unmodified where the iv entry normalizes it (GL 4.6 §8.10). Forwarding
+    // turned CTS texture_border_clamp's integer border of 255 into 255 / 2^31.
+    auto* context = requireCurrentContext("glSamplerParameterIiv");
+    if (context == nullptr) {
+        return;
+    }
+    if (!isValidSamplerParameterPname(pname)) {
+        recordValidationError(context, "glSamplerParameterIiv", GL_INVALID_ENUM, "pname is invalid for sampler objects");
+        return;
+    }
+    if (!validateTextureParameterValues(pname, param)) {
+        recordValidationError(context, "glSamplerParameterIiv", param == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM, "parameter value is invalid");
+        return;
+    }
+    if (context->samplerParameterInteger(sampler, pname, param, /*normalizedBorderColor=*/false)) {
+        markTextureFunction(FunctionId::glSamplerParameterIiv, "Sampler integer-vector parameters are tracked.");
+    }
     Runtime::shared().coverageStore().markSmokeTested(FunctionId::glSamplerParameterIiv, kPhaseATextureTestId, "Sampler integer-vector parameters route through the canonical parameter store.");
 }
 
@@ -7783,7 +7800,19 @@ void APIENTRY glGetSamplerParameterfv(GLuint sampler, GLenum pname, GLfloat* par
 }
 
 void APIENTRY glGetSamplerParameterIiv(GLuint sampler, GLenum pname, GLint* params) {
-    glGetSamplerParameteriv(sampler, pname, params);
+    // Not glGetSamplerParameteriv: the Iiv query reads the border colour
+    // unmodified where the iv query scales it (GL 4.6 §8.11).
+    auto* context = requireCurrentContext("glGetSamplerParameterIiv");
+    if (context == nullptr) {
+        return;
+    }
+    if (!isValidSamplerParameterPname(pname)) {
+        recordValidationError(context, "glGetSamplerParameterIiv", GL_INVALID_ENUM, "pname is invalid for sampler objects");
+        return;
+    }
+    if (context->getSamplerParameterInteger(sampler, pname, params, /*normalizedBorderColor=*/false)) {
+        markTextureFunction(FunctionId::glGetSamplerParameterIiv, "Sampler integer parameter queries are live.");
+    }
     Runtime::shared().coverageStore().markSmokeTested(FunctionId::glGetSamplerParameterIiv, kPhaseATextureTestId, "Sampler integer parameter queries route through the canonical parameter store.");
 }
 
