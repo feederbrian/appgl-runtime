@@ -4,9 +4,11 @@ These source drops are vendored under `appgl-runtime/third_party/` so the runtim
 
 | Dependency | Upstream | Pinned commit | License |
 | --- | --- | --- | --- |
-| `glslang` | fork branch `appgl-main` (base: `https://github.com/KhronosGroup/glslang`) | base `dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961`, fork tip `99bebb84616d32814fbadeb371a53296ba7621d5` | BSD-style Khronos license, see `glslang/LICENSE.txt` |
-| `SPIRV-Cross` | fork `https://github.com/feederbrian/SPIRV-Cross`, branch `appgl-fp64-exact-transport` | `34d5339289e30a6d618e3b3c6624a6d0794c32c0` (30 AppGL commits above upstream) | Apache-2.0 or MIT, see `SPIRV-Cross/LICENSE` and `SPIRV-Cross/LICENSES/` |
+| `glslang` | fork branch `appgl-main` (base: `https://github.com/KhronosGroup/glslang`) | base `dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961`, fork tip `d2ae36e781d952cc68b27889c3397b9a8a43bb94` | BSD-style Khronos license, see `glslang/LICENSE.txt` |
+| `SPIRV-Cross` | fork `https://github.com/feederbrian/SPIRV-Cross`, branch `appgl-fp64-exact-transport` | `87f63716929710cb87e8e0c2574b2d28bdd841cc` (35 fork commits above the pinned merge-base `9c3c8e2cefdd`, one of them an upstream merge) | Apache-2.0 or MIT, see `SPIRV-Cross/LICENSE` and `SPIRV-Cross/LICENSES/` |
 | `stb_image` / `stb_image_write` | `https://github.com/nothings/stb` | `28d546d5eb77d4585506a20480f4de2e706dff4c` | MIT or public domain, see license footer in each header |
+
+**Pins above are derived from `scripts/fetch_third_party.sh`, which is the sole authority** (`SPIRV_CROSS_PIN`, `GLSLANG_PIN`, `GLSLANG_FORK_PIN`). If this table and the script disagree, the script is right: on 2026-09-10 this table named a glslang tip orphaned by a history rewrite and a SPIRV-Cross commit on a *different* branch that fetches successfully and produces the wrong tree.
 
 `APPGL_VENDOR_THIRD_PARTY=ON` adds `glslang` and `SPIRV-Cross` to the CMake graph for shader pipeline development. The default configure path keeps that option off so the bootstrap runtime and gauntlet stay quick while the translator integration is still being wired.
 
