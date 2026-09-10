@@ -4520,6 +4520,23 @@ bool GLContext::linkProgram(GLuint program) {
     }
     // ─── End tess-control patch vertex count check ───────────────────
 
+    // The `#version N` a source declares, or 0 when it declares none. Copies the
+    // scan idiom at ShaderTranslator.cpp:8885 rather than adding a dependency on it.
+    const auto appglGlslVersionFromSource = [](const std::string& src) -> int {
+        std::size_t p = src.find("#version");
+        if (p == std::string::npos) return 0;
+        p += 8;
+        while (p < src.size() && std::isspace(static_cast<unsigned char>(src[p]))) ++p;
+        int value = 0;
+        bool any = false;
+        while (p < src.size() && std::isdigit(static_cast<unsigned char>(src[p]))) {
+            value = value * 10 + (src[p] - '0');
+            ++p;
+            any = true;
+        }
+        return any ? value : 0;
+    };
+
     // ─── gl_PerVertex block re-declaration consistency (GL 4.6 §7.4.1)
     //
     // When two or more stages redeclare the built-in `gl_PerVertex`
@@ -4606,6 +4623,61 @@ bool GLContext::linkProgram(GLuint program) {
                         programTag, "link", "", "", "", programObject->linkLog, "", false
                     });
                     return false;
+                }
+            }
+        }
+
+        // ─── Second bullet of the same rule: a member used but not redeclared.
+        //
+        // Gated on `separable && stageCount >= 2`, and that guard is the whole
+        // correctness of this check rather than a caution. The literal spec rule
+        // would reject rendezvous_by_location-3-stages.c, which passes by design:
+        // its GS reads gl_in[i].gl_Position at #version 150 in a separable program
+        // with no redeclaration, exactly like the tests that require a link error.
+        // The difference is that it is built with glCreateShaderProgramv, so each
+        // program holds ONE stage and has no cross-stage interface inside it for a
+        // redeclaration to describe, while `SEPARABLE PROGRAM ENABLED` marks one
+        // program holding every stage (shader_runner.c:2016).
+        //
+        // GLSL >= 150 because gl_PerVertex does not exist before it — there is
+        // nothing to redeclare. pervertex-pointsize-vs-out-fs-140.shader_test says
+        // so in its own comment and expects its link to succeed.
+        if (programObject->separable) {
+            std::size_t stageCount = stages.size();
+            if (fragmentShader != nullptr) ++stageCount;
+            if (stageCount >= 2) {
+                // gl_PerVertex members only. The fragment stage's block is
+                // gl_PerFragment, a different block with different members, and no
+                // row in the corpus exercises it — so it is deliberately not
+                // checked here rather than guessed at.
+                static const char* kPerVertexMembers[] = {
+                    "gl_Position", "gl_PointSize", "gl_ClipDistance", "gl_CullDistance"
+                };
+                for (const auto& st : stages) {
+                    if (appglGlslVersionFromSource(*st.src) < 150) continue;
+                    // extractPerVertexMembers takes whichever of `out gl_PerVertex`
+                    // / `in gl_PerVertex` appears first, so this set is not
+                    // direction-specific. Every row this rule targets has NO
+                    // redeclaration at all, so that coarseness cannot make the check
+                    // fire where it should not — it can only make it MISS a stage
+                    // that redeclares one direction and uses the other.
+                    const std::set<std::string> declared = extractPerVertexMembers(*st.src);
+                    for (const char* member : kPerVertexMembers) {
+                        if (!sourceContainsIdentifier(*st.src, member)) continue;
+                        if (declared.count(member) != 0) continue;
+                        programObject->linkLog =
+                            std::string("separable program: ") + st.name +
+                            " stage uses " + member +
+                            " without redeclaring the gl_PerVertex block that contains it"
+                            " (ARB_separate_shader_objects: a separable program fails to"
+                            " link if any shader uses a built-in block member not found in"
+                            " the redeclaration of that block)";
+                        programObject->linked = false;
+                        Runtime::shared().recordShaderTranslation({
+                            programTag, "link", "", "", "", programObject->linkLog, "", false
+                        });
+                        return false;
+                    }
                 }
             }
         }
