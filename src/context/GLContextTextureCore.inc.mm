@@ -3306,7 +3306,8 @@ bool GLContext::texStorageMultisample(
     GLsizei width,
     GLsizei height,
     GLsizei depth,
-    GLboolean fixedsamplelocations
+    GLboolean fixedsamplelocations,
+    bool immutable
 ) {
     const bool proxyTarget = appglIsMultisampleProxyTextureTarget(target);
     if (target != GL_TEXTURE_2D_MULTISAMPLE &&
@@ -3336,10 +3337,13 @@ bool GLContext::texStorageMultisample(
             fitsProxyLimits = false;
         }
     }
-    // §8.19: unsized base formats are INVALID_ENUM for multisample storage too.
+    // §8.19: unsized base formats are INVALID_ENUM for multisample STORAGE.
     // glTexStorage2DMultisample's wrapper checked this; glTextureStorage2DMultisample
     // arrives here directly (texture-storage-multisample.c check_unsized_format).
-    if (!appglIsTextureStorageSizedInternalFormat(internalformat)) {
+    // glTexImage2D/3DMultisample (§8.8, mutable) reach this function too and pass
+    // immutable=false: GL_RGBA is legal there, and eleven arb_sample_shading /
+    // arb_clear_texture rows create their targets exactly that way.
+    if (immutable && !appglIsTextureStorageSizedInternalFormat(internalformat)) {
         pushError(GL_INVALID_ENUM);
         return false;
     }

@@ -3016,7 +3016,8 @@ static void APIENTRY glTexImage2DMultisample(GLenum target, GLsizei samples, GLe
         return; // Silently accept 0-sized multisample textures (no-op)
     }
     const bool stored =
-        context->texStorageMultisample(target, samples, internalformat, width, height, 1, fixedsamplelocations);
+        context->texStorageMultisample(target, samples, internalformat, width, height, 1, fixedsamplelocations,
+                                       /*immutable=*/false);
     // CKPT159 (Sprint 14 Day 4): glTexImage2DMultisample creates a MUTABLE
     // multisample texture per GL 4.6 §8.5 / Table 8.20 (only glTexStorage*
     // variants create immutable storage). Our impl reuses texStorageMultisample
@@ -3052,7 +3053,8 @@ static void APIENTRY glTexImage3DMultisample(GLenum target, GLsizei samples, GLe
         return; // Silently accept 0-sized multisample textures (no-op)
     }
     const bool stored =
-        context->texStorageMultisample(target, samples, internalformat, width, height, depth, fixedsamplelocations);
+        context->texStorageMultisample(target, samples, internalformat, width, height, depth, fixedsamplelocations,
+                                       /*immutable=*/false);
     // CKPT159 (Sprint 14 Day 4): same mutable-flag fixup as
     // glTexImage2DMultisample — see rationale there.
     GLuint texName = context->state().boundTexture(target);

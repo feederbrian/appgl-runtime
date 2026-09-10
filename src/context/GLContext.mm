@@ -6896,6 +6896,11 @@ MTLPixelFormat metalRenderbufferFormat(GLenum internalFormat) {
         case GL_RGBA32I:           return MTLPixelFormatRGBA32Sint;
         case GL_RGBA32UI:          return MTLPixelFormatRGBA32Uint;
         case GL_SRGB8_ALPHA8:      return MTLPixelFormatRGBA8Unorm_sRGB;
+        // Unsized sRGB (GL 4.6 table 8.11 base formats): same storage as the
+        // sized pair. Without these two cases an unsized single-sample sRGB
+        // texture fell to the RGBA8Unorm fallback and sampled raw
+        // (ext_texture_srgb@fbo-fast-clear single-sample, GL_SRGB / GL_SRGB_ALPHA).
+        case GL_SRGB_ALPHA:        return MTLPixelFormatRGBA8Unorm_sRGB;
         // Legacy / low-bit — promoted to higher-precision Metal formats.
         case GL_R3_G3_B2:          return MTLPixelFormatRGBA8Unorm;
         case GL_RGB4:              return MTLPixelFormatRGBA8Unorm;
@@ -6914,6 +6919,7 @@ MTLPixelFormat metalRenderbufferFormat(GLenum internalFormat) {
         case GL_RGB16F:            return MTLPixelFormatRGBA16Float;
         case GL_RGB32F:            return MTLPixelFormatRGBA32Float;
         case GL_SRGB8:             return MTLPixelFormatRGBA8Unorm_sRGB;
+        case GL_SRGB:              return MTLPixelFormatRGBA8Unorm_sRGB;
         case GL_RGB8I:             return MTLPixelFormatRGBA8Sint;
         case GL_RGB8UI:            return MTLPixelFormatRGBA8Uint;
         case GL_RGB16I:            return MTLPixelFormatRGBA16Sint;
@@ -15678,7 +15684,9 @@ struct GLContext::Impl {
             // 2DMSArray-FBO sister path applied at MS allocation time.
             const bool srgbMSNeedsLinearStorage =
                 baseLevel.desc.internalFormat == GL_SRGB8 ||
-                baseLevel.desc.internalFormat == GL_SRGB8_ALPHA8;
+                baseLevel.desc.internalFormat == GL_SRGB8_ALPHA8 ||
+                baseLevel.desc.internalFormat == GL_SRGB ||
+                baseLevel.desc.internalFormat == GL_SRGB_ALPHA;
             if (srgbMSNeedsLinearStorage) {
                 chosenFormat = MTLPixelFormatRGBA8Unorm;
             }
@@ -60364,6 +60372,15 @@ static bool targetIsValidForTexStorage2DMultisample(GLenum t) {
 }
 static bool targetIsValidForTexStorage3DMultisample(GLenum t) {
     return t == GL_TEXTURE_2D_MULTISAMPLE_ARRAY;
+}
+// GL 4.6 §8.6: TextureSubImage3D's effective target must be TEXTURE_3D,
+// TEXTURE_2D_ARRAY, TEXTURE_CUBE_MAP_ARRAY or TEXTURE_CUBE_MAP, else
+// INVALID_OPERATION -- checked before the sub-image bounds, which would
+// otherwise answer INVALID_VALUE for a 3D call on a 2D texture
+// (arb_direct_state_access@texture-errors).
+static bool targetIsValidForTextureSubImage3D(GLenum t) {
+    return t == GL_TEXTURE_3D || t == GL_TEXTURE_2D_ARRAY ||
+           t == GL_TEXTURE_CUBE_MAP_ARRAY || t == GL_TEXTURE_CUBE_MAP;
 }
 
 // Spec's max-level check from §8.19: levels ≤ log2(max(dim)) + 1.

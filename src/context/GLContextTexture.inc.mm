@@ -800,6 +800,10 @@ bool GLContext::textureSubImage2D(GLuint texture, GLint level, GLint xoffset, GL
 
 bool GLContext::textureSubImage3D(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const void* pixels) {
     DSA_TEX_WRAP(texture, {
+        if (!targetIsValidForTextureSubImage3D(_target)) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
         bool ok = texSubImage(_target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
         return ok;
     })
