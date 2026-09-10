@@ -27305,19 +27305,37 @@ struct GLContext::Impl {
     // which is how ext_texture_srgb@fbo-fast-clear sampled 0.25 where the
     // decode of a raw 0.25 (0.051) was due. With the encode ENABLED the raw
     // colour is handed through and Metal's encode is exactly GL's.
+    // The colour Metal must be handed for a clear of `metalTexture` so that the
+    // GL-visible result matches FRAMEBUFFER_SRGB. Two storage arrangements:
+    //  * sRGB Metal storage (RGBA8Unorm_sRGB): Metal encodes every clear, so
+    //    with the enable OFF the colour is pre-decoded to cancel that.
+    //  * linear Metal storage behind an sRGB view (multisample sRGB textures,
+    //    see srgbMSNeedsLinearStorage): Metal encodes nothing, so with the
+    //    enable ON the colour is encoded by hand; sampling through the view
+    //    decodes it back (arb_framebuffer_srgb@msaa-fast-clear enable-fb-srgb).
+    // `glInternalFormat` tells the second case apart from a plain linear texture.
     void metalClearColorForStorage(void* metalTexture,
+                                   GLenum glInternalFormat,
                                    const GLfloat in[4],
                                    float out[4]) const {
         out[0] = in[0]; out[1] = in[1]; out[2] = in[2]; out[3] = in[3];
-        if (metalTexture == nullptr || state->isEnabled(GL_FRAMEBUFFER_SRGB)) {
+        if (metalTexture == nullptr) {
             return;
         }
         id<MTLTexture> tex = (__bridge id<MTLTexture>)metalTexture;
-        if (linearCounterpartForSRGBFormat(tex.pixelFormat) == MTLPixelFormatInvalid) {
+        const bool metalStorageIsSRGB =
+            linearCounterpartForSRGBFormat(tex.pixelFormat) != MTLPixelFormatInvalid;
+        const bool framebufferSRGB = state->isEnabled(GL_FRAMEBUFFER_SRGB);
+        if (!framebufferSRGB && metalStorageIsSRGB) {
+            for (int c = 0; c < 3; ++c) {
+                out[c] = srgbToLinearValue(std::clamp(in[c], 0.0f, 1.0f));
+            }
             return;
         }
-        for (int c = 0; c < 3; ++c) {
-            out[c] = srgbToLinearValue(std::clamp(in[c], 0.0f, 1.0f));
+        if (framebufferSRGB && !metalStorageIsSRGB && isSRGBTextureFormat(glInternalFormat)) {
+            for (int c = 0; c < 3; ++c) {
+                out[c] = linearToSRGBValue(std::clamp(in[c], 0.0f, 1.0f));
+            }
         }
     }
 
@@ -27582,7 +27600,7 @@ struct GLContext::Impl {
             if (isMSColorTexture && !clearScissorActive &&
                 texture->metalTexture != nullptr && frameGraph != nullptr) {
                 float rgbaF[4];
-                metalClearColorForStorage(texture->metalTexture, textureColor, rgbaF);
+                metalClearColorForStorage(texture->metalTexture, texture->desc.internalFormat, textureColor, rgbaF);
                 std::uint32_t arrayLength = 0;
                 std::uint32_t clearSlice = 0;
                 id<MTLTexture> metalTex =
@@ -27825,7 +27843,7 @@ struct GLContext::Impl {
                 !isIntegerInternalFormat(clearInternalFormat) &&
                 textureViewFormatMatchesStorage) {
                 float rgbaF[4];
-                metalClearColorForStorage(texture->metalTexture, textureColor, rgbaF);
+                metalClearColorForStorage(texture->metalTexture, texture->desc.internalFormat, textureColor, rgbaF);
                 bool wroteMetal = true;
                 for (GLsizei layer = firstLayer; layer < lastLayer; ++layer) {
                     if (!frameGraph->clearMultisampleTextureColorRegion(
@@ -27866,7 +27884,7 @@ struct GLContext::Impl {
                 image.nativeBpp == 0 &&
                 image.nativeData.empty()) {
                 float rgbaF[4];
-                metalClearColorForStorage(texture->metalTexture, textureColor, rgbaF);
+                metalClearColorForStorage(texture->metalTexture, texture->desc.internalFormat, textureColor, rgbaF);
                 const std::uint32_t clearedLayers =
                     static_cast<std::uint32_t>(lastLayer - firstLayer);
                 const std::uint32_t arrayLength = clearedLayers > 1
@@ -28068,7 +28086,7 @@ struct GLContext::Impl {
                 textureViewFormatMatchesStorage &&
                 firstLayer == 0 && lastLayer == sourceDepth) {
                 float rgbaF[4];
-                metalClearColorForStorage(texture->metalTexture, textureColor, rgbaF);
+                metalClearColorForStorage(texture->metalTexture, texture->desc.internalFormat, textureColor, rgbaF);
                 const std::uint32_t arrayLength = sourceDepth > 1
                     ? static_cast<std::uint32_t>(sourceDepth)
                     : 0u;
@@ -28222,7 +28240,7 @@ struct GLContext::Impl {
                     (__bridge id<MTLTexture>)renderbuffer->metalTexture;
                 if (metalTex.sampleCount > 1) {
                     float rgbaF[4];
-                    metalClearColorForStorage(renderbuffer->metalTexture, renderbufferColor, rgbaF);
+                    metalClearColorForStorage(renderbuffer->metalTexture, renderbuffer->internalFormat, renderbufferColor, rgbaF);
                     if (callProfiledLayeredColorClear(
                             renderbufferClearBytes,
                             renderbuffer->metalTexture,
@@ -28308,7 +28326,7 @@ struct GLContext::Impl {
                     pf == MTLPixelFormatRGBA8Unorm_sRGB;
                 if (nativeRGBA8Clear) {
                     float rgbaF[4];
-                    metalClearColorForStorage(renderbuffer->metalTexture, renderbufferColor, rgbaF);
+                    metalClearColorForStorage(renderbuffer->metalTexture, renderbuffer->internalFormat, renderbufferColor, rgbaF);
                     if (callProfiledLayeredColorClear(
                             renderbufferClearBytes,
                             renderbuffer->metalTexture,

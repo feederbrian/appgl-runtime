@@ -7193,6 +7193,12 @@ struct MetalFrameGraph::Impl {
         return traceEnvPresent("APPGL_LOG_LB", logLodBiasLatched);
     }
 
+    // APPGL_TRACE_READBACK=1: which Metal texture glReadPixels reads and what
+    // the multisample resolve into the default framebuffer wrote (F48-C).
+    bool traceReadbackEnabled() const {
+        static const bool enabled = std::getenv("APPGL_TRACE_READBACK") != nullptr;
+        return enabled;
+    }
     bool traceFboClearFoldingEnabled() const {
         return traceEnvPresent("APPGL_TRACE_FBO_CLEAR_FOLDING",
                                traceFboClearFoldingLatched);
@@ -19635,6 +19641,11 @@ fragment float4 appgl_msaa_color_resolve_copy_fs(
             [enc endEncoding];
         }
 
+        if (traceReadbackEnabled()) {
+            std::fprintf(stderr, "[READBACK] resolve MS->default: src=%p dst=%p (offscreen=%p drawable=%p) %lux%lu direct=%d\n",
+                (void*)src, (void*)dst, (void*)offscreenColorTexture, (void*)(currentDrawable != nil ? currentDrawable.texture : nil),
+                (unsigned long)dst.width, (unsigned long)dst.height, (int)canDirectResolve);
+        }
         readbackSourceTexture = dst;
         readbackSourceIsBGRA = dst.pixelFormat == MTLPixelFormatBGRA8Unorm ||
                                dst.pixelFormat == MTLPixelFormatBGRA8Unorm_sRGB;
@@ -24710,6 +24721,13 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         id<MTLTexture> sourceTexture = readbackSourceTexture != nil
             ? readbackSourceTexture
             : (usesOffscreenTarget ? offscreenColorTexture : nil);
+        if (traceReadbackEnabled()) {
+            std::fprintf(stderr, "[READBACK] copyPixels src=%p (readbackSource=%p offscreen=%p) %lux%lu samples=%lu fmt=%lu region %d,%d %dx%d\n",
+                (void*)sourceTexture, (void*)readbackSourceTexture, (void*)offscreenColorTexture,
+                (unsigned long)(sourceTexture ? sourceTexture.width : 0), (unsigned long)(sourceTexture ? sourceTexture.height : 0),
+                (unsigned long)(sourceTexture ? sourceTexture.sampleCount : 0), (unsigned long)(sourceTexture ? sourceTexture.pixelFormat : 0),
+                (int)x, (int)y, (int)width, (int)height);
+        }
         if (sourceTexture == nil) {
             return false;
         }
