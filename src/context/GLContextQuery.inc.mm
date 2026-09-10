@@ -625,6 +625,41 @@ bool queryLegacyMatrixDouble(
 }
 }  // namespace
 
+/* GL 4.6 Table 23.11 lists the fog state as gettable by every Get* width, and
+ * §22.1 defines the conversions: floats round to nearest for the integer widths
+ * EXCEPT RGBA colour components, which map through the INT entry of table 18.2
+ * (f * (2^31 - 1), clamped to [-1,1] first); booleans are false iff the value is
+ * zero; doubles widen. d45e230 added the five pnames to the float path only, so
+ * glGetIntegerv/Booleanv/Doublev(GL_FOG_*) still raised INVALID_ENUM (12 of 20
+ * pname x width cells). The values come from queryFloat, not Unclamped: the
+ * ARB_color_buffer_float query clamp on FOG_COLOR applies to every width.
+ * Returns 0 for a pname that is not fog state. */
+static int fogQueryComponents(GLenum pname) {
+    switch (pname) {
+        case GL_FOG_COLOR:
+            return 4;
+        case GL_FOG_DENSITY:
+        case GL_FOG_START:
+        case GL_FOG_END:
+        case GL_FOG_MODE:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+template <typename Destination>
+static Destination fogFloatToInteger(GLenum pname, GLfloat value) {
+    if (pname == GL_FOG_COLOR) {
+        const double clamped = std::clamp(static_cast<double>(value), -1.0, 1.0);
+        return static_cast<Destination>(std::llround(clamped * 2147483647.0));
+    }
+    if (pname == GL_FOG_MODE) {
+        return static_cast<Destination>(value);  // an enum carried through a float
+    }
+    return static_cast<Destination>(std::floor(static_cast<double>(value) + 0.5));
+}
+
 bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
     if (data == nullptr) {
         pushError(GL_INVALID_VALUE);
@@ -779,6 +814,16 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
         return false;
     }
     if (fragmentShadingRateHandled) {
+        return true;
+    }
+    if (const int fogComponents = fogQueryComponents(pname)) {
+        GLfloat values[4] = {};
+        if (!queryFloat(pname, values)) {
+            return false;
+        }
+        for (int i = 0; i < fogComponents; ++i) {
+            data[i] = values[i] != 0.0f ? GL_TRUE : GL_FALSE;
+        }
         return true;
     }
     if (impl_->state->queryBoolean(pname, data)) {
@@ -1302,6 +1347,16 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
     if (fragmentShadingRateHandled) {
         return true;
     }
+    if (const int fogComponents = fogQueryComponents(pname)) {
+        GLfloat values[4] = {};
+        if (!queryFloat(pname, values)) {
+            return false;
+        }
+        for (int i = 0; i < fogComponents; ++i) {
+            data[i] = fogFloatToInteger<GLint>(pname, values[i]);
+        }
+        return true;
+    }
     if (impl_->state->queryInteger(pname, data)) {
         return true;
     }
@@ -1403,6 +1458,17 @@ bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
         return false;
     }
     if (fragmentShadingRateHandled) {
+        return true;
+    }
+    if (const int fogComponents = fogQueryComponents(pname)) {
+        // §22.1 names the INT (32-bit) entry of table 18.2 for GetInteger64v too.
+        GLfloat values[4] = {};
+        if (!queryFloat(pname, values)) {
+            return false;
+        }
+        for (int i = 0; i < fogComponents; ++i) {
+            data[i] = fogFloatToInteger<GLint64>(pname, values[i]);
+        }
         return true;
     }
     if (impl_->state->queryInteger64(pname, data)) {
@@ -1634,6 +1700,17 @@ bool GLContext::queryInteger64Indexed(GLenum pname, GLuint index, GLint64* data)
             case IndexedBufferPname::Buffer: *data = static_cast<GLint64>(b.buffer); break;
             case IndexedBufferPname::Offset: *data = static_cast<GLint64>(b.offset); break;
             case IndexedBufferPname::Size:   *data = static_cast<GLint64>(b.size);   break;
+        }
+        return true;
+    }
+    if (const int fogComponents = index == 0 ? fogQueryComponents(pname) : 0) {
+        // §22.1 names the INT (32-bit) entry of table 18.2 for GetInteger64v too.
+        GLfloat values[4] = {};
+        if (!queryFloat(pname, values)) {
+            return false;
+        }
+        for (int i = 0; i < fogComponents; ++i) {
+            data[i] = fogFloatToInteger<GLint64>(pname, values[i]);
         }
         return true;
     }
@@ -1923,6 +2000,16 @@ bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
         return false;
     }
     if (fragmentShadingRateHandled) {
+        return true;
+    }
+    if (const int fogComponents = fogQueryComponents(pname)) {
+        GLfloat values[4] = {};
+        if (!queryFloat(pname, values)) {
+            return false;
+        }
+        for (int i = 0; i < fogComponents; ++i) {
+            data[i] = static_cast<GLdouble>(values[i]);
+        }
         return true;
     }
     if (impl_->state->queryDouble(pname, data)) {

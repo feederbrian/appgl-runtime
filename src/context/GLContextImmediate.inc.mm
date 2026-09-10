@@ -1761,6 +1761,7 @@ bool GLContext::bitmapMaskCompat(GLsizei width,
         advanceRasterPosition();
         return true;
     }
+    impl_->noteDrawInQueryScope();
 
     std::vector<std::uint8_t> mappedRGBA(
         static_cast<std::size_t>(width) *
@@ -2134,6 +2135,7 @@ bool GLContext::drawPixelsCompat(GLsizei width,
     if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;
     }
+    impl_->noteDrawInQueryScope();
     const bool packedRGB =
         type == GL_UNSIGNED_BYTE_3_3_2 ||
         type == GL_UNSIGNED_BYTE_2_3_3_REV ||
@@ -4085,6 +4087,7 @@ bool GLContext::copyPixelsCompat(GLint x,
     if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;
     }
+    impl_->noteDrawInQueryScope();
     const GLfloat zoomX = impl_->fixedFunctionPixelZoomX;
     const GLfloat zoomY = impl_->fixedFunctionPixelZoomY;
     if (zoomX == 0.0f || zoomY == 0.0f) {
@@ -5593,6 +5596,22 @@ void GLContext::endImmediate() {
         impl_->immediate.edgeFlags.clear();
         return;
     }
+    // NV_conditional_render names Begin/End among the discarded commands, and an
+    // active occlusion query must see this draw the way drawArrays/drawElements
+    // report theirs (noteDrawInQueryScope at their entry). Before this the flag
+    // was raised on no immediate-mode route, so SAMPLES_PASSED around a
+    // glBegin/glEnd read 0 and a conditional render keyed on it discarded the
+    // dependent draw. glRect arrives here through emitRect -> endImmediate.
+    if (impl_->shouldSkipDrawForConditionalRender()) {
+        impl_->immediate.vertices.clear();
+        impl_->immediate.materialSnapshots.clear();
+        impl_->immediate.captureGenericAttribSnapshots = false;
+        impl_->immediate.genericAttribSnapshots.clear();
+        impl_->immediate.normalSnapshots.clear();
+        impl_->immediate.edgeFlags.clear();
+        return;
+    }
+    impl_->noteDrawInQueryScope();
     const bool immediateTargetsIntegerColorAttachment = [&]() {
         if (impl_->state->boundDrawFramebuffer() == 0) {
             return false;
@@ -8241,12 +8260,11 @@ void GLContext::endImmediate() {
             appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
             impl_->state->isEnabled(GL_ALPHA_TEST);
         info.alphaTestFunc = alphaTest.func;
-        // The stored reference is unclamped (ARB_color_buffer_float); clamp it for the
-        // comparison exactly when the fragment clamp is active. With the default
-        // FIXED_ONLY mode and a fixed-point draw buffer that is always, so this path
-        // is unchanged for every non-float framebuffer.
-        info.alphaTestRef = alphaTest.ref;
-        impl_->applyFragmentColorClamp(&info.alphaTestRef, 1);
+        // The stored reference is unclamped (ARB_color_buffer_float); §17.3.4 clamps
+        // it for the comparison iff the draw buffer is fixed-point -- NOT the §6.1.2
+        // query predicate this site used before (CLAMP_FRAGMENT_COLOR), which let a
+        // FALSE clamp mode on an RGBA8 buffer compare alpha against 7.0.
+        info.alphaTestRef = impl_->alphaTestReferenceForDraw();
         const auto& glBlend = impl_->state->blendState();
         info.blend.enabled =
             impl_->state->isEnabled(GL_BLEND) &&
@@ -11009,12 +11027,11 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
             impl_->state->isEnabled(GL_ALPHA_TEST);
         info.alphaTestFunc = alphaTest.func;
-        // The stored reference is unclamped (ARB_color_buffer_float); clamp it for the
-        // comparison exactly when the fragment clamp is active. With the default
-        // FIXED_ONLY mode and a fixed-point draw buffer that is always, so this path
-        // is unchanged for every non-float framebuffer.
-        info.alphaTestRef = alphaTest.ref;
-        impl_->applyFragmentColorClamp(&info.alphaTestRef, 1);
+        // The stored reference is unclamped (ARB_color_buffer_float); §17.3.4 clamps
+        // it for the comparison iff the draw buffer is fixed-point -- NOT the §6.1.2
+        // query predicate this site used before (CLAMP_FRAGMENT_COLOR), which let a
+        // FALSE clamp mode on an RGBA8 buffer compare alpha against 7.0.
+        info.alphaTestRef = impl_->alphaTestReferenceForDraw();
         const auto& glBlend = impl_->state->blendState();
         info.blend.enabled =
             impl_->state->isEnabled(GL_BLEND) &&
@@ -11233,7 +11250,10 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         if (alphaTestEnabled) {
             const auto& alphaTest = impl_->state->alphaTestState();
             const GLfloat alpha = colorVertex.color[3];
-            const GLfloat ref = alphaTest.ref;
+            // §17.3.4: the reference the test sees, clamped iff the draw buffer is
+            // fixed-point. Reading alphaTest.ref raw here discarded alpha-1.0
+            // fragments whenever an application passed an out-of-range reference.
+            const GLfloat ref = impl_->alphaTestReferenceForDraw();
             const bool alphaPasses = [&]() {
                 switch (alphaTest.func) {
                     case GL_NEVER:    return false;

@@ -5225,7 +5225,16 @@ static GLsizei getTextureSubImagePixelBytes(GLenum format, GLenum type) {
             components = 4; break;
         case GL_DEPTH_STENCIL:
             components = 2; break;
-        default: components = 4; break;
+        // Compatibility-profile formats (GL 4.6 compat Table 8.3) and the EXT integer forms.
+        case GL_LUMINANCE: case GL_INTENSITY: case GL_COLOR_INDEX:
+        case GL_ALPHA_INTEGER_EXT: case GL_LUMINANCE_INTEGER_EXT:
+            components = 1; break;
+        case GL_LUMINANCE_ALPHA: case GL_LUMINANCE_ALPHA_INTEGER_EXT:
+            components = 2; break;
+        // Not a pixel format at all (errors.c passes GL_DEPTH_FUNC as the type and
+        // expects INVALID_ENUM; before this every unknown enum read back 4 bytes and
+        // reported success). 0 tells the caller to raise INVALID_ENUM.
+        default: return 0;
     }
     // Bytes per component.
     GLsizei bpc = 1;
@@ -5247,8 +5256,10 @@ static GLsizei getTextureSubImagePixelBytes(GLenum format, GLenum type) {
         case GL_UNSIGNED_INT_10F_11F_11F_REV: case GL_UNSIGNED_INT_5_9_9_9_REV:
         case GL_UNSIGNED_INT_24_8: case GL_FLOAT_32_UNSIGNED_INT_24_8_REV:
             return 4;
-        default:
+        case GL_BITMAP:  // compat: COLOR_INDEX / STENCIL_INDEX bitmaps, 1 bit per pixel, rows padded
             bpc = 1; break;
+        default:
+            return 0;
     }
     return components * bpc;
 }
@@ -5754,17 +5765,58 @@ bool GLContext::getTextureSubImage(GLuint texture, GLint level, GLint xoffset, G
                                     GLsizei width, GLsizei height, GLsizei depth,
                                     GLenum format, GLenum type, GLsizei bufSize, void* pixels) {
     auto* obj = impl_->objects->textures().get(texture);
-    if (!obj) { pushError(GL_INVALID_OPERATION); return false; }
+    // GL 4.6 §8.11.4: "texture is not the name of an existing texture object". A name
+    // from glGenTextures that was never bound has an entry here with target 0 and no
+    // storage; it used to fall through to the extent check and answer INVALID_VALUE.
+    if (!obj || obj->target == 0) { pushError(GL_INVALID_OPERATION); return false; }
+    // format / type must be enums the readback tables know (INVALID_ENUM), checked
+    // before any size arithmetic is done with them.
+    const GLsizei bpp = getTextureSubImagePixelBytes(format, type);
+    if (bpp == 0) { pushError(GL_INVALID_ENUM); return false; }
     if (!validateGetTextureSubImageCommon(this, *obj, level, xoffset, yoffset, zoffset,
                                            width, height, depth)) {
         return false;
     }
-    // bufSize: must hold at least width*height*depth*bytesPerPixel.
-    const GLsizei bpp = getTextureSubImagePixelBytes(format, type);
-    const GLsizei required = bpp * width * height * depth;
-    if (bufSize < required) {
+    // "level is larger than the maximum allowable level" (log2 MAX_TEXTURE_SIZE):
+    // INVALID_VALUE. The common validator only rejects negatives, and a level far past
+    // the chain passed its extent check because every mip dimension clamps to 1.
+    {
+        GLint64 maxTexSize = 16384;
+        if (impl_->capabilities != nullptr) {
+            impl_->capabilities->queryInteger64(GL_MAX_TEXTURE_SIZE, &maxTexSize);
+        }
+        GLint logMax = 0;
+        while ((static_cast<GLint64>(1) << logMax) < maxTexSize) ++logMax;
+        if (level > logMax) { pushError(GL_INVALID_VALUE); return false; }
+    }
+    // A cube map must be cube-complete, as getTextureImage already requires.
+    if (obj->target == GL_TEXTURE_CUBE_MAP && (obj->cubeFacesDefined & 0x3F) != 0x3F) {
         pushError(GL_INVALID_OPERATION);
         return false;
+    }
+    // bufSize must hold the PACKED image: GL 4.6 §18.2 pixel-storage addressing, so
+    // PACK_SKIP_ROWS/PIXELS/IMAGES, ROW_LENGTH, IMAGE_HEIGHT and ALIGNMENT all count
+    // (errors.c: skip 4 rows + 4 pixels at row length 8 needs 256 bytes for a 4x4
+    // RGBA8 region, and 255 must be INVALID_OPERATION). A tight w*h*d*bpp was checked.
+    {
+        const auto& ps = impl_->state->pixelStore();
+        const std::size_t rowPixels = static_cast<std::size_t>(ps.packRowLength > 0 ? ps.packRowLength : width);
+        const std::size_t imageRows = static_cast<std::size_t>(ps.packImageHeight > 0 ? ps.packImageHeight : height);
+        const std::size_t align = static_cast<std::size_t>(std::max<GLint>(ps.packAlignment, 1));
+        const std::size_t rowBytes = (rowPixels * static_cast<std::size_t>(bpp) + align - 1) / align * align;
+        const std::size_t imageBytes = rowBytes * imageRows;
+        std::size_t required = static_cast<std::size_t>(std::max<GLint>(ps.packSkipImages, 0)) * imageBytes +
+                               static_cast<std::size_t>(std::max<GLint>(ps.packSkipRows, 0)) * rowBytes +
+                               static_cast<std::size_t>(std::max<GLint>(ps.packSkipPixels, 0)) * static_cast<std::size_t>(bpp);
+        if (width > 0 && height > 0 && depth > 0) {
+            required += static_cast<std::size_t>(depth - 1) * imageBytes +
+                        static_cast<std::size_t>(height - 1) * rowBytes +
+                        static_cast<std::size_t>(width) * static_cast<std::size_t>(bpp);
+        }
+        if (static_cast<std::size_t>(std::max<GLsizei>(bufSize, 0)) < required) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
     }
     const bool yFlipDepthReadback =
         (obj->wasFramebufferRenderedTo ||

@@ -142,6 +142,11 @@ public:
     // GLContext (AppGLGroup8) need this to enforce it.
     bool immediateModeActiveCompat() const;
 
+    // ARB_color_buffer_float: the alpha-test reference clamped iff the draw
+    // buffer is fixed-point (GL 4.6 compat §17.3.4). Draw-side readers outside
+    // the Impl (the translated-draw state populate) reach the rule through this.
+    GLfloat alphaTestReferenceForDraw() const;
+
     void setDebugCallback(GLDEBUGPROC callback, const void* userParam);
     void emitDebugMessage(GLenum source, GLenum type, GLuint id, GLenum severity, std::string_view message);
     void setDebugMessageControl(GLenum source, GLenum type, GLenum severity, GLsizei count, const GLuint* ids, GLboolean enabled);

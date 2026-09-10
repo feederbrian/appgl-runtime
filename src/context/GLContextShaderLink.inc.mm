@@ -4520,169 +4520,361 @@ bool GLContext::linkProgram(GLuint program) {
     }
     // ─── End tess-control patch vertex count check ───────────────────
 
-    // The `#version N` a source declares, or 0 when it declares none. Copies the
-    // scan idiom at ShaderTranslator.cpp:8885 rather than adding a dependency on it.
-    const auto appglGlslVersionFromSource = [](const std::string& src) -> int {
-        std::size_t p = src.find("#version");
-        if (p == std::string::npos) return 0;
-        p += 8;
-        while (p < src.size() && std::isspace(static_cast<unsigned char>(src[p]))) ++p;
-        int value = 0;
-        bool any = false;
-        while (p < src.size() && std::isdigit(static_cast<unsigned char>(src[p]))) {
-            value = value * 10 + (src[p] - '0');
-            ++p;
-            any = true;
-        }
-        return any ? value : 0;
-    };
-
-    // ─── gl_PerVertex block re-declaration consistency (GL 4.6 §7.4.1)
+    // ─── gl_PerVertex block redeclaration rules (GLSL 4.60 §7.1.1,
+    //     ARB_separate_shader_objects) ─────────────────────────────────
     //
-    // When two or more stages redeclare the built-in `gl_PerVertex`
-    // interface block, the redeclarations must agree on their
-    // member list. CTS `CommonBugs.CommonBug_PerVertexValidation`
-    // builds separable programs where VS/GS/TCS/TES declare
-    // mismatching `gl_PerVertex { ... }` blocks (e.g. VS with
-    // `gl_Position + gl_PointSize`, GS with just `gl_Position`)
-    // and asserts the link fails.
+    // Three rules, all decided from one direction-aware scan of each stage:
+    // which members its `in gl_PerVertex` / `out gl_PerVertex` redeclarations
+    // list, and which members it USES as input (`gl_in[...].m`) or as output
+    // (`gl_out[...].m`, or a bare `m`).
     //
-    // We don't fully parse the GLSL; the check is a coarse
-    // member-name scan of each stage's source looking for a
-    // top-level `out gl_PerVertex { ... };` block. If at least
-    // two stages redeclare the block, the sorted member-name
-    // sets must match exactly.
+    //   R1  Adjacent stages that both redeclare the interface between them
+    //       (producer `out`, consumer `in`) must list the same members.
+    //       CTS CommonBug_PerVertexValidation's mismatch iterations;
+    //       interstage-pervertex-redeclaration-mismatch.
+    //   R2  In a separable program holding two or more stages, a stage that
+    //       uses a member of gl_PerVertex must have redeclared the block
+    //       (ARB_separate_shader_objects: "shader code must redeclare those
+    //       blocks prior to use"), and a redeclared block must list every
+    //       member the stage uses in that direction. A stage that redeclared
+    //       only the OTHER direction is accepted: GLSL 4.60 §7.1 carries no
+    //       link-time rule for it (a cross-program mismatch only leaves "the
+    //       values passed along the interface undefined"), Mesa links it, and
+    //       arb_program_interface_query-resource-query's tess-eval subroutine
+    //       program (in block redeclared, bare gl_Position written) needs the
+    //       link to succeed; Apple's GL refuses that program, AppGL sides with
+    //       the row. The `stageCount >= 2` guard is the whole correctness of
+    //       the rule: rendezvous_by_location-3-stages.c builds each stage with
+    //       glCreateShaderProgramv, one stage per program, and passes by
+    //       design with no redeclaration at all. Rows: the
+    //       pervertex-*-{vs,tcs,tes}-out-* family (no redeclaration anywhere,
+    //       link error), pervertex-redeclared-in-only-writes-position (one
+    //       direction, link success), and CTS CommonBug_PerVertexValidation's
+    //       undeclared-in/out iterations (both blocks redeclared, the used
+    //       member omitted from one).
+    //   R3  If the producer redeclares `out gl_PerVertex`, a consumer that
+    //       reads `gl_in[...]` members without redeclaring `in gl_PerVertex`
+    //       fails to link (§7.1.1: "does not redeclare that interface block
+    //       yet still uses a member of that interface block").
+    //       interstage-pervertex-redeclaration-needed. The mirror direction
+    //       -- consumer redeclares `in`, producer writes members without
+    //       redeclaring `out` -- is the same sentence of the spec but has no
+    //       row in any suite (a scan of 2,526 shader_tests found 0) and a
+    //       plausible cost on live content (a plain VS feeding a GS that
+    //       redeclares gl_in). Deliberately NOT enforced.
+    //
+    // The scan runs on a source with comments and `#if 0` blocks removed. The
+    // previous scan did neither, and took whichever block appeared first as
+    // THE redeclaration, so it refused three program classes Apple links: a
+    // member named in a comment, a member inside `#if 0`, and a GS that
+    // redeclares both blocks and uses a member only its `out` block lists. It
+    // also matched the literal token "out gl_PerVertex", so two spaces between
+    // the words read as "no redeclaration". ES-profile sources are skipped:
+    // `#version 300 es` parsed as 300 >= 150 before.
+    //
+    // Still coarse on purpose: a member inside a macro body that is never
+    // expanded, or under an `#ifdef` that evaluates false, counts as a use
+    // and reads as a link error where Apple links. No row exercises either;
+    // a preprocessor is the fix, not another special case here.
     {
-        auto extractPerVertexMembers = [](const std::string& src) -> std::set<std::string> {
-            std::set<std::string> members;
-            // Find `out gl_PerVertex` or `in gl_PerVertex`
-            // followed by `{` — whichever comes first.
-            static const char* kTokens[] = { "out gl_PerVertex", "in gl_PerVertex" };
-            std::size_t pos = std::string::npos;
-            for (const char* tok : kTokens) {
-                std::size_t p = src.find(tok);
-                if (p != std::string::npos && (pos == std::string::npos || p < pos)) {
-                    pos = p;
-                }
+        struct PerVertexStage {
+            const char* name = "";
+            std::string clean;
+            int version = 0;
+            bool es = false;
+            bool hasIn = false;
+            bool hasOut = false;
+            std::set<std::string> in;
+            std::set<std::string> out;
+            std::set<std::string> usesIn;
+            std::set<std::string> usesOut;
+        };
+        static const char* const kPerVertexMembers[] = {
+            "gl_Position", "gl_PointSize", "gl_ClipDistance", "gl_CullDistance"
+        };
+        auto isIdent = [](unsigned char c) { return std::isalnum(c) != 0 || c == '_'; };
+        auto isHSpace = [](char c) { return c == ' ' || c == '\t' || c == '\r'; };
+
+        // `#version N [profile]`: the number, and whether the profile is `es`.
+        auto versionOf = [&](const std::string& src, bool* es) -> int {
+            *es = false;
+            std::size_t q = src.find("#version");
+            if (q == std::string::npos) return 0;
+            q += 8;
+            while (q < src.size() && isHSpace(src[q])) ++q;
+            int value = 0;
+            bool any = false;
+            while (q < src.size() && std::isdigit(static_cast<unsigned char>(src[q]))) {
+                value = value * 10 + (src[q] - '0');
+                ++q;
+                any = true;
             }
-            if (pos == std::string::npos) return members;
-            std::size_t open = src.find('{', pos);
-            if (open == std::string::npos) return members;
-            std::size_t close = src.find('}', open);
-            if (close == std::string::npos) return members;
-            // Scan the body for member declarations. Each is
-            // `<qualifiers?> <type> <name> [array]?;`. We strip
-            // qualifiers and array suffixes and keep the
-            // `<name>` token immediately before `;`.
-            std::string body = src.substr(open + 1, close - open - 1);
-            std::size_t p = 0;
-            while (p < body.size()) {
-                std::size_t semi = body.find(';', p);
-                if (semi == std::string::npos) break;
-                std::string stmt = body.substr(p, semi - p);
-                p = semi + 1;
-                // Strip whitespace + everything inside `[`.
-                auto lb = stmt.find('[');
-                if (lb != std::string::npos) stmt.resize(lb);
-                // Right-most token of what's left is the name.
-                std::size_t rend = stmt.size();
-                while (rend > 0 && std::isspace(static_cast<unsigned char>(stmt[rend - 1]))) --rend;
-                std::size_t rstart = rend;
-                while (rstart > 0) {
-                    const char c = stmt[rstart - 1];
-                    if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') {
-                        --rstart;
+            while (q < src.size() && isHSpace(src[q])) ++q;
+            if (q + 1 < src.size() && src[q] == 'e' && src[q + 1] == 's' &&
+                (q + 2 >= src.size() || !isIdent(static_cast<unsigned char>(src[q + 2])))) {
+                *es = true;
+            }
+            return any ? value : 0;
+        };
+
+        // Blank every line from `#if 0` to its matching `#endif`, or to the
+        // `#else`/`#elif` at the block's own depth (whose branch is then live).
+        // Nested conditionals inside the dead region are counted so an inner
+        // `#endif` cannot end it. Lines stay in place so nothing else shifts.
+        auto stripIfZeroBlocks = [&](const std::string& src) {
+            std::string result;
+            result.reserve(src.size());
+            int dead = 0;
+            std::size_t pos = 0;
+            while (pos < src.size()) {
+                std::size_t eol = src.find('\n', pos);
+                if (eol == std::string::npos) eol = src.size();
+                const std::string_view line(src.data() + pos, eol - pos);
+                std::size_t i = 0;
+                while (i < line.size() && isHSpace(line[i])) ++i;
+                std::string_view rest;
+                const bool directive = i < line.size() && line[i] == '#';
+                if (directive) {
+                    ++i;
+                    while (i < line.size() && isHSpace(line[i])) ++i;
+                    rest = line.substr(i);
+                }
+                auto keyword = [&](const char* kw) {
+                    const std::size_t n = std::strlen(kw);
+                    return rest.size() >= n && rest.compare(0, n, kw) == 0 &&
+                        (rest.size() == n || !isIdent(static_cast<unsigned char>(rest[n])));
+                };
+                bool emit = dead == 0;
+                if (directive) {
+                    if (dead == 0) {
+                        if (keyword("if")) {
+                            std::size_t e = 2;
+                            while (e < rest.size() && isHSpace(rest[e])) ++e;
+                            if (e < rest.size() && rest[e] == '0' &&
+                                (e + 1 >= rest.size() ||
+                                 !std::isalnum(static_cast<unsigned char>(rest[e + 1])))) {
+                                dead = 1;
+                                emit = false;
+                            }
+                        }
                     } else {
-                        break;
+                        if (keyword("if") || keyword("ifdef") || keyword("ifndef")) {
+                            ++dead;
+                        } else if (keyword("endif")) {
+                            --dead;
+                        } else if (dead == 1 && (keyword("else") || keyword("elif"))) {
+                            dead = 0;
+                        }
+                        emit = false;
                     }
                 }
-                if (rstart < rend) {
-                    members.insert(stmt.substr(rstart, rend - rstart));
+                if (emit) result.append(line.data(), line.size());
+                if (eol < src.size()) result.push_back('\n');
+                pos = eol + 1;
+            }
+            return result;
+        };
+
+        // Every `in`/`out` gl_PerVertex redeclaration: its members go to the
+        // set of its direction; the span of each block is returned so member
+        // DECLARATIONS inside it are not later counted as uses.
+        auto collectBlocks = [&](PerVertexStage& st) {
+            std::vector<std::pair<std::size_t, std::size_t>> spans;
+            const std::string& src = st.clean;
+            std::size_t pos = 0;
+            while ((pos = src.find("gl_PerVertex", pos)) != std::string::npos) {
+                const std::size_t end = pos + 12;
+                const bool leftBoundary = pos == 0 || !isIdent(static_cast<unsigned char>(src[pos - 1]));
+                const bool rightBoundary = end >= src.size() || !isIdent(static_cast<unsigned char>(src[end]));
+                if (!leftBoundary || !rightBoundary) { pos = end; continue; }
+                std::size_t q = pos;
+                while (q > 0 && std::isspace(static_cast<unsigned char>(src[q - 1]))) --q;
+                std::size_t qs = q;
+                while (qs > 0 && isIdent(static_cast<unsigned char>(src[qs - 1]))) --qs;
+                const std::string_view prev(src.data() + qs, q - qs);
+                const bool isIn = prev == "in";
+                const bool isOut = prev == "out";
+                if (!isIn && !isOut) { pos = end; continue; }
+                const std::size_t open = src.find('{', end);
+                if (open == std::string::npos) break;
+                bool onlySpace = true;
+                for (std::size_t k = end; k < open; ++k) {
+                    if (!std::isspace(static_cast<unsigned char>(src[k]))) { onlySpace = false; break; }
+                }
+                if (!onlySpace) { pos = end; continue; }
+                const std::size_t close = src.find('}', open);
+                if (close == std::string::npos) break;
+                spans.emplace_back(pos, close + 1);
+                std::set<std::string>& members = isIn ? st.in : st.out;
+                (isIn ? st.hasIn : st.hasOut) = true;
+                // Each member is `<qualifiers?> <type> <name> [array]?;` -- the
+                // right-most identifier once any `[` suffix is dropped.
+                const std::string body = src.substr(open + 1, close - open - 1);
+                std::size_t p = 0;
+                while (p < body.size()) {
+                    const std::size_t semi = body.find(';', p);
+                    if (semi == std::string::npos) break;
+                    std::string stmt = body.substr(p, semi - p);
+                    p = semi + 1;
+                    const std::size_t lb = stmt.find('[');
+                    if (lb != std::string::npos) stmt.resize(lb);
+                    std::size_t rend = stmt.size();
+                    while (rend > 0 && std::isspace(static_cast<unsigned char>(stmt[rend - 1]))) --rend;
+                    std::size_t rstart = rend;
+                    while (rstart > 0 && isIdent(static_cast<unsigned char>(stmt[rstart - 1]))) --rstart;
+                    if (rstart < rend) members.insert(stmt.substr(rstart, rend - rstart));
+                }
+                pos = close + 1;
+            }
+            return spans;
+        };
+
+        // Every use of a gl_PerVertex member outside a redeclaration, by
+        // direction: `gl_in[...].m` is input, `gl_out[...].m` and a bare `m`
+        // are output. The index expression may nest brackets.
+        auto collectUses = [&](PerVertexStage& st,
+                               const std::vector<std::pair<std::size_t, std::size_t>>& spans) {
+            const std::string& src = st.clean;
+            auto inSpan = [&](std::size_t at) {
+                for (const auto& sp : spans) {
+                    if (at >= sp.first && at < sp.second) return true;
+                }
+                return false;
+            };
+            for (const char* member : kPerVertexMembers) {
+                const std::size_t len = std::strlen(member);
+                std::size_t pos = 0;
+                while ((pos = src.find(member, pos)) != std::string::npos) {
+                    const std::size_t end = pos + len;
+                    const bool leftBoundary = pos == 0 || !isIdent(static_cast<unsigned char>(src[pos - 1]));
+                    const bool rightBoundary = end >= src.size() || !isIdent(static_cast<unsigned char>(src[end]));
+                    if (!leftBoundary || !rightBoundary || inSpan(pos)) { pos = end; continue; }
+                    std::size_t q = pos;
+                    while (q > 0 && std::isspace(static_cast<unsigned char>(src[q - 1]))) --q;
+                    if (q > 0 && src[q - 1] == '.') {
+                        std::size_t r = q - 1;
+                        while (r > 0 && std::isspace(static_cast<unsigned char>(src[r - 1]))) --r;
+                        std::string_view owner;
+                        if (r > 0 && src[r - 1] == ']') {
+                            int depth = 0;
+                            std::size_t k = r;
+                            while (k > 0) {
+                                --k;
+                                if (src[k] == ']') {
+                                    ++depth;
+                                } else if (src[k] == '[' && --depth == 0) {
+                                    break;
+                                }
+                            }
+                            std::size_t e = k;
+                            while (e > 0 && std::isspace(static_cast<unsigned char>(src[e - 1]))) --e;
+                            std::size_t b = e;
+                            while (b > 0 && isIdent(static_cast<unsigned char>(src[b - 1]))) --b;
+                            owner = std::string_view(src.data() + b, e - b);
+                        }
+                        if (owner == "gl_in") {
+                            st.usesIn.insert(member);
+                        } else if (owner == "gl_out") {
+                            st.usesOut.insert(member);
+                        }
+                        // Any other owner is not a gl_PerVertex instance (gl_ names
+                        // are reserved, so no user struct can carry the member).
+                    } else {
+                        st.usesOut.insert(member);
+                    }
+                    pos = end;
                 }
             }
-            return members;
         };
-        struct StageSource { const std::string* src; const char* name; };
-        std::vector<StageSource> stages;
-        if (vertexShader      != nullptr) stages.push_back({&vertexShader->source,      "vertex"});
-        if (tessControlShader != nullptr) stages.push_back({&tessControlShader->source, "tess-control"});
-        if (tessEvalShader    != nullptr) stages.push_back({&tessEvalShader->source,    "tess-eval"});
-        if (geometryShader    != nullptr) stages.push_back({&geometryShader->source,    "geometry"});
-        std::vector<std::pair<const char*, std::set<std::string>>> redeclarations;
-        for (const auto& s : stages) {
-            auto members = extractPerVertexMembers(*s.src);
-            if (!members.empty()) redeclarations.emplace_back(s.name, std::move(members));
-        }
-        if (redeclarations.size() >= 2) {
-            for (std::size_t i = 1; i < redeclarations.size(); ++i) {
-                if (redeclarations[i].second != redeclarations[0].second) {
-                    programObject->linkLog = std::string("gl_PerVertex block redeclaration mismatch between ")
-                        + redeclarations[0].first + " and " + redeclarations[i].first + " stages";
-                    programObject->linked = false;
-                    Runtime::shared().recordShaderTranslation({
-                        programTag, "link", "", "", "", programObject->linkLog, "", false
-                    });
-                    return false;
-                }
+
+        // Pipeline order. Every compilation unit of a stage contributes: §7.1.1
+        // defines the interface over "all compilation units" of each stage.
+        std::vector<PerVertexStage> chain;
+        auto addStage = [&](const std::vector<GLShaderObject*>& objects, const char* name) {
+            if (objects.empty()) return;
+            PerVertexStage st;
+            st.name = name;
+            std::string joined;
+            for (const GLShaderObject* object : objects) {
+                joined += object->source;
+                joined.push_back('\n');
+            }
+            st.version = versionOf(joined, &st.es);
+            st.clean = stripIfZeroBlocks(stripGlslCommentsForAppglValidation(joined));
+            const auto spans = collectBlocks(st);
+            collectUses(st, spans);
+            chain.push_back(std::move(st));
+        };
+        addStage(vertexShaderObjects, "vertex");
+        addStage(tessControlShaderObjects, "tess-control");
+        addStage(tessEvalShaderObjects, "tess-eval");
+        addStage(geometryShaderObjects, "geometry");
+
+        auto failLink = [&](std::string message) {
+            programObject->linkLog = std::move(message);
+            programObject->linked = false;
+            Runtime::shared().recordShaderTranslation({
+                programTag, "link", "", "", "", programObject->linkLog, "", false
+            });
+            return false;
+        };
+        // gl_PerVertex does not exist before GLSL 1.50 (there is nothing to
+        // redeclare; pervertex-pointsize-vs-out-fs-140 expects its link to
+        // succeed) and the rules are desktop-only.
+        auto desktop150 = [](const PerVertexStage& st) { return !st.es && st.version >= 150; };
+
+        for (std::size_t i = 1; i < chain.size(); ++i) {
+            const PerVertexStage& producer = chain[i - 1];
+            const PerVertexStage& consumer = chain[i];
+            if (!desktop150(producer) || !desktop150(consumer)) continue;
+            if (producer.hasOut && consumer.hasIn && producer.out != consumer.in) {
+                return failLink(std::string("gl_PerVertex block redeclaration mismatch between ") +
+                                producer.name + " and " + consumer.name + " stages");
+            }
+            if (producer.hasOut && !consumer.hasIn && !consumer.usesIn.empty()) {
+                return failLink(std::string(consumer.name) + " stage reads gl_in[]." +
+                                *consumer.usesIn.begin() +
+                                " without redeclaring the gl_PerVertex input block while the " +
+                                producer.name +
+                                " stage redeclares its gl_PerVertex output block (GLSL 4.60"
+                                " section 7.1.1: a shader that does not redeclare a built-in"
+                                " block another shader redeclares must not use its members)");
             }
         }
 
-        // ─── Second bullet of the same rule: a member used but not redeclared.
-        //
-        // Gated on `separable && stageCount >= 2`, and that guard is the whole
-        // correctness of this check rather than a caution. The literal spec rule
-        // would reject rendezvous_by_location-3-stages.c, which passes by design:
-        // its GS reads gl_in[i].gl_Position at #version 150 in a separable program
-        // with no redeclaration, exactly like the tests that require a link error.
-        // The difference is that it is built with glCreateShaderProgramv, so each
-        // program holds ONE stage and has no cross-stage interface inside it for a
-        // redeclaration to describe, while `SEPARABLE PROGRAM ENABLED` marks one
-        // program holding every stage (shader_runner.c:2016).
-        //
-        // GLSL >= 150 because gl_PerVertex does not exist before it — there is
-        // nothing to redeclare. pervertex-pointsize-vs-out-fs-140.shader_test says
-        // so in its own comment and expects its link to succeed.
         if (programObject->separable) {
-            std::size_t stageCount = stages.size();
+            std::size_t stageCount = chain.size();
             if (fragmentShader != nullptr) ++stageCount;
             if (stageCount >= 2) {
-                // gl_PerVertex members only. The fragment stage's block is
-                // gl_PerFragment, a different block with different members, and no
-                // row in the corpus exercises it — so it is deliberately not
-                // checked here rather than guessed at.
-                static const char* kPerVertexMembers[] = {
-                    "gl_Position", "gl_PointSize", "gl_ClipDistance", "gl_CullDistance"
-                };
-                for (const auto& st : stages) {
-                    if (appglGlslVersionFromSource(*st.src) < 150) continue;
-                    // extractPerVertexMembers takes whichever of `out gl_PerVertex`
-                    // / `in gl_PerVertex` appears first, so this set is not
-                    // direction-specific. Every row this rule targets has NO
-                    // redeclaration at all, so that coarseness cannot make the check
-                    // fire where it should not — it can only make it MISS a stage
-                    // that redeclares one direction and uses the other.
-                    const std::set<std::string> declared = extractPerVertexMembers(*st.src);
-                    for (const char* member : kPerVertexMembers) {
-                        if (!sourceContainsIdentifier(*st.src, member)) continue;
-                        if (declared.count(member) != 0) continue;
-                        programObject->linkLog =
-                            std::string("separable program: ") + st.name +
-                            " stage uses " + member +
-                            " without redeclaring the gl_PerVertex block that contains it"
-                            " (ARB_separate_shader_objects: a separable program fails to"
-                            " link if any shader uses a built-in block member not found in"
-                            " the redeclaration of that block)";
-                        programObject->linked = false;
-                        Runtime::shared().recordShaderTranslation({
-                            programTag, "link", "", "", "", programObject->linkLog, "", false
-                        });
-                        return false;
+                for (const PerVertexStage& st : chain) {
+                    if (!desktop150(st)) continue;
+                    // R2: a block the stage redeclared must list the member; a
+                    // block it did not redeclare is only an error when the stage
+                    // redeclared neither direction.
+                    const bool redeclaredAny = st.hasIn || st.hasOut;
+                    for (const std::string& member : st.usesIn) {
+                        if (st.hasIn ? st.in.count(member) != 0 : redeclaredAny) continue;
+                        return failLink(std::string("separable program: ") + st.name +
+                                        " stage reads gl_in[]." + member +
+                                        " without redeclaring the gl_PerVertex input block that"
+                                        " contains it (ARB_separate_shader_objects: a separable"
+                                        " program fails to link if any shader uses a built-in block"
+                                        " member not found in the redeclaration of that block)");
+                    }
+                    for (const std::string& member : st.usesOut) {
+                        if (st.hasOut ? st.out.count(member) != 0 : redeclaredAny) continue;
+                        return failLink(std::string("separable program: ") + st.name +
+                                        " stage uses " + member +
+                                        " without redeclaring the gl_PerVertex output block that"
+                                        " contains it (ARB_separate_shader_objects: a separable"
+                                        " program fails to link if any shader uses a built-in block"
+                                        " member not found in the redeclaration of that block)");
                     }
                 }
             }
         }
     }
-    // ─── End gl_PerVertex consistency check ─────────────────────────
+    // ─── End gl_PerVertex redeclaration rules ───────────────────────
 
     // ─── Per-stage atomic-counter / atomic-counter-buffer limits ────
     //

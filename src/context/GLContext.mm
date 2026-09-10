@@ -38244,6 +38244,20 @@ fragment float4 appgl_bptc_readback_fs(
         }
     }
 
+    // The alpha-test reference as the TEST must see it. GL 4.6 compatibility
+    // §17.3.4 (ARB_color_buffer_float): the stored reference is unclamped and is
+    // clamped to [0,1] for the comparison exactly when the draw buffer is
+    // fixed-point. That is a different predicate from the §6.1.2 QUERY clamp
+    // above (CLAMP_FRAGMENT_COLOR): with CLAMP_FRAGMENT_COLOR = FALSE on an RGBA8
+    // buffer the query answers 7.0 but the test still compares against 1.0.
+    // Every draw-side reader goes through here; d45e230 left two readers on the
+    // raw value (the translated draw path and the CPU alpha test), so a ref of
+    // 7.0 discarded every fragment with alpha 1.0 -- a live rendering defect.
+    GLfloat alphaTestReferenceForDraw() const {
+        const GLfloat ref = state->alphaTestState().ref;
+        return drawColorBuffersAreFixedPoint() ? std::clamp(ref, 0.0f, 1.0f) : ref;
+    }
+
     void applyVertexColorClamp(float* color) const {
         if (!vertexColorClampActive() || color == nullptr) {
             return;
@@ -40304,6 +40318,10 @@ void GLContext::setClaimedVersionString(std::string value) {
 
 bool GLContext::claimedVersionStringSeeded() const {
     return impl_->claimedVersionStringSeeded;
+}
+
+GLfloat GLContext::alphaTestReferenceForDraw() const {
+    return impl_->alphaTestReferenceForDraw();
 }
 
 GLCapabilities& GLContext::capabilities() {
@@ -50946,7 +50964,13 @@ static void populateTranslatedDrawFixedFunctionState(
         appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
         state.isEnabled(GL_ALPHA_TEST);
     tdi.alphaTestFunc = alphaTest.func;
-    tdi.alphaTestRef = alphaTest.ref;
+    // §17.3.4: clamped iff the draw buffer is fixed-point. The stored reference
+    // is raw (ARB_color_buffer_float). A caller without a context cannot see the
+    // draw buffer; the GL 1.x clamp is the only answer that is never wrong for a
+    // fixed-point target, which is every caller today.
+    tdi.alphaTestRef = context != nullptr
+        ? context->alphaTestReferenceForDraw()
+        : std::clamp(alphaTest.ref, 0.0f, 1.0f);
 
     const auto& gl = state.blendState();
     tdi.blend.enabled = state.isEnabled(GL_BLEND);
@@ -56196,7 +56220,7 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
         if (replayDraw.hasViewportIndex) offset += sizeof(std::int32_t);
     }
 
-    populateTranslatedDrawFixedFunctionState(tdi, *state, GL_SHADING_RATE_1X1_PIXELS_EXT);
+    populateTranslatedDrawFixedFunctionState(tdi, *state, GL_SHADING_RATE_1X1_PIXELS_EXT, owner);
     // The CPU GS path replays GS output through a synthetic VS/FS pair.
     // Keep that replay at the GL default rate so FSR state from a prior
     // suite cannot attach a Metal rate map to the emulated GS render pass.
