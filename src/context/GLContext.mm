@@ -40319,10 +40319,15 @@ void GLContext::pushError(GLenum error,
     // leave 6 drain iterations as headroom under CTS's bound. The GL
     // contract only guarantees glGetError returns *an* error when one
     // is pending; there's no FIFO depth guarantee.
-    if (std::find(impl_->errors.begin(), impl_->errors.end(), error) == impl_->errors.end()) {
-        if (impl_->errors.size() >= 4) {
-            impl_->errors.pop_front();
-        }
+    // GL 4.6 §2.3.1: "When an error is detected, a flag is set and the code is
+    // recorded. Further errors, if they occur, do not affect this recorded
+    // code" until GetError returns it. One recorded code, the first — the
+    // model Mesa implements and the one the suites' error sequences assume.
+    // The previous FIFO of up to four distinct codes (a multi-flag reading of
+    // the same section) handed a test the error of the call BEFORE the one it
+    // checked (arb_direct_state_access@get-textures). The diagnostics ring
+    // below still records every raised error.
+    if (impl_->errors.empty()) {
         impl_->errors.push_back(error);
     }
     static const bool s_trErr = (std::getenv("APPGL_TRACE_GL_ERR") != nullptr);
