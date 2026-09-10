@@ -1220,14 +1220,18 @@ const GLRasterState& GLStateTracker::rasterState() const {
 }
 
 void GLStateTracker::setAlphaFunc(GLenum func, GLfloat ref) {
-    const GLfloat clampedRef = std::isfinite(ref)
-        ? std::clamp(ref, 0.0f, 1.0f)
-        : 0.0f;
-    if (alphaTest_.func == func && alphaTest_.ref == clampedRef) {
+    // ARB_color_buffer_float removes the GL 1.x clamp at SPECIFICATION time: the
+    // reference is stored as given and clamped where it is used, according to
+    // CLAMP_FRAGMENT_COLOR. Clamping here made glGet(GL_ALPHA_TEST_REF) answer 1.0
+    // for a ref of 7.0 even with the clamp off, which arb_color_buffer_float's
+    // `queries` subtests read as a failure in the no-clamping direction.
+    // Non-finite is still refused -- it has no defined comparison behaviour.
+    const GLfloat storedRef = std::isfinite(ref) ? ref : 0.0f;
+    if (alphaTest_.func == func && alphaTest_.ref == storedRef) {
         return;
     }
     alphaTest_.func = func;
-    alphaTest_.ref = clampedRef;
+    alphaTest_.ref = storedRef;
     markDirty(DirtyBit::Program);
 }
 

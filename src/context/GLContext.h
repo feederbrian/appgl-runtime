@@ -121,6 +121,8 @@ public:
     bool queryIntegerIndexed(GLenum pname, GLuint index, GLint* data);
     bool queryInteger64Indexed(GLenum pname, GLuint index, GLint64* data);
     bool queryFloat(GLenum pname, GLfloat* data);
+    /* queryFloat applies the ARB_color_buffer_float fragment clamp on top of this. */
+    bool queryFloatUnclamped(GLenum pname, GLfloat* data);
     bool queryDouble(GLenum pname, GLdouble* data);
     bool getFragmentShadingRatesEXT(GLsizei samples, GLsizei maxCount, GLsizei* count, GLenum* shadingRates);
     bool shadingRateEXT(GLenum rate);

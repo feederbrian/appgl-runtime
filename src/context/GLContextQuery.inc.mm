@@ -1644,7 +1644,38 @@ bool GLContext::queryInteger64Indexed(GLenum pname, GLuint index, GLint64* data)
     return false;
 }
 
+/* How many components glGet returns for a pname that the fragment clamp covers,
+ * or 0 when the pname is not one of them. ARB_color_buffer_float lists the colour
+ * state whose QUERIES clamp; the border colour and texenv colour are handled at
+ * their own entry points because they are not glGet pnames. */
+static int fragmentClampedQueryComponents(GLenum pname) {
+    switch (pname) {
+        case GL_FOG_COLOR:
+        case GL_BLEND_COLOR:
+        case GL_COLOR_CLEAR_VALUE:
+            return 4;
+        case GL_ALPHA_TEST_REF:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 bool GLContext::queryFloat(GLenum pname, GLfloat* data) {
+    /* The clamp must apply to every path the unclamped body can return through, and
+     * that body has a dozen early returns, so wrap it rather than thread a clamp
+     * into each one. */
+    if (!queryFloatUnclamped(pname, data)) {
+        return false;
+    }
+    const int comps = fragmentClampedQueryComponents(pname);
+    if (comps > 0) {
+        impl_->applyFragmentColorClamp(data, comps);
+    }
+    return true;
+}
+
+bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
     if (data == nullptr) {
         pushError(GL_INVALID_VALUE);
         return false;
@@ -1696,6 +1727,30 @@ bool GLContext::queryFloat(GLenum pname, GLfloat* data) {
     }
     if (pname == GL_CURRENT_RASTER_POSITION) {
         std::memcpy(data, impl_->fixedFunctionRasterPosition, 4 * sizeof(GLfloat));
+        return true;
+    }
+    /* glGet(GL_FOG_*) had no implementation: impl_->fog is written by
+     * setFogFloatVector and read only by the fog computation, so every one of these
+     * raised GL_INVALID_ENUM. GL_FOG_INDEX is deliberately absent -- colour-index fog
+     * has no member to return, and an invented value is worse than the error. */
+    if (pname == GL_FOG_COLOR) {
+        std::memcpy(data, impl_->fog.color, 4 * sizeof(GLfloat));
+        return true;
+    }
+    if (pname == GL_FOG_DENSITY) {
+        *data = impl_->fog.density;
+        return true;
+    }
+    if (pname == GL_FOG_START) {
+        *data = impl_->fog.start;
+        return true;
+    }
+    if (pname == GL_FOG_END) {
+        *data = impl_->fog.end;
+        return true;
+    }
+    if (pname == GL_FOG_MODE) {
+        *data = static_cast<GLfloat>(impl_->fog.mode);
         return true;
     }
     if (pname == GL_CURRENT_RASTER_COLOR) {

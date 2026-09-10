@@ -4269,11 +4269,17 @@ bool GLContext::getTexParameterFloat(GLenum target, GLenum pname, GLfloat* param
             pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
             return false;
         }
+        if (pname == GL_TEXTURE_BORDER_COLOR) {
+            impl_->applyFragmentColorClamp(params, 4);
+        }
         return true;
     }
     if (!getTextureParameterFloat(object->params, pname, params)) {
         pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
         return false;
+    }
+    if (pname == GL_TEXTURE_BORDER_COLOR) {
+        impl_->applyFragmentColorClamp(params, 4);
     }
     return true;
 }

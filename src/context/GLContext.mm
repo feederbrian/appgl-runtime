@@ -38228,6 +38228,22 @@ fragment float4 appgl_bptc_readback_fs(
         return colorClampModeActive(clampVertexColorMode);
     }
 
+    // ARB_color_buffer_float: with the fragment clamp active, colour state read back
+    // through glGet is clamped to [0,1]. clampFragmentColorMode had no consumer at
+    // all before this -- stored by glClampColor, returned by glGet, applied nowhere.
+    bool fragmentColorClampActive() const {
+        return colorClampModeActive(clampFragmentColorMode);
+    }
+
+    void applyFragmentColorClamp(float* color, int count) const {
+        if (!fragmentColorClampActive() || color == nullptr) {
+            return;
+        }
+        for (int channel = 0; channel < count; ++channel) {
+            color[channel] = std::clamp(color[channel], 0.0f, 1.0f);
+        }
+    }
+
     void applyVertexColorClamp(float* color) const {
         if (!vertexColorClampActive() || color == nullptr) {
             return;

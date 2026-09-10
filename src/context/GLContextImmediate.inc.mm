@@ -1436,6 +1436,7 @@ bool GLContext::getTexEnvFloatCompat(GLenum target, GLenum pname, GLfloat* param
             params[1] = env.color[1];
             params[2] = env.color[2];
             params[3] = env.color[3];
+            impl_->applyFragmentColorClamp(params, 4);
             return true;
         default:
             pushError(GL_INVALID_ENUM, "glGetTexEnv", "pname is invalid");
@@ -8240,7 +8241,12 @@ void GLContext::endImmediate() {
             appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
             impl_->state->isEnabled(GL_ALPHA_TEST);
         info.alphaTestFunc = alphaTest.func;
+        // The stored reference is unclamped (ARB_color_buffer_float); clamp it for the
+        // comparison exactly when the fragment clamp is active. With the default
+        // FIXED_ONLY mode and a fixed-point draw buffer that is always, so this path
+        // is unchanged for every non-float framebuffer.
         info.alphaTestRef = alphaTest.ref;
+        impl_->applyFragmentColorClamp(&info.alphaTestRef, 1);
         const auto& glBlend = impl_->state->blendState();
         info.blend.enabled =
             impl_->state->isEnabled(GL_BLEND) &&
@@ -11003,7 +11009,12 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
             impl_->state->isEnabled(GL_ALPHA_TEST);
         info.alphaTestFunc = alphaTest.func;
+        // The stored reference is unclamped (ARB_color_buffer_float); clamp it for the
+        // comparison exactly when the fragment clamp is active. With the default
+        // FIXED_ONLY mode and a fixed-point draw buffer that is always, so this path
+        // is unchanged for every non-float framebuffer.
         info.alphaTestRef = alphaTest.ref;
+        impl_->applyFragmentColorClamp(&info.alphaTestRef, 1);
         const auto& glBlend = impl_->state->blendState();
         info.blend.enabled =
             impl_->state->isEnabled(GL_BLEND) &&
