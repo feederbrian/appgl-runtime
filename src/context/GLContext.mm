@@ -27805,6 +27805,10 @@ struct GLContext::Impl {
                 image.desc.internalFormat == GL_SRGB8 ||
                 image.desc.internalFormat == GL_SRGB ||
                 image.desc.internalFormat == GL_SRGB_ALPHA ||
+                image.desc.internalFormat == GL_SLUMINANCE ||
+                image.desc.internalFormat == GL_SLUMINANCE8 ||
+                image.desc.internalFormat == GL_SLUMINANCE_ALPHA ||
+                image.desc.internalFormat == GL_SLUMINANCE8_ALPHA8 ||
                 image.desc.internalFormat == GL_RGBA ||
                 image.desc.internalFormat == GL_RGB;
             recordF1Classifier(
@@ -28081,6 +28085,10 @@ struct GLContext::Impl {
                  image.desc.internalFormat == GL_SRGB8 ||
                  image.desc.internalFormat == GL_SRGB ||
                  image.desc.internalFormat == GL_SRGB_ALPHA ||
+                 image.desc.internalFormat == GL_SLUMINANCE ||
+                 image.desc.internalFormat == GL_SLUMINANCE8 ||
+                 image.desc.internalFormat == GL_SLUMINANCE_ALPHA ||
+                 image.desc.internalFormat == GL_SLUMINANCE8_ALPHA8 ||
                  image.desc.internalFormat == GL_RGBA ||
                  image.desc.internalFormat == GL_RGB) &&
                 textureViewFormatMatchesStorage &&
