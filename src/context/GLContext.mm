@@ -33510,6 +33510,13 @@ fragment float4 appgl_bptc_readback_fs(
             drainFramebufferAttachmentProducer(srcAttachment,
                                                kProducerFboColorWrite |
                                                kProducerCopyWrite);
+            // A glClear of the default framebuffer is held in `pendingClear`
+            // until encodePendingWork() runs; the single-sample blit paths
+            // below drain it first, this path did not, so the clear was
+            // encoded after the resolve and erased it (probe: a red clear
+            // before the blit read back red; a glFinish between them read the
+            // resolved image). F48-C.
+            encodePendingWork();
             frameGraph->endRenderPass();
             if (!frameGraph->resolveMultisampleColorToDefaultFramebuffer(
                     (__bridge void*)srcView.texture,
