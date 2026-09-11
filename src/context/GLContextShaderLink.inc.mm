@@ -3061,6 +3061,8 @@ bool GLContext::linkProgram(GLuint program) {
             findLocByName(SUN::kFogScale);
         programObject->synthesizedMatrixSlots.legacyClipPlanes =
             findLocByName(SUN::kLegacyClipPlanes);
+        programObject->synthesizedMatrixSlots.legacyClipPlanesEnabled =
+            findLocByName(SUN::kLegacyClipPlanesEnabled);
         programObject->synthesizedMatrixSlots.vertexProgramTwoSide =
             findLocByName(SUN::kVertexProgramTwoSide);
         programObject->synthesizedMatrixSlots.depthRangeNear =

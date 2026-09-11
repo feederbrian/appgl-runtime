@@ -50417,6 +50417,32 @@ static bool pushSynthesizedMatrixUniforms(
             packed.data(),
             packed.size());
     }
+    if (slots.legacyClipPlanesEnabled >= 0) {
+        // The synthesized gl_ClipDistance[] dots against the ENABLED planes
+        // only: a stored plane whose GL_CLIP_PLANEi is off contributes a zero
+        // distance, which Metal never clips.
+        std::array<GLfloat, kSynthesizedLegacyClipPlaneCount * 4> packed = {};
+        if (legacyClipPlanes != nullptr) {
+            for (unsigned int i = 0;
+                 i < kSynthesizedLegacyClipPlaneCount;
+                 ++i) {
+                if ((legacyClipPlaneMask & (1u << i)) == 0u) {
+                    continue;
+                }
+                for (unsigned int component = 0; component < 4; ++component) {
+                    packed[i * 4 + component] = static_cast<GLfloat>(
+                        (*legacyClipPlanes)[i][component]);
+                }
+            }
+        }
+        auto& value = program.uniformValues[slots.legacyClipPlanesEnabled];
+        changed |= assignSynthesizedUniformFloats(
+            value,
+            GL_FLOAT_VEC4,
+            static_cast<GLint>(kSynthesizedLegacyClipPlaneCount),
+            packed.data(),
+            packed.size());
+    }
     if (slots.textureEnvColor >= 0) {
         const GLfloat defaultColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
         const GLfloat* color = textureEnvColor != nullptr

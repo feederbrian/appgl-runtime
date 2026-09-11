@@ -1073,6 +1073,9 @@ struct GLSynthesizedMatrixSlots {
     GLint fogEnd = -1;
     GLint fogScale = -1;
     GLint legacyClipPlanes = -1;
+    // The enabled subset of the legacy clip planes (GL_CLIP_PLANEi off ->
+    // vec4(0)): what the synthesized gl_ClipDistance[] dots against.
+    GLint legacyClipPlanesEnabled = -1;
     GLint vertexProgramTwoSide = -1;
     // gl_DepthRange.{near,far,diff} flattened by the compat rewriter into
     // three scalar `appgl_DepthRange*` uniforms.
@@ -1134,6 +1137,7 @@ struct GLSynthesizedMatrixSlots {
                textureEnvColor >= 0 || lightModelAmbient >= 0 ||
                fogColor >= 0 || fogDensity >= 0 || fogStart >= 0 ||
                fogEnd >= 0 || fogScale >= 0 || legacyClipPlanes >= 0 ||
+               legacyClipPlanesEnabled >= 0 ||
                vertexProgramTwoSide >= 0 || depthRangeNear >= 0 ||
                depthRangeFar >= 0 || depthRangeDiff >= 0 ||
                normalScale >= 0 || hasAnyFixedFunctionAggregate();

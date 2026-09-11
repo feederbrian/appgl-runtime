@@ -217,6 +217,9 @@ struct LegacyCompatUsage {
     // so the cross-stage interface stays balanced and glslang stops
     // rejecting the reference.
     bool usesClipVertex = false;
+    // The VS CODE writes gl_ClipVertex (comments and strings excluded): the
+    // synthesized gl_ClipDistance[] dots the bridged appgl_ClipVertex only then.
+    bool writesClipVertex = false;
     // GLSL 1.30 compatibility vertex shader with no explicit legacy clip
     // output. The rewriter wraps main() and emits gl_ClipDistance[] from
     // gl_Position so enabled glClipPlane state reaches Metal clipping.
@@ -423,6 +426,12 @@ inline constexpr const char* kFogScale =
     "appgl_FogScale";
 inline constexpr const char* kLegacyClipPlanes =
     "appgl_LegacyClipPlanes";  // vec4[8] array
+// vec4[8]: the stored plane where GL_CLIP_PLANEi is enabled, vec4(0)
+// otherwise. The synthesized gl_ClipDistance[] dots against this one so a
+// disabled plane never clips, while kLegacyClipPlanes keeps mirroring every
+// stored equation for gl_ClipPlane[] reads.
+inline constexpr const char* kLegacyClipPlanesEnabled =
+    "appgl_LegacyClipPlanesEnabled";
 inline constexpr const char* kVertexProgramTwoSide =
     "appgl_VertexProgramTwoSide";
 inline constexpr const char* kDepthRangeNear =

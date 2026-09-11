@@ -4079,12 +4079,19 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                 : parseVersionNumber(std::string_view(result.source).substr(
                       originalVersionStart,
                       originalVersionEnd - originalVersionStart));
-        const bool hasExplicitClipOutput =
-            containsCodeIdentifier(result.source, "gl_ClipVertex") ||
+        const bool writesClipVertex =
+            containsCodeIdentifier(result.source, "gl_ClipVertex");
+        const bool writesClipDistance =
             containsCodeIdentifier(result.source, "gl_ClipDistance");
+        // GL 4.6 compat §13.5: the user clip planes test gl_ClipVertex when
+        // the vertex shader writes it, whatever its version; GLSL 1.30 §7.1
+        // falls back to gl_Position when neither clip output is written. A
+        // shader writing gl_ClipDistance[] owns its own clipping.
+        legacy.writesClipVertex = isVertex && writesClipVertex;
         legacy.synthesizesLegacyClipPlanes =
-            appglCompatProfileEnabled() &&
-            originalVersion == 130 && !hasExplicitClipOutput;
+            appglCompatProfileEnabled() && !writesClipDistance &&
+            (isVertex ? (originalVersion == 130 || writesClipVertex)
+                      : (originalVersion == 130 && !writesClipVertex));
         if (isVertex) {
             legacy.attrVertex = legacy.usesFtransform ||
                                 containsIdentifier(source, "gl_Vertex");
@@ -5319,6 +5326,11 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                       SUN::kLegacyClipPlanes,
                       kSynthesizedLegacyClipPlaneCount);
         preamble.append(buf);
+        std::snprintf(buf, sizeof(buf),
+                      "uniform vec4 %s[%u];\n",
+                      SUN::kLegacyClipPlanesEnabled,
+                      kSynthesizedLegacyClipPlaneCount);
+        preamble.append(buf);
     }
 
     // 5b. fw¹⁹ — legacy attribute declarations (vertex stage only).
@@ -5812,6 +5824,11 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     if (legacy.synthesizesLegacyClipPlanes &&
         replaceCodeFunctionIdentifier(
             result.source, "main", "appgl_LegacyClipMain")) {
+        // The clip vertex is appgl_ClipVertex (the bridged gl_ClipVertex, eye
+        // coordinates) when the shader writes it, else gl_Position; the planes
+        // are the enabled subset so a disabled plane never clips.
+        const char* clipVertex =
+            legacy.writesClipVertex ? "appgl_ClipVertex" : "gl_Position";
         result.source.append("\nvoid main() {\n");
         result.source.append("    appgl_LegacyClipMain();\n");
         for (unsigned int i = 0;
@@ -5819,8 +5836,10 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
              ++i) {
             result.source.append("    gl_ClipDistance[")
                 .append(std::to_string(i))
-                .append("] = dot(gl_Position, ")
-                .append(SUN::kLegacyClipPlanes)
+                .append("] = dot(")
+                .append(clipVertex)
+                .append(", ")
+                .append(SUN::kLegacyClipPlanesEnabled)
                 .append("[")
                 .append(std::to_string(i))
                 .append("]);\n");
