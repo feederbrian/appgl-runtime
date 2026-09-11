@@ -151,6 +151,10 @@ bool isSRGBTextureFormat(GLenum internalFormat) {
            internalFormat == GL_SRGB8_ALPHA8 ||
            internalFormat == GL_SRGB ||
            internalFormat == GL_SRGB_ALPHA ||
+           internalFormat == GL_SLUMINANCE ||
+           internalFormat == GL_SLUMINANCE8 ||
+           internalFormat == GL_SLUMINANCE_ALPHA ||
+           internalFormat == GL_SLUMINANCE8_ALPHA8 ||
            internalFormat == GL_COMPRESSED_SRGB ||
            internalFormat == GL_COMPRESSED_SRGB_ALPHA ||
            internalFormat == GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR ||
