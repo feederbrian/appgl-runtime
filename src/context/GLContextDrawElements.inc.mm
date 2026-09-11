@@ -548,6 +548,26 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                 program->geometrySpirv,
                 &program->geometryReflection, *program);
             appgl::EmulatedDraw priorStage;
+            // The emulated stages run on the CPU against program.uniformValues, so the
+            // synthesized fixed-function uniforms (matrices, two-side, the enabled clip
+            // planes) are pushed BEFORE any of them runs — tessellation first when the
+            // program has it, then the geometry stage; the pass-through's own push comes
+            // after, which left a program's first emulated draw reading zeros.
+            {
+                std::uint8_t emulClipMask = 0;
+                for (unsigned int i = 0; i < impl_->clipPlanes.size(); ++i) {
+                    if (impl_->state->isEnabled(GL_CLIP_PLANE0 + i)) {
+                        emulClipMask |= static_cast<std::uint8_t>(1u << i);
+                    }
+                }
+                if (pushSynthesizedMatrixUniforms(
+                        *program, impl_->matrixState,
+                        impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                        0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
+                        &impl_->clipPlanes, emulClipMask)) {
+                    program->markUniformsDirty();
+                }
+            }
             const bool hasTess = program->tessellationEmulated ||
                                  program->tessellationInterpreted;
             if (hasTess) {

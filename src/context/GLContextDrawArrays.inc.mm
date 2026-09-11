@@ -804,6 +804,23 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     tessEmulProgram->tessEvalSpirv,
                     &tessEmulProgram->tessEvalAsComputeReflection, *tessEmulProgram);
             }
+            // Tessellation-only emulation: same rule, the CPU stages read program.uniformValues,
+            // so the synthesized fixed-function uniforms are pushed before they run.
+            {
+                std::uint8_t emulClipMask = 0;
+                for (unsigned int i = 0; i < impl_->clipPlanes.size(); ++i) {
+                    if (impl_->state->isEnabled(GL_CLIP_PLANE0 + i)) {
+                        emulClipMask |= static_cast<std::uint8_t>(1u << i);
+                    }
+                }
+                if (pushSynthesizedMatrixUniforms(
+                        *tessEmulProgram, impl_->matrixState,
+                        impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                        0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
+                        &impl_->clipPlanes, emulClipMask)) {
+                    tessEmulProgram->markUniformsDirty();
+                }
+            }
             appgl::EmulatedDraw ted = appgl::emulateTessellationDraw(
                 *tessEmulProgram, *tvao, *impl_->objects, *impl_->state,
                 mode, count,
@@ -1008,6 +1025,26 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             // with "expected [1,1,1,1] found [0,0,0,0]" at odd indices
             // where the GS's `+1` pass-through modification didn't run).
             appgl::EmulatedDraw priorStage;
+            // The emulated stages run on the CPU against program.uniformValues, so the
+            // synthesized fixed-function uniforms (matrices, two-side, the enabled clip
+            // planes) are pushed BEFORE any of them runs — tessellation first when the
+            // program has it, then the geometry stage; the pass-through's own push comes
+            // after, which left a program's first emulated draw reading zeros.
+            {
+                std::uint8_t emulClipMask = 0;
+                for (unsigned int i = 0; i < impl_->clipPlanes.size(); ++i) {
+                    if (impl_->state->isEnabled(GL_CLIP_PLANE0 + i)) {
+                        emulClipMask |= static_cast<std::uint8_t>(1u << i);
+                    }
+                }
+                if (pushSynthesizedMatrixUniforms(
+                        *emulProgram, impl_->matrixState,
+                        impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                        0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
+                        &impl_->clipPlanes, emulClipMask)) {
+                    emulProgram->markUniformsDirty();
+                }
+            }
             const bool hasTess = emulProgram->tessellationEmulated ||
                                  emulProgram->tessellationInterpreted;
             if (hasTess) {
@@ -1043,25 +1080,6 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 if (!priorStage.ok && !priorStage.diagnostic.empty()) {
                     APPGL_LOG(SHADER, @"drawArrays tess+GS: tess-emul: %s",
                               priorStage.diagnostic.c_str());
-                }
-            }
-            // The emulated stages run on the CPU against program.uniformValues, so the
-            // synthesized fixed-function uniforms (matrices, two-side, the enabled clip
-            // planes) must be pushed BEFORE they run; the pass-through's own push comes
-            // after, which left a program's first emulated draw reading zeros.
-            {
-                std::uint8_t emulClipMask = 0;
-                for (unsigned int i = 0; i < impl_->clipPlanes.size(); ++i) {
-                    if (impl_->state->isEnabled(GL_CLIP_PLANE0 + i)) {
-                        emulClipMask |= static_cast<std::uint8_t>(1u << i);
-                    }
-                }
-                if (pushSynthesizedMatrixUniforms(
-                        *emulProgram, impl_->matrixState,
-                        impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
-                        0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
-                        &impl_->clipPlanes, emulClipMask)) {
-                    emulProgram->markUniformsDirty();
                 }
             }
             appgl::EmulatedDraw ed = appgl::emulateGeometryDraw(
@@ -3536,6 +3554,23 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
         const GLuint vaoName = impl_->state->boundVertexArray();
         GLVertexArrayObject* tvao = (vaoName != 0) ? impl_->objects->vertexArrays().get(vaoName) : nullptr;
         if (tvao != nullptr) {
+            // Tessellation-only emulation: same rule, the CPU stages read program.uniformValues,
+            // so the synthesized fixed-function uniforms are pushed before they run.
+            {
+                std::uint8_t emulClipMask = 0;
+                for (unsigned int i = 0; i < impl_->clipPlanes.size(); ++i) {
+                    if (impl_->state->isEnabled(GL_CLIP_PLANE0 + i)) {
+                        emulClipMask |= static_cast<std::uint8_t>(1u << i);
+                    }
+                }
+                if (pushSynthesizedMatrixUniforms(
+                        *program, impl_->matrixState,
+                        impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                        0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
+                        &impl_->clipPlanes, emulClipMask)) {
+                    program->markUniformsDirty();
+                }
+            }
             appgl::EmulatedDraw ted = appgl::emulateTessellationDraw(
                 *program, *tvao, *impl_->objects, *impl_->state,
                 mode, count, first, /*elementIndices=*/nullptr,
@@ -3558,7 +3593,8 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
         if (vao != nullptr) {
             // The emulated stages run on the CPU against program.uniformValues, so the
             // synthesized fixed-function uniforms (matrices, two-side, the enabled clip
-            // planes) must be pushed BEFORE they run; the pass-through's own push comes
+            // planes) are pushed BEFORE any of them runs — tessellation first when the
+            // program has it, then the geometry stage; the pass-through's own push comes
             // after, which left a program's first emulated draw reading zeros.
             {
                 std::uint8_t emulClipMask = 0;
