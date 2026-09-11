@@ -6742,6 +6742,50 @@ static std::string appglAlphaTestPassExpression(const std::string& alphaExpr,
     return alphaExpr + op + refLiteral;
 }
 
+// GL numbers primitives as the application issued them; Metal numbers the
+// primitives the encoder emitted. The expansion of GL_QUADS / GL_QUAD_STRIP
+// emits two triangles per quad and a GL_POLYGON becomes one fan of n-2
+// triangles, so a fragment stage reading gl_PrimitiveID [[primitive_id]] on
+// those draws sees Metal's count. Rename the hardware parameter and define
+// gl_PrimitiveID from it: halved for quads and quad strips, zero for a polygon.
+static std::string rewriteFragmentMSLForExpandedPrimitiveID(const std::string& fsMsl,
+                                                            GLenum mode,
+                                                            bool* rewritten)
+{
+    if (rewritten != nullptr) {
+        *rewritten = false;
+    }
+    const char* expr = nullptr;
+    switch (mode) {
+        case GL_QUADS:
+        case GL_QUAD_STRIP:
+            expr = "appgl_MetalPrimitiveID / 2u";
+            break;
+        case GL_POLYGON:
+            expr = "0u";
+            break;
+        default:
+            return fsMsl;
+    }
+    static const std::string kParam = "uint gl_PrimitiveID [[primitive_id]]";
+    const std::size_t paramPos = fsMsl.find(kParam);
+    if (paramPos == std::string::npos) {
+        return fsMsl;
+    }
+    std::string working = fsMsl;
+    working.replace(paramPos, kParam.size(), "uint appgl_MetalPrimitiveID [[primitive_id]]");
+    const std::size_t openParen = working.find("main0(", paramPos > 64 ? paramPos - 64 : 0);
+    const std::size_t bodyStart = openParen == std::string::npos ? std::string::npos : working.find('{', openParen);
+    if (bodyStart == std::string::npos) {
+        return fsMsl;
+    }
+    working.insert(bodyStart + 1, std::string("\n    const uint gl_PrimitiveID = ") + expr + ";");
+    if (rewritten != nullptr) {
+        *rewritten = true;
+    }
+    return working;
+}
+
 static std::string rewriteFragmentMSLForAlphaTest(const std::string& fsMsl,
                                                   GLenum func,
                                                   GLfloat ref,
@@ -8885,6 +8929,25 @@ struct MetalFrameGraph::Impl {
             if (!pointCoordFragmentMSL.empty()) {
                 info.fragmentMSL = &pointCoordFragmentMSL;
                 info.programMslVolatile = true;
+                info.metalFragmentFunction = nullptr;
+                info.metalFragmentFunctionOut = nullptr;
+            }
+        }
+        std::string expandedPrimitiveIdFragmentMSL;
+        if (hasFragmentStage &&
+            (info.mode == GL_QUADS || info.mode == GL_QUAD_STRIP ||
+             info.mode == GL_POLYGON) &&
+            info.fragmentMSL != nullptr &&
+            info.fragmentMSL->find("[[primitive_id]]") != std::string::npos) {
+            bool primitiveIdRewritten = false;
+            expandedPrimitiveIdFragmentMSL =
+                rewriteFragmentMSLForExpandedPrimitiveID(*info.fragmentMSL,
+                                                         info.mode,
+                                                         &primitiveIdRewritten);
+            if (primitiveIdRewritten) {
+                info.fragmentMSL = &expandedPrimitiveIdFragmentMSL;
+                info.programMslVolatile = true;
+                info.mslPredicateCacheValid = false;
                 info.metalFragmentFunction = nullptr;
                 info.metalFragmentFunctionOut = nullptr;
             }
