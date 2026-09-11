@@ -56845,17 +56845,14 @@ static void markDefaultFramebufferFboColorSampleYFlip(
         }
         // Whether a sampled colour texture is stored Y-flipped is a property
         // of THAT TEXTURE (was it FBO-rendered?), not of the framebuffer
-        // currently bound for drawing. The destination gate below is kept for
-        // the normalized targets only because their FB0-side consumer on the
-        // FIXED-FUNCTION draw path never reaches this function, so
-        // compensating the FBO->FBO link alone would leave the chain with one
-        // unpaired flip (measured: spec@arb_draw_buffers@fbo-mrt-new-bind).
-        // Rectangle sources have never been compensated on any path, so
-        // enabling them cannot unbalance an existing chain.
-        if (drawFboName != 0 &&
-            !textureTargetUsesUnnormalizedSampleY(*sampled)) {
-            continue;
-        }
+        // currently bound for drawing, so the compensation applies to every
+        // translated draw. An earlier destination gate limited it to FB0
+        // draws; with that gate a translated FBO->FBO draw sampled an
+        // FBO-rendered texture upside down, and a two-link chain
+        // (render -> sample into FBO -> sample into FB0) reached the window
+        // mirrored. The fixed-function path compensates independently
+        // (fixedFunctionTextureSampleYFlip), so both links of a mixed chain
+        // now flip exactly once each.
         if (storage != nullptr &&
             textureNeedsDefaultFramebufferSampleYFlip(
                 *sampled,
