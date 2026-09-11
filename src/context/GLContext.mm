@@ -36043,6 +36043,23 @@ fragment float4 appgl_bptc_readback_fs(
                      srcType == SrcType::UNorm8 || srcType == SrcType::SNorm8 ||
                      srcType == SrcType::UNorm16 || srcType == SrcType::SNorm16 ||
                      (srcType == SrcType::Packed && pf != MTLPixelFormatRGB10A2Uint));
+                // GL 4.6 §18.2.8 (Final Conversion) / ARB_color_buffer_float:
+                // a FLOAT or HALF_FLOAT destination is clamped to [0,1] when
+                // CLAMP_READ_COLOR is TRUE, or when it is FIXED_ONLY (the
+                // default) and the read buffer is fixed-point. Signed normalized
+                // buffers are fixed-point too, so a FIXED_ONLY read of an SNORM
+                // attachment loses its negative range; only CLAMP_READ_COLOR ==
+                // FALSE returns [-1,1] from it. Integer and float sources are
+                // never clamped under FIXED_ONLY.
+                const bool srcIsFixedPoint =
+                    (srcType == SrcType::UNorm8 || srcType == SrcType::SNorm8 ||
+                     srcType == SrcType::UNorm16 || srcType == SrcType::SNorm16 ||
+                     (srcType == SrcType::Packed && pf != MTLPixelFormatRGB10A2Uint &&
+                      pf != MTLPixelFormatRG11B10Float && pf != MTLPixelFormatRGB9E5Float));
+                const bool clampFloatRead =
+                    (type == GL_FLOAT || type == GL_HALF_FLOAT) &&
+                    (clampReadColorMode == GL_TRUE ||
+                     (clampReadColorMode == GL_FIXED_ONLY && srcIsFixedPoint));
                 for (std::size_t dc = 0; dc < dstComponents; ++dc) {
                     // BGR/BGRA formats swizzle component order at write time.
                     // Previously scalars wrote vals[dc] (always RGBA order)
@@ -36051,6 +36068,9 @@ fragment float4 appgl_bptc_readback_fs(
                     // R value in slot 0 (thinking it was B) and 0s at slot 2
                     // (thinking it was R).  `getComponent` handles BGR/BGRA.
                     double v = getComponent(vals, static_cast<int>(dc));
+                    if (clampFloatRead) {
+                        v = std::clamp(v, 0.0, 1.0);
+                    }
                     std::uint8_t* dstP = dstPixelBase + dc * dstBpc;
                     switch (type) {
                         case GL_FLOAT: {
