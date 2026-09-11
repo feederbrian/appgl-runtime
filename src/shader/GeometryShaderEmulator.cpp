@@ -10881,8 +10881,15 @@ std::pair<bool,bool> scanClipCullWrites(const SpirvModule& mod) {
     // point into a clip/cull region so subsequent OpStores on
     // those ids count as a write.
     std::unordered_map<std::uint32_t, std::uint32_t> chainToBuiltIn;
-    std::size_t pc = mod.funcBodyStart;
-    while (pc < mod.funcBodyEnd) {
+    // Walk EVERY function body, not just the entry point's: the runtime's
+    // SPIR-V keeps helper functions as real OpFunctionCalls (the compat
+    // rewriter's appgl_EmitVertexClipped writes gl_ClipDistance[] from one),
+    // and a write the scan misses is a clip slice cleared before the
+    // rasterizer sees it.
+    for (const auto& [funcId, fnInfo] : mod.functions) {
+    (void)funcId;
+    std::size_t pc = fnInfo.bodyStart;
+    while (pc < fnInfo.bodyEnd) {
         const std::uint32_t inst = mod.words[pc];
         const std::uint16_t opcode = static_cast<std::uint16_t>(inst & 0xFFFF);
         const std::uint16_t wc = static_cast<std::uint16_t>(inst >> 16);
@@ -10931,6 +10938,8 @@ std::pair<bool,bool> scanClipCullWrites(const SpirvModule& mod) {
             }
         }
         pc += wc;
+    
+    }
     }
     return {writeClip, writeCull};
 }
