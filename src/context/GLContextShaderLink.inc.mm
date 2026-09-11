@@ -5975,6 +5975,73 @@ bool GLContext::linkProgram(GLuint program) {
         }
         if (vsShader != nullptr) {
             const auto& src = vsShader->source;
+            // ARB_gl_spirv: a binary module has no source to scan, so the
+            // built-in vertex inputs it names in its entry-point interface
+            // (GL 4.6 Â§7.3.1 lists them under PROGRAM_INPUT) come from the
+            // module's BuiltIn decorations instead. The draw path reads the
+            // same table to keep the draw's first-vertex base on gl_VertexID.
+            std::unordered_set<std::string> moduleVertexBuiltIns;
+            if (vsShader->isSpirvBinary && !vsShader->spirv.empty()) {
+                try {
+                    spirv_cross::Compiler compiler(vsShader->spirv.data(),
+                                                   vsShader->spirv.size());
+                    // ARB_gl_spirv counts a variable as active when the entry
+                    // point's interface names it, whether or not the body reads
+                    // it, so walk that list rather than the pruned active set.
+                    spirv_cross::SmallVector<spirv_cross::VariableID> interfaceIds;
+                    const auto entryPoints = compiler.get_entry_points_and_stages();
+                    for (const auto& ep : entryPoints) {
+                        if (!vsShader->spirvEntryPoint.empty() &&
+                            ep.name != vsShader->spirvEntryPoint) {
+                            continue;
+                        }
+                        interfaceIds = compiler.get_entry_point(ep.name, ep.execution_model)
+                                           .interface_variables;
+                        break;
+                    }
+                    if (interfaceIds.empty() && !entryPoints.empty()) {
+                        interfaceIds = compiler.get_entry_point(entryPoints[0].name,
+                                                                entryPoints[0].execution_model)
+                                           .interface_variables;
+                    }
+                    for (const spirv_cross::VariableID id : interfaceIds) {
+                        if (compiler.get_storage_class(id) !=
+                                spv::StorageClassInput ||
+                            !compiler.has_decoration(id, spv::DecorationBuiltIn)) {
+                            continue;
+                        }
+                        switch (static_cast<spv::BuiltIn>(
+                            compiler.get_decoration(id, spv::DecorationBuiltIn))) {
+                            case spv::BuiltInVertexId:
+                            case spv::BuiltInVertexIndex:
+                                moduleVertexBuiltIns.insert("gl_VertexID");
+                                break;
+                            case spv::BuiltInInstanceId:
+                            case spv::BuiltInInstanceIndex:
+                                moduleVertexBuiltIns.insert("gl_InstanceID");
+                                break;
+                            case spv::BuiltInDrawIndex:
+                                moduleVertexBuiltIns.insert("gl_DrawID");
+                                break;
+                            case spv::BuiltInBaseVertex:
+                                moduleVertexBuiltIns.insert("gl_BaseVertex");
+                                break;
+                            case spv::BuiltInBaseInstance:
+                                moduleVertexBuiltIns.insert("gl_BaseInstance");
+                                break;
+                            default:
+                                break;
+                        }
+                    }
+                } catch (...) {
+                }
+            }
+            auto usesVertexBuiltIn = [&](const char* ident) {
+                if (vsShader->isSpirvBinary) {
+                    return moduleVertexBuiltIns.count(ident) != 0;
+                }
+                return sourceUsesIdent(src, ident);
+            };
             const CompatShaderRewriteResult legacyVertexView =
                 rewriteCompatShader(src, GL_VERTEX_SHADER);
             if (legacyVertexView.legacy.attrSecondaryColor) {
@@ -6028,29 +6095,29 @@ bool GLContext::linkProgram(GLuint program) {
                         0x01 /*vertex*/);
                 }
             }
-            if (sourceUsesIdent(src, "gl_VertexID")) {
+            if (usesVertexBuiltIn("gl_VertexID")) {
                 addBuiltIn(programObject->resourceInputs,
                     "gl_VertexID", GL_INT, 0x01 /*vertex*/);
                 addActiveBuiltInAttribute("gl_VertexID", GL_INT);
             }
-            if (sourceUsesIdent(src, "gl_InstanceID") ||
-                sourceUsesIdent(src, "gl_InstanceIDARB")) {
+            if (usesVertexBuiltIn("gl_InstanceID") ||
+                usesVertexBuiltIn("gl_InstanceIDARB")) {
                 addBuiltIn(programObject->resourceInputs,
                     "gl_InstanceID", GL_INT, 0x01);
                 addActiveBuiltInAttribute("gl_InstanceID", GL_INT);
             }
-            if (sourceUsesIdent(src, "gl_DrawID") ||
-                sourceUsesIdent(src, "gl_DrawIDARB")) {
+            if (usesVertexBuiltIn("gl_DrawID") ||
+                usesVertexBuiltIn("gl_DrawIDARB")) {
                 addBuiltIn(programObject->resourceInputs,
                     "gl_DrawID", GL_INT, 0x01);
             }
-            if (sourceUsesIdent(src, "gl_BaseVertex") ||
-                sourceUsesIdent(src, "gl_BaseVertexARB")) {
+            if (usesVertexBuiltIn("gl_BaseVertex") ||
+                usesVertexBuiltIn("gl_BaseVertexARB")) {
                 addBuiltIn(programObject->resourceInputs,
                     "gl_BaseVertex", GL_INT, 0x01);
             }
-            if (sourceUsesIdent(src, "gl_BaseInstance") ||
-                sourceUsesIdent(src, "gl_BaseInstanceARB")) {
+            if (usesVertexBuiltIn("gl_BaseInstance") ||
+                usesVertexBuiltIn("gl_BaseInstanceARB")) {
                 addBuiltIn(programObject->resourceInputs,
                     "gl_BaseInstance", GL_INT, 0x01);
             }
