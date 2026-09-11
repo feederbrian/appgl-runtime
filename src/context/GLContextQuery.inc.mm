@@ -2045,6 +2045,14 @@ bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
 }
 
 #elif defined(APPGL_GLCONTEXT_QUERY_TRACKING)
+namespace {
+bool isOcclusionQueryTarget(GLenum target) {
+    return target == GL_SAMPLES_PASSED ||
+           target == GL_ANY_SAMPLES_PASSED ||
+           target == GL_ANY_SAMPLES_PASSED_CONSERVATIVE;
+}
+}  // namespace
+
 void GLContext::noteQueryBegan(GLenum target) {
     const int index = activeQueryTargetIndex(target);
     if (index < 0) {
@@ -2056,6 +2064,54 @@ void GLContext::noteQueryBegan(GLenum target) {
             (std::uint64_t{1} << static_cast<std::size_t>(index));
     }
     ++count;
+    if (isOcclusionQueryTarget(target) && impl_->frameGraph != nullptr) {
+        impl_->frameGraph->beginOcclusionCounting();
+    }
+}
+
+void GLContext::noteOcclusionQueryEnded(GLQueryObject& query) {
+    if (!isOcclusionQueryTarget(query.target) || impl_->frameGraph == nullptr) {
+        return;
+    }
+    query.occlusionSlots = impl_->frameGraph->endOcclusionCounting();
+    query.occlusionPending = !query.occlusionSlots.empty();
+    if (query.occlusionPending) {
+        // The GPU count is authoritative for this scope; EndQuery's synthetic
+        // positive for an unresolved sample query must not fire.
+        query.samplesPassedResolved = true;
+    }
+}
+
+void GLContext::resolveOcclusionQueryIfPending(GLQueryObject& query) {
+    if (!query.occlusionPending) {
+        return;
+    }
+    query.occlusionPending = false;
+    std::uint64_t samples = 0;
+    if (impl_->frameGraph != nullptr &&
+        impl_->frameGraph->resolveOcclusionSlots(query.occlusionSlots, samples)) {
+        // GL 4.6 §4.2.1: SAMPLES_PASSED is the sample count; the
+        // ANY_SAMPLES_PASSED pair report a boolean.
+        query.result = query.target == GL_SAMPLES_PASSED
+            ? samples
+            : (samples != 0 ? GLuint64{1} : GLuint64{0});
+    }
+    query.occlusionSlots.clear();
+}
+
+void GLContext::discardOcclusionQuery(GLQueryObject& query) {
+    if (impl_->frameGraph == nullptr) {
+        return;
+    }
+    if (query.active && isOcclusionQueryTarget(query.target)) {
+        const std::vector<std::uint32_t> slots = impl_->frameGraph->endOcclusionCounting();
+        impl_->frameGraph->discardOcclusionSlots(slots);
+    }
+    if (query.occlusionPending) {
+        impl_->frameGraph->discardOcclusionSlots(query.occlusionSlots);
+        query.occlusionPending = false;
+    }
+    query.occlusionSlots.clear();
 }
 
 void GLContext::noteQueryEnded(GLenum target) {
@@ -2167,6 +2223,7 @@ bool GLContext::writeQueryBufferObject(GLuint id, GLuint buffer, GLenum pname, G
     auto* buf = impl_->objects->buffers().get(buffer);
     auto* q = impl_->objects->queries().get(id);
     if (!buf || !q) return false;
+    resolveOcclusionQueryIfPending(*q);
     GLuint64 raw = 0;
     switch (pname) {
         case GL_QUERY_RESULT:
@@ -2252,6 +2309,12 @@ bool GLContext::beginConditionalRender(GLuint id, GLenum mode) {
         default:
             pushError(GL_INVALID_OPERATION);
             return false;
+    }
+    // The condition is evaluated synchronously by shouldSkipDrawForConditionalRender
+    // from q->result; a GPU-counted occlusion scope must be resolved first
+    // (QUERY_WAIT semantics; waiting is permitted for the NO_WAIT modes too).
+    if (auto* pending = impl_->objects->queries().get(id); pending != nullptr) {
+        resolveOcclusionQueryIfPending(*pending);
     }
     impl_->conditionalRenderQueryId = id;
     impl_->conditionalRenderMode = mode;

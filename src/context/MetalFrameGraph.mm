@@ -8018,9 +8018,11 @@ struct MetalFrameGraph::Impl {
         activeRenderPassMsRasterizationEnabled = pendingMsRasterizationEnabled;
         noteDrawablePassOpenForSurvival(pass);  // S25 W2.1 survival (obs-only)
         probeTargetBindAtPassOpen(pass);  // S25 W2.1 TARGET-PROBE (obs-only)
+        const NSInteger occlusionOffset = armOcclusionPass(pass);
         currentRenderEncoder =
             createRetainedRenderCommandEncoder(currentCommandBuffer, pass);
         if (currentRenderEncoder != nil) {
+            armOcclusionEncoder(currentRenderEncoder, occlusionOffset);
             ++renderEncoderOpenCalls;
             noteCbEncoderPressure(1, "serial", 0);  // S25 W2.1 CB-PRESSURE PROBE
             ++renderEncoderLiveRetains;
@@ -8618,11 +8620,13 @@ struct MetalFrameGraph::Impl {
         }
 
         attachFragmentShadingRateMap(pass, info.fragmentShadingRate, colorTexture, 1);
+        const NSInteger occlusionOffset = armOcclusionPass(pass);
         id<MTLRenderCommandEncoder> encoder =
             [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
         if (encoder == nil) {
             return false;
         }
+        armOcclusionEncoder(encoder, occlusionOffset);
         [encoder setRenderPipelineState:solidColorPipelineState];
 
         if (depthFormat != MTLPixelFormatInvalid ||
@@ -17958,6 +17962,15 @@ struct MetalFrameGraph::Impl {
                 ++traceDrawableDrawsPost3D;  // tentative; a 3D landing decrements
             }
         }
+        // Occlusion scope: the batched paths record draws for parallel
+        // sub-encoders that never see the pass's visibility slot; the serial
+        // path opens its pass through openCurrentRenderEncoder, which arms it.
+        if (occlusionCountingActive &&
+            !flushingThreadedDeferredRecordBatch &&
+            !flushingLeanDirectDescriptorBatch &&
+            !flushingParallelTranslatedBatch) {
+            return encodeTranslatedDrawSerial(info);
+        }
         if (threadedDeferredRecordProfile.enabled) {
             threadedDeferredRecordProfile.recordTranslatedDraw();
             if (flushingThreadedDeferredRecordBatch) {
@@ -22829,11 +22842,13 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         }
 
         attachFragmentShadingRateMap(pass, info.fragmentShadingRate, colorTexture, 1);
+        const NSInteger occlusionOffset = armOcclusionPass(pass);
         id<MTLRenderCommandEncoder> encoder =
             [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
         if (encoder == nil) {
             return false;
         }
+        armOcclusionEncoder(encoder, occlusionOffset);
 
         id<MTLTexture> immediateTexture = info.metalTexture != nullptr
             ? (__bridge id<MTLTexture>)(info.metalTexture)
@@ -27111,9 +27126,11 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             hasPendingClear = false;
         }
 
+        const NSInteger occlusionOffset = armOcclusionPass(pass);
         id<MTLRenderCommandEncoder> enc =
             [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
         if (enc == nil) return false;
+        armOcclusionEncoder(enc, occlusionOffset);
 
         // Viewport + scissor. Metal's viewport origin is top-left;
         // GL's is bottom-left. The existing translated-draw path
@@ -27699,8 +27716,10 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                 rpd.stencilAttachment.storeAction = MTLStoreActionStore;
             }
         }
+        const NSInteger occlusionOffset = armOcclusionPass(rpd);
         id<MTLRenderCommandEncoder> renc =
             [rcmd renderCommandEncoderWithDescriptor:rpd];
+        armOcclusionEncoder(renc, occlusionOffset);
         if (renc == nil) {
             info.diagnostic = "render encoder alloc failed";
             return false;
@@ -29790,6 +29809,124 @@ private:
     // ADV-4: reusable render pass descriptor. Avoids allocating a fresh
     // autoreleased ObjC object at each render-pass setup site.
     MTLRenderPassDescriptor* reusablePassDescriptor = nil;
+
+public:
+    // Occlusion counting. One shared-storage buffer of kOcclusionSlotCount
+    // 8-byte counters. Each draw-route render pass opened while a scope is
+    // active takes the next slot: Metal accumulates the counter within one
+    // pass and rewrites it across passes, so two passes never share a slot.
+    // Slots are recycled only once every ended scope has been resolved or
+    // discarded, so an unread query can never have its counters reused.
+    static constexpr std::uint32_t kOcclusionSlotCount = 1u << 16;
+    bool occlusionCountingActive = false;
+    bool occlusionSlotOverflow = false;
+    id<MTLBuffer> occlusionResultBuffer = nil;
+    std::uint32_t occlusionNextSlot = 0;
+    std::uint32_t occlusionUnresolvedScopes = 0;
+    std::vector<std::uint32_t> occlusionScopeSlots;
+
+    // Attach the visibility buffer to a draw-route pass about to be opened
+    // and reserve that pass's slot. Returns the byte offset to arm on the
+    // encoder, or -1 when no scope is active (or the slot space is spent).
+    NSInteger armOcclusionPass(MTLRenderPassDescriptor* pass) {
+        if (!occlusionCountingActive || pass == nil) {
+            return -1;
+        }
+        if (occlusionResultBuffer == nil) {
+            occlusionResultBuffer = [device
+                newBufferWithLength:static_cast<NSUInteger>(kOcclusionSlotCount) * 8u
+                            options:MTLResourceStorageModeShared];
+            if (occlusionResultBuffer == nil) {
+                occlusionSlotOverflow = true;
+                return -1;
+            }
+            std::memset(occlusionResultBuffer.contents, 0, occlusionResultBuffer.length);
+        }
+        if (occlusionNextSlot >= kOcclusionSlotCount) {
+            occlusionSlotOverflow = true;
+            return -1;
+        }
+        const std::uint32_t slot = occlusionNextSlot++;
+        pass.visibilityResultBuffer = occlusionResultBuffer;
+        occlusionScopeSlots.push_back(slot);
+        return static_cast<NSInteger>(slot) * 8;
+    }
+
+    static void armOcclusionEncoder(id<MTLRenderCommandEncoder> encoder,
+                                    NSInteger byteOffset) {
+        if (encoder == nil || byteOffset < 0) {
+            return;
+        }
+        [encoder setVisibilityResultMode:MTLVisibilityResultModeCounting
+                                  offset:static_cast<NSUInteger>(byteOffset)];
+    }
+
+    void beginOcclusionCounting() {
+        // A pass opened before the scope has no visibility buffer; close it so
+        // the first draw inside the scope opens an armed one.
+        endRenderPass();
+        if (occlusionUnresolvedScopes == 0 && occlusionResultBuffer != nil) {
+            occlusionNextSlot = 0;
+            std::memset(occlusionResultBuffer.contents, 0, occlusionResultBuffer.length);
+        }
+        occlusionScopeSlots.clear();
+        occlusionSlotOverflow = false;
+        occlusionCountingActive = true;
+    }
+
+    std::vector<std::uint32_t> endOcclusionCounting() {
+        // Close the armed pass so draws after the scope stop accumulating.
+        endRenderPass();
+        occlusionCountingActive = false;
+        std::vector<std::uint32_t> slots;
+        if (occlusionSlotOverflow) {
+            // Some passes armed slots that cannot be trusted; drain them so a
+            // later reset cannot race the GPU, and report nothing.
+            (void)finish();
+        } else {
+            slots.swap(occlusionScopeSlots);
+        }
+        occlusionScopeSlots.clear();
+        if (!slots.empty()) {
+            ++occlusionUnresolvedScopes;
+        }
+        return slots;
+    }
+
+    bool resolveOcclusionSlots(const std::vector<std::uint32_t>& slots,
+                               std::uint64_t& outSamplesPassed) {
+        outSamplesPassed = 0;
+        if (slots.empty()) {
+            return true;
+        }
+        if (occlusionResultBuffer == nil) {
+            return false;
+        }
+        // Every pass that armed a slot sits in a command buffer committed
+        // before this point; a full drain makes all their counters visible.
+        if (!finish()) {
+            return false;
+        }
+        const auto* counters =
+            static_cast<const std::uint64_t*>(occlusionResultBuffer.contents);
+        for (const std::uint32_t slot : slots) {
+            if (slot < kOcclusionSlotCount) {
+                outSamplesPassed += counters[slot];
+            }
+        }
+        if (occlusionUnresolvedScopes > 0) {
+            --occlusionUnresolvedScopes;
+        }
+        return true;
+    }
+
+    void discardOcclusionSlots(const std::vector<std::uint32_t>& slots) {
+        if (!slots.empty() && occlusionUnresolvedScopes > 0) {
+            --occlusionUnresolvedScopes;
+        }
+    }
+
+private:
 
     void resetReusablePassAttachment(MTLRenderPassAttachmentDescriptor* attachment) {
         attachment.texture = nil;
@@ -32961,6 +33098,23 @@ bool MetalFrameGraph::discardPendingFboClearsForTexture(void* tex) {
 
 bool MetalFrameGraph::materializeAllPendingFboClears() {
     return impl_->materializeAllPendingFboClears();
+}
+
+void MetalFrameGraph::beginOcclusionCounting() {
+    impl_->beginOcclusionCounting();
+}
+
+std::vector<std::uint32_t> MetalFrameGraph::endOcclusionCounting() {
+    return impl_->endOcclusionCounting();
+}
+
+bool MetalFrameGraph::resolveOcclusionSlots(const std::vector<std::uint32_t>& slots,
+                                            std::uint64_t& outSamplesPassed) {
+    return impl_->resolveOcclusionSlots(slots, outSamplesPassed);
+}
+
+void MetalFrameGraph::discardOcclusionSlots(const std::vector<std::uint32_t>& slots) {
+    impl_->discardOcclusionSlots(slots);
 }
 
 std::uint64_t MetalFrameGraph::openCommandBufferSubmitIndex() const {

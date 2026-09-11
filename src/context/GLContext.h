@@ -26,6 +26,7 @@ class MatrixStateMirror;
 struct GLProgramObject;
 struct GLTextureObject;
 
+struct GLQueryObject;
 class GLContext {
 public:
     enum class FramebufferTextureNameError {
@@ -692,6 +693,13 @@ public:
     const GLStateTracker& state() const;
     void noteQueryBegan(GLenum target);
     void noteQueryEnded(GLenum target);
+    // Occlusion queries: hand the GPU visibility slots a scope armed to the
+    // query object at EndQuery, resolve them (draining the GPU) the first
+    // time a result is read, and release them when the object is deleted
+    // or re-begun unread.
+    void noteOcclusionQueryEnded(GLQueryObject& query);
+    void resolveOcclusionQueryIfPending(GLQueryObject& query);
+    void discardOcclusionQuery(GLQueryObject& query);
 
     // Decision H4 extension facade: ExtensionContext exposes these instead
     // of letting modules reach through GLContext internals directly.

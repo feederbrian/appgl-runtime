@@ -2091,6 +2091,11 @@ struct GLQueryObject {
     // synthetic-positive fallback for an unresolved sample query applies
     // only then: an empty scope passed nothing.
     bool sawDrawInScope = false;
+    // Metal visibility-result slots the scope armed (one per render pass
+    // opened while the query was active). Non-empty means the GPU count
+    // supersedes the CPU credit above the first time a result is read.
+    std::vector<std::uint32_t> occlusionSlots;
+    bool occlusionPending = false;
     // GL 4.6 §22.2 — GL_TIME_ELAPSED / GL_TIMESTAMP record CPU clock
     // nanoseconds between BeginQuery and EndQuery. CTS
     // `direct_state_access.queries_functional` expects EndQuery on a

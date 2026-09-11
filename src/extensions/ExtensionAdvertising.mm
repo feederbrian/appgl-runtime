@@ -450,6 +450,16 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-texture-stencil8",
             "APPGL_ADVERTISE_ARB_TEXTURE_STENCIL8",
             true),
+        resolveAdvertisingFlag(
+            "GL_ARB_occlusion_query",
+            "advertise-arb-occlusion-query",
+            "APPGL_ADVERTISE_ARB_OCCLUSION_QUERY",
+            true),
+        resolveAdvertisingFlag(
+            "GL_ARB_occlusion_query2",
+            "advertise-arb-occlusion-query2",
+            "APPGL_ADVERTISE_ARB_OCCLUSION_QUERY2",
+            true),
     }};
     return snapshot;
 }

@@ -9464,6 +9464,12 @@ void APIENTRY glBeginQueryIndexed(GLenum target, GLuint index, GLuint id) {
         return;
     }
     auto* query = context->objects().queries().get(id);
+    if (query == nullptr && id != 0 && appglCompatProfileEnabled()) {
+        // Compatibility profile: an unused or deleted name creates the object
+        // (see glBeginQuery).
+        query = context->objects().queries().insertAt(id);
+        context->objects().queries().bumpNextIdBeyond(id);
+    }
     if (query == nullptr) {
         recordValidationError(context, "glBeginQueryIndexed", GL_INVALID_OPERATION,
                               "query id is not a valid query object");
@@ -9488,7 +9494,12 @@ void APIENTRY glBeginQueryIndexed(GLenum target, GLuint index, GLuint id) {
     bool collision = false;
     context->objects().queries().forEach(
         [target, index, id, &collision](GLuint otherId, GLQueryObject& q) {
-            if (q.active && q.target == target && q.index == index && otherId != id) {
+            if (q.active && q.index == index && otherId != id &&
+                (q.target == target ||
+                 ((q.target == GL_SAMPLES_PASSED || q.target == GL_ANY_SAMPLES_PASSED ||
+                   q.target == GL_ANY_SAMPLES_PASSED_CONSERVATIVE) &&
+                  (target == GL_SAMPLES_PASSED || target == GL_ANY_SAMPLES_PASSED ||
+                   target == GL_ANY_SAMPLES_PASSED_CONSERVATIVE)))) {
                 collision = true;
             }
         });
@@ -9497,6 +9508,7 @@ void APIENTRY glBeginQueryIndexed(GLenum target, GLuint index, GLuint id) {
                               "another query of this target/index is already active");
         return;
     }
+    context->discardOcclusionQuery(*query);
     query->instantiated = true;
     query->boundTarget = target;
     query->target = target;
@@ -9536,6 +9548,7 @@ void APIENTRY glEndQueryIndexed(GLenum target, GLuint index) {
             if (q.active && q.target == target && q.index == index) {
                 q.active = false;
                 context->noteQueryEnded(q.target);
+                context->noteOcclusionQueryEnded(q);
                 switch (q.target) {
                     case GL_PRIMITIVES_GENERATED:
                     case GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN:

@@ -3299,8 +3299,11 @@ static void APIENTRY glDeleteQueries(GLsizei n, const GLuint* ids) {
     }
     for (GLsizei index = 0; index < n; ++index) {
         if (auto* query = context->objects().queries().get(ids[index]);
-            query != nullptr && query->active) {
-            context->noteQueryEnded(query->target);
+            query != nullptr) {
+            context->discardOcclusionQuery(*query);
+            if (query->active) {
+                context->noteQueryEnded(query->target);
+            }
         }
         context->objects().queries().erase(ids[index]);
     }
@@ -3327,6 +3330,19 @@ static GLboolean APIENTRY glIsQuery(GLuint id) {
 // fixed-function stages we don't support (tessellation) must be
 // rejected with INVALID_ENUM per
 // `KHR-GL46.pipeline_statistics_query_tests_ARB.api_coverage_unsupported_calls`.
+// GL 4.6 §4.2.1 / ARB_occlusion_query2: the three occlusion targets form one
+// group — starting any of them while another is active is INVALID_OPERATION.
+static bool isOcclusionGroupTarget(GLenum target) {
+    return target == GL_SAMPLES_PASSED ||
+           target == GL_ANY_SAMPLES_PASSED ||
+           target == GL_ANY_SAMPLES_PASSED_CONSERVATIVE;
+}
+
+static bool queryTargetsConflict(GLenum activeTarget, GLenum newTarget) {
+    return activeTarget == newTarget ||
+           (isOcclusionGroupTarget(activeTarget) && isOcclusionGroupTarget(newTarget));
+}
+
 static bool isSupportedQueryTarget(GLenum target) {
     switch (target) {
         case GL_SAMPLES_PASSED:
@@ -3382,6 +3398,13 @@ static void APIENTRY glBeginQuery(GLenum target, GLuint id) {
         return;
     }
     auto* query = context->objects().queries().get(id);
+    if (query == nullptr && id != 0 && appglCompatProfileEnabled()) {
+        // Compatibility profile (and ARB_occlusion_query): BeginQuery on a name
+        // that is unused or was deleted creates the object, as Mesa does;
+        // arb_occlusion_query2/render begins on names it has just deleted.
+        query = context->objects().queries().insertAt(id);
+        context->objects().queries().bumpNextIdBeyond(id);
+    }
     if (query == nullptr) {
         context->pushError(GL_INVALID_OPERATION, "glBeginQuery", "query id is not a valid query object");
         return;
@@ -3402,7 +3425,8 @@ static void APIENTRY glBeginQuery(GLenum target, GLuint id) {
     bool collision = false;
     context->objects().queries().forEach(
         [target, id, &collision](GLuint otherId, GLQueryObject& q) {
-            if (q.active && q.target == target && q.index == 0 && otherId != id) {
+            if (q.active && q.index == 0 && otherId != id &&
+                queryTargetsConflict(q.target, target)) {
                 collision = true;
             }
         });
@@ -3416,6 +3440,9 @@ static void APIENTRY glBeginQuery(GLenum target, GLuint id) {
                            "this query object is already active");
         return;
     }
+    // A scope that ended but was never read holds GPU slots; release them
+    // before the result is reset.
+    context->discardOcclusionQuery(*query);
     // First bind "instantiates" a glGenQueries-reserved name.
     query->instantiated = true;
     query->boundTarget = target;
@@ -3455,6 +3482,7 @@ static void APIENTRY glEndQuery(GLenum target) {
         if (query.active && query.target == target && query.index == 0) {
             query.active = false;
             context->noteQueryEnded(query.target);
+            context->noteOcclusionQueryEnded(query);
             // Preserve the accumulated result that draw-time hooks
             // produced while the query was active. For query
             // targets the driver doesn't implement yet:
@@ -3575,9 +3603,24 @@ static void APIENTRY glGetQueryObjectiv(GLuint id, GLenum pname, GLint* params) 
         return;
     }
     auto* query = context->objects().queries().get(id);
-    if (query == nullptr) {
+    if (query == nullptr || !query->instantiated) {
+        // GL 4.6 §4.2.1: id is not the name of a query object (never bound
+        // by BeginQuery, or deleted) — INVALID_OPERATION, and params untouched
+        // except for the zero the caller-visible contract here always wrote.
+        context->pushError(GL_INVALID_OPERATION, "glGetQueryObject",
+                           "id is not the name of a query object");
         *params = 0;
         return;
+    }
+    if (query->active) {
+        // GL 4.6 §4.2.1: the object is currently active — every pname is an
+        // INVALID_OPERATION (arb_occlusion_query conform: BeginIn/GetObj*).
+        context->pushError(GL_INVALID_OPERATION, "glGetQueryObject",
+                           "query object is currently active");
+        return;
+    }
+    if (pname != GL_QUERY_RESULT_AVAILABLE && pname != GL_QUERY_TARGET) {
+        context->resolveOcclusionQueryIfPending(*query);
     }
     if (pname == GL_QUERY_RESULT_AVAILABLE) {
         *params = query->active ? GL_FALSE : GL_TRUE;
@@ -3605,9 +3648,24 @@ static void APIENTRY glGetQueryObjectuiv(GLuint id, GLenum pname, GLuint* params
         return;
     }
     auto* query = context->objects().queries().get(id);
-    if (query == nullptr) {
+    if (query == nullptr || !query->instantiated) {
+        // GL 4.6 §4.2.1: id is not the name of a query object (never bound
+        // by BeginQuery, or deleted) — INVALID_OPERATION, and params untouched
+        // except for the zero the caller-visible contract here always wrote.
+        context->pushError(GL_INVALID_OPERATION, "glGetQueryObject",
+                           "id is not the name of a query object");
         *params = 0;
         return;
+    }
+    if (query->active) {
+        // GL 4.6 §4.2.1: the object is currently active — every pname is an
+        // INVALID_OPERATION (arb_occlusion_query conform: BeginIn/GetObj*).
+        context->pushError(GL_INVALID_OPERATION, "glGetQueryObject",
+                           "query object is currently active");
+        return;
+    }
+    if (pname != GL_QUERY_RESULT_AVAILABLE && pname != GL_QUERY_TARGET) {
+        context->resolveOcclusionQueryIfPending(*query);
     }
     if (pname == GL_QUERY_RESULT_AVAILABLE) {
         *params = query->active ? GL_FALSE : GL_TRUE;
@@ -3635,9 +3693,24 @@ static void APIENTRY glGetQueryObjecti64v(GLuint id, GLenum pname, GLint64* para
         return;
     }
     auto* query = context->objects().queries().get(id);
-    if (query == nullptr) {
+    if (query == nullptr || !query->instantiated) {
+        // GL 4.6 §4.2.1: id is not the name of a query object (never bound
+        // by BeginQuery, or deleted) — INVALID_OPERATION, and params untouched
+        // except for the zero the caller-visible contract here always wrote.
+        context->pushError(GL_INVALID_OPERATION, "glGetQueryObject",
+                           "id is not the name of a query object");
         *params = 0;
         return;
+    }
+    if (query->active) {
+        // GL 4.6 §4.2.1: the object is currently active — every pname is an
+        // INVALID_OPERATION (arb_occlusion_query conform: BeginIn/GetObj*).
+        context->pushError(GL_INVALID_OPERATION, "glGetQueryObject",
+                           "query object is currently active");
+        return;
+    }
+    if (pname != GL_QUERY_RESULT_AVAILABLE && pname != GL_QUERY_TARGET) {
+        context->resolveOcclusionQueryIfPending(*query);
     }
     if (pname == GL_QUERY_RESULT_AVAILABLE) {
         *params = query->active ? GL_FALSE : GL_TRUE;
@@ -3665,9 +3738,24 @@ static void APIENTRY glGetQueryObjectui64v(GLuint id, GLenum pname, GLuint64* pa
         return;
     }
     auto* query = context->objects().queries().get(id);
-    if (query == nullptr) {
+    if (query == nullptr || !query->instantiated) {
+        // GL 4.6 §4.2.1: id is not the name of a query object (never bound
+        // by BeginQuery, or deleted) — INVALID_OPERATION, and params untouched
+        // except for the zero the caller-visible contract here always wrote.
+        context->pushError(GL_INVALID_OPERATION, "glGetQueryObject",
+                           "id is not the name of a query object");
         *params = 0;
         return;
+    }
+    if (query->active) {
+        // GL 4.6 §4.2.1: the object is currently active — every pname is an
+        // INVALID_OPERATION (arb_occlusion_query conform: BeginIn/GetObj*).
+        context->pushError(GL_INVALID_OPERATION, "glGetQueryObject",
+                           "query object is currently active");
+        return;
+    }
+    if (pname != GL_QUERY_RESULT_AVAILABLE && pname != GL_QUERY_TARGET) {
+        context->resolveOcclusionQueryIfPending(*query);
     }
     if (pname == GL_QUERY_RESULT_AVAILABLE) {
         *params = query->active ? GL_FALSE : GL_TRUE;

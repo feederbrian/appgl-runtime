@@ -1505,6 +1505,21 @@ public:
     // glBlitFramebuffer): land every deferred clear. No-op when the
     // registry is empty or folding is disabled.
     bool materializeAllPendingFboClears();
+    // Occlusion queries (GL_SAMPLES_PASSED family) on Metal visibility
+    // result buffers. beginOcclusionCounting() closes the open render pass
+    // and makes every draw-route render pass opened afterwards accumulate
+    // its passing samples into a fresh 8-byte slot; endOcclusionCounting()
+    // closes the pass again and hands back the slots that scope armed;
+    // resolveOcclusionSlots() drains outstanding GPU work and sums them;
+    // discardOcclusionSlots() releases a scope that will never be read.
+    // Internal passes (clears, blits, resolves, mipmap generation) never
+    // arm a slot, so they contribute nothing — GL 4.6 §4.2.1 counts samples
+    // from rasterised primitives only.
+    void beginOcclusionCounting();
+    std::vector<std::uint32_t> endOcclusionCounting();
+    bool resolveOcclusionSlots(const std::vector<std::uint32_t>& slots,
+                               std::uint64_t& outSamplesPassed);
+    void discardOcclusionSlots(const std::vector<std::uint32_t>& slots);
     // S24 rename-on-write hazard watermarks: a live-pointer buffer bind
     // stamps openCommandBufferSubmitIndex(); a later CPU write while
     // that index exceeds completedCommandBufferWatermark() must rename.
