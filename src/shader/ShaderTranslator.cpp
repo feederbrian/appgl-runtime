@@ -11384,7 +11384,10 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             // rendered renderbuffer; the shader's texelFetch coordinate
             // must be GL-space before the write happens.
             const auto& execModes = compiler.get_execution_mode_bitset();
-            const bool originUpperLeft = options.fragmentCoordOriginUpperLeft;
+            const bool originUpperLeft =
+                options.fragmentCoordOriginFromModule
+                    ? execModes.get(spv::ExecutionModeOriginUpperLeft)
+                    : options.fragmentCoordOriginUpperLeft;
             const bool pixelCenterInteger =
                 execModes.get(spv::ExecutionModePixelCenterInteger);
             if (!originUpperLeft) {

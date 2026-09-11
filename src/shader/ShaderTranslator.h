@@ -324,6 +324,13 @@ struct TranslatorOptions {
     // execution mode as the GL convention authority.
     bool fragmentCoordOriginUpperLeft = false;
 
+    // ARB_gl_spirv: a module loaded through glShaderBinary was not
+    // produced by the glslang Vulkan target, so its OriginUpperLeft /
+    // OriginLowerLeft execution mode is the only authority for the
+    // gl_FragCoord origin. Set for binary stages; the source scan that
+    // fills fragmentCoordOriginUpperLeft has no source to read there.
+    bool fragmentCoordOriginFromModule = false;
+
     // Phase 3B.5 [metal-tess-TF]: per-patch control-point count to plumb
     // into SPIRV-Cross's TES compilation so the emitted
     //   gl_in = &spvIn[gl_PrimitiveID * N];

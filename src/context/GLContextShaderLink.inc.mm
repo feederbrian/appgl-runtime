@@ -7732,6 +7732,11 @@ bool GLContext::linkProgram(GLuint program) {
         }
         options.spirvEntryPointName = stage->spirvEntryPoint;
         options.specializationConstants = stage->spirvSpecializationConstants;
+        // The module's OriginUpperLeft / OriginLowerLeft execution mode is
+        // the gl_FragCoord origin authority for a binary stage; the GLSL
+        // source scan that fills fragmentCoordOriginUpperLeft has no
+        // source to read.
+        options.fragmentCoordOriginFromModule = true;
     };
 
     auto spirvEntryPointNameFor = [](const GLShaderObject* stage)
