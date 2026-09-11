@@ -3162,6 +3162,42 @@ static std::string fragmentMslWithFlatColorInputs(const std::string& msl,
     return out;
 }
 
+// MSL gives integer-typed fragment inputs flat interpolation by construction
+// and SPIRV-Cross writes them without a `flat` attribute (`int vertex_id
+// [[user(locn0)]]`), so a stage-in member of integer type is a flat input the
+// "flat]]" scan cannot see. Scalar and vector int/uint/short/ushort/char/uchar
+// members of the fragment stage-in struct count.
+static bool fragmentMslHasIntegerStageInputs(const std::string& msl) {
+    const std::size_t structPos = msl.find("struct main0_in");
+    if (structPos == std::string::npos) {
+        return false;
+    }
+    const std::size_t end = msl.find("};", structPos);
+    std::size_t pos = msl.find('\n', structPos);
+    while (pos != std::string::npos && pos < end) {
+        std::size_t lineEnd = msl.find('\n', pos + 1);
+        if (lineEnd == std::string::npos || lineEnd > end) {
+            lineEnd = end;
+        }
+        std::string_view line(msl.data() + pos + 1, lineEnd - pos - 1);
+        const std::size_t first = line.find_first_not_of(" \t");
+        if (first != std::string::npos && line.find("[[user(locn") != std::string::npos) {
+            std::string_view type = line.substr(first);
+            type = type.substr(0, type.find_first_of(" \t"));
+            for (const char* base : {"int", "uint", "short", "ushort", "char", "uchar"}) {
+                const std::size_t n = std::strlen(base);
+                if (type.size() >= n && type.compare(0, n, base) == 0 &&
+                    (type.size() == n ||
+                     (type.size() == n + 1 && type[n] >= '2' && type[n] <= '4'))) {
+                    return true;
+                }
+            }
+        }
+        pos = lineEnd;
+    }
+    return false;
+}
+
 static void refreshProgramMslArgumentBufferMetadata(GLProgramObject& program) {
     program.vertexMslUsesArgumentBuffer =
         mslUsesArgumentBuffer(program.vertexMSL);
@@ -3176,7 +3212,8 @@ static void refreshProgramMslArgumentBufferMetadata(GLProgramObject& program) {
     program.fragmentMslUsesFragCoordParams =
         mslContains(program.fragmentMSL, "_appgl_FragCoordParams");
     program.fragmentMslHasFlatInputs =
-        mslContains(program.fragmentMSL, "flat]]");
+        mslContains(program.fragmentMSL, "flat]]") ||
+        fragmentMslHasIntegerStageInputs(program.fragmentMSL);
     program.fragmentMSLFlatColors.clear();
     if (program.fragmentColorInputsShadeModelControlled ||
         program.fragmentSecondaryColorInputsShadeModelControlled) {
@@ -3189,7 +3226,8 @@ static void refreshProgramMslArgumentBufferMetadata(GLProgramObject& program) {
         }
     }
     program.gsPassThroughFragmentMslHasFlatInputs =
-        mslContains(program.gsPassThroughFragmentMSL, "flat]]");
+        mslContains(program.gsPassThroughFragmentMSL, "flat]]") ||
+        fragmentMslHasIntegerStageInputs(program.gsPassThroughFragmentMSL);
     program.gsPassThroughVertexMslUsesArgumentBuffer =
         mslUsesArgumentBuffer(program.gsPassThroughVertexMSL);
     program.gsPassThroughFragmentMslUsesArgumentBuffer =
