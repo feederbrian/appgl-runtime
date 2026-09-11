@@ -2719,6 +2719,74 @@ bool containsUnqualifiedCodeIdentifier(const std::string& source,
     return false;
 }
 
+// Removes every `<type> <member>;` declaration from the gl_PerVertex block
+// redeclarations in `source` (in or out, arrayed or not). Vulkan-targeted
+// glslang has no such member, so a compat shader that lists gl_ClipVertex in
+// its block is rejected as "extra members" unless the member is carried as a
+// transport instead.
+static void stripPerVertexBlockMember(std::string& source,
+                                      std::string_view member) {
+    std::size_t pos = 0;
+    while ((pos = source.find("gl_PerVertex", pos)) != std::string::npos) {
+        const std::size_t open = source.find('{', pos);
+        if (open == std::string::npos) {
+            return;
+        }
+        const std::size_t close = source.find('}', open);
+        if (close == std::string::npos) {
+            return;
+        }
+        const std::string body = source.substr(open + 1, close - open - 1);
+        std::string rebuilt;
+        std::size_t start = 0;
+        while (start < body.size()) {
+            const std::size_t semi = body.find(';', start);
+            if (semi == std::string::npos) {
+                rebuilt.append(body, start, std::string::npos);
+                break;
+            }
+            const std::string_view statement(body.data() + start,
+                                             semi - start + 1);
+            if (!containsIdentifier(statement, member)) {
+                rebuilt.append(statement);
+            }
+            start = semi + 1;
+        }
+        source.replace(open + 1, close - open - 1, rebuilt);
+        pos = open + 1 + rebuilt.size();
+    }
+}
+
+// A stage that redeclares `out gl_PerVertex { ... }` may only write the
+// members it listed. The synthesized gl_ClipDistance[] writes need the array
+// in such a redeclaration, so add it when absent (blocks that already name
+// gl_ClipDistance, and stages without a redeclaration, are left alone).
+static void ensurePerVertexOutBlockHasClipDistance(std::string& source) {
+    std::size_t pos = 0;
+    while ((pos = source.find("gl_PerVertex", pos)) != std::string::npos) {
+        // Only `out` blocks: look back over whitespace for the storage word.
+        std::size_t q = pos;
+        while (q > 0 && (source[q - 1] == ' ' || source[q - 1] == '\t')) --q;
+        const bool isOut = q >= 3 && source.compare(q - 3, 3, "out") == 0 &&
+                           (q == 3 || !isIdentChar(source[q - 4]));
+        const std::size_t open = source.find('{', pos);
+        if (open == std::string::npos) {
+            return;
+        }
+        const std::size_t close = source.find('}', open);
+        if (close == std::string::npos) {
+            return;
+        }
+        if (isOut &&
+            !containsIdentifier(std::string_view(source.data() + open,
+                                                 close - open),
+                                "gl_ClipDistance")) {
+            source.insert(close, " float gl_ClipDistance[8]; ");
+        }
+        pos = source.find('}', open) + 1;
+    }
+}
+
 std::string legacyColorTransportName(std::string_view baseName,
                                      std::string_view destination) {
     std::string name(baseName);
@@ -4106,6 +4174,27 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         }
         legacy.usesClipVertex = containsIdentifier(source, "gl_ClipVertex");
     }
+    if (isStandardGeometryStage || isTessControl || isTessEvaluation) {
+        // GL 4.6 compat §13.5 through later vertex-processing stages: the
+        // value travels as a legacy transport (like the colours), the TCS
+        // passes it through gl_out[], and the last stage before
+        // rasterization (GS or TES) synthesizes gl_ClipDistance[] from it.
+        const bool writesClipDistance =
+            containsCodeIdentifier(result.source, "gl_ClipDistance");
+        legacy.usesClipVertexInput = containsIndexedInterfaceMemberAccess(
+            result.source, "gl_in", "gl_ClipVertex");
+        if (isTessControl) {
+            legacy.usesClipVertex = containsIndexedInterfaceMemberAccess(
+                result.source, "gl_out", "gl_ClipVertex");
+        } else {
+            legacy.writesClipVertex = containsUnqualifiedCodeIdentifier(
+                result.source, "gl_ClipVertex");
+            legacy.usesClipVertex = legacy.writesClipVertex;
+            legacy.synthesizesLegacyClipPlanes =
+                appglCompatProfileEnabled() && legacy.writesClipVertex &&
+                !writesClipDistance;
+        }
+    }
     if (isFragment) {
         legacy.fragColor = containsCodeIdentifier(result.source, "gl_FragColor");
         legacy.fragDataMax = scanFragDataMax(source);
@@ -5077,9 +5166,6 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     } else if (legacy.fragDataMax >= 0) {
         replaceIdentifier(result.source, "gl_FragData", "appgl_FragData");
     }
-    if (legacy.usesClipVertex) {
-        replaceIdentifier(result.source, "gl_ClipVertex", "appgl_ClipVertex");
-    }
     // Fog field rewrites use literal substring because the dot-suffix
     // disambiguates the boundary — `gl_Fog` alone is not a valid
     // reference in compat GLSL.
@@ -5159,6 +5245,23 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     rewriteTessControlColorOutput(legacy.usesBackSecondaryColor,
                                   "gl_BackSecondaryColor",
                                   "appgl_BackSecondaryColor");
+    // gl_ClipVertex rides the same transports: gl_in[i].gl_ClipVertex ->
+    // appgl_ClipVertexTo<Stage>[i], gl_out[i].gl_ClipVertex (TCS) ->
+    // appgl_ClipVertexToTessEvaluation[i]; the block member goes away and
+    // the plain identifier becomes the stage's own `out vec4 appgl_ClipVertex`.
+    rewriteColorInput(legacy.usesClipVertexInput,
+                      "gl_ClipVertex", "appgl_ClipVertex");
+    rewriteTessControlColorOutput(legacy.usesClipVertex,
+                                  "gl_ClipVertex", "appgl_ClipVertex");
+    if (legacy.usesClipVertex || legacy.usesClipVertexInput) {
+        stripPerVertexBlockMember(result.source, "gl_ClipVertex");
+    }
+    if (legacy.synthesizesLegacyClipPlanes && !isTessControl) {
+        ensurePerVertexOutBlockHasClipDistance(result.source);
+    }
+    if (legacy.usesClipVertex && !isTessControl) {
+        replaceIdentifier(result.source, "gl_ClipVertex", "appgl_ClipVertex");
+    }
 
     if (legacy.usesFrontColor) {
         (void)eraseGlobalStorageDeclaration(result.source, "gl_FrontColor");
@@ -5550,6 +5653,30 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         legacy.usesBackSecondaryColorInput,
         legacy.backSecondaryColorInterpolationQualifier,
         "appgl_BackSecondaryColor");
+    // gl_ClipVertex as a fifth transport (the ARB GS4 view keeps its own
+    // appgl_ClipVertexIn bridge; the fragment stage keeps 5g's `in`).
+    appendLegacyColorTransport(
+        legacy.usesClipVertex && !isArbGeometryStage,
+        legacy.usesClipVertexInput,
+        std::string(),
+        "appgl_ClipVertex");
+    if (legacy.synthesizesLegacyClipPlanes && isStandardGeometryStage) {
+        // A GS emits vertices one EmitVertex() at a time: compute the clip
+        // distances from the vertex's gl_ClipVertex right before each emit.
+        preamble.append("void appgl_EmitVertexClipped() {\n");
+        for (unsigned int i = 0; i < kSynthesizedLegacyClipPlaneCount; ++i) {
+            preamble.append("    gl_ClipDistance[")
+                .append(std::to_string(i))
+                .append("] = dot(appgl_ClipVertex, ")
+                .append(SUN::kLegacyClipPlanesEnabled)
+                .append("[")
+                .append(std::to_string(i))
+                .append("]);\n");
+        }
+        preamble.append("    EmitVertex();\n}\n");
+        replaceCodeIdentifier(result.source, "EmitVertex",
+                              "appgl_EmitVertexClipped");
+    }
     if (isFragment &&
         (legacy.usesFragmentColor || legacy.usesFragmentSecondaryColor)) {
         auto appendColorInput = [&](const std::string& qualifier,
@@ -5648,9 +5775,10 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     // pair; Metal's pipeline-state validator doesn't mind an unused
     // varying.
     if (legacy.usesClipVertex) {
-        if (isVertex) {
-            preamble.append("out vec4 appgl_ClipVertex;\n");
-        } else if (isArbGeometryStage) {
+        // The vertex / standard GS / TES declarations come from the
+        // transport helper above (base + fan-outs); the ARB GS4 view and
+        // the fragment side keep the plain bridge.
+        if (isArbGeometryStage) {
             preamble.append("out vec4 appgl_ClipVertex;\n");
         } else if (isFragment) {
             preamble.append("in vec4 appgl_ClipVertex;\n");
@@ -5821,7 +5949,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         result.source.append("}\n");
     }
 
-    if (legacy.synthesizesLegacyClipPlanes &&
+    if (legacy.synthesizesLegacyClipPlanes && !isStandardGeometryStage &&
         replaceCodeFunctionIdentifier(
             result.source, "main", "appgl_LegacyClipMain")) {
         // The clip vertex is appgl_ClipVertex (the bridged gl_ClipVertex, eye

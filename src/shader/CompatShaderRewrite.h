@@ -220,6 +220,9 @@ struct LegacyCompatUsage {
     // The VS CODE writes gl_ClipVertex (comments and strings excluded): the
     // synthesized gl_ClipDistance[] dots the bridged appgl_ClipVertex only then.
     bool writesClipVertex = false;
+    // A standard GS / TCS / TES reads `gl_in[i].gl_ClipVertex`: carried as the
+    // stage-specific `appgl_ClipVertexTo<Stage>[]` transport like the colours.
+    bool usesClipVertexInput = false;
     // GLSL 1.30 compatibility vertex shader with no explicit legacy clip
     // output. The rewriter wraps main() and emits gl_ClipDistance[] from
     // gl_Position so enabled glClipPlane state reaches Metal clipping.

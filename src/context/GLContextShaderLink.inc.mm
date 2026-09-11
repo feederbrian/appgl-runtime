@@ -1553,6 +1553,7 @@ bool GLContext::linkProgram(GLuint program) {
     programObject->linked = false;
     programObject->usesArbGeometryShader4LinkView = false;
     programObject->linkedStageBits = 0;
+    programObject->vertexClipDistanceSynthesized = false;
     programObject->ovrMultiviewNumViews = 0;
     programObject->advancedBlendSupportMask = 0;
     programObject->advancedBlendSupportAll = false;
@@ -2414,6 +2415,8 @@ bool GLContext::linkProgram(GLuint program) {
         // generate duplicate Metal [[attribute(N)]] declarations.
         const CompatShaderRewriteResult legacyVertexView =
             rewriteCompatShader(vertexShader->source, GL_VERTEX_SHADER);
+        programObject->vertexClipDistanceSynthesized =
+            legacyVertexView.legacy.synthesizesLegacyClipPlanes;
         hasCompatSynthesizedVertexAttribLocations =
             legacyVertexView.legacy.attrVertex ||
             legacyVertexView.legacy.attrNormal ||

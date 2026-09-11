@@ -10143,9 +10143,16 @@ bool detectGeometryEmulatable(GLProgramObject& program) {
     // routings (e.g. disabling combined clip/cull slice on the
     // synth VS when the cull count is ambiguous, or
     // reflecting the FS input layout).
+    // A VS whose clip distances are the compat rewriter's gl_ClipVertex
+    // synthesis has nothing the GS path must honour (the emitted clip is
+    // cleared unless the GS writes it), so it does not need the stopgap
+    // below. A GS writing its own gl_ClipDistance does NOT lift it: the CTS
+    // cull_distance functional_test_item_5 cases pair a VS cull write with
+    // such a GS and regress through the emulated path (measured 2026-09-11).
     if (programStoresClipOrCull() &&
         !program.usesArbGeometryShader4LinkView &&
-        !geometryStoresLayerOrViewport()) {
+        !geometryStoresLayerOrViewport() &&
+        !program.vertexClipDistanceSynthesized) {
         if (!program.transformFeedbackVaryingNames.empty()) {
             program.geometryEmulatedTransformFeedbackOnly = true;
         } else {

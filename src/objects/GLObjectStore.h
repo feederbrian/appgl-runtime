@@ -1406,6 +1406,10 @@ struct GLProgramObject {
     // True only for an executable whose geometry stage was produced from an
     // active GL_ARB_geometry_shader4 directive through the link-local view.
     bool usesArbGeometryShader4LinkView = false;
+    // The vertex stage's gl_ClipDistance[] is the compat rewriter's synthesis
+    // from gl_ClipVertex / the enabled planes, not a user write: an emulated
+    // GS may ignore it (the GS owns clipping) instead of refusing emulation.
+    bool vertexClipDistanceSynthesized = false;
     // Narrow override for GS programs where the VS writes clip/cull
     // distances. Those remain unsafe for the synthetic raster path, but
     // TF-configured programs still need CPU GS execution under rasterizer
