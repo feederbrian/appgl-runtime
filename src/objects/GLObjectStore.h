@@ -1319,6 +1319,14 @@ struct GLProgramObject {
     // provoking vertex, so the draw rotates primitives when they differ.
     bool fragmentMslHasFlatInputs = false;
     bool gsPassThroughFragmentMslHasFlatInputs = false;
+    // GL 4.6 compat §13.4: with a vertex shader active, glShadeModel(GL_FLAT)
+    // flat-shades the built-in colour varyings that carry no interpolation
+    // qualifier of their own. Metal fixes interpolation on the fragment input
+    // member, so the link keeps a second fragment MSL whose qualifier-less
+    // colour transports are [[flat]]; a draw under GL_FLAT selects it.
+    bool fragmentColorInputsShadeModelControlled = false;
+    bool fragmentSecondaryColorInputsShadeModelControlled = false;
+    std::string fragmentMSLFlatColors;
     // Metal-native tessellation pipeline MSL (Phase 1 of the metal-tess
     // project). Populated at link time for tess programs with SPIRV-Cross's
     // tess options forced on, so TCS is emittable as a compute kernel and
@@ -1820,6 +1828,10 @@ struct GLProgramObject {
     // relink / program-delete alongside the PSO.
     void* metalVertexFunction = nullptr;
     void* metalFragmentFunction = nullptr;
+    // The compiled fragment function of fragmentMSLFlatColors (the
+    // glShadeModel(GL_FLAT) variant); its own slot so the two variants never
+    // hand each other's function to the pipeline.
+    void* metalFragmentFunctionFlatColors = nullptr;
 
     // Phase 8X Group 4d follow-up⁴ — per-stage source hashes captured at
     // link time. Used by the pipeline-build failure path in the translated

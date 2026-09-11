@@ -219,6 +219,10 @@ struct TranslatedDrawInfo {
     // elsewhere quads and quad strips keep their last vertex under both
     // conventions, as a FALSE answer promises.
     bool quadsFollowProvokingConvention = false;
+    // glShadeModel(GL_FLAT) with a vertex shader active: the fragment MSL in
+    // use is the program's flat-colour variant (built-in colour varyings with
+    // no interpolation qualifier of their own carry [[flat]]).
+    bool shadeModelFlatColors = false;
 
     // Raw vertex buffer bytes at the attribute start offset.
     // Used as fallback when metalVertexBuffer is null (headless / no VBO).

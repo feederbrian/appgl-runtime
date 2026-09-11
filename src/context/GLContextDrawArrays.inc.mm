@@ -2093,6 +2093,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 tdi.metalFragmentFunction = program->metalFragmentFunction;
                 tdi.metalVertexFunctionOut = &program->metalVertexFunction;
                 tdi.metalFragmentFunctionOut = &program->metalFragmentFunction;
+                applyShadeModelFlatColorsVariant(tdi, *program, impl_->fixedFunctionShadeModel);
                 tdi.program = programName;
                 tdi.pipelineEmulationFragmentProgram =
                     program->pipelineEmulationFragmentProgram;
@@ -2890,6 +2891,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 tdi.metalFragmentFunction = program->metalFragmentFunction;
                 tdi.metalVertexFunctionOut = &program->metalVertexFunction;
                 tdi.metalFragmentFunctionOut = &program->metalFragmentFunction;
+                applyShadeModelFlatColorsVariant(tdi, *program, impl_->fixedFunctionShadeModel);
                 tdi.program = programName;
                 tdi.pipelineEmulationFragmentProgram =
                     program->pipelineEmulationFragmentProgram;
@@ -2992,6 +2994,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             tdi.metalFragmentFunction = program->metalFragmentFunction;
             tdi.metalVertexFunctionOut = &program->metalVertexFunction;
             tdi.metalFragmentFunctionOut = &program->metalFragmentFunction;
+            applyShadeModelFlatColorsVariant(tdi, *program, impl_->fixedFunctionShadeModel);
             tdi.program = programName;
             tdi.pipelineEmulationFragmentProgram =
                 program->pipelineEmulationFragmentProgram;
@@ -3113,6 +3116,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 tdi.metalFragmentFunction = program->metalFragmentFunction;
                 tdi.metalVertexFunctionOut = &program->metalVertexFunction;
                 tdi.metalFragmentFunctionOut = &program->metalFragmentFunction;
+                applyShadeModelFlatColorsVariant(tdi, *program, impl_->fixedFunctionShadeModel);
                 tdi.program = programName;
                 tdi.pipelineEmulationFragmentProgram =
                     program->pipelineEmulationFragmentProgram;
@@ -3265,6 +3269,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     tdi.metalFragmentFunction = program->metalFragmentFunction;
                     tdi.metalVertexFunctionOut = &program->metalVertexFunction;
                     tdi.metalFragmentFunctionOut = &program->metalFragmentFunction;
+                    applyShadeModelFlatColorsVariant(tdi, *program, impl_->fixedFunctionShadeModel);
                     // Phase 8X Group 4d follow-up⁸ — diagnostic-only
                     // program identifier used by encodeTranslatedDraw's
                     // first-draw-per-program NSLog. Non-owning, no
@@ -3920,6 +3925,7 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
             tdi.metalFragmentFunction = program->metalFragmentFunction;
             tdi.metalVertexFunctionOut = &program->metalVertexFunction;
             tdi.metalFragmentFunctionOut = &program->metalFragmentFunction;
+            applyShadeModelFlatColorsVariant(tdi, *program, impl_->fixedFunctionShadeModel);
             tdi.program = programName;
             tdi.pipelineEmulationFragmentProgram =
                 program->pipelineEmulationFragmentProgram;
@@ -4106,6 +4112,7 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                     tdi.metalFragmentFunction = program->metalFragmentFunction;
                     tdi.metalVertexFunctionOut = &program->metalVertexFunction;
                     tdi.metalFragmentFunctionOut = &program->metalFragmentFunction;
+                    applyShadeModelFlatColorsVariant(tdi, *program, impl_->fixedFunctionShadeModel);
                     // Phase 8X Group 4d follow-up⁸ — diagnostic-only
                     // program identifier used by encodeTranslatedDraw's
                     // first-draw-per-program NSLog. Non-owning, no

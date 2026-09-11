@@ -704,6 +704,7 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
                     tdi.metalFragmentFunction = program->metalFragmentFunction;
                     tdi.metalVertexFunctionOut = &program->metalVertexFunction;
                     tdi.metalFragmentFunctionOut = &program->metalFragmentFunction;
+                    applyShadeModelFlatColorsVariant(tdi, *program, impl_->fixedFunctionShadeModel);
                     tdi.program = programName;
                     tdi.pipelineEmulationFragmentProgram =
                         program->pipelineEmulationFragmentProgram;
@@ -1435,6 +1436,7 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
                 tdi.metalFragmentFunction = program->metalFragmentFunction;
                 tdi.metalVertexFunctionOut = &program->metalVertexFunction;
                 tdi.metalFragmentFunctionOut = &program->metalFragmentFunction;
+                applyShadeModelFlatColorsVariant(tdi, *program, impl_->fixedFunctionShadeModel);
                 tdi.program = programName;
                 tdi.pipelineEmulationFragmentProgram =
                     program->pipelineEmulationFragmentProgram;
@@ -1658,6 +1660,7 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
                     tdi.metalFragmentFunction = program->metalFragmentFunction;
                     tdi.metalVertexFunctionOut = &program->metalVertexFunction;
                     tdi.metalFragmentFunctionOut = &program->metalFragmentFunction;
+                    applyShadeModelFlatColorsVariant(tdi, *program, impl_->fixedFunctionShadeModel);
                     tdi.program = programName;
                     tdi.pipelineEmulationFragmentProgram =
                         program->pipelineEmulationFragmentProgram;

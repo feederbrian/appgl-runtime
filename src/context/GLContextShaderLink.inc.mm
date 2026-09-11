@@ -10859,6 +10859,23 @@ bool GLContext::linkProgram(GLuint program) {
         }
     }
 
+    // GL 4.6 compat §13.4: which built-in colour inputs of the fragment stage
+    // carry no interpolation qualifier of their own, so glShadeModel decides
+    // their interpolation (the flat-colour fragment MSL variant is built from
+    // these in refreshProgramMslArgumentBufferMetadata).
+    programObject->fragmentColorInputsShadeModelControlled = false;
+    programObject->fragmentSecondaryColorInputsShadeModelControlled = false;
+    if (fragmentShader != nullptr && !fragmentShader->isSpirvBinary) {
+        const CompatShaderRewriteResult fsShadeRewrite =
+            rewriteCompatShader(fragmentShader->source, GL_FRAGMENT_SHADER);
+        programObject->fragmentColorInputsShadeModelControlled =
+            fsShadeRewrite.legacy.usesFragmentColor &&
+            fsShadeRewrite.legacy.fragmentColorInterpolationQualifier.empty();
+        programObject->fragmentSecondaryColorInputsShadeModelControlled =
+            fsShadeRewrite.legacy.usesFragmentSecondaryColor &&
+            fsShadeRewrite.legacy.fragmentSecondaryColorInterpolationQualifier
+                .empty();
+    }
     refreshProgramMslArgumentBufferMetadata(*programObject);
 
     APPGL_LOG(SHADER, @"[GL] linkProgram: program=%u kind=%d translationOk=%d "

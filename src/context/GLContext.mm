@@ -3117,6 +3117,51 @@ static bool mslContains(const std::string& msl, const char* needle) {
     return msl.find(needle) != std::string::npos;
 }
 
+// GL 4.6 compat §13.4 (Flatshading): with a vertex shader active,
+// glShadeModel(GL_FLAT) flat-shades gl_FrontColor, gl_BackColor,
+// gl_FrontSecondaryColor and gl_BackSecondaryColor — unless the shader gave
+// them an interpolation qualifier of their own, which wins. Metal decides
+// interpolation on the fragment input member, so the program's second
+// fragment MSL adds `flat` to the qualifier-less colour transports
+// (`float4 appgl_FrontColor [[user(locnN)]]` -> `[[user(locnN), flat]]`);
+// members that already carry an interpolation attribute are left alone.
+static std::string fragmentMslWithFlatColorInputs(const std::string& msl,
+                                                  bool primary,
+                                                  bool secondary) {
+    std::string out = msl;
+    auto flatten = [&out](const char* member) {
+        const std::string decl = std::string(" ") + member + " [[user(locn";
+        std::size_t pos = 0;
+        while ((pos = out.find(decl, pos)) != std::string::npos) {
+            const std::size_t close = out.find("]]", pos);
+            if (close == std::string::npos) {
+                return;
+            }
+            const std::string attrs = out.substr(pos, close - pos);
+            const bool qualified =
+                attrs.find("flat") != std::string::npos ||
+                attrs.find("perspective") != std::string::npos ||
+                attrs.find("centroid") != std::string::npos ||
+                attrs.find("sample") != std::string::npos;
+            if (!qualified) {
+                out.insert(close, ", flat");
+                pos = close + 8;
+            } else {
+                pos = close + 2;
+            }
+        }
+    };
+    if (primary) {
+        flatten("appgl_FrontColor");
+        flatten("appgl_BackColor");
+    }
+    if (secondary) {
+        flatten("appgl_FrontSecondaryColor");
+        flatten("appgl_BackSecondaryColor");
+    }
+    return out;
+}
+
 static void refreshProgramMslArgumentBufferMetadata(GLProgramObject& program) {
     program.vertexMslUsesArgumentBuffer =
         mslUsesArgumentBuffer(program.vertexMSL);
@@ -3132,6 +3177,17 @@ static void refreshProgramMslArgumentBufferMetadata(GLProgramObject& program) {
         mslContains(program.fragmentMSL, "_appgl_FragCoordParams");
     program.fragmentMslHasFlatInputs =
         mslContains(program.fragmentMSL, "flat]]");
+    program.fragmentMSLFlatColors.clear();
+    if (program.fragmentColorInputsShadeModelControlled ||
+        program.fragmentSecondaryColorInputsShadeModelControlled) {
+        program.fragmentMSLFlatColors = fragmentMslWithFlatColorInputs(
+            program.fragmentMSL,
+            program.fragmentColorInputsShadeModelControlled,
+            program.fragmentSecondaryColorInputsShadeModelControlled);
+        if (program.fragmentMSLFlatColors == program.fragmentMSL) {
+            program.fragmentMSLFlatColors.clear();
+        }
+    }
     program.gsPassThroughFragmentMslHasFlatInputs =
         mslContains(program.gsPassThroughFragmentMSL, "flat]]");
     program.gsPassThroughVertexMslUsesArgumentBuffer =
@@ -3183,6 +3239,27 @@ static void assignTranslatedDrawProgramMsl(TranslatedDrawInfo& tdi,
         program.vertexMslHasClipControlYSignParameter;
     tdi.fragmentMslUsesFragCoordParams =
         program.fragmentMslUsesFragCoordParams;
+}
+
+// GL 4.6 compat §13.4: glShadeModel(GL_FLAT) with a vertex shader active
+// flat-shades the qualifier-less built-in colour varyings. Called after a
+// draw-info builder has assigned the program's fragment MSL and cached
+// function slots: swaps in the program's flat-colour fragment MSL, its own
+// cached-function slot, and marks the draw as having flat inputs so the
+// provoking-vertex rotation applies. The plan keys the MSL by pointer and the
+// pipeline cache by MSL text, so the variant is its own pipeline.
+static void applyShadeModelFlatColorsVariant(TranslatedDrawInfo& tdi,
+                                             GLProgramObject& program,
+                                             GLenum shadeModel) {
+    tdi.shadeModelFlatColors = false;
+    if (shadeModel != GL_FLAT || program.fragmentMSLFlatColors.empty()) {
+        return;
+    }
+    tdi.fragmentMSL = &program.fragmentMSLFlatColors;
+    tdi.fragmentHasFlatInputs = true;
+    tdi.shadeModelFlatColors = true;
+    tdi.metalFragmentFunction = program.metalFragmentFunctionFlatColors;
+    tdi.metalFragmentFunctionOut = &program.metalFragmentFunctionFlatColors;
 }
 
 struct ColdPathDiagnosticProfile {
@@ -4367,6 +4444,7 @@ static std::uint64_t phase2PlanBuildFixedStateSegmentHash(
     phase2PlanHashU64(hash, tdi.provokingVertexMode);
     phase2PlanHashU64(hash, tdi.fragmentHasFlatInputs ? 1u : 0u);
     phase2PlanHashU64(hash, tdi.quadsFollowProvokingConvention ? 1u : 0u);
+    phase2PlanHashU64(hash, tdi.shadeModelFlatColors ? 1u : 0u);
     phase2PlanHashBool(hash, tdi.clipControlYSignFixupEnabled);
     phase2PlanHashBool(hash, tdi.markColorAttachmentReadbackFlip);
     phase2PlanHashBool(hash, tdi.scissorTestEnabled);
@@ -4438,6 +4516,7 @@ static std::uint64_t phase2PlanBuildFixedStateReferenceSegmentHash(
     phase2PlanHashU64(hash, tdi.provokingVertexMode);
     phase2PlanHashU64(hash, tdi.fragmentHasFlatInputs ? 1u : 0u);
     phase2PlanHashU64(hash, tdi.quadsFollowProvokingConvention ? 1u : 0u);
+    phase2PlanHashU64(hash, tdi.shadeModelFlatColors ? 1u : 0u);
     phase2PlanHashBool(hash, tdi.clipControlYSignFixupEnabled);
     phase2PlanHashBool(hash, tdi.markColorAttachmentReadbackFlip);
     phase2PlanHashBool(hash, tdi.scissorTestEnabled);
@@ -4980,6 +5059,7 @@ struct Phase2PlanKeyMemoSignature {
     GLenum provokingVertexMode = GL_LAST_VERTEX_CONVENTION;
     bool fragmentHasFlatInputs = false;
     bool quadsFollowProvokingConvention = false;
+    bool shadeModelFlatColors = false;
     bool clipControlYSignFixupEnabled = false;
     bool markColorAttachmentReadbackFlip = false;
     bool scissorTestEnabled = false;
@@ -5120,6 +5200,7 @@ struct Phase2PlanKeyMemoSignature {
            provokingVertexMode == other.provokingVertexMode &&
            fragmentHasFlatInputs == other.fragmentHasFlatInputs &&
            quadsFollowProvokingConvention == other.quadsFollowProvokingConvention &&
+           shadeModelFlatColors == other.shadeModelFlatColors &&
                clipControlYSignFixupEnabled ==
                    other.clipControlYSignFixupEnabled &&
                markColorAttachmentReadbackFlip ==
@@ -5427,6 +5508,7 @@ static bool phase2PlanBuildKeyMemoSignature(const TranslatedDrawInfo& tdi,
     out.provokingVertexMode = tdi.provokingVertexMode;
     out.fragmentHasFlatInputs = tdi.fragmentHasFlatInputs;
     out.quadsFollowProvokingConvention = tdi.quadsFollowProvokingConvention;
+    out.shadeModelFlatColors = tdi.shadeModelFlatColors;
     out.clipControlYSignFixupEnabled = tdi.clipControlYSignFixupEnabled;
     out.markColorAttachmentReadbackFlip = tdi.markColorAttachmentReadbackFlip;
     out.scissorTestEnabled = tdi.scissorTestEnabled;
@@ -12086,6 +12168,8 @@ struct GLContext::Impl {
         object.metalVertexFunction = nullptr;
         releaseRetainedMetalObject(object.metalFragmentFunction);
         object.metalFragmentFunction = nullptr;
+        releaseRetainedMetalObject(object.metalFragmentFunctionFlatColors);
+        object.metalFragmentFunctionFlatColors = nullptr;
         releaseRetainedMetalObject(object.metalPipelineState);
         object.metalPipelineState = nullptr;
         releaseMap(object.metalPipelineStateCache);
@@ -55381,6 +55465,7 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     tdi.metalFragmentFunction = program->metalFragmentFunction;
     tdi.metalVertexFunctionOut = &program->metalVertexFunction;
     tdi.metalFragmentFunctionOut = &program->metalFragmentFunction;
+    applyShadeModelFlatColorsVariant(tdi, *program, fixedFunctionShadeModel);
     tdi.program = programName;
     tdi.pipelineEmulationFragmentProgram =
         program->pipelineEmulationFragmentProgram;
@@ -56535,6 +56620,9 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
     // metadata of its own. The pass-through fragment MSL is a rewrite of the
     // program's, so the flat inputs are the program's either way.
     tdi.fragmentHasFlatInputs = program.fragmentMslHasFlatInputs;
+    // The emulated-geometry replay keeps the program's own interpolation:
+    // glShadeModel(GL_FLAT) is not applied here (residual, recorded).
+    tdi.shadeModelFlatColors = false;
     tdi.provokingVertexMode = state->provokingVertexMode();
     tdi.quadsFollowProvokingConvention = appglAdvertiseCompatProfile();
     tdi.vertexMslUsesArgumentBuffer =
