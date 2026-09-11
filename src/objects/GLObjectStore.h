@@ -1310,6 +1310,11 @@ struct GLProgramObject {
     bool vertexMslWritesViewportArrayIndex = false;
     bool vertexMslHasClipControlYSignParameter = false;
     bool fragmentMslUsesFragCoordParams = false;
+    // The fragment stage declares flat inputs ([[flat]] / [[user(locnN), flat]]);
+    // Metal feeds them from the FIRST vertex of a primitive, GL from the
+    // provoking vertex, so the draw rotates primitives when they differ.
+    bool fragmentMslHasFlatInputs = false;
+    bool gsPassThroughFragmentMslHasFlatInputs = false;
     // Metal-native tessellation pipeline MSL (Phase 1 of the metal-tess
     // project). Populated at link time for tess programs with SPIRV-Cross's
     // tess options forced on, so TCS is emittable as a compute kernel and

@@ -3130,6 +3130,10 @@ static void refreshProgramMslArgumentBufferMetadata(GLProgramObject& program) {
         mslContains(program.vertexMSL, "_appgl_ClipControlYSign [[buffer(");
     program.fragmentMslUsesFragCoordParams =
         mslContains(program.fragmentMSL, "_appgl_FragCoordParams");
+    program.fragmentMslHasFlatInputs =
+        mslContains(program.fragmentMSL, "flat]]");
+    program.gsPassThroughFragmentMslHasFlatInputs =
+        mslContains(program.gsPassThroughFragmentMSL, "flat]]");
     program.gsPassThroughVertexMslUsesArgumentBuffer =
         mslUsesArgumentBuffer(program.gsPassThroughVertexMSL);
     program.gsPassThroughFragmentMslUsesArgumentBuffer =
@@ -3140,6 +3144,7 @@ static void assignTranslatedDrawProgramMsl(TranslatedDrawInfo& tdi,
                                            const GLProgramObject& program) {
     tdi.vertexMSL = &program.vertexMSL;
     tdi.fragmentMSL = &program.fragmentMSL;
+    tdi.fragmentHasFlatInputs = program.fragmentMslHasFlatInputs;
     tdi.fragmentOutputLocationCount = 0;
     for (const auto& output : program.resourceOutputs) {
         if (output.location < 0 || output.location >= 8) {
@@ -4359,6 +4364,9 @@ static std::uint64_t phase2PlanBuildFixedStateSegmentHash(
     phase2PlanHashU64(hash, tdi.fragmentShadingRateShaderState.combinerOp0);
     phase2PlanHashU64(hash, tdi.fragmentShadingRateShaderState.combinerOp1);
     phase2PlanHashU64(hash, tdi.clipOrigin);
+    phase2PlanHashU64(hash, tdi.provokingVertexMode);
+    phase2PlanHashU64(hash, tdi.fragmentHasFlatInputs ? 1u : 0u);
+    phase2PlanHashU64(hash, tdi.quadsFollowProvokingConvention ? 1u : 0u);
     phase2PlanHashBool(hash, tdi.clipControlYSignFixupEnabled);
     phase2PlanHashBool(hash, tdi.markColorAttachmentReadbackFlip);
     phase2PlanHashBool(hash, tdi.scissorTestEnabled);
@@ -4427,6 +4435,9 @@ static std::uint64_t phase2PlanBuildFixedStateReferenceSegmentHash(
     phase2PlanHashU64(hash, tdi.fragmentShadingRateShaderState.combinerOp0);
     phase2PlanHashU64(hash, tdi.fragmentShadingRateShaderState.combinerOp1);
     phase2PlanHashU64(hash, tdi.clipOrigin);
+    phase2PlanHashU64(hash, tdi.provokingVertexMode);
+    phase2PlanHashU64(hash, tdi.fragmentHasFlatInputs ? 1u : 0u);
+    phase2PlanHashU64(hash, tdi.quadsFollowProvokingConvention ? 1u : 0u);
     phase2PlanHashBool(hash, tdi.clipControlYSignFixupEnabled);
     phase2PlanHashBool(hash, tdi.markColorAttachmentReadbackFlip);
     phase2PlanHashBool(hash, tdi.scissorTestEnabled);
@@ -4966,6 +4977,9 @@ struct Phase2PlanKeyMemoSignature {
     std::uint32_t fragmentShadingRateCombinerOp0 = 0;
     std::uint32_t fragmentShadingRateCombinerOp1 = 0;
     GLenum clipOrigin = GL_LOWER_LEFT;
+    GLenum provokingVertexMode = GL_LAST_VERTEX_CONVENTION;
+    bool fragmentHasFlatInputs = false;
+    bool quadsFollowProvokingConvention = false;
     bool clipControlYSignFixupEnabled = false;
     bool markColorAttachmentReadbackFlip = false;
     bool scissorTestEnabled = false;
@@ -5103,6 +5117,9 @@ struct Phase2PlanKeyMemoSignature {
                fragmentShadingRateCombinerOp1 ==
                    other.fragmentShadingRateCombinerOp1 &&
                clipOrigin == other.clipOrigin &&
+           provokingVertexMode == other.provokingVertexMode &&
+           fragmentHasFlatInputs == other.fragmentHasFlatInputs &&
+           quadsFollowProvokingConvention == other.quadsFollowProvokingConvention &&
                clipControlYSignFixupEnabled ==
                    other.clipControlYSignFixupEnabled &&
                markColorAttachmentReadbackFlip ==
@@ -5407,6 +5424,9 @@ static bool phase2PlanBuildKeyMemoSignature(const TranslatedDrawInfo& tdi,
     out.fragmentShadingRateCombinerOp1 =
         tdi.fragmentShadingRateShaderState.combinerOp1;
     out.clipOrigin = tdi.clipOrigin;
+    out.provokingVertexMode = tdi.provokingVertexMode;
+    out.fragmentHasFlatInputs = tdi.fragmentHasFlatInputs;
+    out.quadsFollowProvokingConvention = tdi.quadsFollowProvokingConvention;
     out.clipControlYSignFixupEnabled = tdi.clipControlYSignFixupEnabled;
     out.markColorAttachmentReadbackFlip = tdi.markColorAttachmentReadbackFlip;
     out.scissorTestEnabled = tdi.scissorTestEnabled;
@@ -51111,6 +51131,8 @@ static void populateTranslatedDrawFixedFunctionState(
     // MetalFrameGraph's viewport-Y-flip can gate on it
     // (`GL_UPPER_LEFT` → no flip, `GL_LOWER_LEFT` → flip as before).
     tdi.clipOrigin = state.clipOrigin();
+    tdi.provokingVertexMode = state.provokingVertexMode();
+    tdi.quadsFollowProvokingConvention = appglAdvertiseCompatProfile();
     // Sprint 15 Q3-Option-B Day 8 [metal-viewport-array]: populate
     // per-index viewport array (GL 4.1 ARB_viewport_array). Bind
     // multi-viewport at the encoder when ANY indexed slot diverges
@@ -52197,6 +52219,7 @@ GLProgramObject* GLContext::Impl::resolvePipelineEmulationProgram(
                 gsProg->pipelineEmulationFragmentProgram != ppo->fragmentProgram ||
                 gsProg->fragmentMSL != fsProg->fragmentMSL;
             gsProg->fragmentMSL = fsProg->fragmentMSL;
+            gsProg->fragmentMslHasFlatInputs = fsProg->fragmentMslHasFlatInputs;
             gsProg->fragmentMslUsesArgumentBuffer =
                 fsProg->fragmentMslUsesArgumentBuffer;
             gsProg->fragmentMslUsesFragCoordParams =
@@ -52658,6 +52681,7 @@ GLProgramObject* GLContext::Impl::resolveDrawProgram(GLuint& programName) {
             bool importedFragmentUniformValues = false;
             setPipelineEmulationStageUniformSnapshot(vsProg, 4, fsProg);
             vsProg->fragmentMSL = fsProg->fragmentMSL;
+            vsProg->fragmentMslHasFlatInputs = fsProg->fragmentMslHasFlatInputs;
             vsProg->fragmentMslUsesArgumentBuffer =
                 fsProg->fragmentMslUsesArgumentBuffer;
             vsProg->fragmentMslUsesFragCoordParams =
@@ -53003,6 +53027,7 @@ GLProgramObject* GLContext::Impl::ensurePipelineTessSynthesizedProgram(
     //    pattern for non-tess pipeline-bound draws.
     if (fsProg != nullptr) {
         synth->fragmentMSL = fsProg->fragmentMSL;
+        synth->fragmentMslHasFlatInputs = fsProg->fragmentMslHasFlatInputs;
         synth->fragmentMslUsesArgumentBuffer =
             fsProg->fragmentMslUsesArgumentBuffer;
         synth->fragmentMslUsesFragCoordParams =
@@ -56424,6 +56449,10 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
             }
             program.gsPassThroughFragmentMslUsesArgumentBuffer =
                 mslUsesArgumentBuffer(program.gsPassThroughFragmentMSL);
+            // Generated after the link-time refresh: recompute the flat-input
+            // bit the provoking-vertex rotation keys on.
+            program.gsPassThroughFragmentMslHasFlatInputs =
+                mslContains(program.gsPassThroughFragmentMSL, "flat]]");
             program.gsPassThroughFragmentMSLPrimIdLoc = replayDraw.primitiveIDLocation;
             program.gsPassThroughFragmentMSLActive = true;
             // Rebuilding FS invalidates any cached pipeline state.
@@ -56456,6 +56485,12 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
         tdi.fragmentMslUsesArgumentBuffer =
             program.fragmentMslUsesArgumentBuffer;
     }
+    // Emulated-geometry replay: the reusable draw info carries no program
+    // metadata of its own. The pass-through fragment MSL is a rewrite of the
+    // program's, so the flat inputs are the program's either way.
+    tdi.fragmentHasFlatInputs = program.fragmentMslHasFlatInputs;
+    tdi.provokingVertexMode = state->provokingVertexMode();
+    tdi.quadsFollowProvokingConvention = appglAdvertiseCompatProfile();
     tdi.vertexMslUsesArgumentBuffer =
         program.gsPassThroughVertexMslUsesArgumentBuffer;
     tdi.vertexReflection = &program.gsPassThroughReflection;
@@ -57869,9 +57904,18 @@ static bool isValidDrawMode(GLenum mode) {
     }
 }
 
+// Decomposes strips, fans, loops, quads and polygons for transform-feedback
+// capture. The order within a primitive is the provoking-vertex order the
+// rasteriser uses for the same draw (GL 4.6 table 13.2; `provokeFirst` for
+// GL_FIRST_VERTEX_CONVENTION), and `quadSplitOnProvoking` selects the quad
+// diagonal through the provoking vertex that the flat-input raster path takes
+// under the last-vertex convention — so capturing and re-drawing the output
+// reproduces the original image.
 static bool buildSequentialTfCaptureIndices(GLenum mode, GLint first, GLsizei count,
                                             std::vector<std::uint32_t>& indices,
-                                            GLenum& captureTopology) {
+                                            GLenum& captureTopology,
+                                            bool provokeFirst = false,
+                                            bool quadSplitOnProvoking = false) {
     indices.clear();
     captureTopology = mode;
     if (first < 0 || count <= 0) {
@@ -57910,6 +57954,10 @@ static bool buildSequentialTfCaptureIndices(GLenum mode, GLint first, GLsizei co
                     indices.push_back(vertex(i));
                     indices.push_back(vertex(i + 1));
                     indices.push_back(vertex(i + 2));
+                } else if (provokeFirst) {
+                    indices.push_back(vertex(i));
+                    indices.push_back(vertex(i + 2));
+                    indices.push_back(vertex(i + 1));
                 } else {
                     indices.push_back(vertex(i + 1));
                     indices.push_back(vertex(i));
@@ -57922,9 +57970,15 @@ static bool buildSequentialTfCaptureIndices(GLenum mode, GLint first, GLsizei co
             captureTopology = GL_TRIANGLES;
             indices.reserve(3 * (n - 2));
             for (std::size_t i = 1; i + 1 < n; ++i) {
-                indices.push_back(vertex(0));
-                indices.push_back(vertex(i));
-                indices.push_back(vertex(i + 1));
+                if (provokeFirst) {
+                    indices.push_back(vertex(i));
+                    indices.push_back(vertex(i + 1));
+                    indices.push_back(vertex(0));
+                } else {
+                    indices.push_back(vertex(0));
+                    indices.push_back(vertex(i));
+                    indices.push_back(vertex(i + 1));
+                }
             }
             return true;
         case GL_QUADS:
@@ -57932,12 +57986,21 @@ static bool buildSequentialTfCaptureIndices(GLenum mode, GLint first, GLsizei co
             captureTopology = GL_TRIANGLES;
             indices.reserve(6 * (n / 4));
             for (std::size_t i = 0; i + 3 < n; i += 4) {
-                indices.push_back(vertex(i));
-                indices.push_back(vertex(i + 1));
-                indices.push_back(vertex(i + 2));
-                indices.push_back(vertex(i));
-                indices.push_back(vertex(i + 2));
-                indices.push_back(vertex(i + 3));
+                if (quadSplitOnProvoking) {
+                    indices.push_back(vertex(i));
+                    indices.push_back(vertex(i + 1));
+                    indices.push_back(vertex(i + 3));
+                    indices.push_back(vertex(i + 1));
+                    indices.push_back(vertex(i + 2));
+                    indices.push_back(vertex(i + 3));
+                } else {
+                    indices.push_back(vertex(i));
+                    indices.push_back(vertex(i + 1));
+                    indices.push_back(vertex(i + 2));
+                    indices.push_back(vertex(i));
+                    indices.push_back(vertex(i + 2));
+                    indices.push_back(vertex(i + 3));
+                }
             }
             return true;
         case GL_QUAD_STRIP:
@@ -57948,9 +58011,15 @@ static bool buildSequentialTfCaptureIndices(GLenum mode, GLint first, GLsizei co
                 indices.push_back(vertex(i));
                 indices.push_back(vertex(i + 1));
                 indices.push_back(vertex(i + 3));
-                indices.push_back(vertex(i));
-                indices.push_back(vertex(i + 3));
-                indices.push_back(vertex(i + 2));
+                if (quadSplitOnProvoking) {
+                    indices.push_back(vertex(i + 2));
+                    indices.push_back(vertex(i));
+                    indices.push_back(vertex(i + 3));
+                } else {
+                    indices.push_back(vertex(i));
+                    indices.push_back(vertex(i + 3));
+                    indices.push_back(vertex(i + 2));
+                }
             }
             return true;
         case GL_POLYGON:
@@ -57958,6 +58027,15 @@ static bool buildSequentialTfCaptureIndices(GLenum mode, GLint first, GLsizei co
             captureTopology = GL_TRIANGLES;
             indices.reserve(3 * (n - 2));
             for (std::size_t i = 1; i + 1 < n; ++i) {
+                // A polygon's provoking vertex is its first vertex under both
+                // conventions; under the last-vertex convention the flat-input
+                // re-draw picks the last, so capture (i, i+1, 0).
+                if (quadSplitOnProvoking) {
+                    indices.push_back(vertex(i));
+                    indices.push_back(vertex(i + 1));
+                    indices.push_back(vertex(0));
+                    continue;
+                }
                 indices.push_back(vertex(0));
                 indices.push_back(vertex(i));
                 indices.push_back(vertex(i + 1));

@@ -3463,6 +3463,13 @@ static bool translatedDrawParallelCaptureEligible(
         reason = ParallelEncodeBoundaryReason::QueryOrTransformFeedbackState;
         return false;
     }
+    if (info.fragmentHasFlatInputs) {
+        // Flat fragment inputs need the provoking-vertex rotation, which only
+        // the serial encoder's primitive expansion performs; the lean and
+        // batched encoders draw native primitives.
+        reason = ParallelEncodeBoundaryReason::TessMeshOrGeometryState;
+        return false;
+    }
     if (info.parallelEncodeTessMeshOrGeometryHazard) {
         reason = ParallelEncodeBoundaryReason::TessMeshOrGeometryState;
         return false;
@@ -13241,26 +13248,75 @@ struct MetalFrameGraph::Impl {
             }
         };
 
+        // Provoking vertex: Metal's flat inputs take the first vertex of each
+        // primitive as encoded, GL the provoking vertex (last by default).
+        // With flat fragment inputs, rotate so Metal's first is GL's provoking
+        // vertex: cyclic for triangles (winding preserved), reversed for lines.
+        const bool flatLast = info.fragmentHasFlatInputs &&
+            info.provokingVertexMode != GL_FIRST_VERTEX_CONVENTION;
+        const bool flatFirst = info.fragmentHasFlatInputs &&
+            info.provokingVertexMode == GL_FIRST_VERTEX_CONVENTION;
+        // Quads and quad strips: split through the last vertex when it is the
+        // provoking vertex — under LAST, or under FIRST when the context does
+        // not let quads follow the convention.
+        const bool quadLast = info.fragmentHasFlatInputs &&
+            (info.provokingVertexMode != GL_FIRST_VERTEX_CONVENTION ||
+             !info.quadsFollowProvokingConvention);
+        const GLsizei primCount = (info.indices != nullptr && info.indexCount > 0)
+            ? info.indexCount : info.vertexCount;
         switch (info.mode) {
             case GL_POINTS:         primitive = MTLPrimitiveTypePoint; break;
-            case GL_LINES:          primitive = MTLPrimitiveTypeLine; break;
-            case GL_LINE_STRIP:     primitive = MTLPrimitiveTypeLineStrip; break;
+            case GL_LINES: {
+                primitive = MTLPrimitiveTypeLine;
+                if (flatLast && primCount >= 2) {
+                    expandedIndices.reserve(static_cast<std::size_t>(primCount));
+                    for (GLsizei i = 0; i + 1 < primCount; i += 2) {
+                        expandedIndices.push_back(readPositional(i + 1));
+                        expandedIndices.push_back(readPositional(i));
+                    }
+                    useExpandedIndices = true;
+                }
+                break;
+            }
+            case GL_LINE_STRIP: {
+                primitive = MTLPrimitiveTypeLineStrip;
+                if (flatLast && primCount >= 2) {
+                    primitive = MTLPrimitiveTypeLine;
+                    expandedIndices.reserve(static_cast<std::size_t>(primCount - 1) * 2);
+                    for (GLsizei i = 0; i + 1 < primCount; ++i) {
+                        expandedIndices.push_back(readPositional(i + 1));
+                        expandedIndices.push_back(readPositional(i));
+                    }
+                    useExpandedIndices = true;
+                }
+                break;
+            }
             case GL_TRIANGLE_STRIP: {
                 primitive = MTLPrimitiveTypeTriangleStrip;
-                if (info.vertexData != nullptr && info.indices == nullptr &&
-                    info.metalIndexBuffer == nullptr && info.vertexCount >= 3) {
+                const bool headlessExpand = info.vertexData != nullptr && info.indices == nullptr &&
+                    info.metalIndexBuffer == nullptr && info.vertexCount >= 3;
+                if ((headlessExpand || flatLast) && primCount >= 3) {
                     primitive = MTLPrimitiveTypeTriangle;
-                    const GLsizei n = info.vertexCount;
+                    const GLsizei n = primCount;
                     expandedIndices.reserve(static_cast<std::size_t>(n - 2) * 3);
                     for (GLsizei i = 0; i + 2 < n; ++i) {
-                        if ((i & 1) == 0) {
+                        // GL strip triangle i is (i, i+1, i+2), odd ones flipped to
+                        // keep the winding; its provoking vertex is i+2 (LAST) or i
+                        // (FIRST). Cyclic rotations put that vertex first for Metal.
+                        const bool even = (i & 1) == 0;
+                        if (flatLast) {
+                            expandedIndices.push_back(readPositional(i + 2));
+                            expandedIndices.push_back(readPositional(even ? i : i + 1));
+                            expandedIndices.push_back(readPositional(even ? i + 1 : i));
+                        } else if (flatFirst && !even) {
                             expandedIndices.push_back(readPositional(i));
+                            expandedIndices.push_back(readPositional(i + 2));
                             expandedIndices.push_back(readPositional(i + 1));
                         } else {
-                            expandedIndices.push_back(readPositional(i + 1));
-                            expandedIndices.push_back(readPositional(i));
+                            expandedIndices.push_back(readPositional(even ? i : i + 1));
+                            expandedIndices.push_back(readPositional(even ? i + 1 : i));
+                            expandedIndices.push_back(readPositional(i + 2));
                         }
-                        expandedIndices.push_back(readPositional(i + 2));
                     }
                     useExpandedIndices = true;
                 }
@@ -13275,12 +13331,23 @@ struct MetalFrameGraph::Impl {
                     expandedIndices.reserve(static_cast<std::size_t>(quads) * 6);
                     for (GLsizei q = 0; q < quads; ++q) {
                         const GLsizei base = q * 4;
-                        expandedIndices.push_back(readPositional(base + 0));
-                        expandedIndices.push_back(readPositional(base + 1));
-                        expandedIndices.push_back(readPositional(base + 2));
-                        expandedIndices.push_back(readPositional(base + 0));
-                        expandedIndices.push_back(readPositional(base + 2));
-                        expandedIndices.push_back(readPositional(base + 3));
+                        if (quadLast) {
+                            // GL: the quad's provoking vertex is its fourth; split on
+                            // the 3-1 diagonal so both triangles start there.
+                            expandedIndices.push_back(readPositional(base + 3));
+                            expandedIndices.push_back(readPositional(base + 0));
+                            expandedIndices.push_back(readPositional(base + 1));
+                            expandedIndices.push_back(readPositional(base + 3));
+                            expandedIndices.push_back(readPositional(base + 1));
+                            expandedIndices.push_back(readPositional(base + 2));
+                        } else {
+                            expandedIndices.push_back(readPositional(base + 0));
+                            expandedIndices.push_back(readPositional(base + 1));
+                            expandedIndices.push_back(readPositional(base + 2));
+                            expandedIndices.push_back(readPositional(base + 0));
+                            expandedIndices.push_back(readPositional(base + 2));
+                            expandedIndices.push_back(readPositional(base + 3));
+                        }
                     }
                     useExpandedIndices = true;
                 }
@@ -13294,12 +13361,22 @@ struct MetalFrameGraph::Impl {
                     expandedIndices.reserve(
                         static_cast<std::size_t>((n - 2) / 2) * 6);
                     for (GLsizei i = 0; i + 3 < n; i += 2) {
-                        expandedIndices.push_back(readPositional(i));
-                        expandedIndices.push_back(readPositional(i + 1));
-                        expandedIndices.push_back(readPositional(i + 3));
-                        expandedIndices.push_back(readPositional(i));
-                        expandedIndices.push_back(readPositional(i + 3));
-                        expandedIndices.push_back(readPositional(i + 2));
+                        if (quadLast) {
+                            // GL: quad-strip quad i's provoking vertex is i+3.
+                            expandedIndices.push_back(readPositional(i + 3));
+                            expandedIndices.push_back(readPositional(i));
+                            expandedIndices.push_back(readPositional(i + 1));
+                            expandedIndices.push_back(readPositional(i + 3));
+                            expandedIndices.push_back(readPositional(i + 2));
+                            expandedIndices.push_back(readPositional(i));
+                        } else {
+                            expandedIndices.push_back(readPositional(i));
+                            expandedIndices.push_back(readPositional(i + 1));
+                            expandedIndices.push_back(readPositional(i + 3));
+                            expandedIndices.push_back(readPositional(i));
+                            expandedIndices.push_back(readPositional(i + 3));
+                            expandedIndices.push_back(readPositional(i + 2));
+                        }
                     }
                     useExpandedIndices = true;
                 }
@@ -13328,9 +13405,21 @@ struct MetalFrameGraph::Impl {
                 if (n >= 3) {
                     expandedIndices.reserve(static_cast<std::size_t>((n - 2) * 3));
                     for (GLsizei i = 1; i < n - 1; ++i) {
-                        expandedIndices.push_back(readPositional(0));
-                        expandedIndices.push_back(readPositional(i));
-                        expandedIndices.push_back(readPositional(i + 1));
+                        // GL fan triangle (0, i, i+1): provoking vertex i+1 (LAST) or i
+                        // (FIRST); cyclic rotations keep the winding.
+                        if (flatLast) {
+                            expandedIndices.push_back(readPositional(i + 1));
+                            expandedIndices.push_back(readPositional(0));
+                            expandedIndices.push_back(readPositional(i));
+                        } else if (flatFirst) {
+                            expandedIndices.push_back(readPositional(i));
+                            expandedIndices.push_back(readPositional(i + 1));
+                            expandedIndices.push_back(readPositional(0));
+                        } else {
+                            expandedIndices.push_back(readPositional(0));
+                            expandedIndices.push_back(readPositional(i));
+                            expandedIndices.push_back(readPositional(i + 1));
+                        }
                     }
                     useExpandedIndices = true;
                 }
@@ -13341,7 +13430,19 @@ struct MetalFrameGraph::Impl {
                 primitive = MTLPrimitiveTypeLineStrip;
                 const GLsizei n = (info.indices != nullptr && info.indexCount > 0)
                     ? info.indexCount : info.vertexCount;
-                if (n >= 2) {
+                if (n >= 2 && flatLast) {
+                    // Reversed segments, closing segment included: Metal reads the
+                    // first vertex, GL the last.
+                    primitive = MTLPrimitiveTypeLine;
+                    expandedIndices.reserve(static_cast<std::size_t>(n) * 2);
+                    for (GLsizei i = 0; i + 1 < n; ++i) {
+                        expandedIndices.push_back(readPositional(i + 1));
+                        expandedIndices.push_back(readPositional(i));
+                    }
+                    expandedIndices.push_back(readPositional(0));
+                    expandedIndices.push_back(readPositional(n - 1));
+                    useExpandedIndices = true;
+                } else if (n >= 2) {
                     expandedIndices.reserve(static_cast<std::size_t>(n + 1));
                     for (GLsizei i = 0; i < n; ++i) {
                         expandedIndices.push_back(readPositional(i));
@@ -13439,7 +13540,20 @@ struct MetalFrameGraph::Impl {
                 }
                 break;
             }
-            case GL_TRIANGLES:
+            case GL_TRIANGLES: {
+                primitive = MTLPrimitiveTypeTriangle;
+                if (flatLast && primCount >= 3) {
+                    // (a, b, c) -> (c, a, b): GL's provoking vertex c becomes Metal's first.
+                    expandedIndices.reserve(static_cast<std::size_t>(primCount));
+                    for (GLsizei i = 0; i + 2 < primCount; i += 3) {
+                        expandedIndices.push_back(readPositional(i + 2));
+                        expandedIndices.push_back(readPositional(i));
+                        expandedIndices.push_back(readPositional(i + 1));
+                    }
+                    useExpandedIndices = true;
+                }
+                break;
+            }
             default:                primitive = MTLPrimitiveTypeTriangle; break;
         }
 

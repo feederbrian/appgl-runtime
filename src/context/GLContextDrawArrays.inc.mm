@@ -1175,7 +1175,11 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             GLenum tfCaptureTopology = mode;
             const bool useTfCaptureIndices =
                 buildSequentialTfCaptureIndices(
-                    mode, first, count, tfCaptureIndices, tfCaptureTopology);
+                    mode, first, count, tfCaptureIndices, tfCaptureTopology,
+                    impl_->state->provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION,
+                    program->fragmentMslHasFlatInputs &&
+                        (impl_->state->provokingVertexMode() != GL_FIRST_VERTEX_CONVENTION ||
+                         !appglAdvertiseCompatProfile()));
             // Sprint 15 Q3-Option-B Phase 3a [metal-tf-vs]: GPU
             // compute-dispatch path. Replaces the CPU
             // `emulateVsOnlyDrawForTf` SPIR-V interpreter with a Metal
@@ -3564,7 +3568,11 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
             GLenum tfCaptureTopology = mode;
             const bool useTfCaptureIndices =
                 buildSequentialTfCaptureIndices(
-                    mode, first, count, tfCaptureIndices, tfCaptureTopology);
+                    mode, first, count, tfCaptureIndices, tfCaptureTopology,
+                    impl_->state->provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION,
+                    program->fragmentMslHasFlatInputs &&
+                        (impl_->state->provokingVertexMode() != GL_FIRST_VERTEX_CONVENTION ||
+                         !appglAdvertiseCompatProfile()));
             const auto vsTexMap = impl_->buildSampledTextureMap(
                 program->vertexSpirv,
                 &program->vertexReflection, *program);

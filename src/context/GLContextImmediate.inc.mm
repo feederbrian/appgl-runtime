@@ -5931,6 +5931,15 @@ void GLContext::endImmediate() {
     GLenum drawMode = mode;
     Matrix4 drawMvp = mvp;
     const bool flat = (impl_->fixedFunctionShadeModel == GL_FLAT);
+    // GL 4.6 table 13.2: the provoking vertex is the last vertex of each
+    // primitive, or the first under GL_FIRST_VERTEX_CONVENTION.
+    const bool provokeFirst =
+        impl_->state->provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION;
+    auto pv = [&](std::size_t first, std::size_t last) { return provokeFirst ? first : last; };
+    // Quads and quad strips follow the convention only where the context exposes
+    // QUADS_FOLLOW_PROVOKING_VERTEX_CONVENTION as TRUE; elsewhere they keep the last vertex.
+    const bool quadsFollow = appglAdvertiseCompatProfile();
+    auto pvq = [&](std::size_t first, std::size_t last) { return (provokeFirst && quadsFollow) ? first : last; };
     std::vector<Impl::ImmediateModeMaterialSnapshot> expandedMaterials;
     std::vector<ImmediateGenericAttribSnapshot> expandedGenericAttribs;
     std::vector<ImmediateNormalSnapshot> expandedNormals;
@@ -6117,8 +6126,8 @@ void GLContext::endImmediate() {
             if (flat) {
                 expanded.reserve((captured.size() / 3) * 3);
                 for (std::size_t i = 0; i + 2 < captured.size(); i += 3) {
-                    appendTriangle(captured[i + 0], captured[i + 1], captured[i + 2], captured[i + 2],
-                                   materialAt(i + 0), materialAt(i + 1), materialAt(i + 2), materialAt(i + 2));
+                    appendTriangle(captured[i + 0], captured[i + 1], captured[i + 2], captured[pv(i, i + 2)],
+                                   materialAt(i + 0), materialAt(i + 1), materialAt(i + 2), materialAt(pv(i, i + 2)));
                 }
                 drawVerts = expanded.data();
                 if (drawMaterials != nullptr) {
@@ -6132,8 +6141,8 @@ void GLContext::endImmediate() {
             if (captured.size() >= 3) {
                 expanded.reserve((captured.size() - 2) * 3);
                 for (std::size_t i = 0; i + 2 < captured.size(); ++i) {
-                    appendTriangle(captured[i + 0], captured[i + 1], captured[i + 2], captured[i + 2],
-                                   materialAt(i + 0), materialAt(i + 1), materialAt(i + 2), materialAt(i + 2));
+                    appendTriangle(captured[i + 0], captured[i + 1], captured[i + 2], captured[pv(i, i + 2)],
+                                   materialAt(i + 0), materialAt(i + 1), materialAt(i + 2), materialAt(pv(i, i + 2)));
                 }
                 drawVerts = expanded.data();
                 if (drawMaterials != nullptr) {
@@ -6147,8 +6156,8 @@ void GLContext::endImmediate() {
             if (captured.size() >= 3) {
                 expanded.reserve((captured.size() - 2) * 3);
                 for (std::size_t i = 1; i + 1 < captured.size(); ++i) {
-                    appendTriangle(captured[0], captured[i], captured[i + 1], captured[i + 1],
-                                   materialAt(0), materialAt(i), materialAt(i + 1), materialAt(i + 1));
+                    appendTriangle(captured[0], captured[i], captured[i + 1], captured[pv(i, i + 1)],
+                                   materialAt(0), materialAt(i), materialAt(i + 1), materialAt(pv(i, i + 1)));
                 }
                 drawVerts = expanded.data();
                 if (drawMaterials != nullptr) {
@@ -6179,7 +6188,7 @@ void GLContext::endImmediate() {
                         }
                         const std::size_t next = i + ((e + 1) % 4);
                         appendLine(captured[i + e], captured[next],
-                                   captured[i + 3],
+                                   captured[pvq(i, i + 3)],
                                    materialAt(i + e), materialAt(next),
                                    materialAt(i + 3));
                     }
@@ -6194,10 +6203,10 @@ void GLContext::endImmediate() {
             }
             expanded.reserve((captured.size() / 4) * 6);
             for (std::size_t i = 0; i + 3 < captured.size(); i += 4) {
-                appendTriangle(captured[i + 0], captured[i + 1], captured[i + 2], captured[i + 3],
-                               materialAt(i + 0), materialAt(i + 1), materialAt(i + 2), materialAt(i + 3));
-                appendTriangle(captured[i + 0], captured[i + 2], captured[i + 3], captured[i + 3],
-                               materialAt(i + 0), materialAt(i + 2), materialAt(i + 3), materialAt(i + 3));
+                appendTriangle(captured[i + 0], captured[i + 1], captured[i + 2], captured[pvq(i, i + 3)],
+                               materialAt(i + 0), materialAt(i + 1), materialAt(i + 2), materialAt(pvq(i, i + 3)));
+                appendTriangle(captured[i + 0], captured[i + 2], captured[i + 3], captured[pvq(i, i + 3)],
+                               materialAt(i + 0), materialAt(i + 2), materialAt(i + 3), materialAt(pvq(i, i + 3)));
             }
             drawVerts = expanded.data();
             if (drawMaterials != nullptr) {
@@ -6210,10 +6219,10 @@ void GLContext::endImmediate() {
             if (captured.size() >= 4) {
                 expanded.reserve(((captured.size() - 2) / 2) * 6);
                 for (std::size_t i = 0; i + 3 < captured.size(); i += 2) {
-                    appendTriangle(captured[i + 0], captured[i + 1], captured[i + 3], captured[i + 3],
-                                   materialAt(i + 0), materialAt(i + 1), materialAt(i + 3), materialAt(i + 3));
-                    appendTriangle(captured[i + 0], captured[i + 3], captured[i + 2], captured[i + 3],
-                                   materialAt(i + 0), materialAt(i + 3), materialAt(i + 2), materialAt(i + 3));
+                    appendTriangle(captured[i + 0], captured[i + 1], captured[i + 3], captured[pvq(i, i + 3)],
+                                   materialAt(i + 0), materialAt(i + 1), materialAt(i + 3), materialAt(pvq(i, i + 3)));
+                    appendTriangle(captured[i + 0], captured[i + 3], captured[i + 2], captured[pvq(i, i + 3)],
+                                   materialAt(i + 0), materialAt(i + 3), materialAt(i + 2), materialAt(pvq(i, i + 3)));
                 }
                 drawVerts = expanded.data();
                 if (drawMaterials != nullptr) {
@@ -6279,8 +6288,8 @@ void GLContext::endImmediate() {
             if (flat) {
                 expanded.reserve((captured.size() / 2) * 2);
                 for (std::size_t i = 0; i + 1 < captured.size(); i += 2) {
-                    appendLine(captured[i], captured[i + 1], captured[i + 1],
-                               materialAt(i), materialAt(i + 1), materialAt(i + 1));
+                    appendLine(captured[i], captured[i + 1], captured[pv(i, i + 1)],
+                               materialAt(i), materialAt(i + 1), materialAt(pv(i, i + 1)));
                 }
                 drawVerts = expanded.data();
                 if (drawMaterials != nullptr) {
@@ -6294,8 +6303,8 @@ void GLContext::endImmediate() {
             if (flat && captured.size() >= 2) {
                 expanded.reserve((captured.size() - 1) * 2);
                 for (std::size_t i = 0; i + 1 < captured.size(); ++i) {
-                    appendLine(captured[i], captured[i + 1], captured[i + 1],
-                               materialAt(i), materialAt(i + 1), materialAt(i + 1));
+                    appendLine(captured[i], captured[i + 1], captured[pv(i, i + 1)],
+                               materialAt(i), materialAt(i + 1), materialAt(pv(i, i + 1)));
                 }
                 drawVerts = expanded.data();
                 if (drawMaterials != nullptr) {
@@ -6309,11 +6318,11 @@ void GLContext::endImmediate() {
             if (captured.size() >= 2) {
                 expanded.reserve(captured.size() * 2);
                 for (std::size_t i = 0; i + 1 < captured.size(); ++i) {
-                    appendLine(captured[i], captured[i + 1], captured[i + 1],
-                               materialAt(i), materialAt(i + 1), materialAt(i + 1));
+                    appendLine(captured[i], captured[i + 1], captured[pv(i, i + 1)],
+                               materialAt(i), materialAt(i + 1), materialAt(pv(i, i + 1)));
                 }
-                appendLine(captured.back(), captured.front(), captured.front(),
-                           materialAt(captured.size() - 1), materialAt(0), materialAt(0));
+                appendLine(captured.back(), captured.front(), provokeFirst ? captured.back() : captured.front(),
+                           materialAt(captured.size() - 1), materialAt(0), materialAt(provokeFirst ? captured.size() - 1 : 0));
                 drawVerts = expanded.data();
                 if (drawMaterials != nullptr) {
                     drawMaterials = expandedMaterials.data();
@@ -10418,6 +10427,15 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     std::vector<Impl::ImmediateModeVertex> lineVertices;
     std::vector<Impl::ImmediateModeVertex> pointVertices;
     const bool flat = (impl_->fixedFunctionShadeModel == GL_FLAT);
+    // GL 4.6 table 13.2: the provoking vertex is the last vertex of each
+    // primitive, or the first under GL_FIRST_VERTEX_CONVENTION.
+    const bool provokeFirst =
+        impl_->state->provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION;
+    auto pv = [&](std::size_t first, std::size_t last) { return provokeFirst ? first : last; };
+    // Quads and quad strips follow the convention only where the context exposes
+    // QUADS_FOLLOW_PROVOKING_VERTEX_CONVENTION as TRUE; elsewhere they keep the last vertex.
+    const bool quadsFollow = appglAdvertiseCompatProfile();
+    auto pvq = [&](std::size_t first, std::size_t last) { return (provokeFirst && quadsFollow) ? first : last; };
     auto appendTriangle = [&](const Impl::ImmediateModeVertex& a,
                               const Impl::ImmediateModeVertex& b,
                               const Impl::ImmediateModeVertex& c,
@@ -10581,7 +10599,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             for (std::size_t i = 0; i + 1 < source.size(); i += 2) {
                 appendLine(withNonPolygonFacingColor(source[i]),
                            withNonPolygonFacingColor(source[i + 1]),
-                           withNonPolygonFacingColor(source[i + 1]));
+                           withNonPolygonFacingColor(source[pv(i, i + 1)]));
             }
             break;
         case GL_LINE_STRIP:
@@ -10590,7 +10608,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 for (std::size_t i = 0; i + 1 < source.size(); ++i) {
                     appendLine(withNonPolygonFacingColor(source[i]),
                                withNonPolygonFacingColor(source[i + 1]),
-                               withNonPolygonFacingColor(source[i + 1]));
+                               withNonPolygonFacingColor(source[pv(i, i + 1)]));
                 }
             }
             break;
@@ -10600,16 +10618,16 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 for (std::size_t i = 0; i + 1 < source.size(); ++i) {
                     appendLine(withNonPolygonFacingColor(source[i]),
                                withNonPolygonFacingColor(source[i + 1]),
-                               withNonPolygonFacingColor(source[i + 1]));
+                               withNonPolygonFacingColor(source[pv(i, i + 1)]));
                 }
                 appendLine(withNonPolygonFacingColor(source.back()),
                            withNonPolygonFacingColor(source.front()),
-                           withNonPolygonFacingColor(source.front()));
+                           withNonPolygonFacingColor(provokeFirst ? source.back() : source.front()));
             }
             break;
         case GL_TRIANGLES:
             for (std::size_t i = 0; i + 2 < source.size(); i += 3) {
-                appendPolygon(&source[i], 3, source[i + 2], i);
+                appendPolygon(&source[i], 3, source[pv(i, i + 2)], i);
             }
             break;
         case GL_TRIANGLE_STRIP:
@@ -10618,7 +10636,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                     const Impl::ImmediateModeVertex tri[3] = {
                         source[i + 0], source[i + 1], source[i + 2]
                     };
-                    appendPolygon(tri, 3, source[i + 2]);
+                    appendPolygon(tri, 3, source[pv(i, i + 2)]);
                 }
             }
             break;
@@ -10628,13 +10646,13 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                     const Impl::ImmediateModeVertex tri[3] = {
                         source[0], source[i], source[i + 1]
                     };
-                    appendPolygon(tri, 3, source[i + 1]);
+                    appendPolygon(tri, 3, source[pv(i, i + 1)]);
                 }
             }
             break;
         case GL_QUADS:
             for (std::size_t i = 0; i + 3 < source.size(); i += 4) {
-                appendPolygon(&source[i], 4, source[i + 3], i);
+                appendPolygon(&source[i], 4, source[pvq(i, i + 3)], i);
             }
             break;
         case GL_QUAD_STRIP:
@@ -10644,7 +10662,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                         source[i + 0], source[i + 1],
                         source[i + 3], source[i + 2]
                     };
-                    appendPolygon(quad, 4, source[i + 3]);
+                    appendPolygon(quad, 4, source[pvq(i, i + 3)]);
                 }
             }
             break;

@@ -207,6 +207,18 @@ struct TranslatedDrawInfo {
     GLsizei vertexCount = 0;
     GLsizei baseVertex = 0;
     GLint shaderBaseVertex = 0;
+    // Provoking vertex. Metal's [[flat]] inputs take the FIRST vertex of each
+    // primitive as encoded; GL takes the provoking vertex (the LAST by
+    // default, glProvokingVertex selects the first). When the fragment stage
+    // has flat inputs the encoder rotates every primitive so Metal's first
+    // vertex is GL's provoking vertex.
+    bool fragmentHasFlatInputs = false;
+    GLenum provokingVertexMode = GL_LAST_VERTEX_CONVENTION;
+    // EXT_provoking_vertex QUADS_FOLLOW_PROVOKING_VERTEX_CONVENTION: only a
+    // context advertising the compatibility profile exposes the query (TRUE);
+    // elsewhere quads and quad strips keep their last vertex under both
+    // conventions, as a FALSE answer promises.
+    bool quadsFollowProvokingConvention = false;
 
     // Raw vertex buffer bytes at the attribute start offset.
     // Used as fallback when metalVertexBuffer is null (headless / no VBO).

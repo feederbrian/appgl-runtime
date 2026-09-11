@@ -12752,6 +12752,11 @@ EmulatedDraw emulateGeometryDraw(
     // because lines are order-agnostic for rasterisation, and the
     // triangles_adjacency strip variant is handled separately in
     // StripAdjacency.
+    // Provoking-vertex order for geometry-free emulation: this mapping is
+    // what transform feedback captures and what the rasterised list draws.
+    const bool provokeFirstNoGs =
+        program.geometrySpirv.empty() &&
+        state.provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION;
     auto vertexForPrim = [&](std::size_t p, std::uint32_t v) -> std::size_t {
         switch (indexing) {
             case PrimIndexing::Discrete:
@@ -12760,6 +12765,13 @@ EmulatedDraw emulateGeometryDraw(
                 if (vpp == 3 && (p & 1u) != 0u) {
                     // Odd triangle: swap vertex 0 and vertex 1 so the
                     // GS sees the strip-reordered triangle.
+                    if (provokeFirstNoGs) {
+                        // (p, p+2, p+1): GL's first-convention provoking vertex
+                        // p leads and the winding is preserved.
+                        if (v == 0) return p;
+                        if (v == 1) return p + 2;
+                        return p + 1;
+                    }
                     if (v == 0) return p + 1;
                     if (v == 1) return p;
                     return p + 2;
@@ -12836,6 +12848,11 @@ EmulatedDraw emulateGeometryDraw(
             case PrimIndexing::Loop:
                 return (p + v) % static_cast<std::size_t>(count);
             case PrimIndexing::Fan:
+                // GL fan triangle p is (0, p+1, p+2); under the first-vertex
+                // convention its provoking vertex is p+1, so emit (p+1, p+2, 0).
+                if (provokeFirstNoGs) {
+                    return (v == 0) ? (p + 1) : (v == 1) ? (p + 2) : 0;
+                }
                 return (v == 0) ? 0 : (p + v);
         }
         return p * vpp + v;

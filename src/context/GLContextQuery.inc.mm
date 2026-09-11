@@ -661,6 +661,16 @@ static Destination fogFloatToInteger(GLenum pname, GLfloat value) {
 }
 
 bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
+    if (pname == GL_QUADS_FOLLOW_PROVOKING_VERTEX_CONVENTION) {
+        // See queryInteger: exposed only by a context advertising the
+        // compatibility profile; quads then follow the convention.
+        if (!appglAdvertiseCompatProfile()) {
+            pushError(GL_INVALID_ENUM);
+            return false;
+        }
+        if (data) *data = GL_TRUE;
+        return true;
+    }
     if (data == nullptr) {
         pushError(GL_INVALID_VALUE);
         return false;
@@ -842,6 +852,19 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
 }
 
 bool GLContext::queryInteger(GLenum pname, GLint* data) {
+    if (pname == GL_QUADS_FOLLOW_PROVOKING_VERTEX_CONVENTION) {
+        // EXT_provoking_vertex only: the core profile has no such query
+        // (GL 3.2 core listed it by mistake; arb_provoking_vertex/
+        // quads-follow-provoking-vertex expects INVALID_ENUM there). Quads and
+        // quad strips give both triangles the quad's provoking vertex on every
+        // path, so a context advertising the compatibility profile answers TRUE.
+        if (!appglAdvertiseCompatProfile()) {
+            pushError(GL_INVALID_ENUM);
+            return false;
+        }
+        *data = GL_TRUE;
+        return true;
+    }
     if (data == nullptr) {
         // Phase 8X Group 4d follow-up⁴ §6c — capture the pname so BAR can
         // name the steady-state firer instead of seeing a bare
@@ -1377,6 +1400,19 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
 }
 
 bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
+    if (pname == GL_QUADS_FOLLOW_PROVOKING_VERTEX_CONVENTION) {
+        // EXT_provoking_vertex only: the core profile has no such query
+        // (GL 3.2 core listed it by mistake; arb_provoking_vertex/
+        // quads-follow-provoking-vertex expects INVALID_ENUM there). Quads and
+        // quad strips give both triangles the quad's provoking vertex on every
+        // path, so a context advertising the compatibility profile answers TRUE.
+        if (!appglAdvertiseCompatProfile()) {
+            pushError(GL_INVALID_ENUM);
+            return false;
+        }
+        *data = static_cast<GLint64>(GL_TRUE);
+        return true;
+    }
     if (data == nullptr) {
         pushError(GL_INVALID_VALUE);
         return false;
@@ -1753,6 +1789,19 @@ bool GLContext::queryFloat(GLenum pname, GLfloat* data) {
 }
 
 bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
+    if (pname == GL_QUADS_FOLLOW_PROVOKING_VERTEX_CONVENTION) {
+        // EXT_provoking_vertex only: the core profile has no such query
+        // (GL 3.2 core listed it by mistake; arb_provoking_vertex/
+        // quads-follow-provoking-vertex expects INVALID_ENUM there). Quads and
+        // quad strips give both triangles the quad's provoking vertex on every
+        // path, so a context advertising the compatibility profile answers TRUE.
+        if (!appglAdvertiseCompatProfile()) {
+            pushError(GL_INVALID_ENUM);
+            return false;
+        }
+        *data = static_cast<GLfloat>(GL_TRUE);
+        return true;
+    }
     if (data == nullptr) {
         pushError(GL_INVALID_VALUE);
         return false;
