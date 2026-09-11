@@ -1045,6 +1045,25 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                               priorStage.diagnostic.c_str());
                 }
             }
+            // The emulated stages run on the CPU against program.uniformValues, so the
+            // synthesized fixed-function uniforms (matrices, two-side, the enabled clip
+            // planes) must be pushed BEFORE they run; the pass-through's own push comes
+            // after, which left a program's first emulated draw reading zeros.
+            {
+                std::uint8_t emulClipMask = 0;
+                for (unsigned int i = 0; i < impl_->clipPlanes.size(); ++i) {
+                    if (impl_->state->isEnabled(GL_CLIP_PLANE0 + i)) {
+                        emulClipMask |= static_cast<std::uint8_t>(1u << i);
+                    }
+                }
+                if (pushSynthesizedMatrixUniforms(
+                        *emulProgram, impl_->matrixState,
+                        impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                        0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
+                        &impl_->clipPlanes, emulClipMask)) {
+                    emulProgram->markUniformsDirty();
+                }
+            }
             appgl::EmulatedDraw ed = appgl::emulateGeometryDraw(
                 *emulProgram, *vao, *impl_->objects, *impl_->state,
                 mode, count, first, /*elementIndices=*/nullptr,
@@ -3537,6 +3556,25 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
         const GLuint vaoName = impl_->state->boundVertexArray();
         GLVertexArrayObject* vao = (vaoName != 0) ? impl_->objects->vertexArrays().get(vaoName) : nullptr;
         if (vao != nullptr) {
+            // The emulated stages run on the CPU against program.uniformValues, so the
+            // synthesized fixed-function uniforms (matrices, two-side, the enabled clip
+            // planes) must be pushed BEFORE they run; the pass-through's own push comes
+            // after, which left a program's first emulated draw reading zeros.
+            {
+                std::uint8_t emulClipMask = 0;
+                for (unsigned int i = 0; i < impl_->clipPlanes.size(); ++i) {
+                    if (impl_->state->isEnabled(GL_CLIP_PLANE0 + i)) {
+                        emulClipMask |= static_cast<std::uint8_t>(1u << i);
+                    }
+                }
+                if (pushSynthesizedMatrixUniforms(
+                        *program, impl_->matrixState,
+                        impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                        0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
+                        &impl_->clipPlanes, emulClipMask)) {
+                    program->markUniformsDirty();
+                }
+            }
             appgl::EmulatedDraw ed = appgl::emulateGeometryDraw(
                 *program, *vao, *impl_->objects, *impl_->state,
                 mode, count, first, /*elementIndices=*/nullptr,
