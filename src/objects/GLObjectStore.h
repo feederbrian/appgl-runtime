@@ -1945,6 +1945,13 @@ struct GLProgramObject {
     // stages) must stand down: the MSL member names are SPIRV-Cross's
     // synthesized `m_<id>` or block-qualified names with no cross-stage meaning.
     bool spirvInterfaceByLocation = false;
+    // F58-e: linked from SPIR-V binaries none of which names a resource
+    // (no OpName / OpMemberName on anything but entry points and
+    // functions). Every name query on such a program answers with the
+    // ARB_gl_spirv nameless contract: empty names, GL_INVALID_INDEX / -1
+    // for lookups by name. Decided once at link; detaching a shader
+    // afterwards does not change a linked program's interface.
+    bool spirvResourcesNameless = false;
     std::vector<std::string> tfApiVaryingNames;
     GLenum tfApiBufferMode = GL_INTERLEAVED_ATTRIBS;
 

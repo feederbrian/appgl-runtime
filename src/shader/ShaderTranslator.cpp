@@ -14068,6 +14068,30 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
                 if (builtinType == spv::BuiltInPointSize) {
                     result.usesPointSize = true;
                 }
+                continue;
+            }
+            try {
+                const auto& outType = compiler.get_type(builtin.type_id);
+                if (outType.basetype == spirv_cross::SPIRType::Struct) {
+                    bool builtinBlock = false;
+                    for (std::uint32_t m = 0; m < outType.member_types.size(); ++m) {
+                        if (compiler.has_member_decoration(outType.self, m, spv::DecorationBuiltIn)) { builtinBlock = true; break; }
+                    }
+                    if (builtinBlock) continue;
+                }
+                ShaderReflection::StageOutput out;
+                out.name = builtin.name;
+                out.glType = spirvBaseTypeToGL(outType);
+                std::uint32_t flat = 1;
+                for (const auto dim : outType.array) flat *= dim > 0 ? static_cast<std::uint32_t>(dim) : 1u;
+                out.arraySize = flat;
+                out.isArray = !outType.array.empty();
+                out.location = compiler.has_decoration(builtin.id, spv::DecorationLocation)
+                    ? static_cast<GLint>(compiler.get_decoration(builtin.id, spv::DecorationLocation)) : -1;
+                out.index = compiler.has_decoration(builtin.id, spv::DecorationIndex)
+                    ? static_cast<GLint>(compiler.get_decoration(builtin.id, spv::DecorationIndex)) : 0;
+                result.stageOutputs.push_back(std::move(out));
+            } catch (...) {
             }
         }
 

@@ -176,6 +176,18 @@ struct ShaderReflection {
     // glBinding = the counter buffer binding, atomicCounterOffset = layout(offset),
     // arraySize = the flattened element count, arrayDims = the declared dimensions.
     std::vector<ResourceBinding> atomicCounters;
+    // F58-e: the stage's user-declared output variables (no built-ins), as the
+    // link needs them for the PROGRAM_OUTPUT interface of a binary fragment
+    // stage — GLSL stages get theirs from the GLSL reflection instead.
+    struct StageOutput {
+        std::string name;            // OpName, empty when the module has none
+        GLenum glType = 0;
+        std::uint32_t arraySize = 1;
+        bool isArray = false;
+        GLint location = -1;
+        GLint index = 0;             // DecorationIndex (dual-source blending)
+    };
+    std::vector<StageOutput> stageOutputs;
     // Storage images (imageLoad/imageStore). Separate from sampledTextures
     // because the GL binding model differs — these are bound via
     // glBindImageTexture(unit, tex, …) and the dispatch-time resolver

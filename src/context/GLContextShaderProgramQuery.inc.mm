@@ -277,7 +277,7 @@ bool GLContext::getProgramiv(GLuint program, GLenum pname, GLint* params) {
                 activeUniformQueryEntries(*object, *impl_->objects).size());
             return true;
         case GL_ACTIVE_UNIFORM_MAX_LENGTH: {
-            if (programUsesNamelessSpirvBinaries(*object, *impl_->objects)) {
+            if (object->spirvResourcesNameless) {
                 *params = 1;
                 return true;
             }
@@ -293,7 +293,7 @@ bool GLContext::getProgramiv(GLuint program, GLenum pname, GLint* params) {
             *params = static_cast<GLint>(object->attributes.size());
             return true;
         case GL_ACTIVE_ATTRIBUTE_MAX_LENGTH: {
-            if (programUsesNamelessSpirvBinaries(*object, *impl_->objects)) {
+            if (object->spirvResourcesNameless) {
                 *params = 1;
                 return true;
             }
@@ -347,7 +347,7 @@ bool GLContext::getProgramiv(GLuint program, GLenum pname, GLint* params) {
             *params = static_cast<GLint>(object->resourceUniformBlocks.size());
             return true;
         case GL_ACTIVE_UNIFORM_BLOCK_MAX_NAME_LENGTH: {
-            if (programUsesNamelessSpirvBinaries(*object, *impl_->objects)) {
+            if (object->spirvResourcesNameless) {
                 *params = 1;
                 return true;
             }
@@ -392,7 +392,7 @@ bool GLContext::getProgramiv(GLuint program, GLenum pname, GLint* params) {
             *params = static_cast<GLint>(object->transformFeedbackVaryingNames.size());
             return true;
         case GL_TRANSFORM_FEEDBACK_VARYING_MAX_LENGTH: {
-            if (programUsesNamelessSpirvBinaries(*object, *impl_->objects)) {
+            if (object->spirvResourcesNameless) {
                 *params = 1;
                 return true;
             }
@@ -525,6 +525,10 @@ GLint GLContext::getAttribLocation(GLuint program, const GLchar* name) {
         pushError(GL_INVALID_OPERATION);
         return -1;
     }
+    // F58-e: a nameless SPIR-V program has no attribute names to match.
+    if (object->spirvResourcesNameless) {
+        return -1;
+    }
     const std::string lookup = name;
     // GL 4.6 §7.3.1: if name includes `[N]` suffix, return base attribute's
     // location + N. Shaders can declare `in float clipdistance_data[8]` and
@@ -599,7 +603,8 @@ bool GLContext::getActiveAttrib(GLuint program, GLuint index, GLsizei bufSize, G
     if (type != nullptr) {
         *type = attrib.type;
     }
-    copyStringToBuffer(attrib.name, bufSize, length, name);
+    copyStringToBuffer(object->spirvResourcesNameless ? std::string() : attrib.name,
+                       bufSize, length, name);
     return true;
 }
 
@@ -611,6 +616,10 @@ GLint GLContext::getUniformLocation(GLuint program, const GLchar* name) {
     }
     if (!object->linked) {
         pushError(GL_INVALID_OPERATION);
+        return -1;
+    }
+    // F58-e: a nameless SPIR-V program has no uniform names to match.
+    if (object->spirvResourcesNameless) {
         return -1;
     }
     const std::string lookup = name;
@@ -850,7 +859,8 @@ bool GLContext::getActiveUniform(GLuint program, GLuint index, GLsizei bufSize, 
     if (type != nullptr) {
         *type = uniform.type;
     }
-    copyStringToBuffer(uniform.name, bufSize, length, name);
+    copyStringToBuffer(object->spirvResourcesNameless ? std::string() : uniform.name,
+                       bufSize, length, name);
     return true;
 }
 

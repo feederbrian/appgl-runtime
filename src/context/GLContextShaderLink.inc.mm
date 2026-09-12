@@ -2217,6 +2217,9 @@ bool GLContext::linkProgram(GLuint program) {
     // F58-c: SPIR-V interfaces match by Location / Component; the name-keyed
     // MSL interface rewrites below and at draw time stand down.
     programObject->spirvInterfaceByLocation = linkedFromSpirvBinary;
+    programObject->spirvResourcesNameless =
+        linkedFromSpirvBinary &&
+        programUsesNamelessSpirvBinaries(*programObject, *impl_->objects);
     programObject->ovrMultiviewNumViews = vertexShader != nullptr
         ? parseOVRMultiviewNumViews(vertexShader->source)
         : 0;
@@ -12332,44 +12335,13 @@ bool GLContext::linkProgram(GLuint program) {
                         }
                     }
 
-                    // Also push into resourceBufferVariables for
-                    // glGetProgramResourceiv(GL_BUFFER_VARIABLE, ...).
-                    // NOTE: This is from a UBO merge — UBO members
-                    // are technically not "buffer variables" (that's
-                    // the SSBO-only interface per GL 4.6 §7.3.1.1).
-                    // The push is preserved for backward compat with
-                    // any caller that queries UBO members via the
-                    // buffer-variable interface, but the GL spec
-                    // separates them. When we see a real regression
-                    // because of this overlap, drop it.
-                    GLProgramResourceEntry bvEntry;
-                    bvEntry.name = block.name + "." + member.name;
-                    bvEntry.type = member.type;
-                    bvEntry.location = -1;
-                    bvEntry.offset = static_cast<GLint>(member.offset);
-                    bvEntry.blockIndex = firstBlockIndex;
-                    bvEntry.referencedBy = firstInstStageBit;
-                    auto bvIt = std::find_if(
-                        programObject->resourceBufferVariables.begin(),
-                        programObject->resourceBufferVariables.end(),
-                        [&](const GLProgramResourceEntry& entry) {
-                            // Blank names (nameless SPIR-V) identify a
-                            // buffer variable only with its offset.
-                            return entry.name == bvEntry.name &&
-                                   entry.blockIndex == firstBlockIndex &&
-                                   (!bvEntry.name.empty() ||
-                                    entry.offset == bvEntry.offset);
-                        });
-                    if (bvIt != programObject->resourceBufferVariables.end()) {
-                        bvIt->type = bvEntry.type;
-                        bvIt->location = bvEntry.location;
-                        bvIt->offset = bvEntry.offset;
-                        bvIt->blockIndex = bvEntry.blockIndex;
-                        bvIt->referencedBy |= bvEntry.referencedBy;
-                    } else {
-                        programObject->resourceBufferVariables.push_back(
-                            std::move(bvEntry));
-                    }
+                    // GL 4.6 §7.3.1.1: the BUFFER_VARIABLE interface lists
+                    // shader storage block members only. Uniform-block
+                    // members used to be pushed here as well (kept "for
+                    // compatibility"); a nameless SPIR-V program showed the
+                    // overlap — its ACTIVE_RESOURCES count for BUFFER_VARIABLE
+                    // included every UBO member (F58-e) — so the UBO merge no
+                    // longer touches resourceBufferVariables.
                 }
             }
 
@@ -12407,6 +12379,32 @@ bool GLContext::linkProgram(GLuint program) {
                 }
             }
         };
+    // F58-e: a binary fragment stage has no GLSL reflection, so its
+    // PROGRAM_OUTPUT entries come from the stage reflection here (after
+    // translation). Names of a nameless binary program are withheld by the
+    // query layer (GLProgramObject::spirvResourcesNameless), not blanked in the tables.
+    if (linkedFromSpirvBinary) {
+        bool haveFragmentOutputs = false;
+        for (const auto& e : programObject->resourceOutputs) {
+            if ((e.referencedBy & 0x02) != 0) { haveFragmentOutputs = true; break; }
+        }
+        if (!haveFragmentOutputs && fragmentShader != nullptr &&
+            fragmentShader->isSpirvBinary) {
+            for (const auto& out : programObject->fragmentReflection.stageOutputs) {
+                GLProgramResourceEntry entry;
+                entry.name = out.name;
+                if (!entry.name.empty() && out.isArray) entry.name += "[0]";
+                entry.type = out.glType;
+                entry.arraySize = static_cast<GLint>(out.arraySize);
+                entry.isArray = out.isArray;
+                entry.location = out.location;
+                entry.locationIndex = out.index;
+                entry.referencedBy = 0x02;
+                programObject->resourceOutputs.push_back(std::move(entry));
+            }
+        }
+    }
+
     // The atomic-counter uniform entries of binary SPIR-V stages come from the
     // per-stage reflections, which exist only after translation, so the
     // GL_ATOMIC_COUNTER_BUFFER table is built here rather than beside the GLSL

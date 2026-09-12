@@ -1204,6 +1204,17 @@ bool GLContext::getProgramInterfaceiv(GLuint program, GLenum programInterface, G
     switch (pname) {
         case GL_ACTIVE_RESOURCES:
             *params = isLinked ? static_cast<GLint>(table->size()) : 0;
+            if (isLinked && std::getenv("APPGL_TRACE_PROGRAM_INTERFACE") != nullptr) {
+                for (const auto& entry : *table) {
+                    std::fprintf(stderr,
+                        "[APPGL_PIQ] program=%u iface=0x%X name='%s' type=0x%X location=%d binding=%d offset=%d blockIndex=%d arraySize=%d referencedBy=0x%X\n",
+                        static_cast<unsigned>(program), static_cast<unsigned>(programInterface), entry.name.c_str(),
+                        static_cast<unsigned>(entry.type), static_cast<int>(entry.location), static_cast<int>(entry.binding),
+                        static_cast<int>(entry.offset), static_cast<int>(entry.blockIndex), static_cast<int>(entry.arraySize),
+                        static_cast<unsigned>(entry.referencedBy));
+                }
+                std::fflush(stderr);
+            }
             return true;
         case GL_MAX_NAME_LENGTH: {
             // GL 4.6 s7.3.1: active atomic counter buffer resources are
@@ -1217,6 +1228,12 @@ bool GLContext::getProgramInterfaceiv(GLuint program, GLenum programInterface, G
             }
             if (!isLinked) {
                 *params = 0;
+                return true;
+            }
+            // ARB_gl_spirv: a binary program whose modules name no resource
+            // has no resource names — every name is the empty string.
+            if (prog->spirvResourcesNameless) {
+                *params = table->empty() ? 0 : 1;
                 return true;
             }
             GLint maxLen = 0;
@@ -1454,6 +1471,7 @@ bool GLContext::getProgramResourceiv(GLuint program, GLenum programInterface, GL
         return false;
     }
     const auto& entry = (*table)[index];
+    const bool namelessProgram = prog->spirvResourcesNameless;
     GLsizei written = 0;
     if (params != nullptr) {
         for (GLsizei i = 0; i < propCount && written < count; ++i) {
@@ -1478,7 +1496,8 @@ bool GLContext::getProgramResourceiv(GLuint program, GLenum programInterface, GL
                 }
                 continue;
             }
-            params[written++] = getResourceProperty(entry, props[i]);
+            params[written++] = (namelessProgram && props[i] == GL_NAME_LENGTH)
+                ? 1 : getResourceProperty(entry, props[i]);
         }
     }
     if (length != nullptr) {
@@ -1530,6 +1549,11 @@ bool GLContext::getProgramResourceName(GLuint program, GLenum programInterface, 
         return false;
     }
     const auto& entry = (*table)[index];
+    if (prog->spirvResourcesNameless) {
+        if (name != nullptr && bufSize > 0) name[0] = '\0';
+        if (length != nullptr) *length = 0;
+        return true;
+    }
     if (name != nullptr && bufSize > 0) {
         std::size_t toCopy = std::min(static_cast<std::size_t>(bufSize - 1), entry.name.size());
         std::memcpy(name, entry.name.c_str(), toCopy);
@@ -1603,6 +1627,9 @@ GLuint GLContext::getProgramResourceIndex(GLuint program, GLenum programInterfac
             return GL_INVALID_INDEX;
         }
     }
+    if (prog->spirvResourcesNameless) {
+        return GL_INVALID_INDEX;   // no resource of a nameless binary program has a name
+    }
     for (std::size_t i = 0; i < table->size(); ++i) {
         if ((*table)[i].name == name) {
             if (isSubroutineResourceInterface(programInterface) &&
@@ -1669,6 +1696,10 @@ GLint GLContext::getProgramResourceLocation(GLuint program, GLenum programInterf
     }
     const auto* table = getResourceTable(*prog, programInterface);
     if (table == nullptr) {
+        return -1;
+    }
+    // F58-e: a nameless SPIR-V program has no resource names to match.
+    if (prog->spirvResourcesNameless) {
         return -1;
     }
     const std::string lookup = name;
@@ -1779,6 +1810,10 @@ GLint GLContext::getProgramResourceLocationIndex(GLuint program, GLenum programI
     auto indexFor = [](const GLProgramResourceEntry& e) {
         return e.location < 0 ? -1 : e.locationIndex;
     };
+    // F58-e: a nameless SPIR-V program has no output names to match.
+    if (prog->spirvResourcesNameless) {
+        return -1;
+    }
     const std::string query = name;
     for (const auto& entry : prog->resourceOutputs) {
         if (entry.name == query) return indexFor(entry);

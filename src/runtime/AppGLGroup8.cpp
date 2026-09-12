@@ -2238,6 +2238,9 @@ static GLint APIENTRY glGetFragDataLocation(GLuint program, const GLchar *name) 
     auto* prog = validateFragDataQueryProgram(
         *ctx, program, name, "glGetFragDataLocation");
     if (prog == nullptr) return -1;
+    // F58-e: a program linked from nameless SPIR-V has no output names
+    // to match (ARB_gl_spirv: name queries answer as if no name matched).
+    if (prog->spirvResourcesNameless) return -1;
     const std::string query = name;
     // Exact name match.
     for (const auto& entry : prog->resourceOutputs) {
@@ -2535,7 +2538,8 @@ static void APIENTRY glGetUniformIndices(GLuint program, GLsizei uniformCount, c
     }
     for (GLsizei i = 0; i < uniformCount; ++i) {
         uniformIndices[i] = GL_INVALID_INDEX;
-        if (uniformNames[i] == nullptr) continue;
+        // F58-e: nameless SPIR-V uniforms match no name, not even "".
+        if (uniformNames[i] == nullptr || obj->spirvResourcesNameless) continue;
         const std::string name(uniformNames[i]);
         for (GLuint j = 0; j < static_cast<GLuint>(obj->resourceUniforms.size()); ++j) {
             if (uniformResourceNameMatches(obj->resourceUniforms[j].name, name)) {
@@ -2570,7 +2574,8 @@ static void APIENTRY glGetActiveUniformsiv(GLuint program, GLsizei uniformCount,
                 params[i] = u.arraySize > 0 ? u.arraySize : 1;
                 break;
             case GL_UNIFORM_NAME_LENGTH:
-                params[i] = static_cast<GLint>(u.name.size() + 1);
+                // F58-e: a nameless SPIR-V uniform's name is "" (length 1 with NUL).
+                params[i] = obj->spirvResourcesNameless ? 1 : static_cast<GLint>(u.name.size() + 1);
                 break;
             case GL_UNIFORM_BLOCK_INDEX:
                 params[i] = u.blockIndex;
@@ -2685,7 +2690,8 @@ static void APIENTRY glGetActiveUniformName(GLuint program, GLuint uniformIndex,
         return;
     }
     const auto& u = obj->resourceUniforms[uniformIndex];
-    const GLsizei nameLen = static_cast<GLsizei>(u.name.size());
+    // F58-e: nameless SPIR-V programs report every name as "".
+    const GLsizei nameLen = obj->spirvResourcesNameless ? 0 : static_cast<GLsizei>(u.name.size());
     const GLsizei copyLen = std::min<GLsizei>(nameLen, bufSize > 0 ? bufSize - 1 : 0);
     if (uniformName != nullptr && bufSize > 0) {
         std::memcpy(uniformName, u.name.c_str(), copyLen);
@@ -2708,6 +2714,8 @@ static GLuint APIENTRY glGetUniformBlockIndex(GLuint program, const GLchar *unif
         context->pushError(GL_INVALID_VALUE);
         return GL_INVALID_INDEX;
     }
+    // F58-e: nameless SPIR-V blocks match no name, not even "".
+    if (obj->spirvResourcesNameless) return GL_INVALID_INDEX;
     for (GLuint i = 0; i < static_cast<GLuint>(obj->resourceUniformBlocks.size()); ++i) {
         if (obj->resourceUniformBlocks[i].name == uniformBlockName) {
             return i;
@@ -2738,7 +2746,8 @@ static void APIENTRY glGetActiveUniformBlockiv(GLuint program, GLuint uniformBlo
             *params = block.offset > 0 ? block.offset : 16;
             break;
         case GL_UNIFORM_BLOCK_NAME_LENGTH:
-            *params = static_cast<GLint>(block.name.size() + 1);
+            // F58-e: a nameless SPIR-V block's name is "" (length 1 with NUL).
+            *params = obj->spirvResourcesNameless ? 1 : static_cast<GLint>(block.name.size() + 1);
             break;
         case GL_UNIFORM_BLOCK_ACTIVE_UNIFORMS: {
             GLint count = 0;
@@ -2813,7 +2822,8 @@ static void APIENTRY glGetActiveUniformBlockName(GLuint program, GLuint uniformB
         return;
     }
     const auto& block = obj->resourceUniformBlocks[uniformBlockIndex];
-    const GLsizei nameLen = static_cast<GLsizei>(block.name.size());
+    // F58-e: nameless SPIR-V programs report every name as "".
+    const GLsizei nameLen = obj->spirvResourcesNameless ? 0 : static_cast<GLsizei>(block.name.size());
     const GLsizei copyLen = std::min<GLsizei>(nameLen, bufSize > 0 ? bufSize - 1 : 0);
     if (uniformBlockName != nullptr && bufSize > 0) {
         std::memcpy(uniformBlockName, block.name.c_str(), copyLen);
@@ -3200,6 +3210,9 @@ static GLint APIENTRY glGetFragDataIndex(GLuint program, const GLchar *name) {
     auto* prog = validateFragDataQueryProgram(
         *ctx, program, name, "glGetFragDataIndex");
     if (prog == nullptr) return -1;
+    // F58-e: a program linked from nameless SPIR-V has no output names
+    // to match (ARB_gl_spirv: name queries answer as if no name matched).
+    if (prog->spirvResourcesNameless) return -1;
     const std::string query = name;
     for (const auto& entry : prog->resourceOutputs) {
         if (entry.name == query) return entry.locationIndex;

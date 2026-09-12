@@ -6080,10 +6080,17 @@ void selectShaderSpirvEntryPoint(CompilerT& compiler,
     }
 }
 
+// F58-e: a module is "named" only when a resource — a variable or a type
+// member — carries a name. glslang always names the entry point function
+// ("main"); that name says nothing about the resources GL can be asked
+// about, and a module with only it must count as nameless.
 bool spirvModuleHasDebugNames(const std::vector<std::uint32_t>& spirv) {
     if (spirv.size() < 5) {
         return false;
     }
+    std::unordered_set<std::uint32_t> functionIds;
+    std::vector<std::uint32_t> namedIds;
+    bool anyMemberName = false;
     for (std::size_t cursor = 5; cursor < spirv.size();) {
         const std::uint32_t word = spirv[cursor];
         const std::uint16_t op = static_cast<std::uint16_t>(word & 0xffffu);
@@ -6091,11 +6098,22 @@ bool spirvModuleHasDebugNames(const std::vector<std::uint32_t>& spirv) {
         if (wc == 0 || cursor + wc > spirv.size()) {
             break;
         }
-        if (op == static_cast<std::uint16_t>(spv::OpName) ||
-            op == static_cast<std::uint16_t>(spv::OpMemberName)) {
-            return true;
+        if (op == static_cast<std::uint16_t>(spv::OpName) && wc >= 3) {
+            if ((spirv[cursor + 2] & 0xffu) != 0) {   // `OpName %x ""` names nothing
+                namedIds.push_back(spirv[cursor + 1]);
+            }
+        } else if (op == static_cast<std::uint16_t>(spv::OpMemberName)) {
+            anyMemberName = true;
+        } else if (op == static_cast<std::uint16_t>(spv::OpEntryPoint) && wc >= 3) {
+            functionIds.insert(spirv[cursor + 2]);
+        } else if (op == static_cast<std::uint16_t>(spv::OpFunction) && wc >= 3) {
+            functionIds.insert(spirv[cursor + 2]);
         }
         cursor += wc;
+    }
+    if (anyMemberName) return true;
+    for (std::uint32_t id : namedIds) {
+        if (functionIds.find(id) == functionIds.end()) return true;
     }
     return false;
 }
