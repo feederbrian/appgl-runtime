@@ -49,7 +49,7 @@ SPIRV_CROSS_REPO="${APPGL_SPIRV_CROSS_REPO:-https://github.com/feederbrian/SPIRV
 # ⚠ Still local-only: valid once origin/appgl-fp64-exact-transport is pushed at it.
 # Both fork histories were rewritten on 2026-09-03 to the runtime's authorship
 # convention (trees unchanged); every earlier revision named here is superseded.
-SPIRV_CROSS_PIN="87f63716929710cb87e8e0c2574b2d28bdd841cc"
+SPIRV_CROSS_PIN="abbd16ec3d0f7e149325ed7a13184d79517970b3"
 
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"

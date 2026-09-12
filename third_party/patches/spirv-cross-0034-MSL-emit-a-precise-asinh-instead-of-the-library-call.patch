@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 3 Sep 2026 20:33:54 -0700
-Subject: [PATCH 34/34] MSL: emit a precise asinh instead of the library call
+Subject: [PATCH 34/36] MSL: emit a precise asinh instead of the library call
 
 Metal's asinh loses all precision for large negative arguments and
 returns -inf where GLSL requires a finite value. GLSLstd450Asinh now
