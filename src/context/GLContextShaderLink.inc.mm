@@ -1655,6 +1655,10 @@ bool GLContext::linkProgram(GLuint program) {
     GLShaderObject geometryShader4VertexLinkObject;
     GLShaderObject compatColorFinalProducerLinkObject;
     GLShaderObject compatColorFragmentLinkObject;
+    // The passthrough TCS synthesized for a TES-only program. `tessControlShader`
+    // points at it for the rest of the link (uniform-block merges, resource
+    // tables), so it must outlive the ProgramKind switch that fills it.
+    GLShaderObject synthTcsShader;
     GeometryShader4LinkPlan geometryShader4LinkPlan;
     GeometryShader4LegacyInputUsage geometryShader4LegacyInputs;
     bool hasGeometryShader4LinkView = false;
@@ -5769,62 +5773,6 @@ bool GLContext::linkProgram(GLuint program) {
         programObject->resourceUniforms.push_back(std::move(entry));
     }
 
-    // ─── Build GL_ATOMIC_COUNTER_BUFFER resource entries ────────────────
-    // GL 4.6 §7.3.1 Table 7.12: the ATOMIC_COUNTER_BUFFER interface
-    // exposes one resource per distinct `binding` index that any
-    // atomic_uint uniform targets. For each buffer:
-    //   BUFFER_BINDING      = binding index
-    //   BUFFER_DATA_SIZE    = max(offset + sizeof(uint) * N) across
-    //                          the counters in that binding
-    //   NUM_ACTIVE_VARIABLES= number of atomic_uint uniforms that
-    //                          target the binding
-    //   ACTIVE_VARIABLES    = their indices into resourceUniforms
-    //   REFERENCED_BY_*     = union of referencedBy bitmasks
-    //                          of the participating uniforms
-    // CTS `program_interface_query.atomic-counters` exercises this
-    // interface end-to-end.
-    {
-        struct AcbAccumulator {
-            GLint binding = 0;
-            GLint dataSize = 0;                 // BUFFER_DATA_SIZE
-            std::vector<GLint> activeVariables; // indices into resourceUniforms
-            GLbitfield referencedBy = 0;
-        };
-        std::vector<AcbAccumulator> acbs;
-        // Walk resourceUniforms (post-build) so we record the
-        // post-"[0]"-suffix index of each atomic uniform.
-        for (std::size_t i = 0; i < programObject->resourceUniforms.size(); ++i) {
-            auto& ue = programObject->resourceUniforms[i];
-            if (ue.type != GL_UNSIGNED_INT_ATOMIC_COUNTER) continue;
-            const GLint bind = ue.binding < 0 ? 0 : ue.binding;
-            const GLint off = ue.atomicCounterOffset >= 0 ? ue.atomicCounterOffset : 0;
-            const GLint count = ue.arraySize > 0 ? ue.arraySize : 1;
-            const GLint endByte = off + 4 * count;
-            std::size_t bucket = acbs.size();
-            for (std::size_t j = 0; j < acbs.size(); ++j) {
-                if (acbs[j].binding == bind) { bucket = j; break; }
-            }
-            if (bucket == acbs.size()) {
-                acbs.push_back(AcbAccumulator{});
-                acbs.back().binding = bind;
-            }
-            auto& acb = acbs[bucket];
-            if (endByte > acb.dataSize) acb.dataSize = endByte;
-            acb.activeVariables.push_back(static_cast<GLint>(i));
-            acb.referencedBy |= ue.referencedBy;
-            ue.atomicCounterBufferIndex = static_cast<GLint>(bucket);
-        }
-        for (const auto& acb : acbs) {
-            GLProgramResourceEntry be;
-            // ATOMIC_COUNTER_BUFFER resources have no name; leave empty.
-            be.name = "";
-            be.binding = acb.binding;
-            be.offset = acb.dataSize;          // reuse offset slot as BUFFER_DATA_SIZE
-            be.activeVariables = acb.activeVariables;
-            be.referencedBy = acb.referencedBy;
-            programObject->resourceAtomicCounterBuffers.push_back(std::move(be));
-        }
-    }
     // ─── End ATOMIC_COUNTER_BUFFER build ────────────────────────────────
     for (const auto& a : programObject->attributes) {
         // GL 4.6 §7.3.1: for array inputs, the resource name ends
@@ -10233,7 +10181,6 @@ bool GLContext::linkProgram(GLuint program) {
             // to walk TES SPIR-V Inputs and emit matching TCS Outputs.
             std::vector<std::uint32_t> synthTcsSpirv;
             std::string synthTcsSource;
-            GLShaderObject synthTcsShader;
             if (tessEvalShader != nullptr && tessControlShader == nullptr &&
                 !tessEvalShader->spirv.empty()) {
                 synthTcsSource =
@@ -12451,6 +12398,137 @@ bool GLContext::linkProgram(GLuint program) {
                 }
             }
         };
+    // The atomic-counter uniform entries of binary SPIR-V stages come from the
+    // per-stage reflections, which exist only after translation, so the
+    // GL_ATOMIC_COUNTER_BUFFER table is built here rather than beside the GLSL
+    // uniform scan; nothing between the two sites reads it.
+    // ARB_gl_spirv: a binary module's atomic counters never pass through the
+    // GLSL uniform scan above, so they would be missing from the UNIFORM
+    // interface (and from the ACB table built below). GL 4.6 7.3.1 lists one
+    // active uniform per innermost array of a counter array of arrays.
+    {
+        auto reflectionFor = [&](GLenum stage) -> const ShaderReflection* {
+            switch (stage) {
+                case GL_VERTEX_SHADER: return &programObject->vertexReflection;
+                case GL_FRAGMENT_SHADER: return &programObject->fragmentReflection;
+                case GL_GEOMETRY_SHADER: return &programObject->geometryReflection;
+                case GL_TESS_CONTROL_SHADER: return &programObject->tessControlReflection;
+                case GL_TESS_EVALUATION_SHADER: return &programObject->tessEvalAsComputeReflection;
+                case GL_COMPUTE_SHADER: return &programObject->computeReflection;
+                default: return nullptr;
+            }
+        };
+        auto stageBitFor = [](GLenum stage) -> GLbitfield {
+            switch (stage) {
+                case GL_VERTEX_SHADER: return 0x01; case GL_FRAGMENT_SHADER: return 0x02;
+                case GL_GEOMETRY_SHADER: return 0x04; case GL_TESS_CONTROL_SHADER: return 0x08;
+                case GL_TESS_EVALUATION_SHADER: return 0x10; case GL_COMPUTE_SHADER: return 0x20;
+                default: return 0;
+            }
+        };
+        for (GLuint shaderId : programObject->attachedShaders) {
+            const GLShaderObject* sh = impl_->objects->shaders().get(shaderId);
+            if (sh == nullptr || !sh->isSpirvBinary) continue;
+            const ShaderReflection* refl = reflectionFor(sh->stage);
+            if (refl == nullptr) continue;
+            for (const auto& counter : refl->atomicCounters) {
+                // Outer dimensions expand into separate active uniforms; the
+                // innermost dimension is the entry's array size.
+                std::uint32_t innermost = counter.arrayDims.empty() ? 1u : counter.arrayDims.back();
+                std::uint32_t outerCombos = 1;
+                for (std::size_t d = 0; d + 1 < counter.arrayDims.size(); ++d) outerCombos *= counter.arrayDims[d];
+                for (std::uint32_t combo = 0; combo < outerCombos; ++combo) {
+                    const GLint offset = counter.atomicCounterOffset + static_cast<GLint>(combo * innermost * 4u);
+                    const bool duplicate = std::any_of(
+                        programObject->resourceUniforms.begin(), programObject->resourceUniforms.end(),
+                        [&](const GLProgramResourceEntry& e) {
+                            return e.type == GL_UNSIGNED_INT_ATOMIC_COUNTER && e.binding == static_cast<GLint>(counter.glBinding) &&
+                                   e.atomicCounterOffset == offset;
+                        });
+                    if (duplicate) continue;
+                    GLProgramResourceEntry entry;
+                    if (!counter.name.empty()) {
+                        entry.name = counter.name;
+                        if (!counter.arrayDims.empty()) {
+                            std::uint32_t rem = combo;
+                            std::string subscript;
+                            // outer indices, most-significant first
+                            std::vector<std::uint32_t> idx(counter.arrayDims.size() - 1, 0u);
+                            for (std::size_t d = idx.size(); d-- > 0;) { idx[d] = rem % counter.arrayDims[d]; rem /= counter.arrayDims[d]; }
+                            for (std::uint32_t i : idx) subscript += "[" + std::to_string(i) + "]";
+                            entry.name += subscript + "[0]";
+                        }
+                    }
+                    entry.type = GL_UNSIGNED_INT_ATOMIC_COUNTER;
+                    entry.location = -1;
+                    entry.binding = static_cast<GLint>(counter.glBinding);
+                    entry.arraySize = static_cast<GLint>(innermost);
+                    entry.isArray = !counter.arrayDims.empty();
+                    entry.atomicCounterOffset = offset;
+                    entry.referencedBy = stageBitFor(sh->stage);
+                    programObject->resourceUniforms.push_back(std::move(entry));
+                }
+            }
+        }
+    }
+
+    // ─── Build GL_ATOMIC_COUNTER_BUFFER resource entries ────────────────
+    // GL 4.6 §7.3.1 Table 7.12: the ATOMIC_COUNTER_BUFFER interface
+    // exposes one resource per distinct `binding` index that any
+    // atomic_uint uniform targets. For each buffer:
+    //   BUFFER_BINDING      = binding index
+    //   BUFFER_DATA_SIZE    = max(offset + sizeof(uint) * N) across
+    //                          the counters in that binding
+    //   NUM_ACTIVE_VARIABLES= number of atomic_uint uniforms that
+    //                          target the binding
+    //   ACTIVE_VARIABLES    = their indices into resourceUniforms
+    //   REFERENCED_BY_*     = union of referencedBy bitmasks
+    //                          of the participating uniforms
+    // CTS `program_interface_query.atomic-counters` exercises this
+    // interface end-to-end.
+    {
+        struct AcbAccumulator {
+            GLint binding = 0;
+            GLint dataSize = 0;                 // BUFFER_DATA_SIZE
+            std::vector<GLint> activeVariables; // indices into resourceUniforms
+            GLbitfield referencedBy = 0;
+        };
+        std::vector<AcbAccumulator> acbs;
+        // Walk resourceUniforms (post-build) so we record the
+        // post-"[0]"-suffix index of each atomic uniform.
+        for (std::size_t i = 0; i < programObject->resourceUniforms.size(); ++i) {
+            auto& ue = programObject->resourceUniforms[i];
+            if (ue.type != GL_UNSIGNED_INT_ATOMIC_COUNTER) continue;
+            const GLint bind = ue.binding < 0 ? 0 : ue.binding;
+            const GLint off = ue.atomicCounterOffset >= 0 ? ue.atomicCounterOffset : 0;
+            const GLint count = ue.arraySize > 0 ? ue.arraySize : 1;
+            const GLint endByte = off + 4 * count;
+            std::size_t bucket = acbs.size();
+            for (std::size_t j = 0; j < acbs.size(); ++j) {
+                if (acbs[j].binding == bind) { bucket = j; break; }
+            }
+            if (bucket == acbs.size()) {
+                acbs.push_back(AcbAccumulator{});
+                acbs.back().binding = bind;
+            }
+            auto& acb = acbs[bucket];
+            if (endByte > acb.dataSize) acb.dataSize = endByte;
+            acb.activeVariables.push_back(static_cast<GLint>(i));
+            acb.referencedBy |= ue.referencedBy;
+            ue.atomicCounterBufferIndex = static_cast<GLint>(bucket);
+        }
+        for (const auto& acb : acbs) {
+            GLProgramResourceEntry be;
+            // ATOMIC_COUNTER_BUFFER resources have no name; leave empty.
+            be.name = "";
+            be.binding = acb.binding;
+            be.offset = acb.dataSize;          // reuse offset slot as BUFFER_DATA_SIZE
+            be.activeVariables = acb.activeVariables;
+            be.referencedBy = acb.referencedBy;
+            programObject->resourceAtomicCounterBuffers.push_back(std::move(be));
+        }
+    }
+
         static const std::string emptySource;
         const std::string& vsSrc = vertexShader ? vertexShader->source : emptySource;
         const std::string& fsSrc = fragmentShader ? fragmentShader->source : emptySource;

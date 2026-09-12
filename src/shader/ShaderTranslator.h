@@ -155,6 +155,8 @@ struct ShaderReflection {
         bool storageImageNonReadable = false;
         bool storageBufferWritten = false;
         std::uint32_t metalAtomicBufferBinding = 0xFFFFFFFFu;
+        GLint atomicCounterOffset = -1;
+        std::vector<std::uint32_t> arrayDims;
         bool sparseStorageImageRead = false;
         bool sparseStorageImageWrite = false;
         bool containsFp64 = false;
@@ -168,6 +170,12 @@ struct ShaderReflection {
     // but primarily consumed by the compute-dispatch path, which binds
     // them against GL_SHADER_STORAGE_BUFFER indexed bindings.
     std::vector<ResourceBinding> storageBuffers;
+    // ARB_gl_spirv: `uniform atomic_uint` variables of a binary module (AtomicCounter
+    // storage class). glslang never emits these for GL-flavoured GLSL (it lowers
+    // counters to a storage buffer), so only glShaderBinary stages fill the list.
+    // glBinding = the counter buffer binding, atomicCounterOffset = layout(offset),
+    // arraySize = the flattened element count, arrayDims = the declared dimensions.
+    std::vector<ResourceBinding> atomicCounters;
     // Storage images (imageLoad/imageStore). Separate from sampledTextures
     // because the GL binding model differs — these are bound via
     // glBindImageTexture(unit, tex, …) and the dispatch-time resolver

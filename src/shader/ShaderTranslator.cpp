@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <functional>
+#include <map>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -370,6 +371,423 @@ StorageImageAccessVariables storageImageAccessVariables(
         cursor += length;
     }
     return access;
+}
+
+// ── F58-a-3c: ARB_gl_spirv atomic counters ──────────────────────────────
+// A binary module declares `uniform atomic_uint` in the AtomicCounter storage
+// class with Binding and Offset decorations. SPIRV-Cross's MSL backend has no
+// resource path for that class: the counter comes out as an undeclared
+// thread-local and the library never compiles. glslang never emits the class
+// for GL-flavoured GLSL — it packs each binding's counters into a std430
+// buffer block named AtomicCounterBlock_<binding>, which spirvToMSL and
+// reflect() already route to the atomic-counter Metal slots. This pass
+// rewrites a module into that shape: one BufferBlock struct per binding whose
+// members are the counters at their offsets (arrays get fresh types with a
+// 4-byte stride), and every use of a counter — OpAccessChain, OpLoad /
+// OpStore, OpAtomic* — re-based on the block. Returns false, leaving the
+// module untouched, when there is nothing to lower or a use it does not
+// understand (a counter handed to a function call, a specialised array
+// length).
+static bool atomicCounterBlockBindingFromName(const std::string& name,
+                                              std::uint32_t& binding) {
+    static const char* const needle = "AtomicCounterBlock_";
+    const std::size_t pos = name.find(needle);
+    if (pos == std::string::npos) return false;
+    const std::size_t start = pos + std::strlen(needle);
+    if (start >= name.size() ||
+        !std::isdigit(static_cast<unsigned char>(name[start]))) {
+        return false;
+    }
+    char* end = nullptr;
+    const unsigned long value = std::strtoul(name.c_str() + start, &end, 10);
+    if (end == name.c_str() + start) return false;
+    binding = static_cast<std::uint32_t>(value);
+    return true;
+}
+
+static bool lowerAtomicCounterVariables(const std::uint32_t* spirv,
+                                        std::size_t wordCount,
+                                        std::vector<std::uint32_t>& out) {
+    using Word = std::uint32_t;
+    constexpr std::size_t kNone = static_cast<std::size_t>(-1);
+    static const bool trace = std::getenv("APPGL_TRACE_ATOMIC_LOWER") != nullptr;
+    auto bail = [&](const char* why) -> bool {
+        if (trace) std::fprintf(stderr, "[APPGL] atomic-counter lowering skipped: %s\n", why);
+        return false;
+    };
+    if (spirv == nullptr || wordCount < 5 || spirv[0] != spv::MagicNumber) {
+        return false;
+    }
+    struct Inst { std::size_t at; std::uint16_t op; std::uint16_t len; };
+    std::vector<Inst> insts;
+    for (std::size_t c = 5; c < wordCount;) {
+        const Word first = spirv[c];
+        const std::uint16_t op = static_cast<std::uint16_t>(first & 0xffffu);
+        const std::uint16_t len = static_cast<std::uint16_t>(first >> 16u);
+        if (len == 0 || c + len > wordCount) return bail("malformed instruction stream");
+        insts.push_back({c, op, len});
+        c += len;
+    }
+    auto w = [&](const Inst& i, std::size_t k) -> Word { return spirv[i.at + k]; };
+    auto literalString = [&](const Inst& i, std::size_t k) -> std::string {
+        std::string s;
+        for (std::size_t j = k; j < i.len; ++j) {
+            const Word v = w(i, j);
+            for (int b = 0; b < 4; ++b) {
+                const char ch = static_cast<char>((v >> (8 * b)) & 0xffu);
+                if (ch == '\0') return s;
+                s.push_back(ch);
+            }
+        }
+        return s;
+    };
+    struct ArrayType { Word elem = 0; Word lenConst = 0; };
+    std::unordered_map<Word, std::pair<Word, bool>> intTypes;        // id -> (width, signed)
+    std::unordered_map<Word, ArrayType> arrayTypes;
+    std::unordered_map<Word, std::pair<Word, Word>> pointerTypes;   // id -> (storage, pointee)
+    std::unordered_map<Word, std::pair<Word, Word>> constants;      // id -> (type, value)
+    struct Counter {
+        Word id = 0, ptrType = 0, pointee = 0, binding = 0, offset = 0;
+        std::string name;
+        std::size_t varInst = kNone, nameInst = kNone;
+        std::vector<std::size_t> decoInsts;
+        Word blockVar = 0, memberConst = 0;
+    };
+    std::unordered_map<Word, Counter> counters;
+    std::vector<Word> counterOrder;
+    std::size_t firstFunction = kNone, firstAnnotation = kNone, firstDecl = kNone,
+                atomicStorageCap = kNone;
+    for (std::size_t n = 0; n < insts.size(); ++n) {
+        const Inst& i = insts[n];
+        switch (i.op) {
+            case spv::OpCapability:
+                if (i.len >= 2 && w(i, 1) == spv::CapabilityAtomicStorage) atomicStorageCap = n;
+                break;
+            case spv::OpDecorate: case spv::OpMemberDecorate: case spv::OpDecorationGroup:
+            case spv::OpGroupDecorate: case spv::OpGroupMemberDecorate:
+                if (firstAnnotation == kNone) firstAnnotation = n;
+                break;
+            case spv::OpTypeInt:
+                if (i.len >= 4) intTypes[w(i, 1)] = {w(i, 2), w(i, 3) != 0};
+                break;
+            case spv::OpTypeArray:
+                if (i.len >= 4) arrayTypes[w(i, 1)] = {w(i, 2), w(i, 3)};
+                break;
+            case spv::OpTypePointer:
+                if (i.len >= 4) pointerTypes[w(i, 1)] = {w(i, 2), w(i, 3)};
+                break;
+            case spv::OpConstant:
+                if (i.len == 4) constants[w(i, 2)] = {w(i, 1), w(i, 3)};
+                break;
+            case spv::OpVariable:
+                if (i.len >= 4 && w(i, 3) == spv::StorageClassAtomicCounter &&
+                    firstFunction == kNone) {
+                    Counter c;
+                    c.id = w(i, 2);
+                    c.ptrType = w(i, 1);
+                    c.varInst = n;
+                    counters[c.id] = c;
+                    counterOrder.push_back(c.id);
+                }
+                break;
+            case spv::OpFunction:
+                if (firstFunction == kNone) firstFunction = n;
+                break;
+            default:
+                break;
+        }
+        if (firstDecl == kNone && firstFunction == kNone &&
+            ((i.op >= spv::OpTypeVoid && i.op <= spv::OpTypeForwardPointer) ||
+             (i.op >= spv::OpConstantTrue && i.op <= spv::OpSpecConstantOp) ||
+             i.op == spv::OpVariable || i.op == spv::OpUndef)) {
+            firstDecl = n;
+        }
+    }
+    if (counters.empty() || firstFunction == kNone || firstDecl == kNone) return bail("no AtomicCounter variables");
+    for (std::size_t n = 0; n < firstFunction; ++n) {
+        const Inst& i = insts[n];
+        if (i.op == spv::OpDecorate && i.len >= 3) {
+            auto it = counters.find(w(i, 1));
+            if (it == counters.end()) continue;
+            it->second.decoInsts.push_back(n);
+            if (w(i, 2) == spv::DecorationBinding && i.len >= 4) it->second.binding = w(i, 3);
+            if (w(i, 2) == spv::DecorationOffset && i.len >= 4) it->second.offset = w(i, 3);
+        } else if (i.op == spv::OpName && i.len >= 3) {
+            auto it = counters.find(w(i, 1));
+            if (it == counters.end()) continue;
+            it->second.nameInst = n;
+            it->second.name = literalString(i, 2);
+        }
+    }
+    std::function<bool(Word, Word&)> byteSize = [&](Word t, Word& size) -> bool {
+        if (auto it = intTypes.find(t); it != intTypes.end()) {
+            size = it->second.first / 8u;
+            return size == 4u;
+        }
+        if (auto it = arrayTypes.find(t); it != arrayTypes.end()) {
+            Word elemSize = 0;
+            if (!byteSize(it->second.elem, elemSize)) return false;
+            auto cIt = constants.find(it->second.lenConst);
+            if (cIt == constants.end() || cIt->second.second == 0) return false;
+            size = elemSize * cIt->second.second;
+            return true;
+        }
+        return false;
+    };
+    for (Word id : counterOrder) {
+        Counter& c = counters[id];
+        auto pIt = pointerTypes.find(c.ptrType);
+        if (pIt == pointerTypes.end()) return bail("counter pointer type unknown");
+        c.pointee = pIt->second.second;
+        Word size = 0;
+        if (!byteSize(c.pointee, size)) return bail("counter type is not uint or a constant-sized uint array");
+    }
+
+    Word nextId = spirv[3];
+    std::vector<Word> decl, annot, names;
+    auto emit = [](std::vector<Word>& dst, std::uint16_t op, std::initializer_list<Word> ops) {
+        dst.push_back(static_cast<Word>(op) | (static_cast<Word>(ops.size() + 1) << 16u));
+        for (Word v : ops) dst.push_back(v);
+    };
+    auto emitString = [](std::vector<Word>& dst, std::uint16_t op,
+                         std::initializer_list<Word> ops, const std::string& s) {
+        const std::size_t strWords = s.size() / 4 + 1;
+        dst.push_back(static_cast<Word>(op) |
+                      (static_cast<Word>(ops.size() + 1 + strWords) << 16u));
+        for (Word v : ops) dst.push_back(v);
+        for (std::size_t k = 0; k < strWords; ++k) {
+            Word v = 0;
+            for (int b = 0; b < 4; ++b) {
+                const std::size_t idx = k * 4 + static_cast<std::size_t>(b);
+                if (idx < s.size()) v |= static_cast<Word>(static_cast<unsigned char>(s[idx])) << (8 * b);
+            }
+            dst.push_back(v);
+        }
+    };
+    Word uintId = 0, intId = 0;
+    for (const auto& [id, info] : intTypes) {
+        if (info.first == 32 && !info.second && uintId == 0) uintId = id;
+        if (info.first == 32 && info.second && intId == 0) intId = id;
+    }
+    if (uintId == 0) {
+        uintId = nextId++;
+        emit(decl, spv::OpTypeInt, {uintId, 32u, 0u});
+    }
+    const Word indexType = intId != 0 ? intId : uintId;
+    std::unordered_map<Word, Word> indexConst;
+    auto constantFor = [&](Word value) -> Word {
+        auto it = indexConst.find(value);
+        if (it != indexConst.end()) return it->second;
+        for (const auto& [id, tv] : constants) {
+            if (tv.first == indexType && tv.second == value) {
+                indexConst[value] = id;
+                return id;
+            }
+        }
+        const Word id = nextId++;
+        emit(decl, spv::OpConstant, {indexType, id, value});
+        indexConst[value] = id;
+        return id;
+    };
+    std::unordered_map<Word, Word> mappedType;
+    std::function<Word(Word)> mapType = [&](Word t) -> Word {
+        auto it = mappedType.find(t);
+        if (it != mappedType.end()) return it->second;
+        auto aIt = arrayTypes.find(t);
+        if (aIt == arrayTypes.end()) {
+            mappedType[t] = t;
+            return t;
+        }
+        const Word elem = mapType(aIt->second.elem);
+        Word elemSize = 0;
+        (void)byteSize(aIt->second.elem, elemSize);
+        const Word id = nextId++;
+        emit(decl, spv::OpTypeArray, {id, elem, aIt->second.lenConst});
+        emit(annot, spv::OpDecorate, {id, spv::DecorationArrayStride, elemSize});
+        mappedType[t] = id;
+        return id;
+    };
+    std::unordered_map<Word, Word> uniformPtr;
+    auto uniformPointerTo = [&](Word pointee) -> Word {
+        const Word mapped = mapType(pointee);
+        auto it = uniformPtr.find(mapped);
+        if (it != uniformPtr.end()) return it->second;
+        const Word id = nextId++;
+        emit(decl, spv::OpTypePointer, {id, spv::StorageClassUniform, mapped});
+        uniformPtr[mapped] = id;
+        return id;
+    };
+    // One block per binding, members in offset order.
+    std::map<Word, std::vector<Word>> byBinding;
+    for (Word id : counterOrder) byBinding[counters[id].binding].push_back(id);
+    for (auto& [binding, ids] : byBinding) {
+        std::stable_sort(ids.begin(), ids.end(), [&](Word a, Word b) {
+            return counters[a].offset < counters[b].offset;
+        });
+        std::vector<Word> memberTypes;
+        for (Word id : ids) memberTypes.push_back(mapType(counters[id].pointee));
+        const Word structId = nextId++;
+        decl.push_back(static_cast<Word>(spv::OpTypeStruct) |
+                       (static_cast<Word>(memberTypes.size() + 2) << 16u));
+        decl.push_back(structId);
+        for (Word m : memberTypes) decl.push_back(m);
+        emit(annot, spv::OpDecorate, {structId, spv::DecorationBufferBlock});
+        emitString(names, spv::OpName, {structId},
+                   "AtomicCounterBlock_" + std::to_string(binding));
+        for (std::size_t m = 0; m < ids.size(); ++m) {
+            Counter& c = counters[ids[m]];
+            emit(annot, spv::OpMemberDecorate,
+                 {structId, static_cast<Word>(m), spv::DecorationOffset, c.offset});
+            if (!c.name.empty()) {
+                emitString(names, spv::OpMemberName, {structId, static_cast<Word>(m)}, c.name);
+            }
+            c.memberConst = constantFor(static_cast<Word>(m));
+        }
+        const Word ptrId = nextId++;
+        emit(decl, spv::OpTypePointer, {ptrId, spv::StorageClassUniform, structId});
+        const Word varId = nextId++;
+        emit(decl, spv::OpVariable, {ptrId, varId, spv::StorageClassUniform});
+        emit(annot, spv::OpDecorate, {varId, spv::DecorationDescriptorSet, 0u});
+        emit(annot, spv::OpDecorate, {varId, spv::DecorationBinding, binding});
+        for (Word id : ids) counters[id].blockVar = varId;
+    }
+
+    // Function bodies: re-base every use of a counter on its block.
+    std::vector<Word> body;
+    std::unordered_map<Word, Word> loweredPointee;   // pointer result id -> pointee type (already uniform)
+    auto isCounter = [&](Word id) { return counters.find(id) != counters.end(); };
+    auto rebasePointer = [&](Word counterId) -> Word {
+        const Counter& c = counters[counterId];
+        const Word id = nextId++;
+        emit(body, spv::OpAccessChain, {uniformPointerTo(c.pointee), id, c.blockVar, c.memberConst});
+        return id;
+    };
+    auto pointerOperandIndex = [](std::uint16_t op) -> std::size_t {
+        switch (op) {
+            case spv::OpLoad: return 3;
+            case spv::OpStore: return 1;
+            case spv::OpAtomicStore: return 1;
+            case spv::OpAtomicLoad: case spv::OpAtomicExchange: case spv::OpAtomicCompareExchange:
+            case spv::OpAtomicCompareExchangeWeak: case spv::OpAtomicIIncrement:
+            case spv::OpAtomicIDecrement: case spv::OpAtomicIAdd: case spv::OpAtomicISub:
+            case spv::OpAtomicSMin: case spv::OpAtomicUMin: case spv::OpAtomicSMax:
+            case spv::OpAtomicUMax: case spv::OpAtomicAnd: case spv::OpAtomicOr:
+            case spv::OpAtomicXor:
+                return 3;
+            default: return 0;
+        }
+    };
+    for (std::size_t n = firstFunction; n < insts.size(); ++n) {
+        const Inst& i = insts[n];
+        std::vector<Word> words(spirv + i.at, spirv + i.at + i.len);
+        if (i.op == spv::OpAccessChain || i.op == spv::OpInBoundsAccessChain) {
+            const Word base = words[3];
+            auto pIt = pointerTypes.find(words[1]);
+            if (pIt == pointerTypes.end()) { body.insert(body.end(), words.begin(), words.end()); continue; }
+            if (isCounter(base)) {
+                const Counter& c = counters[base];
+                const Word pointee = pIt->second.second;
+                std::vector<Word> nw = {0u, uniformPointerTo(pointee), words[2], c.blockVar, c.memberConst};
+                nw.insert(nw.end(), words.begin() + 4, words.end());
+                nw[0] = static_cast<Word>(spv::OpAccessChain) | (static_cast<Word>(nw.size()) << 16u);
+                loweredPointee[words[2]] = pointee;
+                body.insert(body.end(), nw.begin(), nw.end());
+                continue;
+            }
+            if (loweredPointee.count(base) != 0) {
+                words[1] = uniformPointerTo(pIt->second.second);
+                loweredPointee[words[2]] = pIt->second.second;
+                body.insert(body.end(), words.begin(), words.end());
+                continue;
+            }
+        }
+        const std::size_t pIdx = pointerOperandIndex(i.op);
+        if (pIdx != 0 && pIdx < words.size() && isCounter(words[pIdx])) {
+            words[pIdx] = rebasePointer(words[pIdx]);
+            body.insert(body.end(), words.begin(), words.end());
+            continue;
+        }
+        if (i.op == spv::OpCopyMemory && words.size() >= 3) {
+            if (isCounter(words[1])) words[1] = rebasePointer(words[1]);
+            if (isCounter(words[2])) words[2] = rebasePointer(words[2]);
+            body.insert(body.end(), words.begin(), words.end());
+            continue;
+        }
+        // A counter can only reach another instruction as a pointer value:
+        // a function argument, a phi / select / copy, a pointer compare.
+        // Those are shapes this pass does not lower. (Literal operands of
+        // other opcodes may coincide with a counter id, so only these are
+        // inspected.)
+        const bool pointerConsumer = i.op == spv::OpFunctionCall ||
+            i.op == spv::OpCopyObject || i.op == spv::OpPhi || i.op == spv::OpSelect ||
+            i.op == spv::OpPtrEqual || i.op == spv::OpPtrNotEqual || i.op == spv::OpPtrDiff ||
+            i.op == spv::OpArrayLength || i.op == spv::OpPtrAccessChain;
+        if (pointerConsumer) {
+            for (std::size_t k = 1; k < words.size(); ++k) {
+                if (isCounter(words[k])) {
+                    if (trace) std::fprintf(stderr, "[APPGL] atomic-counter lowering: opcode %u operand %zu\n", static_cast<unsigned>(i.op), k);
+                    return bail("counter used by an instruction this pass does not lower");
+                }
+            }
+        }
+        body.insert(body.end(), words.begin(), words.end());
+    }
+
+    std::unordered_set<std::size_t> removed;
+    for (const auto& [id, c] : counters) {
+        removed.insert(c.varInst);
+        if (c.nameInst != kNone) removed.insert(c.nameInst);
+        for (std::size_t d : c.decoInsts) removed.insert(d);
+    }
+    if (atomicStorageCap != kNone) removed.insert(atomicStorageCap);
+    const bool listsGlobals = spirv[1] >= 0x00010400u;   // SPIR-V 1.4: every global sits in the interface
+    const std::size_t namesAt = firstAnnotation != kNone ? firstAnnotation : firstDecl;
+
+    out.clear();
+    out.reserve(wordCount + decl.size() + annot.size() + names.size() + 64);
+    out.insert(out.end(), spirv, spirv + 5);
+    for (std::size_t n = 0; n < firstFunction; ++n) {
+        if (n == namesAt) out.insert(out.end(), names.begin(), names.end());
+        if (n == firstDecl) out.insert(out.end(), annot.begin(), annot.end());
+        if (removed.count(n) != 0) continue;
+        const Inst& i = insts[n];
+        if (i.op == spv::OpEntryPoint) {
+            std::vector<Word> words(spirv + i.at, spirv + i.at + i.len);
+            // Operands 1..2 are model + function; a literal name follows,
+            // then the interface ids. Drop the counters, add the blocks.
+            std::size_t k = 3;
+            while (k < words.size()) {
+                const Word v = words[k++];
+                if (((v >> 24) & 0xffu) == 0 || ((v >> 16) & 0xffu) == 0 ||
+                    ((v >> 8) & 0xffu) == 0 || (v & 0xffu) == 0) break;
+            }
+            std::vector<Word> iface;
+            for (; k < words.size(); ++k) if (!isCounter(words[k])) iface.push_back(words[k]);
+            if (listsGlobals) {
+                for (const auto& [binding, ids] : byBinding) iface.push_back(counters[ids.front()].blockVar);
+            }
+            std::vector<Word> rebuilt;
+            {
+                std::size_t nameEnd = 3;
+                while (nameEnd < words.size()) {
+                    const Word v = words[nameEnd++];
+                    if (((v >> 24) & 0xffu) == 0 || ((v >> 16) & 0xffu) == 0 ||
+                        ((v >> 8) & 0xffu) == 0 || (v & 0xffu) == 0) break;
+                }
+                rebuilt.assign(words.begin(), words.begin() + static_cast<std::ptrdiff_t>(nameEnd));
+            }
+            rebuilt.insert(rebuilt.end(), iface.begin(), iface.end());
+            rebuilt[0] = static_cast<Word>(spv::OpEntryPoint) | (static_cast<Word>(rebuilt.size()) << 16u);
+            out.insert(out.end(), rebuilt.begin(), rebuilt.end());
+            continue;
+        }
+        out.insert(out.end(), spirv + i.at, spirv + i.at + i.len);
+    }
+    out.insert(out.end(), decl.begin(), decl.end());
+    out.insert(out.end(), body.begin(), body.end());
+    out[3] = nextId;
+    if (trace) std::fprintf(stderr, "[APPGL] atomic-counter lowering: %zu counters in %zu blocks\n", counters.size(), byBinding.size());
+    return true;
 }
 
 template <typename ResourceList>
@@ -9851,6 +10269,11 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             std::fclose(f);
         }
     }
+    std::vector<std::uint32_t> loweredSpirv;
+    if (lowerAtomicCounterVariables(spirv, wordCount, loweredSpirv)) {
+        spirv = loweredSpirv.data();
+        wordCount = loweredSpirv.size();
+    }
     try {
         spirv_cross::CompilerMSL compiler(spirv, wordCount);
         applySpirvModuleOptions(compiler, options);
@@ -12370,6 +12793,11 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
 
 ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size_t wordCount, const BindingMap& bindings, std::string* log, const TranslatorOptions& options) const {
     ShaderReflection result;
+    std::vector<std::uint32_t> loweredSpirv;
+    if (lowerAtomicCounterVariables(spirv, wordCount, loweredSpirv)) {
+        spirv = loweredSpirv.data();
+        wordCount = loweredSpirv.size();
+    }
     try {
         spirv_cross::Compiler compiler(spirv, wordCount);
         applySpirvModuleOptions(compiler, options);
@@ -13562,6 +13990,75 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
             }
             rb.byteSize = (rb.byteSize + 15) & ~std::size_t(15);
             result.storageBuffers.push_back(std::move(rb));
+        }
+
+        // ARB_gl_spirv atomic counters: a binary module declares them in the
+        // AtomicCounter storage class with Binding and Offset decorations.
+        for (auto& counter : resources.atomic_counters) {
+            ShaderReflection::ResourceBinding rb;
+            rb.glBinding = compiler.has_decoration(counter.id, spv::DecorationBinding)
+                ? compiler.get_decoration(counter.id, spv::DecorationBinding) : 0u;
+            rb.hasExplicitBinding = compiler.has_decoration(counter.id, spv::DecorationBinding);
+            rb.atomicCounterOffset = compiler.has_decoration(counter.id, spv::DecorationOffset)
+                ? static_cast<GLint>(compiler.get_decoration(counter.id, spv::DecorationOffset)) : 0;
+            rb.glType = GL_UNSIGNED_INT_ATOMIC_COUNTER;
+            rb.name = counter.name;
+            std::uint32_t flat = 1;
+            try {
+                const auto& counterType = compiler.get_type(counter.type_id);
+                // spirv-cross lists array dimensions innermost first.
+                for (std::size_t i = counterType.array.size(); i-- > 0;) {
+                    const std::uint32_t dim = counterType.array[i] > 0 ? counterType.array[i] : 1u;
+                    rb.arrayDims.push_back(dim);
+                    flat *= dim;
+                }
+            } catch (...) {
+            }
+            rb.arraySize = flat;
+            result.atomicCounters.push_back(std::move(rb));
+        }
+
+        // A counter block — glslang's lowering of GL-flavoured GLSL, or
+        // lowerAtomicCounterVariables' of a binary module — lists one counter
+        // per member; the link builds the UNIFORM / ATOMIC_COUNTER_BUFFER
+        // entries of binary stages from these.
+        for (auto& block : resources.storage_buffers) {
+            std::uint32_t blockBinding = 0;
+            bool isCounterBlock = atomicCounterBlockBindingFromName(block.name, blockBinding);
+            if (!isCounterBlock) {
+                try {
+                    isCounterBlock = atomicCounterBlockBindingFromName(
+                        compiler.get_name(compiler.get_type(block.base_type_id).self),
+                        blockBinding);
+                } catch (...) {
+                }
+            }
+            if (!isCounterBlock) continue;
+            try {
+                const auto& blockType = compiler.get_type(block.base_type_id);
+                for (std::uint32_t m = 0; m < blockType.member_types.size(); ++m) {
+                    ShaderReflection::ResourceBinding rb;
+                    rb.glBinding = blockBinding;
+                    rb.hasExplicitBinding = true;
+                    rb.atomicCounterOffset =
+                        compiler.has_member_decoration(blockType.self, m, spv::DecorationOffset)
+                            ? static_cast<GLint>(compiler.get_member_decoration(
+                                  blockType.self, m, spv::DecorationOffset))
+                            : 0;
+                    rb.glType = GL_UNSIGNED_INT_ATOMIC_COUNTER;
+                    rb.name = compiler.get_member_name(blockType.self, m);
+                    const auto& memberType = compiler.get_type(blockType.member_types[m]);
+                    std::uint32_t flat = 1;
+                    for (std::size_t i = memberType.array.size(); i-- > 0;) {
+                        const std::uint32_t dim = memberType.array[i] > 0 ? memberType.array[i] : 1u;
+                        rb.arrayDims.push_back(dim);
+                        flat *= dim;
+                    }
+                    rb.arraySize = flat;
+                    result.atomicCounters.push_back(std::move(rb));
+                }
+            } catch (...) {
+            }
         }
 
         // Check for gl_PointSize usage.

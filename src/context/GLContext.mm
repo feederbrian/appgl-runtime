@@ -59028,8 +59028,14 @@ GLint getResourceProperty(const GLProgramResourceEntry& entry, GLenum prop) {
         // buffer-backed block. The reflection-captured stride
         // propagates via `entry.matrixStride` / `entry.arrayStride`.
         case GL_MATRIX_STRIDE:
+            // GL 4.6 §7.3.1.1: -1 only for variables not backed by a
+            // buffer; an atomic counter lives in its ATOMIC_COUNTER_BUFFER.
+            if (entry.type == GL_UNSIGNED_INT_ATOMIC_COUNTER) return 0;
             return entry.blockIndex >= 0 ? entry.matrixStride : -1;
         case GL_ARRAY_STRIDE:
+            if (entry.type == GL_UNSIGNED_INT_ATOMIC_COUNTER) {
+                return entry.isArray ? 4 : 0;
+            }
             return entry.blockIndex >= 0 ? entry.arrayStride : -1;
         case GL_ATOMIC_COUNTER_BUFFER_INDEX:
             // Set on uniform entries whose type is
