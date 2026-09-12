@@ -12192,6 +12192,16 @@ bool GLContext::linkProgram(GLuint program) {
                             if (entry.name != memberEntry.name) {
                                 return false;
                             }
+                            // A nameless SPIR-V module leaves every member
+                            // name empty, so the name alone identifies
+                            // nothing: a blank member is the same resource
+                            // only at the same offset of the same block, and
+                            // never the blank default-block placeholder.
+                            if (memberEntry.name.empty()) {
+                                return firstBlockIndex >= 0 &&
+                                       entry.blockIndex == firstBlockIndex &&
+                                       entry.offset == memberEntry.offset;
+                            }
                             if (firstBlockIndex < 0 ||
                                 entry.blockIndex == firstBlockIndex) {
                                 return true;
@@ -12265,8 +12275,12 @@ bool GLContext::linkProgram(GLuint program) {
                         programObject->resourceBufferVariables.begin(),
                         programObject->resourceBufferVariables.end(),
                         [&](const GLProgramResourceEntry& entry) {
+                            // Blank names (nameless SPIR-V) identify a
+                            // buffer variable only with its offset.
                             return entry.name == bvEntry.name &&
-                                   entry.blockIndex == firstBlockIndex;
+                                   entry.blockIndex == firstBlockIndex &&
+                                   (!bvEntry.name.empty() ||
+                                    entry.offset == bvEntry.offset);
                         });
                     if (bvIt != programObject->resourceBufferVariables.end()) {
                         bvIt->type = bvEntry.type;
@@ -12496,7 +12510,16 @@ bool GLContext::linkProgram(GLuint program) {
                     auto bvIt = std::find_if(
                         programObject->resourceBufferVariables.begin(),
                         programObject->resourceBufferVariables.end(),
-                        [&](const GLProgramResourceEntry& e) { return e.name == bvName; });
+                        [&](const GLProgramResourceEntry& e) {
+                            if (e.name != bvName) {
+                                return false;
+                            }
+                            // Blank names (nameless SPIR-V) identify a
+                            // buffer variable only with its block and offset.
+                            return !bvName.empty() ||
+                                   (e.blockIndex == firstBlockIdx &&
+                                    e.offset == static_cast<GLint>(member.offset));
+                        });
                     GLint bvIndex = -1;
                     if (bvIt != programObject->resourceBufferVariables.end()) {
                         bvIt->type = member.type;
