@@ -850,7 +850,7 @@ index 68e57e3..7479f5c 100644
              case EbtBool:
                  return getSource() == EShSourceHlsl;
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..1ef6ea0 100644
+index 99771e1..ee2cd6e 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -1239,7 +1239,23 @@ TFunction* TParseContext::handleFunctionDeclarator(const TSourceLoc& loc, TFunct
@@ -928,7 +928,15 @@ index 99771e1..1ef6ea0 100644
          (identifier == "gl_FragCoord"           && ((nonEsRedecls && version >= 140) || esRedecls)) ||
           identifier == "gl_ClipDistance"                                                            ||
           identifier == "gl_CullDistance"                                                            ||
-@@ -6679,22 +6714,20 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -5996,6 +6031,7 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+ 
+ 
+             intermediate.setTexCoordRedeclared();
++            intermediate.setFragCoordRedeclQualifiers(publicType.originUpperLeft, publicType.pixelCenterInteger);
+             if (publicType.pixelCenterInteger)
+                 intermediate.setPixelCenterInteger();
+             if (publicType.originUpperLeft)
+@@ -6679,22 +6715,20 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == TQualifier::getLayoutPackingString(ElpPacked)) {
@@ -961,7 +969,7 @@ index 99771e1..1ef6ea0 100644
          publicType.qualifier.layoutPacking = ElpShared;
          return;
      }
-@@ -6703,8 +6736,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6703,8 +6737,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == TQualifier::getLayoutPackingString(ElpStd430)) {
@@ -972,7 +980,7 @@ index 99771e1..1ef6ea0 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "std430");
          publicType.qualifier.layoutPacking = ElpStd430;
          return;
-@@ -6913,7 +6946,11 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6913,7 +6947,11 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
              if (id == TQualifier::getLayoutDepthString(depth)) {
                  const char* feature = "depth layout qualifier";
                  requireProfile(loc, ECoreProfile | ECompatibilityProfile | EEsProfile, feature);
@@ -985,7 +993,7 @@ index 99771e1..1ef6ea0 100644
                  profileRequires(loc, EEsProfile, 0, E_GL_EXT_conservative_depth, feature);
                  publicType.shaderQualifiers.layoutDepth = depth;
                  return;
-@@ -6930,7 +6967,7 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6930,7 +6968,7 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          for (TInterlockOrdering order = (TInterlockOrdering)(EioNone + 1); order < EioCount; order = (TInterlockOrdering)(order+1)) {
              if (id == TQualifier::getInterlockOrderingString(order)) {
                  requireProfile(loc, ECoreProfile | ECompatibilityProfile, "fragment shader interlock layout qualifier");
@@ -994,7 +1002,7 @@ index 99771e1..1ef6ea0 100644
                  requireExtensions(loc, 1, &E_GL_ARB_fragment_shader_interlock, TQualifier::getInterlockOrderingString(order));
                  if (order == EioShadingRateInterlockOrdered || order == EioShadingRateInterlockUnordered)
                      requireExtensions(loc, 1, &E_GL_NV_shading_rate_image, TQualifier::getInterlockOrderingString(order));
-@@ -7063,8 +7100,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7063,8 +7101,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
      if (constUnion) {
          value = constUnion->getConstArray()[0].getIConst();
          if (! constUnion->isLiteral()) {
@@ -1005,7 +1013,7 @@ index 99771e1..1ef6ea0 100644
          }
      } else {
          // grammar should have give out the error message
-@@ -7098,8 +7135,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7098,8 +7136,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
      } else if (id == "align") {
          const char* feature = "uniform buffer-member align";
          if (spvVersion.spv == 0) {
@@ -1016,7 +1024,7 @@ index 99771e1..1ef6ea0 100644
          }
          // "The specified alignment must be a power of 2, or a compile-time error results."
          if (! IsPow2(value))
-@@ -7157,8 +7194,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7157,8 +7195,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == "component") {
@@ -1027,7 +1035,7 @@ index 99771e1..1ef6ea0 100644
          if ((unsigned)value >= TQualifier::layoutComponentEnd)
              error(loc, "component is too large", id.c_str(), "");
          else
-@@ -7175,8 +7212,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7175,8 +7213,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          intermediate.setXfbMode();
          const char* feature = "transform feedback qualifier";
          requireStage(loc, (EShLanguageMask)(EShLangVertexMask | EShLangGeometryMask | EShLangTessControlMask | EShLangTessEvaluationMask), feature);
@@ -1038,7 +1046,7 @@ index 99771e1..1ef6ea0 100644
          if (id == "xfb_buffer") {
              // "It is a compile-time error to specify an *xfb_buffer* that is greater than
              // the implementation-dependent constant gl_MaxTransformFeedbackBuffers."
-@@ -7340,9 +7377,9 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7340,9 +7378,9 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
  
      case EShLangFragment:
          if (id == "index") {
@@ -1050,7 +1058,7 @@ index 99771e1..1ef6ea0 100644
              profileRequires(loc, EEsProfile ,310, E_GL_EXT_blend_func_extended, "index layout qualifier on fragment output");
              // "It is also a compile-time error if a fragment shader sets a layout index to less than 0 or greater than 1."
              if (value < 0 || value > 1) {
-@@ -7722,7 +7759,7 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7722,7 +7760,7 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
          case EvqVaryingIn:
          case EvqVaryingOut:
              if (type.getBasicType() == EbtBlock)
@@ -1059,7 +1067,7 @@ index 99771e1..1ef6ea0 100644
              if (type.getQualifier().isTaskMemory())
                  error(loc, "cannot apply to taskNV in/out blocks", "location", "");
              break;
-@@ -7813,10 +7850,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7813,10 +7851,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
                      }
                  }
              }
@@ -1099,7 +1107,7 @@ index 99771e1..1ef6ea0 100644
              if (qualifier.layoutBinding >= (unsigned int)resources.maxAtomicCounterBindings) {
                  error(loc, "atomic_uint binding is too large; see gl_MaxAtomicCounterBindings", "binding", "");
                  return;
-@@ -8268,7 +8331,8 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
+@@ -8268,7 +8332,8 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
      else if (version < 400) {
          bool needfindFunction400 = extensionTurnedOn(E_GL_ARB_gpu_shader_fp64)
                                    || extensionTurnedOn(E_GL_ARB_gpu_shader5)
@@ -1109,7 +1117,7 @@ index 99771e1..1ef6ea0 100644
          function = needfindFunction400 ? findFunction400(loc, call, builtIn) : findFunction120(loc, call, builtIn);
      }
      else if (explicitTypesEnabled)
-@@ -10411,6 +10475,32 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10411,6 +10476,32 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
          memberQualifier.storage = currentBlockQualifier.storage;
          globalQualifierFixCheck(memberLoc, memberQualifier);
@@ -1142,7 +1150,7 @@ index 99771e1..1ef6ea0 100644
          inheritMemoryQualifiers(currentBlockQualifier, memberQualifier);
          if (currentBlockQualifier.perPrimitiveNV)
              memberQualifier.perPrimitiveNV = currentBlockQualifier.perPrimitiveNV;
-@@ -10527,8 +10617,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10527,8 +10618,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              switch (currentBlockQualifier.storage) {
              case EvqVaryingIn:
              case EvqVaryingOut:
@@ -1153,7 +1161,7 @@ index 99771e1..1ef6ea0 100644
                  profileRequires(memberLoc, EEsProfile, 320, Num_AEP_shader_io_blocks, AEP_shader_io_blocks, feature);
                  memberWithLocation = true;
                  break;
-@@ -10557,6 +10647,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10557,6 +10648,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          memberQualifier = newMemberQualification;
      }
  
@@ -1176,7 +1184,7 @@ index 99771e1..1ef6ea0 100644
      layoutMemberLocationArrayCheck(loc, memberWithLocation, arraySizes);
  
      // Ensure that the block has an XfbBuffer assigned. This is needed
-@@ -10571,6 +10677,25 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10571,6 +10678,25 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
  
      // Process the members
      fixBlockLocations(loc, currentBlockQualifier, typeList, memberWithLocation, memberWithoutLocation);
@@ -1202,7 +1210,7 @@ index 99771e1..1ef6ea0 100644
      fixXfbOffsets(currentBlockQualifier, typeList);
      fixBlockUniformOffsets(currentBlockQualifier, typeList);
      fixBlockUniformLayoutMatrix(currentBlockQualifier, &typeList, nullptr);
-@@ -10721,8 +10846,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
+@@ -10721,8 +10847,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
              requireExtensions(loc, 1, &E_GL_EXT_scalar_block_layout, "std430 requires the buffer storage qualifier");
          break;
      case EvqBuffer:
@@ -1213,7 +1221,7 @@ index 99771e1..1ef6ea0 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "buffer block");
          break;
      case EvqVaryingIn:
-@@ -10953,7 +11078,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
+@@ -10953,7 +11079,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
  
              // GLSL: "It is a compile-time error to specify an offset that is smaller than the offset of the previous
              // member in the block or that lies within the previous member of the block"
@@ -1351,10 +1359,44 @@ index bb17dc9..6bbe36a 100644
  const int Num_AEP_primitive_bounding_box = sizeof(AEP_primitive_bounding_box)/sizeof(AEP_primitive_bounding_box[0]);
  
 diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
-index 0879fa7..70bdff8 100644
+index 0879fa7..4b1a0e2 100644
 --- a/glslang/MachineIndependent/linkValidate.cpp
 +++ b/glslang/MachineIndependent/linkValidate.cpp
-@@ -2035,31 +2035,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -578,8 +578,31 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
+     else if (unit.outputPrimitive != ElgNone && outputPrimitive != unit.outputPrimitive)
+         error(infoSink, "Contradictory output layout primitives");
+ 
+-    if (originUpperLeft != unit.originUpperLeft || pixelCenterInteger != unit.pixelCenterInteger)
+-        error(infoSink, "gl_FragCoord redeclarations must match across shaders");
++    // GLSL 1.50 4.3.8.1: every redeclaration of gl_FragCoord must carry the
++    // same qualifiers, and once any unit redeclares it, every unit with a
++    // static use must redeclare it too. A unit that neither redeclares nor
++    // uses gl_FragCoord says nothing about the origin. Compare the qualifiers
++    // as written: the effective flags are seeded upper-left by a Vulkan client.
++    const bool unitUsesUnredeclared = !unit.texCoordBuiltinRedeclared && unit.inIoAccessed("gl_FragCoord");
++    if (unit.texCoordBuiltinRedeclared) {
++        if (texCoordBuiltinRedeclared) {
++            if (fragCoordRedeclOriginUpperLeft != unit.fragCoordRedeclOriginUpperLeft ||
++                fragCoordRedeclPixelCenterInteger != unit.fragCoordRedeclPixelCenterInteger)
++                error(infoSink, "gl_FragCoord redeclarations must match across shaders");
++        } else {
++            if (fragCoordUsedUnredeclared)
++                error(infoSink, "gl_FragCoord must be redeclared in every fragment shader that uses it when any fragment shader redeclares it");
++            originUpperLeft = unit.originUpperLeft;
++            pixelCenterInteger = unit.pixelCenterInteger;
++            fragCoordRedeclOriginUpperLeft = unit.fragCoordRedeclOriginUpperLeft;
++            fragCoordRedeclPixelCenterInteger = unit.fragCoordRedeclPixelCenterInteger;
++            texCoordBuiltinRedeclared = true;
++        }
++    } else if (unitUsesUnredeclared) {
++        if (texCoordBuiltinRedeclared)
++            error(infoSink, "gl_FragCoord must be redeclared in every fragment shader that uses it when any fragment shader redeclares it");
++        fragCoordUsedUnredeclared = true;
++    }
+ 
+     // The GLSL specification requires that at least one compilation unit
+     // must declare the vertex spacing layout, but not all units need to do so.
+@@ -2035,31 +2058,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
              usedIoRT[set].push_back(range);
          return collision;
      }
@@ -1418,7 +1460,7 @@ index 0879fa7..70bdff8 100644
          }
          return collision;
      }
-@@ -2083,7 +2095,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2083,7 +2118,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
      TIoRange range(locationRange, componentRange, basicTy, qualifier.hasIndex() ? qualifier.getIndex() : 0, qualifier.centroid, qualifier.smooth, qualifier.flat, qualifier.sample, qualifier.patch);
  
      // check for collisions, except for vertex inputs on desktop targeting OpenGL
@@ -1432,7 +1474,7 @@ index 0879fa7..70bdff8 100644
  
      if (collision < 0)
 diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
-index 209a724..818fb3a 100644
+index 209a724..39f68dc 100644
 --- a/glslang/MachineIndependent/localintermediate.h
 +++ b/glslang/MachineIndependent/localintermediate.h
 @@ -463,6 +463,24 @@ public:
@@ -1460,7 +1502,18 @@ index 209a724..818fb3a 100644
      bool isRayTracingStage() const {
          return language >= EShLangRayGen && language <= EShLangCallableNV;
      }
-@@ -1228,6 +1246,8 @@ protected:
+@@ -967,6 +985,10 @@ public:
+     bool getPixelCenterInteger() const { return pixelCenterInteger; }
+     void setTexCoordRedeclared() { texCoordBuiltinRedeclared = true; }
+     bool getTexCoordRedeclared() const { return texCoordBuiltinRedeclared; }
++    // The qualifiers a gl_FragCoord redeclaration wrote, as opposed to the
++    // effective origin flags, which a Vulkan client seeds upper-left.
++    void setFragCoordRedeclQualifiers(bool upperLeft, bool pixelCenter)
++        { fragCoordRedeclOriginUpperLeft = upperLeft; fragCoordRedeclPixelCenterInteger = pixelCenter; }
+     void addBlendEquation(TBlendEquationShift b) { blendEquations |= (1 << b); }
+     unsigned int getBlendEquations() const { return blendEquations; }
+     bool setXfbBufferStride(int buffer, unsigned stride)
+@@ -1228,6 +1250,8 @@ protected:
      SpvVersion spvVersion;
      TIntermNode* treeRoot;
      std::set<std::string> requestedExtensions;  // cumulation of all enabled or required extensions; not connected to what subset of the shader used them
@@ -1469,6 +1522,16 @@ index 209a724..818fb3a 100644
      MustBeAssigned<TBuiltInResource> resources;
      int numEntryPoints;
      int numErrors;
+@@ -1266,6 +1290,9 @@ protected:
+     bool pixelCenterInteger;
+     bool originUpperLeft;
+     bool texCoordBuiltinRedeclared;
++    bool fragCoordRedeclOriginUpperLeft = false;
++    bool fragCoordRedeclPixelCenterInteger = false;
++    bool fragCoordUsedUnredeclared = false; // merged: some unit uses gl_FragCoord without redeclaring it
+     TVertexSpacing vertexSpacing;
+     TVertexOrder vertexOrder;
+     TInterlockOrdering interlockOrdering;
 diff --git a/glslang/MachineIndependent/preprocessor/Pp.cpp b/glslang/MachineIndependent/preprocessor/Pp.cpp
 index 2f4a79b..3f72144 100644
 --- a/glslang/MachineIndependent/preprocessor/Pp.cpp
