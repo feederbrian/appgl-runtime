@@ -66,6 +66,7 @@ namespace spv {
         DecorationSpecId = 1,
         // Sprint 8 #9-C (CKPT96) — GLSL `layout(stream=N) out` decoration.
         DecorationStream = 29,
+        DecorationXfbBuffer = 36, DecorationXfbStride = 37,
     };
 }
 #endif
@@ -565,6 +566,12 @@ bool SpirvModule::parse(
                     // writes for multi-stream GS programs.
                     decorations[target].hasStream = true;
                     decorations[target].stream = w[2];
+                } else if (deco == spv::DecorationXfbBuffer && wc >= 4) {
+                    decorations[target].hasXfbBuffer = true;
+                    decorations[target].xfbBuffer = w[2];
+                } else if (deco == spv::DecorationXfbStride && wc >= 4) {
+                    decorations[target].hasXfbStride = true;
+                    decorations[target].xfbStride = w[2];
                 }
                 break;
             }
@@ -584,6 +591,12 @@ bool SpirvModule::parse(
                 } else if (deco == spv::DecorationOffset && wc >= 5) {
                     memberDecorations[target].perMember[member].hasOffset = true;
                     memberDecorations[target].perMember[member].offset = w[3];
+                } else if (deco == spv::DecorationXfbBuffer && wc >= 5) {
+                    memberDecorations[target].perMember[member].hasXfbBuffer = true;
+                    memberDecorations[target].perMember[member].xfbBuffer = w[3];
+                } else if (deco == spv::DecorationXfbStride && wc >= 5) {
+                    memberDecorations[target].perMember[member].hasXfbStride = true;
+                    memberDecorations[target].perMember[member].xfbStride = w[3];
                 } else if (deco == spv::DecorationArrayStride && wc >= 5) {
                     memberDecorations[target].perMember[member].hasArrayStride = true;
                     memberDecorations[target].perMember[member].arrayStride = w[3];

@@ -1800,14 +1800,28 @@ static void APIENTRY glBeginTransformFeedback(GLenum primitiveMode) {
     // have a buffer bound.
     {
         GLenum bufMode = progObj->transformFeedbackBufferMode;
-        GLsizei requiredBindings = (bufMode == GL_SEPARATE_ATTRIBS) ? tfVaryingCount : 1;
-        for (GLsizei i = 0; i < requiredBindings; ++i) {
-            auto binding = ctx->state().indexedBufferBinding(GL_TRANSFORM_FEEDBACK_BUFFER,
-                                                             static_cast<GLuint>(i));
-            if (binding.buffer == 0) {
-                ctx->pushError(GL_INVALID_OPERATION, "glBeginTransformFeedback",
-                               "transform feedback binding point has no buffer bound");
-                return;
+        if (progObj->tfLayoutFromShader) {
+            // F58-b / F39-B: the shader's xfb_buffer qualifiers name the
+            // binding points; each one used needs a buffer (GL 4.6 §13.2.2).
+            for (const auto& cap : progObj->tfShaderCaptures) {
+                auto binding = ctx->state().indexedBufferBinding(
+                    GL_TRANSFORM_FEEDBACK_BUFFER, static_cast<GLuint>(cap.buffer));
+                if (binding.buffer == 0) {
+                    ctx->pushError(GL_INVALID_OPERATION, "glBeginTransformFeedback",
+                                   "transform feedback binding point has no buffer bound");
+                    return;
+                }
+            }
+        } else {
+            GLsizei requiredBindings = (bufMode == GL_SEPARATE_ATTRIBS) ? tfVaryingCount : 1;
+            for (GLsizei i = 0; i < requiredBindings; ++i) {
+                auto binding = ctx->state().indexedBufferBinding(GL_TRANSFORM_FEEDBACK_BUFFER,
+                                                                 static_cast<GLuint>(i));
+                if (binding.buffer == 0) {
+                    ctx->pushError(GL_INVALID_OPERATION, "glBeginTransformFeedback",
+                                   "transform feedback binding point has no buffer bound");
+                    return;
+                }
             }
         }
     }

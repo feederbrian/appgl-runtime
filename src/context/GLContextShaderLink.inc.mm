@@ -3159,6 +3159,71 @@ bool GLContext::linkProgram(GLuint program) {
     };
     refreshSynthesizedUniformLocations();
 
+    // ─── F58-b / F39-B: transform feedback layout declared in the shader ─
+    // GL 4.6 §11.1.2.1 + ARB_enhanced_layouts: when the xfb stage's
+    // outputs carry xfb_buffer / xfb_offset / xfb_stride qualifiers
+    // (SPIR-V ExecutionMode Xfb with XfbBuffer / Offset / XfbStride
+    // decorations), the captured set and its layout come from the shader,
+    // the glTransformFeedbackVaryings list is ignored and the buffer mode
+    // is INTERLEAVED_ATTRIBS. The API list is set aside so a relink with a
+    // shader that drops the qualifiers uses it again.
+    if (programObject->tfLayoutFromShader) {
+        programObject->transformFeedbackVaryingNames =
+            programObject->tfApiVaryingNames;
+        programObject->transformFeedbackBufferMode =
+            programObject->tfApiBufferMode;
+        programObject->tfLayoutFromShader = false;
+    }
+    programObject->tfShaderCaptures.clear();
+    {
+        const GLShaderObject* xfbLayoutStage = geometryShader
+            ? geometryShader
+            : (tessEvalShader ? tessEvalShader : vertexShader);
+        if (xfbLayoutStage != nullptr && !xfbLayoutStage->spirv.empty()) {
+            const std::string* xfbEntryPoint =
+                xfbLayoutStage->spirvEntryPoint.empty()
+                    ? nullptr : &xfbLayoutStage->spirvEntryPoint;
+            const appgl::XfbShaderLayout shaderXfb =
+                appgl::gatherXfbShaderLayout(
+                    xfbLayoutStage->spirv.data(),
+                    xfbLayoutStage->spirv.size(), xfbEntryPoint,
+                    &xfbLayoutStage->spirvSpecializationConstants);
+            if (shaderXfb.present && !shaderXfb.captures.empty()) {
+                programObject->tfApiVaryingNames =
+                    programObject->transformFeedbackVaryingNames;
+                programObject->tfApiBufferMode =
+                    programObject->transformFeedbackBufferMode;
+                programObject->tfLayoutFromShader = true;
+                programObject->transformFeedbackBufferMode =
+                    GL_INTERLEAVED_ATTRIBS;
+                programObject->transformFeedbackVaryingNames.clear();
+                // ARB_gl_spirv: a binary module's resources have no
+                // names (OpName is debug data) — empty strings, length 1.
+                const bool blankNames = xfbLayoutStage->isSpirvBinary;
+                for (const auto& c : shaderXfb.captures) {
+                    GLTransformFeedbackShaderCapture cap;
+                    cap.name = blankNames ? std::string() : c.name;
+                    cap.type = c.glType;
+                    cap.arraySize = static_cast<GLint>(c.arraySize);
+                    cap.isArray = c.isArray;
+                    cap.buffer = c.buffer;
+                    cap.offset = c.offset;
+                    cap.stride = c.stride;
+                    cap.location = c.location;
+                    cap.varId = c.varId;
+                    cap.memberIndex = c.memberIndex;
+                    cap.scalarOffset = c.scalarOffset;
+                    cap.scalarCount = c.scalarCount;
+                    cap.scalarBytes = c.scalarBytes;
+                    cap.baseType = c.baseType;
+                    programObject->transformFeedbackVaryingNames.push_back(
+                        cap.name);
+                    programObject->tfShaderCaptures.push_back(std::move(cap));
+                }
+            }
+        }
+    }
+
     // ─── Transform feedback link-time validation ───────────────────────
     // GL 4.6 §11.1.2.1: the linker must reject programs whose transform
     // feedback configuration is invalid. The four cases the CTS
@@ -3170,7 +3235,53 @@ bool GLContext::linkProgram(GLuint program) {
     //      SEPARATE_ATTRIBS mode (or in INTERLEAVED_ATTRIBS w/o
     //      gl_NextBuffer separation).
     //   4) Total component count exceeds the implementation limit.
-    if (!programObject->transformFeedbackVaryingNames.empty()) {
+    if (programObject->tfLayoutFromShader) {
+        // Shader-declared layout: the TRANSFORM_FEEDBACK_VARYING table
+        // lists the captured leaves buffer-major / offset-ascending (no
+        // gl_NextBuffer or gl_SkipComponents entries) and the
+        // TRANSFORM_FEEDBACK_BUFFER table has one entry per used buffer,
+        // carrying its binding, stride and member indices.
+        programObject->resourceTransformFeedbackVaryings.clear();
+        programObject->resourceTransformFeedbackBuffers.clear();
+        std::vector<std::uint32_t> tfBufferOrder;
+        for (const auto& cap : programObject->tfShaderCaptures) {
+            if (std::find(tfBufferOrder.begin(), tfBufferOrder.end(),
+                          cap.buffer) == tfBufferOrder.end()) {
+                tfBufferOrder.push_back(cap.buffer);
+            }
+        }
+        for (std::uint32_t b : tfBufferOrder) {
+            GLProgramResourceEntry bufEntry;
+            bufEntry.type = GL_NONE;
+            bufEntry.binding = static_cast<GLint>(b);
+            programObject->resourceTransformFeedbackBuffers.push_back(
+                std::move(bufEntry));
+        }
+        for (std::size_t i = 0; i < programObject->tfShaderCaptures.size();
+             ++i) {
+            const auto& cap = programObject->tfShaderCaptures[i];
+            GLProgramResourceEntry entry;
+            entry.name = cap.name;
+            entry.type = cap.type;
+            entry.arraySize = cap.arraySize;
+            entry.isArray = cap.isArray;
+            entry.offset = static_cast<GLint>(cap.offset);
+            entry.tfSourceName = cap.name;
+            entry.tfComponentOffset = static_cast<GLint>(cap.scalarOffset);
+            entry.tfComponentCount = static_cast<GLint>(cap.scalarCount);
+            const std::size_t bufIndex = static_cast<std::size_t>(
+                std::find(tfBufferOrder.begin(), tfBufferOrder.end(),
+                          cap.buffer) - tfBufferOrder.begin());
+            entry.tfBufferIndex = static_cast<GLint>(bufIndex);
+            entry.tfBufferStride = static_cast<GLint>(cap.stride);
+            auto& bufEntry =
+                programObject->resourceTransformFeedbackBuffers[bufIndex];
+            bufEntry.activeVariables.push_back(static_cast<GLint>(i));
+            bufEntry.tfBufferStride = static_cast<GLint>(cap.stride);
+            programObject->resourceTransformFeedbackVaryings.push_back(
+                std::move(entry));
+        }
+    } else if (!programObject->transformFeedbackVaryingNames.empty()) {
         // (1) No vertex-processing stage.
         // The "last vertex-processing stage" determines the capturable outputs:
         //   GS > TES > VS (in priority order).
@@ -8198,6 +8309,7 @@ bool GLContext::linkProgram(GLuint program) {
             //     for non-descriptor reasons → CPU fallback preserved
             if (vsOk && fsOk &&
                 !programObject->transformFeedbackVaryingNames.empty() &&
+                !programObject->tfLayoutFromShader &&
                 !programObject->vertexSpirv.empty() &&
                 impl_->frameGraph != nullptr &&
                 std::getenv("APPGL_ENABLE_METAL_TF_VS") != nullptr) {

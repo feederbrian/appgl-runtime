@@ -1590,6 +1590,12 @@ GLuint GLContext::getProgramResourceIndex(GLuint program, GLenum programInterfac
     // `glGetProgramResourceName`, but lookup-by-name returns
     // INVALID_INDEX. CTS
     // `program_interface_query.transform-feedback-built-in` verifies.
+    if (name[0] == '\0') {
+        // No resource has an empty name; nameless SPIR-V varyings are
+        // listed with "" and must not be reachable by that string. Checked
+        // after the interface validation so GL_INVALID_ENUM still wins.
+        return GL_INVALID_INDEX;
+    }
     if (programInterface == GL_TRANSFORM_FEEDBACK_VARYING) {
         const std::string q = name;
         if (q == "gl_NextBuffer" ||

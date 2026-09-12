@@ -1039,6 +1039,37 @@ struct GLProgramResourceEntry {
     std::string tfSourceName;
     GLint tfComponentOffset = 0;
     GLint tfComponentCount = 0;
+    // GL 4.6 §7.3.1 GL_TRANSFORM_FEEDBACK_BUFFER_INDEX (on a
+    // TRANSFORM_FEEDBACK_VARYING: index of its buffer in the
+    // TRANSFORM_FEEDBACK_BUFFER table, -1 when unknown) and
+    // GL_TRANSFORM_FEEDBACK_BUFFER_STRIDE (bytes per vertex of that
+    // buffer; on both interfaces). Filled for shader-declared layouts.
+    GLint tfBufferIndex = -1;
+    GLint tfBufferStride = 0;
+};
+
+// F58-b / F39-B: one transform-feedback capture declared by the xfb
+// stage's xfb_buffer / xfb_offset / xfb_stride qualifiers (SPIR-V
+// XfbBuffer / Offset / XfbStride decorations). Built at link time; the
+// i-th entry describes resourceTransformFeedbackVaryings[i]. The record
+// fields address the leaf inside the emulated vertex record
+// (appgl::EmulatedDraw): the entry whose varyingLocations value is
+// `location`, then `scalarOffset` scalars into it.
+struct GLTransformFeedbackShaderCapture {
+    std::string name;
+    GLenum type = 0;
+    GLint arraySize = 1;
+    bool isArray = false;
+    std::uint32_t buffer = 0;        // xfb_buffer binding index
+    std::uint32_t offset = 0;        // byte offset inside the per-vertex record
+    std::uint32_t stride = 0;        // per-vertex stride of `buffer` (bytes)
+    std::uint32_t location = 0;
+    std::uint32_t varId = 0;         // record-entry identity (OpVariable id, member | ~0u)
+    std::uint32_t memberIndex = ~0u;
+    std::uint32_t scalarOffset = 0;
+    std::uint32_t scalarCount = 0;
+    std::uint8_t scalarBytes = 4;
+    std::uint8_t baseType = 0;       // 0=float, 1=int, 2=uint
 };
 
 // Cached uniform locations for the synthesized `appgl_*` fixed-function
@@ -1898,6 +1929,17 @@ struct GLProgramObject {
     // Transform feedback varyings (set by glTransformFeedbackVaryings, used at link time).
     std::vector<std::string> transformFeedbackVaryingNames;
     GLenum transformFeedbackBufferMode = GL_INTERLEAVED_ATTRIBS;
+    // F58-b / F39-B: true when the last link took the capture set and
+    // layout from the shader's xfb_* qualifiers (GL 4.6 §11.1.2.1: the
+    // glTransformFeedbackVaryings list is then ignored and the mode is
+    // INTERLEAVED_ATTRIBS). transformFeedbackVaryingNames then holds the
+    // captured leaves in resource order, tfShaderCaptures their layout,
+    // and tfApiVaryingNames / tfApiBufferMode the API list set aside so
+    // a relink without qualifiers uses it again.
+    bool tfLayoutFromShader = false;
+    std::vector<GLTransformFeedbackShaderCapture> tfShaderCaptures;
+    std::vector<std::string> tfApiVaryingNames;
+    GLenum tfApiBufferMode = GL_INTERLEAVED_ATTRIBS;
 
     // GL 4.3 program resource introspection tables (populated at link time).
     std::vector<GLProgramResourceEntry> resourceUniforms;

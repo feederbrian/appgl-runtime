@@ -45366,6 +45366,191 @@ bool GLContext::Impl::writeGsXfbAndCheckDiscard(
         // primitive doesn't fit, all subsequent primitives are
         // also dropped (per GL 4.6 §13.2), and we stop
         // incrementing `primsWritten`.
+        // F58-b / F39-B: the shader declared the capture layout
+        // (xfb_buffer / xfb_offset / xfb_stride). One slot per used
+        // buffer binding with the shader's per-vertex stride; every
+        // captured leaf lands at its declared byte offset, found in the
+        // vertex record by location (binary modules carry no names), and
+        // bytes the layout does not cover stay untouched.
+        if (!tfWriteHandled && program.tfLayoutFromShader &&
+            !program.tfShaderCaptures.empty()) {
+            struct LayoutSource {
+                std::size_t recordOffset = 0;   // scalars into the vertex record
+                std::size_t count = 0;
+                std::size_t scalarBytes = sizeof(float);
+                std::size_t dstOffset = 0;      // bytes into the per-vertex slot
+            };
+            struct LayoutSlot {
+                GLuint binding = 0;
+                GLuint buffer = 0;
+                std::size_t baseOffset = 0;
+                std::size_t rangeSize = 0;
+                std::size_t cursor = 0;
+                std::size_t stride = 0;
+                std::vector<LayoutSource> srcList;
+                std::uint32_t stream = 0;
+                bool truncated = false;
+            };
+            std::vector<LayoutSlot> layoutSlots;
+            auto layoutSlotFor = [&](std::uint32_t bindingIndex) -> LayoutSlot& {
+                for (auto& sl : layoutSlots) {
+                    if (sl.binding == bindingIndex) return sl;
+                }
+                layoutSlots.emplace_back();
+                LayoutSlot& sl = layoutSlots.back();
+                sl.binding = bindingIndex;
+                auto b = state->indexedBufferBinding(
+                    GL_TRANSFORM_FEEDBACK_BUFFER, bindingIndex);
+                sl.buffer = b.buffer;
+                sl.baseOffset = static_cast<std::size_t>(b.offset);
+                sl.rangeSize = static_cast<std::size_t>(b.size);
+                return sl;
+            };
+            bool layoutResolved = true;
+            std::string layoutDiagnostic;
+            for (const auto& cap : program.tfShaderCaptures) {
+                std::size_t k = ed.varyingWidths.size();
+                std::size_t recordBase = 4;
+                if (cap.varId != 0 &&
+                    ed.varyingIdentities.size() == ed.varyingWidths.size()) {
+                    std::size_t off = 4;
+                    for (std::size_t i = 0; i < ed.varyingIdentities.size(); ++i) {
+                        if (ed.varyingIdentities[i].first == cap.varId &&
+                            ed.varyingIdentities[i].second == cap.memberIndex) {
+                            k = i;
+                            recordBase = off;
+                            break;
+                        }
+                        off += ed.varyingWidths[i];
+                    }
+                }
+                if (k >= ed.varyingWidths.size() &&
+                    ed.varyingLocations.size() == ed.varyingWidths.size()) {
+                    std::size_t off = 4;
+                    for (std::size_t i = 0; i < ed.varyingLocations.size(); ++i) {
+                        if (ed.varyingLocations[i] == cap.location) {
+                            k = i;
+                            recordBase = off;
+                            break;
+                        }
+                        off += ed.varyingWidths[i];
+                    }
+                }
+                if (k >= ed.varyingWidths.size() && !cap.name.empty()) {
+                    std::size_t off = 4;
+                    for (std::size_t i = 0;
+                         i < ed.varyingNames.size() && i < ed.varyingWidths.size();
+                         ++i) {
+                        if (ed.varyingNames[i] == cap.name) {
+                            k = i;
+                            recordBase = off;
+                            break;
+                        }
+                        off += ed.varyingWidths[i];
+                    }
+                }
+                if (k >= ed.varyingWidths.size() ||
+                    cap.scalarOffset + cap.scalarCount > ed.varyingWidths[k]) {
+                    layoutResolved = false;
+                    layoutDiagnostic = "capture '" + cap.name + "' (location " +
+                        std::to_string(cap.location) + ", buffer " +
+                        std::to_string(cap.buffer) + ", offset " +
+                        std::to_string(cap.offset) +
+                        ") is not in the emulated vertex record";
+                    break;
+                }
+                LayoutSlot& sl = layoutSlotFor(cap.buffer);
+                sl.stride = std::max<std::size_t>(sl.stride, cap.stride);
+                LayoutSource src;
+                src.recordOffset = recordBase + cap.scalarOffset;
+                src.count = cap.scalarCount;
+                src.scalarBytes =
+                    (k < ed.varyingScalarByteSize.size() &&
+                     k < ed.varyingBaseType.size() &&
+                     ed.varyingBaseType[k] == 0 &&
+                     ed.varyingScalarByteSize[k] == sizeof(double))
+                        ? sizeof(double) : sizeof(float);
+                src.dstOffset = cap.offset;
+                sl.srcList.push_back(src);
+                if (sl.stream == 0 && k < ed.varyingStreams.size()) {
+                    sl.stream = ed.varyingStreams[k];
+                }
+            }
+            if (layoutResolved) {
+                for (auto& sl : layoutSlots) {
+                    if (sl.stride == 0) {
+                        for (const auto& s : sl.srcList) {
+                            sl.stride = std::max(
+                                sl.stride, s.dstOffset + s.count * s.scalarBytes);
+                        }
+                    }
+                    sl.cursor = sl.baseOffset +
+                        capturedVerticesBeforeDraw(sl.stream) * sl.stride;
+                }
+                bool anyMultiStream = false;
+                for (const auto& sl : layoutSlots) {
+                    if (sl.stream != 0) { anyMultiStream = true; break; }
+                }
+                auto slotMatchesPrim = [&](const LayoutSlot& s,
+                                           std::uint32_t pstream) -> bool {
+                    return !anyMultiStream || s.stream == pstream;
+                };
+                const std::size_t nPrim = (vpp > 0) ? (vCount / vpp) : 0;
+                for (std::size_t p = 0; p < nPrim; ++p) {
+                    const std::size_t firstV = p * vpp;
+                    const std::uint32_t pstream =
+                        (firstV < ed.vertexStreams.size())
+                            ? ed.vertexStreams[firstV] : 0u;
+                    bool allFit = true;
+                    for (auto& sl : layoutSlots) {
+                        if (!slotMatchesPrim(sl, pstream)) continue;
+                        if (sl.truncated) { allFit = false; break; }
+                        if (!primFits(GL_TRANSFORM_FEEDBACK_BUFFER, sl.binding,
+                                      sl.buffer, sl.cursor, sl.baseOffset,
+                                      sl.rangeSize, sl.stride * vpp)) {
+                            allFit = false;
+                            break;
+                        }
+                    }
+                    if (!allFit) {
+                        for (auto& sl : layoutSlots) {
+                            if (slotMatchesPrim(sl, pstream)) sl.truncated = true;
+                        }
+                        continue;
+                    }
+                    for (std::size_t vi = 0; vi < vpp; ++vi) {
+                        const std::size_t v = p * vpp + vi;
+                        const float* vertexBase =
+                            ed.expandedVertexData.data() + v * fpv;
+                        const double* doubleVertexBase =
+                            ed.expandedVertexDoubleData.empty()
+                                ? nullptr
+                                : ed.expandedVertexDoubleData.data() + v * fpv;
+                        for (auto& sl : layoutSlots) {
+                            if (!slotMatchesPrim(sl, pstream)) continue;
+                            for (const auto& src : sl.srcList) {
+                                writeToBuffer(sl.buffer, sl.cursor + src.dstOffset,
+                                              vertexBase + src.recordOffset,
+                                              doubleVertexBase != nullptr
+                                                  ? doubleVertexBase + src.recordOffset
+                                                  : nullptr,
+                                              src.count, src.scalarBytes);
+                            }
+                            sl.cursor += sl.stride;
+                        }
+                    }
+                    ++primsWritten;
+                    if (pstream < primsWrittenByStream.size()) {
+                        ++primsWrittenByStream[pstream];
+                    }
+                }
+                primsWrittenByStreamValid = true;
+            } else if (std::getenv("APPGL_TRACE_XFB") != nullptr) {
+                std::fprintf(stderr, "[APPGL] xfb shader layout: %s\n",
+                             layoutDiagnostic.c_str());
+            }
+            tfWriteHandled = true;   // never fall back to the positional API model
+        }
         if (!tfWriteHandled && interleaved) {
             // Sprint 8 #9-C (CKPT96) — INTERLEAVED branch rebuilt to
             // honour `gl_NextBuffer` markers (advance to BO[N+1]) AND
@@ -58858,6 +59043,8 @@ GLint getResourceProperty(const GLProgramResourceEntry& entry, GLenum prop) {
             // prop to GL_BUFFER_VARIABLE).
             return entry.topLevelArraySize;
         case GL_TOP_LEVEL_ARRAY_STRIDE: return entry.topLevelArrayStride;
+        case GL_TRANSFORM_FEEDBACK_BUFFER_INDEX:  return entry.tfBufferIndex;
+        case GL_TRANSFORM_FEEDBACK_BUFFER_STRIDE: return entry.tfBufferStride;
         case GL_NUM_COMPATIBLE_SUBROUTINES:
             // On GL_*_SUBROUTINE_UNIFORM entries, number of subroutine
             // impls compatible with this uniform's declared type.

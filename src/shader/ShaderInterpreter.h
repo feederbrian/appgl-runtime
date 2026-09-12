@@ -105,6 +105,13 @@ struct DecorationSet {
     bool isPatch = false;
     bool hasOffset = false;
     std::uint32_t offset = 0;
+    // F58-b / F39-B: transform-feedback layout (GL xfb_buffer /
+    // xfb_stride qualifiers; Offset above doubles as xfb_offset on
+    // Output variables and block members).
+    bool hasXfbBuffer = false;
+    std::uint32_t xfbBuffer = 0;
+    bool hasXfbStride = false;
+    std::uint32_t xfbStride = 0;
     bool isBlock = false;
     // Phase 3f-3: BufferBlock (GLSL 4.2-style SSBO) is distinct from
     // Block (UBO / StorageBuffer storage class). `isBlock` catches

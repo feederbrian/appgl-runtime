@@ -115,6 +115,7 @@ namespace spv {
         ExecutionModeOutputPoints = 27,
         ExecutionModeOutputLineStrip = 28,
         ExecutionModeOutputTriangleStrip = 29,
+        ExecutionModeXfb = 11,
     };
     enum Decoration : std::uint32_t {
         DecorationBlock = 2, DecorationBufferBlock = 3,
@@ -125,6 +126,7 @@ namespace spv {
         DecorationNoPerspective = 13, DecorationFlat = 14, DecorationCentroid = 16,
         DecorationOffset = 35,
         DecorationDescriptorSet = 34, DecorationBinding = 33,
+        DecorationXfbBuffer = 36, DecorationXfbStride = 37,
     };
     enum StorageClass : std::uint32_t {
         StorageClassUniformConstant = 0, StorageClassInput = 1,
@@ -1041,6 +1043,48 @@ public:
         inputVaryingWidths_ = std::move(widths);
         inputVaryingLocations_ = std::move(locations);
     }
+    void setOutputVaryingIdentities(
+        std::vector<std::pair<std::uint32_t, std::uint32_t>> ids) {
+        outputVaryingIds_ = std::move(ids);
+    }
+    // Fill `v` (and `dv`) from the Output variable / block member the
+    // identity names; whole-variable identities read from scalar 0,
+    // member identities skip the preceding members' scalars.
+    void packOutputByIdentity(const std::pair<std::uint32_t, std::uint32_t>& id,
+                              std::vector<float>& v,
+                              std::vector<double>* dv) const {
+        const std::uint32_t varId = id.first;
+        std::size_t runningOff = 0;
+        if (id.second != ~0u) {
+            auto vIt = module_.variables.find(varId);
+            if (vIt == module_.variables.end()) return;
+            auto tIt = module_.types.find(vIt->second.typeId);
+            if (tIt == module_.types.end()) return;
+            auto pIt = module_.types.find(tIt->second.pointeeType);
+            if (pIt == module_.types.end() ||
+                pIt->second.kind != TypeInfo::Kind::Struct) return;
+            for (std::size_t m = 0;
+                 m < id.second && m < pIt->second.memberTypes.size(); ++m) {
+                runningOff += module_.scalarWidth(pIt->second.memberTypes[m]);
+            }
+        }
+        auto sIt = varStorage_.find(varId);
+        if (sIt != varStorage_.end()) {
+            for (std::size_t j = 0;
+                 j < v.size() && runningOff + j < sIt->second.size(); ++j) {
+                v[j] = sIt->second[runningOff + j];
+            }
+        }
+        if (dv != nullptr) {
+            auto dIt = varDoubleStorage_.find(varId);
+            for (std::size_t j = 0; j < dv->size(); ++j) {
+                (*dv)[j] = (dIt != varDoubleStorage_.end() &&
+                            runningOff + j < dIt->second.size())
+                    ? dIt->second[runningOff + j]
+                    : static_cast<double>(v[j]);
+            }
+        }
+    }
 
     // Phase 3f-3: SSBO / shader-storage-buffer plumbing. Caller
     // supplies a binding → (host-pointer, size-in-bytes) map drawn
@@ -1196,6 +1240,11 @@ private:
     std::vector<std::uint32_t> inputVaryingLocations_;
     std::vector<std::string> outputVaryingNames_;
     std::vector<std::uint32_t> outputVaryingWidths_;
+    // F58-b / F39-B: optional (OpVariable id, member index | ~0u) per
+    // output slot. When present for slot k, packing reads that storage
+    // directly instead of matching OpName — binary modules carry no
+    // names, or the same empty name on every output.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> outputVaryingIds_;
 
     Stage stage_;
 
@@ -3376,11 +3425,11 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
             if (dIt != module_.decorations.end() && dIt->second.hasBuiltIn) {
                 const std::uint32_t bi = dIt->second.builtIn;
                 // BuiltInVertexIndex = 42, BuiltInInstanceIndex = 43
-                if (bi == 42 && width >= 1) {
+                if ((bi == 42 || bi == 5 /*BuiltInVertexId*/) && width >= 1) {
                     std::memcpy(&storage[0], &vsVertexID_, 4);
                     continue;
                 }
-                if (bi == 43 && width >= 1) {
+                if ((bi == 43 || bi == 6 /*BuiltInInstanceId*/) && width >= 1) {
                     std::memcpy(&storage[0], &vsInstanceID_, 4);
                     continue;
                 }
@@ -4501,6 +4550,11 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
     for (std::size_t k = 0; k < outputVaryingNames_.size(); ++k) {
         std::vector<float> v;
         v.assign(outputVaryingWidths_[k], 0.0f);
+        if (k < outputVaryingIds_.size() && outputVaryingIds_[k].first != 0) {
+            packOutputByIdentity(outputVaryingIds_[k], v, nullptr);
+            ev.varyings.insert(ev.varyings.end(), v.begin(), v.end());
+            continue;
+        }
         const std::string& wantName = outputVaryingNames_[k];
         bool matched = false;
         // Find the Output variable by name.
@@ -5086,6 +5140,15 @@ bool Interpreter::executeVs(EmulatedVertex& out) {
         std::vector<float> v;
         v.assign(outputVaryingWidths_[k], 0.0f);
         std::vector<double> dv(outputVaryingWidths_[k], 0.0);
+        // Identity known only for entries taken straight from the module's
+        // outputs; aggregate / builtin-derived entries (varId 0) keep the
+        // name path.
+        if (k < outputVaryingIds_.size() && outputVaryingIds_[k].first != 0) {
+            packOutputByIdentity(outputVaryingIds_[k], v, &dv);
+            out.varyings.insert(out.varyings.end(), v.begin(), v.end());
+            out.doubleVaryings.insert(out.doubleVaryings.end(), dv.begin(), dv.end());
+            continue;
+        }
         const std::string& wantName = outputVaryingNames_[k];
         bool matched = false;
         for (const auto& [varId, info] : module_.variables) {
@@ -10331,6 +10394,12 @@ struct OutputVaryingDesc {
     // Order in OpEntryPoint's interface list. Used only while assigning
     // implicit locations for GS outputs without DecorationLocation.
     std::uint32_t implicitOrder = ~0u;
+    // F58-b / F39-B: the OpVariable this record entry comes from and,
+    // for a multi-member block/struct split into one entry per member,
+    // the member index (~0u for a whole-variable entry). Lets the
+    // shader-declared xfb layout address an entry without its name.
+    std::uint32_t varId = 0;
+    std::uint32_t memberIndex = ~0u;
 };
 
 std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
@@ -10361,6 +10430,7 @@ std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
         if (dIt != mod.decorations.end() && dIt->second.hasBuiltIn) continue;
         OutputVaryingDesc d;
         d.name = info.name;
+        d.varId = varId;
         if (auto ordIt = interfaceOrder.find(varId);
             ordIt != interfaceOrder.end()) {
             d.implicitOrder = ordIt->second;
@@ -10440,6 +10510,8 @@ std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
                     std::uint32_t nextMemberLoc = blockBaseLoc;
                     for (std::size_t m = 0; m < st.memberTypes.size(); ++m) {
                         OutputVaryingDesc md;
+                        md.varId = varId;
+                        md.memberIndex = static_cast<std::uint32_t>(m);
                         // Name — prefer per-member name, fallback to
                         // "<blockVarName>.<index>".
                         std::string mname;
@@ -10530,6 +10602,454 @@ std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
     });
     return out;
 }
+
+// ── F58-b / F39-B: transform-feedback layout declared in the shader ──
+// GLSL xfb_buffer / xfb_offset / xfb_stride reach SPIR-V as ExecutionMode
+// Xfb plus XfbBuffer / XfbStride / Offset decorations on Output variables
+// (and Offset / XfbBuffer / XfbStride member decorations on blocks). The
+// captured set is every output (or block member) that carries an Offset;
+// a block array feeds consecutive buffers starting at its xfb_buffer; a
+// struct is enumerated as its leaves (arrays of basic types stay one
+// leaf, arrays of aggregates enumerate per element) with members packed
+// consecutively at 4-byte (8 for doubles) alignment unless the module
+// gives member offsets. Record addressing reuses gatherOutputVaryings so
+// the locations match the emulated vertex record by construction.
+namespace {
+
+std::uint32_t xfbStripPointer(const SpirvModule& mod, std::uint32_t typeId) {
+    auto it = mod.types.find(typeId);
+    while (it != mod.types.end() &&
+           it->second.kind == TypeInfo::Kind::Pointer) {
+        typeId = it->second.pointeeType;
+        it = mod.types.find(typeId);
+    }
+    return typeId;
+}
+
+const TypeInfo* xfbResolveType(const SpirvModule& mod, std::uint32_t typeId) {
+    auto it = mod.types.find(xfbStripPointer(mod, typeId));
+    return it == mod.types.end() ? nullptr : &it->second;
+}
+
+GLenum xfbGlTypeForType(const SpirvModule& mod, std::uint32_t typeId) {
+    const TypeInfo* t = xfbResolveType(mod, typeId);
+    if (t == nullptr) return 0;
+    switch (t->kind) {
+        case TypeInfo::Kind::Bool:  return GL_BOOL;
+        case TypeInfo::Kind::Int:   return GL_INT;
+        case TypeInfo::Kind::UInt:  return GL_UNSIGNED_INT;
+        case TypeInfo::Kind::Float:
+            return t->elementScalarWidth == 8 ? GL_DOUBLE : GL_FLOAT;
+        case TypeInfo::Kind::Vec2:
+        case TypeInfo::Kind::Vec3:
+        case TypeInfo::Kind::Vec4: {
+            const int n = t->kind == TypeInfo::Kind::Vec2 ? 2
+                        : t->kind == TypeInfo::Kind::Vec3 ? 3 : 4;
+            switch (xfbGlTypeForType(mod, t->componentType)) {
+                case GL_FLOAT:
+                    return n == 2 ? GL_FLOAT_VEC2 : n == 3 ? GL_FLOAT_VEC3 : GL_FLOAT_VEC4;
+                case GL_DOUBLE:
+                    return n == 2 ? GL_DOUBLE_VEC2 : n == 3 ? GL_DOUBLE_VEC3 : GL_DOUBLE_VEC4;
+                case GL_INT:
+                    return n == 2 ? GL_INT_VEC2 : n == 3 ? GL_INT_VEC3 : GL_INT_VEC4;
+                case GL_UNSIGNED_INT:
+                    return n == 2 ? GL_UNSIGNED_INT_VEC2 : n == 3 ? GL_UNSIGNED_INT_VEC3 : GL_UNSIGNED_INT_VEC4;
+                case GL_BOOL:
+                    return n == 2 ? GL_BOOL_VEC2 : n == 3 ? GL_BOOL_VEC3 : GL_BOOL_VEC4;
+                default:
+                    return 0;
+            }
+        }
+        case TypeInfo::Kind::Matrix: {
+            const std::uint32_t cols = t->count;
+            const std::uint32_t rows = mod.scalarWidth(t->componentType);
+            const TypeInfo* col = xfbResolveType(mod, t->componentType);
+            const bool dbl = col != nullptr &&
+                xfbGlTypeForType(mod, col->componentType) == GL_DOUBLE;
+            switch (cols * 10 + rows) {
+                case 22: return dbl ? GL_DOUBLE_MAT2   : GL_FLOAT_MAT2;
+                case 33: return dbl ? GL_DOUBLE_MAT3   : GL_FLOAT_MAT3;
+                case 44: return dbl ? GL_DOUBLE_MAT4   : GL_FLOAT_MAT4;
+                case 23: return dbl ? GL_DOUBLE_MAT2x3 : GL_FLOAT_MAT2x3;
+                case 24: return dbl ? GL_DOUBLE_MAT2x4 : GL_FLOAT_MAT2x4;
+                case 32: return dbl ? GL_DOUBLE_MAT3x2 : GL_FLOAT_MAT3x2;
+                case 34: return dbl ? GL_DOUBLE_MAT3x4 : GL_FLOAT_MAT3x4;
+                case 42: return dbl ? GL_DOUBLE_MAT4x2 : GL_FLOAT_MAT4x2;
+                case 43: return dbl ? GL_DOUBLE_MAT4x3 : GL_FLOAT_MAT4x3;
+                default: return 0;
+            }
+        }
+        default:
+            return 0;
+    }
+}
+
+bool xfbTypeHasDouble(const SpirvModule& mod, std::uint32_t typeId) {
+    const TypeInfo* t = xfbResolveType(mod, typeId);
+    if (t == nullptr) return false;
+    switch (t->kind) {
+        case TypeInfo::Kind::Float:
+            return t->elementScalarWidth == 8;
+        case TypeInfo::Kind::Struct:
+            for (std::uint32_t m : t->memberTypes) {
+                if (xfbTypeHasDouble(mod, m)) return true;
+            }
+            return false;
+        case TypeInfo::Kind::Vec2:
+        case TypeInfo::Kind::Vec3:
+        case TypeInfo::Kind::Vec4:
+        case TypeInfo::Kind::Matrix:
+        case TypeInfo::Kind::Array:
+        case TypeInfo::Kind::RuntimeArray:
+            return xfbTypeHasDouble(mod, t->componentType);
+        default:
+            return false;
+    }
+}
+
+std::uint32_t xfbAlignUp(std::uint32_t v, std::uint32_t a) {
+    return a == 0 ? v : ((v + a - 1) / a) * a;
+}
+
+struct XfbFlattenCtx {
+    const SpirvModule& mod;
+    std::vector<XfbShaderCapture>* out;   // nullptr: size only
+    std::uint32_t buffer = 0;
+    std::uint32_t stride = 0;
+    std::uint32_t location = 0;
+    std::uint32_t varId = 0;
+    std::uint32_t memberIndex = ~0u;
+};
+
+// Returns the xfb byte size of `typeId`; with ctx.out set, appends one
+// capture per GL-enumerated leaf. `byteBase` / `scalarBase` are the
+// leaf's byte offset in the buffer record and scalar offset in the
+// vertex-record entry ctx.location.
+std::uint32_t xfbFlatten(XfbFlattenCtx& ctx, std::uint32_t typeId,
+                         const std::string& name, std::uint32_t byteBase,
+                         std::uint32_t scalarBase) {
+    const SpirvModule& mod = ctx.mod;
+    typeId = xfbStripPointer(mod, typeId);
+    auto it = mod.types.find(typeId);
+    if (it == mod.types.end()) return 0;
+    const TypeInfo& t = it->second;
+    switch (t.kind) {
+        case TypeInfo::Kind::Struct: {
+            std::uint32_t cursor = 0, end = 0, align = 4, scalarCursor = 0;
+            auto mdIt = mod.memberDecorations.find(typeId);
+            auto mnIt = mod.memberNames.find(typeId);
+            for (std::size_t m = 0; m < t.memberTypes.size(); ++m) {
+                const std::uint32_t memberType = t.memberTypes[m];
+                const std::uint32_t malign =
+                    xfbTypeHasDouble(mod, memberType) ? 8u : 4u;
+                std::uint32_t rel = xfbAlignUp(cursor, malign);
+                if (mdIt != mod.memberDecorations.end()) {
+                    auto mm = mdIt->second.perMember.find(
+                        static_cast<std::uint32_t>(m));
+                    if (mm != mdIt->second.perMember.end() &&
+                        mm->second.hasOffset) {
+                        rel = mm->second.offset;
+                    }
+                }
+                std::string memberName;
+                if (mnIt != mod.memberNames.end()) {
+                    auto nIt = mnIt->second.find(static_cast<std::uint32_t>(m));
+                    if (nIt != mnIt->second.end()) memberName = nIt->second;
+                }
+                const std::string leafName = name.empty()
+                    ? std::string()
+                    : (memberName.empty() ? name : name + "." + memberName);
+                const std::uint32_t mbytes = xfbFlatten(
+                    ctx, memberType, leafName, byteBase + rel,
+                    scalarBase + scalarCursor);
+                cursor = rel + mbytes;
+                end = std::max(end, cursor);
+                align = std::max(align, malign);
+                scalarCursor += mod.scalarWidth(memberType);
+            }
+            return xfbAlignUp(end, align);
+        }
+        case TypeInfo::Kind::Array: {
+            const std::uint32_t len = arrayLengthForType(mod, t);
+            const std::uint32_t elem = xfbStripPointer(mod, t.componentType);
+            const TypeInfo* et = xfbResolveType(mod, elem);
+            if (et != nullptr && (et->kind == TypeInfo::Kind::Struct ||
+                                  et->kind == TypeInfo::Kind::Array)) {
+                XfbFlattenCtx sizeCtx = ctx;
+                sizeCtx.out = nullptr;
+                const std::uint32_t elemBytes =
+                    xfbFlatten(sizeCtx, elem, std::string(), 0, 0);
+                const std::uint32_t elemScalars = mod.scalarWidth(elem);
+                for (std::uint32_t e = 0; e < len; ++e) {
+                    const std::string elemName = name.empty()
+                        ? std::string()
+                        : name + "[" + std::to_string(e) + "]";
+                    xfbFlatten(ctx, elem, elemName, byteBase + e * elemBytes,
+                               scalarBase + e * elemScalars);
+                }
+                return len * elemBytes;
+            }
+            const std::uint32_t elemScalars = mod.scalarWidth(elem);
+            const std::uint8_t scalarBytes = scalarByteSizeForType(mod, elem);
+            if (ctx.out != nullptr && elemScalars > 0) {
+                XfbShaderCapture c;
+                c.name = name;
+                c.glType = xfbGlTypeForType(mod, elem);
+                c.arraySize = len;
+                c.isArray = true;
+                c.buffer = ctx.buffer;
+                c.offset = byteBase;
+                c.stride = ctx.stride;
+                c.location = ctx.location;
+                c.varId = ctx.varId;
+                c.memberIndex = ctx.memberIndex;
+                c.scalarOffset = scalarBase;
+                c.scalarCount = len * elemScalars;
+                c.scalarBytes = scalarBytes;
+                c.baseType = baseTypeForType(mod, elem);
+                ctx.out->push_back(std::move(c));
+            }
+            return len * elemScalars * scalarBytes;
+        }
+        case TypeInfo::Kind::RuntimeArray:
+            return 0;
+        default: {
+            const std::uint32_t scalars = mod.scalarWidth(typeId);
+            const std::uint8_t scalarBytes = scalarByteSizeForType(mod, typeId);
+            if (ctx.out != nullptr && scalars > 0) {
+                XfbShaderCapture c;
+                c.name = name;
+                c.glType = xfbGlTypeForType(mod, typeId);
+                c.arraySize = 1;
+                c.isArray = false;
+                c.buffer = ctx.buffer;
+                c.offset = byteBase;
+                c.stride = ctx.stride;
+                c.location = ctx.location;
+                c.varId = ctx.varId;
+                c.memberIndex = ctx.memberIndex;
+                c.scalarOffset = scalarBase;
+                c.scalarCount = scalars;
+                c.scalarBytes = scalarBytes;
+                c.baseType = baseTypeForType(mod, typeId);
+                ctx.out->push_back(std::move(c));
+            }
+            return scalars * scalarBytes;
+        }
+    }
+}
+
+}  // namespace
+
+}  // namespace  (gatherXfbShaderLayout has external linkage)
+
+XfbShaderLayout gatherXfbShaderLayout(
+    const std::uint32_t* spirv, std::size_t wordCount,
+    const std::string* entryPointName,
+    const std::unordered_map<std::uint32_t, std::uint32_t>* specializationConstants) {
+    XfbShaderLayout layout;
+    SpirvModule mod;
+    if (spirv == nullptr ||
+        !mod.parse(spirv, wordCount, entryPointName, specializationConstants)) {
+        layout.diagnostic = mod.parseError;
+        return layout;
+    }
+    bool anyXfb = mod.executionModes.count(spv::ExecutionModeXfb) > 0;
+    if (!anyXfb) {
+        for (const auto& [id, d] : mod.decorations) {
+            (void)id;
+            if (d.hasXfbBuffer || d.hasXfbStride) { anyXfb = true; break; }
+        }
+    }
+    if (!anyXfb) return layout;
+    layout.present = true;
+
+    const std::vector<OutputVaryingDesc> record = gatherOutputVaryings(mod);
+    auto recordLocation = [&](std::uint32_t varId, std::uint32_t memberIndex,
+                              std::uint32_t& loc) -> bool {
+        for (const auto& e : record) {
+            if (e.varId == varId && e.memberIndex == memberIndex) {
+                loc = e.location;
+                return true;
+            }
+        }
+        return false;
+    };
+    auto structHasBuiltIn = [&](std::uint32_t structId) -> bool {
+        auto mdIt = mod.memberDecorations.find(structId);
+        if (mdIt == mod.memberDecorations.end()) return false;
+        for (const auto& [m, md] : mdIt->second.perMember) {
+            (void)m;
+            if (md.hasBuiltIn) return true;
+        }
+        return false;
+    };
+    auto memberDeco = [&](std::uint32_t structId, std::size_t m) -> const DecorationSet* {
+        auto mdIt = mod.memberDecorations.find(structId);
+        if (mdIt == mod.memberDecorations.end()) return nullptr;
+        auto mm = mdIt->second.perMember.find(static_cast<std::uint32_t>(m));
+        return mm == mdIt->second.perMember.end() ? nullptr : &mm->second;
+    };
+    auto memberName = [&](std::uint32_t structId, std::size_t m) -> std::string {
+        auto mnIt = mod.memberNames.find(structId);
+        if (mnIt == mod.memberNames.end()) return std::string();
+        auto nIt = mnIt->second.find(static_cast<std::uint32_t>(m));
+        return nIt == mnIt->second.end() ? std::string() : nIt->second;
+    };
+    auto typeName = [&](std::uint32_t id) -> std::string {
+        auto nIt = mod.names.find(id);
+        return nIt == mod.names.end() ? std::string() : nIt->second;
+    };
+    auto memberBytes = [&](std::uint32_t memberType) -> std::uint32_t {
+        XfbFlattenCtx sizeCtx{mod, nullptr};
+        return xfbFlatten(sizeCtx, memberType, std::string(), 0, 0);
+    };
+
+    std::vector<XfbShaderCapture> caps;
+    for (const auto& [varId, info] : mod.variables) {
+        if (info.storageClass != spv::StorageClassOutput) continue;
+        auto dIt = mod.decorations.find(varId);
+        const DecorationSet* decl =
+            dIt == mod.decorations.end() ? nullptr : &dIt->second;
+        if (decl != nullptr && decl->hasBuiltIn) continue;
+        auto ptrIt = mod.types.find(info.typeId);
+        if (ptrIt == mod.types.end()) continue;
+        const std::uint32_t typeId = xfbStripPointer(mod, ptrIt->second.pointeeType);
+        const TypeInfo* vt = xfbResolveType(mod, typeId);
+        if (vt == nullptr) continue;
+        const std::uint32_t baseBuffer =
+            (decl != nullptr && decl->hasXfbBuffer) ? decl->xfbBuffer : 0u;
+        const std::uint32_t varStride =
+            (decl != nullptr && decl->hasXfbStride) ? decl->xfbStride : 0u;
+        const bool varHasOffset = decl != nullptr && decl->hasOffset;
+        std::uint32_t varLoc = 0;
+        const bool haveVarLoc = recordLocation(varId, ~0u, varLoc);
+
+        if (vt->kind == TypeInfo::Kind::Struct) {
+            if (structHasBuiltIn(typeId)) continue;
+            auto sdIt = mod.decorations.find(typeId);
+            const bool isBlock =
+                sdIt != mod.decorations.end() && sdIt->second.isBlock;
+            const std::string root = isBlock
+                ? (info.name.empty() ? std::string() : typeName(typeId))
+                : info.name;
+            const bool perMemberRecord = vt->memberTypes.size() > 1;
+            std::uint32_t cursor = 0;
+            for (std::size_t m = 0; m < vt->memberTypes.size(); ++m) {
+                const std::uint32_t memberType = vt->memberTypes[m];
+                const DecorationSet* md = memberDeco(typeId, m);
+                const std::uint32_t malign =
+                    xfbTypeHasDouble(mod, memberType) ? 8u : 4u;
+                std::uint32_t rel = xfbAlignUp(cursor, malign);
+                if (md != nullptr && md->hasOffset) rel = md->offset;
+                const std::uint32_t mbytes = memberBytes(memberType);
+                cursor = rel + mbytes;
+                std::uint32_t byteBase = 0;
+                if (varHasOffset) {
+                    byteBase = decl->offset + rel;          // whole struct captured
+                } else if (md != nullptr && md->hasOffset) {
+                    byteBase = rel;                         // block member with its own xfb_offset
+                } else {
+                    continue;
+                }
+                std::uint32_t loc = varLoc;
+                if (perMemberRecord) {
+                    if (!recordLocation(varId, static_cast<std::uint32_t>(m), loc)) continue;
+                } else if (!haveVarLoc) {
+                    continue;
+                }
+                XfbFlattenCtx ctx{mod, &caps};
+                ctx.buffer = (md != nullptr && md->hasXfbBuffer) ? md->xfbBuffer : baseBuffer;
+                ctx.stride = (md != nullptr && md->hasXfbStride) ? md->xfbStride : varStride;
+                ctx.location = loc;
+                ctx.varId = varId;
+                ctx.memberIndex = perMemberRecord ? static_cast<std::uint32_t>(m) : ~0u;
+                const std::string mname = memberName(typeId, m);
+                const std::string leafName = root.empty()
+                    ? mname : (mname.empty() ? root : root + "." + mname);
+                xfbFlatten(ctx, memberType, leafName, byteBase, 0);
+            }
+            continue;
+        }
+
+        if (vt->kind == TypeInfo::Kind::Array) {
+            const std::uint32_t elemId = xfbStripPointer(mod, vt->componentType);
+            const TypeInfo* et = xfbResolveType(mod, elemId);
+            auto sdIt = mod.decorations.find(elemId);
+            const bool elemIsBlock = et != nullptr &&
+                et->kind == TypeInfo::Kind::Struct &&
+                sdIt != mod.decorations.end() && sdIt->second.isBlock;
+            if (elemIsBlock) {
+                // Block array: element e is captured into buffer
+                // xfb_buffer + e; the record holds the whole array flat.
+                if (structHasBuiltIn(elemId) || !haveVarLoc) continue;
+                const std::uint32_t len = arrayLengthForType(mod, *vt);
+                const std::uint32_t elemScalars = mod.scalarWidth(elemId);
+                const std::string root =
+                    info.name.empty() ? std::string() : typeName(elemId);
+                for (std::uint32_t e = 0; e < len; ++e) {
+                    std::uint32_t scalarCursor = 0;
+                    for (std::size_t m = 0; m < et->memberTypes.size(); ++m) {
+                        const std::uint32_t memberType = et->memberTypes[m];
+                        const DecorationSet* md = memberDeco(elemId, m);
+                        if (md != nullptr && md->hasOffset) {
+                            XfbFlattenCtx ctx{mod, &caps};
+                            ctx.buffer = baseBuffer + e;
+                            ctx.stride = (md->hasXfbStride) ? md->xfbStride : varStride;
+                            ctx.location = varLoc;
+                            ctx.varId = varId;
+                            const std::string mname = memberName(elemId, m);
+                            const std::string leafName = root.empty()
+                                ? std::string()
+                                : root + "[" + std::to_string(e) + "]" +
+                                      (mname.empty() ? std::string() : "." + mname);
+                            xfbFlatten(ctx, memberType, leafName, md->offset,
+                                       e * elemScalars + scalarCursor);
+                        }
+                        scalarCursor += mod.scalarWidth(memberType);
+                    }
+                }
+                continue;
+            }
+        }
+
+        if (!varHasOffset || !haveVarLoc) continue;
+        XfbFlattenCtx ctx{mod, &caps};
+        ctx.buffer = baseBuffer;
+        ctx.stride = varStride;
+        ctx.location = varLoc;
+        ctx.varId = varId;
+        xfbFlatten(ctx, typeId, info.name, decl->offset, 0);
+    }
+
+    // Per-buffer stride: the shader's XfbStride when declared, else the
+    // packed extent (8-aligned when the buffer carries a double).
+    std::unordered_map<std::uint32_t, std::uint32_t> strideByBuffer;
+    std::unordered_map<std::uint32_t, std::uint32_t> endByBuffer;
+    std::unordered_map<std::uint32_t, bool> doubleByBuffer;
+    for (const auto& c : caps) {
+        strideByBuffer[c.buffer] = std::max(strideByBuffer[c.buffer], c.stride);
+        endByBuffer[c.buffer] = std::max(
+            endByBuffer[c.buffer], c.offset + c.scalarCount * c.scalarBytes);
+        if (c.scalarBytes == 8) doubleByBuffer[c.buffer] = true;
+    }
+    for (auto& c : caps) {
+        std::uint32_t s = strideByBuffer[c.buffer];
+        if (s == 0) {
+            s = xfbAlignUp(endByBuffer[c.buffer], doubleByBuffer[c.buffer] ? 8u : 4u);
+        }
+        c.stride = s;
+    }
+    std::stable_sort(caps.begin(), caps.end(),
+                     [](const XfbShaderCapture& a, const XfbShaderCapture& b) {
+                         if (a.buffer != b.buffer) return a.buffer < b.buffer;
+                         return a.offset < b.offset;
+                     });
+    layout.captures = std::move(caps);
+    return layout;
+}
+
+namespace {
 }  // namespace
 
 namespace {
@@ -11936,6 +12456,8 @@ EmulatedDraw emulateVsOnlyDrawForTf(
         info.location = v.location;
         info.baseType = v.baseType;
         info.scalarByteSize = v.scalarByteSize;
+        info.varId = v.varId;
+        info.memberIndex = v.memberIndex;
         allOutputs.push_back(std::move(info));
     }
     auto stripArrayElementName = [](const std::string& name) -> std::string {
@@ -11980,7 +12502,10 @@ EmulatedDraw emulateVsOnlyDrawForTf(
         for (const auto& existing : dst) {
             if (existing.name == v.name &&
                 existing.location == v.location &&
-                existing.width == v.width) {
+                existing.width == v.width &&
+                (existing.varId == 0 || v.varId == 0 ||
+                 (existing.varId == v.varId &&
+                  existing.memberIndex == v.memberIndex))) {
                 return;
             }
         }
@@ -11988,7 +12513,10 @@ EmulatedDraw emulateVsOnlyDrawForTf(
     };
 
     std::vector<VsOutputVaryingInfo> captured;
-    if (program.transformFeedbackVaryingNames.empty()) {
+    // F58-b / F39-B: a shader-declared xfb layout addresses the record by
+    // location, so every output is captured and the writer picks leaves.
+    if (program.transformFeedbackVaryingNames.empty() ||
+        program.tfLayoutFromShader) {
         for (const auto& v : allOutputs) {
             appendCapturedOnce(captured, v);
         }
@@ -12140,6 +12668,7 @@ EmulatedDraw emulateVsOnlyDrawForTf(
         d.varyingNames.push_back(v.name);
         d.varyingWidths.push_back(v.width);
         d.varyingLocations.push_back(v.location);
+        d.varyingIdentities.push_back({v.varId, v.memberIndex});
         d.varyingInterp.push_back(v.baseType == 0 ? 0 : 1);
         d.varyingBaseType.push_back(v.baseType);
         d.varyingScalarByteSize.push_back(v.scalarByteSize);
@@ -12222,9 +12751,12 @@ EmulatedDraw emulateVsOnlyDrawForTf(
     std::vector<std::uint32_t> capturedWidths;
     capturedNames.reserve(captured.size());
     capturedWidths.reserve(captured.size());
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> capturedIds;
+    capturedIds.reserve(captured.size());
     for (const auto& v : captured) {
         capturedNames.push_back(v.name);
         capturedWidths.push_back(v.width);
+        capturedIds.push_back({v.varId, v.memberIndex});
     }
     const bool capturesImageWrites = storageImages != nullptr;
     const std::size_t chunkCount = capturesImageWrites
@@ -12232,6 +12764,7 @@ EmulatedDraw emulateVsOnlyDrawForTf(
         : effectiveVsOnlyTfChunks(d.vertexCount);
     auto configureVsInterpreter = [&](Interpreter& interp) {
         interp.setUniforms(&uniforms);
+        interp.setOutputVaryingIdentities(capturedIds);
         if (!vsInputLocOverrides.empty()) {
             interp.setVsInputLocationOverrides(&vsInputLocOverrides);
         }
@@ -12891,6 +13424,7 @@ EmulatedDraw emulateGeometryDraw(
     // DecorationStream. Default 0 (no decoration). Mirrors the layout
     // of the other outX vectors so the per-varying index lines up.
     std::vector<std::uint32_t> outStreams;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> outIds;
     outNames.reserve(outVaryings.size());
     outWidths.reserve(outVaryings.size());
     outLocations.reserve(outVaryings.size());
@@ -12902,6 +13436,7 @@ EmulatedDraw emulateGeometryDraw(
         outNames.push_back(v.name);
         outWidths.push_back(v.width);
         outLocations.push_back(v.location);
+        outIds.push_back({v.varId, v.memberIndex});
         outInterp.push_back(v.interp);
         outBaseType.push_back(v.baseType);
         outScalarByteSize.push_back(v.scalarByteSize);
@@ -13329,6 +13864,7 @@ EmulatedDraw emulateGeometryDraw(
                 Interpreter interp(mod, *interpGsInNames, *interpGsInWidths,
                                    *interpGsInLocations,
                                    outNames, outWidths);
+                interp.setOutputVaryingIdentities(outIds);
                 interp.setUniforms(&gsUniforms);
                 interp.setGsPrimitiveId(static_cast<std::int32_t>(p));
                 interp.setGsInvocationId(static_cast<std::int32_t>(invId));
@@ -13561,6 +14097,7 @@ EmulatedDraw emulateGeometryDraw(
     d.varyingWidths     = outWidths;
     d.varyingNames      = std::move(outNames);
     d.varyingLocations  = std::move(outLocations);
+    d.varyingIdentities = outIds;
     d.varyingInterp     = std::move(outInterp);
     d.varyingStreams    = std::move(outStreams);   // Sprint 8 #9-C (CKPT96)
     d.varyingBaseType   = std::move(outBaseType);

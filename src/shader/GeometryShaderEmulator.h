@@ -145,6 +145,11 @@ struct EmulatedDraw {
     // qualifier — the FS MSL was translated against that location and
     // expects it to match.
     std::vector<std::uint32_t> varyingLocations;
+    // F58-b / F39-B: (OpVariable id, member index | ~0u) of each record
+    // entry, parallel to varyingNames. Locations can collide (two
+    // location-less blocks both start at 0) and names can be empty, so
+    // the shader-declared xfb writer addresses entries by this identity.
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> varyingIdentities;
     // Interpolation qualifier (per-varying). 0=smooth (default), 1=flat,
     // 2=noperspective, 3=centroid. Metal requires VS output qualifiers
     // to match FS input qualifiers or the pipeline-state validator
@@ -397,9 +402,50 @@ struct VsOutputVaryingInfo {
     std::uint32_t location = 0;
     std::uint8_t baseType = 0;   // 0=float, 1=int, 2=uint
     std::uint8_t scalarByteSize = 4;
+    // F58-b / F39-B: SPIR-V identity of the record entry (OpVariable id
+    // and, for a block/struct split per member, the member index; ~0u
+    // for a whole variable). Lets the interpreter pack outputs without
+    // OpName — binary modules carry none, or carry duplicates.
+    std::uint32_t varId = 0;
+    std::uint32_t memberIndex = ~0u;
 };
 std::vector<VsOutputVaryingInfo> discoverVsOutputVaryings(
     const std::uint32_t* spirv, std::size_t wordCount);
+
+// F58-b / F39-B — transform-feedback layout declared in the shader
+// (GLSL xfb_buffer / xfb_offset / xfb_stride; SPIR-V ExecutionMode Xfb
+// plus XfbBuffer / XfbStride / Offset decorations). One entry per
+// captured leaf in GL's TRANSFORM_FEEDBACK_VARYING enumeration order
+// (buffer-major, offset ascending). `location` / `scalarOffset` /
+// `scalarCount` address the leaf inside the EmulatedDraw vertex record
+// built by the VS-only and GS emulators (varyingLocations[k] ==
+// location, then scalarOffset scalars into that entry), so the writer
+// does not depend on OpName — binary modules carry none.
+struct XfbShaderCapture {
+    std::string name;                // GL resource name; empty when the module has no names
+    GLenum glType = 0;
+    std::uint32_t arraySize = 1;
+    bool isArray = false;
+    std::uint32_t buffer = 0;        // xfb_buffer
+    std::uint32_t offset = 0;        // bytes into the buffer's per-vertex record
+    std::uint32_t stride = 0;        // per-vertex stride of `buffer` (bytes)
+    std::uint32_t location = 0;
+    std::uint32_t varId = 0;         // record-entry identity (see EmulatedDraw::varyingIdentities)
+    std::uint32_t memberIndex = ~0u;
+    std::uint32_t scalarOffset = 0;
+    std::uint32_t scalarCount = 0;
+    std::uint8_t scalarBytes = 4;
+    std::uint8_t baseType = 0;       // 0=float, 1=int, 2=uint
+};
+struct XfbShaderLayout {
+    bool present = false;            // ExecutionMode Xfb or any XfbBuffer / XfbStride decoration
+    std::vector<XfbShaderCapture> captures;
+    std::string diagnostic;
+};
+XfbShaderLayout gatherXfbShaderLayout(
+    const std::uint32_t* spirv, std::size_t wordCount,
+    const std::string* entryPointName = nullptr,
+    const std::unordered_map<std::uint32_t, std::uint32_t>* specializationConstants = nullptr);
 
 // Sprint 7 Phase 2 #7 (CKPT59): VS-only TF capture entry point.
 // Builds an EmulatedDraw whose `expandedVertexData` mirrors the VS's

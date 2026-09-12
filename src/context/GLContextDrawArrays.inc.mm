@@ -1275,6 +1275,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 program->metalVsTfTier ==
                     GLProgramObject::MetalVsTfTier::VsAsCompute &&
                 program->vsTfOutputLayout.structSize > 0 &&
+                !program->tfLayoutFromShader &&
                 !program->vsTfResolvedSources.empty() &&
                 impl_->frameGraph != nullptr &&
                 count > 0 && first == 0;
@@ -1602,6 +1603,11 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 } else if (!ed.diagnostic.empty()) {
                     APPGL_LOG(SHADER, @"drawArrays VS-only-TF: %s",
                               ed.diagnostic.c_str());
+                    if (std::getenv("APPGL_TRACE_XFB") != nullptr) {
+                        std::fprintf(stderr,
+                            "[APPGL] VS-only TF emulation declined: %s\n",
+                            ed.diagnostic.c_str());
+                    }
                 }
             }
         }
