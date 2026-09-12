@@ -53060,8 +53060,11 @@ GLProgramObject* GLContext::Impl::resolveDrawProgram(GLuint& programName) {
                 fsProg->fragmentMslUsesArgumentBuffer;
             vsProg->fragmentMslUsesFragCoordParams =
                 fsProg->fragmentMslUsesFragCoordParams;
-            rewriteMslOutputLocationsForFragmentInputs(
-                vsProg->vertexMSL, vsProg->fragmentMSL);
+            if (!vsProg->spirvInterfaceByLocation &&
+                !fsProg->spirvInterfaceByLocation) {
+                rewriteMslOutputLocationsForFragmentInputs(
+                    vsProg->vertexMSL, vsProg->fragmentMSL);
+            }
             vsProg->fragmentReflection = fsProg->fragmentReflection;
             for (const auto& fsUniform : fsProg->uniforms) {
                 auto existing = std::find_if(
@@ -56445,10 +56448,12 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
                 draw.primitiveIDLocation = locs.empty() ? 0u : (maxLoc + 1u);
             }
         };
-    remapGsVaryingLocationsFromFragmentMSL(
-        replayDraw,
-        program.fragmentMSL,
-        program.separableLinked);
+    if (!program.spirvInterfaceByLocation) {
+        remapGsVaryingLocationsFromFragmentMSL(
+            replayDraw,
+            program.fragmentMSL,
+            program.separableLinked);
+    }
 
     // Invalidate the cached synth VS when its layered-ness doesn't
     // match the current draw. Metal won't accept swapping the

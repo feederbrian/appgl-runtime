@@ -2214,6 +2214,9 @@ bool GLContext::linkProgram(GLuint program) {
     const bool linkedFromSpirvBinary =
         !attachedShaderObjects.empty() &&
         attachedShaderObjects.front()->isSpirvBinary;
+    // F58-c: SPIR-V interfaces match by Location / Component; the name-keyed
+    // MSL interface rewrites below and at draw time stand down.
+    programObject->spirvInterfaceByLocation = linkedFromSpirvBinary;
     programObject->ovrMultiviewNumViews = vertexShader != nullptr
         ? parseOVRMultiviewNumViews(vertexShader->source)
         : 0;
@@ -8193,8 +8196,10 @@ bool GLContext::linkProgram(GLuint program) {
                 "fragment", fsSpirvData, fsSpirvWords, fragmentShader->source,
                 programObject->fragmentMSL, fsRefl, fsOptions);
             if (vsOk && fsOk) {
-                rewriteMslOutputLocationsForFragmentInputs(
-                    programObject->vertexMSL, programObject->fragmentMSL);
+                if (!programObject->spirvInterfaceByLocation) {
+                    rewriteMslOutputLocationsForFragmentInputs(
+                        programObject->vertexMSL, programObject->fragmentMSL);
+                }
                 programObject->vertexReflection = std::move(vsRefl);
                 programObject->fragmentReflection = std::move(fsRefl);
                 programObject->hasTranslatedPipeline = true;
@@ -8507,9 +8512,11 @@ bool GLContext::linkProgram(GLuint program) {
                             kCompatVertexOnlyFragment,
                             programObject->fragmentMSL, fsRefl, fsOptions);
                         if (vsOk && fsOk) {
-                            rewriteMslOutputLocationsForFragmentInputs(
-                                programObject->vertexMSL,
-                                programObject->fragmentMSL);
+                            if (!programObject->spirvInterfaceByLocation) {
+                                rewriteMslOutputLocationsForFragmentInputs(
+                                    programObject->vertexMSL,
+                                    programObject->fragmentMSL);
+                            }
                             programObject->vertexReflection =
                                 std::move(vsRefl);
                             programObject->fragmentReflection =
@@ -8912,8 +8919,10 @@ bool GLContext::linkProgram(GLuint program) {
                         linked.fragmentSpirv.size(), fragmentShader->source,
                         programObject->fragmentMSL, fsRefl, fsOptions);
                     if (vsOk && fsOk) {
-                        rewriteMslOutputLocationsForFragmentInputs(
-                            programObject->vertexMSL, programObject->fragmentMSL);
+                        if (!programObject->spirvInterfaceByLocation) {
+                            rewriteMslOutputLocationsForFragmentInputs(
+                                programObject->vertexMSL, programObject->fragmentMSL);
+                        }
                         programObject->vertexReflection = std::move(vsRefl);
                         programObject->fragmentReflection = std::move(fsRefl);
                         programObject->vertexSpirv = std::move(linked.vertexSpirv);

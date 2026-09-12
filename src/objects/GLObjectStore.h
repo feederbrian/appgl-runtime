@@ -1938,6 +1938,13 @@ struct GLProgramObject {
     // a relink without qualifiers uses it again.
     bool tfLayoutFromShader = false;
     std::vector<GLTransformFeedbackShaderCapture> tfShaderCaptures;
+    // F58-c: true when the program was linked from SPIR-V binaries. ARB_gl_spirv
+    // matches stage interfaces by Location / Component only, and the modules
+    // carry those decorations explicitly, so the name-keyed MSL interface
+    // rewrites (which reconcile glslang's implicit locations between GLSL
+    // stages) must stand down: the MSL member names are SPIRV-Cross's
+    // synthesized `m_<id>` or block-qualified names with no cross-stage meaning.
+    bool spirvInterfaceByLocation = false;
     std::vector<std::string> tfApiVaryingNames;
     GLenum tfApiBufferMode = GL_INTERLEAVED_ATTRIBS;
 
