@@ -49,7 +49,10 @@ SPIRV_CROSS_REPO="${APPGL_SPIRV_CROSS_REPO:-https://github.com/feederbrian/SPIRV
 # ⚠ Still local-only: valid once origin/appgl-fp64-exact-transport is pushed at it.
 # Both fork histories were rewritten on 2026-09-03 to the runtime's authorship
 # convention (trees unchanged); every earlier revision named here is superseded.
-SPIRV_CROSS_PIN="abbd16ec3d0f7e149325ed7a13184d79517970b3"
+# Bumped 2026-09-12 from abbd16ec: a block member's own Location restarts the running
+# location in both interface-block member paths (explicit member locations were ignored
+# after the first member). Branch appgl-block-member-location until folded in at reconcile.
+SPIRV_CROSS_PIN="cf8bed7d6142ea0482fba45e78a313e6caf48423"
 
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
