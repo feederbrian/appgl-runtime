@@ -30060,11 +30060,16 @@ struct GLContext::Impl {
             const bool hasLazyCanonicalClearShadow =
                 texture->colorShadowAuthoritative &&
                 level->second.lazyFboCanonicalClearPending;
+            const bool cubeFaceShadowReadable =
+                texture->target == GL_TEXTURE_CUBE_MAP &&
+                texture->cubeFaceShadowsAuthoritative &&
+                !isIntegerInternalFormat(sourceInternalFormat);
             const bool canReadTextureShadowForAttachment =
-                texture->colorShadowAuthoritative &&
-                !isIntegerInternalFormat(sourceInternalFormat) &&
-                (!level->second.rgba8.empty() ||
-                 level->second.lazyFboCanonicalClearPending);
+                (texture->colorShadowAuthoritative &&
+                 !isIntegerInternalFormat(sourceInternalFormat) &&
+                 (!level->second.rgba8.empty() ||
+                  level->second.lazyFboCanonicalClearPending)) ||
+                cubeFaceShadowReadable;
             const bool preferTextureShadow =
                 canReadTextureShadowForAttachment;
             if (metalTex == nil || preferTextureShadow) {
@@ -30084,6 +30089,22 @@ struct GLContext::Impl {
                 }
                 if (sourceLayer < 0 || sourceLayer >= sourceLayers)
                     return false;
+                // A cube map keeps one shadow image per face in
+                // cubeFaceLevels, not six faces packed into the level
+                // image, so the layer offset below must not be applied to
+                // levels[level] (face N would read N faces past a
+                // one-face buffer). Read the face's own image at layer 0.
+                const GLTextureImageLevel* shadowImage = &level->second;
+                if (texture->target == GL_TEXTURE_CUBE_MAP) {
+                    const auto& faceLevels =
+                        texture->cubeFaceLevels[static_cast<std::size_t>(sourceLayer)];
+                    const auto faceIt = faceLevels.find(resolved.level);
+                    if (faceIt == faceLevels.end() || !faceIt->second.defined) {
+                        return false;
+                    }
+                    shadowImage = &faceIt->second;
+                    sourceLayer = 0;
+                }
                 if (hasLazyCanonicalClearShadow) {
                     auto* out = static_cast<std::uint8_t*>(pixels);
                     for (GLsizei row = 0; row < height; ++row) {
@@ -30106,8 +30127,8 @@ struct GLContext::Impl {
                     }
                     return true;
                 }
-                if (level->second.rgba8.empty()) return false;
-                const std::uint8_t* source = level->second.rgba8.data();
+                if (shadowImage->rgba8.empty()) return false;
+                const std::uint8_t* source = shadowImage->rgba8.data();
                 const bool yFlipCpuReadback =
                     sourceNeedsFboYFlip &&
                     state->clipOrigin() != GL_UPPER_LEFT;
