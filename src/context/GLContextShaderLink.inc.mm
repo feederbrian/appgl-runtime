@@ -12077,6 +12077,9 @@ bool GLContext::linkProgram(GLuint program) {
 
                 // Create block entries for each instance.
                 GLint firstBlockIndex = -1;
+                // Every instance entry of an arrayed block: GL 4.6 7.3.1 lists
+                // the block's members as active variables of EACH instance.
+                std::vector<GLint> instanceBlockIndices;
                 bool anyNewBlocks = false;
                 GLbitfield firstInstStageBit = blockStageBit;  // used for member bit
                 for (int inst = 0; inst < numInstances; ++inst) {
@@ -12095,6 +12098,8 @@ bool GLContext::linkProgram(GLuint program) {
                         [&](const GLProgramResourceEntry& e) { return e.name == entryName; });
                     if (existing != programObject->resourceUniformBlocks.end()) {
                         existing->referencedBy |= effStageBit;
+                        instanceBlockIndices.push_back(static_cast<GLint>(
+                            existing - programObject->resourceUniformBlocks.begin()));
                         if (inst == 0) {
                             firstBlockIndex = static_cast<GLint>(
                                 existing - programObject->resourceUniformBlocks.begin());
@@ -12122,6 +12127,8 @@ bool GLContext::linkProgram(GLuint program) {
                     blockEntry.arraySize = 1;
                     blockEntry.referencedBy = effStageBit;
                     programObject->resourceUniformBlocks.push_back(std::move(blockEntry));
+                    instanceBlockIndices.push_back(static_cast<GLint>(
+                        programObject->resourceUniformBlocks.size() - 1));
                     if (inst == 0) {
                         firstBlockIndex = static_cast<GLint>(
                             programObject->resourceUniformBlocks.size() - 1);
@@ -12242,11 +12249,14 @@ bool GLContext::linkProgram(GLuint program) {
                     // (mergeStorageBlocks below); UBO path was missing it.
                     // CTS `program_interface_query.uniform-block-types`
                     // queries ACTIVE_VARIABLES on every UB entry.
-                    if (firstBlockIndex >= 0 &&
-                        static_cast<std::size_t>(firstBlockIndex) <
-                            programObject->resourceUniformBlocks.size()) {
+                    for (GLint instanceIndex : instanceBlockIndices) {
+                        if (instanceIndex < 0 ||
+                            static_cast<std::size_t>(instanceIndex) >=
+                                programObject->resourceUniformBlocks.size()) {
+                            continue;
+                        }
                         auto& blockEntry =
-                            programObject->resourceUniformBlocks[firstBlockIndex];
+                            programObject->resourceUniformBlocks[instanceIndex];
                         if (std::find(blockEntry.activeVariables.begin(),
                                       blockEntry.activeVariables.end(),
                                       uniformIndex) == blockEntry.activeVariables.end()) {
@@ -12432,6 +12442,7 @@ bool GLContext::linkProgram(GLuint program) {
                 // `TrickyBuffer[0]` and `TrickyBuffer[1]` appear
                 // in GL_SHADER_STORAGE_BLOCK.
                 GLint firstBlockIdx = -1;
+                std::vector<GLint> instanceBlockIdxs;
                 GLbitfield firstInstStageBit = blockStageBit;
                 bool anyNew = false;
                 for (int inst = 0; inst < numInstances; ++inst) {
@@ -12450,6 +12461,8 @@ bool GLContext::linkProgram(GLuint program) {
                         [&](const GLProgramResourceEntry& e) { return e.name == entryName; });
                     if (existing != programObject->resourceStorageBlocks.end()) {
                         existing->referencedBy |= effStageBit;
+                        instanceBlockIdxs.push_back(static_cast<GLint>(
+                            existing - programObject->resourceStorageBlocks.begin()));
                         if (inst == 0) {
                             firstBlockIdx = static_cast<GLint>(
                                 existing - programObject->resourceStorageBlocks.begin());
@@ -12475,6 +12488,8 @@ bool GLContext::linkProgram(GLuint program) {
                     entry.arraySize = 1;
                     entry.referencedBy = effStageBit;
                     programObject->resourceStorageBlocks.push_back(std::move(entry));
+                    instanceBlockIdxs.push_back(static_cast<GLint>(
+                        programObject->resourceStorageBlocks.size() - 1));
                     if (inst == 0) {
                         firstBlockIdx = static_cast<GLint>(
                             programObject->resourceStorageBlocks.size() - 1);
@@ -12557,11 +12572,14 @@ bool GLContext::linkProgram(GLuint program) {
                     // block's active-variables list so
                     // GL_NUM_ACTIVE_VARIABLES / GL_ACTIVE_VARIABLES
                     // queries on the block return the right data.
-                    if (firstBlockIdx >= 0
-                        && static_cast<std::size_t>(firstBlockIdx) < programObject->resourceStorageBlocks.size()) {
-                        auto& blockEntry = programObject->resourceStorageBlocks[firstBlockIdx];
-                        // De-dupe in case the same block gets
-                        // merged from multiple stages.
+                    // Every instance of an arrayed block lists the member
+                    // (GL 4.6 7.3.1); de-dupe across stages.
+                    for (GLint instanceIndex : instanceBlockIdxs) {
+                        if (instanceIndex < 0
+                            || static_cast<std::size_t>(instanceIndex) >= programObject->resourceStorageBlocks.size()) {
+                            continue;
+                        }
+                        auto& blockEntry = programObject->resourceStorageBlocks[instanceIndex];
                         if (std::find(blockEntry.activeVariables.begin(),
                                       blockEntry.activeVariables.end(),
                                       bvIndex) == blockEntry.activeVariables.end()) {
