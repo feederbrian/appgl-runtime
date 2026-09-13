@@ -643,7 +643,9 @@ bool runVsForVertex(
     // passes its atomic-counter map so a VS calling atomicCounter* reaches
     // the bound GL_ATOMIC_COUNTER_BUFFER instead of bailing with "no storage
     // buffer map set". Default nullptr keeps every other caller as before.
-    const TesSsboMap* ssboMap = nullptr);
+    const TesSsboMap* ssboMap = nullptr,
+    // F58-c-3: Locations of outVaryingNames (blank names resolve by location).
+    const std::vector<std::uint32_t>* outVaryingLocations = nullptr);
 
 // Run a single TES invocation on CPU for the vertex whose tess-space
 // barycentric / parametric coord is `tessCoord`. Exposed so the tess-
@@ -789,7 +791,10 @@ bool runTesForVertex(
     const SampledTextureMap* sampledTextures = nullptr,
     const SampledTextureMap* storageImages = nullptr,
     const appgl::interp::UniformBufferMap* uniformBuffers = nullptr,
-    std::vector<PendingImageWrite>* pendingImageWrites = nullptr);
+    std::vector<PendingImageWrite>* pendingImageWrites = nullptr,
+    // F58-c-3: Locations parallel to inVaryingNames / outVaryingNames.
+    const std::vector<std::uint32_t>* inVaryingLocations = nullptr,
+    const std::vector<std::uint32_t>* outVaryingLocations = nullptr);
 
 // Run a single TCS invocation on CPU. One invocation per
 // (patch, invocationID) where invocationID ∈ [0, layout(vertices=N)).
@@ -850,7 +855,10 @@ bool runTcsForVertex(
     const SampledTextureMap* storageImages = nullptr,
     const appgl::interp::UniformBufferMap* uniformBuffers = nullptr,
     std::vector<PendingImageWrite>* pendingImageWrites = nullptr,
-    TcsSharedOutputStorage* sharedOutputStorage = nullptr);
+    TcsSharedOutputStorage* sharedOutputStorage = nullptr,
+    // F58-c-3: Locations parallel to inVaryingNames / outVaryingNames.
+    const std::vector<std::uint32_t>* inVaryingLocations = nullptr,
+    const std::vector<std::uint32_t>* outVaryingLocations = nullptr);
 
 // Synthesise a pass-through vertex-shader MSL source that reads
 // the expanded per-vertex payload (one buffer slot with gl_Position

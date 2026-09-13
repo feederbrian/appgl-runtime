@@ -1048,6 +1048,32 @@ public:
     void setInputVaryingComponents(std::vector<std::uint32_t> components) {
         inputVaryingComponents_ = std::move(components);
     }
+    // F58-c-3: Location / Component of each requested output varying (parallel
+    // to outputVaryingNames_). A blank name — nameless SPIR-V, or a stage whose
+    // consumer names the varying differently — is resolved through them.
+    void setOutputVaryingLocations(std::vector<std::uint32_t> locations,
+                                   std::vector<std::uint32_t> components = {}) {
+        outputVaryingLocations_ = std::move(locations);
+        outputVaryingComponents_ = std::move(components);
+    }
+    // The Output variable carrying output varying k, by its Location /
+    // Component decorations; 0 when none is known.
+    std::uint32_t outputVarByLocation(std::size_t k) const {
+        if (k >= outputVaryingLocations_.size()) return 0;
+        const std::uint32_t wantLoc = outputVaryingLocations_[k];
+        if (wantLoc == ~0u) return 0;
+        const std::uint32_t wantComp =
+            k < outputVaryingComponents_.size() ? outputVaryingComponents_[k] : 0u;
+        for (const auto& [varId, info] : module_.variables) {
+            if (info.storageClass != spv::StorageClassOutput) continue;
+            auto dIt = module_.decorations.find(varId);
+            if (dIt == module_.decorations.end() || !dIt->second.hasLocation) continue;
+            if (dIt->second.location != wantLoc) continue;
+            const std::uint32_t comp = dIt->second.hasComponent ? dIt->second.component : 0u;
+            if (comp == wantComp) return varId;
+        }
+        return 0;
+    }
     void setOutputVaryingIdentities(
         std::vector<std::pair<std::uint32_t, std::uint32_t>> ids) {
         outputVaryingIds_ = std::move(ids);
@@ -1244,6 +1270,8 @@ private:
     std::vector<std::uint32_t> inputVaryingWidths_;
     std::vector<std::uint32_t> inputVaryingLocations_;
     std::vector<std::uint32_t> inputVaryingComponents_;
+    std::vector<std::uint32_t> outputVaryingLocations_;
+    std::vector<std::uint32_t> outputVaryingComponents_;
     std::vector<std::string> outputVaryingNames_;
     std::vector<std::uint32_t> outputVaryingWidths_;
     // F58-b / F39-B: optional (OpVariable id, member index | ~0u) per
@@ -4424,6 +4452,7 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
     // TES / GS side.
     for (std::size_t k = 0; k < outputVaryingNames_.size(); ++k) {
         const std::string& wantName = outputVaryingNames_[k];
+        const std::uint32_t locVarId = wantName.empty() ? outputVarByLocation(k) : 0u;   // F58-c-3
         const std::uint32_t expectedW =
             (k < outputVaryingWidths_.size()) ? outputVaryingWidths_[k] : 0;
         std::vector<float> v(expectedW, 0.0f);
@@ -4431,7 +4460,7 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
         for (const auto& [varId, info] : module_.variables) {
             if (resolved) break;
             if (info.storageClass != spv::StorageClassOutput) continue;
-            if (info.name == wantName) {
+            if ((!wantName.empty() && info.name == wantName) || (locVarId != 0 && varId == locVarId)) {
                 auto tIt = module_.types.find(info.typeId);
                 if (tIt != module_.types.end()) {
                     auto pIt = module_.types.find(tIt->second.pointeeType);
@@ -4595,11 +4624,12 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
             continue;
         }
         const std::string& wantName = outputVaryingNames_[k];
+        const std::uint32_t locVarId = wantName.empty() ? outputVarByLocation(k) : 0u;   // F58-c-3
         bool matched = false;
         // Find the Output variable by name (a blank name matches nothing).
         for (const auto& [varId, info] : module_.variables) {
             if (info.storageClass != spv::StorageClassOutput) continue;
-            if (!wantName.empty() && info.name == wantName) {
+            if ((!wantName.empty() && info.name == wantName) || (locVarId != 0 && varId == locVarId)) {
                 auto sIt = varStorage_.find(varId);
                 if (sIt != varStorage_.end()) {
                     for (std::size_t j = 0; j < v.size() && j < sIt->second.size(); ++j) {
@@ -5091,10 +5121,11 @@ bool Interpreter::executeTes(EmulatedVertex& out,
         std::vector<float> v;
         v.assign(outputVaryingWidths_[k], 0.0f);
         const std::string& wantName = outputVaryingNames_[k];
+        const std::uint32_t locVarId = wantName.empty() ? outputVarByLocation(k) : 0u;   // F58-c-3
         bool matched = false;
         for (const auto& [varId, info] : module_.variables) {
             if (info.storageClass != spv::StorageClassOutput) continue;
-            if (info.name == wantName) {
+            if ((!wantName.empty() && info.name == wantName) || (locVarId != 0 && varId == locVarId)) {
                 auto sIt = varStorage_.find(varId);
                 if (sIt != varStorage_.end()) {
                     for (std::size_t j = 0; j < v.size() && j < sIt->second.size(); ++j) {
@@ -5201,12 +5232,13 @@ bool Interpreter::executeVs(EmulatedVertex& out) {
             continue;
         }
         const std::string& wantName = outputVaryingNames_[k];
+        const std::uint32_t locVarId = wantName.empty() ? outputVarByLocation(k) : 0u;   // F58-c-3
         bool matched = false;
         for (const auto& [varId, info] : module_.variables) {
             if (info.storageClass != spv::StorageClassOutput) continue;
             // Shape 1: top-level varying variable with matching name. A blank
             // name (nameless SPIR-V) matches nothing — identities carry those.
-            if (!wantName.empty() && info.name == wantName) {
+            if ((!wantName.empty() && info.name == wantName) || (locVarId != 0 && varId == locVarId)) {
                 auto sIt = varStorage_.find(varId);
                 if (sIt != varStorage_.end()) {
                     for (std::size_t j = 0; j < v.size() && j < sIt->second.size(); ++j) {
@@ -15436,7 +15468,8 @@ bool runVsForVertex(
     const SampledTextureMap* storageImages,
     const Interpreter::UniformBufferMap* uniformBuffers,
     std::vector<PendingImageWrite>* pendingImageWrites,
-    const TesSsboMap* ssboMap)
+    const TesSsboMap* ssboMap,
+    const std::vector<std::uint32_t>* outVaryingLocations)
 {
     if (vsSpirv == nullptr || vsWordCount < 5) {
         if (diagnostic) *diagnostic = "runVsForVertex: empty SPIR-V";
@@ -15501,6 +15534,9 @@ bool runVsForVertex(
 
     Interpreter vsInterp(vsMod, Interpreter::Stage::Vertex,
                          outVaryingNames, outVaryingWidths);
+    if (outVaryingLocations != nullptr) {
+        vsInterp.setOutputVaryingLocations(*outVaryingLocations);   // F58-c-3
+    }
     vsInterp.setUniforms(&uniforms);
     vsInterp.setVsInputs(&vsAttribs,
                          static_cast<std::int32_t>(vboSlot), instanceID);
@@ -15628,7 +15664,9 @@ bool runTesForVertex(
     const SampledTextureMap* sampledTextures,
     const SampledTextureMap* storageImages,
     const Interpreter::UniformBufferMap* uniformBuffers,
-    std::vector<PendingImageWrite>* pendingImageWrites)
+    std::vector<PendingImageWrite>* pendingImageWrites,
+    const std::vector<std::uint32_t>* inVaryingLocations,
+    const std::vector<std::uint32_t>* outVaryingLocations)
 {
     if (tesSpirv == nullptr || tesWordCount < 5) {
         if (diagnostic) *diagnostic = "runTesForVertex: empty SPIR-V";
@@ -15673,6 +15711,9 @@ bool runTesForVertex(
     // the built-in init seeding inside initVariables.
     Interpreter tesInterp(tesMod, Interpreter::Stage::TessEvaluation,
                           outVaryingNames, outVaryingWidths);
+    if (outVaryingLocations != nullptr) {
+        tesInterp.setOutputVaryingLocations(*outVaryingLocations);   // F58-c-3
+    }
     tesInterp.setUniforms(&uniforms);
     if (uniformBuffers != nullptr) {
         tesInterp.setUniformBuffers(uniformBuffers);
@@ -15686,7 +15727,9 @@ bool runTesForVertex(
     // `in OUT_TC { vec4 tc_position; ... } in_data[];` reads against
     // the per-vertex slice of patchInputs[k].varyings.
     if (inVaryingNames != nullptr && inVaryingWidths != nullptr) {
-        tesInterp.setInputVaryings(*inVaryingNames, *inVaryingWidths);
+        tesInterp.setInputVaryings(*inVaryingNames, *inVaryingWidths,
+                                   inVaryingLocations != nullptr ? *inVaryingLocations
+                                                                 : std::vector<std::uint32_t>{});   // F58-c-3
     }
 
     // Phase 3f-3: convert public TesSsboMap → Interpreter::StorageBufferMap.
@@ -15799,7 +15842,9 @@ bool runTcsForVertex(
     const SampledTextureMap* storageImages,
     const Interpreter::UniformBufferMap* uniformBuffers,
     std::vector<PendingImageWrite>* pendingImageWrites,
-    TcsSharedOutputStorage* sharedOutputStorage)
+    TcsSharedOutputStorage* sharedOutputStorage,
+    const std::vector<std::uint32_t>* inVaryingLocations,
+    const std::vector<std::uint32_t>* outVaryingLocations)
 {
     if (tcsSpirv == nullptr || tcsWordCount < 5) {
         if (diagnostic) *diagnostic = "runTcsForVertex: empty SPIR-V";
@@ -15846,6 +15891,9 @@ bool runTcsForVertex(
 
     Interpreter tcsInterp(tcsMod, Interpreter::Stage::TessControl,
                           tcsOutNames, tcsOutWidths);
+    if (outVaryingLocations != nullptr) {
+        tcsInterp.setOutputVaryingLocations(*outVaryingLocations);   // F58-c-3
+    }
     tcsInterp.setUniforms(&uniforms);
     if (uniformBuffers != nullptr) {
         tcsInterp.setUniformBuffers(uniformBuffers);
@@ -15856,7 +15904,9 @@ bool runTcsForVertex(
     // Sprint 8 #8 β.2 (CKPT69): cross-stage input varying interface for
     // TCS gl_in[].user_block.member name resolution.
     if (inVaryingNames != nullptr && inVaryingWidths != nullptr) {
-        tcsInterp.setInputVaryings(*inVaryingNames, *inVaryingWidths);
+        tcsInterp.setInputVaryings(*inVaryingNames, *inVaryingWidths,
+                                   inVaryingLocations != nullptr ? *inVaryingLocations
+                                                                 : std::vector<std::uint32_t>{});   // F58-c-3
     }
 
     Interpreter::StorageBufferMap ssboInterp;

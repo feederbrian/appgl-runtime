@@ -2032,7 +2032,10 @@ bool detectTessellationEmulatable(GLProgramObject& program) {
                     if (ov.isBuiltIn) continue;
                     if (ov.isPerVertex) continue;
                     if (ov.scalarCount == 0) continue;
-                    if (ov.name.empty()) continue;
+                    // F58-c-3: a nameless SPIR-V output is still a varying when
+                    // it carries a Location; downstream stages resolve it by
+                    // location (the name stays blank).
+                    if (ov.name.empty() && !ov.hasLocation) continue;
                     GLProgramObject::TessVaryingSlot slot;
                     slot.name = ov.name;
                     slot.numComponents = ov.scalarCount;
@@ -2532,6 +2535,11 @@ EmulatedDraw emulateTessellationDraw(
     std::vector<std::uint32_t> crossStageVsToTcsWidths;
     std::vector<std::string>   crossStageTcsToTes;
     std::vector<std::uint32_t> crossStageTcsToTesWidths;
+    // F58-c-3: Locations parallel to the two lists (~0u when undecorated) so a
+    // nameless module, or a consumer that names the varying differently, still
+    // rendezvous by layout(location).
+    std::vector<std::uint32_t> crossStageVsToTcsLocations;
+    std::vector<std::uint32_t> crossStageTcsToTesLocations;
     if (!program.tessControlSpirv.empty()) {
         TessControlInterface tcIface = scanTessControlInterface(
             program.tessControlSpirv.data(),
@@ -2543,6 +2551,7 @@ EmulatedDraw emulateTessellationDraw(
                 if (iv.scalarCount == 0) continue;
                 crossStageVsToTcs.push_back(iv.name);
                 crossStageVsToTcsWidths.push_back(iv.scalarCount);
+                crossStageVsToTcsLocations.push_back(iv.hasLocation ? iv.location : ~0u);
             }
             for (const auto& ov : tcIface.outputs) {
                 if (ov.isBuiltIn) continue;
@@ -2550,6 +2559,7 @@ EmulatedDraw emulateTessellationDraw(
                 if (ov.scalarCount == 0) continue;
                 crossStageTcsToTes.push_back(ov.name);
                 crossStageTcsToTesWidths.push_back(ov.scalarCount);
+                crossStageTcsToTesLocations.push_back(ov.hasLocation ? ov.location : ~0u);
             }
         }
     }
@@ -2569,8 +2579,10 @@ EmulatedDraw emulateTessellationDraw(
                 if (iv.scalarCount == 0) continue;
                 crossStageVsToTcs.push_back(iv.name);
                 crossStageVsToTcsWidths.push_back(iv.scalarCount);
+                crossStageVsToTcsLocations.push_back(iv.hasLocation ? iv.location : ~0u);
                 crossStageTcsToTes.push_back(iv.name);
                 crossStageTcsToTesWidths.push_back(iv.scalarCount);
+                crossStageTcsToTesLocations.push_back(iv.hasLocation ? iv.location : ~0u);
             }
         }
     }
@@ -2624,7 +2636,8 @@ EmulatedDraw emulateTessellationDraw(
                     crossStageVsToTcs, crossStageVsToTcsWidths,
                     patchInputs[p][static_cast<std::size_t>(pv)], &vsDiag,
                     vsSampledTextures, vsStorageImages, tessUboMapPtr,
-                    &d.pendingImageWrites, vsAtomicCounterMapPtr);
+                    &d.pendingImageWrites, vsAtomicCounterMapPtr,
+                    /*outVaryingLocations=*/&crossStageVsToTcsLocations);
                 if (!vsOk) {
                     ++vsFailures;
                     auto& pos = patchInputs[p][static_cast<std::size_t>(pv)].position;
@@ -2713,7 +2726,9 @@ EmulatedDraw emulateTessellationDraw(
                         /*storageImages=*/tcsStorageImages,
                         /*uniformBuffers=*/tessUboMapPtr,
                         pendingWrites,
-                        &sharedOutputStorage);
+                        &sharedOutputStorage,
+                        /*inVaryingLocations=*/ &crossStageVsToTcsLocations,
+                        /*outVaryingLocations=*/&crossStageTcsToTesLocations);
                     if (tcsDebug && !ok) {
                         std::fprintf(stderr, "[tess-emul] TCS bail (patch=%zu pass=%d iv=%d): %s\n",
                             p, pass, iv, diag.c_str());
@@ -2745,11 +2760,13 @@ EmulatedDraw emulateTessellationDraw(
     // produced from the scanned TES output interface at link time.
     std::vector<std::string> interpVaryingNames;
     std::vector<std::uint32_t> interpVaryingWidths;
+    std::vector<std::uint32_t> interpVaryingLocations;   // F58-c-3
     interpVaryingNames.reserve(program.tessVaryings.size());
     interpVaryingWidths.reserve(program.tessVaryings.size());
     for (const auto& v : program.tessVaryings) {
         interpVaryingNames.push_back(v.name);
         interpVaryingWidths.push_back(v.numComponents);
+        interpVaryingLocations.push_back(v.location);
     }
 
     // Phase 3f-9: surface interpreter bail reasons behind the debug
@@ -2806,7 +2823,9 @@ EmulatedDraw emulateTessellationDraw(
             /*sampledTextures=*/tesSampledTextures,
             /*storageImages=*/tesStorageImages,
             /*uniformBuffers=*/tessUboMapPtr,
-            /*pendingImageWrites=*/&d.pendingImageWrites);
+            /*pendingImageWrites=*/&d.pendingImageWrites,
+            /*inVaryingLocations=*/ &crossStageTcsToTesLocations,
+            /*outVaryingLocations=*/&interpVaryingLocations);
         if (!ok && tesDebug && !diag.empty() &&
             tesBailSeen->insert(diag).second) {
             std::fprintf(stderr, "[tess-emul] TES bail: %s\n", diag.c_str());
