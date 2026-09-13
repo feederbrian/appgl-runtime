@@ -56,6 +56,7 @@ namespace spv {
     enum Decoration : std::uint32_t {
         DecorationBlock = 2, DecorationBufferBlock = 3,
         DecorationLocation = 30, DecorationBuiltIn = 11,
+        DecorationComponent = 31,
         DecorationRowMajor = 4, DecorationColMajor = 5,
         DecorationArrayStride = 6,
         DecorationMatrixStride = 7,
@@ -521,6 +522,9 @@ bool SpirvModule::parse(
                 if (deco == spv::DecorationLocation && wc >= 4) {
                     decorations[target].hasLocation = true;
                     decorations[target].location = w[2];
+                } else if (deco == spv::DecorationComponent && wc >= 4) {
+                    decorations[target].hasComponent = true;
+                    decorations[target].component = w[2];
                 } else if (deco == spv::DecorationBuiltIn && wc >= 4) {
                     decorations[target].hasBuiltIn = true;
                     decorations[target].builtIn = w[2];
@@ -586,6 +590,9 @@ bool SpirvModule::parse(
                 } else if (deco == spv::DecorationLocation && wc >= 5) {
                     memberDecorations[target].perMember[member].hasLocation = true;
                     memberDecorations[target].perMember[member].location = w[3];
+                } else if (deco == spv::DecorationComponent && wc >= 5) {
+                    memberDecorations[target].perMember[member].hasComponent = true;
+                    memberDecorations[target].perMember[member].component = w[3];
                 } else if (deco == spv::DecorationPatch) {
                     memberDecorations[target].perMember[member].isPatch = true;
                 } else if (deco == spv::DecorationOffset && wc >= 5) {

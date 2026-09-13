@@ -1043,6 +1043,11 @@ public:
         inputVaryingWidths_ = std::move(widths);
         inputVaryingLocations_ = std::move(locations);
     }
+    // F58-c-2: `layout(component = C)` of each input varying (parallel to
+    // inputVaryingLocations_; absent entries mean 0).
+    void setInputVaryingComponents(std::vector<std::uint32_t> components) {
+        inputVaryingComponents_ = std::move(components);
+    }
     void setOutputVaryingIdentities(
         std::vector<std::pair<std::uint32_t, std::uint32_t>> ids) {
         outputVaryingIds_ = std::move(ids);
@@ -1238,6 +1243,7 @@ private:
     std::vector<std::string> inputVaryingNames_;
     std::vector<std::uint32_t> inputVaryingWidths_;
     std::vector<std::uint32_t> inputVaryingLocations_;
+    std::vector<std::uint32_t> inputVaryingComponents_;
     std::vector<std::string> outputVaryingNames_;
     std::vector<std::uint32_t> outputVaryingWidths_;
     // F58-b / F39-B: optional (OpVariable id, member index | ~0u) per
@@ -3844,7 +3850,10 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                                 if (mnm != mnIt->second.end()) {
                                     const std::string& memberName = mnm->second;
                                     int varyingIdx = -1;
-                                    for (std::size_t j = 0; j < inputVaryingNames_.size(); ++j) {
+                                    // F58-c-2: a nameless module's blank member name
+                                    // must not match every blank input (see the
+                                    // location fallback below).
+                                    for (std::size_t j = 0; !memberName.empty() && j < inputVaryingNames_.size(); ++j) {
                                         if (inputVaryingNames_[j] == memberName) {
                                             varyingIdx = static_cast<int>(j);
                                             break;
@@ -3871,7 +3880,12 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                     // fall back to the Location decoration when names
                     // do not rendezvous.
                     int varyingIdx = -1;
-                    for (std::size_t j = 0; j < inputVaryingNames_.size(); ++j) {
+                    // F58-c-2: a nameless module's blank variable name matched the
+                    // first blank input, so every GS input read the same VS output
+                    // (positions came from a colour varying: nothing drawn). Blank
+                    // names identify nothing; the (location, component) fallback
+                    // below is the contract for them.
+                    for (std::size_t j = 0; !info.name.empty() && j < inputVaryingNames_.size(); ++j) {
                         if (inputVaryingNames_[j] == info.name) {
                             varyingIdx = static_cast<int>(j);
                             break;
@@ -3883,15 +3897,40 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                             dIt->second.hasLocation) {
                             const std::uint32_t wantedLocation =
                                 dIt->second.location;
+                            // F58-c-2: two varyings may share a location
+                            // with different `component`s; match both.
+                            const std::uint32_t wantedComponent =
+                                dIt->second.hasComponent ? dIt->second.component : 0u;
                             for (std::size_t j = 0;
                                  j < inputVaryingLocations_.size();
                                  ++j) {
+                                const std::uint32_t haveComponent =
+                                    j < inputVaryingComponents_.size()
+                                        ? inputVaryingComponents_[j] : 0u;
                                 if (inputVaryingLocations_[j] ==
-                                    wantedLocation) {
+                                        wantedLocation &&
+                                    haveComponent == wantedComponent) {
                                     varyingIdx = static_cast<int>(j);
                                     break;
                                 }
                             }
+                        }
+                    }
+                    if (std::getenv("APPGL_TRACE_GS_EMUL") != nullptr) {
+                        static std::atomic<int> traceBudget{24};
+                        if (traceBudget.fetch_sub(1) > 0) {
+                            std::string vals;
+                            if (varyingIdx >= 0 && !inputs.empty() &&
+                                static_cast<std::size_t>(varyingIdx) < inputs[0].varyings.size()) {
+                                const auto& vv = inputs[0].varyings[varyingIdx];
+                                for (std::size_t q = 0; q < vv.size() && q < 4; ++q) vals += (q ? "," : "") + std::to_string(vv[q]);
+                            }
+                            std::fprintf(stderr, "[GS-emul] input var %u '%s' -> varying %d (loc %u comp %u width %u) v0=[%s] nInputVaryings=%zu\n",
+                                         varId, info.name.c_str(), varyingIdx,
+                                         varyingIdx >= 0 && static_cast<std::size_t>(varyingIdx) < inputVaryingLocations_.size() ? inputVaryingLocations_[varyingIdx] : 9999u,
+                                         varyingIdx >= 0 && static_cast<std::size_t>(varyingIdx) < inputVaryingComponents_.size() ? inputVaryingComponents_[varyingIdx] : 9999u,
+                                         varyingIdx >= 0 && static_cast<std::size_t>(varyingIdx) < inputVaryingWidths_.size() ? inputVaryingWidths_[varyingIdx] : 9999u,
+                                         vals.c_str(), inputs.empty() ? std::size_t(0) : inputs[0].varyings.size());
                         }
                     }
                     if (varyingIdx >= 0) {
@@ -4557,10 +4596,10 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
         }
         const std::string& wantName = outputVaryingNames_[k];
         bool matched = false;
-        // Find the Output variable by name.
+        // Find the Output variable by name (a blank name matches nothing).
         for (const auto& [varId, info] : module_.variables) {
             if (info.storageClass != spv::StorageClassOutput) continue;
-            if (info.name == wantName) {
+            if (!wantName.empty() && info.name == wantName) {
                 auto sIt = varStorage_.find(varId);
                 if (sIt != varStorage_.end()) {
                     for (std::size_t j = 0; j < v.size() && j < sIt->second.size(); ++j) {
@@ -4581,7 +4620,7 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
             for (std::size_t m = 0; m < pIt->second.memberTypes.size(); ++m) {
                 const std::uint32_t memW = module_.scalarWidth(pIt->second.memberTypes[m]);
                 auto nameIt = mnIt->second.find(static_cast<std::uint32_t>(m));
-                if (nameIt != mnIt->second.end() && nameIt->second == wantName) {
+                if (!wantName.empty() && nameIt != mnIt->second.end() && nameIt->second == wantName) {
                     auto sIt = varStorage_.find(varId);
                     if (sIt != varStorage_.end()) {
                         for (std::size_t j = 0; j < v.size() && runningOff + j < sIt->second.size(); ++j) {
@@ -4603,6 +4642,18 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
     // supplied values iff we seeded gl_in[].gl_ClipDistance[] into
     // the gl_PerVertex output block — we don't, so zero is the
     // semantic "GS didn't touch these".
+    if (std::getenv("APPGL_TRACE_GS_EMUL") != nullptr) {
+        static std::atomic<int> traceBudget{24};
+        if (traceBudget.fetch_sub(1) > 0) {
+            std::string vs;
+            for (std::size_t j = 0; j < ev.varyings.size() && j < 16; ++j) {
+                vs += (j ? "," : "") + std::to_string(ev.varyings[j]);
+            }
+            std::fprintf(stderr, "[GS-emul] emit pos=(%g,%g,%g,%g) varyings[%zu]=%s\n",
+                         ev.position[0], ev.position[1], ev.position[2], ev.position[3],
+                         ev.varyings.size(), vs.c_str());
+        }
+    }
     captureClipCull(ev.clipDistance, ev.cullDistance);
     // Capture gl_Layer. `std::nullopt` means the GS didn't write
     // BuiltInLayer — the caller (`emulateGeometryDraw`) leaves
@@ -5064,7 +5115,7 @@ bool Interpreter::executeTes(EmulatedVertex& out,
             for (std::size_t m = 0; m < pIt->second.memberTypes.size(); ++m) {
                 const std::uint32_t memW = module_.scalarWidth(pIt->second.memberTypes[m]);
                 auto nameIt = mnIt->second.find(static_cast<std::uint32_t>(m));
-                if (nameIt != mnIt->second.end() && nameIt->second == wantName) {
+                if (!wantName.empty() && nameIt != mnIt->second.end() && nameIt->second == wantName) {
                     auto sIt = varStorage_.find(varId);
                     if (sIt != varStorage_.end()) {
                         for (std::size_t j = 0; j < v.size() && runningOff + j < sIt->second.size(); ++j) {
@@ -5153,8 +5204,9 @@ bool Interpreter::executeVs(EmulatedVertex& out) {
         bool matched = false;
         for (const auto& [varId, info] : module_.variables) {
             if (info.storageClass != spv::StorageClassOutput) continue;
-            // Shape 1: top-level varying variable with matching name.
-            if (info.name == wantName) {
+            // Shape 1: top-level varying variable with matching name. A blank
+            // name (nameless SPIR-V) matches nothing — identities carry those.
+            if (!wantName.empty() && info.name == wantName) {
                 auto sIt = varStorage_.find(varId);
                 if (sIt != varStorage_.end()) {
                     for (std::size_t j = 0; j < v.size() && j < sIt->second.size(); ++j) {
@@ -5187,7 +5239,7 @@ bool Interpreter::executeVs(EmulatedVertex& out) {
             for (std::size_t m = 0; m < pIt->second.memberTypes.size(); ++m) {
                 const std::uint32_t memW = module_.scalarWidth(pIt->second.memberTypes[m]);
                 auto nameIt = mnIt->second.find(static_cast<std::uint32_t>(m));
-                if (nameIt != mnIt->second.end() && nameIt->second == wantName) {
+                if (!wantName.empty() && nameIt != mnIt->second.end() && nameIt->second == wantName) {
                     auto sIt = varStorage_.find(varId);
                     if (sIt != varStorage_.end()) {
                         for (std::size_t j = 0; j < v.size() && runningOff + j < sIt->second.size(); ++j) {
@@ -10382,6 +10434,7 @@ struct OutputVaryingDesc {
     std::string name;
     std::uint32_t width = 0;     // flat scalar count (always in scalar units)
     std::uint32_t location = 0;
+    std::uint32_t component = 0; // F58-c-2: DecorationComponent (first component within the location)
     std::uint8_t interp = 0;     // 0=smooth, 1=flat, 2=noperspective, 3=centroid
     std::uint8_t baseType = 0;   // 0=float, 1=int, 2=uint
     std::uint8_t scalarByteSize = 4;
@@ -10539,6 +10592,7 @@ std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
                                     md.location = mm->second.location;
                                     haveLoc = true;
                                 }
+                                if (mm->second.hasComponent) md.component = mm->second.component;
                                 if (mm->second.isFlat) memberInterp = 1;
                                 else if (mm->second.isNoPerspective) memberInterp = 2;
                                 else if (mm->second.isCentroid) memberInterp = 3;
@@ -10559,6 +10613,7 @@ std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
         }
         if (dIt != mod.decorations.end() && dIt->second.hasLocation) {
             d.location = dIt->second.location;
+            if (dIt->second.hasComponent) d.component = dIt->second.component;
             if (dIt->second.isFlat) d.interp = 1;
             else if (dIt->second.isNoPerspective) d.interp = 2;
             else if (dIt->second.isCentroid) d.interp = 3;
@@ -10585,16 +10640,29 @@ std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
             }
             return a.location < b.location;
         });
+        // F58-c-2: an array or matrix occupies one location per raster slot
+        // (GL 4.6 §4.4.1), and SPIRV-Cross numbers the consuming stage's
+        // inputs that way; numbering one location per varying overlapped
+        // `out vec3 m1[16]; out vec3 m2[16];` at 0 and 1 (the replay remap
+        // happened to repair the raster slots, not the record).
+        auto spanOf = [](const OutputVaryingDesc& v) {
+            return std::max<std::uint32_t>(
+                1, static_cast<std::uint32_t>(v.stageSlotWidths.size()));
+        };
         std::uint32_t nextLoc = 0;
-        auto locTaken = [&](std::uint32_t loc) {
-            for (const auto& v : out) if (v.location == loc) return true;
+        auto rangeTaken = [&](std::uint32_t loc, std::uint32_t span) {
+            for (const auto& v : out) {
+                const std::uint32_t vs = spanOf(v);
+                if (loc < v.location + vs && v.location < loc + span) return true;
+            }
             return false;
         };
         for (auto& v : implicits) {
-            while (locTaken(nextLoc)) ++nextLoc;
+            const std::uint32_t span = spanOf(v);
+            while (rangeTaken(nextLoc, span)) ++nextLoc;
             v.location = nextLoc;
+            nextLoc += span;
             out.push_back(std::move(v));
-            ++nextLoc;
         }
     }
     std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) {
@@ -13417,6 +13485,8 @@ EmulatedDraw emulateGeometryDraw(
     std::vector<std::uint8_t>  outScalarByteSize;
     std::vector<std::uint32_t> outStageSlotWidths;
     std::vector<std::uint32_t> outStageSlotLocations;
+    std::vector<std::uint32_t> outStageSlotComponents;
+    std::vector<std::uint32_t> outSlotCounts;
     std::vector<std::uint8_t>  outStageSlotInterp;
     std::vector<std::uint8_t>  outStageSlotBaseType;
     std::vector<std::uint8_t>  outStageSlotScalarByteSize;
@@ -13444,9 +13514,11 @@ EmulatedDraw emulateGeometryDraw(
         const auto& slots = v.stageSlotWidths.empty()
             ? std::vector<std::uint32_t>{std::max<std::uint32_t>(1, v.width)}
             : v.stageSlotWidths;
+        outSlotCounts.push_back(static_cast<std::uint32_t>(slots.size()));
         for (std::size_t slot = 0; slot < slots.size(); ++slot) {
             outStageSlotWidths.push_back(slots[slot]);
             outStageSlotLocations.push_back(v.location + static_cast<std::uint32_t>(slot));
+            outStageSlotComponents.push_back(v.component);
             outStageSlotInterp.push_back(v.interp);
             outStageSlotBaseType.push_back(v.baseType);
             outStageSlotScalarByteSize.push_back(v.scalarByteSize);
@@ -13501,6 +13573,11 @@ EmulatedDraw emulateGeometryDraw(
     std::vector<std::string>   vsOutNames;
     std::vector<std::uint32_t> vsOutWidths;
     std::vector<std::uint32_t> vsOutLocations;
+    std::vector<std::uint32_t> vsOutComponents;   // F58-c-2
+    // F58-c-2: (varId, memberIndex) of each VS output so the pre-pass packs by
+    // identity; a nameless module's blank names would otherwise all match the
+    // first Output variable (every varying then carried the position).
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> vsOutIds;
     if (haveVs) {
         const auto vsOuts = gatherOutputVaryings(vsMod);
         vsOutNames.reserve(vsOuts.size());
@@ -13510,6 +13587,8 @@ EmulatedDraw emulateGeometryDraw(
             vsOutNames.push_back(v.name);
             vsOutWidths.push_back(v.width);
             vsOutLocations.push_back(v.location);
+            vsOutComponents.push_back(v.component);
+            vsOutIds.push_back({v.varId, v.memberIndex});
         }
     }
 
@@ -13705,6 +13784,7 @@ EmulatedDraw emulateGeometryDraw(
                 }
                 Interpreter vsInterp(vsMod, Interpreter::Stage::Vertex,
                                      vsOutNames, vsOutWidths);
+                vsInterp.setOutputVaryingIdentities(vsOutIds);   // F58-c-2
                 vsInterp.setUniforms(&vsUniforms);
                 vsInterp.setVsInputs(&vsAttribs,
                     static_cast<std::int32_t>(vboSlot), glInstanceID);
@@ -13865,6 +13945,11 @@ EmulatedDraw emulateGeometryDraw(
                                    *interpGsInLocations,
                                    outNames, outWidths);
                 interp.setOutputVaryingIdentities(outIds);
+                // F58-c-2: components travel with the VS outputs only; a
+                // tessellation stage feeding the GS carries none (all 0).
+                interp.setInputVaryingComponents(
+                    (priorStageOutput != nullptr && priorStageOutput->ok)
+                        ? std::vector<std::uint32_t>{} : vsOutComponents);
                 interp.setUniforms(&gsUniforms);
                 interp.setGsPrimitiveId(static_cast<std::int32_t>(p));
                 interp.setGsInvocationId(static_cast<std::int32_t>(invId));
@@ -14104,6 +14189,8 @@ EmulatedDraw emulateGeometryDraw(
     d.varyingScalarByteSize = std::move(outScalarByteSize);
     d.varyingStageSlotWidths = std::move(outStageSlotWidths);
     d.varyingStageSlotLocations = std::move(outStageSlotLocations);
+    d.varyingStageSlotComponents = std::move(outStageSlotComponents);
+    d.varyingSlotCounts = std::move(outSlotCounts);
     d.varyingStageSlotInterp = std::move(outStageSlotInterp);
     d.varyingStageSlotBaseType = std::move(outStageSlotBaseType);
     d.varyingStageSlotScalarByteSize = std::move(outStageSlotScalarByteSize);
@@ -14680,6 +14767,13 @@ std::string synthesisePassThroughVertexMSL(const EmulatedDraw& draw,
         src += std::to_string(i);
         src += " [[user(locn";
         src += std::to_string(loc);
+        // F58-c-2: a component-qualified varying shares its location with
+        // another; SPIRV-Cross names the fragment input `locnN_C`.
+        if (i < draw.varyingStageSlotComponents.size() &&
+            draw.varyingStageSlotComponents[i] != 0) {
+            src += "_";
+            src += std::to_string(draw.varyingStageSlotComponents[i]);
+        }
         src += ")";
         src += interpTag(effInterp);
         src += "]];\n";

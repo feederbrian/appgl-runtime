@@ -174,6 +174,15 @@ struct EmulatedDraw {
     // view to match SPIRV-Cross's fragment `main0_in` layout.
     std::vector<std::uint32_t> varyingStageSlotWidths;
     std::vector<std::uint32_t> varyingStageSlotLocations;
+    // F58-c-2: per raster slot, the `layout(component = C)` of the varying it
+    // belongs to (0 when unqualified); the pass-through VS names the slot
+    // `[[user(locnN_C)]]` when C != 0, matching the fragment stage's input.
+    std::vector<std::uint32_t> varyingStageSlotComponents;
+    // F58-c-2: raster slots per varying (varyingWidths order; arrays and
+    // matrices span several). The replay remap moves a varying's slots
+    // together without inferring the span from the next varying's location,
+    // which two varyings sharing a base location (different components) defeat.
+    std::vector<std::uint32_t> varyingSlotCounts;
     std::vector<std::uint8_t> varyingStageSlotInterp;
     std::vector<std::uint8_t> varyingStageSlotBaseType;
     std::vector<std::uint8_t> varyingStageSlotScalarByteSize;

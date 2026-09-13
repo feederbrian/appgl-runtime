@@ -90,6 +90,11 @@ struct VariableInfo {
 struct DecorationSet {
     bool hasLocation = false;
     std::uint32_t location = 0;
+    // F58-c-2: `layout(component = C)` — the first component of the location
+    // this variable or member occupies; SPIRV-Cross names such an interface
+    // member `locnN_C`.
+    bool hasComponent = false;
+    std::uint32_t component = 0;
     bool hasBuiltIn = false;
     std::uint32_t builtIn = 0;
     bool isFlat = false;

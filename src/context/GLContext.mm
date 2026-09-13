@@ -56277,6 +56277,7 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
             if (bodyBegin == std::string::npos || bodyEnd == std::string::npos) return;
 
             std::unordered_map<std::string, std::uint32_t> fsInputLocations;
+            std::unordered_map<std::string, std::uint32_t> fsInputComponents;
             std::size_t cursor = bodyBegin + 1;
             while (cursor < bodyEnd) {
                 const std::size_t semi = fragmentMSL.find(';', cursor);
@@ -56311,15 +56312,24 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
                 const std::string name = line.substr(nameBegin, nameEnd - nameBegin);
                 const std::uint32_t loc = static_cast<std::uint32_t>(
                     std::strtoul(line.c_str() + locBegin, nullptr, 10));
+                // F58-c-2: `locnN_M` is a component-qualified input sharing
+                // location N from component M; key slots by (location,
+                // component) so the members sharing a location keep it.
+                std::uint32_t comp = 0;
+                parseMslUserLocationSuffix(line, locEnd, comp);
                 fsInputLocations[name] = loc;
+                fsInputComponents[name] = comp;
             }
             const std::vector<std::uint32_t> originalVaryingLocations =
                 draw.varyingLocations;
             const std::vector<std::uint32_t> originalStageSlotLocations =
                 draw.varyingStageSlotLocations;
+            // Occupancy is keyed by mslUserLocationSlotKey(location, component).
             std::unordered_set<std::uint32_t> fsLocations;
             for (const auto& kv : fsInputLocations) {
-                fsLocations.insert(kv.second);
+                const auto cIt = fsInputComponents.find(kv.first);
+                fsLocations.insert(mslUserLocationSlotKey(
+                    kv.second, cIt == fsInputComponents.end() ? 0u : cIt->second));
             }
 
             struct RemapEntry {
@@ -56328,6 +56338,7 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
                 std::uint32_t newLoc = 0;
                 std::uint32_t slotCount = 1;
                 std::uint32_t stageSlotIndex = 0;
+                std::uint32_t component = 0;   // F58-c-2: layout(component) of the varying
                 bool assigned = false;
             };
             std::vector<RemapEntry> entries;
@@ -56335,10 +56346,24 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
 
             std::uint32_t stageSlotIndex = 0;
             for (std::size_t i = 0; i < draw.varyingNames.size(); ++i) {
+                // F58-c-2: a varying's location is its first raster slot's.
+                // varyingLocations numbers implicit-location varyings per
+                // varying (0, 1, …) while an array's slots start at the sum
+                // of the preceding spans (0, 16, …); with exact slot counts
+                // the per-varying number sent the second array to a free
+                // range instead of its own.
                 const std::uint32_t oldLoc =
-                    i < originalVaryingLocations.size() ? originalVaryingLocations[i] : 0u;
+                    (!originalStageSlotLocations.empty() &&
+                     stageSlotIndex < originalStageSlotLocations.size())
+                        ? originalStageSlotLocations[stageSlotIndex]
+                        : (i < originalVaryingLocations.size() ? originalVaryingLocations[i] : 0u);
                 std::uint32_t slotCount = 1;
-                if (!originalStageSlotLocations.empty() &&
+                if (i < draw.varyingSlotCounts.size() && draw.varyingSlotCounts[i] > 0) {
+                    // F58-c-2: the emulator knows each varying's span; the
+                    // inference below misreads two varyings sharing a base
+                    // location (different components) as a one-slot span.
+                    slotCount = draw.varyingSlotCounts[i];
+                } else if (!originalStageSlotLocations.empty() &&
                     stageSlotIndex < originalStageSlotLocations.size()) {
                     const std::uint32_t nextOldLoc =
                         (i + 1 < originalVaryingLocations.size())
@@ -56355,16 +56380,20 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
                     }
                     slotCount = std::max<std::uint32_t>(slotCount, 1u);
                 }
-                entries.push_back({i, oldLoc, oldLoc, slotCount, stageSlotIndex, false});
+                const std::uint32_t component =
+                    stageSlotIndex < draw.varyingStageSlotComponents.size()
+                        ? draw.varyingStageSlotComponents[stageSlotIndex] : 0u;
+                entries.push_back({i, oldLoc, oldLoc, slotCount, stageSlotIndex, component, false});
                 stageSlotIndex += slotCount;
             }
 
             std::unordered_set<std::uint32_t> claimedLocations;
             auto rangeFreeIn = [](const std::unordered_set<std::uint32_t>& occupied,
                                   std::uint32_t loc,
-                                  std::uint32_t count) -> bool {
+                                  std::uint32_t count,
+                                  std::uint32_t comp) -> bool {
                 for (std::uint32_t slot = 0; slot < count; ++slot) {
-                    if (occupied.find(loc + slot) != occupied.end()) {
+                    if (occupied.find(mslUserLocationSlotKey(loc + slot, comp)) != occupied.end()) {
                         return false;
                     }
                 }
@@ -56372,15 +56401,16 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
             };
             auto markRange = [](std::unordered_set<std::uint32_t>& occupied,
                                 std::uint32_t loc,
-                                std::uint32_t count) {
+                                std::uint32_t count,
+                                std::uint32_t comp) {
                 for (std::uint32_t slot = 0; slot < count; ++slot) {
-                    occupied.insert(loc + slot);
+                    occupied.insert(mslUserLocationSlotKey(loc + slot, comp));
                 }
             };
             auto rangeFreeForExtra =
-                [&](std::uint32_t loc, std::uint32_t count) -> bool {
-                    return rangeFreeIn(fsLocations, loc, count) &&
-                           rangeFreeIn(claimedLocations, loc, count);
+                [&](std::uint32_t loc, std::uint32_t count, std::uint32_t comp) -> bool {
+                    return rangeFreeIn(fsLocations, loc, count, comp) &&
+                           rangeFreeIn(claimedLocations, loc, count, comp);
                 };
 
             // Monolithic GS/TES replay has historically used exact-name
@@ -56393,10 +56423,10 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
                     draw.varyingNames[entry.varyingIndex]);
                 if (locIt == fsInputLocations.end()) continue;
                 if (preferExplicitLocations && locIt->second != entry.oldLoc) continue;
-                if (!rangeFreeIn(claimedLocations, locIt->second, entry.slotCount)) continue;
+                if (!rangeFreeIn(claimedLocations, locIt->second, entry.slotCount, entry.component)) continue;
                 entry.newLoc = locIt->second;
                 entry.assigned = true;
-                markRange(claimedLocations, entry.newLoc, entry.slotCount);
+                markRange(claimedLocations, entry.newLoc, entry.slotCount, entry.component);
             }
             // Explicit locations are authoritative for SSO rendezvous even
             // when names differ across stages. The Piglit
@@ -56404,11 +56434,11 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
             // names while linking by layout(location).
             for (RemapEntry& entry : entries) {
                 if (entry.assigned) continue;
-                if (fsLocations.find(entry.oldLoc) == fsLocations.end()) continue;
-                if (!rangeFreeIn(claimedLocations, entry.oldLoc, entry.slotCount)) continue;
+                if (fsLocations.find(mslUserLocationSlotKey(entry.oldLoc, entry.component)) == fsLocations.end()) continue;
+                if (!rangeFreeIn(claimedLocations, entry.oldLoc, entry.slotCount, entry.component)) continue;
                 entry.newLoc = entry.oldLoc;
                 entry.assigned = true;
-                markRange(claimedLocations, entry.newLoc, entry.slotCount);
+                markRange(claimedLocations, entry.newLoc, entry.slotCount, entry.component);
             }
             if (preferExplicitLocations) {
                 // For separable programs, exact-name matches remain the
@@ -56419,25 +56449,25 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
                     const auto locIt = fsInputLocations.find(
                         draw.varyingNames[entry.varyingIndex]);
                     if (locIt == fsInputLocations.end()) continue;
-                    if (!rangeFreeIn(claimedLocations, locIt->second, entry.slotCount)) continue;
+                    if (!rangeFreeIn(claimedLocations, locIt->second, entry.slotCount, entry.component)) continue;
                     entry.newLoc = locIt->second;
                     entry.assigned = true;
-                    markRange(claimedLocations, entry.newLoc, entry.slotCount);
+                    markRange(claimedLocations, entry.newLoc, entry.slotCount, entry.component);
                 }
             }
             std::uint32_t nextFreeLocation = 0;
             for (RemapEntry& entry : entries) {
                 if (entry.assigned) continue;
-                if (rangeFreeForExtra(entry.oldLoc, entry.slotCount)) {
+                if (rangeFreeForExtra(entry.oldLoc, entry.slotCount, entry.component)) {
                     entry.newLoc = entry.oldLoc;
                 } else {
-                    while (!rangeFreeForExtra(nextFreeLocation, entry.slotCount)) {
+                    while (!rangeFreeForExtra(nextFreeLocation, entry.slotCount, entry.component)) {
                         ++nextFreeLocation;
                     }
                     entry.newLoc = nextFreeLocation;
                 }
                 entry.assigned = true;
-                markRange(claimedLocations, entry.newLoc, entry.slotCount);
+                markRange(claimedLocations, entry.newLoc, entry.slotCount, entry.component);
             }
 
             bool changed = false;
