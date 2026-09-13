@@ -272,10 +272,23 @@ bool GLContext::getProgramiv(GLuint program, GLenum pname, GLint* params) {
         case GL_ATTACHED_SHADERS:
             *params = static_cast<GLint>(object->attachedShaders.size());
             return true;
-        case GL_ACTIVE_UNIFORMS:
-            *params = static_cast<GLint>(
-                activeUniformQueryEntries(*object, *impl_->objects).size());
+        case GL_ACTIVE_UNIFORMS: {
+            const auto entries = activeUniformQueryEntries(*object, *impl_->objects);
+            *params = static_cast<GLint>(entries.size());
+            if (std::getenv("APPGL_TRACE_PROGRAM_INTERFACE") != nullptr) {
+                for (const auto& e : entries) {
+                    std::fprintf(stderr, "[APPGL_PIQ] program=%u ACTIVE_UNIFORMS name='%s' type=0x%X size=%d\n",
+                                 static_cast<unsigned>(program), e.name.c_str(), static_cast<unsigned>(e.type), static_cast<int>(e.size));
+                }
+                for (const auto& u : object->resourceUniforms) {
+                    std::fprintf(stderr, "[APPGL_PIQ] program=%u resourceUniforms name='%s' type=0x%X location=%d blockIndex=%d arraySize=%d offset=%d referencedBy=0x%X\n",
+                                 static_cast<unsigned>(program), u.name.c_str(), static_cast<unsigned>(u.type), static_cast<int>(u.location),
+                                 static_cast<int>(u.blockIndex), static_cast<int>(u.arraySize), static_cast<int>(u.offset), static_cast<unsigned>(u.referencedBy));
+                }
+                std::fflush(stderr);
+            }
             return true;
+        }
         case GL_ACTIVE_UNIFORM_MAX_LENGTH: {
             if (object->spirvResourcesNameless) {
                 *params = 1;

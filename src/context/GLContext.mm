@@ -50459,7 +50459,37 @@ static void computeStageUniformLayout(
         std::string baseName;
         std::vector<GLint> prefixIndices;
         if (uniformLayoutParseArrayPrefix(member.name, baseName, prefixIndices)) {
+            // F58-d: an array-of-arrays member `u_color[1]` belongs to the
+            // uniform that carries the same outer index (`u_color[1][0]`,
+            // its own location); the base-name match below would hand
+            // every outer element to the first uniform.
+            std::string exactPrefix = baseName;
+            for (GLint idx : prefixIndices) exactPrefix += "[" + std::to_string(idx) + "]";
             for (const auto& u : uniforms) {
+                if (u.name.compare(0, exactPrefix.size(), exactPrefix) != 0) continue;
+                const std::string rest = u.name.substr(exactPrefix.size());
+                if (!rest.empty() && rest != "[0]") continue;
+                // Only when this uniform owns its location slot: a GLSL array
+                // of arrays is one uniform whose range covers every element, and
+                // glUniform* lands in THAT slot (resolveUniformSlot picks the
+                // first covering uniform), so the per-outer-element entry would
+                // read an empty slot (CTS explicit_uniform_location
+                // uniform-loc-arrays-of-arrays).
+                bool coveredByAnother = false;
+                for (const auto& other : uniforms) {
+                    if (&other == &u || other.location < 0) continue;
+                    const GLint span = std::max<GLint>(other.arraySize, 1);
+                    if (u.location >= other.location && u.location < other.location + span) {
+                        coveredByAnother = true;
+                        break;
+                    }
+                }
+                if (coveredByAnother) continue;
+                assignMatchedUniform(u, 0);
+                break;
+            }
+            for (const auto& u : uniforms) {
+                if (entry.location >= 0) break;
                 if (!uniformLayoutBaseNamesMatch(u.name, baseName)) {
                     continue;
                 }
@@ -50479,6 +50509,12 @@ static void computeStageUniformLayout(
                     break;
                 }
             }
+        }
+        if (std::getenv("APPGL_TRACE_PROGRAM_INTERFACE") != nullptr) {
+            std::fprintf(stderr, "[APPGL_PIQ] layout member '%s' offset=%zu size=%zu arraySize=%u arrayStride=%u -> location=%d arrayCount=%u glElementBytes=%zu\n",
+                         member.name.c_str(), static_cast<std::size_t>(member.offset), static_cast<std::size_t>(member.size),
+                         static_cast<unsigned>(member.arraySize), static_cast<unsigned>(member.arrayStride), static_cast<int>(entry.location),
+                         static_cast<unsigned>(entry.arrayCount), entry.glElementBytes);
         }
         layout.push_back(entry);
     }

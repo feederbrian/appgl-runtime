@@ -961,10 +961,34 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
         pc += wc;
     }
     sideTable.clear();
-    std::function<void(std::uint32_t, const std::string&, GLint&)>
+    // F58-d: `initId` is the constant initialising this leaf (0 = none); a
+    // struct or array initializer is an OpConstantComposite whose
+    // constituents line up with the members / elements.
+    std::function<void(std::uint32_t, const std::string&, GLint&, std::uint32_t)>
         expandLeaves = [&](std::uint32_t typeId, const std::string& prefix,
-                           GLint& loc) {
+                           GLint& loc, std::uint32_t initId) {
             auto it = types.find(typeId);
+            auto constituentOf = [&](std::uint32_t compositeId, std::size_t index) -> std::uint32_t {
+                if (compositeId == 0) return 0u;
+                auto cIt = composites.find(compositeId);
+                return (cIt != composites.end() && index < cIt->second.size()) ? cIt->second[index] : 0u;
+            };
+            if (it != types.end() && it->second.opcode == kOpTypeArray) {
+                // An array of structs reflects as one leaf per element per
+                // member (`value.colors[1].r`); expand it the same way.
+                auto elemIt = types.find(it->second.operands[0]);
+                auto lenIt = constants.find(it->second.operands[1]);
+                if (elemIt != types.end() && elemIt->second.opcode == kOpTypeStruct &&
+                    lenIt != constants.end() && !lenIt->second.second.empty()) {
+                    const std::uint32_t len = lenIt->second.second[0];
+                    for (std::uint32_t e = 0; e < len; ++e) {
+                        expandLeaves(it->second.operands[0],
+                                     prefix.empty() ? prefix : prefix + "[" + std::to_string(e) + "]",
+                                     loc, constituentOf(initId, e));
+                    }
+                    return;
+                }
+            }
             if (it != types.end() && it->second.opcode == kOpTypeStruct) {
                 for (std::size_t m = 0; m < it->second.operands.size(); ++m) {
                     std::string leafName;
@@ -980,13 +1004,22 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
                         if (!memberName.empty())
                             leafName = prefix + "." + memberName;
                     }
-                    expandLeaves(it->second.operands[m], leafName, loc);
+                    expandLeaves(it->second.operands[m], leafName, loc,
+                                 constituentOf(initId, m));
                 }
                 return;
             }
             SpirvRepackedUniform entry;
             entry.name = prefix;
             entry.location = loc;
+            if (initId != 0) {
+                bool isDouble = false;
+                std::vector<std::uint32_t> words;
+                if (flattenInit(initId, words, isDouble)) {
+                    entry.initWords = std::move(words);
+                    entry.initIsDouble = isDouble;
+                }
+            }
             if (loc >= 0) {
                 GLint span = 1;
                 if (it != types.end() && it->second.opcode == kOpTypeArray) {
@@ -1009,8 +1042,49 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
             auto nameIt = names.find(candidates[i].varId);
             if (nameIt != names.end()) base = nameIt->second;
             GLint loc = candidates[i].location;
-            expandLeaves(candidates[i].pointee, base, loc);
+            expandLeaves(candidates[i].pointee, base, loc, candidates[i].init);
             continue;
+        }
+        // F58-d: an array of arrays reflects as one member per OUTER element
+        // (`u_color[0][0]`, `u_color[1][0]`), each spanning the inner length
+        // of locations; the side table is index-matched to that list, so it
+        // carries one entry per outer element too.
+        if (tIt != types.end() && tIt->second.opcode == kOpTypeArray) {
+            auto innerIt = types.find(tIt->second.operands[0]);
+            auto outerLenIt = constants.find(tIt->second.operands[1]);
+            if (innerIt != types.end() && innerIt->second.opcode == kOpTypeArray &&
+                outerLenIt != constants.end() && !outerLenIt->second.second.empty()) {
+                GLint innerSpan = 1;
+                for (auto dimIt = innerIt; dimIt != types.end() && dimIt->second.opcode == kOpTypeArray;) {
+                    auto lenIt = constants.find(dimIt->second.operands[1]);
+                    if (lenIt == constants.end() || lenIt->second.second.empty()) break;
+                    innerSpan *= static_cast<GLint>(lenIt->second.second[0]);
+                    dimIt = types.find(dimIt->second.operands[0]);
+                }
+                const std::uint32_t outerLen = outerLenIt->second.second[0];
+                std::string base;
+                auto nameIt = names.find(candidates[i].varId);
+                if (nameIt != names.end()) base = nameIt->second;
+                for (std::uint32_t e = 0; e < outerLen; ++e) {
+                    SpirvRepackedUniform entry;
+                    if (!base.empty()) entry.name = base + "[" + std::to_string(e) + "]";
+                    entry.location = candidates[i].location >= 0
+                        ? candidates[i].location + static_cast<GLint>(e) * innerSpan : -1;
+                    if (candidates[i].init != 0) {
+                        auto cIt = composites.find(candidates[i].init);
+                        if (cIt != composites.end() && e < cIt->second.size()) {
+                            bool isDouble = false;
+                            std::vector<std::uint32_t> words;
+                            if (flattenInit(cIt->second[e], words, isDouble)) {
+                                entry.initWords = std::move(words);
+                                entry.initIsDouble = isDouble;
+                            }
+                        }
+                    }
+                    sideTable.push_back(std::move(entry));
+                }
+                continue;
+            }
         }
         SpirvRepackedUniform entry;
         auto nameIt = names.find(candidates[i].varId);
@@ -5563,6 +5637,14 @@ bool GLContext::linkProgram(GLuint program) {
     }
     // ─── End cross-stage uniform-block matching ───
 
+    if (std::getenv("APPGL_TRACE_PROGRAM_INTERFACE") != nullptr) {
+        for (const auto& u : programObject->uniforms) {
+            std::fprintf(stderr, "[APPGL_PIQ] link program=%u uniform name='%s' type=0x%X location=%d arraySize=%d explicitLocation=%d\n",
+                         static_cast<unsigned>(program), u.name.c_str(), static_cast<unsigned>(u.type), static_cast<int>(u.location),
+                         static_cast<int>(u.arraySize), static_cast<int>(u.explicitLocation));
+        }
+        std::fflush(stderr);
+    }
     programObject->linked = true;
     programObject->linkLog = "ok";
     // Snapshot the separability request at link time. Program-pipeline
@@ -11374,21 +11456,35 @@ bool GLContext::linkProgram(GLuint program) {
                 case 0x01: key = "vertex"; break;
                 case 0x02: key = "fragment"; break;
                 case 0x04: key = "geometry"; break;
-                case 0x08: key = "tess_control"; break;
-                case 0x10: key = "tess_eval"; break;
+                // F58-d: the tessellation stages are translated through
+                // translateCachedStage("tess-control" / "tess-eval") — the
+                // side table is keyed by those spellings, not the
+                // underscore ones this map used (a nameless TCS uniform was
+                // therefore never listed: no side table, no source to
+                // declare it, skipped).
+                case 0x08: key = "tess-control"; break;
+                case 0x10: key = "tess-eval"; break;
                 case 0x20: key = "compute"; break;
                 default: return nullptr;
             }
             auto it = spirvRepackedByStage.find(key);
+            if (it == spirvRepackedByStage.end() && stageBit == 0x10) {
+                it = spirvRepackedByStage.find("tess-eval-as-compute");   // the TES-as-compute path
+            }
             return it != spirvRepackedByStage.end() ? &it->second : nullptr;
         };
         std::unordered_map<GLint, std::string> spirvUniformNameAtLocation;
         auto supplementFromReflection = [&](const ShaderReflection& refl,
                                             GLbitfield stageBit,
                                             const std::string& stageSrc) {
-            if (refl.uniformBlocks.empty()) return;
             const std::vector<SpirvRepackedUniform>* spirvSide =
                 spirvSideTableFor(stageBit);
+            if (std::getenv("APPGL_TRACE_PROGRAM_INTERFACE") != nullptr) {
+                std::fprintf(stderr, "[APPGL_PIQ] supplement stage=0x%X uniformBlocks=%zu sideTable=%zu\n",
+                             static_cast<unsigned>(stageBit), refl.uniformBlocks.size(),
+                             spirvSide != nullptr ? spirvSide->size() : std::size_t(0));
+            }
+            if (refl.uniformBlocks.empty()) return;
             std::size_t spirvMemberIndex = 0;
             if (spirvSide != nullptr) {
                 // Auto-assignment must clear every explicit location the
@@ -11649,7 +11745,27 @@ bool GLContext::linkProgram(GLuint program) {
                         value.floats.assign(cnt, 0.0f);
                         break;
                 }
-                if (spirvEntry != nullptr &&
+                if (spirvEntry != nullptr && !spirvEntry->initWords.empty() &&
+                    spirvEntry->initIsDouble && !value.doubles.empty()) {
+                    // F58-d: a double initializer — two words per component
+                    // (low word first) — seeds the double shadow, the float
+                    // copy and the df64 transport pair.
+                    const std::size_t n = std::min(cnt, spirvEntry->initWords.size() / 2u);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const std::uint64_t bits =
+                            static_cast<std::uint64_t>(spirvEntry->initWords[i * 2u]) |
+                            (static_cast<std::uint64_t>(spirvEntry->initWords[i * 2u + 1u]) << 32u);
+                        double d;
+                        std::memcpy(&d, &bits, sizeof(d));
+                        value.doubles[i] = d;
+                        if (i < value.floats.size()) value.floats[i] = static_cast<GLfloat>(d);
+                        const auto words = extensions::fp64::encodeDoubleToDf64Transport(d);
+                        if (i * 2u + 1u < value.df64TransportWords.size()) {
+                            value.df64TransportWords[i * 2u] = words.hi;
+                            value.df64TransportWords[i * 2u + 1u] = words.lo;
+                        }
+                    }
+                } else if (spirvEntry != nullptr &&
                     !spirvEntry->initWords.empty() &&
                     !spirvEntry->initIsDouble) {
                     // Seed the SPIR-V initializer: raw words reinterpreted
@@ -12166,7 +12282,18 @@ bool GLContext::linkProgram(GLuint program) {
                     auto existing = std::find_if(
                         programObject->resourceUniformBlocks.begin(),
                         programObject->resourceUniformBlocks.end(),
-                        [&](const GLProgramResourceEntry& e) { return e.name == entryName; });
+                        [&](const GLProgramResourceEntry& e) {
+                            if (e.name == entryName) return true;
+                            // F58-d: a nameless binary program's block names are
+                            // SPIRV-Cross's per-stage synthesized spellings (`_8_9`
+                            // in one stage, `_5_6` in the next); the same block
+                            // declared in two stages rendezvous by its explicit
+                            // binding instead of being listed twice.
+                            return programObject->spirvResourcesNameless && hasExplicitBinding &&
+                                   baseBinding >= 0 &&
+                                   (e.binding >= 0 ? e.binding : e.location) ==
+                                       baseBinding + static_cast<GLint>(inst);
+                        });
                     if (existing != programObject->resourceUniformBlocks.end()) {
                         existing->referencedBy |= effStageBit;
                         instanceBlockIndices.push_back(static_cast<GLint>(

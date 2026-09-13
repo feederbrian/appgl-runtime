@@ -3425,8 +3425,17 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                         auto it2 = mnIt->second.find(static_cast<std::uint32_t>(m));
                         if (it2 != mnIt->second.end()) mname = it2->second;
                     }
-                    if (!mname.empty()) {
-                        auto uIt = uniforms_->find(mname);
+                    {   // F58-d: the member is found by name, or by the struct
+                        // base Location plus one location per preceding member
+                        // (the GL default-block rule for scalars and vectors).
+                        auto uIt = mname.empty() ? uniforms_->end() : uniforms_->find(mname);
+                        if (uIt == uniforms_->end()) {
+                            auto locIt = module_.decorations.find(varId);
+                            if (locIt != module_.decorations.end() && locIt->second.hasLocation) {
+                                uIt = uniforms_->find("@loc:" + std::to_string(
+                                    locIt->second.location + static_cast<std::uint32_t>(m)));
+                            }
+                        }
                         if (uIt != uniforms_->end()) {
                             const auto& src = uIt->second;
                             for (std::size_t k = 0; k < src.size() && runningScalarOffset + k < storage.size(); ++k) {
@@ -3442,7 +3451,14 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
             } else {
                 // Top-level scalar / vector uniform. Look up by the
                 // variable's own OpName.
-                auto uIt = uniforms_->find(info.name);
+                auto uIt = info.name.empty() ? uniforms_->end() : uniforms_->find(info.name);
+                if (uIt == uniforms_->end()) {
+                    // F58-d: a nameless module's uniform is keyed by its Location.
+                    auto locIt = module_.decorations.find(varId);
+                    if (locIt != module_.decorations.end() && locIt->second.hasLocation) {
+                        uIt = uniforms_->find("@loc:" + std::to_string(locIt->second.location));
+                    }
+                }
                 if (uIt != uniforms_->end()) {
                     const auto& src = uIt->second;
                     for (std::size_t k = 0; k < src.size() && k < storage.size(); ++k) {
@@ -11187,8 +11203,17 @@ Interpreter::UniformValues buildUniformMapForStage(
     Interpreter::UniformValues out;
     const auto& uniforms = uniformInfosForStage(program, stageIndex);
     const auto& uniformValues = uniformValuesForStage(program, stageIndex);
+    const bool traceUniforms = std::getenv("APPGL_TRACE_GS_EMUL") != nullptr;
+    if (traceUniforms) {
+        std::fprintf(stderr, "[GS-emul] stage %d uniform table: %zu infos, %zu values\n", stageIndex,
+                     uniforms.size(), uniformValues.size());
+    }
     for (const auto& u : uniforms) {
         auto vIt = uniformValues.find(u.location);
+        if (traceUniforms) {
+            std::fprintf(stderr, "[GS-emul] stage %d uniform '%s' loc=%d %s\n", stageIndex, u.name.c_str(),
+                         static_cast<int>(u.location), vIt == uniformValues.end() ? "(no value)" : "value");
+        }
         if (vIt == uniformValues.end()) continue;
         const auto& v = vIt->second;
         std::vector<float> flat;
@@ -11201,7 +11226,11 @@ Interpreter::UniformValues buildUniformMapForStage(
             flat.resize(v.uints.size());
             std::memcpy(flat.data(), v.uints.data(), flat.size() * sizeof(float));
         }
-        if (!flat.empty()) out[u.name] = std::move(flat);
+        if (flat.empty()) continue;
+        // F58-d: key by Location too — a nameless module's uniforms have no
+        // names to find them by (every u.name is "").
+        if (u.location >= 0) out["@loc:" + std::to_string(u.location)] = flat;
+        if (!u.name.empty()) out[u.name] = std::move(flat);
     }
     return out;
 }
