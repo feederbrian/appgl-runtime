@@ -1802,12 +1802,20 @@ struct packed_appgl_df64 {
 struct packed_appgl_df64x2 {
     uint2 x;
     uint2 y;
+    // Component access for an expression that indexes a packed default-block vector (OpOuterProduct
+    // extracts `b[col]` from a packed operand); a local copy is thread-space, a uniform constant-space.
+    appgl_df64 operator[](uint i) const constant { return appgl_df64((i == 0u ? x : y)); }
+    appgl_df64 operator[](uint i) const thread { return appgl_df64((i == 0u ? x : y)); }
 };
 
 struct packed_appgl_df64x3 {
     uint2 x;
     uint2 y;
     uint2 z;
+    // Component access for an expression that indexes a packed default-block vector (OpOuterProduct
+    // extracts `b[col]` from a packed operand); a local copy is thread-space, a uniform constant-space.
+    appgl_df64 operator[](uint i) const constant { return appgl_df64((i == 0u ? x : (i == 1u ? y : z))); }
+    appgl_df64 operator[](uint i) const thread { return appgl_df64((i == 0u ? x : (i == 1u ? y : z))); }
 };
 
 struct packed_appgl_df64x4 {
@@ -1815,6 +1823,10 @@ struct packed_appgl_df64x4 {
     uint2 y;
     uint2 z;
     uint2 w;
+    // Component access for an expression that indexes a packed default-block vector (OpOuterProduct
+    // extracts `b[col]` from a packed operand); a local copy is thread-space, a uniform constant-space.
+    appgl_df64 operator[](uint i) const constant { return appgl_df64((i == 0u ? x : (i == 1u ? y : (i == 2u ? z : w)))); }
+    appgl_df64 operator[](uint i) const thread { return appgl_df64((i == 0u ? x : (i == 1u ? y : (i == 2u ? z : w)))); }
 };
 
 inline appgl_df64 appgl_df64_from_packed(packed_appgl_df64 v)
