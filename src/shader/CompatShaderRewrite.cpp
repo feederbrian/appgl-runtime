@@ -4121,21 +4121,21 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     // both flags (the bare form is detected at its standalone occurrence,
     // the Inverse form at its own).
     result.usage.modelView =
-        containsIdentifier(source, "gl_ModelViewMatrix");
+        legacyColorBuiltinsLegal && containsIdentifier(source, "gl_ModelViewMatrix");
     result.usage.projection =
-        containsIdentifier(source, "gl_ProjectionMatrix");
+        legacyColorBuiltinsLegal && containsIdentifier(source, "gl_ProjectionMatrix");
     result.usage.modelViewProjection =
-        containsIdentifier(source, "gl_ModelViewProjectionMatrix");
+        legacyColorBuiltinsLegal && containsIdentifier(source, "gl_ModelViewProjectionMatrix");
     result.usage.modelViewInverse =
-        containsIdentifier(source, "gl_ModelViewMatrixInverse");
+        legacyColorBuiltinsLegal && containsIdentifier(source, "gl_ModelViewMatrixInverse");
     result.usage.projectionInverse =
-        containsIdentifier(source, "gl_ProjectionMatrixInverse");
+        legacyColorBuiltinsLegal && containsIdentifier(source, "gl_ProjectionMatrixInverse");
     result.usage.modelViewProjectionInverse =
-        containsIdentifier(source, "gl_ModelViewProjectionMatrixInverse");
+        legacyColorBuiltinsLegal && containsIdentifier(source, "gl_ModelViewProjectionMatrixInverse");
     result.usage.normal =
-        containsIdentifier(source, "gl_NormalMatrix");
+        legacyColorBuiltinsLegal && containsIdentifier(source, "gl_NormalMatrix");
     result.usage.texture =
-        containsIdentifier(source, "gl_TextureMatrix");
+        legacyColorBuiltinsLegal && containsIdentifier(source, "gl_TextureMatrix");
 
     // Phase 8X Group 4d follow-up¹⁹ — legacy compat feature scans. Each
     // scan operates on the original source (pre-rewrite) so the later
@@ -4145,13 +4145,19 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     // gl_TextureMatrixTranspose, texgen planes, ...) historically bridged
     // only on the ARB_geometry_shader4 path. Version/profile-gated: bare
     // 1.40+ core sources must keep failing to compile on these names
-    // (the glsl-1.40 expected-FAIL parser rows rely on it).
+    // (the glsl-1.40 expected-FAIL parser rows rely on it). Every other
+    // compatibility-only bridge in this scan -- matrices, ftransform, the
+    // legacy attributes, gl_ClipVertex, gl_TexCoord, fog, light state and
+    // gl_NormalScale -- takes the same gate through legacyColorBuiltinsLegal,
+    // which also admits the ARB_geometry_shader4 view (rewritten to 460 core
+    // before this runs). Core names such as gl_DepthRange, gl_FragColor and
+    // gl_FragData stay ungated.
     const bool usesFfAggregates =
         usesLegacyColorBuiltinProfile(result.source) &&
         sourceReferencesFixedFunctionAggregates(result.source);
     legacy.hadVarying = containsIdentifier(source, "varying");
     legacy.usesFtransform =
-        isVertex && usesLegacyCompatProfile(result.source) &&
+        isVertex && legacyColorBuiltinsLegal &&
         containsCodeFunctionIdentifier(result.source, "ftransform");
     if (legacy.usesFtransform) {
         result.usage.modelViewProjection = true;
@@ -4167,6 +4173,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                       originalVersionStart,
                       originalVersionEnd - originalVersionStart));
         const bool writesClipVertex =
+            legacyColorBuiltinsLegal &&
             containsCodeIdentifier(result.source, "gl_ClipVertex");
         const bool writesClipDistance =
             containsCodeIdentifier(result.source, "gl_ClipDistance");
@@ -4180,18 +4187,23 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             (isVertex ? (originalVersion == 130 || writesClipVertex)
                       : (originalVersion == 130 && !writesClipVertex));
         if (isVertex) {
-            legacy.attrVertex = legacy.usesFtransform ||
-                                containsIdentifier(source, "gl_Vertex");
-            legacy.attrNormal = containsIdentifier(source, "gl_Normal");
+            legacy.attrVertex =
+                legacy.usesFtransform ||
+                (legacyColorBuiltinsLegal && containsIdentifier(source, "gl_Vertex"));
+            legacy.attrNormal =
+                legacyColorBuiltinsLegal && containsIdentifier(source, "gl_Normal");
             legacy.attrColor =
                 legacyColorBuiltinsLegal &&
                 containsCodeIdentifier(result.source, "gl_Color");
             legacy.attrSecondaryColor =
                 legacyColorBuiltinsLegal &&
                 containsCodeIdentifier(result.source, "gl_SecondaryColor");
-            scanMultiTexCoord(source, legacy.attrMultiTexCoord);
+            if (legacyColorBuiltinsLegal) {
+                scanMultiTexCoord(source, legacy.attrMultiTexCoord);
+            }
         }
-        legacy.usesClipVertex = containsIdentifier(source, "gl_ClipVertex");
+        legacy.usesClipVertex =
+            legacyColorBuiltinsLegal && containsIdentifier(source, "gl_ClipVertex");
     }
     if (isStandardGeometryStage || isTessControl || isTessEvaluation) {
         // GL 4.6 compat §13.5 through later vertex-processing stages: the
@@ -4200,14 +4212,17 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         // rasterization (GS or TES) synthesizes gl_ClipDistance[] from it.
         const bool writesClipDistance =
             containsCodeIdentifier(result.source, "gl_ClipDistance");
-        legacy.usesClipVertexInput = containsIndexedInterfaceMemberAccess(
-            result.source, "gl_in", "gl_ClipVertex");
+        legacy.usesClipVertexInput =
+            legacyColorBuiltinsLegal && containsIndexedInterfaceMemberAccess(
+                       result.source, "gl_in", "gl_ClipVertex");
         if (isTessControl) {
-            legacy.usesClipVertex = containsIndexedInterfaceMemberAccess(
-                result.source, "gl_out", "gl_ClipVertex");
+            legacy.usesClipVertex =
+                legacyColorBuiltinsLegal && containsIndexedInterfaceMemberAccess(
+                           result.source, "gl_out", "gl_ClipVertex");
         } else {
-            legacy.writesClipVertex = containsUnqualifiedCodeIdentifier(
-                result.source, "gl_ClipVertex");
+            legacy.writesClipVertex =
+                legacyColorBuiltinsLegal && containsUnqualifiedCodeIdentifier(
+                           result.source, "gl_ClipVertex");
             legacy.usesClipVertex = legacy.writesClipVertex;
             legacy.synthesizesLegacyClipPlanes =
                 appglCompatProfileEnabled() && legacy.writesClipVertex &&
@@ -4241,17 +4256,18 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             identifierUsedOutsideGlobalDeclaration(result.source,
                                                    "gl_SecondaryColor");
     }
-    legacy.texCoordMax = scanTexCoordMax(source);
+    legacy.texCoordMax = legacyColorBuiltinsLegal ? scanTexCoordMax(source) : -1;
     // gl_Fog.* field accesses — individual scan per field so the
     // preamble declares only what's used.
-    legacy.usesFogColor   = (source.find("gl_Fog.color")   != std::string_view::npos);
-    legacy.usesFogDensity = (source.find("gl_Fog.density") != std::string_view::npos);
-    legacy.usesFogStart   = (source.find("gl_Fog.start")   != std::string_view::npos);
-    legacy.usesFogEnd     = (source.find("gl_Fog.end")     != std::string_view::npos);
-    legacy.usesFogScale   = (source.find("gl_Fog.scale")   != std::string_view::npos);
-    legacy.usesFogFragCoord = containsIdentifier(source, "gl_FogFragCoord");
+    legacy.usesFogColor   = legacyColorBuiltinsLegal && (source.find("gl_Fog.color")   != std::string_view::npos);
+    legacy.usesFogDensity = legacyColorBuiltinsLegal && (source.find("gl_Fog.density") != std::string_view::npos);
+    legacy.usesFogStart   = legacyColorBuiltinsLegal && (source.find("gl_Fog.start")   != std::string_view::npos);
+    legacy.usesFogEnd     = legacyColorBuiltinsLegal && (source.find("gl_Fog.end")     != std::string_view::npos);
+    legacy.usesFogScale   = legacyColorBuiltinsLegal && (source.find("gl_Fog.scale")   != std::string_view::npos);
+    legacy.usesFogFragCoord =
+        legacyColorBuiltinsLegal && containsIdentifier(source, "gl_FogFragCoord");
     legacy.usesFogFragCoordInput =
-        isGeometry && containsFogFragCoordInputAccess(source);
+        legacyColorBuiltinsLegal && isGeometry && containsFogFragCoordInputAccess(source);
     if (legacyColorBuiltinsLegal &&
         (isStandardGeometryStage || isTessControl || isTessEvaluation)) {
         legacy.usesFrontColorInput = containsIndexedInterfaceMemberAccess(
@@ -4328,10 +4344,13 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                 result.source, "gl_BackSecondaryColor");
     }
     legacy.usesTextureEnvColor =
-        containsIdentifier(source, "gl_TextureEnvColor");
+        legacyColorBuiltinsLegal && containsIdentifier(source, "gl_TextureEnvColor");
     legacy.usesLightModelAmbient =
+        legacyColorBuiltinsLegal &&
         (source.find("gl_LightModel.ambient") != std::string_view::npos);
-    scanLightSourceFields(source, legacy);
+    if (legacyColorBuiltinsLegal) {
+        scanLightSourceFields(source, legacy);
+    }
     legacy.rewroteTexture2D = containsIdentifier(source, "texture2D");
     legacy.rewroteTextureCube = containsIdentifier(source, "textureCube");
     legacy.rewroteShadow2DProj = containsIdentifier(source, "shadow2DProj");
@@ -4345,7 +4364,8 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         (source.find("gl_DepthRange.far") != std::string_view::npos);
     legacy.usesDepthRangeDiff =
         (source.find("gl_DepthRange.diff") != std::string_view::npos);
-    legacy.usesNormalScale = containsIdentifier(source, "gl_NormalScale");
+    legacy.usesNormalScale =
+        legacyColorBuiltinsLegal && containsIdentifier(source, "gl_NormalScale");
     // Transposed matrix-family builtins. Core GLSL dropped them, but each
     // is exactly `transpose()` of a matrix the synthesized-uniform path
     // already mirrors — so route the identifier through that path and let
@@ -4355,17 +4375,22 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     // identifiers: `gl_ModelViewMatrixTranspose` does NOT set
     // `usage.modelView` on its own.
     const bool usesModelViewTranspose =
-        containsIdentifier(source, "gl_ModelViewMatrixTranspose");
+        legacyColorBuiltinsLegal && containsIdentifier(source, "gl_ModelViewMatrixTranspose");
     const bool usesProjectionTranspose =
-        containsIdentifier(source, "gl_ProjectionMatrixTranspose");
+        legacyColorBuiltinsLegal && containsIdentifier(source, "gl_ProjectionMatrixTranspose");
     const bool usesModelViewProjectionTranspose =
+        legacyColorBuiltinsLegal &&
         containsIdentifier(source, "gl_ModelViewProjectionMatrixTranspose");
     const bool usesModelViewInverseTranspose =
+        legacyColorBuiltinsLegal &&
         containsIdentifier(source, "gl_ModelViewMatrixInverseTranspose");
     const bool usesProjectionInverseTranspose =
+        legacyColorBuiltinsLegal &&
         containsIdentifier(source, "gl_ProjectionMatrixInverseTranspose");
-    const bool usesModelViewProjectionInverseTranspose = containsIdentifier(
-        source, "gl_ModelViewProjectionMatrixInverseTranspose");
+    const bool usesModelViewProjectionInverseTranspose =
+        legacyColorBuiltinsLegal &&
+        containsIdentifier(source,
+                           "gl_ModelViewProjectionMatrixInverseTranspose");
     result.usage.modelView |= usesModelViewTranspose;
     result.usage.projection |= usesProjectionTranspose;
     result.usage.modelViewProjection |= usesModelViewProjectionTranspose;
@@ -4567,7 +4592,8 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     // GLSL 1.30 compatibility exposes gl_MaxClipPlanes, but glslang's
     // Vulkan front-end reports the legacy constant as zero. AppGL exposes
     // eight legacy clip planes, matching its clip-distance capacity.
-    if (containsIdentifier(source, "gl_MaxClipPlanes") &&
+    if (legacyColorBuiltinsLegal &&
+        containsIdentifier(source, "gl_MaxClipPlanes") &&
         result.source.find("#define gl_MaxClipPlanes") == std::string::npos) {
         const std::string compatDefine = "#define gl_MaxClipPlanes 8\n";
         const std::size_t versionPos = result.source.find("#version");
@@ -4580,6 +4606,37 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             result.source.insert(0, compatDefine);
         }
         result.didRewrite = true;
+    }
+    // glslang declares these four compatibility-only limits for every
+    // desktop version and profile, and this rewrite has already erased the
+    // signals it would need to tell core from compatibility (legacy versions
+    // floored to 330 core, the compatibility token swapped for core, no
+    // GL_ARB_compatibility knowledge). Outside the compatibility gate a use
+    // becomes an undeclared identifier, as the GLSL 1.40+ core languages
+    // require.
+    if (!legacyColorBuiltinsLegal) {
+        std::string undeclaredLimits;
+        for (const char* limit : {"gl_MaxLights", "gl_MaxClipPlanes",
+                                  "gl_MaxTextureUnits",
+                                  "gl_MaxTextureCoords"}) {
+            if (containsIdentifier(source, limit)) {
+                undeclaredLimits += std::string("#define ") + limit +
+                                    " appgl_core_undeclared_" + limit + "\n";
+            }
+        }
+        if (!undeclaredLimits.empty()) {
+            std::size_t limitsVersionStart = std::string::npos;
+            const std::size_t limitsVersionEol =
+                findVersionLineEnd(result.source, &limitsVersionStart);
+            if (limitsVersionEol == std::string::npos) {
+                result.source.insert(0, undeclaredLimits);
+            } else if (limitsVersionEol >= result.source.size()) {
+                result.source.append("\n" + undeclaredLimits);
+            } else {
+                result.source.insert(limitsVersionEol + 1, undeclaredLimits);
+            }
+            result.didRewrite = true;
+        }
     }
 
     // ---- 2b. Strip extension directives unknown to glslang ----------------
