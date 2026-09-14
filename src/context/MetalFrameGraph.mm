@@ -3413,6 +3413,12 @@ static bool translatedDrawParallelStructuralReject(
         reason = ParallelEncodeBoundaryReason::RasterizerDiscard;
         return true;
     }
+    // F74: vertex pulls bind their buffers on the serial path only.
+    if (info.vertexReflection != nullptr &&
+        info.vertexReflection->vertexPullCount > 0) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
+        return true;
+    }
     if (info.submissionGroup.argumentBuffersEnabled ||
         appglEnvEnabledDefaultOff("APPGL_ENABLE_ARGUMENT_BUFFERS")) {
         reason = ParallelEncodeBoundaryReason::ArgumentBuffers;
@@ -5265,6 +5271,145 @@ static GLenum vertexAttribFormatTypeForShaderIntegerInput(
         }
     }
     return storageType;
+}
+
+// Maps a shader-reflected scalar type to a MTLVertexFormat. Phase 8X Group 4d
+// follow-up¹⁴ — ONLY used as a fallback when the VAO record is missing
+// (`glType == 0`). The primary path reads `vaoTypeToMTLFormat` from the
+// caller-supplied layout, so the Float4/UByte4 mismatch BAR diagnosed in
+// followup¹³ is impossible to reach without a draw builder that forgot to
+// propagate the VAO fields.
+static MTLVertexFormat glTypeToMTLFormatFallback(GLenum type) {
+    switch (type) {
+        case GL_FLOAT:      return MTLVertexFormatFloat;
+        case GL_FLOAT_VEC2: return MTLVertexFormatFloat2;
+        case GL_FLOAT_VEC3: return MTLVertexFormatFloat3;
+        case GL_FLOAT_VEC4: return MTLVertexFormatFloat4;
+        case GL_INT:        return MTLVertexFormatInt;
+        case GL_INT_VEC2:   return MTLVertexFormatInt2;
+        case GL_INT_VEC3:   return MTLVertexFormatInt3;
+        case GL_INT_VEC4:   return MTLVertexFormatInt4;
+        default:            return MTLVertexFormatFloat3;
+    }
+}
+
+struct TranslatedVertexInputSource {
+    NSUInteger metalBuf = 0;
+    NSUInteger attrOffset = 0;
+    const TranslatedDrawInfo::VertexAttributeLayout* matched = nullptr;
+    MTLVertexFormat format = MTLVertexFormatInvalid;
+};
+
+// The Metal vertex buffer, offset and storage format that feed a reflected
+// vertex input. Shared by the pipeline's vertex descriptor and the F74 vertex
+// pull binds so the two cannot disagree.
+static TranslatedVertexInputSource resolveTranslatedVertexInputSource(
+    const TranslatedDrawInfo& info,
+    const ShaderReflection::VertexInput& input) {
+    TranslatedVertexInputSource source;
+
+    // Check primary (buffer 0) attributes first.
+    for (const auto& layout : info.vertexAttributeLayouts) {
+        if (layout.location == input.location) {
+            source.metalBuf = 0;
+            source.attrOffset = static_cast<NSUInteger>(layout.offset);
+            source.matched = &layout;
+            break;
+        }
+    }
+
+    // Check extra vertex buffers (buffer 1+).
+    if (source.matched == nullptr) {
+        for (std::size_t ei = 0; ei < info.extraVertexBuffers.size(); ++ei) {
+            for (const auto& layout : info.extraVertexBuffers[ei].attributes) {
+                if (layout.location == input.location) {
+                    source.metalBuf = static_cast<NSUInteger>(ei + 1);
+                    source.attrOffset = static_cast<NSUInteger>(layout.offset);
+                    source.matched = &layout;
+                    break;
+                }
+            }
+            if (source.matched != nullptr) break;
+        }
+    }
+
+    // Phase 8X Group 4d follow-up¹⁴ — derive the Metal vertex format from
+    // the VAO record (the real VBO layout) rather than the shader-reflected
+    // scalar type. The fallback branch only runs when the draw builder failed
+    // to propagate VAO fields, which would indicate a plumbing bug; it
+    // preserves the pre-follow-up¹⁴ behavior for safety.
+    const auto* matched = source.matched;
+    if (matched != nullptr && matched->glType != 0) {
+        // Metal validates vertex descriptor signedness against the shader
+        // argument type. GL lets integer attribute storage and shader
+        // signedness meet at draw time, so keep the VAO's width/component
+        // count but choose the signed/unsigned Metal format that matches
+        // reflection.
+        const GLenum formatType = matched->glIsInteger
+            ? vertexAttribFormatTypeForShaderIntegerInput(
+                  matched->glType, input.type)
+            : matched->glType;
+        source.format = vaoTypeToMTLFormat(
+            formatType,
+            matched->glComponentCount,
+            matched->glNormalized,
+            matched->glIsInteger);
+    } else {
+        source.format = glTypeToMTLFormatFallback(input.type);
+    }
+    return source;
+}
+
+// F74: vertex buffer slots 0..16 whose bindings a vertex pull can source.
+static constexpr std::size_t kVertexPullTrackedBuffers = 17;
+
+// F74: decode parameters of a pulled input's storage, in the kinds the
+// translator's appgl_vpull_* helpers understand (0 float, 1 half, 2 unorm,
+// 3 snorm, 4 unsigned integer, 5 signed integer). False when unsupported.
+static bool vertexPullDecodeForFormat(MTLVertexFormat format,
+                                      std::uint32_t& kind,
+                                      std::uint32_t& components,
+                                      std::uint32_t& componentBytes) {
+    static const struct {
+        MTLVertexFormat format;
+        std::uint8_t kind;
+        std::uint8_t components;
+        std::uint8_t bytes;
+    } kFormats[] = {
+        {MTLVertexFormatFloat, 0, 1, 4}, {MTLVertexFormatFloat2, 0, 2, 4},
+        {MTLVertexFormatFloat3, 0, 3, 4}, {MTLVertexFormatFloat4, 0, 4, 4},
+        {MTLVertexFormatHalf, 1, 1, 2}, {MTLVertexFormatHalf2, 1, 2, 2},
+        {MTLVertexFormatHalf3, 1, 3, 2}, {MTLVertexFormatHalf4, 1, 4, 2},
+        {MTLVertexFormatUCharNormalized, 2, 1, 1}, {MTLVertexFormatUChar2Normalized, 2, 2, 1},
+        {MTLVertexFormatUChar3Normalized, 2, 3, 1}, {MTLVertexFormatUChar4Normalized, 2, 4, 1},
+        {MTLVertexFormatUShortNormalized, 2, 1, 2}, {MTLVertexFormatUShort2Normalized, 2, 2, 2},
+        {MTLVertexFormatUShort3Normalized, 2, 3, 2}, {MTLVertexFormatUShort4Normalized, 2, 4, 2},
+        {MTLVertexFormatCharNormalized, 3, 1, 1}, {MTLVertexFormatChar2Normalized, 3, 2, 1},
+        {MTLVertexFormatChar3Normalized, 3, 3, 1}, {MTLVertexFormatChar4Normalized, 3, 4, 1},
+        {MTLVertexFormatShortNormalized, 3, 1, 2}, {MTLVertexFormatShort2Normalized, 3, 2, 2},
+        {MTLVertexFormatShort3Normalized, 3, 3, 2}, {MTLVertexFormatShort4Normalized, 3, 4, 2},
+        {MTLVertexFormatUChar, 4, 1, 1}, {MTLVertexFormatUChar2, 4, 2, 1},
+        {MTLVertexFormatUChar3, 4, 3, 1}, {MTLVertexFormatUChar4, 4, 4, 1},
+        {MTLVertexFormatUShort, 4, 1, 2}, {MTLVertexFormatUShort2, 4, 2, 2},
+        {MTLVertexFormatUShort3, 4, 3, 2}, {MTLVertexFormatUShort4, 4, 4, 2},
+        {MTLVertexFormatUInt, 4, 1, 4}, {MTLVertexFormatUInt2, 4, 2, 4},
+        {MTLVertexFormatUInt3, 4, 3, 4}, {MTLVertexFormatUInt4, 4, 4, 4},
+        {MTLVertexFormatChar, 5, 1, 1}, {MTLVertexFormatChar2, 5, 2, 1},
+        {MTLVertexFormatChar3, 5, 3, 1}, {MTLVertexFormatChar4, 5, 4, 1},
+        {MTLVertexFormatShort, 5, 1, 2}, {MTLVertexFormatShort2, 5, 2, 2},
+        {MTLVertexFormatShort3, 5, 3, 2}, {MTLVertexFormatShort4, 5, 4, 2},
+        {MTLVertexFormatInt, 5, 1, 4}, {MTLVertexFormatInt2, 5, 2, 4},
+        {MTLVertexFormatInt3, 5, 3, 4}, {MTLVertexFormatInt4, 5, 4, 4},
+    };
+    for (const auto& entry : kFormats) {
+        if (entry.format == format) {
+            kind = entry.kind;
+            components = entry.components;
+            componentBytes = entry.bytes;
+            return true;
+        }
+    }
+    return false;
 }
 
 // Phase 8X Group 4d follow-up¹⁴ — GL → Metal blend factor / equation
@@ -8763,6 +8908,114 @@ struct MetalFrameGraph::Impl {
         return true;
     }
 
+    // F74: bind the source buffers and decode table of a vertex stage that
+    // pulls inputs past Metal's 31 attribute slots (see
+    // finalizeVertexAttributeBudget). False declines the draw.
+    bool bindTranslatedVertexPulls(const TranslatedDrawInfo& info,
+                                   id<MTLBuffer> const* sourceBuffers,
+                                   const NSUInteger* sourceOffsets,
+                                   EncodeSubtimeProfileSample* sample) {
+        const ShaderReflection& reflection = *info.vertexReflection;
+        // Layout of appgl_vpull_desc in the translated MSL.
+        struct PullDesc {
+            std::uint32_t byteOffset;
+            std::uint32_t stride;
+            std::uint32_t step;
+            std::uint32_t divisor;
+            std::uint32_t kind;
+            std::uint32_t components;
+            std::uint32_t componentBytes;
+            std::uint32_t reserved;
+        };
+        static_assert(sizeof(PullDesc) == 32, "appgl_vpull_desc is 8 uints");
+        if (reflection.vertexPullCount == 0 ||
+            reflection.vertexPullCount > kMaxVertexPulls) {
+            return false;
+        }
+        std::uint32_t lowestSlot = reflection.vertexPullDescSlot;
+        for (std::uint32_t k = 0; k < reflection.vertexPullCount; ++k) {
+            lowestSlot = std::min<std::uint32_t>(lowestSlot, reflection.vertexPullSourceSlots[k]);
+        }
+        if (1u + info.extraVertexBuffers.size() > lowestSlot) {
+            return false;
+        }
+        PullDesc descs[kMaxVertexPulls] = {};
+        std::uint32_t filled = 0;
+        for (const auto& input : reflection.vertexInputs) {
+            if (input.attributeIndex != kVertexAttributeIndexPulled) {
+                continue;
+            }
+            if (input.pullOrdinal >= reflection.vertexPullCount) {
+                return false;
+            }
+            const NSUInteger slot = reflection.vertexPullSourceSlots[input.pullOrdinal];
+            PullDesc& desc = descs[input.pullOrdinal];
+            const TranslatedVertexInputSource source =
+                resolveTranslatedVertexInputSource(info, input);
+            std::uint32_t kind = 0;
+            std::uint32_t components = 0;
+            std::uint32_t componentBytes = 4;
+            const bool haveSource = source.matched != nullptr &&
+                source.metalBuf < kVertexPullTrackedBuffers &&
+                sourceBuffers[source.metalBuf] != nil &&
+                vertexPullDecodeForFormat(source.format, kind, components, componentBytes);
+            if (!haveSource) {
+                // No array or current value reaches this input: it reads the
+                // (0, 0, 0, 1) default.
+                static const std::uint8_t kZeros[16] = {};
+                bindVertexBytesIfNeeded(sample, kZeros, sizeof(kZeros), slot,
+                                        EncodeMarshalClass::SetBytes);
+                desc = PullDesc{0, 16, 2, 0, 0, 0, 4, 0};
+            } else {
+                bindVertexBufferIfNeeded(sample, sourceBuffers[source.metalBuf],
+                                         sourceOffsets[source.metalBuf], slot,
+                                         EncodeMarshalClass::VertexBuffer);
+                desc.byteOffset = static_cast<std::uint32_t>(source.attrOffset);
+                desc.kind = kind;
+                desc.components = components;
+                desc.componentBytes = componentBytes;
+                if (source.metalBuf == 0) {
+                    desc.stride = static_cast<std::uint32_t>(
+                        info.vertexStride > 0 ? info.vertexStride : sizeof(float) * 3u);
+                    desc.step = 0;
+                } else {
+                    const auto& evb = info.extraVertexBuffers[source.metalBuf - 1];
+                    if (evb.constantStep) {
+                        desc.stride = static_cast<std::uint32_t>(
+                            evb.stride > 0 ? evb.stride : evb.byteCount);
+                        desc.step = 2;
+                    } else if (evb.divisor > 0) {
+                        desc.stride = static_cast<std::uint32_t>(evb.stride);
+                        desc.step = 1;
+                        desc.divisor = evb.divisor;
+                    } else {
+                        desc.stride = static_cast<std::uint32_t>(evb.stride);
+                        desc.step = 0;
+                    }
+                }
+            }
+            if (traceVertexBindingsEnabled()) {
+                std::fprintf(stderr,
+                    "[APPGL_VTXPULL] program=%u input=%s loc=%u ordinal=%u slot=%lu "
+                    "source=%s buf=%lu off=%u stride=%u step=%u divisor=%u kind=%u cc=%u cb=%u\n",
+                    info.program, input.name.c_str(), (unsigned)input.location,
+                    (unsigned)input.pullOrdinal, (unsigned long)slot,
+                    haveSource ? "buffer" : "default", (unsigned long)source.metalBuf,
+                    desc.byteOffset, desc.stride, desc.step, desc.divisor, desc.kind,
+                    desc.components, desc.componentBytes);
+            }
+            ++filled;
+        }
+        if (filled != reflection.vertexPullCount) {
+            return false;
+        }
+        bindVertexBytesIfNeeded(sample, descs,
+                                sizeof(PullDesc) * reflection.vertexPullCount,
+                                reflection.vertexPullDescSlot,
+                                EncodeMarshalClass::SetBytes);
+        return true;
+    }
+
     bool encodeTranslatedDrawSerial(TranslatedDrawInfo& info) {
         FG_TRACE(@"encodeTranslatedDraw: enter  mode=0x%X verts=%d instances=%d encoder=%p cmdBuf=%p",
                  info.mode, info.vertexCount, info.instanceCount, currentRenderEncoder, currentCommandBuffer);
@@ -9718,28 +9971,6 @@ struct MetalFrameGraph::Impl {
             ScopedOwnedObjCObject vertexDescriptorRelease(vertexDescriptor);
             std::array<bool, 31> vertexDescriptorBufferUsed{};
 
-            // Helper: map shader-reflected scalar type to MTLVertexFormat.
-            // Phase 8X Group 4d follow-up¹⁴ — ONLY used as a fallback
-            // when the VAO record is missing (`glType == 0`). The
-            // primary path now reads `vaoTypeToMTLFormat` from the
-            // caller-supplied layout, so the Float4/UByte4 mismatch
-            // BAR diagnosed in followup¹³ is impossible to reach
-            // without a draw builder that forgot to propagate the
-            // VAO fields.
-            auto glTypeToMTLFormatFallback = [](GLenum type) -> MTLVertexFormat {
-                switch (type) {
-                    case GL_FLOAT:      return MTLVertexFormatFloat;
-                    case GL_FLOAT_VEC2: return MTLVertexFormatFloat2;
-                    case GL_FLOAT_VEC3: return MTLVertexFormatFloat3;
-                    case GL_FLOAT_VEC4: return MTLVertexFormatFloat4;
-                    case GL_INT:        return MTLVertexFormatInt;
-                    case GL_INT_VEC2:   return MTLVertexFormatInt2;
-                    case GL_INT_VEC3:   return MTLVertexFormatInt3;
-                    case GL_INT_VEC4:   return MTLVertexFormatInt4;
-                    default:            return MTLVertexFormatFloat3;
-                }
-            };
-
             if (info.vertexReflection != nullptr) {
                 {
                     static const bool traceVtxTable =
@@ -9764,62 +9995,12 @@ struct MetalFrameGraph::Impl {
                     }
                 }
                 for (const auto& input : info.vertexReflection->vertexInputs) {
-                    // Determine which Metal buffer this attribute lives in.
-                    NSUInteger metalBuf = 0;
-                    NSUInteger attrOffset = 0;
-                    const TranslatedDrawInfo::VertexAttributeLayout* matched = nullptr;
-
-                    // Check primary (buffer 0) attributes first.
-                    for (const auto& layout : info.vertexAttributeLayouts) {
-                        if (layout.location == input.location) {
-                            metalBuf = 0;
-                            attrOffset = static_cast<NSUInteger>(layout.offset);
-                            matched = &layout;
-                            break;
-                        }
-                    }
-
-                    // Check extra vertex buffers (buffer 1+).
-                    if (matched == nullptr) {
-                        for (std::size_t ei = 0; ei < info.extraVertexBuffers.size(); ++ei) {
-                            for (const auto& layout : info.extraVertexBuffers[ei].attributes) {
-                                if (layout.location == input.location) {
-                                    metalBuf = static_cast<NSUInteger>(ei + 1);
-                                    attrOffset = static_cast<NSUInteger>(layout.offset);
-                                    matched = &layout;
-                                    break;
-                                }
-                            }
-                            if (matched != nullptr) break;
-                        }
-                    }
-
-                    // Phase 8X Group 4d follow-up¹⁴ — derive the Metal
-                    // vertex format from the VAO record (the real VBO
-                    // layout) rather than the shader-reflected scalar
-                    // type. The fallback branch only runs when the
-                    // draw builder failed to propagate VAO fields,
-                    // which would indicate a plumbing bug; it preserves
-                    // the pre-follow-up¹⁴ behavior for safety.
-                    MTLVertexFormat format;
-                    if (matched != nullptr && matched->glType != 0) {
-                        // Metal validates vertex descriptor signedness against
-                        // the shader argument type. GL lets integer attribute
-                        // storage and shader signedness meet at draw time, so
-                        // keep the VAO's width/component count but choose the
-                        // signed/unsigned Metal format that matches reflection.
-                        const GLenum formatType = matched->glIsInteger
-                            ? vertexAttribFormatTypeForShaderIntegerInput(
-                                  matched->glType, input.type)
-                            : matched->glType;
-                        format = vaoTypeToMTLFormat(
-                            formatType,
-                            matched->glComponentCount,
-                            matched->glNormalized,
-                            matched->glIsInteger);
-                    } else {
-                        format = glTypeToMTLFormatFallback(input.type);
-                    }
+                    const TranslatedVertexInputSource source =
+                        resolveTranslatedVertexInputSource(info, input);
+                    const NSUInteger metalBuf = source.metalBuf;
+                    const NSUInteger attrOffset = source.attrOffset;
+                    const TranslatedDrawInfo::VertexAttributeLayout* matched = source.matched;
+                    const MTLVertexFormat format = source.format;
 
                     // APPGL_TRACE_VERTEX_FORMAT: which branch actually chose this
                     // attribute's format, and from what inputs. Matching a Metal
@@ -9846,9 +10027,21 @@ struct MetalFrameGraph::Impl {
                             (unsigned)format,
                             (unsigned long long)attrOffset);
                     }
-                    vertexDescriptor.attributes[input.location].format = format;
-                    vertexDescriptor.attributes[input.location].offset = attrOffset;
-                    vertexDescriptor.attributes[input.location].bufferIndex = metalBuf;
+                    // F74: a pulled input is read from its buffer inside
+                    // main0, and an inactive one has no Metal attribute.
+                    if (input.attributeIndex == kVertexAttributeIndexPulled ||
+                        input.attributeIndex == kVertexAttributeIndexInactive) {
+                        continue;
+                    }
+                    const std::uint32_t attributeIndex = metalVertexAttributeIndex(input);
+                    if (input.attributeIndex != kVertexAttributeIndexSameAsLocation &&
+                        attributeIndex > 30u) {
+                        recordBuildFailure("vertex-attribute-index", nil);
+                        return false;
+                    }
+                    vertexDescriptor.attributes[attributeIndex].format = format;
+                    vertexDescriptor.attributes[attributeIndex].offset = attrOffset;
+                    vertexDescriptor.attributes[attributeIndex].bufferIndex = metalBuf;
                     if (metalBuf < vertexDescriptorBufferUsed.size()) {
                         vertexDescriptorBufferUsed[metalBuf] = true;
                     }
@@ -11849,6 +12042,10 @@ struct MetalFrameGraph::Impl {
                 ArgEncoderSetupFloorProfileSample::UniformBytesClass::None;
         };
 
+        // F74: what each vertex buffer slot was bound to, for vertex pulls.
+        id<MTLBuffer> pullSourceBuffers[kVertexPullTrackedBuffers] = {};
+        NSUInteger pullSourceOffsets[kVertexPullTrackedBuffers] = {};
+
         // Bind vertex data at buffer index 0.
         // Attributeless draws (gl_VertexID-driven) skip vertex buffer binding.
         // OPT-5: when the VBO has a pre-uploaded Metal buffer, bind it
@@ -11867,6 +12064,8 @@ struct MetalFrameGraph::Impl {
                 0,
                 EncodeMarshalClass::VertexBuffer,
                 static_cast<std::uint64_t>(info.vertexDataByteCount));
+            pullSourceBuffers[0] = mtlBuf;
+            pullSourceOffsets[0] = static_cast<NSUInteger>(info.metalVertexBufferOffset);
         } else {
             auto alloc = ringSuballocate(info.vertexData, info.vertexDataByteCount);
             if (alloc.buffer == nil) {
@@ -11879,6 +12078,8 @@ struct MetalFrameGraph::Impl {
                 0,
                 EncodeMarshalClass::VertexBuffer,
                 static_cast<std::uint64_t>(info.vertexDataByteCount));
+            pullSourceBuffers[0] = alloc.buffer;
+            pullSourceOffsets[0] = alloc.offset;
         }
 
         // Bind extra vertex buffers (buffer index 1+) — e.g. per-instance
@@ -11894,6 +12095,10 @@ struct MetalFrameGraph::Impl {
                     static_cast<NSUInteger>(ei + 1),
                     EncodeMarshalClass::VertexBuffer,
                     static_cast<std::uint64_t>(evb.byteCount));
+                if (ei + 1 < kVertexPullTrackedBuffers) {
+                    pullSourceBuffers[ei + 1] = mtlBuf;
+                    pullSourceOffsets[ei + 1] = static_cast<NSUInteger>(evb.metalBufferOffset);
+                }
             } else {
                 const void* bytes = evb.data != nullptr
                     ? evb.data
@@ -11909,7 +12114,19 @@ struct MetalFrameGraph::Impl {
                     static_cast<NSUInteger>(ei + 1),
                     EncodeMarshalClass::VertexBuffer,
                     static_cast<std::uint64_t>(evb.byteCount));
+                if (ei + 1 < kVertexPullTrackedBuffers) {
+                    pullSourceBuffers[ei + 1] = alloc.buffer;
+                    pullSourceOffsets[ei + 1] = alloc.offset;
+                }
             }
+        }
+        // F74: inputs past Metal's 31 attribute slots are pulled from their
+        // vertex buffers inside main0; bind the sources and decode table.
+        if (info.vertexReflection != nullptr &&
+            info.vertexReflection->vertexPullCount > 0 &&
+            !bindTranslatedVertexPulls(info, pullSourceBuffers, pullSourceOffsets,
+                                       encodeSubtimeSamplePtr)) {
+            return false;
         }
         recordFloorResourceBindSlice(
             floorProfileSample.resourceBindVertexBufferUs);
@@ -13897,6 +14114,11 @@ struct MetalFrameGraph::Impl {
     }
 
     bool translatedDrawWorkerEmitSafe(const TranslatedDrawInfo& info) const {
+        // F74: vertex pulls bind their buffers on the serial path only.
+        if (info.vertexReflection != nullptr &&
+            info.vertexReflection->vertexPullCount > 0) {
+            return false;
+        }
         if (translatedDrawNeedsCpuOrRingUploadPath(info)) {
             return false;
         }

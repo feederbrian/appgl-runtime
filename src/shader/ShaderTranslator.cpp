@@ -8669,6 +8669,557 @@ std::size_t glslPreambleInsertOffset(const std::string& source) {
 
 namespace {
 
+// F74 vertex-attribute budget helpers (see finalizeVertexAttributeBudget).
+std::uint32_t appglVertexPullCapacity() {
+    // Test-only: APPGL_VERTEX_PULL_FORCE_CAPACITY=N (1..31) lowers the budget
+    // so ordinary programs exercise the remap and pull paths.
+    const char* value = std::getenv("APPGL_VERTEX_PULL_FORCE_CAPACITY");
+    if (value == nullptr || *value == '\0') {
+        return 31u;
+    }
+    const long parsed = std::strtol(value, nullptr, 10);
+    if (parsed < 1 || parsed > 31) {
+        return 31u;
+    }
+    return static_cast<std::uint32_t>(parsed);
+}
+
+// Pull slots come from [17..27] minus 22 (texture-buffer sizes) and 24
+// (image atomics / multiview view mask) and minus every slot the MSL already
+// declares. Slots 0..15 hold vertex buffers (bound without an MSL declaration)
+// and 16 holds the default uniforms.
+bool chooseVertexPullBufferSlots(const std::string& msl,
+                                 std::size_t need,
+                                 std::uint8_t* out) {
+    bool used[kMaxMetalBufferSlot + 1u] = {};
+    static constexpr const char* kBufferAttr = "[[buffer(";
+    const std::size_t kBufferAttrLen = std::strlen(kBufferAttr);
+    std::size_t pos = 0;
+    while ((pos = msl.find(kBufferAttr, pos)) != std::string::npos) {
+        std::size_t cursor = pos + kBufferAttrLen;
+        std::uint32_t slot = 0;
+        bool haveDigit = false;
+        while (cursor < msl.size() &&
+               std::isdigit(static_cast<unsigned char>(msl[cursor]))) {
+            haveDigit = true;
+            slot = slot * 10u + static_cast<std::uint32_t>(msl[cursor] - '0');
+            ++cursor;
+        }
+        if (haveDigit && slot <= kMaxMetalBufferSlot) {
+            used[slot] = true;
+        }
+        pos = cursor;
+    }
+    std::size_t found = 0;
+    for (int slot = 27; slot >= 17 && found < need; --slot) {
+        if (slot == 22 || slot == 24 || used[slot]) {
+            continue;
+        }
+        out[found++] = static_cast<std::uint8_t>(slot);
+    }
+    return found == need;
+}
+
+struct VertexStageInField {
+    std::size_t lineStart = 0;
+    std::size_t lineEnd = 0;
+    std::size_t numberStart = 0;
+    std::size_t numberEnd = 0;
+    std::string typeName;
+    std::string name;
+    bool plainName = true;
+    std::uint32_t index = 0;
+};
+
+int vertexPullComponentCount(const std::string& typeName, char& scalar) {
+    static const struct {
+        const char* name;
+        char scalar;
+        int components;
+    } kTable[] = {
+        {"float", 'f', 1}, {"float2", 'f', 2}, {"float3", 'f', 3}, {"float4", 'f', 4},
+        {"int", 'i', 1},   {"int2", 'i', 2},   {"int3", 'i', 3},   {"int4", 'i', 4},
+        {"uint", 'u', 1},  {"uint2", 'u', 2},  {"uint3", 'u', 3},  {"uint4", 'u', 4},
+    };
+    for (const auto& entry : kTable) {
+        if (typeName == entry.name) {
+            scalar = entry.scalar;
+            return entry.components;
+        }
+    }
+    return 0;
+}
+
+std::string main0BuiltinParameterName(const std::string& msl,
+                                      std::size_t paramStart,
+                                      std::size_t paramEnd,
+                                      const char* attribute) {
+    const std::size_t at = msl.find(attribute, paramStart);
+    if (at == std::string::npos || at >= paramEnd) {
+        return {};
+    }
+    std::size_t nameEnd = at;
+    while (nameEnd > paramStart &&
+           std::isspace(static_cast<unsigned char>(msl[nameEnd - 1]))) {
+        --nameEnd;
+    }
+    std::size_t nameStart = nameEnd;
+    while (nameStart > paramStart && isIdentifierChar(msl[nameStart - 1])) {
+        --nameStart;
+    }
+    return msl.substr(nameStart, nameEnd - nameStart);
+}
+
+std::size_t findMatchingCloseBrace(const std::string& text, std::size_t open) {
+    int depth = 0;
+    for (std::size_t i = open; i < text.size(); ++i) {
+        if (text[i] == '{') {
+            ++depth;
+        } else if (text[i] == '}') {
+            if (--depth == 0) {
+                return i;
+            }
+        }
+    }
+    return std::string::npos;
+}
+
+// Replaces `in.<field>` (both boundaries checked: not preceded by an
+// identifier character or '.', not followed by an identifier character) in
+// [begin, end) and returns the new end.
+std::size_t rewriteStageInFieldAccess(std::string& text,
+                                      std::size_t begin,
+                                      std::size_t end,
+                                      const std::string& field,
+                                      const std::string& replacement,
+                                      bool& remaining) {
+    const std::string needle = "in." + field;
+    std::size_t pos = begin;
+    remaining = false;
+    while ((pos = text.find(needle, pos)) != std::string::npos && pos < end) {
+        const std::size_t after = pos + needle.size();
+        const bool leftOk = pos == 0 ||
+            (!isIdentifierChar(text[pos - 1]) && text[pos - 1] != '.');
+        const bool rightOk = after >= text.size() || !isIdentifierChar(text[after]);
+        if (!leftOk || !rightOk) {
+            pos = after;
+            continue;
+        }
+        if (replacement.empty()) {
+            remaining = true;
+            return end;
+        }
+        text.replace(pos, needle.size(), replacement);
+        end = end + replacement.size() - needle.size();
+        pos += replacement.size();
+    }
+    return end;
+}
+
+std::string vertexPullHelperMsl(bool needUint, bool needInt, bool needFloat) {
+    std::string helpers = R"APPGLVP(
+// ---- appgl vertex pull (F74): vertex inputs past Metal's 31 attribute slots ----
+struct appgl_vpull_desc { uint byte_offset; uint stride; uint step; uint divisor; uint kind; uint components; uint component_bytes; uint reserved; };
+static inline uint appgl_vpull_index(appgl_vpull_desc d, uint vid, uint iid, uint base_instance)
+{
+    if (d.step == 2u) return 0u;
+    if (d.step == 1u) return base_instance + (iid - base_instance) / max(d.divisor, 1u);
+    return vid;
+}
+static inline uint appgl_vpull_word(constant uchar* src, uint o, uint n)
+{
+    uint v = 0u;
+    for (uint k = 0u; k < n; ++k) v |= uint(src[o + k]) << (8u * k);
+    return v;
+}
+)APPGLVP";
+    if (needInt || needFloat) {
+        helpers += R"APPGLVP(static inline int appgl_vpull_sext(uint w, uint n)
+{
+    if (n >= 4u) return int(w);
+    uint m = 1u << (8u * n - 1u);
+    return int((w ^ m) - m);
+}
+)APPGLVP";
+    }
+    if (needUint) {
+        helpers += R"APPGLVP(static inline uint4 appgl_vpull_uint4(constant uchar* src, appgl_vpull_desc d, uint vid, uint iid, uint bi)
+{
+    uint4 r = uint4(0u, 0u, 0u, 1u);
+    uint base = appgl_vpull_index(d, vid, iid, bi) * d.stride + d.byte_offset;
+    for (uint c = 0u; c < min(d.components, 4u); ++c) r[c] = appgl_vpull_word(src, base + c * d.component_bytes, d.component_bytes);
+    return r;
+}
+)APPGLVP";
+    }
+    if (needInt) {
+        helpers += R"APPGLVP(static inline int4 appgl_vpull_int4(constant uchar* src, appgl_vpull_desc d, uint vid, uint iid, uint bi)
+{
+    int4 r = int4(0, 0, 0, 1);
+    uint base = appgl_vpull_index(d, vid, iid, bi) * d.stride + d.byte_offset;
+    for (uint c = 0u; c < min(d.components, 4u); ++c) {
+        uint w = appgl_vpull_word(src, base + c * d.component_bytes, d.component_bytes);
+        r[c] = (d.kind == 5u || d.kind == 3u) ? appgl_vpull_sext(w, d.component_bytes) : int(w);
+    }
+    return r;
+}
+)APPGLVP";
+    }
+    if (needFloat) {
+        helpers += R"APPGLVP(static inline float4 appgl_vpull_float4(constant uchar* src, appgl_vpull_desc d, uint vid, uint iid, uint bi)
+{
+    float4 r = float4(0.0f, 0.0f, 0.0f, 1.0f);
+    uint base = appgl_vpull_index(d, vid, iid, bi) * d.stride + d.byte_offset;
+    uint cb = d.component_bytes;
+    for (uint c = 0u; c < min(d.components, 4u); ++c) {
+        uint w = appgl_vpull_word(src, base + c * cb, cb);
+        float v;
+        if (d.kind == 0u) v = as_type<float>(w);
+        else if (d.kind == 1u) v = float(as_type<half>(uint16_t(w)));
+        else if (d.kind == 2u) v = float(w) / (cb == 1u ? 255.0f : (cb == 2u ? 65535.0f : 4294967295.0f));
+        else if (d.kind == 3u) v = max(float(appgl_vpull_sext(w, cb)) / (cb == 1u ? 127.0f : (cb == 2u ? 32767.0f : 2147483647.0f)), -1.0f);
+        else if (d.kind == 5u) v = float(appgl_vpull_sext(w, cb));
+        else v = float(w);
+        r[c] = v;
+    }
+    return r;
+}
+)APPGLVP";
+    }
+    helpers += R"APPGLVP(// ---- end appgl vertex pull ----
+)APPGLVP";
+    return helpers;
+}
+
+}  // namespace
+
+bool finalizeVertexAttributeBudget(std::string& msl,
+                                   ShaderReflection& reflection,
+                                   std::string* diagnostic) {
+    auto refuse = [&](const char* reason) {
+        if (diagnostic != nullptr) {
+            *diagnostic = reason;
+        }
+        return false;
+    };
+    static const std::uint32_t capacity = appglVertexPullCapacity();
+
+    const std::size_t structPos = msl.find("struct main0_in");
+    if (structPos == std::string::npos) {
+        return false;
+    }
+    const std::size_t structOpen = msl.find('{', structPos);
+    if (structOpen == std::string::npos) {
+        return false;
+    }
+    const std::size_t structClose = msl.find("};", structOpen);
+    if (structClose == std::string::npos) {
+        return false;
+    }
+
+    std::vector<VertexStageInField> fields;
+    bool parseFailed = false;
+    std::size_t lineStart = structOpen + 1;
+    while (lineStart < structClose) {
+        std::size_t lineEnd = msl.find('\n', lineStart);
+        if (lineEnd == std::string::npos || lineEnd > structClose) {
+            lineEnd = structClose;
+        }
+        const std::size_t attrPos = msl.find("[[attribute(", lineStart);
+        if (attrPos != std::string::npos && attrPos < lineEnd) {
+            VertexStageInField field;
+            field.lineStart = lineStart;
+            field.lineEnd = lineEnd;
+            std::size_t cursor = lineStart;
+            while (cursor < attrPos &&
+                   std::isspace(static_cast<unsigned char>(msl[cursor]))) {
+                ++cursor;
+            }
+            std::size_t typeEnd = cursor;
+            while (typeEnd < attrPos && isIdentifierChar(msl[typeEnd])) {
+                ++typeEnd;
+            }
+            field.typeName = msl.substr(cursor, typeEnd - cursor);
+            std::size_t nameStart = typeEnd;
+            while (nameStart < attrPos &&
+                   std::isspace(static_cast<unsigned char>(msl[nameStart]))) {
+                ++nameStart;
+            }
+            std::size_t nameEnd = nameStart;
+            while (nameEnd < attrPos && isIdentifierChar(msl[nameEnd])) {
+                ++nameEnd;
+            }
+            field.name = msl.substr(nameStart, nameEnd - nameStart);
+            std::size_t rest = nameEnd;
+            while (rest < attrPos &&
+                   std::isspace(static_cast<unsigned char>(msl[rest]))) {
+                ++rest;
+            }
+            field.plainName = rest == attrPos;
+            field.numberStart = attrPos + std::strlen("[[attribute(");
+            field.numberEnd = field.numberStart;
+            std::uint32_t index = 0;
+            while (field.numberEnd < lineEnd &&
+                   std::isdigit(static_cast<unsigned char>(msl[field.numberEnd]))) {
+                index = index * 10u +
+                    static_cast<std::uint32_t>(msl[field.numberEnd] - '0');
+                ++field.numberEnd;
+            }
+            field.index = index;
+            if (field.name.empty() || field.typeName.empty() ||
+                field.numberEnd == field.numberStart) {
+                parseFailed = true;
+            } else {
+                fields.push_back(std::move(field));
+            }
+        }
+        lineStart = lineEnd + 1;
+    }
+
+    // Gate: nothing at or past the capacity -> untouched, no diagnostic.
+    bool anyOverCapacity = false;
+    for (const auto& field : fields) {
+        if (field.index >= capacity) {
+            anyOverCapacity = true;
+        }
+    }
+    if (!anyOverCapacity) {
+        return false;
+    }
+    if (parseFailed) {
+        return refuse("parse");
+    }
+
+    // Join: every field names exactly one reflected input by location.
+    const std::size_t fieldCount = fields.size();
+    std::vector<std::size_t> fieldInput(fieldCount, 0);
+    std::vector<bool> inputMatched(reflection.vertexInputs.size(), false);
+    for (std::size_t i = 0; i < fieldCount; ++i) {
+        std::size_t matches = 0;
+        for (std::size_t j = 0; j < reflection.vertexInputs.size(); ++j) {
+            if (reflection.vertexInputs[j].location == fields[i].index) {
+                fieldInput[i] = j;
+                ++matches;
+            }
+        }
+        if (matches != 1 || inputMatched[fieldInput[i]]) {
+            return refuse("join");
+        }
+        inputMatched[fieldInput[i]] = true;
+    }
+
+    std::vector<std::size_t> order(fieldCount);
+    for (std::size_t i = 0; i < fieldCount; ++i) {
+        order[i] = i;
+    }
+    std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+        return fields[a].index < fields[b].index;
+    });
+    for (std::size_t k = 1; k < fieldCount; ++k) {
+        if (fields[order[k]].index == fields[order[k - 1]].index) {
+            return refuse("duplicate");
+        }
+    }
+
+    const std::size_t pullCount = fieldCount > capacity ? fieldCount - capacity : 0u;
+    if (pullCount > kMaxVertexPulls) {
+        return refuse("too-many-pulls");
+    }
+    std::vector<bool> pulled(fieldCount, false);
+    for (std::size_t k = 0; k < pullCount; ++k) {
+        pulled[order[fieldCount - 1 - k]] = true;
+    }
+    std::uint8_t slots[kMaxVertexPulls + 1u] = {};
+    bool needUint = false;
+    bool needInt = false;
+    bool needFloat = false;
+    if (pullCount > 0) {
+        if (msl.find("spvViewMask") != std::string::npos) {
+            return refuse("multiview");
+        }
+        for (std::size_t i = 0; i < fieldCount; ++i) {
+            if (!pulled[i]) {
+                continue;
+            }
+            char scalar = 'f';
+            if (!fields[i].plainName ||
+                vertexPullComponentCount(fields[i].typeName, scalar) == 0) {
+                return refuse("pull-type");
+            }
+            needUint = needUint || scalar == 'u';
+            needInt = needInt || scalar == 'i';
+            needFloat = needFloat || scalar == 'f';
+        }
+        if (!chooseVertexPullBufferSlots(msl, pullCount + 1u, slots)) {
+            return refuse("pull-slots");
+        }
+    }
+
+    // Holes: slots below the capacity not used by a staying field, and not
+    // claimed by an inactive reflected input (the descriptor still writes it).
+    std::vector<bool> taken(capacity, false);
+    for (std::size_t i = 0; i < fieldCount; ++i) {
+        if (!pulled[i] && fields[i].index < capacity) {
+            taken[fields[i].index] = true;
+        }
+    }
+    for (std::size_t j = 0; j < reflection.vertexInputs.size(); ++j) {
+        if (!inputMatched[j] && reflection.vertexInputs[j].location < capacity) {
+            taken[reflection.vertexInputs[j].location] = true;
+        }
+    }
+    std::vector<std::uint32_t> holes;
+    for (std::uint32_t slot = 0; slot < capacity; ++slot) {
+        if (!taken[slot]) {
+            holes.push_back(slot);
+        }
+    }
+    const std::uint32_t kUnassigned = 0xFFFFFFFFu;
+    std::vector<std::uint32_t> newIndex(fieldCount, kUnassigned);
+    std::size_t holeCursor = 0;
+    for (std::size_t i : order) {
+        if (pulled[i] || fields[i].index < capacity) {
+            continue;
+        }
+        if (holeCursor >= holes.size()) {
+            return refuse("holes");
+        }
+        newIndex[i] = holes[holeCursor++];
+    }
+
+    std::string out = msl;
+    for (std::size_t r = fieldCount; r-- > 0;) {
+        const auto& field = fields[r];
+        if (pulled[r]) {
+            const std::size_t eraseEnd =
+                (field.lineEnd < out.size() && out[field.lineEnd] == '\n')
+                    ? field.lineEnd + 1u : field.lineEnd;
+            out.erase(field.lineStart, eraseEnd - field.lineStart);
+        } else if (newIndex[r] != kUnassigned) {
+            out.replace(field.numberStart, field.numberEnd - field.numberStart,
+                        std::to_string(newIndex[r]));
+        }
+    }
+
+    ShaderReflection updated = reflection;
+    std::vector<std::uint8_t> ordinal(fieldCount, 0);
+    if (pullCount > 0) {
+        const std::string anchor = "using namespace metal;\n";
+        const std::size_t anchorPos = out.find(anchor);
+        if (anchorPos == std::string::npos) {
+            return refuse("anchor");
+        }
+        out.insert(anchorPos + anchor.size(),
+                   vertexPullHelperMsl(needUint, needInt, needFloat));
+
+        std::size_t paramEnd = 0;
+        if (!findMain0ParameterEnd(out, paramEnd)) {
+            return refuse("main0");
+        }
+        const std::size_t mainPos = out.rfind("main0(", paramEnd);
+        if (mainPos == std::string::npos) {
+            return refuse("main0");
+        }
+        const std::size_t paramStart = mainPos + std::strlen("main0(");
+        std::string vertexId = main0BuiltinParameterName(out, paramStart, paramEnd, "[[vertex_id]]");
+        std::string instanceId = main0BuiltinParameterName(out, paramStart, paramEnd, "[[instance_id]]");
+        std::string baseInstance = main0BuiltinParameterName(out, paramStart, paramEnd, "[[base_instance]]");
+        std::string extra;
+        if (vertexId.empty()) {
+            vertexId = "appgl_vp_vid";
+            extra += ", uint appgl_vp_vid [[vertex_id]]";
+        }
+        if (instanceId.empty()) {
+            instanceId = "appgl_vp_iid";
+            extra += ", uint appgl_vp_iid [[instance_id]]";
+        }
+        if (baseInstance.empty()) {
+            baseInstance = "appgl_vp_base_instance";
+            extra += ", uint appgl_vp_base_instance [[base_instance]]";
+        }
+        std::uint8_t nextOrdinal = 0;
+        for (std::size_t i : order) {
+            if (!pulled[i]) {
+                continue;
+            }
+            ordinal[i] = nextOrdinal;
+            extra += ", constant uchar* appgl_vp_src" + std::to_string(nextOrdinal) +
+                " [[buffer(" + std::to_string(slots[nextOrdinal]) + ")]]";
+            ++nextOrdinal;
+        }
+        const std::uint8_t descSlot = slots[pullCount];
+        extra += ", constant appgl_vpull_desc* appgl_vp_desc [[buffer(" +
+            std::to_string(descSlot) + ")]]";
+        out.insert(paramEnd, extra);
+
+        const std::size_t bodyOpen = out.find('{', paramEnd + extra.size());
+        if (bodyOpen == std::string::npos) {
+            return refuse("body");
+        }
+        std::string decode;
+        for (std::size_t i : order) {
+            if (!pulled[i]) {
+                continue;
+            }
+            char scalar = 'f';
+            const int components = vertexPullComponentCount(fields[i].typeName, scalar);
+            const char* decoder = scalar == 'u' ? "appgl_vpull_uint4"
+                : (scalar == 'i' ? "appgl_vpull_int4" : "appgl_vpull_float4");
+            const char* swizzle = components == 1 ? ".x"
+                : (components == 2 ? ".xy" : (components == 3 ? ".xyz" : ""));
+            const std::string k = std::to_string(ordinal[i]);
+            decode += "\n    " + fields[i].typeName + " appgl_vp_" + fields[i].name +
+                " = " + decoder + "(appgl_vp_src" + k + ", appgl_vp_desc[" + k + "], " +
+                vertexId + ", " + instanceId + ", " + baseInstance + ")" + swizzle + ";";
+        }
+        out.insert(bodyOpen + 1, decode);
+        std::size_t bodyClose = findMatchingCloseBrace(out, bodyOpen);
+        if (bodyClose == std::string::npos) {
+            return refuse("body");
+        }
+        const std::size_t scanFrom = bodyOpen + 1 + decode.size();
+        bool remaining = false;
+        for (std::size_t i : order) {
+            if (!pulled[i]) {
+                continue;
+            }
+            bodyClose = rewriteStageInFieldAccess(out, scanFrom, bodyClose, fields[i].name,
+                                                  "appgl_vp_" + fields[i].name, remaining);
+            (void)rewriteStageInFieldAccess(out, 0, out.size(), fields[i].name, std::string(),
+                                            remaining);
+            if (remaining) {
+                return refuse("residual-access");
+            }
+        }
+        updated.vertexPullCount = static_cast<std::uint8_t>(pullCount);
+        updated.vertexPullDescSlot = descSlot;
+        for (std::size_t k = 0; k < pullCount; ++k) {
+            updated.vertexPullSourceSlots[k] = slots[k];
+        }
+    }
+
+    for (std::size_t i = 0; i < fieldCount; ++i) {
+        auto& input = updated.vertexInputs[fieldInput[i]];
+        if (pulled[i]) {
+            input.attributeIndex = kVertexAttributeIndexPulled;
+            input.pullOrdinal = ordinal[i];
+        } else if (newIndex[i] != kUnassigned) {
+            input.attributeIndex = newIndex[i];
+        }
+    }
+    for (std::size_t j = 0; j < updated.vertexInputs.size(); ++j) {
+        if (!inputMatched[j] && updated.vertexInputs[j].location >= capacity) {
+            updated.vertexInputs[j].attributeIndex = kVertexAttributeIndexInactive;
+        }
+    }
+    msl.swap(out);
+    reflection = std::move(updated);
+    return true;
+}
+
+
+namespace {
+
 // One `layout(...) [layout(...)…] <direction>` run, i.e. the layout-qualifier
 // part of a single GLSL declaration.
 struct GlslLayoutDeclaration {

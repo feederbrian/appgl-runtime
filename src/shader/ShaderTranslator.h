@@ -70,6 +70,18 @@ inline BindingMap makeComputeBindingMap() {
     return m;
 }
 
+// F74: Metal accepts [[attribute(N)]] for N in 0..30 while GL advertises 32
+// vertex attributes. finalizeVertexAttributeBudget() gives an input its own
+// Metal attribute index when its (lowered) location cannot be used directly,
+// or pulls it from its vertex buffer in the shader when more than 31 Metal
+// attributes are needed. `location` stays the lowered-location layout key.
+inline constexpr std::uint32_t kVertexAttributeIndexSameAsLocation = 0xFFFFFFFFu;
+inline constexpr std::uint32_t kVertexAttributeIndexPulled = 0xFFFFFFFEu;
+// An inactive reflected input at a location Metal cannot address; the vertex
+// descriptor skips it.
+inline constexpr std::uint32_t kVertexAttributeIndexInactive = 0xFFFFFFFDu;
+inline constexpr std::uint32_t kMaxVertexPulls = 8u;
+
 struct ShaderReflection {
     struct VertexInput {
         GLuint location = 0;
@@ -77,6 +89,10 @@ struct ShaderReflection {
         GLenum type = 0;
         std::string name;
         bool containsFp64 = false;
+        // Metal [[attribute(N)]] index, or one of the sentinels above.
+        std::uint32_t attributeIndex = kVertexAttributeIndexSameAsLocation;
+        // Row of this input in the per-draw pull table (pulled inputs only).
+        std::uint8_t pullOrdinal = 0;
     };
 
     // Describes one member inside a UBO / push-constant block.  The offset
@@ -198,7 +214,19 @@ struct ShaderReflection {
     bool usesFragmentShadingRateBuiltins = false;
     bool usesFp64 = false;
     bool fp64TranslationActive = false;
+    // F74 vertex pulling: number of pulled inputs, and the vertex-stage buffer
+    // slots of the descriptor table and of each pulled input's source buffer.
+    std::uint8_t vertexPullCount = 0;
+    std::uint8_t vertexPullDescSlot = 0;
+    std::uint8_t vertexPullSourceSlots[kMaxVertexPulls] = {};
 };
+
+// The Metal [[attribute(N)]] index of a vertex input that is not pulled.
+inline std::uint32_t metalVertexAttributeIndex(
+    const ShaderReflection::VertexInput& input) {
+    return input.attributeIndex == kVertexAttributeIndexSameAsLocation
+        ? input.location : input.attributeIndex;
+}
 
 // Compute shader execution modes extracted from SPIR-V.
 struct ComputeExecutionModes {
@@ -689,5 +717,15 @@ private:
     const ShaderIncludeResolver* includeResolver_ = nullptr;
     std::vector<std::string> includeSearchPaths_;
 };
+
+// F74: fit a vertex stage's `struct main0_in` into Metal's 31 attribute
+// slots. No-op (returns false, nothing touched) when every [[attribute(N)]]
+// is below the capacity. Otherwise remaps out-of-range attribute numbers into
+// free slots and, past 31 fields, pulls the highest-numbered inputs from their
+// vertex buffers inside main0. On refusal returns false with *diagnostic set
+// and leaves msl and reflection untouched.
+bool finalizeVertexAttributeBudget(std::string& msl,
+                                   ShaderReflection& reflection,
+                                   std::string* diagnostic);
 
 }  // namespace appgl

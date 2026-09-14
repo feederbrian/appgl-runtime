@@ -3922,6 +3922,18 @@ static void phase2PlanHashReflectionShape(
         phase2PlanHashU64(hash, input.sourceLocation);
         phase2PlanHashU64(hash, input.type);
         phase2PlanHashBool(hash, input.containsFp64);
+        // F74: mixed only when set, so untouched programs hash as before.
+        if (input.attributeIndex != kVertexAttributeIndexSameAsLocation) {
+            phase2PlanHashU64(hash, input.attributeIndex);
+            phase2PlanHashU64(hash, input.pullOrdinal);
+        }
+    }
+    if (reflection->vertexPullCount > 0) {
+        phase2PlanHashU64(hash, reflection->vertexPullCount);
+        phase2PlanHashU64(hash, reflection->vertexPullDescSlot);
+        for (std::uint32_t k = 0; k < reflection->vertexPullCount; ++k) {
+            phase2PlanHashU64(hash, reflection->vertexPullSourceSlots[k]);
+        }
     }
 
     auto hashBindings = [&](const auto& bindings) {

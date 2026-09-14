@@ -7898,6 +7898,21 @@ bool GLContext::linkProgram(GLuint program) {
                         }
                     }
                 }
+                // F74: fit main0_in into Metal's 31 attribute slots (remap
+                // out-of-range attribute numbers; pull inputs past 31). A
+                // refusal keeps today's MSL and route.
+                if (!options.forceVertexForTessellation) {
+                    std::string budgetDiagnostic;
+                    if (appgl::finalizeVertexAttributeBudget(
+                            msl, reflectionOut, &budgetDiagnostic)) {
+                        APPGL_LOG(SHADER, @"[GL] vertex-attribute-budget program=%u applied pulls=%u",
+                                  program, static_cast<unsigned>(reflectionOut.vertexPullCount));
+                    } else if (!budgetDiagnostic.empty()) {
+                        std::fprintf(stderr,
+                            "[APPGL] vertex-attribute-budget program=%u refused: %s\n",
+                            program, budgetDiagnostic.c_str());
+                    }
+                }
             }
         } catch (const std::exception& e) {
             APPGL_LOG(SHADER, @"[GL] linkProgram-step=reflect program=%u stage=%s THREW: %s",
@@ -10947,7 +10962,10 @@ bool GLContext::linkProgram(GLuint program) {
                     sh->spirv.size(), stageBindings, nullptr, stageOptions);
                 outRefl = translator.reflect(sh->spirv.data(),
                     sh->spirv.size(), stageBindings, nullptr, stageOptions);
-                (void)stageEnum;
+                if (stageEnum == GL_VERTEX_SHADER) {
+                    // F74: same attribute budget as the linked-stage path.
+                    (void)appgl::finalizeVertexAttributeBudget(outMSL, outRefl, nullptr);
+                }
             };
             translateSingle(vertexShader, GL_VERTEX_SHADER,
                             programObject->vertexMSL, programObject->vertexReflection);
