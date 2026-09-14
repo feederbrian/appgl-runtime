@@ -2791,6 +2791,62 @@ bool injectDepthCompareControl(std::string& msl) {
     // face inset from the call's own LOD-control form.
     bool wrapped = false;
     bool needs1DMips = false;
+    // A LUMINANCE-shaped legacy shadow shim, `float4(float3(<call>), 1.0)`,
+    // equals _appgl_cmpExpandMode(<call>, flags) under the default
+    // GL_DEPTH_TEXTURE_MODE, so absorbing it changes no value until a mode is
+    // set. A bare `float4(<call>)` is also what a core
+    // `vec4(texture(shadowSampler, ...))` compiles to, whose value is
+    // (r,r,r,r); the array and promoted-1D sites therefore absorb only the
+    // LUMINANCE shape.
+    const auto absorbLuminanceWrapper = [&](std::size_t callStart,
+                                            std::size_t callEnd,
+                                            std::size_t& spanStart,
+                                            std::size_t& spanEnd) {
+        const auto skipSpaceFwd = [&](std::size_t i) {
+            while (i < working.size() &&
+                   std::isspace(static_cast<unsigned char>(working[i]))) {
+                ++i;
+            }
+            return i;
+        };
+        std::size_t before = callStart;
+        while (before > 0u &&
+               std::isspace(static_cast<unsigned char>(working[before - 1u]))) {
+            --before;
+        }
+        static constexpr const char kLum[] = "float4(float3(";
+        const std::size_t lumSize = sizeof(kLum) - 1u;
+        if (before < lumSize ||
+            working.compare(before - lumSize, lumSize, kLum) != 0) {
+            return false;
+        }
+        const std::size_t wrapStart = before - lumSize;
+        if (wrapStart > 0u &&
+            (std::isalnum(static_cast<unsigned char>(working[wrapStart - 1u])) ||
+             working[wrapStart - 1u] == '_')) {
+            return false;
+        }
+        std::size_t tail = skipSpaceFwd(callEnd);
+        if (tail >= working.size() || working[tail] != ')') return false;
+        tail = skipSpaceFwd(tail + 1u);
+        if (tail >= working.size() || working[tail] != ',') return false;
+        tail = skipSpaceFwd(tail + 1u);
+        const std::size_t numStart = tail;
+        while (tail < working.size() &&
+               (std::isdigit(static_cast<unsigned char>(working[tail])) ||
+                working[tail] == '.' || working[tail] == 'f')) {
+            ++tail;
+        }
+        const std::string num = working.substr(numStart, tail - numStart);
+        const std::size_t closeAt = skipSpaceFwd(tail);
+        if ((num != "1.0" && num != "1.0f" && num != "1") ||
+            closeAt >= working.size() || working[closeAt] != ')') {
+            return false;
+        }
+        spanStart = wrapStart;
+        spanEnd = closeAt + 1u;
+        return true;
+    };
     for (const auto& receiver : receivers) {
         if (receiver.helperControlExpr.empty() && receiver.slot >= 32u) continue;
         for (const char* call : {".sample_compare(", ".gather_compare("}) {
@@ -2892,10 +2948,16 @@ bool injectDepthCompareControl(std::string& msl) {
                                 args[argIndex].end - args[argIndex].start));
                         }
                         replacement += ")";
-                        working.replace(pos, cursor - pos, replacement);
+                        std::size_t spanStart = pos;
+                        std::size_t spanEnd = cursor;
+                        if (absorbLuminanceWrapper(pos, cursor, spanStart, spanEnd)) {
+                            replacement = "_appgl_cmpExpandMode(" + replacement + ", " +
+                                controlExpr + ".flags)";
+                        }
+                        working.replace(spanStart, spanEnd - spanStart, replacement);
                         wrapped = true;
                         needs1DMips = true;
-                        pos += replacement.size();
+                        pos = spanStart + replacement.size();
                         continue;
                     }
                 }
@@ -3027,6 +3089,53 @@ bool injectDepthCompareControl(std::string& msl) {
                         wrapped = true;
                         pos += replacement.size();
                         continue;
+                    }
+                    // Array compares put the layer between the coordinate and the
+                    // reference: SPIRV-Cross emits it as `uint(...)` at args[2], the
+                    // reference follows at args[3] and an explicit LOD option at args[4].
+                    // The call shape decides, not the receiver record: receivers are
+                    // matched by bare name, and a same-named parameter of another
+                    // function may have a different texture type. The call keeps its
+                    // shape and coordinate flip; only the shim's LUMINANCE wrapper is
+                    // absorbed so the mode is honoured.
+                    if (sampleCompare && (args.size() == 4u || args.size() == 5u) &&
+                        trimmed(working.substr(args[2].start,
+                                               args[2].end - args[2].start))
+                                .rfind("uint(", 0) == 0) {
+                        bool optionOk = args.size() == 4u;
+                        if (!optionOk) {
+                            const std::string option = trimmed(working.substr(
+                                args[4].start, args[4].end - args[4].start));
+                            optionOk = option.rfind("level(", 0) == 0 ||
+                                option.rfind("gradient2d(", 0) == 0 ||
+                                option.rfind("bias(", 0) == 0;
+                        }
+                        std::size_t spanStart = pos;
+                        std::size_t spanEnd = cursor;
+                        if (optionOk &&
+                            absorbLuminanceWrapper(pos, cursor, spanStart, spanEnd)) {
+                            std::string call = receiver.name + ".sample_compare(";
+                            for (std::size_t argIndex = 0u; argIndex < args.size();
+                                 ++argIndex) {
+                                if (argIndex != 0u) call += ", ";
+                                if (argIndex == 1u) {
+                                    call += "_appgl_cmpFlip2DCoord(" +
+                                        trimmed(coordExpr) + ", " + controlExpr +
+                                        ".flags)";
+                                } else {
+                                    call += trimmed(working.substr(
+                                        args[argIndex].start,
+                                        args[argIndex].end - args[argIndex].start));
+                                }
+                            }
+                            call += ")";
+                            replacement = "_appgl_cmpExpandMode(" + call + ", " +
+                                controlExpr + ".flags)";
+                            working.replace(spanStart, spanEnd - spanStart, replacement);
+                            wrapped = true;
+                            pos = spanStart + replacement.size();
+                            continue;
+                        }
                     }
                     replacement =
                         " _appgl_cmpFlip2DCoord(" + coordExpr + ", " +

@@ -597,19 +597,21 @@ static const GpuShader4ShadowWrapper kGpuShader4ShadowWrappers[] = {
         "shadow1DArray",
         "appgl_gpu_shader4_shadow1DArray",
         "vec4 appgl_gpu_shader4_shadow1DArray(sampler1DArrayShadow s, vec3 p) {\n"
-        "    return vec4(texture(s, p));\n"
+        "    return vec4(vec3(texture(s, p)), 1.0);\n"
         "}\n",
         "vec4 appgl_gpu_shader4_shadow1DArray(sampler1DArrayShadow s, vec3 p, float bias) {\n"
-        "    return vec4(texture(s, p, bias));\n"
+        "    return vec4(vec3(texture(s, p, bias)), 1.0);\n"
         "}\n",
+        true,
     },
     {
         "shadow2DArray",
         "appgl_gpu_shader4_shadow2DArray",
         "vec4 appgl_gpu_shader4_shadow2DArray(sampler2DArrayShadow s, vec4 p) {\n"
-        "    return vec4(texture(s, p));\n"
+        "    return vec4(vec3(texture(s, p)), 1.0);\n"
         "}\n",
         nullptr,
+        true,
     },
     {
         "shadow2DRect",
