@@ -48346,19 +48346,22 @@ std::string rewriteImageSamplesForSpirv(const std::string& in) {
                  "(uint marker) { return int(marker); }\n";
     }
 
+    // Scan a comment-masked copy (same offsets) so a leading `// [config]` block
+    // reads as blank lines and the shims land after `#version`.
+    const std::string masked = appgl::maskGlslComments(out);
     std::size_t insertAt = 0;
-    while (insertAt < out.size()) {
-        std::size_t lineEnd = out.find('\n', insertAt);
+    while (insertAt < masked.size()) {
+        std::size_t lineEnd = masked.find('\n', insertAt);
         if (lineEnd == std::string::npos) {
-            lineEnd = out.size();
+            lineEnd = masked.size();
         }
         std::size_t first = insertAt;
         while (first < lineEnd &&
-               std::isspace(static_cast<unsigned char>(out[first]))) {
+               std::isspace(static_cast<unsigned char>(masked[first]))) {
             ++first;
         }
-        if (first == lineEnd || out[first] == '#') {
-            insertAt = lineEnd + (lineEnd < out.size() ? 1 : 0);
+        if (first == lineEnd || masked[first] == '#') {
+            insertAt = lineEnd + (lineEnd < masked.size() ? 1 : 0);
             continue;
         }
         break;

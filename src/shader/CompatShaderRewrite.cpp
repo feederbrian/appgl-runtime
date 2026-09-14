@@ -1354,9 +1354,26 @@ bool containsFogFragCoordInputAccess(std::string_view src) {
 // fw¹⁹ version-floor upgrade.
 std::size_t findVersionLineEnd(const std::string& source,
                                std::size_t* outVersionStart) {
-    const std::size_t pos = source.find("#version");
-    if (pos == std::string::npos) {
-        return std::string::npos;
+    // The directive, not a mention of it inside a comment (e.g. "... depend
+    // on #version 120 */"): search the comment-masked copy for a #version
+    // that starts its line.
+    const std::string masked = maskGlslComments(source);
+    std::size_t pos = 0;
+    for (;;) {
+        pos = masked.find("#version", pos);
+        if (pos == std::string::npos) {
+            return std::string::npos;
+        }
+        std::size_t lineStart = pos;
+        while (lineStart > 0 &&
+               (masked[lineStart - 1] == ' ' || masked[lineStart - 1] == '\t')) {
+            --lineStart;
+        }
+        if (lineStart == 0 || masked[lineStart - 1] == '\n' ||
+            masked[lineStart - 1] == '\r') {
+            break;
+        }
+        pos += 8;
     }
     if (outVersionStart != nullptr) {
         *outVersionStart = pos;
@@ -6209,5 +6226,37 @@ bool validateStructMemberQualifiers(std::string_view source,
     return true;
 }
 
+
+std::string maskGlslComments(const std::string& source) {
+    std::string masked = source;
+    const std::size_t n = masked.size();
+    std::size_t i = 0;
+    while (i + 1 < n) {
+        if (masked[i] == '/' && masked[i + 1] == '/') {
+            while (i < n && masked[i] != '\n') {
+                masked[i] = ' ';
+                ++i;
+            }
+        } else if (masked[i] == '/' && masked[i + 1] == '*') {
+            masked[i] = ' ';
+            masked[i + 1] = ' ';
+            i += 2;
+            while (i < n && !(i + 1 < n && masked[i] == '*' && masked[i + 1] == '/')) {
+                if (masked[i] != '\n' && masked[i] != '\r') {
+                    masked[i] = ' ';
+                }
+                ++i;
+            }
+            if (i + 1 < n) {
+                masked[i] = ' ';
+                masked[i + 1] = ' ';
+                i += 2;
+            }
+        } else {
+            ++i;
+        }
+    }
+    return masked;
+}
 
 }  // namespace appgl

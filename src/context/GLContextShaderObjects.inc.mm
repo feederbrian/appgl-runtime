@@ -343,6 +343,32 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
             }
             return typeName;
         };
+        const std::string inMasked = appgl::maskGlslComments(in);
+        // layout(location|index) on subroutines comes from GL_ARB_explicit_uniform_location
+        // (core in GLSL 4.30): scan the directives of the comment-masked source.
+        const bool explicitUniformLocationAvailable = [&]() {
+            std::size_t lineStart = 0;
+            while (lineStart < inMasked.size()) {
+                std::size_t lineEnd = inMasked.find('\n', lineStart);
+                if (lineEnd == std::string::npos) lineEnd = inMasked.size();
+                std::istringstream line(inMasked.substr(lineStart, lineEnd - lineStart));
+                std::string directive;
+                line >> directive;
+                if (directive == "#version") {
+                    int version = 0;
+                    if ((line >> version) && version >= 430) return true;
+                } else if (directive == "#extension") {
+                    std::string rest, token;
+                    while (line >> token) rest += token + " ";
+                    if (rest.find("GL_ARB_explicit_uniform_location") != std::string::npos &&
+                        rest.find("disable") == std::string::npos) {
+                        return true;
+                    }
+                }
+                lineStart = lineEnd + 1;
+            }
+            return false;
+        }();
         const std::string kw = "subroutine";
         // GLSL `subroutine` is a keyword only at declaration position.
         // CTS `CommonBugs.CommonBug_ReservedNames` plants it as a
@@ -355,11 +381,15 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
         // character is a statement boundary (`;`, `{`, `}`, or start-
         // of-file). In argument lists, after `(`, after `,`, etc., it
         // is an identifier use that glslang will correctly reject.
+        // Walks the comment-masked copy: // and /* */ comments read as whitespace, so a
+        // block comment on the line before a declaration no longer hides it.
         auto isDeclPos = [&](std::size_t pos) {
+            // A `subroutine` / `layout` word inside a comment is prose, not a declaration.
+            if (pos < in.size() && inMasked[pos] != in[pos]) return false;
             std::size_t q = pos;
             while (q > 0) {
                 while (q > 0) {
-                    unsigned char c = static_cast<unsigned char>(in[q - 1]);
+                    unsigned char c = static_cast<unsigned char>(inMasked[q - 1]);
                     if (c == ' ' || c == '\t' || c == '\n' || c == '\r') {
                         --q;
                     } else {
@@ -370,25 +400,20 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
 
                 std::size_t lineStart = q;
                 while (lineStart > 0 &&
-                       in[lineStart - 1] != '\n' &&
-                       in[lineStart - 1] != '\r') {
+                       inMasked[lineStart - 1] != '\n' &&
+                       inMasked[lineStart - 1] != '\r') {
                     --lineStart;
                 }
                 std::size_t first = lineStart;
-                while (first < q && (in[first] == ' ' || in[first] == '\t')) {
+                while (first < q && (inMasked[first] == ' ' || inMasked[first] == '\t')) {
                     ++first;
                 }
-                if (first < q && in[first] == '#') {
+                if (first < q && inMasked[first] == '#') {
                     q = lineStart;
                     continue;
                 }
-                const std::size_t lineComment = in.find("//", lineStart);
-                if (lineComment != std::string::npos && lineComment < q) {
-                    q = lineComment;
-                    continue;
-                }
 
-                unsigned char c = static_cast<unsigned char>(in[q - 1]);
+                unsigned char c = static_cast<unsigned char>(inMasked[q - 1]);
                 return c == ';' || c == '{' || c == '}';
             }
             return true;  // start of source
@@ -467,6 +492,7 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
                    parseLayoutInteger(content, "index", ignored);
         };
         auto isSubroutineDeclPos = [&](std::size_t subPos) {
+            if (subPos < in.size() && inMasked[subPos] != in[subPos]) return false;
             if (isDeclPos(subPos)) return true;
             return layoutQualifierIsNumeric(subPos);
         };
@@ -518,16 +544,78 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
             if (!lb || !rb || !isSubroutineDeclPos(p)) { p += kw.size(); continue; }
             std::size_t q = p + kw.size();
             skipWs(q);
+            {
+                std::size_t layoutStart = 0;
+                std::size_t openParen = 0;
+                std::size_t closeParen = 0;
+                if (layoutBeforeSubroutine(p, layoutStart, openParen, closeParen)) {
+                    const std::string content = in.substr(openParen + 1, closeParen - openParen - 1);
+                    auto hasKey = [&](const char* key) {
+                        const std::string k = key;
+                        std::size_t at = content.find(k);
+                        while (at != std::string::npos) {
+                            const bool klb = at == 0 || !isIdent(static_cast<unsigned char>(content[at - 1]));
+                            const bool krb = at + k.size() >= content.size() ||
+                                !isIdent(static_cast<unsigned char>(content[at + k.size()]));
+                            if (klb && krb) return true;
+                            at = content.find(k, at + k.size());
+                        }
+                        return false;
+                    };
+                    const bool isFunction = q < in.size() && in[q] == '(';
+                    if ((hasKey("location") || hasKey("index")) && !explicitUniformLocationAvailable) {
+                        subroutineValidationError =
+                            "ERROR: layout(location/index) on a subroutine requires GL_ARB_explicit_uniform_location.";
+                        return in;
+                    }
+                    if (isFunction && hasKey("location")) {
+                        subroutineValidationError =
+                            "ERROR: a location qualifier is not allowed on a subroutine function.";
+                        return in;
+                    }
+                    if (!isFunction && hasKey("index")) {
+                        subroutineValidationError =
+                            "ERROR: an index qualifier is not allowed on a subroutine uniform.";
+                        return in;
+                    }
+                }
+            }
             if (q < in.size() && in[q] == '(') {
                 // Impl: subroutine(TYPE,...) RETTYPE FN(...)
                 ++q;
                 std::vector<std::string> typeList;
+                // type_name_list: TYPE_NAME (',' TYPE_NAME)* — every entry an identifier naming a
+                // subroutine type declared earlier; comments inside the list read as whitespace.
+                auto skipWsC = [&](std::size_t& pp) {
+                    while (pp < in.size() &&
+                           std::isspace(static_cast<unsigned char>(inMasked[pp]))) {
+                        ++pp;
+                    }
+                };
+                skipWsC(q);
                 while (q < in.size() && in[q] != ')') {
-                    skipWs(q);
                     std::string t = readWord(q);
-                    if (!t.empty()) typeList.push_back(std::move(t));
-                    skipWs(q);
-                    if (q < in.size() && in[q] == ',') ++q;
+                    skipWsC(q);
+                    if (t.empty() || q >= in.size() || (in[q] != ',' && in[q] != ')')) {
+                        subroutineValidationError =
+                            "ERROR: a subroutine function's type list must name subroutine types.";
+                        return in;
+                    }
+                    if (typeReturn.find(t) == typeReturn.end()) {
+                        subroutineValidationError =
+                            "ERROR: '" + t + "' is not a declared subroutine type.";
+                        return in;
+                    }
+                    typeList.push_back(std::move(t));
+                    if (in[q] == ',') {
+                        ++q;
+                        skipWsC(q);
+                    }
+                }
+                if (typeList.empty()) {
+                    subroutineValidationError =
+                        "ERROR: a subroutine function's type list cannot be empty.";
+                    return in;
                 }
                 if (q < in.size()) ++q;  // skip ')'
                 std::string retType = readTypeWithArraySuffix(q);
@@ -549,6 +637,19 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
                         if (in[q] == '(') ++pd2;
                         else if (in[q] == ')') --pd2;
                         ++q;
+                    }
+                    {
+                        // A function associated with subroutine types must be a definition.
+                        std::size_t afterParams = q;
+                        while (afterParams < in.size() &&
+                               std::isspace(static_cast<unsigned char>(inMasked[afterParams]))) {
+                            ++afterParams;
+                        }
+                        if (afterParams < in.size() && in[afterParams] == ';') {
+                            subroutineValidationError =
+                                "ERROR: a function with a subroutine type must be a definition, not a prototype.";
+                            return in;
+                        }
                     }
                     if (!fnName.empty() && !retType.empty() && q <= in.size()) {
                         const std::string rawParams =
@@ -623,6 +724,14 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
                 typeReturn[typeProtoName] = next;
                 skipWs(q);
                 std::size_t paramsStart = q;
+                if (q >= in.size() || in[q] != '(') {
+                    // `subroutine int x;` is none of the three allowed uses: a subroutine type
+                    // declaration, a subroutine uniform, or a subroutine function definition.
+                    subroutineValidationError =
+                        "ERROR: 'subroutine' may only qualify a subroutine type declaration, a subroutine uniform, "
+                        "or a function definition.";
+                    return in;
+                }
                 if (q < in.size() && in[q] == '(') {
                     int pd = 1;
                     ++q;
@@ -849,6 +958,43 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
             normalized += ")";
             return normalized;
         };
+        {
+            // A program fails to link if a shader has two or more functions with the same name
+            // and at least one of them is associated with a subroutine type: count the
+            // declarations/definitions of each subroutine function name on the comment-masked
+            // source (an identifier token that is not a statement keyword, then the name, then '(').
+            static const std::unordered_set<std::string> kStatementWords = {
+                "return", "else", "case", "default", "if", "while", "for", "do", "switch", "discard"};
+            std::unordered_set<std::string> checked;
+            for (const auto& impl : implSignatures) {
+                if (!checked.insert(impl.name).second) continue;
+                int declarations = 0;
+                std::size_t at = 0;
+                while ((at = inMasked.find(impl.name, at)) != std::string::npos) {
+                    const std::size_t end = at + impl.name.size();
+                    const bool lb = at == 0 || !isIdent(static_cast<unsigned char>(inMasked[at - 1]));
+                    const bool rb = end >= inMasked.size() || !isIdent(static_cast<unsigned char>(inMasked[end]));
+                    std::size_t after = end;
+                    while (after < inMasked.size() && std::isspace(static_cast<unsigned char>(inMasked[after]))) ++after;
+                    if (lb && rb && after < inMasked.size() && inMasked[after] == '(') {
+                        std::size_t back = at;
+                        while (back > 0 && std::isspace(static_cast<unsigned char>(inMasked[back - 1]))) --back;
+                        std::size_t wordEnd = back;
+                        while (back > 0 && isIdent(static_cast<unsigned char>(inMasked[back - 1]))) --back;
+                        if (wordEnd > back) {
+                            const std::string before = inMasked.substr(back, wordEnd - back);
+                            if (kStatementWords.find(before) == kStatementWords.end()) ++declarations;
+                        }
+                    }
+                    at = end;
+                }
+                if (declarations > 1) {
+                    subroutineValidationError =
+                        "ERROR: subroutine function '" + impl.name + "' cannot be overloaded.";
+                    return in;
+                }
+            }
+        }
         for (const auto& impl : implSignatures) {
             const std::string implReturn = canonicalTypeSignature(impl.retType);
             const std::string implParams = canonicalParamSignature(impl.params);
@@ -968,6 +1114,16 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
                 std::size_t s = i;
                 while (s < in.size() && isIdent(static_cast<unsigned char>(in[s]))) ++s;
                 std::string word = in.substr(i, s - i);
+                if (inMasked[i] == in[i] &&
+                    std::find(subTypeNames.begin(), subTypeNames.end(), word) != subTypeNames.end()) {
+                    std::size_t callParen = s;
+                    while (callParen < in.size() && std::isspace(static_cast<unsigned char>(inMasked[callParen]))) ++callParen;
+                    if (callParen < in.size() && in[callParen] == '(') {
+                        subroutineValidationError =
+                            "ERROR: subroutine type name '" + word + "' cannot be called; call a subroutine uniform.";
+                        return in;
+                    }
+                }
                 // Consider as a subroutine-uniform call site only
                 // when followed by a '(' (possibly after whitespace)
                 // OR `[subscript](`. Array subroutine uniforms like
@@ -1437,39 +1593,41 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
             // user declarations. Struct-typed subroutine signatures
             // need the user struct visible before our generated
             // prototypes/helpers.
+            // Scan a comment-masked copy of `out` (same offsets): `//` and `/* */`
+            // comments interleaved with the directives read as blank lines, so the
+            // header lands after every directive even when the source opens with a
+            // comment block (every Piglit source starts with `// [config]`).
+            const std::string outMasked = appgl::maskGlslComments(out);
             std::size_t injectAt = 0;
-            while (injectAt < out.size() &&
-                   std::isspace(static_cast<unsigned char>(out[injectAt]))) {
-                ++injectAt;
-            }
-            while (injectAt < out.size() && out[injectAt] == '#') {
-                std::size_t lineEnd = out.find('\n', injectAt);
+            for (;;) {
+                while (injectAt < outMasked.size() &&
+                       std::isspace(static_cast<unsigned char>(outMasked[injectAt]))) {
+                    ++injectAt;
+                }
+                if (injectAt >= outMasked.size() || outMasked[injectAt] != '#') {
+                    break;
+                }
+                const std::size_t lineEnd = outMasked.find('\n', injectAt);
                 if (lineEnd == std::string::npos) {
-                    injectAt = out.size();
+                    injectAt = outMasked.size();
                     break;
                 }
                 injectAt = lineEnd + 1;
-                // Skip whitespace + blank lines between directives.
-                while (injectAt < out.size() &&
-                       (out[injectAt] == ' ' || out[injectAt] == '\t' ||
-                       out[injectAt] == '\r' || out[injectAt] == '\n')) {
-                    ++injectAt;
-                }
             }
             auto atWord = [&](std::size_t pos, const char* word) {
                 const std::size_t len = std::strlen(word);
-                if (pos + len > out.size() || out.compare(pos, len, word) != 0) {
+                if (pos + len > outMasked.size() || outMasked.compare(pos, len, word) != 0) {
                     return false;
                 }
                 const bool left = (pos == 0) ||
-                    !isIdent(static_cast<unsigned char>(out[pos - 1]));
-                const bool right = (pos + len == out.size()) ||
-                    !isIdent(static_cast<unsigned char>(out[pos + len]));
+                    !isIdent(static_cast<unsigned char>(outMasked[pos - 1]));
+                const bool right = (pos + len == outMasked.size()) ||
+                    !isIdent(static_cast<unsigned char>(outMasked[pos + len]));
                 return left && right;
             };
             auto skipWsFrom = [&](std::size_t& pos) {
-                while (pos < out.size() &&
-                       std::isspace(static_cast<unsigned char>(out[pos]))) {
+                while (pos < outMasked.size() &&
+                       std::isspace(static_cast<unsigned char>(outMasked[pos]))) {
                     ++pos;
                 }
             };
@@ -1477,37 +1635,24 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
             while (advancedDecl) {
                 advancedDecl = false;
                 skipWsFrom(injectAt);
-                if (injectAt + 1 < out.size() &&
-                    out[injectAt] == '/' && out[injectAt + 1] == '/') {
-                    const std::size_t lineEnd = out.find('\n', injectAt + 2);
-                    injectAt = (lineEnd == std::string::npos)
-                        ? out.size() : lineEnd + 1;
-                    advancedDecl = true;
-                } else if (injectAt + 1 < out.size() &&
-                           out[injectAt] == '/' && out[injectAt + 1] == '*') {
-                    const std::size_t blockEnd = out.find("*/", injectAt + 2);
-                    if (blockEnd != std::string::npos) {
-                        injectAt = blockEnd + 2;
-                        advancedDecl = true;
-                    }
-                } else if (atWord(injectAt, "precision")) {
-                    const std::size_t semi = out.find(';', injectAt);
+                if (atWord(injectAt, "precision")) {
+                    const std::size_t semi = outMasked.find(';', injectAt);
                     if (semi != std::string::npos) {
                         injectAt = semi + 1;
                         advancedDecl = true;
                     }
                 } else if (atWord(injectAt, "struct")) {
-                    const std::size_t brace = out.find('{', injectAt);
+                    const std::size_t brace = outMasked.find('{', injectAt);
                     if (brace != std::string::npos) {
                         int depth = 1;
                         std::size_t p = brace + 1;
-                        while (p < out.size() && depth > 0) {
-                            if (out[p] == '{') ++depth;
-                            else if (out[p] == '}') --depth;
+                        while (p < outMasked.size() && depth > 0) {
+                            if (outMasked[p] == '{') ++depth;
+                            else if (outMasked[p] == '}') --depth;
                             ++p;
                         }
                         if (depth == 0) {
-                            const std::size_t semi = out.find(';', p);
+                            const std::size_t semi = outMasked.find(';', p);
                             if (semi != std::string::npos) {
                                 injectAt = semi + 1;
                                 advancedDecl = true;

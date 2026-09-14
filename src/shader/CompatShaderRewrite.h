@@ -521,4 +521,10 @@ void ensureCompatColorProducerOutputs(
 bool validateStructMemberQualifiers(std::string_view source,
                                     std::string& errorMessage);
 
+// Same-length copy of a GLSL source with every // and /* */ comment blanked
+// to spaces (newlines kept), so an offset found on the copy addresses the
+// same character in the original. Use it to locate #version, the end of the
+// directive prologue, or a declaration boundary without reading comments.
+std::string maskGlslComments(const std::string& source);
+
 }  // namespace appgl
