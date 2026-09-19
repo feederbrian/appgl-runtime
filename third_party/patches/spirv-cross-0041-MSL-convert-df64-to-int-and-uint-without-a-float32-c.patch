@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 19 Sep 2026 06:13:58 -0700
+Subject: [PATCH 41/41] MSL: convert df64 to int and uint without a float32
+ collapse
+
+OpConvertFToS and OpConvertFToU from an fp64-emulated source emitted
+type(appgl_df64_to_float(x)). A float32 holds 24 significant bits, so
+2147483647.0, stored as the pair (2^31, -1), converted to 2147483648.
+
+appgl_df64_to_int and appgl_df64_to_uint truncate the pair, decode
+each limb from its bit pattern modulo 2^32 and add the two as
+integers, which is exact for every value the target type can hold.
+Out-of-range values clamp and NaN gives 0. Other integer widths keep
+the old route.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 61 +++++++++++++++++++++++++++++++++++++++++++++++++--
+ 1 file changed, 59 insertions(+), 2 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 89604dfe..c301d7f8 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -7358,6 +7358,56 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+ 		"                                      : appgl_df64_from_dd(float2(1.0f, 0.0f));",
+ 		"}",
+ 		"",
++		"// Integer part of a float32 bit pattern, modulo 2^32. Decoded from the",
++		"// stored bits, so the limb 4294967296.0, which is outside uint, wraps to 0",
++		"// and a negative limb comes back as its two's complement.",
++		"inline uint appgl_f32_bits_to_uint(uint bits)",
++		"{",
++		"    const int shift = int((bits >> 23u) & 0xffu) - 150;",
++		"    const uint mant = (bits & 0x007fffffu) | 0x00800000u;",
++		"    uint mag = 0u;",
++		"    if (shift >= 0)",
++		"        mag = (shift < 32) ? (mant << uint(shift)) : 0u;",
++		"    else if (shift > -24)",
++		"        mag = mant >> uint(-shift);",
++		"    return ((bits & 0x80000000u) != 0u) ? (0u - mag) : mag;",
++		"}",
++		"",
++		"// df64 -> uint / int, exactly. Collapsing the pair to one float32 first",
++		"// keeps 24 significant bits: 2147483647.0 (limbs 2^31 and -1) would convert",
++		"// to 2147483648. The pair is truncated toward zero as a pair, which leaves",
++		"// both limbs integer-valued, and the limbs are then added as integers. The",
++		"// sum is modular, so it is exact for every in-range value even when the",
++		"// leading limb alone is one past the range and the trailing limb is",
++		"// negative. GLSL leaves NaN and out-of-range sources undefined: NaN",
++		"// converts to 0 and everything else clamps to the nearest end of the range.",
++		"inline uint appgl_df64_to_uint(appgl_df64 value)",
++		"{",
++		"    if (appgl_df64_nan_any(value)) return 0u;",
++		"    const appgl_df64 t = appgl_df64_trunc(value);",
++		"    const float2 a = appgl_df64_to_dd(t);",
++		"    if (a.x < 0.0f) return 0u;",
++		"    if (a.x > 4294967296.0f || (a.x == 4294967296.0f && a.y >= 0.0f)) return 0xffffffffu;",
++		"    return appgl_f32_bits_to_uint(t.words.x) + appgl_f32_bits_to_uint(t.words.y);",
++		"}",
++		"",
++		"inline int appgl_df64_to_int(appgl_df64 value)",
++		"{",
++		"    if (appgl_df64_nan_any(value)) return 0;",
++		"    const appgl_df64 t = appgl_df64_trunc(value);",
++		"    const float2 a = appgl_df64_to_dd(t);",
++		"    if (a.x > 2147483648.0f || (a.x == 2147483648.0f && a.y >= 0.0f)) return 2147483647;",
++		"    if (a.x < -2147483648.0f || (a.x == -2147483648.0f && a.y < 0.0f)) return -2147483647 - 1;",
++		"    return as_type<int>(appgl_f32_bits_to_uint(t.words.x) + appgl_f32_bits_to_uint(t.words.y));",
++		"}",
++		"",
++		"inline uint2 appgl_df64_to_uint(appgl_df64x2 v) { return uint2(appgl_df64_to_uint(v.x), appgl_df64_to_uint(v.y)); }",
++		"inline uint3 appgl_df64_to_uint(appgl_df64x3 v) { return uint3(appgl_df64_to_uint(v.x), appgl_df64_to_uint(v.y), appgl_df64_to_uint(v.z)); }",
++		"inline uint4 appgl_df64_to_uint(appgl_df64x4 v) { return uint4(appgl_df64_to_uint(v.x), appgl_df64_to_uint(v.y), appgl_df64_to_uint(v.z), appgl_df64_to_uint(v.w)); }",
++		"inline int2 appgl_df64_to_int(appgl_df64x2 v) { return int2(appgl_df64_to_int(v.x), appgl_df64_to_int(v.y)); }",
++		"inline int3 appgl_df64_to_int(appgl_df64x3 v) { return int3(appgl_df64_to_int(v.x), appgl_df64_to_int(v.y), appgl_df64_to_int(v.z)); }",
++		"inline int4 appgl_df64_to_int(appgl_df64x4 v) { return int4(appgl_df64_to_int(v.x), appgl_df64_to_int(v.y), appgl_df64_to_int(v.z), appgl_df64_to_int(v.w)); }",
++		"",
+ 		"// Ordered comparison of two float32 bit patterns: -1 / 0 / +1.",
+ 		"// Done on bits because float compare treats every denormal as zero on Apple",
+ 		"// GPUs, which made distinct denormal-magnitude df64 values compare EQUAL.",
+@@ -12142,8 +12192,15 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 		if (appgl_fp64_emulation_enabled_for_type(src_type))
+ 		{
+ 			auto &dst_type = get<SPIRType>(result_type);
+-			auto expr = join(type_to_glsl_constructor(dst_type), "(appgl_df64_to_float(",
+-			                 to_unpacked_expression(arg), "))");
++			// int and uint hold more significant bits than one float32, so they
++			// convert from both limbs. The prelude has no two-limb form for the
++			// other integer widths, which keep the single-float route.
++			const char *fn = "(appgl_df64_to_float(";
++			if (opcode == OpConvertFToS && dst_type.basetype == SPIRType::Int)
++				fn = "(appgl_df64_to_int(";
++			else if (opcode == OpConvertFToU && dst_type.basetype == SPIRType::UInt)
++				fn = "(appgl_df64_to_uint(";
++			auto expr = join(type_to_glsl_constructor(dst_type), fn, to_unpacked_expression(arg), "))");
+ 			emit_op(result_type, id, expr, should_forward(arg));
+ 			inherit_expression_dependencies(id, arg);
+ 		}
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,0 +1,167 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 19 Sep 2026 06:13:58 -0700
+Subject: [PATCH 40/41] MSL: build df64 vector swizzles from single components
+
+An fp64-emulated vector is a struct whose members name single
+components; only the four-component struct adds xy, zw and xyz views.
+CompilerGLSL emits GLSL-style swizzles from OpVectorShuffle and from
+build_composite_combiner(), so v.xyyx, or any multi-component swizzle
+of a two- or three-component vector, named a member that does not
+exist and the MSL failed to compile.
+
+A virtual vector_type_can_swizzle() lets the MSL backend refuse
+swizzles for emulated double vectors. Both emitters then take their
+existing constructor form built from single-component reads.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_glsl.cpp | 42 +++++++++++++++++++++++++++++++++++++++---
+ spirv_glsl.hpp |  2 ++
+ spirv_msl.cpp  |  5 +++++
+ spirv_msl.hpp  |  5 +++++
+ 4 files changed, 51 insertions(+), 3 deletions(-)
+
+diff --git a/spirv_glsl.cpp b/spirv_glsl.cpp
+index 422ea498..f3d5b157 100644
+--- a/spirv_glsl.cpp
++++ b/spirv_glsl.cpp
+@@ -12364,6 +12364,30 @@ string CompilerGLSL::build_composite_combiner(uint32_t return_type, const uint32
+ 	bool can_apply_swizzle_opt = type.basetype != SPIRType::Struct && type.array.empty() && type.columns == 1 &&
+ 	                             type.op != OpTypeCooperativeMatrixKHR;
+ 	bool swizzle_optimization = false;
++	bool can_merge_run = true;
++
++	// A base whose vector type cannot swizzle only merges a run which names the whole vector in order,
++	// since that run collapses to the base itself. Any other run keeps its single-component accesses.
++	auto run_can_merge = [&](uint32_t first) -> bool {
++		auto *head = maybe_get<SPIRExpression>(elems[first]);
++		if (!head || !head->base_expression)
++			return true;
++
++		auto &base_type = expression_type(head->base_expression);
++		if (vector_type_can_swizzle(base_type))
++			return true;
++
++		uint32_t run = 0;
++		for (; first + run < length; run++)
++		{
++			auto *next = maybe_get<SPIRExpression>(elems[first + run]);
++			if (!next || next->base_expression != head->base_expression)
++				break;
++			if (run >= base_type.vecsize || next->expression != join(".", index_to_swizzle(run)))
++				return false;
++		}
++		return run == base_type.vecsize;
++	};
+ 
+ 	for (uint32_t i = 0; i < length; i++)
+ 	{
+@@ -12371,7 +12395,7 @@ string CompilerGLSL::build_composite_combiner(uint32_t return_type, const uint32
+ 
+ 		// If we're merging another scalar which belongs to the same base
+ 		// object, just merge the swizzles to avoid triggering more than 1 expression read as much as possible!
+-		if (can_apply_swizzle_opt && e && e->base_expression && e->base_expression == base)
++		if (can_apply_swizzle_opt && can_merge_run && e && e->base_expression && e->base_expression == base)
+ 		{
+ 			// Only supposed to be used for vector swizzle -> scalar.
+ 			assert(!e->expression.empty() && e->expression.front() == '.');
+@@ -12401,7 +12425,9 @@ string CompilerGLSL::build_composite_combiner(uint32_t return_type, const uint32
+ 				// Case 2:
+ 				//  foo.xyz: Duplicate swizzle won't kick in.
+ 				//           If foo is vec3, we can remove xyz, giving just foo.
+-				if (!remove_duplicate_swizzle(subop))
++				// A base which cannot swizzle only ever merges its whole vector, and its own expression has
++				// no swizzle to fold into, even where a member name is spelled like one.
++				if (!vector_type_can_swizzle(expression_type(base)) || !remove_duplicate_swizzle(subop))
+ 					remove_unity_swizzle(base, subop);
+ 
+ 				// Strips away redundant parens if we created them during component extraction.
+@@ -12418,6 +12444,7 @@ string CompilerGLSL::build_composite_combiner(uint32_t return_type, const uint32
+ 			bool uses_buffer_offset =
+ 			    type.basetype == SPIRType::Struct && has_member_decoration(type.self, i, DecorationOffset);
+ 			subop = to_composite_constructor_expression(type, elems[i], uses_buffer_offset);
++			can_merge_run = can_apply_swizzle_opt && run_can_merge(i);
+ 		}
+ 
+ 		base = e ? e->base_expression : ID(0);
+@@ -12428,7 +12455,7 @@ string CompilerGLSL::build_composite_combiner(uint32_t return_type, const uint32
+ 		if (backend.swizzle_is_function)
+ 			subop += "()";
+ 
+-		if (!remove_duplicate_swizzle(subop))
++		if (!vector_type_can_swizzle(expression_type(base)) || !remove_duplicate_swizzle(subop))
+ 			remove_unity_swizzle(base, subop);
+ 		// Strips away redundant parens if we created them during component extraction.
+ 		strip_enclosed_expression(subop);
+@@ -13903,6 +13930,10 @@ void CompilerGLSL::emit_instruction(const Instruction &instruction)
+ 		if (!shuffle && has_extended_decoration(vec0, SPIRVCrossDecorationPhysicalTypePacked))
+ 			shuffle = true;
+ 
++		// Nor with a vector type which only exposes single components.
++		if (!shuffle && !vector_type_can_swizzle(type0))
++			shuffle = true;
++
+ 		string expr;
+ 		bool should_fwd, trivial_forward;
+ 
+@@ -17843,6 +17874,11 @@ bool CompilerGLSL::is_user_type_structured(uint32_t /*id*/) const
+ 	return false; // GLSL itself does not have structured user type, but HLSL does with StructuredBuffer and RWStructuredBuffer resources.
+ }
+ 
++bool CompilerGLSL::vector_type_can_swizzle(const SPIRType & /*type*/) const
++{
++	return true; // Every GLSL vector takes multi-component swizzles, but a backend may lower a vector to a type which does not.
++}
++
+ bool CompilerGLSL::check_atomic_image(uint32_t id)
+ {
+ 	auto &type = expression_type(id);
+diff --git a/spirv_glsl.hpp b/spirv_glsl.hpp
+index de0f61d2..6cb364c0 100644
+--- a/spirv_glsl.hpp
++++ b/spirv_glsl.hpp
+@@ -521,6 +521,8 @@ protected:
+ 
+ 	virtual bool is_user_type_structured(uint32_t id) const;
+ 
++	virtual bool vector_type_can_swizzle(const SPIRType &type) const;
++
+ 	void emit_copy_logical_type(uint32_t lhs_id, uint32_t lhs_type_id, uint32_t rhs_id, uint32_t rhs_type_id,
+ 	                            SmallVector<uint32_t> chain);
+ 
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 6d6e008e..89604dfe 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -466,6 +466,11 @@ bool CompilerMSL::builtin_translates_to_nonarray(BuiltIn builtin) const
+ 	return (builtin == BuiltInSampleMask);
+ }
+ 
++bool CompilerMSL::vector_type_can_swizzle(const SPIRType &type) const
++{
++	return !appgl_fp64_emulation_enabled_for_type(type);
++}
++
+ void CompilerMSL::build_implicit_builtins()
+ {
+ 	bool need_sample_pos = active_input_builtins.get(BuiltInSamplePosition);
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index 7023c86a..69fc036c 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1329,6 +1329,11 @@ protected:
+ 	// Returns true for BuiltInSampleMask because gl_SampleMask[] is an array in SPIR-V, but [[sample_mask]] is a scalar in Metal.
+ 	bool builtin_translates_to_nonarray(BuiltIn builtin) const override;
+ 
++	// Returns false for a df64 vector: it is a struct with one member per component (appgl_df64x4 alone adds the
++	// contiguous views xy, zw and xyz), so a swizzle such as foo.xyyx names nothing and the vector has to be
++	// rebuilt from single components.
++	bool vector_type_can_swizzle(const SPIRType &type) const override;
++
+ 	std::string bitcast_glsl_op(const SPIRType &result_type, const SPIRType &argument_type) override;
+ 	bool emit_complex_bitcast(uint32_t result_id, uint32_t id, uint32_t op0) override;
+ 	bool skip_argument(uint32_t id) const override;
+-- 
+2.50.1 (Apple Git-155)
+
