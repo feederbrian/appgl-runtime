@@ -5732,6 +5732,34 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
             if (col < 0 || col >= static_cast<int>(cols.size())) return 0.0;
             return realLane(cols[col], row);
         };
+    // Determinant of the 3x3 submatrix a 4x4 matrix keeps once skipRow and
+    // skipCol are removed.
+    auto matrixMinor3x3 =
+        [&](const std::vector<Value>& cols,
+            int skipRow, int skipCol) -> double {
+            std::array<int, 3> rows{};
+            std::array<int, 3> outCols{};
+            int rCount = 0;
+            int cCount = 0;
+            for (int r = 0; r < 4; ++r) {
+                if (r != skipRow) rows[rCount++] = r;
+            }
+            for (int c = 0; c < 4; ++c) {
+                if (c != skipCol) outCols[cCount++] = c;
+            }
+            const double a00 = matrixElement(cols, rows[0], outCols[0]);
+            const double a01 = matrixElement(cols, rows[0], outCols[1]);
+            const double a02 = matrixElement(cols, rows[0], outCols[2]);
+            const double a10 = matrixElement(cols, rows[1], outCols[0]);
+            const double a11 = matrixElement(cols, rows[1], outCols[1]);
+            const double a12 = matrixElement(cols, rows[1], outCols[2]);
+            const double a20 = matrixElement(cols, rows[2], outCols[0]);
+            const double a21 = matrixElement(cols, rows[2], outCols[1]);
+            const double a22 = matrixElement(cols, rows[2], outCols[2]);
+            return a00 * (a11 * a22 - a12 * a21) -
+                   a01 * (a10 * a22 - a12 * a20) +
+                   a02 * (a10 * a21 - a11 * a20);
+        };
     auto determinantFromColumns =
         [&](const std::vector<Value>& cols, int n) -> double {
             if (n == 2) {
@@ -5752,6 +5780,14 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                        a01 * (a10 * a22 - a12 * a20) +
                        a02 * (a10 * a21 - a11 * a20);
             }
+            if (n == 4) {
+                // Expansion along row 0; the cofactor sign alternates with
+                // the column.
+                return matrixElement(cols, 0, 0) * matrixMinor3x3(cols, 0, 0) -
+                       matrixElement(cols, 0, 1) * matrixMinor3x3(cols, 0, 1) +
+                       matrixElement(cols, 0, 2) * matrixMinor3x3(cols, 0, 2) -
+                       matrixElement(cols, 0, 3) * matrixMinor3x3(cols, 0, 3);
+            }
             return 0.0;
         };
     auto matrixCofactor =
@@ -5759,6 +5795,10 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
             int skipRow, int skipCol) -> double {
             if (n == 2) {
                 const double minor = matrixElement(cols, 1 - skipRow, 1 - skipCol);
+                return ((skipRow + skipCol) & 1) ? -minor : minor;
+            }
+            if (n == 4) {
+                const double minor = matrixMinor3x3(cols, skipRow, skipCol);
                 return ((skipRow + skipCol) & 1) ? -minor : minor;
             }
             std::array<int, 2> rows{};
@@ -9022,7 +9062,7 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                         break;
                     }
                     const int n = squareMatrixSizeForColumns(*cols);
-                    if (n < 2 || n > 3) {
+                    if (n < 2 || n > 4) {
                         bail("OpExtInst: unsupported matrix size");
                         break;
                     }
