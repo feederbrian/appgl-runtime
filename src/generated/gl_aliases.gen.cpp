@@ -1404,6 +1404,14 @@ extern "C" void APIENTRY glProgramParameteriEXT(GLuint program, GLenum pname, GL
     ::glProgramParameteri(program, pname, value);
 }
 
+extern "C" void APIENTRY glProgramUniform1dEXT(GLuint program, GLint location, GLdouble v0) {
+    ::glProgramUniform1d(program, location, v0);
+}
+
+extern "C" void APIENTRY glProgramUniform1dvEXT(GLuint program, GLint location, GLsizei count, const GLdouble *value) {
+    ::glProgramUniform1dv(program, location, count, value);
+}
+
 extern "C" void APIENTRY glProgramUniform1fEXT(GLuint program, GLint location, GLfloat v0) {
     ::glProgramUniform1f(program, location, v0);
 }
@@ -1426,6 +1434,14 @@ extern "C" void APIENTRY glProgramUniform1uiEXT(GLuint program, GLint location, 
 
 extern "C" void APIENTRY glProgramUniform1uivEXT(GLuint program, GLint location, GLsizei count, const GLuint *value) {
     ::glProgramUniform1uiv(program, location, count, value);
+}
+
+extern "C" void APIENTRY glProgramUniform2dEXT(GLuint program, GLint location, GLdouble v0, GLdouble v1) {
+    ::glProgramUniform2d(program, location, v0, v1);
+}
+
+extern "C" void APIENTRY glProgramUniform2dvEXT(GLuint program, GLint location, GLsizei count, const GLdouble *value) {
+    ::glProgramUniform2dv(program, location, count, value);
 }
 
 extern "C" void APIENTRY glProgramUniform2fEXT(GLuint program, GLint location, GLfloat v0, GLfloat v1) {
@@ -1452,6 +1468,14 @@ extern "C" void APIENTRY glProgramUniform2uivEXT(GLuint program, GLint location,
     ::glProgramUniform2uiv(program, location, count, value);
 }
 
+extern "C" void APIENTRY glProgramUniform3dEXT(GLuint program, GLint location, GLdouble v0, GLdouble v1, GLdouble v2) {
+    ::glProgramUniform3d(program, location, v0, v1, v2);
+}
+
+extern "C" void APIENTRY glProgramUniform3dvEXT(GLuint program, GLint location, GLsizei count, const GLdouble *value) {
+    ::glProgramUniform3dv(program, location, count, value);
+}
+
 extern "C" void APIENTRY glProgramUniform3fEXT(GLuint program, GLint location, GLfloat v0, GLfloat v1, GLfloat v2) {
     ::glProgramUniform3f(program, location, v0, v1, v2);
 }
@@ -1474,6 +1498,14 @@ extern "C" void APIENTRY glProgramUniform3uiEXT(GLuint program, GLint location, 
 
 extern "C" void APIENTRY glProgramUniform3uivEXT(GLuint program, GLint location, GLsizei count, const GLuint *value) {
     ::glProgramUniform3uiv(program, location, count, value);
+}
+
+extern "C" void APIENTRY glProgramUniform4dEXT(GLuint program, GLint location, GLdouble v0, GLdouble v1, GLdouble v2, GLdouble v3) {
+    ::glProgramUniform4d(program, location, v0, v1, v2, v3);
+}
+
+extern "C" void APIENTRY glProgramUniform4dvEXT(GLuint program, GLint location, GLsizei count, const GLdouble *value) {
+    ::glProgramUniform4dv(program, location, count, value);
 }
 
 extern "C" void APIENTRY glProgramUniform4fEXT(GLuint program, GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3) {
@@ -1500,36 +1532,72 @@ extern "C" void APIENTRY glProgramUniform4uivEXT(GLuint program, GLint location,
     ::glProgramUniform4uiv(program, location, count, value);
 }
 
+extern "C" void APIENTRY glProgramUniformMatrix2dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
+    ::glProgramUniformMatrix2dv(program, location, count, transpose, value);
+}
+
 extern "C" void APIENTRY glProgramUniformMatrix2fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
     ::glProgramUniformMatrix2fv(program, location, count, transpose, value);
+}
+
+extern "C" void APIENTRY glProgramUniformMatrix2x3dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
+    ::glProgramUniformMatrix2x3dv(program, location, count, transpose, value);
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix2x3fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
     ::glProgramUniformMatrix2x3fv(program, location, count, transpose, value);
 }
 
+extern "C" void APIENTRY glProgramUniformMatrix2x4dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
+    ::glProgramUniformMatrix2x4dv(program, location, count, transpose, value);
+}
+
 extern "C" void APIENTRY glProgramUniformMatrix2x4fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
     ::glProgramUniformMatrix2x4fv(program, location, count, transpose, value);
+}
+
+extern "C" void APIENTRY glProgramUniformMatrix3dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
+    ::glProgramUniformMatrix3dv(program, location, count, transpose, value);
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix3fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
     ::glProgramUniformMatrix3fv(program, location, count, transpose, value);
 }
 
+extern "C" void APIENTRY glProgramUniformMatrix3x2dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
+    ::glProgramUniformMatrix3x2dv(program, location, count, transpose, value);
+}
+
 extern "C" void APIENTRY glProgramUniformMatrix3x2fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
     ::glProgramUniformMatrix3x2fv(program, location, count, transpose, value);
+}
+
+extern "C" void APIENTRY glProgramUniformMatrix3x4dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
+    ::glProgramUniformMatrix3x4dv(program, location, count, transpose, value);
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix3x4fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
     ::glProgramUniformMatrix3x4fv(program, location, count, transpose, value);
 }
 
+extern "C" void APIENTRY glProgramUniformMatrix4dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
+    ::glProgramUniformMatrix4dv(program, location, count, transpose, value);
+}
+
 extern "C" void APIENTRY glProgramUniformMatrix4fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
     ::glProgramUniformMatrix4fv(program, location, count, transpose, value);
 }
 
+extern "C" void APIENTRY glProgramUniformMatrix4x2dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
+    ::glProgramUniformMatrix4x2dv(program, location, count, transpose, value);
+}
+
 extern "C" void APIENTRY glProgramUniformMatrix4x2fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {
     ::glProgramUniformMatrix4x2fv(program, location, count, transpose, value);
+}
+
+extern "C" void APIENTRY glProgramUniformMatrix4x3dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value) {
+    ::glProgramUniformMatrix4x3dv(program, location, count, transpose, value);
 }
 
 extern "C" void APIENTRY glProgramUniformMatrix4x3fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value) {

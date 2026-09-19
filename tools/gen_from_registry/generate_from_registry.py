@@ -97,6 +97,29 @@ EXTRA_ALIASES = [
     ("glGetNamedBufferParameterivEXT", "glGetNamedBufferParameteriv"),
     ("glGetNamedBufferSubDataEXT", "glGetNamedBufferSubData"),
     ("glNamedCopyBufferSubDataEXT", "glCopyNamedBufferSubData"),
+    # ARB_gpu_shader_fp64's EXT_direct_state_access interaction. gl.xml
+    # declares the <alias> for the float, int and uint glProgramUniform*EXT
+    # forms but omits it for the double ones. The extension defines them as
+    # the glUniform*d commands applied to the named program instead of the
+    # active one, which is the core glProgramUniform*d contract. Signatures
+    # are identical parameter-for-parameter.
+    ("glProgramUniform1dEXT", "glProgramUniform1d"),
+    ("glProgramUniform1dvEXT", "glProgramUniform1dv"),
+    ("glProgramUniform2dEXT", "glProgramUniform2d"),
+    ("glProgramUniform2dvEXT", "glProgramUniform2dv"),
+    ("glProgramUniform3dEXT", "glProgramUniform3d"),
+    ("glProgramUniform3dvEXT", "glProgramUniform3dv"),
+    ("glProgramUniform4dEXT", "glProgramUniform4d"),
+    ("glProgramUniform4dvEXT", "glProgramUniform4dv"),
+    ("glProgramUniformMatrix2dvEXT", "glProgramUniformMatrix2dv"),
+    ("glProgramUniformMatrix2x3dvEXT", "glProgramUniformMatrix2x3dv"),
+    ("glProgramUniformMatrix2x4dvEXT", "glProgramUniformMatrix2x4dv"),
+    ("glProgramUniformMatrix3dvEXT", "glProgramUniformMatrix3dv"),
+    ("glProgramUniformMatrix3x2dvEXT", "glProgramUniformMatrix3x2dv"),
+    ("glProgramUniformMatrix3x4dvEXT", "glProgramUniformMatrix3x4dv"),
+    ("glProgramUniformMatrix4dvEXT", "glProgramUniformMatrix4dv"),
+    ("glProgramUniformMatrix4x2dvEXT", "glProgramUniformMatrix4x2dv"),
+    ("glProgramUniformMatrix4x3dvEXT", "glProgramUniformMatrix4x3dv"),
 ]
 
 # Extension commands whose names aren't reachable through the core-
@@ -325,6 +348,8 @@ MANUAL_EXTENSION_COMMANDS = [
     ("glVertexArrayVertexAttribOffsetEXT", "void",
      "GLuint vaobj, GLuint buffer, GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride, GLintptr offset"),
     ("glVertexArrayVertexAttribIOffsetEXT", "void",
+     "GLuint vaobj, GLuint buffer, GLuint index, GLint size, GLenum type, GLsizei stride, GLintptr offset"),
+    ("glVertexArrayVertexAttribLOffsetEXT", "void",
      "GLuint vaobj, GLuint buffer, GLuint index, GLint size, GLenum type, GLsizei stride, GLintptr offset"),
     ("glEnableVertexArrayEXT", "void", "GLuint vaobj, GLenum array"),
     ("glDisableVertexArrayEXT", "void", "GLuint vaobj, GLenum array"),

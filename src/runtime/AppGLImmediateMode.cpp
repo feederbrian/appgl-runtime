@@ -553,6 +553,14 @@ void setVertexArrayTexCoordOffset(GLuint vaobj,
         GL_TEXTURE_COORD_ARRAY, size, type, stride, offsetAsPointer(offset));
 }
 
+// Which glVertexAttrib*Pointer family a named-VAO attrib offset command
+// stands in for.
+enum class VertexArrayAttribPointerKind {
+    Float,
+    Integer,
+    Long,
+};
+
 void setVertexArrayAttribOffset(GLuint vaobj,
                                 GLuint buffer,
                                 GLuint index,
@@ -561,7 +569,7 @@ void setVertexArrayAttribOffset(GLuint vaobj,
                                 GLboolean normalized,
                                 GLsizei stride,
                                 GLintptr offset,
-                                bool integer) {
+                                VertexArrayAttribPointerKind kind) {
     auto* context = immediateContext();
     if (context == nullptr) {
         return;
@@ -573,12 +581,19 @@ void setVertexArrayAttribOffset(GLuint vaobj,
     if (!context->bindBuffer(GL_ARRAY_BUFFER, buffer)) {
         return;
     }
-    if (integer) {
-        (void)context->vertexAttribIPointer(
-            index, size, type, stride, offsetAsPointer(offset));
-    } else {
-        (void)context->vertexAttribPointer(
-            index, size, type, normalized, stride, offsetAsPointer(offset));
+    switch (kind) {
+        case VertexArrayAttribPointerKind::Integer:
+            (void)context->vertexAttribIPointer(
+                index, size, type, stride, offsetAsPointer(offset));
+            break;
+        case VertexArrayAttribPointerKind::Long:
+            (void)context->vertexAttribLPointer(
+                index, size, type, stride, offsetAsPointer(offset));
+            break;
+        case VertexArrayAttribPointerKind::Float:
+            (void)context->vertexAttribPointer(
+                index, size, type, normalized, stride, offsetAsPointer(offset));
+            break;
     }
 }
 
@@ -1442,14 +1457,24 @@ extern "C" void APIENTRY glVertexArrayVertexAttribOffsetEXT(
     GLuint vaobj, GLuint buffer, GLuint index, GLint size, GLenum type,
     GLboolean normalized, GLsizei stride, GLintptr offset) {
     setVertexArrayAttribOffset(
-        vaobj, buffer, index, size, type, normalized, stride, offset, false);
+        vaobj, buffer, index, size, type, normalized, stride, offset,
+        VertexArrayAttribPointerKind::Float);
 }
 
 extern "C" void APIENTRY glVertexArrayVertexAttribIOffsetEXT(
     GLuint vaobj, GLuint buffer, GLuint index, GLint size, GLenum type,
     GLsizei stride, GLintptr offset) {
     setVertexArrayAttribOffset(
-        vaobj, buffer, index, size, type, GL_FALSE, stride, offset, true);
+        vaobj, buffer, index, size, type, GL_FALSE, stride, offset,
+        VertexArrayAttribPointerKind::Integer);
+}
+
+extern "C" void APIENTRY glVertexArrayVertexAttribLOffsetEXT(
+    GLuint vaobj, GLuint buffer, GLuint index, GLint size, GLenum type,
+    GLsizei stride, GLintptr offset) {
+    setVertexArrayAttribOffset(
+        vaobj, buffer, index, size, type, GL_FALSE, stride, offset,
+        VertexArrayAttribPointerKind::Long);
 }
 
 extern "C" void APIENTRY glEnableVertexArrayEXT(GLuint vaobj, GLenum array) {

@@ -339,38 +339,55 @@ void APIENTRY glPrioritizeTexturesEXT(GLsizei n, const GLuint *textures, const G
 void APIENTRY glProgramBinaryOES(GLuint program, GLenum binaryFormat, const void *binary, GLsizei length);
 void APIENTRY glProgramParameteriARB(GLuint program, GLenum pname, GLint value);
 void APIENTRY glProgramParameteriEXT(GLuint program, GLenum pname, GLint value);
+void APIENTRY glProgramUniform1dEXT(GLuint program, GLint location, GLdouble v0);
+void APIENTRY glProgramUniform1dvEXT(GLuint program, GLint location, GLsizei count, const GLdouble *value);
 void APIENTRY glProgramUniform1fEXT(GLuint program, GLint location, GLfloat v0);
 void APIENTRY glProgramUniform1fvEXT(GLuint program, GLint location, GLsizei count, const GLfloat *value);
 void APIENTRY glProgramUniform1iEXT(GLuint program, GLint location, GLint v0);
 void APIENTRY glProgramUniform1ivEXT(GLuint program, GLint location, GLsizei count, const GLint *value);
 void APIENTRY glProgramUniform1uiEXT(GLuint program, GLint location, GLuint v0);
 void APIENTRY glProgramUniform1uivEXT(GLuint program, GLint location, GLsizei count, const GLuint *value);
+void APIENTRY glProgramUniform2dEXT(GLuint program, GLint location, GLdouble v0, GLdouble v1);
+void APIENTRY glProgramUniform2dvEXT(GLuint program, GLint location, GLsizei count, const GLdouble *value);
 void APIENTRY glProgramUniform2fEXT(GLuint program, GLint location, GLfloat v0, GLfloat v1);
 void APIENTRY glProgramUniform2fvEXT(GLuint program, GLint location, GLsizei count, const GLfloat *value);
 void APIENTRY glProgramUniform2iEXT(GLuint program, GLint location, GLint v0, GLint v1);
 void APIENTRY glProgramUniform2ivEXT(GLuint program, GLint location, GLsizei count, const GLint *value);
 void APIENTRY glProgramUniform2uiEXT(GLuint program, GLint location, GLuint v0, GLuint v1);
 void APIENTRY glProgramUniform2uivEXT(GLuint program, GLint location, GLsizei count, const GLuint *value);
+void APIENTRY glProgramUniform3dEXT(GLuint program, GLint location, GLdouble v0, GLdouble v1, GLdouble v2);
+void APIENTRY glProgramUniform3dvEXT(GLuint program, GLint location, GLsizei count, const GLdouble *value);
 void APIENTRY glProgramUniform3fEXT(GLuint program, GLint location, GLfloat v0, GLfloat v1, GLfloat v2);
 void APIENTRY glProgramUniform3fvEXT(GLuint program, GLint location, GLsizei count, const GLfloat *value);
 void APIENTRY glProgramUniform3iEXT(GLuint program, GLint location, GLint v0, GLint v1, GLint v2);
 void APIENTRY glProgramUniform3ivEXT(GLuint program, GLint location, GLsizei count, const GLint *value);
 void APIENTRY glProgramUniform3uiEXT(GLuint program, GLint location, GLuint v0, GLuint v1, GLuint v2);
 void APIENTRY glProgramUniform3uivEXT(GLuint program, GLint location, GLsizei count, const GLuint *value);
+void APIENTRY glProgramUniform4dEXT(GLuint program, GLint location, GLdouble v0, GLdouble v1, GLdouble v2, GLdouble v3);
+void APIENTRY glProgramUniform4dvEXT(GLuint program, GLint location, GLsizei count, const GLdouble *value);
 void APIENTRY glProgramUniform4fEXT(GLuint program, GLint location, GLfloat v0, GLfloat v1, GLfloat v2, GLfloat v3);
 void APIENTRY glProgramUniform4fvEXT(GLuint program, GLint location, GLsizei count, const GLfloat *value);
 void APIENTRY glProgramUniform4iEXT(GLuint program, GLint location, GLint v0, GLint v1, GLint v2, GLint v3);
 void APIENTRY glProgramUniform4ivEXT(GLuint program, GLint location, GLsizei count, const GLint *value);
 void APIENTRY glProgramUniform4uiEXT(GLuint program, GLint location, GLuint v0, GLuint v1, GLuint v2, GLuint v3);
 void APIENTRY glProgramUniform4uivEXT(GLuint program, GLint location, GLsizei count, const GLuint *value);
+void APIENTRY glProgramUniformMatrix2dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value);
 void APIENTRY glProgramUniformMatrix2fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value);
+void APIENTRY glProgramUniformMatrix2x3dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value);
 void APIENTRY glProgramUniformMatrix2x3fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value);
+void APIENTRY glProgramUniformMatrix2x4dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value);
 void APIENTRY glProgramUniformMatrix2x4fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value);
+void APIENTRY glProgramUniformMatrix3dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value);
 void APIENTRY glProgramUniformMatrix3fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value);
+void APIENTRY glProgramUniformMatrix3x2dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value);
 void APIENTRY glProgramUniformMatrix3x2fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value);
+void APIENTRY glProgramUniformMatrix3x4dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value);
 void APIENTRY glProgramUniformMatrix3x4fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value);
+void APIENTRY glProgramUniformMatrix4dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value);
 void APIENTRY glProgramUniformMatrix4fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value);
+void APIENTRY glProgramUniformMatrix4x2dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value);
 void APIENTRY glProgramUniformMatrix4x2fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value);
+void APIENTRY glProgramUniformMatrix4x3dvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLdouble *value);
 void APIENTRY glProgramUniformMatrix4x3fvEXT(GLuint program, GLint location, GLsizei count, GLboolean transpose, const GLfloat *value);
 void APIENTRY glProvokingVertexEXT(GLenum mode);
 void APIENTRY glPushDebugGroupKHR(GLenum source, GLuint id, GLsizei length, const GLchar *message);
@@ -1095,6 +1112,7 @@ void APIENTRY glVertexArrayFogCoordOffsetEXT(GLuint vaobj, GLuint buffer, GLenum
 void APIENTRY glVertexArraySecondaryColorOffsetEXT(GLuint vaobj, GLuint buffer, GLint size, GLenum type, GLsizei stride, GLintptr offset);
 void APIENTRY glVertexArrayVertexAttribOffsetEXT(GLuint vaobj, GLuint buffer, GLuint index, GLint size, GLenum type, GLboolean normalized, GLsizei stride, GLintptr offset);
 void APIENTRY glVertexArrayVertexAttribIOffsetEXT(GLuint vaobj, GLuint buffer, GLuint index, GLint size, GLenum type, GLsizei stride, GLintptr offset);
+void APIENTRY glVertexArrayVertexAttribLOffsetEXT(GLuint vaobj, GLuint buffer, GLuint index, GLint size, GLenum type, GLsizei stride, GLintptr offset);
 void APIENTRY glEnableVertexArrayEXT(GLuint vaobj, GLenum array);
 void APIENTRY glDisableVertexArrayEXT(GLuint vaobj, GLenum array);
 void APIENTRY glEnableVertexArrayAttribEXT(GLuint vaobj, GLuint index);
@@ -2259,7 +2277,9 @@ const ProcEntry kProcTable[] = {
     {"glProgramParameteriARB", reinterpret_cast<AppGLProc>(&::glProgramParameteriARB)},
     {"glProgramParameteriEXT", reinterpret_cast<AppGLProc>(&::glProgramParameteriEXT)},
     {"glProgramUniform1d", reinterpret_cast<AppGLProc>(&::glProgramUniform1d)},
+    {"glProgramUniform1dEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform1dEXT)},
     {"glProgramUniform1dv", reinterpret_cast<AppGLProc>(&::glProgramUniform1dv)},
+    {"glProgramUniform1dvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform1dvEXT)},
     {"glProgramUniform1f", reinterpret_cast<AppGLProc>(&::glProgramUniform1f)},
     {"glProgramUniform1fEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform1fEXT)},
     {"glProgramUniform1fv", reinterpret_cast<AppGLProc>(&::glProgramUniform1fv)},
@@ -2273,7 +2293,9 @@ const ProcEntry kProcTable[] = {
     {"glProgramUniform1uiv", reinterpret_cast<AppGLProc>(&::glProgramUniform1uiv)},
     {"glProgramUniform1uivEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform1uivEXT)},
     {"glProgramUniform2d", reinterpret_cast<AppGLProc>(&::glProgramUniform2d)},
+    {"glProgramUniform2dEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform2dEXT)},
     {"glProgramUniform2dv", reinterpret_cast<AppGLProc>(&::glProgramUniform2dv)},
+    {"glProgramUniform2dvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform2dvEXT)},
     {"glProgramUniform2f", reinterpret_cast<AppGLProc>(&::glProgramUniform2f)},
     {"glProgramUniform2fEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform2fEXT)},
     {"glProgramUniform2fv", reinterpret_cast<AppGLProc>(&::glProgramUniform2fv)},
@@ -2287,7 +2309,9 @@ const ProcEntry kProcTable[] = {
     {"glProgramUniform2uiv", reinterpret_cast<AppGLProc>(&::glProgramUniform2uiv)},
     {"glProgramUniform2uivEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform2uivEXT)},
     {"glProgramUniform3d", reinterpret_cast<AppGLProc>(&::glProgramUniform3d)},
+    {"glProgramUniform3dEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform3dEXT)},
     {"glProgramUniform3dv", reinterpret_cast<AppGLProc>(&::glProgramUniform3dv)},
+    {"glProgramUniform3dvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform3dvEXT)},
     {"glProgramUniform3f", reinterpret_cast<AppGLProc>(&::glProgramUniform3f)},
     {"glProgramUniform3fEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform3fEXT)},
     {"glProgramUniform3fv", reinterpret_cast<AppGLProc>(&::glProgramUniform3fv)},
@@ -2301,7 +2325,9 @@ const ProcEntry kProcTable[] = {
     {"glProgramUniform3uiv", reinterpret_cast<AppGLProc>(&::glProgramUniform3uiv)},
     {"glProgramUniform3uivEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform3uivEXT)},
     {"glProgramUniform4d", reinterpret_cast<AppGLProc>(&::glProgramUniform4d)},
+    {"glProgramUniform4dEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform4dEXT)},
     {"glProgramUniform4dv", reinterpret_cast<AppGLProc>(&::glProgramUniform4dv)},
+    {"glProgramUniform4dvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform4dvEXT)},
     {"glProgramUniform4f", reinterpret_cast<AppGLProc>(&::glProgramUniform4f)},
     {"glProgramUniform4fEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform4fEXT)},
     {"glProgramUniform4fv", reinterpret_cast<AppGLProc>(&::glProgramUniform4fv)},
@@ -2315,30 +2341,39 @@ const ProcEntry kProcTable[] = {
     {"glProgramUniform4uiv", reinterpret_cast<AppGLProc>(&::glProgramUniform4uiv)},
     {"glProgramUniform4uivEXT", reinterpret_cast<AppGLProc>(&::glProgramUniform4uivEXT)},
     {"glProgramUniformMatrix2dv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix2dv)},
+    {"glProgramUniformMatrix2dvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix2dvEXT)},
     {"glProgramUniformMatrix2fv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix2fv)},
     {"glProgramUniformMatrix2fvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix2fvEXT)},
     {"glProgramUniformMatrix2x3dv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix2x3dv)},
+    {"glProgramUniformMatrix2x3dvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix2x3dvEXT)},
     {"glProgramUniformMatrix2x3fv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix2x3fv)},
     {"glProgramUniformMatrix2x3fvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix2x3fvEXT)},
     {"glProgramUniformMatrix2x4dv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix2x4dv)},
+    {"glProgramUniformMatrix2x4dvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix2x4dvEXT)},
     {"glProgramUniformMatrix2x4fv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix2x4fv)},
     {"glProgramUniformMatrix2x4fvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix2x4fvEXT)},
     {"glProgramUniformMatrix3dv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix3dv)},
+    {"glProgramUniformMatrix3dvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix3dvEXT)},
     {"glProgramUniformMatrix3fv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix3fv)},
     {"glProgramUniformMatrix3fvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix3fvEXT)},
     {"glProgramUniformMatrix3x2dv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix3x2dv)},
+    {"glProgramUniformMatrix3x2dvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix3x2dvEXT)},
     {"glProgramUniformMatrix3x2fv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix3x2fv)},
     {"glProgramUniformMatrix3x2fvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix3x2fvEXT)},
     {"glProgramUniformMatrix3x4dv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix3x4dv)},
+    {"glProgramUniformMatrix3x4dvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix3x4dvEXT)},
     {"glProgramUniformMatrix3x4fv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix3x4fv)},
     {"glProgramUniformMatrix3x4fvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix3x4fvEXT)},
     {"glProgramUniformMatrix4dv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix4dv)},
+    {"glProgramUniformMatrix4dvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix4dvEXT)},
     {"glProgramUniformMatrix4fv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix4fv)},
     {"glProgramUniformMatrix4fvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix4fvEXT)},
     {"glProgramUniformMatrix4x2dv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix4x2dv)},
+    {"glProgramUniformMatrix4x2dvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix4x2dvEXT)},
     {"glProgramUniformMatrix4x2fv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix4x2fv)},
     {"glProgramUniformMatrix4x2fvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix4x2fvEXT)},
     {"glProgramUniformMatrix4x3dv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix4x3dv)},
+    {"glProgramUniformMatrix4x3dvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix4x3dvEXT)},
     {"glProgramUniformMatrix4x3fv", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix4x3fv)},
     {"glProgramUniformMatrix4x3fvEXT", reinterpret_cast<AppGLProc>(&::glProgramUniformMatrix4x3fvEXT)},
     {"glProvokingVertex", reinterpret_cast<AppGLProc>(&::glProvokingVertex)},
@@ -2746,6 +2781,7 @@ const ProcEntry kProcTable[] = {
     {"glVertexArrayTexCoordOffsetEXT", reinterpret_cast<AppGLProc>(&::glVertexArrayTexCoordOffsetEXT)},
     {"glVertexArrayVertexAttribDivisorEXT", reinterpret_cast<AppGLProc>(&::glVertexArrayVertexAttribDivisorEXT)},
     {"glVertexArrayVertexAttribIOffsetEXT", reinterpret_cast<AppGLProc>(&::glVertexArrayVertexAttribIOffsetEXT)},
+    {"glVertexArrayVertexAttribLOffsetEXT", reinterpret_cast<AppGLProc>(&::glVertexArrayVertexAttribLOffsetEXT)},
     {"glVertexArrayVertexAttribOffsetEXT", reinterpret_cast<AppGLProc>(&::glVertexArrayVertexAttribOffsetEXT)},
     {"glVertexArrayVertexBuffer", reinterpret_cast<AppGLProc>(&::glVertexArrayVertexBuffer)},
     {"glVertexArrayVertexBuffers", reinterpret_cast<AppGLProc>(&::glVertexArrayVertexBuffers)},
