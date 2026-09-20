@@ -1461,8 +1461,11 @@ std::vector<Fp64StageField> rewriteFp64StageStructFields(
         newLocn[idx] = loc;
         cursor = loc + width;
         if (width == 2) anyWide = true;
-        // Metal user-location budget: bail to the float transport for wide
-        // fields rather than emit an out-of-range location.
+        // Conservative cap on the renumbered layout, not a Metal limit. Every
+        // stage field advances the cursor; past the cap no wide field is
+        // split and they all take the float transport at their original
+        // locations. Narrow fields keep their own transport and can sit at
+        // higher locations than this.
         if (cursor > 31) {
             anyWide = false;
             break;
@@ -1581,10 +1584,11 @@ bool rewriteVertexFp64StageOutputTransport(std::string& msl, bool widen) {
         return true;
     }
 
-    // SPIRV-Cross stores a dvec2 varying component by component --
-    // `out.dv1.x = <appgl_df64>;` -- not as one whole-field assignment. The
-    // whole-field rewrite below never matches those, so the df64 lands in a
-    // uint slot of the widened uint4 and the vertex library fails to compile
+    // SPIRV-Cross keeps a store the shader makes into one component of a
+    // double vector varying as it was written -- `out.dv1.x = <appgl_df64>;`
+    // -- not as one whole-field assignment. The whole-field rewrite below
+    // never matches those. Under the word transport the df64 lands in a uint
+    // slot of the widened uint4 and the vertex library fails to compile
     // ("assigning to 'unsigned int' from incompatible type 'appgl_df64'"),
     // which drops every draw. Component i of a df64x2 occupies words 2i,2i+1.
     for (const auto& field : fields) {
@@ -1623,6 +1627,74 @@ bool rewriteVertexFp64StageOutputTransport(std::string& msl, bool widen) {
                     lhs + "appgl_df64_words(" + rhs + ")";
                 msl.replace(pos, semi - pos, rep);
                 pos = pos + rep.size();
+            }
+        }
+    }
+
+    // The float transport has the same hole. A double vector field that
+    // became float2/float3/float4 (widening off, or a wide field that was not
+    // split) still receives `out.dv1.x = <appgl_df64>;`, which assigns an
+    // appgl_df64 to a float ("assigning to 'float' from incompatible type
+    // 'appgl_df64'") and fails the vertex library the same way. Component i
+    // stays component i; only the stored value is narrowed.
+    //
+    // `out` has to be the whole identifier wherever it is looked for: a local
+    // whose name ends in "out", or a member called out, is another object and
+    // keeps its df64 type.
+    auto stageOutAt = [](const std::string& text, std::size_t at) {
+        return at == 0 ||
+               (!isIdentifierChar(text[at - 1]) && text[at - 1] != '.');
+    };
+    for (const auto& field : fields) {
+        if (field.twoField ||
+            (field.transportType != "float2" &&
+             field.transportType != "float3" &&
+             field.transportType != "float4")) {
+            continue;
+        }
+        static const char* kComp[4] = {"x", "y", "z", "w"};
+        const int compCount = field.typeName == "appgl_df64x2"
+            ? 2
+            : (field.typeName == "appgl_df64x3" ? 3 : 4);
+        for (int i = 0; i < compCount; ++i) {
+            const std::string needle =
+                "out." + field.name + "." + kComp[i] + " = ";
+            std::size_t pos = bodyOpen + 1;
+            while ((pos = msl.find(needle, pos)) != std::string::npos) {
+                const std::size_t rhsStart = pos + needle.size();
+                if (!stageOutAt(msl, pos)) {
+                    pos = rhsStart;
+                    continue;
+                }
+                const std::size_t semi = msl.find(';', rhsStart);
+                if (semi == std::string::npos) {
+                    break;
+                }
+                const std::string rhs = msl.substr(rhsStart, semi - rhsStart);
+                // A value read back from the stage-out struct already has the
+                // transport's type: `out.b.x = out.a.x;` copies a float and
+                // compiles as it stands, and wrapping it would not. The read
+                // can sit anywhere in the value -- a select such as
+                // `appgl_df64_lt(p, q) ? out.a.y : out.a.x` is a float as
+                // well -- so a store whose value mentions the struct is left
+                // alone. That includes df64 arithmetic on a read-back
+                // (`v.y += d`), which stays the compile error it is today.
+                bool readsStageOut = false;
+                for (std::size_t at = rhs.find("out.");
+                     at != std::string::npos; at = rhs.find("out.", at + 4)) {
+                    if (stageOutAt(rhs, at)) {
+                        readsStageOut = true;
+                        break;
+                    }
+                }
+                if (readsStageOut) {
+                    pos = semi;
+                    continue;
+                }
+                const std::string replacement =
+                    "appgl_df64_to_float(" + rhs + ")";
+                msl.replace(rhsStart, semi - rhsStart, replacement);
+                pos = rhsStart + replacement.size();
             }
         }
     }
