@@ -834,10 +834,12 @@ struct GLShaderDeclaration {
     // and the AlphaDiscard branch discards every pixel (black screen).
     // The scanner populates whichever of these three vectors matches the base
     // scalar type of `type`; all three are empty when no initializer is present,
-    // in which case linkProgram falls back to zero-seeding.
+    // in which case linkProgram falls back to zero-seeding. A double-precision
+    // uniform keeps its literals as doubles so the seed is exact.
     std::vector<GLfloat> defaultFloats;
     std::vector<GLint>   defaultInts;
     std::vector<GLuint>  defaultUints;
+    std::vector<GLdouble> defaultDoubles;
 };
 
 struct GLShaderObject {
@@ -927,6 +929,7 @@ struct GLProgramUniformInfo {
     std::vector<GLfloat> defaultFloats;
     std::vector<GLint>   defaultInts;
     std::vector<GLuint>  defaultUints;
+    std::vector<GLdouble> defaultDoubles;
 };
 
 struct GLProgramAttributeInfo {

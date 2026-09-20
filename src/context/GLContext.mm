@@ -46270,6 +46270,9 @@ void appendDeclarationsAsUniforms(
             if (existing->defaultUints.empty() && !decl.defaultUints.empty()) {
                 existing->defaultUints = decl.defaultUints;
             }
+            if (existing->defaultDoubles.empty() && !decl.defaultDoubles.empty()) {
+                existing->defaultDoubles = decl.defaultDoubles;
+            }
             // RC-D06 / RC-D08: if the second stage carries an explicit
             // location or binding that the first stage lacked, adopt it.
             if (existing->explicitLocation < 0 && decl.explicitLocation >= 0) {
@@ -46318,6 +46321,7 @@ void appendDeclarationsAsUniforms(
         info.defaultFloats = decl.defaultFloats;
         info.defaultInts = decl.defaultInts;
         info.defaultUints = decl.defaultUints;
+        info.defaultDoubles = decl.defaultDoubles;
         out.push_back(std::move(info));
     }
 }
@@ -48176,6 +48180,43 @@ std::string rewriteUnsizedUniformArrayInitializersForSpirv(const std::string& in
         skipGlslWs(out, q);
         if (q >= out.size() || out[q] != '=') {
             p = q;
+            continue;
+        }
+        // A brace list -- `= { a, b, c }` -- has no constructor call whose
+        // arguments could be counted, and its first element may itself be a
+        // call; count its top-level elements directly.
+        std::size_t braceOpen = q + 1;
+        skipGlslWs(out, braceOpen);
+        if (braceOpen < out.size() && out[braceOpen] == '{') {
+            const std::size_t braceSemi = out.find(';', braceOpen);
+            const std::size_t braceClose = findMatchingDelimiter(out, braceOpen, '{', '}');
+            if (braceSemi == std::string::npos ||
+                braceClose == std::string::npos ||
+                braceClose > braceSemi) {
+                p = q + 1;
+                continue;
+            }
+            int depth = 0;
+            int count = 0;
+            bool sawElement = false;
+            for (std::size_t i = braceOpen + 1; i < braceClose; ++i) {
+                const char c = out[i];
+                if (c == '(' || c == '[' || c == '{') ++depth;
+                else if (c == ')' || c == ']' || c == '}') --depth;
+                else if (c == ',' && depth == 0) {
+                    if (sawElement) ++count;
+                    sawElement = false;
+                } else if (!std::isspace(static_cast<unsigned char>(c))) {
+                    sawElement = true;
+                }
+            }
+            if (sawElement) ++count;
+            if (count == 0) {
+                p = braceClose + 1;
+                continue;
+            }
+            out.insert(bracketOpen + 1, std::to_string(count));
+            p = braceClose + 1 + std::to_string(count).size();
             continue;
         }
         const std::size_t semi = out.find(';', q + 1);

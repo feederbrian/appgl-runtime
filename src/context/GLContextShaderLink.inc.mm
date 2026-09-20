@@ -2979,9 +2979,25 @@ bool GLContext::linkProgram(GLuint program) {
                 case GL_DOUBLE_MAT3x4:
                 case GL_DOUBLE_MAT4x2:
                 case GL_DOUBLE_MAT4x3:
-                    value.doubles.assign(componentCount, 0.0);
-                    value.floats.assign(componentCount, 0.0f);
-                    value.df64TransportWords.assign(componentCount * 2u, 0u);
+                    if (uniform.defaultDoubles.size() == componentCount) {
+                        // The three views are kept together: a later partial
+                        // array write rebuilds the floats and transport words
+                        // from `doubles`.
+                        value.doubles = uniform.defaultDoubles;
+                        value.floats.resize(componentCount);
+                        value.df64TransportWords.resize(componentCount * 2u);
+                        for (std::size_t i = 0; i < componentCount; ++i) {
+                            const double d = value.doubles[i];
+                            value.floats[i] = static_cast<GLfloat>(d);
+                            const auto words = extensions::fp64::encodeDoubleToDf64Transport(d);
+                            value.df64TransportWords[i * 2u] = words.hi;
+                            value.df64TransportWords[i * 2u + 1u] = words.lo;
+                        }
+                    } else {
+                        value.doubles.assign(componentCount, 0.0);
+                        value.floats.assign(componentCount, 0.0f);
+                        value.df64TransportWords.assign(componentCount * 2u, 0u);
+                    }
                     break;
                 default:
                     if (uniform.defaultFloats.size() == componentCount) {

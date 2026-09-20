@@ -376,7 +376,7 @@ LayoutQualifiers extractLayoutQualifiers(std::vector<std::string>& tokens) {
 // `uniform sampler2D tex = 0;` style initializer (if we ever saw one) would
 // be interpreted as a texture-unit index, matching how glUniform1i sets
 // sampler uniforms in practice.
-enum class UniformScalarKind { Float, Int, UInt };
+enum class UniformScalarKind { Float, Int, UInt, Double };
 
 bool matrixShape(GLenum type, GLint& cols, GLint& rows) {
     switch (type) {
@@ -446,6 +446,20 @@ UniformScalarKind scalarKindForType(GLenum type) {
         case GL_FLOAT_MAT4x2:
         case GL_FLOAT_MAT4x3:
             return UniformScalarKind::Float;
+        case GL_DOUBLE:
+        case GL_DOUBLE_VEC2:
+        case GL_DOUBLE_VEC3:
+        case GL_DOUBLE_VEC4:
+        case GL_DOUBLE_MAT2:
+        case GL_DOUBLE_MAT3:
+        case GL_DOUBLE_MAT4:
+        case GL_DOUBLE_MAT2x3:
+        case GL_DOUBLE_MAT2x4:
+        case GL_DOUBLE_MAT3x2:
+        case GL_DOUBLE_MAT3x4:
+        case GL_DOUBLE_MAT4x2:
+        case GL_DOUBLE_MAT4x3:
+            return UniformScalarKind::Double;
         case GL_UNSIGNED_INT:
         case GL_UNSIGNED_INT_VEC2:
         case GL_UNSIGNED_INT_VEC3:
@@ -786,6 +800,10 @@ void parseDefaultInitializer(
             for (double v : values) {
                 out.defaultUints.push_back(lowWord(v));
             }
+            break;
+        case UniformScalarKind::Double:
+            // The literal was parsed as a double; keep every bit of it.
+            out.defaultDoubles.assign(values.begin(), values.end());
             break;
     }
 }
@@ -1309,14 +1327,16 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
                 ++pos; // skip ']'
             }
         }
-        // Skip initializer = expr (respecting nested parens).
+        // Skip initializer = expr (respecting nested parens, brackets and
+        // brace lists: a comma inside `{ 0, 1 }` separates elements, not
+        // declarators).
         if (pos < tokens.size() && tokens[pos] == "=") {
             ++pos;
             std::size_t depth = 0;
             while (pos < tokens.size()) {
-                if (tokens[pos] == "(") {
+                if (tokens[pos] == "(" || tokens[pos] == "[" || tokens[pos] == "{") {
                     ++depth;
-                } else if (tokens[pos] == ")") {
+                } else if (tokens[pos] == ")" || tokens[pos] == "]" || tokens[pos] == "}") {
                     if (depth > 0) --depth;
                 } else if (tokens[pos] == "," && depth == 0) {
                     break;
@@ -1368,9 +1388,9 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
                 ++pos;
                 std::size_t depth = 0;
                 while (pos < tokens.size()) {
-                    if (tokens[pos] == "(") {
+                    if (tokens[pos] == "(" || tokens[pos] == "[" || tokens[pos] == "{") {
                         ++depth;
-                    } else if (tokens[pos] == ")") {
+                    } else if (tokens[pos] == ")" || tokens[pos] == "]" || tokens[pos] == "}") {
                         if (depth > 0) --depth;
                     } else if (tokens[pos] == "," && depth == 0) {
                         break;
