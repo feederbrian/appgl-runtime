@@ -233,6 +233,14 @@ struct AccessChainResult {
     bool isUniformBuffer = false;
     bool hasMatrixStride = false;
     std::uint32_t matrixStride = 0;
+    // Uniform-block roots only: the matrix (or array of matrices) the chain
+    // ended in, or selected a column of, is laid out row_major. MatrixStride
+    // is then the distance between rows, not between columns.
+    bool rowMajor = false;
+    // Non-zero when the leaf is a column of a row_major matrix: the column's
+    // components sit one MatrixStride apart in the buffer instead of back
+    // to back.
+    std::uint32_t componentStride = 0;
 };
 
 // ─── UBO array dispatch (Sprint 17 Day 4+ BONUS-2) ──────────────────

@@ -1689,12 +1689,17 @@ private:
     // immutable per GL spec; no store counterpart. leafTypeId
     // determines scalar/vec layout (std140 default; extends to
     // std430 in Phase 4 if surfaced). Sister to loadFromSSBO.
+    // componentStride, when non-zero, is the byte distance between the
+    // components of a float vector leaf (a column of a row_major matrix).
+    // rowMajor reads a whole matrix as rows one matrixStride apart.
     Value loadFromUBO(std::uint32_t binding, std::uint32_t byteOffset,
-                      std::uint32_t leafTypeId);
+                      std::uint32_t leafTypeId,
+                      std::uint32_t componentStride = 0);
     std::vector<Value> loadMatrixColumnsFromUBO(std::uint32_t binding,
                                                 std::uint32_t byteOffset,
                                                 std::uint32_t matrixTypeId,
-                                                std::uint32_t matrixStride);
+                                                std::uint32_t matrixStride,
+                                                bool rowMajor = false);
 
     // Apply GLSL.std.450 extended instruction.
     Value evalExtInst(std::uint32_t glslOp, const std::uint32_t* operands,
@@ -1718,9 +1723,40 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
                                                   std::uint32_t nIndices) {
     AccessChainResult r;
     auto vIt = module_.variables.find(base);
+    // A base that is itself an access-chain result (glslang emits these when
+    // it copies an aggregate member by member) continues the parent's walk:
+    // same root variable, the parent's leaf type and scalar offset as the
+    // starting point. Only roots held in flat variable storage are taken. A
+    // buffer-backed parent also carries byte-layout walk state (matrix
+    // stride, matrix orientation) that its stored result does not keep.
+    bool chainedBase = false;
+    std::uint32_t chainedType = 0;
+    std::uint32_t chainedOffset = 0;
     if (vIt == module_.variables.end()) {
-        bail("OpAccessChain base is not a variable");
-        return r;
+        auto parentIt = accessChains_.find(base);
+        if (parentIt == accessChains_.end()) {
+            bail("OpAccessChain base is not a variable");
+            return r;
+        }
+        const AccessChainResult& parent = parentIt->second;
+        vIt = module_.variables.find(parent.rootVarId);
+        if (vIt == module_.variables.end()) {
+            bail("OpAccessChain base is not a variable");
+            return r;
+        }
+        const std::uint32_t rootClass = vIt->second.storageClass;
+        const bool flatRoot = rootClass == spv::StorageClassFunction ||
+                              rootClass == spv::StorageClassPrivate ||
+                              rootClass == spv::StorageClassInput ||
+                              rootClass == spv::StorageClassOutput;
+        if (!flatRoot || parent.isStorageBuffer || parent.isUniformBuffer) {
+            bail("OpAccessChain: chained base outside Function/Private/Input/Output storage");
+            return r;
+        }
+        chainedBase = true;
+        chainedType = parent.leafTypeId;
+        chainedOffset = parent.scalarOffset;
+        base = parent.rootVarId;
     }
     r.rootVarId = base;
     // Walk the type hierarchy following each index.
@@ -1810,11 +1846,21 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
     std::uint32_t ssboArrayElemBinding = rootBinding;
     bool ssboFirstIndexResolved = false;
 
-    std::uint32_t curType = tIt->second.pointeeType;   // deref pointer
-    std::uint32_t offset = 0;         // scalar offset (non-SSBO path)
+    std::uint32_t curType = chainedBase
+        ? chainedType : tIt->second.pointeeType;   // deref pointer
+    std::uint32_t offset = chainedOffset;   // scalar offset (non-SSBO path)
     std::uint32_t byteOffset = rootByteOffset; // byte offset (SSBO / UBO / atomic path)
     std::uint32_t activeMatrixStride = 0;
     std::uint32_t resolvedMatrixStride = 0;
+    // The struct member the walk last entered is decorated RowMajor. Same
+    // lifetime as activeMatrixStride: set per struct member, kept across
+    // array steps. Only ever set under a uniform-block root.
+    bool activeRowMajor = false;
+    // Set by a column select on a row_major matrix and consumed by the
+    // component select that may follow it: that component is one
+    // rowMajorStride further on per row, not one scalar.
+    bool rowMajorColumnOpen = false;
+    std::uint32_t rowMajorStride = 0;
     auto scalarByteWidth = [&](std::uint32_t typeId) -> std::uint32_t {
         std::uint32_t cur = typeId;
         for (int depth = 0; depth < 8; ++depth) {
@@ -1844,9 +1890,12 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
         }
         return 4u;
     };
+    // Stride between the vectors a matrix is stored as: its columns, or its
+    // rows (one scalar per column) when the member is row_major.
     auto matrixColumnStrideBytes = [&](std::uint32_t matrixTypeId,
                                        std::uint32_t decoratedStride,
-                                       bool std140Like) -> std::uint32_t {
+                                       bool std140Like,
+                                       bool rowMajor) -> std::uint32_t {
         if (decoratedStride != 0) return decoratedStride;
         auto mIt = module_.types.find(matrixTypeId);
         if (mIt == module_.types.end() ||
@@ -1855,8 +1904,9 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
         }
         const std::uint32_t scalarBytes =
             scalarByteWidth(mIt->second.componentType);
-        const std::uint32_t columnScalars =
-            module_.scalarWidth(mIt->second.componentType);
+        const std::uint32_t columnScalars = rowMajor
+            ? mIt->second.count
+            : module_.scalarWidth(mIt->second.componentType);
         std::uint32_t stride = columnScalars * scalarBytes;
         if (std140Like) {
             stride = ((stride + 15u) / 16u) * 16u;
@@ -1950,6 +2000,7 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
             if (rootIsSSBO || rootIsAtomicCounter || rootIsUboArray || rootIsUBO) {
                 auto mdIt = module_.memberDecorations.find(curType);
                 activeMatrixStride = 0;
+                activeRowMajor = false;
                 if (mdIt != module_.memberDecorations.end()) {
                     auto pIt2 = mdIt->second.perMember.find(
                         static_cast<std::uint32_t>(idx));
@@ -1960,6 +2011,10 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
                         if (pIt2->second.hasMatrixStride) {
                             activeMatrixStride = pIt2->second.matrixStride;
                         }
+                        // row_major is honoured for uniform blocks; storage
+                        // blocks keep the column-major walk.
+                        activeRowMajor = (rootIsUboArray || rootIsUBO) &&
+                                         pIt2->second.isRowMajor;
                     }
                 }
             }
@@ -1968,10 +2023,13 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
                    t.kind == TypeInfo::Kind::Vec4) {
             offset += static_cast<std::uint32_t>(idx);
             if (rootIsSSBO || rootIsAtomicCounter || rootIsUboArray || rootIsUBO) {
+                // Component r of a row_major matrix column lives in row r.
                 byteOffset +=
                     static_cast<std::uint32_t>(idx) *
-                    scalarByteWidth(t.componentType);
+                    (rowMajorColumnOpen ? rowMajorStride
+                                        : scalarByteWidth(t.componentType));
             }
+            rowMajorColumnOpen = false;
             curType = t.componentType;
         } else if (t.kind == TypeInfo::Kind::Matrix) {
             const std::uint32_t colW = module_.scalarWidth(t.componentType);
@@ -1982,10 +2040,23 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
                         ? activeMatrixStride
                         : decoratedMatrixStrideForType(curType);
                 const std::uint32_t stride = matrixColumnStrideBytes(
-                    curType, decoratedStride, (rootIsUboArray || rootIsUBO));
+                    curType, decoratedStride, (rootIsUboArray || rootIsUBO),
+                    activeRowMajor);
                 resolvedMatrixStride = stride;
-                byteOffset +=
-                    static_cast<std::uint32_t>(idx) * stride;
+                if (activeRowMajor) {
+                    // std140 row_major: element (column c, row r) sits at
+                    // r * MatrixStride + c * scalar size. Selecting column
+                    // c moves c scalars into row 0; the column's components
+                    // are then one stride apart.
+                    byteOffset +=
+                        static_cast<std::uint32_t>(idx) *
+                        scalarByteWidth(t.componentType);
+                    rowMajorColumnOpen = true;
+                    rowMajorStride = stride;
+                } else {
+                    byteOffset +=
+                        static_cast<std::uint32_t>(idx) * stride;
+                }
             }
             curType = t.componentType;
         } else {
@@ -2010,11 +2081,27 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
                     ? activeMatrixStride
                     : decoratedMatrixStrideForType(curType);
             resolvedMatrixStride = matrixColumnStrideBytes(
-                curType, decoratedStride, (rootIsUboArray || rootIsUBO));
+                curType, decoratedStride, (rootIsUboArray || rootIsUBO),
+                activeRowMajor);
+        }
+        if (rowMajorColumnOpen) {
+            // The leaf is a column of a row_major matrix.
+            r.componentStride = rowMajorStride;
         }
         if (resolvedMatrixStride != 0) {
             r.hasMatrixStride = true;
             r.matrixStride = resolvedMatrixStride;
+        }
+        // Orientation of the matrix member the walk ended in or selected a
+        // column of. An array-of-matrices leaf is read whole, element by
+        // element, so it also keeps the member's decorated MatrixStride.
+        r.rowMajor = activeRowMajor;
+        if (!r.hasMatrixStride && activeMatrixStride != 0 &&
+            (rootIsUboArray || rootIsUBO) &&
+            leafTIt != module_.types.end() &&
+            leafTIt->second.kind == TypeInfo::Kind::Array) {
+            r.hasMatrixStride = true;
+            r.matrixStride = activeMatrixStride;
         }
     }
     // Sprint 17 Day 4+ BONUS-2: when the root is a UBO array, the
@@ -2491,7 +2578,8 @@ std::vector<Value> Interpreter::loadMatrixColumnsFromSSBO(
 // if surfaced.
 Value Interpreter::loadFromUBO(std::uint32_t binding,
                                std::uint32_t byteOffset,
-                               std::uint32_t leafTypeId)
+                               std::uint32_t leafTypeId,
+                               std::uint32_t componentStride)
 {
     Value v;
     if (uniformBuffers_ == nullptr) {
@@ -2599,9 +2687,13 @@ Value Interpreter::loadFromUBO(std::uint32_t binding,
         v.kind = (n == 1 ? Value::Kind::Float :
                   n == 2 ? Value::Kind::Float2 :
                   n == 3 ? Value::Kind::Float3 : Value::Kind::Float4);
+        // A column of a row_major matrix has its components one
+        // MatrixStride apart; every other float leaf is contiguous.
+        const std::uint32_t laneStride =
+            componentStride != 0 ? componentStride : scalarBytes;
         for (int k = 0; k < n; ++k) {
             v.f[k] = readFloatScalar(
-                byteOffset + static_cast<std::uint32_t>(k) * scalarBytes,
+                byteOffset + static_cast<std::uint32_t>(k) * laneStride,
                 scalarBytes);
         }
     }
@@ -2612,7 +2704,8 @@ std::vector<Value> Interpreter::loadMatrixColumnsFromUBO(
     std::uint32_t binding,
     std::uint32_t byteOffset,
     std::uint32_t matrixTypeId,
-    std::uint32_t matrixStride)
+    std::uint32_t matrixStride,
+    bool rowMajor)
 {
     std::vector<Value> columns;
     auto mIt = module_.types.find(matrixTypeId);
@@ -2644,8 +2737,11 @@ std::vector<Value> Interpreter::loadMatrixColumnsFromUBO(
             scalarIt->second.elementScalarWidth, 4u);
     }
     if (matrixStride == 0) {
+        // The stored vectors are the columns, or the rows (one scalar per
+        // column) of a row_major matrix.
         const std::uint32_t packedBytes =
-            static_cast<std::uint32_t>(rows) * scalarBytes;
+            (rowMajor ? matrix.count : static_cast<std::uint32_t>(rows)) *
+            scalarBytes;
         matrixStride = ((packedBytes + 15u) / 16u) * 16u;
     }
 
@@ -2683,9 +2779,13 @@ std::vector<Value> Interpreter::loadMatrixColumnsFromUBO(
                : rows == 4 ? Value::Kind::Float4
                             : Value::Kind::Float;
         for (int row = 0; row < rows; ++row) {
-            const std::uint32_t off =
-                byteOffset + col * matrixStride +
-                static_cast<std::uint32_t>(row) * scalarBytes;
+            // row_major: rows are matrixStride apart, columns one scalar.
+            const std::uint32_t off = rowMajor
+                ? byteOffset +
+                  static_cast<std::uint32_t>(row) * matrixStride +
+                  col * scalarBytes
+                : byteOffset + col * matrixStride +
+                  static_cast<std::uint32_t>(row) * scalarBytes;
             v.f[row] = readFloatScalar(off);
         }
         columns.push_back(v);
@@ -3416,6 +3516,67 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                 // storage at the member's flat-scalar offset.
                 auto mnIt = module_.memberNames.find(pointeeType);
                 auto mdIt = module_.memberDecorations.find(pointeeType);
+                // A struct, or an array of structs, has no uniform of its
+                // own: GL names every leaf ("s[2].m.v"), and an array of
+                // scalars / vectors / matrices is one leaf holding all of
+                // its elements. Walk the member's type, build each leaf's
+                // name and copy the leaf to its place in the flat layout.
+                std::function<void(std::uint32_t, const std::string&, std::uint32_t)>
+                    seedUniformLeaves;
+                seedUniformLeaves =
+                    [&](std::uint32_t typeId, const std::string& name,
+                        std::uint32_t scalarOffset) {
+                        auto ltIt = module_.types.find(typeId);
+                        if (ltIt == module_.types.end()) return;
+                        const TypeInfo& lt = ltIt->second;
+                        if (lt.kind == TypeInfo::Kind::Struct) {
+                            auto namesIt = module_.memberNames.find(typeId);
+                            std::uint32_t off = scalarOffset;
+                            for (std::size_t k = 0; k < lt.memberTypes.size(); ++k) {
+                                std::string child;
+                                if (namesIt != module_.memberNames.end()) {
+                                    auto nIt = namesIt->second.find(
+                                        static_cast<std::uint32_t>(k));
+                                    if (nIt != namesIt->second.end()) child = nIt->second;
+                                }
+                                if (!child.empty()) {
+                                    seedUniformLeaves(lt.memberTypes[k],
+                                                      name + "." + child, off);
+                                }
+                                off += module_.scalarWidth(lt.memberTypes[k]);
+                            }
+                            return;
+                        }
+                        if (lt.kind == TypeInfo::Kind::Array) {
+                            auto etIt = module_.types.find(lt.componentType);
+                            if (etIt != module_.types.end() &&
+                                (etIt->second.kind == TypeInfo::Kind::Struct ||
+                                 etIt->second.kind == TypeInfo::Kind::Array)) {
+                                auto lenIt = module_.constants.find(lt.arrayLengthConstId);
+                                const std::uint32_t len = lenIt != module_.constants.end()
+                                    ? static_cast<std::uint32_t>(lenIt->second.i[0]) : 0u;
+                                const std::uint32_t elemW =
+                                    module_.scalarWidth(lt.componentType);
+                                for (std::uint32_t e = 0; e < len; ++e) {
+                                    seedUniformLeaves(
+                                        lt.componentType,
+                                        name + "[" + std::to_string(e) + "]",
+                                        scalarOffset + e * elemW);
+                                }
+                                return;
+                            }
+                        }
+                        auto leafIt = uniforms_->find(name);
+                        if (leafIt == uniforms_->end()) return;
+                        const auto& leaf = leafIt->second;
+                        const std::size_t leafW = module_.scalarWidth(typeId);
+                        for (std::size_t k = 0;
+                             k < leaf.size() && k < leafW &&
+                             scalarOffset + k < storage.size(); ++k) {
+                            std::memcpy(&storage[scalarOffset + k], &leaf[k],
+                                        sizeof(float));
+                        }
+                    };
                 std::uint32_t runningScalarOffset = 0;
                 for (std::size_t m = 0; m < pT.memberTypes.size(); ++m) {
                     const std::uint32_t memberW = module_.scalarWidth(pT.memberTypes[m]);
@@ -3442,6 +3603,24 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                                 std::memcpy(&storage[runningScalarOffset + k],
                                             &src[k],
                                             sizeof(float));
+                            }
+                        } else if (!mname.empty()) {
+                            // No uniform carries the member's own name: a
+                            // struct-bearing member is seeded leaf by leaf.
+                            auto mtIt = module_.types.find(pT.memberTypes[m]);
+                            bool structured = false;
+                            if (mtIt != module_.types.end()) {
+                                structured = mtIt->second.kind == TypeInfo::Kind::Struct;
+                                if (mtIt->second.kind == TypeInfo::Kind::Array) {
+                                    auto etIt = module_.types.find(mtIt->second.componentType);
+                                    structured = etIt != module_.types.end() &&
+                                        (etIt->second.kind == TypeInfo::Kind::Struct ||
+                                         etIt->second.kind == TypeInfo::Kind::Array);
+                                }
+                            }
+                            if (structured) {
+                                seedUniformLeaves(pT.memberTypes[m], mname,
+                                                  runningScalarOffset);
                             }
                         }
                     }
@@ -5685,6 +5864,322 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
             }
             return true;
         };
+    // Whole array / struct read out of a uniform block. The type is walked
+    // with its std140 decorations (member Offset, ArrayStride, MatrixStride,
+    // RowMajor) and every leaf goes through loadFromUBO, so 8-byte doubles
+    // narrow and int / uint lanes bit-cast exactly as they do for a member
+    // read. Leaves are appended in the flat scalar order variable-backed
+    // aggregates use (matrices column by column). A shape the walk cannot
+    // place bails instead of decaying to a partial value.
+    std::function<bool(std::uint32_t, std::uint32_t, std::uint32_t,
+                       std::uint32_t, bool, AggregateValue&)>
+        appendAggregateFromUBO;
+    appendAggregateFromUBO =
+        [&](std::uint32_t binding, std::uint32_t typeId,
+            std::uint32_t byteOffset, std::uint32_t matrixStride,
+            bool rowMajor, AggregateValue& out) -> bool {
+            auto tIt = module_.types.find(typeId);
+            if (tIt == module_.types.end()) {
+                bail("aggregate UBO load: unknown type");
+                return false;
+            }
+            const TypeInfo& t = tIt->second;
+            // loadFromUBO reads a float as 4 or 8 bytes and an integer as
+            // one 32-bit lane; anything else would be misread.
+            auto scalarIsLoadable = [&](std::uint32_t scalarTypeId,
+                                        bool floatOnly) -> bool {
+                auto sIt = module_.types.find(scalarTypeId);
+                if (sIt == module_.types.end()) return false;
+                const TypeInfo& s = sIt->second;
+                if (s.kind == TypeInfo::Kind::Float) {
+                    return s.elementScalarWidth == 4u ||
+                           s.elementScalarWidth == 8u;
+                }
+                if (floatOnly) return false;
+                return (s.kind == TypeInfo::Kind::Int ||
+                        s.kind == TypeInfo::Kind::UInt) &&
+                       s.elementScalarWidth == 4u;
+            };
+            switch (t.kind) {
+                case TypeInfo::Kind::Struct: {
+                    auto mdIt = module_.memberDecorations.find(typeId);
+                    for (std::size_t m = 0; m < t.memberTypes.size(); ++m) {
+                        const DecorationSet* md = nullptr;
+                        if (mdIt != module_.memberDecorations.end()) {
+                            auto pIt = mdIt->second.perMember.find(
+                                static_cast<std::uint32_t>(m));
+                            if (pIt != mdIt->second.perMember.end()) {
+                                md = &pIt->second;
+                            }
+                        }
+                        if (md == nullptr || !md->hasOffset) {
+                            bail("aggregate UBO load: struct member without Offset");
+                            return false;
+                        }
+                        if (!appendAggregateFromUBO(
+                                binding, t.memberTypes[m],
+                                byteOffset + md->offset,
+                                md->hasMatrixStride ? md->matrixStride : 0u,
+                                md->isRowMajor, out)) {
+                            return false;
+                        }
+                    }
+                    return true;
+                }
+                case TypeInfo::Kind::Array: {
+                    // Elements inherit the member's MatrixStride and
+                    // orientation (an array of matrices).
+                    auto lenIt = module_.constants.find(t.arrayLengthConstId);
+                    auto dIt = module_.decorations.find(typeId);
+                    if (lenIt == module_.constants.end() ||
+                        dIt == module_.decorations.end() ||
+                        !dIt->second.hasArrayStride) {
+                        bail("aggregate UBO load: array without length or ArrayStride");
+                        return false;
+                    }
+                    const std::uint32_t len =
+                        static_cast<std::uint32_t>(lenIt->second.i[0]);
+                    const std::uint32_t stride = dIt->second.arrayStride;
+                    for (std::uint32_t e = 0; e < len; ++e) {
+                        if (!appendAggregateFromUBO(
+                                binding, t.componentType,
+                                byteOffset + e * stride,
+                                matrixStride, rowMajor, out)) {
+                            return false;
+                        }
+                    }
+                    return true;
+                }
+                case TypeInfo::Kind::Matrix: {
+                    auto cIt = module_.types.find(t.componentType);
+                    const std::uint32_t rows =
+                        module_.scalarWidth(t.componentType);
+                    if (cIt == module_.types.end() || rows == 0 ||
+                        !scalarIsLoadable(cIt->second.componentType, true)) {
+                        bail("aggregate UBO load: unsupported matrix type");
+                        return false;
+                    }
+                    const std::uint32_t scalarTypeId = cIt->second.componentType;
+                    const std::uint32_t scalarBytes =
+                        module_.types.at(scalarTypeId).elementScalarWidth;
+                    std::uint32_t stride = matrixStride;
+                    if (stride == 0) {
+                        // std140: the stored vectors (columns, or rows when
+                        // row_major) round up to a multiple of 16 bytes.
+                        const std::uint32_t packedBytes =
+                            (rowMajor ? t.count : rows) * scalarBytes;
+                        stride = ((packedBytes + 15u) / 16u) * 16u;
+                    }
+                    for (std::uint32_t col = 0; col < t.count; ++col) {
+                        for (std::uint32_t row = 0; row < rows; ++row) {
+                            const std::uint32_t off = rowMajor
+                                ? byteOffset + row * stride + col * scalarBytes
+                                : byteOffset + col * stride + row * scalarBytes;
+                            appendValueScalars(
+                                out, loadFromUBO(binding, off, scalarTypeId));
+                        }
+                    }
+                    return !errored_;
+                }
+                case TypeInfo::Kind::Vec2:
+                case TypeInfo::Kind::Vec3:
+                case TypeInfo::Kind::Vec4:
+                case TypeInfo::Kind::Float:
+                case TypeInfo::Kind::Int:
+                case TypeInfo::Kind::UInt: {
+                    const bool isVector = t.kind == TypeInfo::Kind::Vec2 ||
+                                          t.kind == TypeInfo::Kind::Vec3 ||
+                                          t.kind == TypeInfo::Kind::Vec4;
+                    if (!scalarIsLoadable(isVector ? t.componentType : typeId,
+                                          false)) {
+                        bail("aggregate UBO load: unsupported scalar type");
+                        return false;
+                    }
+                    appendValueScalars(
+                        out, loadFromUBO(binding, byteOffset, typeId));
+                    return !errored_;
+                }
+                default:
+                    // A runtime array has no static length and bool has no
+                    // representation inside a buffer block.
+                    bail("aggregate UBO load: unsupported member type");
+                    return false;
+            }
+        };
+    // OpCompositeExtract on an array / struct value held in the flat scalar
+    // layout. The literal indices walk the type down to a sub-aggregate, a
+    // matrix, a vector or a scalar; the result lands in the store that kind
+    // of value lives in, decoded the way loadFromVar decodes variable
+    // storage (float lanes copied, int / uint / bool lanes bit-cast).
+    auto extractFromAggregate =
+        [&](const AggregateValue& agg, const std::uint32_t* indices,
+            std::uint32_t nIndices, std::uint32_t resultTypeId,
+            std::uint32_t resultId) -> bool {
+            std::uint32_t curType = agg.typeId;
+            std::uint32_t off = 0;
+            for (std::uint32_t k = 0; k < nIndices; ++k) {
+                auto tIt = module_.types.find(curType);
+                if (tIt == module_.types.end()) {
+                    bail("OpCompositeExtract: unknown aggregate type");
+                    return false;
+                }
+                const TypeInfo& t = tIt->second;
+                const std::uint32_t idx = indices[k];
+                if (t.kind == TypeInfo::Kind::Array) {
+                    auto lenIt = module_.constants.find(t.arrayLengthConstId);
+                    const std::uint32_t len = lenIt != module_.constants.end()
+                        ? static_cast<std::uint32_t>(lenIt->second.i[0]) : 0u;
+                    if (idx >= len) {
+                        bail("OpCompositeExtract: array index out of range");
+                        return false;
+                    }
+                    off += idx * module_.scalarWidth(t.componentType);
+                    curType = t.componentType;
+                } else if (t.kind == TypeInfo::Kind::Struct) {
+                    if (idx >= t.memberTypes.size()) {
+                        bail("OpCompositeExtract: struct index out of range");
+                        return false;
+                    }
+                    for (std::uint32_t m = 0; m < idx; ++m) {
+                        off += module_.scalarWidth(t.memberTypes[m]);
+                    }
+                    curType = t.memberTypes[idx];
+                } else if (t.kind == TypeInfo::Kind::Matrix ||
+                           t.kind == TypeInfo::Kind::Vec2 ||
+                           t.kind == TypeInfo::Kind::Vec3 ||
+                           t.kind == TypeInfo::Kind::Vec4) {
+                    if (idx >= t.count) {
+                        bail("OpCompositeExtract: component index out of range");
+                        return false;
+                    }
+                    off += idx * module_.scalarWidth(t.componentType);
+                    curType = t.componentType;
+                } else {
+                    bail("OpCompositeExtract: index into a scalar");
+                    return false;
+                }
+            }
+            auto leafIt = module_.types.find(curType);
+            const std::uint32_t width = module_.scalarWidth(curType);
+            if (leafIt == module_.types.end() || width == 0 ||
+                width != module_.scalarWidth(resultTypeId) ||
+                off + width > agg.scalars.size()) {
+                bail("OpCompositeExtract: aggregate slice out of range");
+                return false;
+            }
+            const TypeInfo& leaf = leafIt->second;
+            const bool haveDoubles =
+                agg.hasDouble && off + width <= agg.doubles.size();
+            if (leaf.kind == TypeInfo::Kind::Struct ||
+                leaf.kind == TypeInfo::Kind::Array) {
+                AggregateValue sub;
+                sub.typeId = curType;
+                sub.scalars.assign(
+                    agg.scalars.begin() + static_cast<std::ptrdiff_t>(off),
+                    agg.scalars.begin() + static_cast<std::ptrdiff_t>(off + width));
+                if (off + width <= agg.doubles.size()) {
+                    sub.doubles.assign(
+                        agg.doubles.begin() + static_cast<std::ptrdiff_t>(off),
+                        agg.doubles.begin() + static_cast<std::ptrdiff_t>(off + width));
+                } else {
+                    sub.doubles.assign(width, 0.0);
+                }
+                sub.hasDouble = haveDoubles;
+                aggregateValues_[resultId] = std::move(sub);
+                valueStore_.erase(resultId);
+                matrixColumns_.erase(resultId);
+                return true;
+            }
+            if (leaf.kind == TypeInfo::Kind::Matrix) {
+                const std::uint32_t rows =
+                    module_.scalarWidth(leaf.componentType);
+                if (rows == 0 || rows > 4) {
+                    bail("OpCompositeExtract: unsupported matrix column");
+                    return false;
+                }
+                std::vector<Value> columns;
+                columns.reserve(leaf.count);
+                for (std::uint32_t col = 0; col < leaf.count; ++col) {
+                    Value v;
+                    v.kind = rows == 2 ? Value::Kind::Float2
+                           : rows == 3 ? Value::Kind::Float3
+                           : rows == 4 ? Value::Kind::Float4
+                                        : Value::Kind::Float;
+                    for (std::uint32_t row = 0; row < rows; ++row) {
+                        const std::uint32_t s = off + col * rows + row;
+                        v.f[row] = agg.scalars[s];
+                        v.d[row] = haveDoubles
+                            ? agg.doubles[s] : static_cast<double>(v.f[row]);
+                    }
+                    v.hasDouble = haveDoubles;
+                    columns.push_back(v);
+                }
+                matrixColumns_[resultId] = std::move(columns);
+                valueStore_.erase(resultId);
+                aggregateValues_.erase(resultId);
+                return true;
+            }
+            const bool leafIsVector = leaf.kind == TypeInfo::Kind::Vec2 ||
+                                      leaf.kind == TypeInfo::Kind::Vec3 ||
+                                      leaf.kind == TypeInfo::Kind::Vec4;
+            auto scalarIt = module_.types.find(
+                leafIsVector ? leaf.componentType : curType);
+            if (scalarIt == module_.types.end() || width > 4) {
+                bail("OpCompositeExtract: unsupported aggregate leaf");
+                return false;
+            }
+            const int n = static_cast<int>(width);
+            Value v;
+            switch (scalarIt->second.kind) {
+                case TypeInfo::Kind::Float:
+                    v.kind = n == 1 ? Value::Kind::Float
+                           : n == 2 ? Value::Kind::Float2
+                           : n == 3 ? Value::Kind::Float3
+                                    : Value::Kind::Float4;
+                    for (int k = 0; k < n; ++k) {
+                        const std::uint32_t s = off + static_cast<std::uint32_t>(k);
+                        v.f[k] = agg.scalars[s];
+                        v.d[k] = haveDoubles
+                            ? agg.doubles[s] : static_cast<double>(v.f[k]);
+                    }
+                    v.hasDouble = haveDoubles;
+                    break;
+                case TypeInfo::Kind::UInt:
+                    v.kind = n == 1 ? Value::Kind::UInt
+                           : n == 2 ? Value::Kind::UInt2
+                           : n == 3 ? Value::Kind::UInt3
+                                    : Value::Kind::UInt4;
+                    for (int k = 0; k < n; ++k) {
+                        std::memcpy(&v.i[k], &agg.scalars[off + k], 4);
+                    }
+                    break;
+                case TypeInfo::Kind::Int:
+                case TypeInfo::Kind::Bool:
+                    if (n == 1 && scalarIt->second.kind == TypeInfo::Kind::Bool) {
+                        std::int32_t iv = 0;
+                        std::memcpy(&iv, &agg.scalars[off], 4);
+                        v.kind = Value::Kind::Bool;
+                        v.bval = (iv != 0);
+                        break;
+                    }
+                    // A bool vector travels as int lanes, as in loadFromVar.
+                    v.kind = n == 1 ? Value::Kind::Int
+                           : n == 2 ? Value::Kind::Int2
+                           : n == 3 ? Value::Kind::Int3
+                                    : Value::Kind::Int4;
+                    for (int k = 0; k < n; ++k) {
+                        std::memcpy(&v.i[k], &agg.scalars[off + k], 4);
+                    }
+                    break;
+                default:
+                    bail("OpCompositeExtract: unsupported aggregate leaf");
+                    return false;
+            }
+            valueStore_[resultId] = v;
+            matrixColumns_.erase(resultId);
+            aggregateValues_.erase(resultId);
+            return true;
+        };
     auto isFlatAggregateType =
         [&](std::uint32_t typeId) -> bool {
             auto tIt = module_.types.find(typeId);
@@ -6053,13 +6548,33 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                                     acIt->second.binding,
                                     acIt->second.byteOffset,
                                     w[0],
-                                    acIt->second.matrixStride);
+                                    acIt->second.matrixStride,
+                                    acIt->second.rowMajor);
+                                valueStore_.erase(w[1]);
+                            } else if (isFlatAggregateType(w[0])) {
+                                // Whole array / struct out of the block:
+                                // glslang copies an aggregate by loading it
+                                // and extracting the members one by one.
+                                AggregateValue agg;
+                                agg.typeId = w[0];
+                                if (!appendAggregateFromUBO(
+                                        acIt->second.binding, w[0],
+                                        acIt->second.byteOffset,
+                                        acIt->second.matrixStride,
+                                        acIt->second.rowMajor, agg) ||
+                                    agg.scalars.size() !=
+                                        module_.scalarWidth(w[0])) {
+                                    bail("OpLoad: unsupported uniform block aggregate load");
+                                    break;
+                                }
+                                aggregateValues_[w[1]] = std::move(agg);
                                 valueStore_.erase(w[1]);
                             } else {
                                 valueStore_[w[1]] = loadFromUBO(
                                     acIt->second.binding,
                                     acIt->second.byteOffset,
-                                    acIt->second.leafTypeId);
+                                    acIt->second.leafTypeId,
+                                    acIt->second.componentStride);
                             }
                         } else {
                             auto resultTypeIt = module_.types.find(w[0]);
@@ -8504,6 +9019,19 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
             }
             case spv::OpCompositeExtract: {
                 // w[0]=type, w[1]=resultId, w[2]=composite, w[3..]=indices
+                auto aggregateSrcIt = aggregateValues_.find(w[2]);
+                if (aggregateSrcIt != aggregateValues_.end()) {
+                    if (wc < 5) {
+                        bail("OpCompositeExtract: missing composite index");
+                        break;
+                    }
+                    if (!extractFromAggregate(aggregateSrcIt->second, &w[3],
+                                              wc - 4, w[0], w[1])) {
+                        break;
+                    }
+                    pc += wc;
+                    break;
+                }
                 auto compositeIt = compositeValues_.find(w[2]);
                 if (compositeIt != compositeValues_.end()) {
                     if (wc < 5) {
