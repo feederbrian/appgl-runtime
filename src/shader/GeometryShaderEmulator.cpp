@@ -2121,6 +2121,29 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
     return r;
 }
 
+// True when the type, or any component / element / member of it, is a
+// 64-bit float: those are the leaves that carry a double lane.
+static bool typeHasDoubleLeaf(const SpirvModule& m, std::uint32_t typeId, int depth = 0) {
+    if (depth > 16) return false;
+    auto it = m.types.find(typeId);
+    if (it == m.types.end()) return false;
+    const TypeInfo& t = it->second;
+    switch (t.kind) {
+        case TypeInfo::Kind::Float:
+            return t.elementScalarWidth == 8;
+        case TypeInfo::Kind::Vec2: case TypeInfo::Kind::Vec3: case TypeInfo::Kind::Vec4:
+        case TypeInfo::Kind::Matrix: case TypeInfo::Kind::Array:
+            return typeHasDoubleLeaf(m, t.componentType, depth + 1);
+        case TypeInfo::Kind::Struct:
+            for (std::uint32_t member : t.memberTypes) {
+                if (typeHasDoubleLeaf(m, member, depth + 1)) return true;
+            }
+            return false;
+        default:
+            return false;
+    }
+}
+
 Value Interpreter::loadFromVar(std::uint32_t varId, std::uint32_t off,
                                std::uint32_t /*count*/, std::uint32_t leafTypeId) {
     Value v;
@@ -2243,7 +2266,19 @@ Value Interpreter::loadFromVar(std::uint32_t varId, std::uint32_t off,
     }
     if (v.isFloatKind()) {
         const auto dIt = varDoubleStorage_.find(varId);
-        if (dIt != varDoubleStorage_.end()) {
+        // A uniform's lane also holds its float members (narrowed values);
+        // only a 64-bit leaf reads it, so float uniforms keep their
+        // single-precision arithmetic.
+        bool useDoubleLane = dIt != varDoubleStorage_.end();
+        if (useDoubleLane) {
+            auto vIt = module_.variables.find(varId);
+            if (vIt != module_.variables.end() &&
+                (vIt->second.storageClass == spv::StorageClassUniform ||
+                 vIt->second.storageClass == spv::StorageClassUniformConstant)) {
+                useDoubleLane = typeHasDoubleLeaf(module_, leafTypeId);
+            }
+        }
+        if (useDoubleLane) {
             const auto& dStorage = dIt->second;
             if (off < dStorage.size()) {
                 v.hasDouble = true;
@@ -2319,7 +2354,13 @@ void Interpreter::storeToVar(std::uint32_t varId, std::uint32_t off,
                 ? dIt->second
                 : varDoubleStorage_[varId];
             if (off + static_cast<std::uint32_t>(v.componentCount()) > dStorage.size()) {
+                // Slots the lane did not cover yet take their narrowed value,
+                // so a later load of a lower component finds its float.
+                const std::size_t was = dStorage.size();
                 dStorage.resize(off + v.componentCount(), 0.0);
+                for (std::size_t k = was; k < dStorage.size() && k < storage.size(); ++k) {
+                    dStorage[k] = static_cast<double>(storage[k]);
+                }
             }
             for (int k = 0; k < v.componentCount(); ++k) {
                 dStorage[off + k] = v.hasDouble ? v.d[k] : static_cast<double>(v.f[k]);
@@ -2366,6 +2407,26 @@ void Interpreter::storeMatrixColumnsToVar(std::uint32_t varId,
     for (const auto& column : columns) {
         for (int k = 0; k < column.componentCount(); ++k) {
             storage[cursor++] = column.f[k];
+        }
+    }
+    // A variable that carries a double lane keeps it in step with the
+    // float storage; a column that holds a double writes it in full.
+    auto dIt = varDoubleStorage_.find(varId);
+    if (dIt != varDoubleStorage_.end()) {
+        auto& dStorage = dIt->second;
+        if (off + width > dStorage.size()) {
+            const std::size_t was = dStorage.size();
+            dStorage.resize(off + width, 0.0);
+            for (std::size_t k = was; k < dStorage.size() && k < storage.size(); ++k) {
+                dStorage[k] = static_cast<double>(storage[k]);
+            }
+        }
+        std::uint32_t dCursor = off;
+        for (const auto& column : columns) {
+            for (int k = 0; k < column.componentCount(); ++k) {
+                dStorage[dCursor++] = column.hasDouble ? column.d[k]
+                                                       : static_cast<double>(column.f[k]);
+            }
         }
     }
     writtenOutputVars_.insert(varId);
@@ -3509,6 +3570,23 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                 continue;
             }
             const auto& pT = pIt->second;
+            // A double uniform arrives twice: narrowed floats under its own
+            // key and its binary64 bits under "@f64:" + key. The float
+            // storage is seeded first; every double seed is remembered and
+            // written into the variable's double lane afterwards, so a float
+            // member seeded later cannot leave a stale lane behind it.
+            struct PendingDoubleSeed {
+                std::string key;
+                std::uint32_t scalarOffset;
+                std::uint32_t typeId;
+            };
+            std::vector<PendingDoubleSeed> pendingDoubleSeeds;
+            auto noteDoubleSeed = [&](const std::string& key, std::uint32_t scalarOffset,
+                                      std::uint32_t typeId) {
+                if (uniforms_->find("@f64:" + key) != uniforms_->end()) {
+                    pendingDoubleSeeds.push_back({key, scalarOffset, typeId});
+                }
+            };
             if (pT.kind == TypeInfo::Kind::Struct) {
                 // Block-decorated struct. Walk each member, find its
                 // name via OpMemberName + offset via DecorationOffset,
@@ -3576,6 +3654,7 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                             std::memcpy(&storage[scalarOffset + k], &leaf[k],
                                         sizeof(float));
                         }
+                        noteDoubleSeed(name, scalarOffset, typeId);
                     };
                 std::uint32_t runningScalarOffset = 0;
                 for (std::size_t m = 0; m < pT.memberTypes.size(); ++m) {
@@ -3589,12 +3668,14 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                     {   // F58-d: the member is found by name, or by the struct
                         // base Location plus one location per preceding member
                         // (the GL default-block rule for scalars and vectors).
+                        std::string memberKey = mname;
                         auto uIt = mname.empty() ? uniforms_->end() : uniforms_->find(mname);
                         if (uIt == uniforms_->end()) {
                             auto locIt = module_.decorations.find(varId);
                             if (locIt != module_.decorations.end() && locIt->second.hasLocation) {
-                                uIt = uniforms_->find("@loc:" + std::to_string(
-                                    locIt->second.location + static_cast<std::uint32_t>(m)));
+                                memberKey = "@loc:" + std::to_string(
+                                    locIt->second.location + static_cast<std::uint32_t>(m));
+                                uIt = uniforms_->find(memberKey);
                             }
                         }
                         if (uIt != uniforms_->end()) {
@@ -3604,6 +3685,7 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                                             &src[k],
                                             sizeof(float));
                             }
+                            noteDoubleSeed(memberKey, runningScalarOffset, pT.memberTypes[m]);
                         } else if (!mname.empty()) {
                             // No uniform carries the member's own name: a
                             // struct-bearing member is seeded leaf by leaf.
@@ -3630,18 +3712,44 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
             } else {
                 // Top-level scalar / vector uniform. Look up by the
                 // variable's own OpName.
+                std::string key = info.name;
                 auto uIt = info.name.empty() ? uniforms_->end() : uniforms_->find(info.name);
                 if (uIt == uniforms_->end()) {
                     // F58-d: a nameless module's uniform is keyed by its Location.
                     auto locIt = module_.decorations.find(varId);
                     if (locIt != module_.decorations.end() && locIt->second.hasLocation) {
-                        uIt = uniforms_->find("@loc:" + std::to_string(locIt->second.location));
+                        key = "@loc:" + std::to_string(locIt->second.location);
+                        uIt = uniforms_->find(key);
                     }
                 }
                 if (uIt != uniforms_->end()) {
                     const auto& src = uIt->second;
                     for (std::size_t k = 0; k < src.size() && k < storage.size(); ++k) {
                         std::memcpy(&storage[k], &src[k], sizeof(float));
+                    }
+                    noteDoubleSeed(key, 0, pointeeType);
+                }
+            }
+            if (!pendingDoubleSeeds.empty()) {
+                // The lane covers the whole variable: float members hold their
+                // narrowed value, double members their binary64 value.
+                auto& dStorage = varDoubleStorage_[varId];
+                if (dStorage.size() < storage.size()) {
+                    const std::size_t was = dStorage.size();
+                    dStorage.resize(storage.size(), 0.0);
+                    for (std::size_t k = was; k < storage.size(); ++k) {
+                        dStorage[k] = static_cast<double>(storage[k]);
+                    }
+                }
+                for (const auto& seed : pendingDoubleSeeds) {
+                    if (!typeHasDoubleLeaf(module_, seed.typeId)) continue;
+                    const auto& wide = uniforms_->at("@f64:" + seed.key);
+                    const std::size_t count = std::min<std::size_t>(
+                        wide.size() / 2u, module_.scalarWidth(seed.typeId));
+                    for (std::size_t k = 0; k < count && seed.scalarOffset + k < dStorage.size(); ++k) {
+                        double d;
+                        std::memcpy(&d, &wide[2u * k], sizeof(double));
+                        dStorage[seed.scalarOffset + k] = d;
                     }
                 }
             }
@@ -5073,7 +5181,16 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
         case ::GLSLstd450Floor:   return scalarMap([](float x) { return std::floor(x); });
         case ::GLSLstd450Ceil:    return scalarMap([](float x) { return std::ceil(x); });
         case ::GLSLstd450Fract:   return scalarMap([](float x) { return x - std::floor(x); });
-        case ::GLSLstd450Trunc:   return scalarMap([](float x) { return std::trunc(x); });
+        case ::GLSLstd450Trunc: {
+            if (!resultIsDouble) return scalarMap([](float x) { return std::trunc(x); });
+            Value r = a;
+            r.hasDouble = true;
+            for (int k = 0; k < a.componentCount(); ++k) {
+                r.d[k] = std::trunc(realLane(a, k));
+                r.f[k] = static_cast<float>(r.d[k]);
+            }
+            return r;
+        }
         case ::GLSLstd450Round:   return scalarMap([](float x) { return std::round(x); });
         case ::GLSLstd450RoundEven: return scalarMap([](float x) {
             // Banker's rounding — round-half-to-even. Matches GLSL spec 8.3.
@@ -5095,7 +5212,7 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
         case ::GLSLstd450UMax:    return unsignedBinaryMap([](std::uint32_t x, std::uint32_t y) { return std::max(x, y); });
         case ::GLSLstd450Ldexp: {
             Value r = a;
-            r.hasDouble = true;
+            r.hasDouble = resultIsDouble;
             for (int k = 0; k < a.componentCount(); ++k) {
                 r.d[k] = std::ldexp(realLane(a, k), intLane(b, k));
                 r.f[k] = static_cast<float>(r.d[k]);
@@ -5107,6 +5224,17 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
             Value r = b;   // result matches x shape
             for (int k = 0; k < b.componentCount(); ++k) r.f[k] = (b.f[k] < a.f[k]) ? 0.0f : 1.0f;
             clearDoubleSidecar(r);
+            return r;
+        }
+        case ::GLSLstd450PackDouble2x32: {
+            // packDouble2x32(uvec2): component 0 is the low word.
+            Value r;
+            r.kind = Value::Kind::Float;
+            const std::uint64_t bits =
+                (static_cast<std::uint64_t>(uintLane(a, 1)) << 32u) | uintLane(a, 0);
+            std::memcpy(&r.d[0], &bits, sizeof(bits));
+            r.f[0] = static_cast<float>(r.d[0]);
+            r.hasDouble = true;
             return r;
         }
         case ::GLSLstd450UnpackDouble2x32: {
@@ -5176,6 +5304,17 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
         case ::GLSLstd450Distance: {
             Value r;
             r.kind = Value::Kind::Float;
+            if (resultIsDouble) {
+                double s = 0.0;
+                for (int k = 0; k < a.componentCount(); ++k) {
+                    const double d = realLane(a, k) - realLane(b, k);
+                    s += d * d;
+                }
+                r.d[0] = std::sqrt(s);
+                r.f[0] = static_cast<float>(r.d[0]);
+                r.hasDouble = true;
+                return r;
+            }
             float s = 0.0f;
             for (int k = 0; k < a.componentCount(); ++k) {
                 const float d = a.f[k] - b.f[k];
@@ -5230,7 +5369,7 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
                 dotNrefI += realLane(c, k) * realLane(b, k);
             }
             const double sign = dotNrefI < 0.0 ? 1.0 : -1.0;
-            r.hasDouble = true;
+            r.hasDouble = resultIsDouble;
             for (int k = 0; k < a.componentCount(); ++k) {
                 r.d[k] = realLane(a, k) * sign;
                 r.f[k] = static_cast<float>(r.d[k]);
@@ -5246,7 +5385,7 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
             }
             const double eta = realLane(c, 0);
             const double kTerm = 1.0 - eta * eta * (1.0 - dotNI * dotNI);
-            r.hasDouble = true;
+            r.hasDouble = resultIsDouble;
             if (kTerm < 0.0) {
                 for (int k = 0; k < a.componentCount(); ++k) {
                     r.d[k] = 0.0;
@@ -5831,7 +5970,11 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
             if (agg.hasDouble || varDoubleStorage_.find(varId) != varDoubleStorage_.end()) {
                 auto& dStorage = varDoubleStorage_[varId];
                 if (off + agg.doubles.size() > dStorage.size()) {
+                    const std::size_t was = dStorage.size();
                     dStorage.resize(off + agg.doubles.size(), 0.0);
+                    for (std::size_t k = was; k < dStorage.size() && k < storage.size(); ++k) {
+                        dStorage[k] = static_cast<double>(storage[k]);
+                    }
                 }
                 std::copy(agg.doubles.begin(), agg.doubles.end(),
                           dStorage.begin() + static_cast<std::ptrdiff_t>(off));
@@ -5855,12 +5998,28 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                                storage.begin() + static_cast<std::ptrdiff_t>(off + count));
             agg.doubles.assign(count, 0.0);
             auto dIt = varDoubleStorage_.find(varId);
-            if (dIt != varDoubleStorage_.end() &&
+            bool useDoubleLane = dIt != varDoubleStorage_.end();
+            if (useDoubleLane) {
+                auto vIt = module_.variables.find(varId);
+                if (vIt != module_.variables.end() &&
+                    (vIt->second.storageClass == spv::StorageClassUniform ||
+                     vIt->second.storageClass == spv::StorageClassUniformConstant)) {
+                    useDoubleLane = typeHasDoubleLeaf(module_, typeId);
+                }
+            }
+            if (useDoubleLane &&
                 off + count <= dIt->second.size()) {
                 agg.doubles.assign(
                     dIt->second.begin() + static_cast<std::ptrdiff_t>(off),
                     dIt->second.begin() + static_cast<std::ptrdiff_t>(off + count));
                 agg.hasDouble = true;
+            } else {
+                // Without a lane the doubles mirror the narrowed scalars, so a
+                // store into a variable that does carry one keeps its value
+                // instead of receiving zeros.
+                for (std::size_t k = 0; k < agg.doubles.size(); ++k) {
+                    agg.doubles[k] = static_cast<double>(agg.scalars[k]);
+                }
             }
             return true;
         };
@@ -9179,8 +9338,12 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                                 } else {
                                     if (srcIsFloat) {
                                         r.f[dstIdx] = cv.f[c];
+                                        // A double component keeps its full value.
+                                        r.d[dstIdx] = realLane(cv, c);
+                                        if (cv.hasDouble) r.hasDouble = true;
                                     } else {
                                         std::memcpy(&r.f[dstIdx], &cv.i[c], 4);
+                                        r.d[dstIdx] = static_cast<double>(r.f[dstIdx]);
                                     }
                                 }
                                 ++dstIdx;
@@ -9341,10 +9504,19 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 if (!tryGetValue(w[2], a) || !tryGetValue(w[3], b)) { bail("OpDot: unknown operand"); break; }
                 Value r;
                 r.kind = Value::Kind::Float;
-                float s = 0.0f;
                 const int n = a.componentCount();
-                for (int k = 0; k < n; ++k) s += a.f[k] * b.f[k];
-                r.f[0] = s;
+                if (a.hasDouble || b.hasDouble) {
+                    double s = 0.0;
+                    for (int k = 0; k < n; ++k) s += realLane(a, k) * realLane(b, k);
+                    r.d[0] = s;
+                    r.f[0] = static_cast<float>(s);
+                    r.hasDouble = true;
+                } else {
+                    float s = 0.0f;
+                    for (int k = 0; k < n; ++k) s += a.f[k] * b.f[k];
+                    r.f[0] = s;
+                    r.d[0] = static_cast<double>(s);
+                }
                 valueStore_[w[1]] = r;
                 pc += wc;
                 break;
@@ -9354,7 +9526,16 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 Value v, s;
                 if (!tryGetValue(w[2], v) || !tryGetValue(w[3], s)) { bail("OpVectorTimesScalar: unknown operand"); break; }
                 Value r = v;
-                for (int k = 0; k < v.componentCount(); ++k) r.f[k] = v.f[k] * s.f[0];
+                r.hasDouble = v.hasDouble || s.hasDouble;
+                for (int k = 0; k < v.componentCount(); ++k) {
+                    if (r.hasDouble) {
+                        r.d[k] = realLane(v, k) * realLane(s, 0);
+                        r.f[k] = static_cast<float>(r.d[k]);
+                    } else {
+                        r.f[k] = v.f[k] * s.f[0];
+                        r.d[k] = static_cast<double>(r.f[k]);
+                    }
+                }
                 valueStore_[w[1]] = r;
                 pc += wc;
                 break;
@@ -9531,8 +9712,11 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                     } else {
                         if (src.isFloatKind()) {
                             r.f[dstLane] = src.f[srcLane];
+                            r.d[dstLane] = realLane(src, srcLane);
+                            if (src.hasDouble) r.hasDouble = true;
                         } else {
                             r.f[dstLane] = static_cast<float>(src.i[srcLane]);
+                            r.d[dstLane] = static_cast<double>(r.f[dstLane]);
                         }
                     }
                 };
@@ -9749,9 +9933,17 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 Value a, b;
                 if (!tryGetValue(w[2], a) || !tryGetValue(w[3], b)) { bail("OpFMod: unknown operand"); break; }
                 Value r = a;
+                r.hasDouble = a.hasDouble || b.hasDouble;
                 for (int k = 0; k < a.componentCount(); ++k) {
                     // GL 4.6 §5.9 mod(): x - y * floor(x/y).
-                    r.f[k] = a.f[k] - b.f[k] * std::floor(a.f[k] / b.f[k]);
+                    if (r.hasDouble) {
+                        const double x = realLane(a, k), y = realLane(b, k);
+                        r.d[k] = x - y * std::floor(x / y);
+                        r.f[k] = static_cast<float>(r.d[k]);
+                    } else {
+                        r.f[k] = a.f[k] - b.f[k] * std::floor(a.f[k] / b.f[k]);
+                        r.d[k] = static_cast<double>(r.f[k]);
+                    }
                 }
                 valueStore_[w[1]] = r;
                 pc += wc;
@@ -9886,12 +10078,17 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 if (!tryGetValue(w[2], a)) { bail("OpConvertSToF/UToF: unknown operand"); break; }
                 const int n = a.componentCount();
                 Value r = makeFloatValueForType(w[0], n);
-                if (opcode == spv::OpConvertSToF) {
-                    for (int k = 0; k < n; ++k) r.f[k] = static_cast<float>(a.i[k]);
-                } else {
-                    for (int k = 0; k < n; ++k)
-                        r.f[k] = static_cast<float>(static_cast<std::uint32_t>(a.i[k]));
+                // A 64-bit result keeps the integer exactly in its double
+                // lane; a 32-bit result rounds once, as before.
+                const bool toDouble = floatScalarByteSizeForType(w[0]) >= 8;
+                for (int k = 0; k < n; ++k) {
+                    const double x = opcode == spv::OpConvertSToF
+                        ? static_cast<double>(a.i[k])
+                        : static_cast<double>(static_cast<std::uint32_t>(a.i[k]));
+                    r.f[k] = static_cast<float>(x);
+                    r.d[k] = toDouble ? x : static_cast<double>(r.f[k]);
                 }
+                r.hasDouble = toDouble;
                 valueStore_[w[1]] = r;
                 pc += wc;
                 break;
@@ -9924,17 +10121,32 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 if (!tryGetValue(w[2], a)) { bail("OpConvertFToS/FToU: unknown operand"); break; }
                 Value r;
                 const int n = a.componentCount();
+                // Truncate toward zero from the full-precision lane. A value
+                // the target cannot hold takes its nearest representable
+                // value and NaN gives 0; converting such a value directly is
+                // undefined.
+                auto toSigned = [](double x) -> std::int32_t {
+                    if (std::isnan(x)) return 0;
+                    if (x >= 2147483647.0) return 2147483647;
+                    if (x <= -2147483648.0) return -2147483647 - 1;
+                    return static_cast<std::int32_t>(x);
+                };
+                auto toUnsigned = [](double x) -> std::uint32_t {
+                    if (std::isnan(x) || x <= 0.0) return 0u;
+                    if (x >= 4294967295.0) return 4294967295u;
+                    return static_cast<std::uint32_t>(x);
+                };
                 if (opcode == spv::OpConvertFToS) {
                     r.kind = (n == 2) ? Value::Kind::Int2 :
                              (n == 3) ? Value::Kind::Int3 :
                              (n == 4) ? Value::Kind::Int4 : Value::Kind::Int;
-                    for (int k = 0; k < n; ++k) r.i[k] = static_cast<std::int32_t>(a.f[k]);
+                    for (int k = 0; k < n; ++k) r.i[k] = toSigned(realLane(a, k));
                 } else {
                     r.kind = (n == 2) ? Value::Kind::UInt2 :
                              (n == 3) ? Value::Kind::UInt3 :
                              (n == 4) ? Value::Kind::UInt4 : Value::Kind::UInt;
                     for (int k = 0; k < n; ++k)
-                        r.i[k] = static_cast<std::int32_t>(static_cast<std::uint32_t>(a.f[k]));
+                        r.i[k] = static_cast<std::int32_t>(toUnsigned(realLane(a, k)));
                 }
                 valueStore_[w[1]] = r;
                 pc += wc;
@@ -9996,7 +10208,7 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 for (int k = 0; k < n && k < 4; ++k) {
                     const int ak = std::min(k, a.componentCount() - 1);
                     const int bk = std::min(k, b.componentCount() - 1);
-                    const float af = a.f[ak], bf = b.f[bk];
+                    const double af = realLane(a, ak), bf = realLane(b, bk);
                     switch (opcode) {
                         case spv::OpFOrdEqual:
                         case spv::OpFUnordEqual:            lanes[k] = (af == bf); break;
@@ -10023,8 +10235,8 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 const int n = a.componentCount();
                 for (int k = 0; k < n && k < 4; ++k) {
                     lanes[k] = opcode == spv::OpIsNan
-                        ? std::isnan(a.f[k])
-                        : std::isinf(a.f[k]);
+                        ? std::isnan(realLane(a, k))
+                        : std::isinf(realLane(a, k));
                 }
                 valueStore_[w[1]] = makeBoolResult(w[0], lanes, n);
                 pc += wc;
@@ -10076,12 +10288,14 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 }
 
                 Value r = t;
+                r.hasDouble = t.hasDouble || f.hasDouble;
                 const int lanes = std::min(r.componentCount(), 4);
                 for (int k = 0; k < lanes; ++k) {
                     const Value& src = truthy(c, k) ? t : f;
                     const int srcLane = std::min(k, src.componentCount() - 1);
                     if (r.isFloatKind()) {
                         r.f[k] = src.f[srcLane];
+                        r.d[k] = realLane(src, srcLane);
                     } else if (r.isIntKind()) {
                         r.i[k] = src.i[srcLane];
                     } else if (r.kind == Value::Kind::Bool) {
@@ -11797,7 +12011,19 @@ Interpreter::UniformValues buildUniformMapForStage(
         if (flat.empty()) continue;
         // F58-d: key by Location too — a nameless module's uniforms have no
         // names to find them by (every u.name is "").
+        // A double uniform also travels as its binary64 bits, two words per
+        // double, under a reserved key beside the narrowed floats, so an
+        // interpreted stage can seed its double lane at full precision.
+        std::vector<float> wide;
+        if (!v.doubles.empty()) {
+            wide.resize(v.doubles.size() * 2u);
+            std::memcpy(wide.data(), v.doubles.data(), v.doubles.size() * sizeof(double));
+        }
         if (u.location >= 0) out["@loc:" + std::to_string(u.location)] = flat;
+        if (!wide.empty()) {
+            if (u.location >= 0) out["@f64:@loc:" + std::to_string(u.location)] = wide;
+            if (!u.name.empty()) out["@f64:" + u.name] = std::move(wide);
+        }
         if (!u.name.empty()) out[u.name] = std::move(flat);
     }
     return out;
