@@ -738,16 +738,45 @@ bool GLContext::getVertexAttribInteger(GLuint index, GLenum pname, GLint* params
     }
 }
 
+// Narrows a current-attribute component, which is stored as a double, to the
+// float a float query returns. A magnitude beyond the float range becomes the
+// infinity of its sign, because converting such a value directly is
+// undefined; NaN stays NaN.
+static GLfloat currentVertexAttribToFloat(GLdouble value) {
+    constexpr GLdouble kFloatMax =
+        static_cast<GLdouble>(std::numeric_limits<GLfloat>::max());
+    if (std::isnan(value)) {
+        return std::numeric_limits<GLfloat>::quiet_NaN();
+    }
+    if (value > kFloatMax) {
+        return std::numeric_limits<GLfloat>::infinity();
+    }
+    if (value < -kFloatMax) {
+        return -std::numeric_limits<GLfloat>::infinity();
+    }
+    return static_cast<GLfloat>(value);
+}
+
 bool GLContext::getVertexAttribFloat(GLuint index, GLenum pname, GLfloat* params) {
     if (params == nullptr) {
         pushError(GL_INVALID_VALUE);
         return false;
     }
     if (pname == GL_CURRENT_VERTEX_ATTRIB) {
-        params[0] = 0.0f;
-        params[1] = 0.0f;
-        params[2] = 0.0f;
-        params[3] = 1.0f;
+        // Current attribute values are per-context state, held as doubles in
+        // the store glGetVertexAttribLdv reads. A value specified through the
+        // float commands narrows back exactly. GL leaves the result undefined
+        // when the value was specified with a different data type than the
+        // query reads.
+        if (index >= impl_->kMaxImmediateDoubleAttribs) {
+            pushError(GL_INVALID_VALUE);
+            return false;
+        }
+        const auto& slot = impl_->immediateDoubleAttribs[index];
+        params[0] = currentVertexAttribToFloat(slot[0]);
+        params[1] = currentVertexAttribToFloat(slot[1]);
+        params[2] = currentVertexAttribToFloat(slot[2]);
+        params[3] = currentVertexAttribToFloat(slot[3]);
         return true;
     }
 
@@ -904,11 +933,60 @@ bool GLContext::setVertexAttribIImmediate(GLuint index, const GLint* values, boo
     return true;
 }
 
+// Integer mirrors of a current-attribute component that is stored as a double.
+// The conversion truncates toward zero. A value the target type cannot hold
+// takes the nearest representable value, because converting it directly is
+// undefined; NaN becomes 0.
+static GLint currentVertexAttribToInt(GLdouble value) {
+    constexpr GLdouble kIntMax =
+        static_cast<GLdouble>(std::numeric_limits<GLint>::max());
+    constexpr GLdouble kIntMin =
+        static_cast<GLdouble>(std::numeric_limits<GLint>::min());
+    if (std::isnan(value)) {
+        return 0;
+    }
+    if (value >= kIntMax) {
+        return std::numeric_limits<GLint>::max();
+    }
+    if (value <= kIntMin) {
+        return std::numeric_limits<GLint>::min();
+    }
+    return static_cast<GLint>(value);
+}
+
+static GLuint currentVertexAttribToUInt(GLdouble value) {
+    constexpr GLdouble kUIntMax =
+        static_cast<GLdouble>(std::numeric_limits<GLuint>::max());
+    if (std::isnan(value) || value <= 0.0) {
+        return 0u;
+    }
+    if (value >= kUIntMax) {
+        return std::numeric_limits<GLuint>::max();
+    }
+    return static_cast<GLuint>(value);
+}
+
 bool GLContext::setVertexAttribLImmediate(GLuint index, GLint count, const GLdouble* values) {
     // Immediate vertex attributes are per-context state (not per-VAO).
     if (index >= impl_->kMaxImmediateDoubleAttribs) {
         pushError(GL_INVALID_VALUE);
         return false;
+    }
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
+        // glVertexAttribL* is a display-list command. The list keeps its own
+        // copy of the components, because it outlives the caller's array.
+        // GL_COMPILE records and leaves the current value alone;
+        // GL_COMPILE_AND_EXECUTE records and then falls through to execute.
+        // Replay runs this same method and cannot record again.
+        std::array<GLdouble, 4> captured{};
+        for (GLint k = 0; k < count && k < 4; ++k) {
+            captured[static_cast<std::size_t>(k)] = values[k];
+        }
+        if (recordDisplayListCallback([index, count, captured](GLContext& replayContext) {
+                (void)replayContext.setVertexAttribLImmediate(index, count, captured.data());
+            })) {
+            return true;
+        }
     }
     auto& slot = impl_->immediateDoubleAttribs[index];
     slot[0] = count >= 1 ? values[0] : 0.0;
@@ -925,8 +1003,8 @@ bool GLContext::setVertexAttribLImmediate(GLuint index, GLint count, const GLdou
         attr.immediateDouble[2] = slot[2];
         attr.immediateDouble[3] = slot[3];
         for (int k = 0; k < 4; ++k) {
-            attr.immediateInt[k] = static_cast<GLint>(slot[k]);
-            attr.immediateUInt[k] = static_cast<GLuint>(std::max<GLdouble>(slot[k], 0.0));
+            attr.immediateInt[k] = currentVertexAttribToInt(slot[k]);
+            attr.immediateUInt[k] = currentVertexAttribToUInt(slot[k]);
         }
     }
     return true;
