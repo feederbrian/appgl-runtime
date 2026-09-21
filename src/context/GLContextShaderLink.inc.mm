@@ -7281,7 +7281,40 @@ bool GLContext::linkProgram(GLuint program) {
                interfaceMismatchOutsideDefaultBlock(
                    "Implicit size of unsized array doesn't match same symbol among multiple shaders") ||
                interfaceMismatchOutsideDefaultBlock(
-                   "Interface block member layout component qualifier must match:");
+                   "Interface block member layout component qualifier must match:") ||
+               interfaceMismatchOutsideDefaultBlock("Layout packing qualifier must match") ||
+               interfaceMismatchOutsideDefaultBlock("Layout matrix qualifier must match") ||
+               interfaceMismatchOutsideDefaultBlock(
+                   "Interface block member layout matrix qualifier must match:");
+    };
+
+    // The same classification restricted to the front end's block merge.
+    // A message the pair link reports for one stage ("Linking fragment
+    // stage:") comes from merging the program's uniform and buffer
+    // blocks, which must agree in every stage of the program; a message
+    // naming two stages ("Linking vertex and fragment stages:") is the
+    // stage-to-stage interface matcher, which only applies to adjacent
+    // stages and says nothing when another stage sits between them.
+    auto crossStageBlockMergeIsSpecMismatch =
+        [&crossStageLinkLogIsSpecMismatch](const std::string& lg) -> bool {
+        std::string singleStageMessages;
+        std::size_t at = 0;
+        while ((at = lg.find("ERROR:", at)) != std::string::npos) {
+            const std::size_t next = lg.find("ERROR:", at + 6);
+            const std::size_t end = (next == std::string::npos) ? lg.size() : next;
+            const std::string_view segment(lg.data() + at, end - at);
+            const std::size_t linking = segment.find("Linking ");
+            const std::size_t colon = (linking == std::string::npos)
+                ? std::string::npos : segment.find(':', linking);
+            if (linking != std::string::npos && colon != std::string::npos &&
+                segment.substr(linking, colon - linking).find(" and ") ==
+                    std::string_view::npos) {
+                singleStageMessages.append(segment.data(), segment.size());
+            }
+            at = end;
+        }
+        return !singleStageMessages.empty() &&
+               crossStageLinkLogIsSpecMismatch(singleStageMessages);
     };
 
     // The vertex-to-geometry boundary is never pair-linked for its SPIR-V
@@ -9187,22 +9220,36 @@ bool GLContext::linkProgram(GLuint program) {
                 (computeShader != nullptr) ? computeShader->spirv.size() : 0;
             const std::string* computeSourceForTranslation =
                 computeShader != nullptr ? &computeShader->source : nullptr;
+            // A compute program must declare its local work size in at
+            // least one attached shader, and every declaration must agree.
+            // The front end supplies a default size silently, so the
+            // sources are checked for every compute program, not only the
+            // ones that need a source link; a stage that arrived as a
+            // SPIR-V module carries its size in the module and is not
+            // checked here.
+            bool computeSourcesAvailable = true;
+            for (const GLShaderObject* shader : computeShaderObjects) {
+                if (shader == nullptr || shader->isSpirvBinary) {
+                    computeSourcesAvailable = false;
+                }
+            }
+            if (computeSourcesAvailable &&
+                !validateLinkedComputeLocalSizes(
+                    computeShaderObjects, linkedComputeLog)) {
+                bindings = savedBindings;
+                programObject->linkLog = linkedComputeLog;
+                programObject->linked = false;
+                Runtime::shared().recordShaderTranslation({
+                    programTag + "-compute-link", "compute",
+                    quickHash(computeShader != nullptr
+                        ? computeShader->source : std::string()),
+                    linkVertexHash, linkFragmentHash,
+                    programObject->linkLog, "", false
+                });
+                return false;
+            }
             if (computeShaderObjects.size() > 1 ||
                 computeSpirvData == nullptr || computeSpirvWords == 0) {
-                if (!validateLinkedComputeLocalSizes(
-                        computeShaderObjects, linkedComputeLog)) {
-                    bindings = savedBindings;
-                    programObject->linkLog = linkedComputeLog;
-                    programObject->linked = false;
-                    Runtime::shared().recordShaderTranslation({
-                        programTag + "-compute-link", "compute",
-                        quickHash(computeShader != nullptr
-                            ? computeShader->source : std::string()),
-                        linkVertexHash, linkFragmentHash,
-                        programObject->linkLog, "", false
-                    });
-                    return false;
-                }
                 std::vector<std::string> computeSources;
                 computeSources.reserve(computeShaderObjects.size());
                 for (const GLShaderObject* shader : computeShaderObjects) {
@@ -9322,6 +9369,22 @@ bool GLContext::linkProgram(GLuint program) {
                        ? compileLinkedVsFs(vertexShader, fragmentShader)
                        : LinkedProgramSpirv{})
                 : LinkedProgramSpirv{};
+            // The pair link is only a location oracle here: the fragment
+            // stage is fed by the stage before it, not by the vertex stage,
+            // so the stage-to-stage verdicts do not apply. The uniform and
+            // buffer block merge does, since a block must match in every
+            // stage of the program.
+            if (!linked.linkSucceeded && !linked.linkLog.empty() &&
+                crossStageBlockMergeIsSpecMismatch(linked.linkLog)) {
+                APPGL_LOG(SHADER, @"[GL] linkProgram-fail program=%u reason=cross-stage-spec-mismatch log=%s",
+                      program, linked.linkLog.c_str());
+                programObject->linkLog = linked.linkLog;
+                programObject->linked = false;
+                Runtime::shared().recordShaderTranslation({
+                    programTag, "link", "", "", "", linked.linkLog, "", false
+                });
+                return false;
+            }
             const std::uint32_t* vsSpirvData;
             std::size_t vsSpirvWords;
             const std::uint32_t* fsSpirvData;
@@ -10342,6 +10405,22 @@ bool GLContext::linkProgram(GLuint program) {
                        ? compileLinkedVsFs(vertexShader, fragmentShader)
                        : LinkedProgramSpirv{})
                 : LinkedProgramSpirv{};
+            // The pair link is only a location oracle here: the fragment
+            // stage is fed by the stage before it, not by the vertex stage,
+            // so the stage-to-stage verdicts do not apply. The uniform and
+            // buffer block merge does, since a block must match in every
+            // stage of the program.
+            if (!linked.linkSucceeded && !linked.linkLog.empty() &&
+                crossStageBlockMergeIsSpecMismatch(linked.linkLog)) {
+                APPGL_LOG(SHADER, @"[GL] linkProgram-fail program=%u reason=cross-stage-spec-mismatch log=%s",
+                      program, linked.linkLog.c_str());
+                programObject->linkLog = linked.linkLog;
+                programObject->linked = false;
+                Runtime::shared().recordShaderTranslation({
+                    programTag, "link", "", "", "", linked.linkLog, "", false
+                });
+                return false;
+            }
             const std::uint32_t* vsSpirvData;
             std::size_t vsSpirvWords;
             const std::uint32_t* fsSpirvData;
