@@ -670,6 +670,77 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
         return n;
     };
 
+    // Names declared with a type keyword, with the scope they were declared
+    // in: a name inside a parameter list belongs to the body that follows.
+    // A use resolves to the closest enclosing declaration made before it.
+    struct DeclInfo {
+        std::size_t index;
+        int scope;
+        bool isArray;
+        bool isMatrix;
+    };
+    std::map<std::string, std::vector<DeclInfo>> decls;
+    auto isSquareOrRectMatrix = [](const std::string& t) {
+        return t.size() >= 4 && t.compare(0, 3, "mat") == 0 && t[3] >= '2' && t[3] <= '4' &&
+               (t.size() == 4 || (t.size() == 6 && t[4] == 'x' && t[5] >= '2' && t[5] <= '4'));
+    };
+    auto scopeOf = [&](std::size_t j) { return toks[j].brace + (toks[j].paren > 0 ? 1 : 0); };
+    for (std::size_t j = 0; j + 1 < n; ++j) {
+        const std::string& tname = toks[j].text;
+        if (!isType(tname)) continue;
+        bool typeIsArray = false;
+        std::size_t nameIdx = j + 1;
+        if (toks[nameIdx].text == "[") {                       // `float[2] x`
+            while (nameIdx < n && toks[nameIdx].text != "]") ++nameIdx;
+            ++nameIdx;
+            typeIsArray = true;
+        }
+        if (nameIdx >= n || toks[nameIdx].kind != TokKind::Ident || isType(toks[nameIdx].text)) continue;
+        if (T(static_cast<std::ptrdiff_t>(nameIdx) + 1) == "(") continue;   // a function
+        const int basePar = toks[nameIdx].paren;
+        std::size_t cur = nameIdx;
+        while (cur < n) {
+            const bool arr = typeIsArray || T(static_cast<std::ptrdiff_t>(cur) + 1) == "[";
+            decls[toks[cur].text].push_back({cur, scopeOf(cur), arr, isSquareOrRectMatrix(tname)});
+            std::size_t q = cur + 1;
+            int dp = 0;
+            while (q < n) {
+                const std::string& tq = toks[q].text;
+                if (tq == "(" || tq == "[" || tq == "{") ++dp;
+                else if (tq == ")" || tq == "]" || tq == "}") { if (dp == 0) break; --dp; }
+                else if (dp == 0 && (tq == "," || tq == ";")) break;
+                ++q;
+            }
+            if (q < n && toks[q].text == "," && toks[q].paren == basePar && basePar == 0 &&
+                q + 1 < n && toks[q + 1].kind == TokKind::Ident) {
+                cur = q + 1;
+                continue;
+            }
+            break;
+        }
+    }
+    auto declOf = [&](const std::string& name, std::size_t use) -> const DeclInfo* {
+        auto it = decls.find(name);
+        if (it == decls.end()) return nullptr;
+        const DeclInfo* best = nullptr;
+        const int useScope = toks[use].brace;
+        for (const DeclInfo& d : it->second) {
+            if (d.index >= use || d.scope > useScope) continue;
+            if (best == nullptr || d.scope > best->scope || (d.scope == best->scope && d.index > best->index)) best = &d;
+        }
+        return best;
+    };
+    auto isArrayName = [&](std::ptrdiff_t j) {
+        if (j < 0 || static_cast<std::size_t>(j) >= n || toks[static_cast<std::size_t>(j)].kind != TokKind::Ident) return false;
+        const DeclInfo* d = declOf(toks[static_cast<std::size_t>(j)].text, static_cast<std::size_t>(j));
+        return d != nullptr && d->isArray;
+    };
+    auto isMatrixName = [&](std::ptrdiff_t j) {
+        if (j < 0 || static_cast<std::size_t>(j) >= n || toks[static_cast<std::size_t>(j)].kind != TokKind::Ident) return false;
+        const DeclInfo* d = declOf(toks[static_cast<std::size_t>(j)].text, static_cast<std::size_t>(j));
+        return d != nullptr && d->isMatrix;
+    };
+
     for (std::size_t j = 0; j < n; ++j) {
         const Tok& tk = toks[j];
         const std::string& t = tk.text;
@@ -789,6 +860,19 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
                     if (toks[q].text == "[") { hit("B3-outparam-array-110", j); break; }
                 }
             }
+            // B4: a matrix constructed from a matrix needs GLSL 1.20.
+            if (isSquareOrRectMatrix(t) && T(sj + 1) == "(" && T(sj + 3) == ")" && isMatrixName(sj + 2)) {
+                hit("B4-matrix-from-matrix-110", j);
+            }
+            // B5: arrays cannot be compared, assigned or selected whole at 1.10.
+            if ((t == "==" || t == "!=" || t == "=") && isArrayName(sj - 1) && isArrayName(sj + 1) &&
+                T(sj - 2) != "." && T(sj - 2) != "]" && T(sj + 2) != "[" && T(sj + 2) != "." && T(sj + 2) != "(" &&
+                !isType(T(sj - 2)) && T(sj - 2) != ",") {
+                hit("B5-array-op-110", j);
+            }
+            if (t == "?" && isArrayName(sj + 1) && T(sj + 2) == ":" && isArrayName(sj + 3) && T(sj + 4) != "[") {
+                hit("B5-array-op-110", j);
+            }
             if (t == "const" && tk.paren == 0) {
                 std::size_t e = stmtEnd(j);
                 for (std::size_t q = j + 1; q < e; ++q) if (toks[q].text == "{") { e = q; break; }
@@ -836,6 +920,8 @@ std::string glslDeclaredVersionDiagnostic(std::string_view source, GlslDeclaredV
         {"B1-array-syntax-110", "array type syntax requires GLSL 1.20"},
         {"B2-length-110", "'.length()' requires GLSL 1.20"},
         {"B3-outparam-array-110", "array 'out'/'inout' parameters require GLSL 1.20"},
+        {"B4-matrix-from-matrix-110", "constructing a matrix from a matrix requires GLSL 1.20"},
+        {"B5-array-op-110", "comparing, assigning or selecting whole arrays requires GLSL 1.20"},
         {"B6-const-call-110", "a const initializer must be a constant expression in GLSL 1.10"},
     };
     auto it = kText.find(first->rule);
