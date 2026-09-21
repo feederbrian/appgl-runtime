@@ -4256,6 +4256,363 @@ bool GLContext::linkProgram(GLuint program) {
     }
     // ─── End transform feedback link-time validation ─────────────────
 
+    // ─── Link rules of GLSL 1.10 and 1.20 that later versions dropped ──
+    //
+    // Same-stage units that initialize the same global must use one and
+    // the same constant expression (GLSL 1.10 §4.3); before 1.40 a vertex
+    // shader must write gl_Position (§7.1); before 1.30 a varying the
+    // fragment shader reads must be declared and written by the vertex
+    // shader (§4.3.6). The front end merges and links without any of
+    // these checks. The scans run on the original sources with comments
+    // stripped and are conservative: a name that never appears is
+    // certainly not written. SPIR-V stages, ES sources and the legacy
+    // geometry_shader4 link view are left alone.
+    {
+        auto failEarlyRule = [&](const std::string& message) -> bool {
+            programObject->linkLog = message;
+            programObject->linked = false;
+            Runtime::shared().recordShaderTranslation({
+                programTag, "link", "", "", "", programObject->linkLog, "", false
+            });
+            return false;
+        };
+        auto declaredVersionOf = [](const std::string& src) -> GLint {
+            const std::size_t at = src.find("#version");
+            if (at == std::string::npos) {
+                return 110;
+            }
+            std::size_t pos = at + 8;
+            while (pos < src.size() &&
+                   std::isspace(static_cast<unsigned char>(src[pos]))) {
+                ++pos;
+            }
+            GLint value = 0;
+            while (pos < src.size() &&
+                   std::isdigit(static_cast<unsigned char>(src[pos]))) {
+                value = value * 10 + (src[pos] - '0');
+                ++pos;
+            }
+            return value > 0 ? value : 110;
+        };
+        auto isIdentChar = [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+        };
+        auto countWord = [&](const std::string& text, const std::string& word) -> std::size_t {
+            std::size_t count = 0;
+            std::size_t at = 0;
+            while ((at = text.find(word, at)) != std::string::npos) {
+                const std::size_t end = at + word.size();
+                const bool leftOk = at == 0 || !isIdentChar(text[at - 1]);
+                const bool rightOk = end >= text.size() || !isIdentChar(text[end]);
+                if (leftOk && rightOk) {
+                    ++count;
+                }
+                at = end;
+            }
+            return count;
+        };
+        auto unitsAreGlslSources = [](const std::vector<GLShaderObject*>& units) {
+            if (units.empty()) {
+                return false;
+            }
+            for (const GLShaderObject* unit : units) {
+                if (unit == nullptr || unit->isSpirvBinary ||
+                    glslSourceUsesEsProfile(unit->source)) {
+                    return false;
+                }
+            }
+            return true;
+        };
+        auto isConstantInitializer = [&](const std::string& expr) -> bool {
+            static const char* const kAllowed[] = {
+                "true", "false", "float", "int", "uint", "bool", "double",
+                "vec2", "vec3", "vec4", "ivec2", "ivec3", "ivec4",
+                "uvec2", "uvec3", "uvec4", "bvec2", "bvec3", "bvec4",
+                "dvec2", "dvec3", "dvec4", "mat2", "mat3", "mat4",
+                "mat2x2", "mat2x3", "mat2x4", "mat3x2", "mat3x3", "mat3x4",
+                "mat4x2", "mat4x3", "mat4x4", "radians", "degrees", "sin",
+                "cos", "tan", "asin", "acos", "atan", "pow", "exp", "log",
+                "exp2", "log2", "sqrt", "inversesqrt", "abs", "sign",
+                "floor", "ceil", "fract", "mod", "min", "max", "clamp",
+                "mix", "step", "smoothstep", "length", "distance", "dot",
+                "cross", "normalize",
+            };
+            std::size_t i = 0;
+            while (i < expr.size()) {
+                if (std::isalpha(static_cast<unsigned char>(expr[i])) || expr[i] == '_') {
+                    std::size_t j = i;
+                    while (j < expr.size() && isIdentChar(expr[j])) {
+                        ++j;
+                    }
+                    const std::string word = expr.substr(i, j - i);
+                    bool allowed = false;
+                    for (const char* candidate : kAllowed) {
+                        if (word == candidate) {
+                            allowed = true;
+                            break;
+                        }
+                    }
+                    if (!allowed) {
+                        return false;
+                    }
+                    i = j;
+                } else if (std::isdigit(static_cast<unsigned char>(expr[i]))) {
+                    while (i < expr.size() && isIdentChar(expr[i])) {
+                        ++i;   // a numeric literal and its suffix
+                    }
+                } else {
+                    ++i;
+                }
+            }
+            return true;
+        };
+        // Top-level `type name = expression;` declarations of one unit,
+        // by name, with the expression's spacing normalised.
+        struct GlobalInitializer {
+            std::string text;
+            bool constant = true;
+        };
+        auto collectInitializedGlobals =
+            [&](const std::string& clean) -> std::unordered_map<std::string, GlobalInitializer> {
+            static const char* const kNotAType[] = {
+                "uniform", "attribute", "varying", "in", "out", "inout", "const",
+                "struct", "layout", "buffer", "shared", "invariant", "precise",
+                "centroid", "sample", "patch", "flat", "smooth", "noperspective",
+                "return", "if", "else", "for", "while", "do", "switch", "case",
+            };
+            std::unordered_map<std::string, GlobalInitializer> found;
+            // A preprocessor line ends without a semicolon and would
+            // otherwise be glued to the first declaration; drop them.
+            std::string body;
+            {
+                std::size_t lineStart = 0;
+                while (lineStart < clean.size()) {
+                    std::size_t lineEnd = clean.find('\n', lineStart);
+                    if (lineEnd == std::string::npos) lineEnd = clean.size();
+                    std::size_t firstChar = lineStart;
+                    while (firstChar < lineEnd &&
+                           std::isspace(static_cast<unsigned char>(clean[firstChar]))) {
+                        ++firstChar;
+                    }
+                    if (firstChar >= lineEnd || clean[firstChar] != '#') {
+                        body.append(clean, lineStart, lineEnd - lineStart);
+                    }
+                    body.push_back('\n');
+                    lineStart = lineEnd + 1;
+                }
+            }
+            int depth = 0;
+            std::string statement;
+            auto consider = [&](const std::string& raw) {
+                std::size_t begin = 0;
+                while (begin < raw.size() &&
+                       std::isspace(static_cast<unsigned char>(raw[begin]))) {
+                    ++begin;
+                }
+                if (begin >= raw.size() || raw[begin] == '#') {
+                    return;
+                }
+                const std::string stmt = raw.substr(begin);
+                // The declarator's `=`: the first one outside parentheses
+                // (a `layout(max_vertices = 3) out;` line is not a
+                // declaration) that is not part of a comparison.
+                std::size_t eq = std::string::npos;
+                {
+                    int parenDepth = 0;
+                    for (std::size_t i = 0; i < stmt.size(); ++i) {
+                        if (stmt[i] == '(') ++parenDepth;
+                        else if (stmt[i] == ')') { if (parenDepth > 0) --parenDepth; }
+                        else if (stmt[i] == '=' && parenDepth == 0) { eq = i; break; }
+                    }
+                }
+                if (eq == std::string::npos || eq + 1 >= stmt.size() ||
+                    stmt[eq + 1] == '=' || (eq > 0 && (stmt[eq - 1] == '=' ||
+                    stmt[eq - 1] == '!' || stmt[eq - 1] == '<' || stmt[eq - 1] == '>'))) {
+                    return;
+                }
+                std::vector<std::string> head;
+                {
+                    std::size_t i = 0;
+                    while (i < eq) {
+                        while (i < eq && std::isspace(static_cast<unsigned char>(stmt[i]))) ++i;
+                        std::size_t j = i;
+                        while (j < eq && !std::isspace(static_cast<unsigned char>(stmt[j]))) ++j;
+                        if (j > i) head.push_back(stmt.substr(i, j - i));
+                        i = j;
+                    }
+                }
+                if (head.size() == 3 && (head[0] == "highp" || head[0] == "mediump" ||
+                                         head[0] == "lowp")) {
+                    head.erase(head.begin());
+                }
+                if (head.size() != 2) {
+                    return;
+                }
+                for (const char* keyword : kNotAType) {
+                    if (head[0] == keyword) {
+                        return;
+                    }
+                }
+                for (char c : head[0]) {
+                    if (!isIdentChar(c)) {
+                        return;   // not a type name
+                    }
+                }
+                for (char c : head[1]) {
+                    if (!isIdentChar(c)) {
+                        return;   // an array or a punctuated declarator
+                    }
+                }
+                std::string expr;
+                bool pendingSpace = false;
+                for (std::size_t i = eq + 1; i < stmt.size(); ++i) {
+                    if (std::isspace(static_cast<unsigned char>(stmt[i]))) {
+                        pendingSpace = !expr.empty();
+                        continue;
+                    }
+                    if (pendingSpace) {
+                        expr.push_back(' ');
+                        pendingSpace = false;
+                    }
+                    expr.push_back(stmt[i]);
+                }
+                if (expr.empty()) {
+                    return;
+                }
+                found[head[1]] = GlobalInitializer{expr, isConstantInitializer(expr)};
+            };
+            for (char c : body) {
+                if (c == '{') {
+                    if (depth == 0) statement.clear();
+                    ++depth;
+                    continue;
+                }
+                if (c == '}') {
+                    if (depth > 0) --depth;
+                    if (depth == 0) statement.clear();
+                    continue;
+                }
+                if (depth != 0) {
+                    continue;
+                }
+                if (c == ';') {
+                    consider(statement);
+                    statement.clear();
+                    continue;
+                }
+                statement.push_back(c);
+            }
+            return found;
+        };
+        struct StageUnits {
+            const std::vector<GLShaderObject*>* units;
+            const char* name;
+        };
+        const StageUnits stageUnitLists[] = {
+            {&vertexShaderObjects, "vertex"},
+            {&tessControlShaderObjects, "tess-control"},
+            {&tessEvalShaderObjects, "tess-eval"},
+            {&geometryShaderObjects, "geometry"},
+            {&fragmentShaderObjects, "fragment"},
+            {&computeShaderObjects, "compute"},
+        };
+        for (const StageUnits& stageUnits : stageUnitLists) {
+            if (stageUnits.units->size() < 2 || !unitsAreGlslSources(*stageUnits.units)) {
+                continue;
+            }
+            std::unordered_map<std::string, std::vector<GlobalInitializer>> byName;
+            for (const GLShaderObject* unit : *stageUnits.units) {
+                for (auto& entry : collectInitializedGlobals(
+                         stripGlslCommentsForAppglValidation(unit->source))) {
+                    byName[entry.first].push_back(entry.second);
+                }
+            }
+            for (const auto& entry : byName) {
+                if (entry.second.size() < 2) {
+                    continue;
+                }
+                for (const GlobalInitializer& init : entry.second) {
+                    if (init.text != entry.second.front().text) {
+                        return failEarlyRule(std::string("global '") + entry.first +
+                            "' is initialized differently in two " + stageUnits.name +
+                            " shaders");
+                    }
+                }
+                for (const GlobalInitializer& init : entry.second) {
+                    if (!init.constant) {
+                        return failEarlyRule(std::string("global '") + entry.first +
+                            "' is initialized with a non-constant expression in more than one " +
+                            stageUnits.name + " shader");
+                    }
+                }
+            }
+        }
+        const bool plainVertexProgram =
+            vertexShader != nullptr && geometryShader == nullptr &&
+            tessControlShader == nullptr && tessEvalShader == nullptr &&
+            !hasGeometryShader4LinkView && unitsAreGlslSources(vertexShaderObjects);
+        if (plainVertexProgram) {
+            bool allBelow140 = true;
+            bool writesPosition = false;
+            for (const GLShaderObject* unit : vertexShaderObjects) {
+                if (declaredVersionOf(unit->source) >= 140) {
+                    allBelow140 = false;
+                }
+                const std::string clean = stripGlslCommentsForAppglValidation(unit->source);
+                if (countWord(clean, "gl_Position") > 0 || countWord(clean, "ftransform") > 0) {
+                    writesPosition = true;
+                }
+            }
+            if (allBelow140 && !writesPosition) {
+                return failEarlyRule(
+                    "vertex shader does not write gl_Position, which GLSL versions before 1.40 require");
+            }
+        }
+        if (plainVertexProgram && fragmentShader != nullptr &&
+            unitsAreGlslSources(fragmentShaderObjects)) {
+            bool allBelow130 = true;
+            std::string fragmentClean;
+            for (const GLShaderObject* unit : fragmentShaderObjects) {
+                if (declaredVersionOf(unit->source) >= 130) {
+                    allBelow130 = false;
+                }
+                fragmentClean += stripGlslCommentsForAppglValidation(unit->source);
+                fragmentClean += '\n';
+            }
+            if (allBelow130 && countWord(fragmentClean, "varying") > 0) {
+                std::string vertexClean;
+                for (const GLShaderObject* unit : vertexShaderObjects) {
+                    vertexClean += stripGlslCommentsForAppglValidation(unit->source);
+                    vertexClean += '\n';
+                }
+                for (const auto& decl : fragmentShader->declaredInputs) {
+                    if (decl.name.compare(0, 3, "gl_") == 0 ||
+                        decl.name.rfind("appgl_", 0) == 0 ||
+                        countWord(fragmentClean, decl.name) < 2) {
+                        continue;   // a built-in, a rewrite, or never read
+                    }
+                    const std::size_t vertexMentions = countWord(vertexClean, decl.name);
+                    if (vertexMentions == 0) {
+                        return failEarlyRule(std::string("fragment shader reads varying '") +
+                            decl.name + "' that no vertex shader declares");
+                    }
+                    bool vertexDeclares = false;
+                    for (const GLShaderObject* unit : vertexShaderObjects) {
+                        for (const auto& out : unit->declaredOutputs) {
+                            if (out.name == decl.name) {
+                                vertexDeclares = true;
+                            }
+                        }
+                    }
+                    if (vertexDeclares && vertexMentions == 1) {
+                        return failEarlyRule(std::string("varying '") + decl.name +
+                            "' is read by the fragment shader but never written by the vertex shader");
+                    }
+                }
+            }
+        }
+    }
+
     // ─── Geometry vertex streams (GLSL 4.60 §4.4.2.3, ARB_gpu_shader5) ─
     //
     // Only stream 0 reaches the fragment stage, so a fragment input fed
