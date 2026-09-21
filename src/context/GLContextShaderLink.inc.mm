@@ -8244,6 +8244,27 @@ bool GLContext::linkProgram(GLuint program) {
             // link failure.
             if (!linked.linkSucceeded && !linked.linkLog.empty()) {
                 const auto& lg = linked.linkLog;
+                // Interface-block and array-shape mismatches between the two
+                // stages (member count, order, names or types; block instance
+                // array sizes; unsized arrays with different implicit sizes;
+                // member component qualifiers) are link errors as well. The
+                // default uniform block is merged through the same checks and
+                // may report a benign difference there, so a message whose
+                // block is the default block keeps the per-stage fallback.
+                auto interfaceMismatchOutsideDefaultBlock = [&](const char* needle) {
+                    std::size_t at = 0;
+                    while ((at = lg.find(needle, at)) != std::string::npos) {
+                        const std::size_t next = lg.find("ERROR:", at + 1);
+                        const std::string_view detail(
+                            lg.data() + at,
+                            (next == std::string::npos ? lg.size() : next) - at);
+                        if (detail.find("_DefaultUniforms") == std::string_view::npos) {
+                            return true;
+                        }
+                        at += 1;
+                    }
+                    return false;
+                };
                 const bool hasSpecMismatch =
                     lg.find("Layout binding qualifier must match") != std::string::npos ||
                     lg.find("Layout location qualifier must match") != std::string::npos ||
@@ -8251,7 +8272,14 @@ bool GLContext::linkProgram(GLuint program) {
                     lg.find("Layout component qualifier must match") != std::string::npos ||
                     lg.find("Layout index qualifier must match")    != std::string::npos ||
                     lg.find("Interpolation and auxiliary storage qualifiers must match") !=
-                        std::string::npos;
+                        std::string::npos ||
+                    interfaceMismatchOutsideDefaultBlock("Array sizes must be compatible:") ||
+                    interfaceMismatchOutsideDefaultBlock("Member names and types must match:") ||
+                    interfaceMismatchOutsideDefaultBlock("block member has no corresponding member in") ||
+                    interfaceMismatchOutsideDefaultBlock(
+                        "Implicit size of unsized array doesn't match same symbol among multiple shaders") ||
+                    interfaceMismatchOutsideDefaultBlock(
+                        "Interface block member layout component qualifier must match:");
                 if (hasSpecMismatch) {
                     APPGL_LOG(SHADER, @"[GL] linkProgram-fail program=%u reason=cross-stage-spec-mismatch log=%s",
                           program, lg.c_str());
