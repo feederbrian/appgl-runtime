@@ -2095,6 +2095,8 @@ bool GLContext::linkProgram(GLuint program) {
         geometryShader4LinkObject.declaredUniforms = localReflection.uniforms;
         geometryShader4LinkObject.declaredInputs = localReflection.inputs;
         geometryShader4LinkObject.declaredOutputs = localReflection.outputs;
+        geometryShader4LinkObject.declaredStructLeafDefaults =
+            localReflection.structUniformLeafDefaults;
         geometryShader = &geometryShader4LinkObject;
         geometryShaderObjects.clear();
         geometryShaderObjects.push_back(geometryShader);
@@ -2174,6 +2176,8 @@ bool GLContext::linkProgram(GLuint program) {
                 localVertexReflection.inputs;
             geometryShader4VertexLinkObject.declaredOutputs =
                 localVertexReflection.outputs;
+            geometryShader4VertexLinkObject.declaredStructLeafDefaults =
+                localVertexReflection.structUniformLeafDefaults;
             vertexShader = &geometryShader4VertexLinkObject;
             vertexShaderObjects.clear();
             vertexShaderObjects.push_back(vertexShader);
@@ -11508,6 +11512,23 @@ bool GLContext::linkProgram(GLuint program) {
             return it != spirvRepackedByStage.end() ? &it->second : nullptr;
         };
         std::unordered_map<GLint, std::string> spirvUniformNameAtLocation;
+        // Defaults of struct-typed uniform leaves come from the source
+        // scanner; the leaves themselves are reflected below and matched by
+        // the name reflection gives them.
+        std::unordered_map<std::string, const GLShaderDeclaration*> structLeafDefaults;
+        {
+            auto collectLeafDefaults = [&](const GLShaderObject& leafShader) {
+                for (const auto& leaf : leafShader.declaredStructLeafDefaults) {
+                    structLeafDefaults.emplace(leaf.name, &leaf);
+                }
+            };
+            for (GLuint shaderId : programObject->attachedShaders) {
+                const GLShaderObject* leafShader = impl_->objects->shaders().get(shaderId);
+                if (leafShader != nullptr) collectLeafDefaults(*leafShader);
+            }
+            collectLeafDefaults(geometryShader4LinkObject);
+            collectLeafDefaults(geometryShader4VertexLinkObject);
+        }
         auto supplementFromReflection = [&](const ShaderReflection& refl,
                                             GLbitfield stageBit,
                                             const std::string& stageSrc) {
@@ -11819,6 +11840,30 @@ bool GLContext::linkProgram(GLuint program) {
                             std::memcpy(&f, &spirvEntry->initWords[i],
                                         sizeof(f));
                             value.floats[i] = f;
+                        }
+                    }
+                } else {
+                    // A leaf of a struct-typed uniform takes the default the
+                    // source scanner recorded for it, in every view a setter
+                    // would write.
+                    auto leafIt = structLeafDefaults.find(member.name);
+                    if (leafIt != structLeafDefaults.end()) {
+                        const GLShaderDeclaration& leaf = *leafIt->second;
+                        if (!value.doubles.empty() && leaf.defaultDoubles.size() == cnt) {
+                            value.doubles = leaf.defaultDoubles;
+                            for (std::size_t i = 0; i < cnt; ++i) {
+                                value.floats[i] = static_cast<GLfloat>(value.doubles[i]);
+                                const auto words = extensions::fp64::encodeDoubleToDf64Transport(value.doubles[i]);
+                                value.df64TransportWords[i * 2u] = words.hi;
+                                value.df64TransportWords[i * 2u + 1u] = words.lo;
+                            }
+                        } else if (!value.ints.empty() && leaf.defaultInts.size() == cnt) {
+                            value.ints = leaf.defaultInts;
+                        } else if (!value.uints.empty() && leaf.defaultUints.size() == cnt) {
+                            value.uints = leaf.defaultUints;
+                        } else if (!value.floats.empty() && value.doubles.empty() &&
+                                   leaf.defaultFloats.size() == cnt) {
+                            value.floats = leaf.defaultFloats;
                         }
                     }
                 }

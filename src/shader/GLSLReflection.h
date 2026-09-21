@@ -22,6 +22,11 @@ namespace appgl {
 //   - Comments and string content are stripped before tokenization.
 struct GLSLReflectionResult {
     std::vector<GLShaderDeclaration> uniforms;
+    // One entry per leaf of a struct-typed uniform that carries an
+    // initializer (`s.v`, `s[1].f`): the leaf's name as reflection reports
+    // it, its type and array size, and its default values. The struct
+    // uniform itself is not reported; the link reflects its leaves.
+    std::vector<GLShaderDeclaration> structUniformLeafDefaults;
     std::vector<GLShaderDeclaration> inputs;
     std::vector<GLShaderDeclaration> outputs;
     std::string log;

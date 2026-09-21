@@ -485,6 +485,8 @@ UniformScalarKind scalarKindForType(GLenum type) {
 // function bails out silently, leaving the default vectors empty so
 // linkProgram falls back to zero-seeding.
 //
+void storeDefaultValues(GLenum type, const std::vector<double>& values, GLShaderDeclaration& out);
+
 bool parseNumericDefaultLiteral(const std::string& tok, double& outValue) {
     if (tok.empty()) {
         return false;
@@ -774,6 +776,13 @@ void parseDefaultInitializer(
         return;
     }
 
+    storeDefaultValues(varEntry.type, values, out);
+}
+
+// Stores collected initializer values in the vector that matches the type's
+// scalar kind; shared by plain uniforms and the leaves of struct uniforms.
+void storeDefaultValues(GLenum type, const std::vector<double>& values, GLShaderDeclaration& out) {
+    const std::size_t expectedComponents = values.size();
     // Integer targets take the low 32 bits of the literal's integer value, so a 32-bit
     // unsigned pattern (`0xffffffff`) lands in an `int` as -1 and `uint(-1)` as 0xffffffff.
     // A direct double -> GLint cast of an out-of-range value is undefined (it saturates on
@@ -782,7 +791,7 @@ void parseDefaultInitializer(
         const double bounded = std::max(-9007199254740992.0, std::min(9007199254740992.0, v));
         return static_cast<GLuint>(static_cast<long long>(bounded));
     };
-    switch (scalarKindForType(varEntry.type)) {
+    switch (scalarKindForType(type)) {
         case UniformScalarKind::Float:
             out.defaultFloats.reserve(expectedComponents);
             for (double v : values) {
@@ -806,6 +815,153 @@ void parseDefaultInitializer(
             out.defaultDoubles.assign(values.begin(), values.end());
             break;
     }
+}
+
+
+// Struct-typed uniform initializers. A global `struct Name { ... }` body
+// is kept as its member list; `uniform Name x = Name(...)`, `Name[2](...)`
+// or `{ ... }` is then walked member by member down to basic-typed leaves,
+// each named the way reflection names it.
+struct StructMemberDecl {
+    std::string typeToken;   // a basic type keyword or another struct's name
+    std::string name;
+    GLint arraySize = 0;     // 0: not an array
+};
+using StructTable = std::unordered_map<std::string, std::vector<StructMemberDecl>>;
+
+// `[precision] <type> <name> [N] (, <name> [N])*` statements separated by ';'.
+std::vector<StructMemberDecl> parseStructBody(const std::string& body) {
+    std::vector<StructMemberDecl> members;
+    std::size_t start = 0;
+    while (start <= body.size()) {
+        std::size_t semi = body.find(';', start);
+        if (semi == std::string::npos) semi = body.size();
+        std::vector<std::string> t = tokenize(std::string_view(body).substr(start, semi - start));
+        start = semi + 1;
+        while (!t.empty() && (t.front() == "highp" || t.front() == "mediump" || t.front() == "lowp")) {
+            t.erase(t.begin());
+        }
+        if (t.size() < 2) {
+            if (semi >= body.size()) break;
+            continue;
+        }
+        const std::string typeToken = t[0];
+        GLint typeArray = 0;
+        std::size_t i = 1;
+        if (i + 2 < t.size() && t[i] == "[" && t[i + 2] == "]") {          // `vec4[2] v;`
+            typeArray = static_cast<GLint>(std::strtol(t[i + 1].c_str(), nullptr, 10));
+            i += 3;
+        }
+        while (i < t.size()) {
+            StructMemberDecl m;
+            m.typeToken = typeToken;
+            m.name = t[i++];
+            m.arraySize = typeArray;
+            if (i + 2 < t.size() && t[i] == "[" && t[i + 2] == "]") {
+                m.arraySize = static_cast<GLint>(std::strtol(t[i + 1].c_str(), nullptr, 10));
+                i += 3;
+            }
+            members.push_back(std::move(m));
+            if (i < t.size() && t[i] == ",") ++i; else break;
+        }
+        if (semi >= body.size()) break;
+    }
+    return members;
+}
+
+// Splits [begin, end) at the commas of nesting depth 0 over (), [] and {}.
+std::vector<std::pair<std::size_t, std::size_t>> splitTopLevelArgs(
+    const std::vector<std::string>& tokens, std::size_t begin, std::size_t end) {
+    std::vector<std::pair<std::size_t, std::size_t>> out;
+    std::size_t depth = 0, argBegin = begin;
+    for (std::size_t i = begin; i < end; ++i) {
+        const std::string& tk = tokens[i];
+        if (tk == "(" || tk == "[" || tk == "{") ++depth;
+        else if (tk == ")" || tk == "]" || tk == "}") { if (depth > 0) --depth; }
+        else if (tk == "," && depth == 0) { out.emplace_back(argBegin, i); argBegin = i + 1; }
+    }
+    if (argBegin < end) out.emplace_back(argBegin, end);
+    return out;
+}
+
+// An aggregate value is `Type ( args )`, `Type [n] ( args )` or `{ args }`.
+bool aggregateArgsRange(const std::vector<std::string>& tokens, std::size_t begin, std::size_t end,
+                        std::size_t& argsBegin, std::size_t& argsEnd) {
+    if (begin >= end) return false;
+    std::size_t open = begin;
+    const char* openTok = "{";
+    const char* closeTok = "}";
+    if (tokens[begin] != "{") {
+        open = begin + 1;
+        if (open < end && tokens[open] == "[") {
+            std::size_t closeBracket = open;
+            GLint ignored = 0;
+            if (!parseArraySuffix(tokens, open, closeBracket, ignored)) return false;
+            open = closeBracket + 1;
+        }
+        openTok = "(";
+        closeTok = ")";
+    }
+    std::size_t close = open;
+    if (!findMatchingToken(tokens, open, openTok, closeTok, end, close) || close + 1 != end) return false;
+    argsBegin = open + 1;
+    argsEnd = close;
+    return true;
+}
+
+bool flattenTypedInitializer(const StructTable& structs, const std::string& typeToken, GLint arraySize,
+                             const std::string& prefix, const std::vector<std::string>& tokens,
+                             std::size_t begin, std::size_t end, std::vector<GLShaderDeclaration>& leaves) {
+    const auto structIt = structs.find(typeToken);
+    const TypeEntry* basic = structIt == structs.end() ? lookupType(typeToken) : nullptr;
+    if (structIt == structs.end() && basic == nullptr) return false;
+    if (basic != nullptr) {
+        std::vector<double> values;
+        // An array leaf arrives wrapped (`vec4[2](...)` or `{ ... }`); the
+        // value collector reads one element's constructor at a time, so
+        // the wrapper is stripped first.
+        std::size_t valuesBegin = begin, valuesEnd = end;
+        if (arraySize > 0) {
+            std::size_t ab = 0, ae = 0;
+            if (aggregateArgsRange(tokens, begin, end, ab, ae)) { valuesBegin = ab; valuesEnd = ae; }
+        }
+        if (!collectInitializerValues(tokens, valuesBegin, valuesEnd, values) || values.empty()) return false;
+        const std::size_t comps = static_cast<std::size_t>(basic->components);
+        const std::size_t want = comps * static_cast<std::size_t>(std::max<GLint>(arraySize, 1));
+        if (arraySize == 0 && values.size() == 1 && comps > 1) values.resize(comps, values[0]);
+        if (values.size() != want) return false;
+        GLShaderDeclaration leaf;
+        leaf.name = prefix;
+        leaf.type = basic->type;
+        leaf.isArray = arraySize > 0;
+        leaf.arraySize = std::max<GLint>(arraySize, 1);
+        storeDefaultValues(basic->type, values, leaf);
+        leaves.push_back(std::move(leaf));
+        return true;
+    }
+    std::size_t argsBegin = 0, argsEnd = 0;
+    if (!aggregateArgsRange(tokens, begin, end, argsBegin, argsEnd)) return false;
+    const auto args = splitTopLevelArgs(tokens, argsBegin, argsEnd);
+    if (arraySize > 0) {   // an array of structs: one aggregate per element
+        if (args.size() != static_cast<std::size_t>(arraySize)) return false;
+        for (std::size_t k = 0; k < args.size(); ++k) {
+            if (!flattenTypedInitializer(structs, typeToken, 0, prefix + "[" + std::to_string(k) + "]",
+                                         tokens, args[k].first, args[k].second, leaves)) {
+                return false;
+            }
+        }
+        return true;
+    }
+    const auto& members = structIt->second;
+    if (args.size() != members.size()) return false;
+    for (std::size_t m = 0; m < members.size(); ++m) {
+        if (!flattenTypedInitializer(structs, members[m].typeToken, members[m].arraySize,
+                                     prefix + "." + members[m].name, tokens,
+                                     args[m].first, args[m].second, leaves)) {
+            return false;
+        }
+    }
+    return true;
 }
 
 // After layout/qualifiers stripped, the remaining tokens are
@@ -1057,6 +1213,9 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
 
     std::size_t braceDepth = 0;
     std::size_t initializerBraceDepth = 0;
+    StructTable structDefs;
+    std::string capturingStructName;   // set while inside a global `struct Name { ... }` body
+    std::string capturedStructBody;
     std::size_t parenDepth = 0;
     std::string statement;
     // GLSL 4.60 §4.3.3: a `const` global is a constant expression and may initialise a
@@ -1265,6 +1424,29 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
         dropAuxQualifiers();
         GLShaderDeclaration decl;
         if (!parseDeclTail(tokens, decl)) {
+            // `uniform S name [N] = <aggregate>;` -- a struct uniform is not
+            // reported here (the link reflects its leaves); only the leaves'
+            // defaults are recorded.
+            if (keyword == "uniform" && tokens.size() >= 4 && structDefs.count(tokens[0]) != 0) {
+                std::size_t i = 1;
+                GLint arraySize = 0;
+                auto readDims = [&]() {
+                    if (i + 2 < tokens.size() && tokens[i] == "[" && tokens[i + 2] == "]") {
+                        arraySize = static_cast<GLint>(std::strtol(tokens[i + 1].c_str(), nullptr, 10));
+                        i += 3;
+                    }
+                };
+                readDims();
+                const std::string name = i < tokens.size() ? tokens[i++] : std::string();
+                readDims();
+                if (!name.empty() && i < tokens.size() && tokens[i] == "=") {
+                    std::vector<GLShaderDeclaration> leaves;
+                    if (flattenTypedInitializer(structDefs, tokens[0], arraySize, name, tokens,
+                                                i + 1, tokens.size(), leaves)) {
+                        for (auto& leaf : leaves) result.structUniformLeafDefaults.push_back(std::move(leaf));
+                    }
+                }
+            }
             return;
         }
         decl.explicitLocation = layoutQ.location;
@@ -1418,6 +1600,16 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
                 statement.push_back(c);
                 continue;
             }
+            if (braceDepth == 0) {
+                const std::vector<std::string> head = tokenize(statement);
+                for (std::size_t h = 0; h + 1 < head.size(); ++h) {
+                    if (head[h] == "struct") {
+                        capturingStructName = head[h + 1];
+                        capturedStructBody.clear();
+                        break;
+                    }
+                }
+            }
             ++braceDepth;
             statement.clear();
             continue;
@@ -1426,10 +1618,15 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
             if (braceDepth > 0) {
                 --braceDepth;
             }
+            if (braceDepth == 0 && !capturingStructName.empty()) {
+                structDefs[capturingStructName] = parseStructBody(capturedStructBody);
+                capturingStructName.clear();
+            }
             statement.clear();
             continue;
         }
         if (braceDepth > 0) {
+            if (!capturingStructName.empty()) capturedStructBody.push_back(c);
             continue;
         }
         if (c == '(') {

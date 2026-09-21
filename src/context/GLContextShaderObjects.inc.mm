@@ -91,6 +91,7 @@ bool GLContext::shaderSource(GLuint shader, GLsizei count, const GLchar* const* 
     object->declaredUniforms.clear();
     object->declaredInputs.clear();
     object->declaredOutputs.clear();
+    object->declaredStructLeafDefaults.clear();
     // GL_ARB_gl_spirv / GL 4.6 §7.2: glShaderSource clears
     // GL_SPIR_V_BINARY_ARB back to FALSE. Also drop any previously
     // loaded SPIR-V binary so the glslang path takes over cleanly.
@@ -133,6 +134,7 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
     object->declaredUniforms.clear();
     object->declaredInputs.clear();
     object->declaredOutputs.clear();
+    object->declaredStructLeafDefaults.clear();
     object->advancedBlendSupportMask = 0;
     object->advancedBlendSupportAll = false;
 
@@ -2020,6 +2022,7 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
     object->declaredUniforms = std::move(reflection.uniforms);
     object->declaredInputs = std::move(reflection.inputs);
     object->declaredOutputs = std::move(reflection.outputs);
+    object->declaredStructLeafDefaults = std::move(reflection.structUniformLeafDefaults);
 
     // 3. Real glslang compile. This is the authoritative verdict that
     //    glGetShaderiv(GL_COMPILE_STATUS) and glGetShaderInfoLog now

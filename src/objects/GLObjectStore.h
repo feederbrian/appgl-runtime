@@ -883,6 +883,9 @@ struct GLShaderObject {
     std::vector<GLShaderDeclaration> declaredUniforms;
     std::vector<GLShaderDeclaration> declaredInputs;
     std::vector<GLShaderDeclaration> declaredOutputs;
+    // Defaults of the leaves of struct-typed uniforms with initializers,
+    // named the way reflection names them; consumed at link.
+    std::vector<GLShaderDeclaration> declaredStructLeafDefaults;
     std::uint32_t advancedBlendSupportMask = 0;
     bool advancedBlendSupportAll = false;
 };
