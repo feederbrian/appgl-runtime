@@ -712,6 +712,17 @@ public:
         std::string_view fragmentSource,
         int version,
         std::string* log) const;
+    // Link a producer stage with its consumer through the front end for
+    // the verdict only: no IO mapping, no SPIR-V. Returns true when both
+    // stages parse and the pair links. On a link failure `log` carries
+    // the front end's log prefixed "link: "; on a parse failure it names
+    // the stage that did not parse, which callers treat as no verdict.
+    bool validateGLSLStagePair(std::string_view producerSource,
+                               GLenum producerStage,
+                               std::string_view consumerSource,
+                               GLenum consumerStage,
+                               int version,
+                               std::string* log) const;
 
 private:
     const ShaderIncludeResolver* includeResolver_ = nullptr;

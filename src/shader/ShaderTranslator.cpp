@@ -10775,6 +10775,94 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSLStageProgram(
     return std::vector<std::uint32_t>(spirv.begin(), spirv.end());
 }
 
+bool ShaderTranslator::validateGLSLStagePair(
+    std::string_view producerSource, GLenum producerStage,
+    std::string_view consumerSource, GLenum consumerStage,
+    int version, std::string* log) const {
+    ensureGlslangInit();
+
+    const EShLanguage producerLanguage = glStageToEsh(producerStage);
+    const EShLanguage consumerLanguage = glStageToEsh(consumerStage);
+    glslang::TShader producerShader(producerLanguage);
+    glslang::TShader consumerShader(consumerLanguage);
+
+    // Both shaders are configured exactly as `compileGLSLStagePair`
+    // configures its halves, so the front end applies the same dialect,
+    // target and default-block settings the per-stage compile saw. The
+    // string pointers handed to glslang are dereferenced at parse() time
+    // and therefore live in this frame.
+    const char* producerSourcePtr = producerSource.data();
+    const int producerSourceLen = static_cast<int>(producerSource.size());
+    const char* consumerSourcePtr = consumerSource.data();
+    const int consumerSourceLen = static_cast<int>(consumerSource.size());
+
+    producerShader.setStringsWithLengths(
+        &producerSourcePtr, &producerSourceLen, 1);
+    producerShader.setEnvInput(glslang::EShSourceGlsl, producerLanguage,
+                               glslang::EShClientVulkan,
+                               glslang::EShTargetVulkan_1_0);
+    producerShader.setEnvClient(
+        glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
+    producerShader.setEnvTarget(
+        glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
+    producerShader.setEnvInputVulkanRulesRelaxed();
+    producerShader.setAutoMapLocations(true);
+    producerShader.setAutoMapBindings(true);
+    producerShader.setGlobalUniformBlockName("_DefaultUniforms");
+    producerShader.setGlobalUniformSet(0);
+    producerShader.setGlobalUniformBinding(0);
+    consumerShader.setStringsWithLengths(
+        &consumerSourcePtr, &consumerSourceLen, 1);
+    consumerShader.setEnvInput(glslang::EShSourceGlsl, consumerLanguage,
+                               glslang::EShClientVulkan,
+                               glslang::EShTargetVulkan_1_0);
+    consumerShader.setEnvClient(
+        glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
+    consumerShader.setEnvTarget(
+        glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
+    consumerShader.setEnvInputVulkanRulesRelaxed();
+    consumerShader.setAutoMapLocations(true);
+    consumerShader.setAutoMapBindings(true);
+    consumerShader.setGlobalUniformBlockName("_DefaultUniforms");
+    consumerShader.setGlobalUniformSet(0);
+    consumerShader.setGlobalUniformBinding(0);
+    static const TBuiltInResource appglResources = makeAppGLBuiltInResources();
+    const EShMessages messages =
+        static_cast<EShMessages>(EShMsgSpvRules | EShMsgVulkanRules);
+
+    AppGLIncluder includer(includeResolver_, includeSearchPaths_);
+    if (!producerShader.parse(&appglResources, version, false, messages,
+                              includer)) {
+        if (log != nullptr) {
+            *log = std::string("producer parse: ") +
+                   producerShader.getInfoLog();
+        }
+        return false;
+    }
+    if (!consumerShader.parse(&appglResources, version, false, messages,
+                              includer)) {
+        if (log != nullptr) {
+            *log = std::string("consumer parse: ") +
+                   consumerShader.getInfoLog();
+        }
+        return false;
+    }
+
+    glslang::TProgram program;
+    program.addShader(&producerShader);
+    program.addShader(&consumerShader);
+    if (!program.link(messages)) {
+        if (log != nullptr) {
+            *log = std::string("link: ") + program.getInfoLog();
+        }
+        return false;
+    }
+    if (log != nullptr) {
+        log->clear();
+    }
+    return true;
+}
+
 LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     std::string_view producerSource, GLenum producerStage,
     std::string_view fragmentSource, int version, std::string* log) const {
@@ -15134,6 +15222,21 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source
         *log = "Shader translator dependencies are vendored; GLSL compilation is not enabled in the bootstrap build yet.";
     }
     return {};
+}
+
+bool ShaderTranslator::validateGLSLStagePair(
+    std::string_view producerSource, GLenum producerStage,
+    std::string_view consumerSource, GLenum consumerStage,
+    int version, std::string* log) const {
+    (void)producerSource;
+    (void)producerStage;
+    (void)consumerSource;
+    (void)consumerStage;
+    (void)version;
+    if (log != nullptr) {
+        *log = "Cross-stage GLSL linking is not enabled in the bootstrap build yet.";
+    }
+    return true;
 }
 
 LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
