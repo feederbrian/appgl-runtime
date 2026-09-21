@@ -1,21 +1,29 @@
 AppGL
 Copyright (c) 2026 Brian Soria
 
-This product includes software developed by third parties, listed below. Each
-component remains under its own license; the terms of AppGL's LICENSE do not
-apply to them.
+AppGL's own sources are licensed under the Mozilla Public License, Version 2.0;
+the text is in LICENSE at the root of this repository, which serves as the
+notice for files that do not carry one (MPL-2.0, Exhibit A). This product
+includes software developed by third parties, listed below. Each component
+remains under its own license; the terms of AppGL's LICENSE do not apply to
+them.
 
 --------------------------------------------------------------------------------
 SPIRV-Cross
     https://github.com/KhronosGroup/SPIRV-Cross
     Copyright (c) 2015-2021 Arm Limited
     Copyright (c) 2016-2021 The Khronos Group Inc.
-    Licensed under the Apache License, Version 2.0.
+    Offered by its authors under the Apache License, Version 2.0, or the MIT
+    License, at the recipient's option (SPDX: Apache-2.0 OR MIT); the texts
+    are in that project's LICENSE and LICENSES/ directory.
 
-    AppGL builds against a fork of SPIRV-Cross carrying changes that have not
-    been upstreamed. Those changes are also Apache-2.0 and are recorded in
-    third_party/patches/ in this repository. See scripts/fetch_third_party.sh
-    for the exact pinned revision used.
+    MODIFIED BY APPGL. AppGL builds against a fork of SPIRV-Cross whose
+    changes have not been upstreamed. The fork's history contains an upstream
+    merge, so the artifact that reproduces its tree from the pinned upstream
+    revision is third_party/patches/spirv-cross-ALL-vs-upstream.diff; the
+    numbered spirv-cross-*.patch files beside it document the same changes by
+    topic. scripts/fetch_third_party.sh records the pinned revisions. AppGL's
+    modifications are offered under the same terms as the files they modify.
 
 --------------------------------------------------------------------------------
 glslang
@@ -24,16 +32,37 @@ glslang
     Copyright (c) 2012-2016 LunarG, Inc.
     Copyright (c) 2015-2020 Google Inc.
     Copyright (c) The Khronos Group Inc.
-    Licensed under the Apache License, Version 2.0, and additional licenses
-    listed in that project's LICENSE.txt.
+    Copyright (c) 2002 NVIDIA Corporation (preprocessor)
+    Licensed under several licenses listed in that project's LICENSE.txt. The
+    core of glslang proper, minus the preprocessor, is under the 3-Clause BSD
+    License; the preprocessor is under the core licenses plus the NVIDIA
+    notice; other parts are under the 2-Clause BSD License, the MIT License
+    and the Apache License, Version 2.0, as that file states.
 
-    MODIFIED BY APPGL. Four files under glslang/MachineIndependent/ are changed
-    from the pinned upstream revision: Initialize.cpp, ParseHelper.cpp,
-    Versions.cpp, and Versions.h. The changes expose gl_NumSamples and
-    cull-distance builtin constants when targeting SPIR-V, and add a binding
-    range check under vulkanRelaxed. They are recorded as patches in
-    third_party/patches/ and applied by scripts/fetch_third_party.sh; those
-    modifications are likewise Apache-2.0.
+    MODIFIED BY APPGL. AppGL builds against a fork of glslang whose changes
+    have not been upstreamed. The changed files lie under glslang/Include,
+    glslang/MachineIndependent (including its preprocessor) and
+    glslang/Public, that is, within the core of glslang proper. The changes
+    are recorded as the numbered glslang-*.patch series in
+    third_party/patches/ and applied by scripts/fetch_third_party.sh, which
+    records the pinned upstream and fork revisions. AppGL's modifications are
+    offered under the same terms as the files they modify.
+
+--------------------------------------------------------------------------------
+stb (stb_image.h, stb_image_write.h)
+    https://github.com/nothings/stb
+    Copyright (c) 2017 Sean Barrett
+    Offered by its author under either the MIT License or the public domain
+    (Unlicense), at the recipient's option; both texts are at the end of each
+    header. Vendored unmodified under third_party/stb/ and used by the
+    golden-image comparison test tool.
+
+--------------------------------------------------------------------------------
+Khronos OpenGL registry headers (include/AppGL/glcorearb.h,
+include/AppGL/khrplatform.h) and the registry XML they are generated from
+    https://github.com/KhronosGroup/OpenGL-Registry
+    Copyright 2013-2026 The Khronos Group Inc.
+    Licensed under the MIT License (SPDX: MIT), as stated in each file.
 
 --------------------------------------------------------------------------------
 
