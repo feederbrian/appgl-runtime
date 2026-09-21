@@ -4681,6 +4681,12 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         }
         (void)strippedGpuShader4;
         if (strippedArraysOfArrays) {
+            // The 4.30 view below has no `attribute` keyword; a vertex
+            // source written against 1.20 with the extension keeps its
+            // inputs under the core spelling.
+            if (isVertex && containsIdentifier(result.source, "attribute")) {
+                replaceCodeIdentifier(result.source, "attribute", "in");
+            }
             // Glslang's Vulkan front-end does not recognize the ARB token,
             // and after we comment out the directive it still gates
             // arrays-of-arrays syntax on GLSL 4.30. Upgrade the frontend
@@ -5001,6 +5007,42 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             rewriteLegacyTextureAliasMacros(result.source);
     }
 
+    // ---- 3b. `centroid` / `invariant` as identifiers at GLSL 1.10 ------
+    // Both words are identifiers in 1.10 and keywords from 1.20 on; the
+    // front end sees the promoted version and refuses them as names. A
+    // 1.10 source (declared, or by default) that names either keeps its
+    // meaning under a private spelling. GL_EXT_gpu_shader4 makes
+    // `centroid` a qualifier at 1.10, so a source enabling it is left
+    // alone, and preprocessor lines (`#pragma STDGL invariant(all)`) are
+    // never touched.
+    bool didLegacyIdentifierFixup = false;
+    {
+        const std::string declaredSource(source.begin(), source.end());
+        std::size_t declaredStart = std::string::npos;
+        const std::size_t declaredEol =
+            findVersionLineEnd(declaredSource, &declaredStart);
+        int declaredVersion = 110;
+        bool esProfile = false;
+        if (declaredEol != std::string::npos) {
+            const std::string_view versionLine(
+                declaredSource.data() + declaredStart,
+                declaredEol - declaredStart);
+            declaredVersion = parseVersionNumber(versionLine);
+            esProfile = containsIdentifier(versionLine, "es");
+        }
+        if (declaredVersion == 110 && !esProfile &&
+            !hasExtensionDirective(result.source, "GL_EXT_gpu_shader4")) {
+            for (const char* word : {"centroid", "invariant"}) {
+                if (containsIdentifier(result.source, word)) {
+                    didLegacyIdentifierFixup =
+                        replaceCodeIdentifier(result.source, word,
+                                              std::string("appgl_ident_") + word) ||
+                        didLegacyIdentifierFixup;
+                }
+            }
+        }
+    }
+
     // ---- 3c. `__VERSION__` fidelity across a `#version` promotion --------
     // Every version-changing site above (the pre-140 floor upgrade to
     // `#version 330 core`, the 420 line-continuation floor, the
@@ -5010,11 +5052,10 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     // declared one in the macro's ordinary references. This runs last so
     // it sees the final `#version`, whichever site produced it.
     //
-    // Deliberately out of scope: a source that declared no `#version` at
-    // all. GLSL 4.60 §3.3 says such a shader targets 1.10, but nothing
-    // here rewrites it — ShaderTranslator::compileGLSL supplies glslang's
-    // default version instead, so the discrepancy is not this rewriter's
-    // to repair and no measured row exercises it.
+    // A source that declared no `#version` at all targets 1.10 (GLSL 4.60
+    // §3.3); the front end is handed a default version instead, whether or
+    // not a `#version` line was inserted, so the macro's references are
+    // restored to 110 for a source that wrote none.
     bool didVersionMacroFixup = false;
     if (result.source.find("__VERSION__") != std::string::npos) {
         const std::string originalSource(source.begin(), source.end());
@@ -5037,6 +5078,12 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                 didVersionMacroFixup = substituteDeclaredVersionMacro(
                     result.source, declaredVersion);
             }
+        } else if (declaredEol == std::string::npos) {
+            // No `#version` line anywhere: nothing is inserted, the front
+            // end is handed its default number, and only the macro's
+            // references carry the 1.10 the source is entitled to.
+            didVersionMacroFixup = substituteDeclaredVersionMacro(
+                result.source, 110);
         }
     }
 
@@ -5045,7 +5092,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         !didGpuShader4TextureAliasFixup &&
         !didLegacyDesktopTextureAliasFixup &&
         !didLegacyTextureAliasMacroFixup &&
-        !didVersionMacroFixup) {
+        !didVersionMacroFixup && !didLegacyIdentifierFixup) {
         return result;
     }
     result.didRewrite = true;
