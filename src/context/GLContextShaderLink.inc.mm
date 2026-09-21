@@ -4256,6 +4256,59 @@ bool GLContext::linkProgram(GLuint program) {
     }
     // ─── End transform feedback link-time validation ─────────────────
 
+    // ─── Geometry vertex streams (GLSL 4.60 §4.4.2.3, ARB_gpu_shader5) ─
+    //
+    // Only stream 0 reaches the fragment stage, so a fragment input fed
+    // by a geometry output on another stream is a link error, and a
+    // geometry shader that writes any stream other than 0 must emit
+    // points. The legacy geometry_shader4 link view has no streams.
+    if (geometryShader != nullptr && !geometryShader->isSpirvBinary &&
+        !hasGeometryShader4LinkView) {
+        const GLShaderDeclaration* streamed = nullptr;
+        for (const auto& decl : geometryShader->declaredOutputs) {
+            if (decl.stream > 0) {
+                streamed = &decl;
+                break;
+            }
+        }
+        std::string streamError;
+        if (streamed != nullptr) {
+            const std::string expanded =
+                preprocessGeometrySourceForLayoutScan(geometryShader->source);
+            const GeometryStageLayoutPresence layouts = scanGeometryStageLayouts(
+                expanded.empty() ? std::string_view(geometryShader->source)
+                                 : std::string_view(expanded));
+            if (layouts.outputPrimitive && layouts.outputPrimitiveKind != GL_POINTS) {
+                streamError = std::string("geometry shader output '") + streamed->name +
+                    "' is on stream " + std::to_string(streamed->stream) +
+                    " but the output primitive type is not points";
+            }
+            if (streamError.empty() && fragmentShader != nullptr) {
+                for (const auto& input : fragmentShader->declaredInputs) {
+                    if (input.name.compare(0, 3, "gl_") == 0) continue;
+                    for (const auto& out : geometryShader->declaredOutputs) {
+                        if (out.stream > 0 && out.name == input.name) {
+                            streamError = std::string("fragment input '") + input.name +
+                                "' is written by the geometry shader on stream " +
+                                std::to_string(out.stream) +
+                                "; only stream 0 reaches the fragment stage";
+                            break;
+                        }
+                    }
+                    if (!streamError.empty()) break;
+                }
+            }
+        }
+        if (!streamError.empty()) {
+            programObject->linkLog = streamError;
+            programObject->linked = false;
+            Runtime::shared().recordShaderTranslation({
+                programTag, "link", "", "", "", programObject->linkLog, "", false
+            });
+            return false;
+        }
+    }
+
     // ─── Stage-to-stage varying type match (GL 4.6 §7.4.1) ────────────
     //
     // Each `out` variable in one stage must be consumed by an `in`
@@ -4342,6 +4395,39 @@ bool GLContext::linkProgram(GLuint program) {
                         [&]{ char b[12]; std::snprintf(b, sizeof(b), "%04x", it->second.type); return std::string(b); }()
                         + ", " + std::string(pair.consumerName) + " stage inputs type 0x" +
                         [&]{ char b[12]; std::snprintf(b, sizeof(b), "%04x", decl.type); return std::string(b); }();
+                    break;
+                }
+                // Before GLSL 4.20 a variable leaving one stage and entering
+                // the next had to be declared `invariant` in both shaders or
+                // in neither (1.10-4.10 §4.6.1); from 4.20 on only the
+                // output carries the keyword and an input matches without
+                // it. The auxiliary storage qualifiers `centroid` and
+                // `sample` must match across the interface (§4.5). The
+                // legacy geometry_shader4 link view rewrites qualifiers on
+                // its link-local copies, and an ES source follows its own
+                // rules.
+                const bool invariantMustMatch =
+                    it->second.glslVersion > 0 && it->second.glslVersion < 420 &&
+                    decl.glslVersion > 0 && decl.glslVersion < 420;
+                if (!hasGeometryShader4LinkView &&
+                    !it->second.declaredInEsProfile && !decl.declaredInEsProfile &&
+                    ((invariantMustMatch && it->second.invariant != decl.invariant) ||
+                     it->second.centroid != decl.centroid ||
+                     it->second.sample != decl.sample)) {
+                    auto qualifierText = [](const GLShaderDeclaration& d) {
+                        std::string q;
+                        if (d.invariant) q += "invariant ";
+                        if (d.centroid) q += "centroid ";
+                        if (d.sample) q += "sample ";
+                        return q.empty() ? std::string("no qualifier")
+                                         : q.substr(0, q.size() - 1);
+                    };
+                    varyingMismatch = true;
+                    mismatchMsg = std::string("varying '") + decl.name +
+                        "' qualifier mismatch: " + std::string(pair.producerName) +
+                        " stage declares " + qualifierText(it->second) + ", " +
+                        std::string(pair.consumerName) + " stage declares " +
+                        qualifierText(decl);
                     break;
                 }
             }

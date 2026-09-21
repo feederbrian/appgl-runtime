@@ -240,6 +240,7 @@ std::vector<std::string> tokenize(std::string_view stmt) {
 struct LayoutQualifiers {
     GLint location = -1;  // layout(location = N), -1 = unspecified
     GLint binding  = -1;  // layout(binding  = N), -1 = unspecified
+    GLint stream   = -1;  // layout(stream   = N) on a geometry output, -1 = unspecified
     // Dual-source-blend color-index from `layout(index = N)`.
     // Valid on fragment outputs per GL 4.6 §15.2; 0 = primary
     // color (default), 1 = second color for dual-source blending.
@@ -352,6 +353,8 @@ LayoutQualifiers extractLayoutQualifiers(std::vector<std::string>& tokens) {
                 result.index = static_cast<GLint>(std::strtol(tokens[i + 2].c_str(), nullptr, 0));
             } else if (tokens[i] == "offset") {
                 result.offset = static_cast<GLint>(std::strtol(tokens[i + 2].c_str(), nullptr, 0));
+            } else if (tokens[i] == "stream") {
+                result.stream = static_cast<GLint>(std::strtol(tokens[i + 2].c_str(), nullptr, 0));
             }
         } else {
             // Bare token (no `= value`) — check for image format
@@ -1341,6 +1344,7 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
             if (q.binding  >= 0)     acc.binding  = q.binding;
             if (q.index    >= 0)     acc.index    = q.index;
             if (q.offset   >= 0)     acc.offset   = q.offset;
+            if (q.stream   >= 0)     acc.stream   = q.stream;
             if (q.imageFormat != 0)  acc.imageFormat = q.imageFormat;
         };
         LayoutQualifiers layoutQ;
@@ -1374,6 +1378,11 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
         // Also handle interleaved `layout(...)` blocks between the storage
         // keyword and subsequent qualifiers: `in layout(location = 2)
         // smooth vec4 x` is legal and stores location = 2.
+        // The qualifiers the link compares across stages are kept while
+        // the rest are dropped.
+        bool sawInvariant = false;
+        bool sawCentroid = false;
+        bool sawSample = false;
         auto dropAuxQualifiers = [&]() {
             while (!tokens.empty() && (tokens.front() == "flat" || tokens.front() == "smooth" ||
                                        tokens.front() == "centroid" || tokens.front() == "noperspective" ||
@@ -1384,9 +1393,44 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
                                        tokens.front() == "coherent" || tokens.front() == "volatile" ||
                                        tokens.front() == "restrict" ||
                                        tokens.front() == "patch" || tokens.front() == "sample")) {
+                if (tokens.front() == "invariant") {
+                    sawInvariant = true;
+                } else if (tokens.front() == "centroid") {
+                    sawCentroid = true;
+                } else if (tokens.front() == "sample") {
+                    sawSample = true;
+                }
                 tokens.erase(tokens.begin());
             }
         };
+        // `invariant name, name;` re-declares variables declared earlier as
+        // invariant (GLSL 4.60 §4.8.1). It carries no storage keyword, so it
+        // is resolved against the lists built so far.
+        if (tokens.front() == "invariant" && tokens.size() >= 2) {
+            bool hasStorageKeyword = false;
+            for (const std::string& t : tokens) {
+                if (t == "in" || t == "out" || t == "uniform" || t == "varying" ||
+                    t == "attribute" || t == "buffer" ||
+                    t == "VERTEX_INPUT" || t == "VERTEX_OUTPUT") {
+                    hasStorageKeyword = true;
+                    break;
+                }
+            }
+            if (!hasStorageKeyword) {
+                for (std::size_t i = 1; i < tokens.size(); ++i) {
+                    if (tokens[i] == "," || tokens[i] == ";") {
+                        continue;
+                    }
+                    for (auto& d : result.outputs) {
+                        if (d.name == tokens[i]) d.invariant = true;
+                    }
+                    for (auto& d : result.inputs) {
+                        if (d.name == tokens[i]) d.invariant = true;
+                    }
+                }
+                return;
+            }
+        }
         dropAuxQualifiers();
         // CTS `shading_language_420pack.qualifier_order_uniform_test_id_2`
         // uses `highp layout(location=N) uniform layout(location=N) vec4 u`.
@@ -1454,6 +1498,10 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
         decl.explicitIndex    = layoutQ.index;
         decl.explicitOffset   = layoutQ.offset;
         decl.imageFormat      = layoutQ.imageFormat;
+        decl.invariant        = sawInvariant;
+        decl.centroid         = sawCentroid;
+        decl.sample           = sawSample;
+        decl.stream           = layoutQ.stream >= 0 ? layoutQ.stream : 0;
 
         // Save the GL type for any additional comma-separated declarations.
         const GLenum declaredType = decl.type;
@@ -1538,6 +1586,10 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
             extra.arraySize = 1;
             extra.explicitLocation = -1;
             extra.explicitBinding  = -1;
+            extra.invariant = sawInvariant;
+            extra.centroid  = sawCentroid;
+            extra.sample    = sawSample;
+            extra.stream    = layoutQ.stream >= 0 ? layoutQ.stream : 0;
             ++pos;
             // Handle bracket embedded in name token (e.g. "arr[4]").
             auto bracket = extra.name.find('[');
@@ -1642,6 +1694,26 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
             continue;
         }
         statement.push_back(c);
+    }
+
+    // `#pragma STDGL invariant(all)` makes every output of the shader
+    // invariant (GLSL 4.60 §4.8.1).
+    {
+        std::size_t at = 0;
+        while ((at = source.find("#pragma", at)) != std::string_view::npos) {
+            const std::size_t eol = source.find('\n', at);
+            const std::string_view line =
+                source.substr(at, (eol == std::string_view::npos ? source.size() : eol) - at);
+            if (line.find("STDGL") != std::string_view::npos &&
+                line.find("invariant") != std::string_view::npos &&
+                line.find("all") != std::string_view::npos) {
+                for (auto& d : result.outputs) {
+                    d.invariant = true;
+                }
+                break;
+            }
+            at += 7;
+        }
     }
 
     return result;

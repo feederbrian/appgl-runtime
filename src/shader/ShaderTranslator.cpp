@@ -9590,10 +9590,15 @@ GeometryStageLayoutPresence scanGeometryStageLayouts(std::string_view source) {
                 found.inputPrimitive = true;
             }
         } else if (d.directionOut) {
-            if (glslQualifierListHasName(d.merged, "points") ||
-                glslQualifierListHasName(d.merged, "line_strip") ||
-                glslQualifierListHasName(d.merged, "triangle_strip")) {
+            if (glslQualifierListHasName(d.merged, "points")) {
                 found.outputPrimitive = true;
+                found.outputPrimitiveKind = GL_POINTS;
+            } else if (glslQualifierListHasName(d.merged, "line_strip")) {
+                found.outputPrimitive = true;
+                found.outputPrimitiveKind = GL_LINE_STRIP;
+            } else if (glslQualifierListHasName(d.merged, "triangle_strip")) {
+                found.outputPrimitive = true;
+                found.outputPrimitiveKind = GL_TRIANGLE_STRIP;
             }
             if (glslQualifierListHasName(d.merged, "max_vertices")) {
                 found.maxVertices = true;

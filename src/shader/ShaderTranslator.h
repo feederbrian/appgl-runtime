@@ -590,6 +590,9 @@ struct GeometryStageLayoutPresence {
     bool inputPrimitive = false;
     bool outputPrimitive = false;
     bool maxVertices = false;
+    // GL_POINTS / GL_LINE_STRIP / GL_TRIANGLE_STRIP when an output
+    // primitive is declared; 0 otherwise.
+    GLenum outputPrimitiveKind = 0;
 
     bool complete() const {
         return inputPrimitive && outputPrimitive && maxVertices;

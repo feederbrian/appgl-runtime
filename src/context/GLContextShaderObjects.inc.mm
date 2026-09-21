@@ -1834,6 +1834,57 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
             decl.declaredInEsProfile = true;
         }
     }
+    // The link's cross-stage qualifier rules depend on the version the
+    // source DECLARED, which the compat promotion above has rewritten;
+    // read it from the original text (110 when none is declared).
+    {
+        auto declaredGlslVersion = [](std::string_view src) -> GLint {
+            const std::size_t at = src.find("#version");
+            if (at == std::string_view::npos) {
+                return 110;
+            }
+            std::size_t pos = at + 8;
+            while (pos < src.size() &&
+                   std::isspace(static_cast<unsigned char>(src[pos]))) {
+                ++pos;
+            }
+            GLint value = 0;
+            while (pos < src.size() &&
+                   std::isdigit(static_cast<unsigned char>(src[pos]))) {
+                value = value * 10 + (src[pos] - '0');
+                ++pos;
+            }
+            return value > 0 ? value : 110;
+        };
+        // GL_ARB_shading_language_420pack brings the 4.20 language rules,
+        // including the relaxed invariant matching, to an earlier version.
+        auto enables420pack = [](std::string_view src) -> bool {
+            std::size_t at = 0;
+            while ((at = src.find("#extension", at)) != std::string_view::npos) {
+                const std::size_t eol = src.find('\n', at);
+                const std::string_view line =
+                    src.substr(at, (eol == std::string_view::npos ? src.size() : eol) - at);
+                if (line.find("GL_ARB_shading_language_420pack") != std::string_view::npos &&
+                    line.find("disable") == std::string_view::npos) {
+                    return true;
+                }
+                at += 10;
+            }
+            return false;
+        };
+        GLint originalGlslVersion = declaredGlslVersion(object->source);
+        if (originalGlslVersion < 420 && enables420pack(object->source)) {
+            originalGlslVersion = 420;
+        }
+        for (auto& decl : reflection.inputs) {
+            decl.glslVersion = originalGlslVersion;
+            decl.declaredInEsProfile = sourceUsesEsProfile;
+        }
+        for (auto& decl : reflection.outputs) {
+            decl.glslVersion = originalGlslVersion;
+            decl.declaredInEsProfile = sourceUsesEsProfile;
+        }
+    }
 
     // Reverse-map compat shader renames so GL queries report original names.
     // The shader source uses `_appgl_sampler` (so glslang accepts it), but

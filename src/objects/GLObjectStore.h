@@ -824,6 +824,20 @@ struct GLShaderDeclaration {
     // unit updates, while desktop core image uniforms keep the GL 4.x
     // unit-setting behavior exercised by the core CTS image tests.
     bool declaredInEsProfile = false;
+    // Qualifiers the link compares between a producer output and the
+    // consumer input of the same name: `invariant` (also set by a later
+    // `invariant name;` re-declaration) and the auxiliary storage
+    // qualifiers `centroid` and `sample`. A geometry output also carries
+    // its `layout(stream = N)` number; 0 is the default stream.
+    bool invariant = false;
+    bool centroid = false;
+    bool sample = false;
+    GLint stream = 0;
+    // The GLSL version the source declared (110 when it declared none),
+    // taken from the original text before any promotion and raised to
+    // 420 when GL_ARB_shading_language_420pack is enabled; the invariant
+    // rule above applies only below 4.20.
+    GLint glslVersion = 0;
     // Phase 8X Group 4d follow-up¹⁵ — GLSL 4.20 / ARB_shading_language_420pack
     // lets uniform declarations carry a default-value initializer, e.g.
     //   uniform vec4 ucolor   = vec4(1.0);
