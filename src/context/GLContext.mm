@@ -25853,6 +25853,38 @@ struct GLContext::Impl {
             };
         bool layoutMutated = false;
 
+        // Every vertex input that reads a GL attribute location gets its
+        // own Metal transport slots (aliased inputs share the location but
+        // not the slots), so the attribute is lowered once per alias: the
+        // lowest transport slot of each distinct input name that reads the
+        // location. A location no input reads keeps its own number.
+        auto aliasHeadLocations = [&](GLuint sourceLocation) {
+            std::vector<std::pair<std::string, GLuint>> heads;
+            for (const auto& input : info.vertexReflection->vertexInputs) {
+                if (input.sourceLocation != sourceLocation) {
+                    continue;
+                }
+                bool seen = false;
+                for (auto& head : heads) {
+                    if (head.first == input.name) {
+                        head.second = std::min(head.second, input.location);
+                        seen = true;
+                        break;
+                    }
+                }
+                if (!seen) {
+                    heads.emplace_back(input.name, input.location);
+                }
+            }
+            std::vector<GLuint> locations;
+            for (const auto& head : heads) {
+                locations.push_back(head.second);
+            }
+            if (locations.empty()) {
+                locations.push_back(sourceLocation);
+            }
+            return locations;
+        };
         auto lowerLayout = [&](TranslatedDrawInfo::VertexAttributeLayout layout,
                                std::vector<TranslatedDrawInfo::VertexAttributeLayout>& out,
                                std::vector<Fp64VertexAttribRange>& ranges,
@@ -25862,10 +25894,12 @@ struct GLContext::Impl {
             const bool sourceContainsFp64 =
                 vertexInputSourceLocationContainsFp64(
                     *info.vertexReflection, sourceLocation);
-            layout.location = metalVertexInputLocationForSource(
-                *info.vertexReflection, sourceLocation);
+            const std::vector<GLuint> heads = aliasHeadLocations(sourceLocation);
             if (layout.glType != GL_DOUBLE || !sourceContainsFp64) {
-                out.push_back(layout);
+                for (GLuint head : heads) {
+                    layout.location = head;
+                    out.push_back(layout);
+                }
                 return;
             }
             const GLint components = std::max<GLint>(layout.glComponentCount, 1);
@@ -25874,13 +25908,16 @@ struct GLContext::Impl {
             layout.glComponentCount = std::min<GLint>(components * 2, 4);
             layout.glNormalized = GL_FALSE;
             layout.glIsInteger = true;
-            out.push_back(layout);
-            if (components > 2) {
-                TranslatedDrawInfo::VertexAttributeLayout tail = layout;
-                tail.location = layout.location + 1u;
-                tail.offset = layout.offset + 2u * sizeof(GLdouble);
-                tail.glComponentCount = (components == 3) ? 2 : 4;
-                out.push_back(tail);
+            for (GLuint head : heads) {
+                layout.location = head;
+                out.push_back(layout);
+                if (components > 2) {
+                    TranslatedDrawInfo::VertexAttributeLayout tail = layout;
+                    tail.location = layout.location + 1u;
+                    tail.offset = layout.offset + 2u * sizeof(GLdouble);
+                    tail.glComponentCount = (components == 3) ? 2 : 4;
+                    out.push_back(tail);
+                }
             }
         };
 
