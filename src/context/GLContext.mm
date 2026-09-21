@@ -20,6 +20,7 @@
 #include "../extensions/sparse_texture/SparseTextureAlloc.h"
 #include "../extensions/sparse_texture/SparseTextureBind.h"
 #include "../shader/CompatShaderRewrite.h"
+#include "../shader/GlslDeclaredVersion.h"
 #include "../shader/GeometryShaderEmulator.h"
 #include "../shader/ShaderInterpreter.h"  // phase 3f-11: SpirvModule complete-type for unique_ptr<SpirvModule> .reset() calls
 #include "../shader/TessellationEmulator.h"

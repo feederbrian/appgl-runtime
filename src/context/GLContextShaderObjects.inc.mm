@@ -175,6 +175,36 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
         }
     }
 
+    // 0. Declared-version legality. The check reads the source as the
+    //    application handed it over, before any rewrite adds text of its
+    //    own, and refuses constructs the declared #version (and the enabled
+    //    extensions) do not provide. glslang compiles every desktop source
+    //    at 4.x rules, so without this a `#version 110` shader using a
+    //    `layout` qualifier or `%` would compile when GL says it must not.
+    {
+        GlslDeclaredVersionStage declaredStage = GlslDeclaredVersionStage::Unknown;
+        switch (object->stage) {
+            case GL_VERTEX_SHADER: declaredStage = GlslDeclaredVersionStage::Vertex; break;
+            case GL_FRAGMENT_SHADER: declaredStage = GlslDeclaredVersionStage::Fragment; break;
+            case GL_GEOMETRY_SHADER: declaredStage = GlslDeclaredVersionStage::Geometry; break;
+            case GL_TESS_CONTROL_SHADER: declaredStage = GlslDeclaredVersionStage::TessControl; break;
+            case GL_TESS_EVALUATION_SHADER: declaredStage = GlslDeclaredVersionStage::TessEval; break;
+            case GL_COMPUTE_SHADER: declaredStage = GlslDeclaredVersionStage::Compute; break;
+            default: break;
+        }
+        std::string declaredVersionDiagnostic =
+            glslDeclaredVersionDiagnostic(object->source, declaredStage);
+        if (!declaredVersionDiagnostic.empty()) {
+            object->compileLog = std::move(declaredVersionDiagnostic);
+            object->compiled = false;
+            object->spirv.clear();
+            Runtime::shared().recordShaderTranslation({
+                shaderTag, "compile", sourceHash, "", "", object->compileLog, "", false
+            });
+            return true;
+        }
+    }
+
     // 1. Compat-shader rewrite. Glslang's SPIR-V backend rejects
     //    `#version NNN compatibility` outright and rejects every
     //    fixed-function `gl_*` matrix identifier even in compat mode.
