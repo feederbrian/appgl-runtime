@@ -12328,9 +12328,12 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                 r.glBinding = compiler.get_decoration(img.id, spv::DecorationBinding);
                 r.id = img.id;
                 const auto& imgType = compiler.get_type(img.type_id);
-                r.arraySize = imgType.array.empty()
-                    ? 1u
-                    : (imgType.array[0] > 0 ? imgType.array[0] : 1u);
+                // Every dimension counts: an array of arrays of resources is
+                // one flattened array on the Metal side.
+                r.arraySize = 1u;
+                for (const auto dim : imgType.array) {
+                    r.arraySize *= dim > 0 ? static_cast<std::uint32_t>(dim) : 1u;
+                }
                 r.res = &img;
                 sortedSampled.push_back(r);
             }
@@ -12451,9 +12454,12 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                 r.glBinding = compiler.get_decoration(img.id, spv::DecorationBinding);
                 r.id = img.id;
                 const auto& imgType = compiler.get_type(img.type_id);
-                r.arraySize = imgType.array.empty()
-                    ? 1u
-                    : (imgType.array[0] > 0 ? imgType.array[0] : 1u);
+                // Every dimension counts: an array of arrays of resources is
+                // one flattened array on the Metal side.
+                r.arraySize = 1u;
+                for (const auto dim : imgType.array) {
+                    r.arraySize *= dim > 0 ? static_cast<std::uint32_t>(dim) : 1u;
+                }
                 const auto& baseType = compiler.get_type(img.base_type_id);
                 const auto& imageType =
                     imgType.basetype == spirv_cross::SPIRType::Image
@@ -14331,9 +14337,12 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
                 r.glBinding = compiler.get_decoration(img.id, spv::DecorationBinding);
                 r.id = img.id;
                 const auto& imgType = compiler.get_type(img.type_id);
-                r.arraySize = imgType.array.empty()
-                    ? 1u
-                    : (imgType.array[0] > 0 ? imgType.array[0] : 1u);
+                // Every dimension counts: an array of arrays of resources is
+                // one flattened array on the Metal side.
+                r.arraySize = 1u;
+                for (const auto dim : imgType.array) {
+                    r.arraySize *= dim > 0 ? static_cast<std::uint32_t>(dim) : 1u;
+                }
                 r.res = &img;
                 sortedSampled.push_back(r);
             }

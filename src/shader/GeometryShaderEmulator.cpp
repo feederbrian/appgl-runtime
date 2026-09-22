@@ -13224,19 +13224,20 @@ std::vector<SamplerVarInfo> collectSamplerVarsFromSpirv(
         std::uint32_t pointee = ptrIt->second.pointeeType;
         std::uint32_t arrayCount = 1;
         auto innerIt = mod.types.find(pointee);
-        if (innerIt != mod.types.end() &&
-            innerIt->second.kind == TypeInfo::Kind::Array) {
+        // Every array dimension counts: an array of arrays of resources is
+        // one flattened array on the Metal side, so walk the nested
+        // OpTypeArray levels and multiply their lengths. (Non-sampler
+        // UniformConstant arrays are rare and the runtime caller confirms
+        // by name match against reflection.sampledTextures.)
+        while (innerIt != mod.types.end() &&
+               innerIt->second.kind == TypeInfo::Kind::Array) {
             // Array length stored on a constant referenced by
             // arrayLengthConstId.
             auto lenIt = mod.constants.find(innerIt->second.arrayLengthConstId);
             if (lenIt != mod.constants.end()) {
-                arrayCount = static_cast<std::uint32_t>(lenIt->second.i[0]);
+                arrayCount *= static_cast<std::uint32_t>(lenIt->second.i[0]);
             }
-            // For sampler arrays we don't need to drill further into
-            // the element type — the existence of UniformConstant +
-            // Array is enough. (Non-sampler UniformConstant arrays are
-            // rare and detection by the runtime caller — name match in
-            // reflection.sampledTextures — handles disambiguation.)
+            innerIt = mod.types.find(innerIt->second.componentType);
         }
         // Heuristic-light filter: rely on the runtime caller to
         // confirm via name match against reflection.sampledTextures.
