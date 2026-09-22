@@ -9489,7 +9489,10 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
     command.enumValue = mode;
     bool legacyCaptureAttempted = false;
 
-    if (appglCompatProfileEnabled() && count > 0) {
+    // A patch draw is replayed through the ordinary draw path below: the
+    // captured-vertex form goes through immediate mode, which has no
+    // tessellation.
+    if (appglCompatProfileEnabled() && count > 0 && mode != GL_PATCHES) {
         const auto& vertexArray = impl_->legacyVertexArray;
         const auto& colorArray = impl_->legacyColorArray;
         const auto& texCoordArray = impl_->legacyTexCoordArray;

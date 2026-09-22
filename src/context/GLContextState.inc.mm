@@ -382,11 +382,42 @@ void GLContext::setDepthRangeArray(GLuint first, GLsizei count, const GLdouble* 
 }
 
 #elif defined(APPGL_GLCONTEXT_STATE_TESSELLATION_PATCH)
+// The patch parameters are display-list state: a list being compiled
+// records them and applies them on replay, so a draw recorded after them
+// tessellates with the recorded values rather than whatever is current
+// when the list is called.
 void GLContext::setPatchParameteri(GLenum pname, GLint value) {
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
+        Impl::DisplayListCommand command;
+        command.kind = Impl::DisplayListCommand::Kind::Callback;
+        command.callback = [pname, value](GLContext& context) {
+            context.impl_->state->setPatchParameteri(pname, value);
+        };
+        impl_->displayLists.compileCommands.push_back(std::move(command));
+        if (!impl_->displayLists.compileAndExecute) {
+            return;
+        }
+    }
     impl_->state->setPatchParameteri(pname, value);
 }
 
 void GLContext::setPatchParameterfv(GLenum pname, const GLfloat* values) {
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
+        const std::size_t count = (pname == GL_PATCH_DEFAULT_INNER_LEVEL) ? 2u : 4u;
+        std::array<GLfloat, 4> copy{0.0f, 0.0f, 0.0f, 0.0f};
+        for (std::size_t i = 0; i < count; ++i) {
+            copy[i] = values[i];
+        }
+        Impl::DisplayListCommand command;
+        command.kind = Impl::DisplayListCommand::Kind::Callback;
+        command.callback = [pname, copy](GLContext& context) {
+            context.impl_->state->setPatchParameterfv(pname, copy.data());
+        };
+        impl_->displayLists.compileCommands.push_back(std::move(command));
+        if (!impl_->displayLists.compileAndExecute) {
+            return;
+        }
+    }
     impl_->state->setPatchParameterfv(pname, values);
 }
 

@@ -764,11 +764,15 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         !tessEmulProgram->geometryEmulated &&
         !pipelineHasEmulatedGeometry) {
         const GLuint vaoName = impl_->state->boundVertexArray();
+        // A compatibility context draws from the default vertex array
+        // when none is bound, the same fallback the geometry path takes.
         GLVertexArrayObject* tvao = hasLegacyTessClientVertexArray
             ? &legacyTessCpuVertexArray
             : ((vaoName != 0)
                    ? impl_->objects->vertexArrays().get(vaoName)
-                   : nullptr);
+                   : (appglCompatProfileEnabled()
+                          ? impl_->currentVertexArrayOrDefault()
+                          : nullptr));
         if (tvao != nullptr) {
             // Sprint 16 Day 6 (CKPT215) — Tess OpImage gap. Build
             // per-stage sampler/storage-image maps so TCS/TES bodies

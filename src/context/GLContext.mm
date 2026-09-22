@@ -54205,6 +54205,11 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
         const GLVertexArrayObject* vao = vertexArrayOverride != nullptr
             ? vertexArrayOverride
             : objects->vertexArrays().get(vaoName);
+        if (vao == nullptr && vaoName == 0 && appglCompatProfileEnabled()) {
+            // A compatibility context draws from the default vertex
+            // array when none is bound.
+            vao = currentVertexArrayOrDefault();
+        }
         if (vao == nullptr) {
             return false;
         }
