@@ -1210,6 +1210,13 @@ public:
         tesTessCoord_ = tessCoord;
         tesPrimitiveId_ = primitiveID;
     }
+    // The levels the evaluation shader reads as gl_TessLevelOuter /
+    // gl_TessLevelInner: what the control shader wrote for the patch,
+    // or the patch defaults when there is no control shader.
+    void setTesLevels(const float outer[4], const float inner[2]) {
+        for (std::size_t k = 0; k < 4; ++k) tesLevelOuter_[k] = outer[k];
+        for (std::size_t k = 0; k < 2; ++k) tesLevelInner_[k] = inner[k];
+    }
 
     // TCS-stage built-in inputs (phase 3f-4). The TCS runs once per
     // patch-output-vertex, with `invocationID` stepping through
@@ -1299,6 +1306,8 @@ private:
     // Stage::TessEvaluation.
     std::array<float, 3> tesTessCoord_{0.0f, 0.0f, 0.0f};
     std::int32_t tesPrimitiveId_ = 0;
+    std::array<float, 4> tesLevelOuter_{0.0f, 0.0f, 0.0f, 0.0f};
+    std::array<float, 2> tesLevelInner_{0.0f, 0.0f};
 
     // TCS-stage inputs (see setTcsInputs). Read by initVariables when
     // a variable is decorated BuiltInPrimitiveId / BuiltInInvocationId /
@@ -3797,11 +3806,10 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
         }
 
         // ── TES-stage built-in inputs: gl_TessCoord (BuiltIn=13),
-        // gl_PrimitiveID (BuiltIn=7), gl_PatchVerticesIn (BuiltIn=14).
-        // Other tess built-ins (gl_in[] array, gl_TessLevel*) need the
-        // patch's TCS-output + per-patch state plumbing — they land in
-        // phase 3f-2+. For now we seed only the three that the CE
-        // tess_eval + passthrough shapes read.
+        // gl_PrimitiveID (BuiltIn=7), gl_TessLevelOuter (BuiltIn=11),
+        // gl_TessLevelInner (BuiltIn=12), gl_PatchVerticesIn
+        // (BuiltIn=14). The gl_in[] array needs the patch's TCS-output
+        // plumbing further down.
         if (stage_ == Stage::TessEvaluation && info.storageClass == spv::StorageClassInput) {
             auto dIt = module_.decorations.find(varId);
             if (dIt != module_.decorations.end() && dIt->second.hasBuiltIn) {
@@ -3817,6 +3825,18 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                 }
                 if (dIt->second.builtIn == 7 /*BuiltInPrimitiveId*/ && width >= 1) {
                     std::memcpy(&storage[0], &tesPrimitiveId_, 4);
+                    continue;
+                }
+                if (dIt->second.builtIn == 11 /*BuiltInTessLevelOuter*/) {
+                    for (std::size_t k = 0; k < 4 && k < storage.size(); ++k) {
+                        storage[k] = tesLevelOuter_[k];
+                    }
+                    continue;
+                }
+                if (dIt->second.builtIn == 12 /*BuiltInTessLevelInner*/) {
+                    for (std::size_t k = 0; k < 2 && k < storage.size(); ++k) {
+                        storage[k] = tesLevelInner_[k];
+                    }
                     continue;
                 }
                 // Phase 3f-1 stub: BuiltInPatchVertices = 14. We don't
@@ -9249,6 +9269,34 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                     }
                     pc += wc;
                     break;
+                }
+                // An array or struct constant carries no scalar value;
+                // flatten it as a store of it does and slice the aggregate.
+                {
+                    auto ccIt = module_.constantComposites.find(w[2]);
+                    if (ccIt != module_.constantComposites.end()) {
+                        auto ccTypeIt = module_.types.find(ccIt->second.typeId);
+                        if (ccTypeIt != module_.types.end() &&
+                            (ccTypeIt->second.kind == TypeInfo::Kind::Array ||
+                             ccTypeIt->second.kind == TypeInfo::Kind::RuntimeArray ||
+                             ccTypeIt->second.kind == TypeInfo::Kind::Struct)) {
+                            if (wc < 5) {
+                                bail("OpCompositeExtract: missing composite index");
+                                break;
+                            }
+                            AggregateValue agg;
+                            agg.typeId = ccIt->second.typeId;
+                            if (!appendFlattenedId(agg.typeId, w[2], agg)) {
+                                bail("OpCompositeExtract: unsupported constant aggregate");
+                                break;
+                            }
+                            if (!extractFromAggregate(agg, &w[3], wc - 4, w[0], w[1])) {
+                                break;
+                            }
+                            pc += wc;
+                            break;
+                        }
+                    }
                 }
                 Value composite;
                 if (!tryGetValue(w[2], composite)) { bail("OpCompositeExtract: unknown src"); break; }
@@ -16489,7 +16537,9 @@ bool runTesForVertex(
     const Interpreter::UniformBufferMap* uniformBuffers,
     std::vector<PendingImageWrite>* pendingImageWrites,
     const std::vector<std::uint32_t>* inVaryingLocations,
-    const std::vector<std::uint32_t>* outVaryingLocations)
+    const std::vector<std::uint32_t>* outVaryingLocations,
+    const float* tessLevelOuter,
+    const float* tessLevelInner)
 {
     if (tesSpirv == nullptr || tesWordCount < 5) {
         if (diagnostic) *diagnostic = "runTesForVertex: empty SPIR-V";
@@ -16542,6 +16592,9 @@ bool runTesForVertex(
         tesInterp.setUniformBuffers(uniformBuffers);
     }
     tesInterp.setTesInputs(tessCoord, primitiveID);
+    if (tessLevelOuter != nullptr && tessLevelInner != nullptr) {
+        tesInterp.setTesLevels(tessLevelOuter, tessLevelInner);
+    }
 
     // Sprint 8 #8 β.2 (CKPT69): wire cross-stage input varying names
     // (= TCS user-block-output member names, or VS user-block-output

@@ -726,6 +726,7 @@ TessBodyInterpretabilityCheck classifyTessEvalInterpretable(
     // Walk every Input variable and reject anything the interpreter
     // can't seed. Accept shapes:
     //   - Built-in inputs: gl_TessCoord (13), gl_PrimitiveID (7),
+    //     gl_TessLevelOuter (11), gl_TessLevelInner (12),
     //     gl_PatchVerticesIn (14).
     //   - gl_in[] arrays: Input variable typed Array-of-Struct where
     //     the struct has at least one BuiltIn-decorated member
@@ -744,6 +745,8 @@ TessBodyInterpretabilityCheck classifyTessEvalInterpretable(
             const std::uint32_t bi = dIt->second.builtIn;
             if (bi == 13 /*TessCoord*/ ||
                 bi == 7  /*PrimitiveId*/ ||
+                bi == 11 /*TessLevelOuter*/ ||
+                bi == 12 /*TessLevelInner*/ ||
                 bi == 14 /*PatchVertices*/) {
                 continue;
             }
@@ -2825,7 +2828,9 @@ EmulatedDraw emulateTessellationDraw(
             /*uniformBuffers=*/tessUboMapPtr,
             /*pendingImageWrites=*/&d.pendingImageWrites,
             /*inVaryingLocations=*/ &crossStageTcsToTesLocations,
-            /*outVaryingLocations=*/&interpVaryingLocations);
+            /*outVaryingLocations=*/&interpVaryingLocations,
+            /*tessLevelOuter=*/outerLevels,
+            /*tessLevelInner=*/innerLevels);
         if (!ok && tesDebug && !diag.empty() &&
             tesBailSeen->insert(diag).second) {
             std::fprintf(stderr, "[tess-emul] TES bail: %s\n", diag.c_str());

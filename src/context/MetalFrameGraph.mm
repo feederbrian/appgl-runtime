@@ -7532,6 +7532,7 @@ struct MetalFrameGraph::Impl {
         releaseOwnedObjCObject(tessDomainGenPipelineState);
         releaseOwnedObjCObject(tessDomainCaptureLibrary);
         releaseOwnedObjCObject(tessFactorClampPipelineState);
+        releaseOwnedObjCObject(tessFactorTriangleRecordsPipelineState);
         releaseOwnedObjCObject(tessDomainPortLibrary);
         releaseOwnedObjCObject(tessDomainPortTrianglesPSO);
         releaseOwnedObjCObject(tessDomainPortQuadsPSO);
@@ -19492,6 +19493,30 @@ kernel void spvTessFactorClamp(
     }
 }
 
+// The fixed-function tessellator reads one factor record per patch in
+// the layout of the pipeline's patch type: the six-half quad record for
+// quad patches, and for triangle patches an eight-byte record of three
+// edge factors followed by the inside factor. The control kernel writes
+// the quad record for every domain; this kernel builds the triangle
+// records from it. The inside factor is clamped to at least 1, as GL
+// clamps it; the edge factors pass through, since GL and the
+// tessellator both drop a patch whose edge factor is zero or less.
+kernel void spvTessFactorTriangleRecords(
+    const device half* quadFactors [[buffer(0)]],
+    device half* triangleFactors [[buffer(1)]],
+    constant uint& patchCount [[buffer(2)]],
+    uint gid [[thread_position_in_grid]])
+{
+    if (gid >= patchCount) return;
+    uint q = gid * 6u;
+    uint t = gid * 4u;
+    triangleFactors[t + 0u] = quadFactors[q + 0u];
+    triangleFactors[t + 1u] = quadFactors[q + 1u];
+    triangleFactors[t + 2u] = quadFactors[q + 2u];
+    half inside = quadFactors[q + 4u];
+    triangleFactors[t + 3u] = (inside >= half(1.0)) ? inside : half(1.0);
+}
+
 [[patch(quad, 0)]] vertex void spvTessDomainCaptureQuad(
     float2 gl_TessCoordIn [[position_in_patch]],
     uint   gl_PrimitiveID [[patch_id]],
@@ -19546,6 +19571,29 @@ kernel void spvTessFactorClamp(
                       err ? err.localizedDescription : @"(no err)");
         }
         return tessFactorClampPipelineState;
+    }
+
+    // Lazily build the compute PSO that turns the quad factor records
+    // the control kernel writes into the triangle records the
+    // fixed-function tessellator reads for triangle patches. Shares
+    // `tessDomainCaptureLibrary`. Returns nil on build failure.
+    id<MTLComputePipelineState> ensureTessFactorTriangleRecordsPipelineState() {
+        if (tessFactorTriangleRecordsPipelineState != nil) {
+            return tessFactorTriangleRecordsPipelineState;
+        }
+        if (!ensureTessDomainCaptureLibrary()) return nil;
+        id<MTLFunction> fn =
+            [tessDomainCaptureLibrary newFunctionWithName:@"spvTessFactorTriangleRecords"];
+        if (fn == nil) return nil;
+        ScopedOwnedObjCObject fnRelease(fn);
+        NSError* err = nil;
+        tessFactorTriangleRecordsPipelineState =
+            [device newComputePipelineStateWithFunction:fn error:&err];
+        if (tessFactorTriangleRecordsPipelineState == nil) {
+            FG_TRACE(@"ensureTessFactorTriangleRecordsPipelineState failed: %@",
+                      err ? err.localizedDescription : @"(no err)");
+        }
+        return tessFactorTriangleRecordsPipelineState;
     }
 
     // Phase 4A [metal-tess-TF] — lazily build the MSL-port domain-gen
@@ -26531,22 +26579,16 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             }
             float* contents = static_cast<float*>([factorBufFull contents]);
             if (contents != nullptr) {
-                NSUInteger localStride = 6;
-                if (info.genMode == GL_TRIANGLES) localStride = 4;
-                else if (info.genMode == GL_ISOLINES) localStride = 2;
-                const NSUInteger nOuter =
-                    (info.genMode == GL_TRIANGLES) ? 3 :
-                    (info.genMode == GL_ISOLINES) ? 2 : 4;
-                const NSUInteger nInner =
-                    (info.genMode == GL_TRIANGLES) ? 1 :
-                    (info.genMode == GL_ISOLINES) ? 0 : 2;
+                // One record per patch of four outer levels then two inner,
+                // for every domain: the layout the control kernel writes
+                // and the evaluation stage reads.
                 for (int p = 0; p < info.patchCount; ++p) {
-                    float* base = contents + (NSUInteger)p * localStride;
-                    for (NSUInteger i = 0; i < nOuter; ++i) {
+                    float* base = contents + (NSUInteger)p * fullStride;
+                    for (NSUInteger i = 0; i < 4; ++i) {
                         base[i] = info.defaultOuterLevel[i];
                     }
-                    for (NSUInteger i = 0; i < nInner; ++i) {
-                        base[nOuter + i] = info.defaultInnerLevel[i];
+                    for (NSUInteger i = 0; i < 2; ++i) {
+                        base[4 + i] = info.defaultInnerLevel[i];
                     }
                 }
             }
@@ -27456,6 +27498,52 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             if (currentCommandBuffer == nil) return false;
         }
 
+        // The fixed-function tessellator reads one factor record per
+        // patch in the layout of the pipeline's patch type. The control
+        // kernel writes the twelve-byte quad record for every domain, so
+        // triangle patches are drawn from eight-byte triangle records
+        // built from it; bound directly, every patch after the first was
+        // read from the wrong offset and the inside factor came from the
+        // unused fourth edge factor.
+        id<MTLBuffer> hwFactorBuf = factorBuf;
+        ScopedOwnedObjCObject triangleFactorBufRelease;
+        if (info.genMode == GL_TRIANGLES && info.patchCount > 0) {
+            id<MTLComputePipelineState> recordsPSO =
+                ensureTessFactorTriangleRecordsPipelineState();
+            if (recordsPSO == nil) return false;
+            const NSUInteger triangleFactorBytes =
+                sizeof(MTLTriangleTessellationFactorsHalf) *
+                (NSUInteger)info.patchCount;
+            id<MTLBuffer> triangleFactorBuf =
+                [device newBufferWithLength:triangleFactorBytes
+                                    options:MTLResourceStorageModePrivate];
+            if (triangleFactorBuf == nil) return false;
+            triangleFactorBufRelease.reset(triangleFactorBuf);
+            triangleFactorBuf.label = @"appgl-tess-factor-triangles";
+            info.submissionGroup.addSubgroup(
+                AppGLSubmissionGroupKind::TessFactorClamp,
+                AppGLCommandReason::TessFactorClamp);
+            uint32_t patchCountU = (uint32_t)info.patchCount;
+            auto recordsLease = makeCommandBuffer(AppGLCommandReason::TessFactorClamp);
+            id<MTLCommandBuffer> recordsCmd = recordsLease.get();
+            recordsCmd.label = @"appgl-tess-factor-triangles";
+            id<MTLComputeCommandEncoder> recordsEnc =
+                [recordsCmd computeCommandEncoder];
+            [recordsEnc setComputePipelineState:recordsPSO];
+            [recordsEnc setBuffer:factorBuf offset:0 atIndex:0];
+            [recordsEnc setBuffer:triangleFactorBuf offset:0 atIndex:1];
+            [recordsEnc setBytes:&patchCountU
+                          length:sizeof(patchCountU)
+                         atIndex:2];
+            [recordsEnc dispatchThreads:MTLSizeMake((NSUInteger)patchCountU, 1, 1)
+                  threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+            [recordsEnc endEncoding];
+            if (!recordsLease.commitAndWait(AppGLCommandReason::TessFactorClamp)) {
+                return false;
+            }
+            hwFactorBuf = triangleFactorBuf;
+        }
+
         id<MTLTexture> colorTex = nil;
         id<MTLTexture> depthTex = nil;
         const bool isDefaultTarget = info.fboColorTexture == nullptr;
@@ -27711,7 +27799,7 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                          length:info.tessEvalRenderUniformSize
                         atIndex:16];
         }
-        [enc setTessellationFactorBuffer:factorBuf offset:0 instanceStride:0];
+        [enc setTessellationFactorBuffer:hwFactorBuf offset:0 instanceStride:0];
         if (isPhase3) {
             [enc setVertexBuffer:cpOutBuf offset:0 atIndex:22];
             [enc setVertexBuffer:patchOutBuf offset:0 atIndex:20];
@@ -27753,6 +27841,9 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             pendingPresent = true;
             currentCommandBufferLease.retainObjectUntilCompleted(factorBuf);
             currentCommandBufferLease.retainObjectUntilCompleted(factorBufFull);
+            if (hwFactorBuf != factorBuf) {
+                currentCommandBufferLease.retainObjectUntilCompleted(hwFactorBuf);
+            }
             currentCommandBufferLease.retainObjectUntilCompleted(renderPSO);
             if (cpOutBuf != nil) {
                 currentCommandBufferLease.retainObjectUntilCompleted(cpOutBuf);
@@ -29469,6 +29560,7 @@ private:
     // Factor-clamp compute PSO. Shared across all HW capture draws
     // (no partition/winding specialization needed — pure value clamp).
     id<MTLComputePipelineState> tessFactorClampPipelineState = nil;
+    id<MTLComputePipelineState> tessFactorTriangleRecordsPipelineState = nil;
 
     // Phase 4A [metal-tess-TF] — CPU-exact MSL port of
     // `TessellationEmulator::generateTessDomain`. Replaces the

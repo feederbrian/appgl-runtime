@@ -794,7 +794,12 @@ bool runTesForVertex(
     std::vector<PendingImageWrite>* pendingImageWrites = nullptr,
     // F58-c-3: Locations parallel to inVaryingNames / outVaryingNames.
     const std::vector<std::uint32_t>* inVaryingLocations = nullptr,
-    const std::vector<std::uint32_t>* outVaryingLocations = nullptr);
+    const std::vector<std::uint32_t>* outVaryingLocations = nullptr,
+    // The draw's tessellation levels (the control shader's values, or
+    // the patch defaults without one), read by the evaluation shader
+    // as gl_TessLevelOuter / gl_TessLevelInner. Null leaves them zero.
+    const float* tessLevelOuter = nullptr,
+    const float* tessLevelInner = nullptr);
 
 // Run a single TCS invocation on CPU. One invocation per
 // (patch, invocationID) where invocationID ∈ [0, layout(vertices=N)).
