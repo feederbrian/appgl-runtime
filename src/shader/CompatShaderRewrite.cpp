@@ -3983,6 +3983,40 @@ void ensureCompatColorProducerOutputs(
         secondaryInterpolationQualifier, locations);
 }
 
+// The compatibility profile's built-in aggregate types (GLSL 1.20 §7.5,
+// kept by every compatibility profile and by GL_ARB_compatibility). A
+// user variable or parameter may be declared with them; the front end
+// declares none, so the preamble does, for the ones the code names.
+struct CompatStructType {
+    const char* name;
+    const char* definition;
+};
+constexpr CompatStructType kCompatStructTypes[] = {
+    {"gl_PointParameters",
+     "struct gl_PointParameters { float size; float sizeMin; float sizeMax; "
+     "float fadeThresholdSize; float distanceConstantAttenuation; "
+     "float distanceLinearAttenuation; float distanceQuadraticAttenuation; };\n"},
+    {"gl_MaterialParameters",
+     "struct gl_MaterialParameters { vec4 emission; vec4 ambient; vec4 diffuse; "
+     "vec4 specular; float shininess; };\n"},
+    {"gl_LightSourceParameters",
+     "struct gl_LightSourceParameters { vec4 ambient; vec4 diffuse; vec4 specular; "
+     "vec4 position; vec4 halfVector; vec3 spotDirection; float spotExponent; "
+     "float spotCutoff; float spotCosCutoff; float constantAttenuation; "
+     "float linearAttenuation; float quadraticAttenuation; };\n"},
+    {"gl_LightModelParameters",
+     "struct gl_LightModelParameters { vec4 ambient; };\n"},
+    {"gl_LightModelProducts",
+     "struct gl_LightModelProducts { vec4 sceneColor; };\n"},
+    {"gl_LightProducts",
+     "struct gl_LightProducts { vec4 ambient; vec4 diffuse; vec4 specular; };\n"},
+    {"gl_FogParameters",
+     "struct gl_FogParameters { vec4 color; float density; float start; "
+     "float end; float scale; };\n"},
+};
+constexpr std::size_t kCompatStructTypeCount =
+    sizeof(kCompatStructTypes) / sizeof(kCompatStructTypes[0]);
+
 CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                                               GLenum stage,
                                               CompatShaderRewriteMode mode) {
@@ -4264,6 +4298,14 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     legacy.usesFogStart   = legacyColorBuiltinsLegal && (source.find("gl_Fog.start")   != std::string_view::npos);
     legacy.usesFogEnd     = legacyColorBuiltinsLegal && (source.find("gl_Fog.end")     != std::string_view::npos);
     legacy.usesFogScale   = legacyColorBuiltinsLegal && (source.find("gl_Fog.scale")   != std::string_view::npos);
+    legacy.compatStructTypes = 0;
+    if (legacyColorBuiltinsLegal) {
+        for (std::size_t i = 0; i < kCompatStructTypeCount; ++i) {
+            if (containsCodeIdentifier(result.source, kCompatStructTypes[i].name)) {
+                legacy.compatStructTypes |= 1u << i;
+            }
+        }
+    }
     legacy.usesFogFragCoord =
         legacyColorBuiltinsLegal && containsIdentifier(source, "gl_FogFragCoord");
     legacy.usesFogFragCoordInput =
@@ -5462,6 +5504,11 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     std::string preamble;
     preamble.reserve(2048);
     preamble.append(gpuShader4ShadowPreamble);
+    for (std::size_t i = 0; i < kCompatStructTypeCount; ++i) {
+        if (legacy.compatStructTypes & (1u << i)) {
+            preamble.append(kCompatStructTypes[i].definition);
+        }
+    }
 
     auto addUniform = [&preamble](const char* glName,
                                   const char* applName,

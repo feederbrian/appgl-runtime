@@ -131,6 +131,11 @@ struct LegacyCompatUsage {
     // gl_Fog.* field accesses. Each sub-field records whether the
     // corresponding flat uniform (`appgl_FogColor`, ...) should be
     // synthesized and mirrored from draw-time fixed-function state.
+    // Bit i set when the i-th compatibility aggregate type (the
+    // kCompatStructTypes table in the rewriter: gl_PointParameters,
+    // gl_MaterialParameters, gl_LightSourceParameters, ...) appears in
+    // code and the legacy surface is legal; the preamble declares it.
+    unsigned int compatStructTypes = 0;
     bool usesFogColor = false;
     bool usesFogDensity = false;
     bool usesFogStart = false;
@@ -269,6 +274,7 @@ struct LegacyCompatUsage {
     bool any() const {
         return upgradedVersion || hadVarying || anyAttribute() ||
                fragColor || fragDataMax >= 0 || texCoordMax >= 0 ||
+               compatStructTypes != 0 ||
                usesFogColor || usesFogDensity || usesFogStart ||
                usesFogEnd || usesFogScale || usesFogFragCoord ||
                usesFogFragCoordInput || usesFrontColor || usesBackColor ||
