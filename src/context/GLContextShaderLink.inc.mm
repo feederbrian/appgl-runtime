@@ -4613,6 +4613,194 @@ bool GLContext::linkProgram(GLuint program) {
         }
     }
 
+    // ─── Link rules on the declared interfaces ────────────────────────
+    //
+    // A uniform declared in two stages with different explicit locations
+    // (ARB_explicit_uniform_location), a shader storage block whose unsized
+    // member is not the last one and is never indexed by a constant (so
+    // nothing sizes it; an implicitly sized earlier member is fine), and
+    // vertex units that declare different num_views (OVR_multiview) are
+    // link errors the front end does not report. The scans run on the
+    // original sources with comments stripped; SPIR-V stages and ES
+    // sources are left alone.
+    {
+        auto failInterfaceRule = [&](const std::string& message) -> bool {
+            programObject->linkLog = message;
+            programObject->linked = false;
+            Runtime::shared().recordShaderTranslation({
+                programTag, "link", "", "", "", programObject->linkLog, "", false
+            });
+            return false;
+        };
+        auto isIdentChar = [](char c) {
+            return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+        };
+        auto isGlslUnit = [](const GLShaderObject* unit) {
+            return unit != nullptr && !unit->isSpirvBinary &&
+                   !glslSourceUsesEsProfile(unit->source);
+        };
+
+        // Explicit uniform locations must agree across the stages.
+        std::unordered_map<std::string, GLint> explicitUniformLocations;
+        for (const GLShaderObject* shader : attachedShaderObjects) {
+            if (!isGlslUnit(shader)) {
+                continue;
+            }
+            for (const auto& decl : shader->declaredUniforms) {
+                if (decl.explicitLocation < 0) {
+                    continue;
+                }
+                auto seen = explicitUniformLocations.find(decl.name);
+                if (seen == explicitUniformLocations.end()) {
+                    explicitUniformLocations.emplace(decl.name, decl.explicitLocation);
+                } else if (seen->second != decl.explicitLocation) {
+                    return failInterfaceRule("uniform '" + decl.name +
+                        "' is declared with different explicit locations (" +
+                        std::to_string(seen->second) + " and " +
+                        std::to_string(decl.explicitLocation) + ")");
+                }
+            }
+        }
+
+        // Only the last member of a shader storage block may stay unsized.
+        auto constantIndexSizes = [&](const std::string& clean,
+                                      const std::string& name) -> bool {
+            std::size_t at = 0;
+            while ((at = clean.find(name, at)) != std::string::npos) {
+                const std::size_t end = at + name.size();
+                const bool leftOk = at == 0 || !isIdentChar(clean[at - 1]);
+                at = end;
+                if (!leftOk) {
+                    continue;
+                }
+                std::size_t p = end;
+                while (p < clean.size() &&
+                       std::isspace(static_cast<unsigned char>(clean[p]))) {
+                    ++p;
+                }
+                if (p >= clean.size() || clean[p] != '[') {
+                    continue;
+                }
+                ++p;
+                while (p < clean.size() &&
+                       std::isspace(static_cast<unsigned char>(clean[p]))) {
+                    ++p;
+                }
+                if (p < clean.size() &&
+                    std::isdigit(static_cast<unsigned char>(clean[p]))) {
+                    return true;
+                }
+            }
+            return false;
+        };
+        for (const GLShaderObject* shader : attachedShaderObjects) {
+            if (!isGlslUnit(shader) ||
+                shader->source.find("buffer") == std::string::npos) {
+                continue;
+            }
+            const std::string clean =
+                stripGlslCommentsForAppglValidation(shader->source);
+            std::size_t at = 0;
+            while ((at = clean.find("buffer", at)) != std::string::npos) {
+                const std::size_t word = at;
+                at += 6;
+                if ((word > 0 && isIdentChar(clean[word - 1])) ||
+                    (at < clean.size() && isIdentChar(clean[at]))) {
+                    continue;
+                }
+                std::size_t p = at;
+                while (p < clean.size() &&
+                       std::isspace(static_cast<unsigned char>(clean[p]))) {
+                    ++p;
+                }
+                const std::size_t nameStart = p;
+                while (p < clean.size() && isIdentChar(clean[p])) {
+                    ++p;
+                }
+                const std::string blockName = clean.substr(nameStart, p - nameStart);
+                while (p < clean.size() &&
+                       std::isspace(static_cast<unsigned char>(clean[p]))) {
+                    ++p;
+                }
+                if (blockName.empty() || p >= clean.size() || clean[p] != '{') {
+                    continue;
+                }
+                const std::size_t close = clean.find('}', p);
+                if (close == std::string::npos) {
+                    break;
+                }
+                const std::string body = clean.substr(p + 1, close - p - 1);
+                std::vector<std::string> members;
+                std::size_t from = 0;
+                while (from < body.size()) {
+                    const std::size_t semi = body.find(';', from);
+                    std::string member = body.substr(
+                        from, semi == std::string::npos ? std::string::npos : semi - from);
+                    const std::size_t first = member.find_first_not_of(" \t\r\n");
+                    if (first != std::string::npos) {
+                        members.push_back(member.substr(first));
+                    }
+                    if (semi == std::string::npos) {
+                        break;
+                    }
+                    from = semi + 1;
+                }
+                for (std::size_t m = 0; m + 1 < members.size(); ++m) {
+                    const std::string& member = members[m];
+                    const std::size_t bracket = member.find('[');
+                    if (bracket == std::string::npos) {
+                        continue;
+                    }
+                    std::size_t q = bracket + 1;
+                    while (q < member.size() &&
+                           std::isspace(static_cast<unsigned char>(member[q]))) {
+                        ++q;
+                    }
+                    if (q >= member.size() || member[q] != ']') {
+                        continue;
+                    }
+                    std::size_t nameEnd = bracket;
+                    while (nameEnd > 0 &&
+                           std::isspace(static_cast<unsigned char>(member[nameEnd - 1]))) {
+                        --nameEnd;
+                    }
+                    std::size_t nameBegin = nameEnd;
+                    while (nameBegin > 0 && isIdentChar(member[nameBegin - 1])) {
+                        --nameBegin;
+                    }
+                    const std::string memberName =
+                        member.substr(nameBegin, nameEnd - nameBegin);
+                    if (memberName.empty() || constantIndexSizes(clean, memberName)) {
+                        continue;
+                    }
+                    return failInterfaceRule("shader storage block '" + blockName +
+                        "': member '" + memberName +
+                        "' is an unsized array that is not the last member and nothing sizes it");
+                }
+                at = close + 1;
+            }
+        }
+
+        // Vertex units must agree on num_views.
+        GLsizei numViewsDeclared = 0;
+        for (const GLShaderObject* shader : vertexShaderObjects) {
+            if (!isGlslUnit(shader)) {
+                continue;
+            }
+            const GLsizei numViews = parseOVRMultiviewNumViews(shader->source);
+            if (numViews <= 0) {
+                continue;
+            }
+            if (numViewsDeclared == 0) {
+                numViewsDeclared = numViews;
+            } else if (numViewsDeclared != numViews) {
+                return failInterfaceRule("vertex shaders declare different num_views (" +
+                    std::to_string(numViewsDeclared) + " and " +
+                    std::to_string(numViews) + ")");
+            }
+        }
+    }
+
     // ─── Geometry vertex streams (GLSL 4.60 §4.4.2.3, ARB_gpu_shader5) ─
     //
     // Only stream 0 reaches the fragment stage, so a fragment input fed
