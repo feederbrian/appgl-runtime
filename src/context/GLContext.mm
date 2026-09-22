@@ -21908,6 +21908,48 @@ struct GLContext::Impl {
                     return 0;
             }
         };
+        // A texture declared with an UNSIZED colour internal format
+        // (GL_RGBA, GL_RGB, GL_LUMINANCE, a legacy component count, ...)
+        // is stored in the Metal format its sized counterpart gets, and
+        // its CPU shadow is that representation too. The table above
+        // knows only sized formats, so resolve such a declared format to
+        // the sized format of the storage the runtime chose. A sized
+        // format the table lacks passes through unchanged: it keeps its
+        // previous handling, and a texture-view parent must never be
+        // routed through the shadow path here.
+        auto isUnsizedColorInternalFormat = [](GLenum format) -> bool {
+            switch (format) {
+                case 1: case 2: case 3: case 4:
+                case GL_RED: case GL_RG: case GL_RGB: case GL_RGBA:
+                case GL_ALPHA: case GL_LUMINANCE: case GL_LUMINANCE_ALPHA:
+                case GL_INTENSITY: case GL_SRGB: case GL_SRGB_ALPHA:
+                    return true;
+                default:
+                    return false;
+            }
+        };
+        auto effectiveSampledInternalFormat = [&](GLenum declared) -> GLenum {
+            if (sampledTextureBytesPerTexelForSamplerMap(declared) != 0 ||
+                !isUnsizedColorInternalFormat(declared)) {
+                return declared;
+            }
+            switch (metalRenderbufferFormat(declared)) {
+                case MTLPixelFormatRGBA8Unorm: return GL_RGBA8;
+                case MTLPixelFormatRGBA8Unorm_sRGB: return GL_SRGB8_ALPHA8;
+                case MTLPixelFormatR8Unorm: return GL_R8;
+                case MTLPixelFormatRG8Unorm: return GL_RG8;
+                case MTLPixelFormatR16Unorm: return GL_R16;
+                case MTLPixelFormatRG16Unorm: return GL_RG16;
+                case MTLPixelFormatRGBA16Unorm: return GL_RGBA16;
+                case MTLPixelFormatR16Float: return GL_R16F;
+                case MTLPixelFormatRG16Float: return GL_RG16F;
+                case MTLPixelFormatRGBA16Float: return GL_RGBA16F;
+                case MTLPixelFormatR32Float: return GL_R32F;
+                case MTLPixelFormatRG32Float: return GL_RG32F;
+                case MTLPixelFormatRGBA32Float: return GL_RGBA32F;
+                default: return declared;
+            }
+        };
         for (const auto& v : vars) {
             // Match SPIR-V variable name to a reflection sampler entry
             // by name (handle CompatShaderRewrite's `_appgl_` prefix).
@@ -22148,7 +22190,7 @@ struct GLContext::Impl {
                             ? baseLayers
                             : 1u;
                         built.internalFormat = static_cast<std::uint32_t>(
-                            object.desc.internalFormat);
+                            effectiveSampledInternalFormat(object.desc.internalFormat));
                         built.samplerType = samplerGLType;
                         built.textureTarget = static_cast<std::uint32_t>(
                             object.target);
@@ -22857,7 +22899,7 @@ struct GLContext::Impl {
                 }
                 const std::uint32_t shadowBpp =
                     sampledTextureBytesPerTexelForSamplerMap(
-                        texObject->desc.internalFormat);
+                        effectiveSampledInternalFormat(texObject->desc.internalFormat));
                 if (shadowBpp > 0) {
                     appgl::SampledTextureSlot& slot = slots[i];
                     if (populateTextureShadowSlot(
@@ -22966,7 +23008,7 @@ struct GLContext::Impl {
                     slot.layerFaces = 1;
                 }
                 slot.internalFormat = static_cast<std::uint32_t>(
-                    texObject->desc.internalFormat);
+                    effectiveSampledInternalFormat(texObject->desc.internalFormat));
                 slot.samplerType = samplerGLType;
                 applySamplingState(slot);
                 if (msDimsOnly) {
@@ -23082,8 +23124,8 @@ struct GLContext::Impl {
                     continue;
                 }
                 // Format gating — minimal initial set.
-                const std::uint32_t intFmt =
-                    static_cast<std::uint32_t>(texObject->desc.internalFormat);
+                const std::uint32_t intFmt = static_cast<std::uint32_t>(
+                    effectiveSampledInternalFormat(texObject->desc.internalFormat));
                 const std::uint32_t bpp =
                     sampledTextureBytesPerTexelForSamplerMap(intFmt);
                 if (bpp == 0) continue;
