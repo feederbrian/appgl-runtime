@@ -6446,6 +6446,13 @@ bool GLContext::linkProgram(GLuint program) {
         if (defaultBlockUsage.declared.count(u.name) == 0) {
             return declaredSize;
         }
+        // A uniform declared with an initializer stays active whether or
+        // not a stage reads it: the application may still set it, and the
+        // reference implementations keep it in the active set.
+        if (!u.defaultFloats.empty() || !u.defaultInts.empty() ||
+            !u.defaultUints.empty() || !u.defaultDoubles.empty()) {
+            return declaredSize;
+        }
         if (defaultBlockUsage.referenced.count(u.name) == 0) {
             active = false;
             return 0;

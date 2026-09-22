@@ -678,7 +678,9 @@ bool collectInitializerValues(const std::vector<std::string>& tokens,
         }
 
         double value = 0.0;
-        if (!parseNumericDefaultLiteral(tok, value)) {
+        if (tok == "true" || tok == "false") {
+            value = tok == "true" ? 1.0 : 0.0;
+        } else if (!parseNumericDefaultLiteral(tok, value)) {
             return false;
         }
         outValues.push_back(value);
@@ -1147,14 +1149,15 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
                         if (!value.empty() && (value.back() == 'u' || value.back() == 'U')) {
                             value.pop_back();
                         }
-                        // Only accept pure integer-literal values — other
-                        // macro shapes (expressions, strings) aren't used
-                        // by any CTS shader we care about.
+                        // Accept a single numeric literal (integer, float,
+                        // hexadecimal, with its suffix); other macro shapes
+                        // (expressions, strings) are not substituted.
                         bool allDigit = !value.empty();
                         for (char c : value) {
                             if (!(c >= '0' && c <= '9')) { allDigit = false; break; }
                         }
-                        if (allDigit) {
+                        double numeric = 0.0;
+                        if (allDigit || parseNumericDefaultLiteral(value, numeric)) {
                             defines[name] = value;
                         }
                     }
