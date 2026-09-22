@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Tue, 22 Sep 2026 08:56:40 -0700
+Subject: [PATCH 28/28] Store a float constant at single precision
+
+A float literal was kept as the exact double the lexer parsed, so
+constant folding worked on more precision than the value has:
+int(degrees(3.1415926535)) folded to 179 where a single-precision
+implementation gives 180, and `double tol = 0.2;` carried the exact
+double instead of the float literal the language defines. A float
+constant is now rounded to single precision when it is created, before
+any folding sees it.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Intermediate.cpp | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/glslang/MachineIndependent/Intermediate.cpp b/glslang/MachineIndependent/Intermediate.cpp
+index 7479f5c..49f6ae5 100644
+--- a/glslang/MachineIndependent/Intermediate.cpp
++++ b/glslang/MachineIndependent/Intermediate.cpp
+@@ -2561,6 +2561,12 @@ TIntermConstantUnion* TIntermediate::addConstantUnion(double d, TBasicType baseT
+             d = 0.0;
+         }
+     }
++    // A float constant is a single-precision value: round it before any
++    // constant folding sees it, so int(degrees(3.1415926535)) folds to 180
++    // as on every single-precision implementation, not to 179 from the
++    // exact double.
++    if (baseType == EbtFloat)
++        d = static_cast<double>(static_cast<float>(d));
+ 
+     TConstUnionArray unionArray(1);
+     unionArray[0].setDConst(d);
+-- 
+2.50.1 (Apple Git-155)
+

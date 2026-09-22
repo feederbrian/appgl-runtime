@@ -838,7 +838,7 @@ index d4f87a4..721d4c0 100644
          symbolTable.setVariableExtensions("gl_MaxTransformFeedbackInterleavedComponents", 1, &E_GL_ARB_enhanced_layouts);
      }
 diff --git a/glslang/MachineIndependent/Intermediate.cpp b/glslang/MachineIndependent/Intermediate.cpp
-index 68e57e3..7479f5c 100644
+index 68e57e3..49f6ae5 100644
 --- a/glslang/MachineIndependent/Intermediate.cpp
 +++ b/glslang/MachineIndependent/Intermediate.cpp
 @@ -1582,6 +1582,7 @@ bool TIntermediate::canImplicitlyPromote(TBasicType from, TBasicType to, TOperat
@@ -849,6 +849,19 @@ index 68e57e3..7479f5c 100644
  						numericFeatures.contains(TNumericFeatures::nv_gpu_shader5_types);
              case EbtBool:
                  return getSource() == EShSourceHlsl;
+@@ -2560,6 +2561,12 @@ TIntermConstantUnion* TIntermediate::addConstantUnion(double d, TBasicType baseT
+             d = 0.0;
+         }
+     }
++    // A float constant is a single-precision value: round it before any
++    // constant folding sees it, so int(degrees(3.1415926535)) folds to 180
++    // as on every single-precision implementation, not to 179 from the
++    // exact double.
++    if (baseType == EbtFloat)
++        d = static_cast<double>(static_cast<float>(d));
+ 
+     TConstUnionArray unionArray(1);
+     unionArray[0].setDConst(d);
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
 index 99771e1..24d47b9 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
