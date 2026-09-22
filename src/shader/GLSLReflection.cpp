@@ -775,7 +775,20 @@ void parseDefaultInitializer(
     } else if (values.size() == 1 && components > 1) {
         // Scalar broadcast: `vec4(1.0)` -> {1,1,1,1}. Array constructors do
         // not use this path because they must provide one value per element.
-        values.resize(static_cast<std::size_t>(components), values[0]);
+        // A matrix built from one scalar is the scaled identity GLSL defines
+        // (`mat4(1.)`), not a matrix of that scalar.
+        GLint matrixCols = 0;
+        GLint matrixRows = 0;
+        if (matrixShape(varEntry.type, matrixCols, matrixRows)) {
+            const double scalar = values[0];
+            values.assign(static_cast<std::size_t>(components), 0.0);
+            const GLint diagonalCount = std::min(matrixCols, matrixRows);
+            for (GLint diagonal = 0; diagonal < diagonalCount; ++diagonal) {
+                values[static_cast<std::size_t>(diagonal * matrixRows + diagonal)] = scalar;
+            }
+        } else {
+            values.resize(static_cast<std::size_t>(components), values[0]);
+        }
     }
     if (values.size() != expectedComponents) {
         return;
