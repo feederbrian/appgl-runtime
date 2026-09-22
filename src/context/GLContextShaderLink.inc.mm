@@ -12850,6 +12850,103 @@ bool GLContext::linkProgram(GLuint program) {
                     return;
                 }
 
+                // Adds one GL uniform the source reflection does not carry
+                // for this binding (a whole binding, or one element of a
+                // hoisted opaque leaf array).
+                auto supplementUniform = [&](const std::string& name,
+                                             const std::string& canonical,
+                                             GLint count,
+                                             GLint explicitLocation,
+                                             GLint defaultUnitBase) {
+                    GLProgramUniformInfo info;
+                    info.name = name;
+                    info.type = glType;
+                    info.arraySize = count;
+                    info.isArray = count > 1;
+                    info.explicitLocation = explicitLocation;
+                    info.explicitBinding = hasOpaqueDefaultBinding
+                        ? defaultUnitBase
+                        : -1;
+                    info.location = explicitLocation >= 0
+                        ? explicitLocation
+                        : supplementNextLoc;
+
+                    const GLint consumed = std::max<GLint>(info.arraySize, 1);
+                    if (explicitLocation < 0 ||
+                        supplementNextLoc < info.location + consumed) {
+                        supplementNextLoc = info.location + consumed;
+                    }
+
+                    GLProgramUniformValue value;
+                    value.type = info.type;
+                    value.arraySize = info.arraySize;
+                    value.ints.resize(static_cast<std::size_t>(consumed));
+                    for (GLint i = 0; i < consumed; ++i) {
+                        value.ints[static_cast<std::size_t>(i)] =
+                            hasOpaqueDefaultBinding
+                                ? defaultUnitBase + i
+                                : 0;
+                    }
+                    programObject->uniformValues[info.location] = std::move(value);
+
+                    GLProgramResourceEntry entry;
+                    entry.name = canonical;
+                    entry.type = info.type;
+                    entry.location = info.location;
+                    entry.binding = hasOpaqueDefaultBinding
+                        ? defaultUnitBase
+                        : -1;
+                    entry.arraySize = info.arraySize;
+                    entry.isArray = info.isArray;
+                    entry.referencedBy = stageBit;
+                    programObject->resourceUniforms.push_back(std::move(entry));
+
+                    if (!canonical.empty()) {
+                        knownUniformNames.insert(canonical);
+                        knownUniformNames.insert(name);
+                    }
+                    programObject->uniforms.push_back(std::move(info));
+                };
+
+                {
+                    // A hoisted opaque leaf array ("s[4].tex") is the set of
+                    // per-element GL uniforms ("s[0].tex" ..): an element the
+                    // source reflection carries is marked referenced, any other
+                    // is supplemented under its own name, and nothing is ever
+                    // added under the array name.
+                    std::vector<std::string> elementNames;
+                    if (appgl::expandHoistedOpaqueElementNames(
+                            binding.name, static_cast<std::uint32_t>(arraySize),
+                            elementNames)) {
+                        for (std::size_t i = 0; i < elementNames.size(); ++i) {
+                            const std::string& elementName = elementNames[i];
+                            appgl::OpaqueUniformElement element;
+                            if (appgl::resolveOpaqueUniformElement(
+                                    programObject->uniforms, elementName, element)) {
+                                for (auto& resource : programObject->resourceUniforms) {
+                                    if (resource.location == element.location &&
+                                        resource.type == glType) {
+                                        resource.referencedBy |= stageBit;
+                                        break;
+                                    }
+                                }
+                                continue;
+                            }
+                            if (knownUniformNames.count(elementName)) {
+                                continue;
+                            }
+                            supplementUniform(
+                                elementName, elementName, 1,
+                                binding.uniformLocation >= 0
+                                    ? binding.uniformLocation + static_cast<GLint>(i)
+                                    : -1,
+                                static_cast<GLint>(opaqueDefaultBinding) +
+                                    static_cast<GLint>(i));
+                        }
+                        return;
+                    }
+                }
+
                 if (!canonicalName.empty() &&
                     (knownUniformNames.count(canonicalName) ||
                      knownUniformNames.count(binding.name) ||
@@ -12858,55 +12955,9 @@ bool GLContext::linkProgram(GLuint program) {
                        knownUniformNames.count(sourceCanonicalName))))) {
                     return;
                 }
-
-                GLProgramUniformInfo info;
-                info.name = binding.name;
-                info.type = glType;
-                info.arraySize = arraySize;
-                info.isArray = arraySize > 1;
-                info.explicitLocation = binding.uniformLocation;
-                info.explicitBinding = hasOpaqueDefaultBinding
-                    ? static_cast<GLint>(opaqueDefaultBinding)
-                    : -1;
-                info.location = binding.uniformLocation >= 0
-                    ? binding.uniformLocation
-                    : supplementNextLoc;
-
-                const GLint consumed = std::max<GLint>(info.arraySize, 1);
-                if (binding.uniformLocation < 0 ||
-                    supplementNextLoc < info.location + consumed) {
-                    supplementNextLoc = info.location + consumed;
-                }
-
-                GLProgramUniformValue value;
-                value.type = info.type;
-                value.arraySize = info.arraySize;
-                value.ints.resize(static_cast<std::size_t>(consumed));
-                for (GLint i = 0; i < consumed; ++i) {
-                    value.ints[static_cast<std::size_t>(i)] =
-                        hasOpaqueDefaultBinding
-                            ? static_cast<GLint>(opaqueDefaultBinding) + i
-                            : 0;
-                }
-                programObject->uniformValues[info.location] = std::move(value);
-
-                GLProgramResourceEntry entry;
-                entry.name = canonicalName;
-                entry.type = info.type;
-                entry.location = info.location;
-                entry.binding = hasOpaqueDefaultBinding
-                    ? static_cast<GLint>(opaqueDefaultBinding)
-                    : -1;
-                entry.arraySize = info.arraySize;
-                entry.isArray = info.isArray;
-                entry.referencedBy = stageBit;
-                programObject->resourceUniforms.push_back(std::move(entry));
-
-                if (!canonicalName.empty()) {
-                    knownUniformNames.insert(canonicalName);
-                    knownUniformNames.insert(binding.name);
-                }
-                programObject->uniforms.push_back(std::move(info));
+                supplementUniform(binding.name, canonicalName, arraySize,
+                                  binding.uniformLocation,
+                                  static_cast<GLint>(opaqueDefaultBinding));
             };
 
             for (const auto& binding : refl.sampledTextures) {

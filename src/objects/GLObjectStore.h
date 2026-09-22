@@ -1203,6 +1203,11 @@ struct GLSamplerBindingRecipeEntry {
     GLenum preferredTarget = 0;
     std::uint32_t metalBinding = 0;
     bool collapsedDirectSamplerArray = false;
+    // A hoisted opaque leaf array ("s[4].tex") has one GL uniform per element:
+    // the value of element i lives at uniformValues[elementLocations[i]]
+    // .ints[elementIndices[i]]. Empty for every other binding.
+    std::vector<GLint> elementLocations;
+    std::vector<GLint> elementIndices;
 };
 
 struct GLSamplerBindingStageRecipe {

@@ -8,6 +8,7 @@
 #include "../../third_party/SPIRV-Cross/spirv_cross.hpp"
 #include "../caps/GLCapabilities.h"
 #include "../objects/GLObjectStore.h"
+#include "OpaqueUniformElements.h"
 #include "../runtime/AppGLRuntime.h"
 #include "../extensions/ExtensionContext.h"
 #include "../extensions/ExtensionRegistry.h"
@@ -20539,6 +20540,35 @@ struct GLContext::Impl {
             } else {
                 matchUniform(sampledTex.name);
             }
+            if (entry.uniformLocation < 0) {
+                // A hoisted opaque leaf array names its elements' GL
+                // uniforms individually; resolve each element's slot.
+                std::vector<std::string> elementNames;
+                if (appgl::expandHoistedOpaqueElementNames(
+                        sampledTex.name,
+                        std::max<std::uint32_t>(sampledTex.arraySize, 1u),
+                        elementNames)) {
+                    for (const auto& elementName : elementNames) {
+                        appgl::OpaqueUniformElement element;
+                        if (!appgl::resolveOpaqueUniformElement(
+                                program.uniforms, elementName, element)) {
+                            entry.elementLocations.clear();
+                            entry.elementIndices.clear();
+                            break;
+                        }
+                        entry.elementLocations.push_back(element.location);
+                        entry.elementIndices.push_back(element.index);
+                        if (entry.samplerGLType == 0) {
+                            entry.samplerGLType = element.type;
+                        }
+                    }
+                    if (!entry.elementLocations.empty()) {
+                        entry.uniformLocation = entry.elementLocations.front();
+                        entry.samplerArraySize =
+                            static_cast<GLint>(entry.elementLocations.size());
+                    }
+                }
+            }
             entry.preferredTarget = preferredTargetForSamplerType(entry.samplerGLType);
             static constexpr std::uint32_t kMaxDirectMetalSamplerSlots = 16u;
             entry.collapsedDirectSamplerArray =
@@ -20747,7 +20777,20 @@ struct GLContext::Impl {
                     // unambiguous).
                     GLint glUnit = 0;
                     bool uniformValueWasSet = false;
-                    if (samplerValue != nullptr && static_cast<std::size_t>(arrayElement) < samplerValue->ints.size()) {
+                    if (!sampledTex.elementLocations.empty()) {
+                        const std::size_t element = static_cast<std::size_t>(arrayElement);
+                        if (element < sampledTex.elementLocations.size()) {
+                            auto elementIt = program.uniformValues.find(
+                                sampledTex.elementLocations[element]);
+                            const std::size_t within =
+                                static_cast<std::size_t>(sampledTex.elementIndices[element]);
+                            if (elementIt != program.uniformValues.end() &&
+                                within < elementIt->second.ints.size()) {
+                                glUnit = elementIt->second.ints[within];
+                                uniformValueWasSet = true;
+                            }
+                        }
+                    } else if (samplerValue != nullptr && static_cast<std::size_t>(arrayElement) < samplerValue->ints.size()) {
                         glUnit = samplerValue->ints[arrayElement];
                         uniformValueWasSet = true;
                     }
@@ -21906,6 +21949,34 @@ struct GLContext::Impl {
                     break;
                 }
             }
+            // A hoisted opaque leaf array names its elements' GL uniforms
+            // individually; resolve each element's slot.
+            std::vector<GLint> elementLocations;
+            std::vector<GLint> elementIndices;
+            if (uniformLocation < 0) {
+                std::vector<std::string> elementNames;
+                if (appgl::expandHoistedOpaqueElementNames(
+                        lookupName, v.arrayCount, elementNames)) {
+                    for (const auto& elementName : elementNames) {
+                        appgl::OpaqueUniformElement element;
+                        if (!appgl::resolveOpaqueUniformElement(
+                                program.uniforms, elementName, element)) {
+                            elementLocations.clear();
+                            elementIndices.clear();
+                            break;
+                        }
+                        elementLocations.push_back(element.location);
+                        elementIndices.push_back(element.index);
+                        if (samplerGLType == 0) {
+                            samplerGLType = element.type;
+                        }
+                    }
+                    if (!elementLocations.empty()) {
+                        uniformLocation = elementLocations.front();
+                        samplerArraySize = static_cast<GLint>(elementLocations.size());
+                    }
+                }
+            }
             if (uniformLocation < 0) {
                 if (trace) std::fprintf(stderr,
                     "[GS-tex]   no uniform match for '%s'\n", lookupName.c_str());
@@ -21936,7 +22007,19 @@ struct GLContext::Impl {
             // element.
             const auto uvIt = program.uniformValues.find(uniformLocation);
             std::vector<int> textureUnits(samplerArraySize, 0);
-            if (uvIt != program.uniformValues.end()) {
+            if (!elementLocations.empty()) {
+                for (GLint i = 0; i < samplerArraySize; ++i) {
+                    auto elementIt = program.uniformValues.find(
+                        elementLocations[static_cast<std::size_t>(i)]);
+                    const std::size_t within =
+                        static_cast<std::size_t>(elementIndices[static_cast<std::size_t>(i)]);
+                    if (elementIt != program.uniformValues.end() &&
+                        within < elementIt->second.ints.size()) {
+                        textureUnits[static_cast<std::size_t>(i)] =
+                            elementIt->second.ints[within];
+                    }
+                }
+            } else if (uvIt != program.uniformValues.end()) {
                 for (GLint i = 0; i < samplerArraySize &&
                      i < static_cast<GLint>(uvIt->second.ints.size()); ++i) {
                     textureUnits[i] = uvIt->second.ints[i];
