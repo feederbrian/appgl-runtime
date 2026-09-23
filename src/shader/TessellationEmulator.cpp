@@ -2200,7 +2200,9 @@ EmulatedDraw emulateTessellationDraw(
     const auto& tessState = state.tessellationState();
     for (int i = 0; i < 4; ++i) outerLevels[i] = tessState.defaultOuterLevel[i];
     for (int i = 0; i < 2; ++i) innerLevels[i] = tessState.defaultInnerLevel[i];
-    if (!program.tessControlSpirv.empty()) {
+    // A synthesized control shader only exists to satisfy the Metal route;
+    // without a real one the levels are the glPatchParameter defaults.
+    if (!program.tessControlSpirv.empty() && !program.tessControlSynthesized) {
         (void)scanTessControlConstantLevels(
             program.tessControlSpirv.data(),
             program.tessControlSpirv.size(),
@@ -2543,7 +2545,13 @@ EmulatedDraw emulateTessellationDraw(
     // rendezvous by layout(location).
     std::vector<std::uint32_t> crossStageVsToTcsLocations;
     std::vector<std::uint32_t> crossStageTcsToTesLocations;
-    if (!program.tessControlSpirv.empty()) {
+    // A synthesized control shader carries no user varyings and is not
+    // interpreted here: the evaluation shader reads the vertex pre-pass
+    // records directly, so the cross-stage names come from its own inputs,
+    // exactly as when there is no control shader at all.
+    const bool controlShaderCarriesVaryings =
+        !program.tessControlSpirv.empty() && !program.tessControlSynthesized;
+    if (controlShaderCarriesVaryings) {
         TessControlInterface tcIface = scanTessControlInterface(
             program.tessControlSpirv.data(),
             program.tessControlSpirv.size());
@@ -2571,10 +2579,26 @@ EmulatedDraw emulateTessellationDraw(
     // shape to derive what the VS pre-pass should capture, and use the
     // same list as the TES input map (since there's no intermediate
     // TCS to relabel members).
-    if (program.tessControlSpirv.empty() && !program.tessEvalSpirv.empty()) {
+    if (!controlShaderCarriesVaryings && !program.tessEvalSpirv.empty()) {
         TessEvalInterface teIface = scanTessEvalInterface(
             program.tessEvalSpirv.data(),
             program.tessEvalSpirv.size());
+        // The vertex pre-pass resolves a record by name first and by
+        // location only when the name is blank; the location is still
+        // recorded, taken from the vertex shader itself (matched by name)
+        // rather than assumed equal to the evaluation input's.
+        std::vector<VsOutputVaryingInfo> vsOutputs;
+        if (!program.vertexSpirv.empty()) {
+            vsOutputs = discoverVsOutputVaryings(
+                program.vertexSpirv.data(), program.vertexSpirv.size());
+        }
+        auto vsLocationFor = [&](const std::string& name,
+                                 std::uint32_t fallback) -> std::uint32_t {
+            for (const auto& o : vsOutputs) {
+                if (o.name == name && o.memberIndex == ~0u) return o.location;
+            }
+            return fallback;
+        };
         if (teIface.parsed) {
             for (const auto& iv : teIface.inputs) {
                 if (iv.isBuiltIn) continue;
@@ -2582,7 +2606,8 @@ EmulatedDraw emulateTessellationDraw(
                 if (iv.scalarCount == 0) continue;
                 crossStageVsToTcs.push_back(iv.name);
                 crossStageVsToTcsWidths.push_back(iv.scalarCount);
-                crossStageVsToTcsLocations.push_back(iv.hasLocation ? iv.location : ~0u);
+                crossStageVsToTcsLocations.push_back(
+                    vsLocationFor(iv.name, iv.hasLocation ? iv.location : ~0u));
                 crossStageTcsToTes.push_back(iv.name);
                 crossStageTcsToTesWidths.push_back(iv.scalarCount);
                 crossStageTcsToTesLocations.push_back(iv.hasLocation ? iv.location : ~0u);
@@ -2658,7 +2683,7 @@ EmulatedDraw emulateTessellationDraw(
     // level extractor's output or the glPatchParameterfv defaults).
     // TCS-INTERPRETED branch: the SSBO side effects are the whole
     // point of running the TCS for the CE tess_control cluster.
-    if (program.tessControlInterpreted && !program.tessControlSpirv.empty()) {
+    if (program.tessControlInterpreted && controlShaderCarriesVaryings) {
         const std::int32_t outputVertices =
             program.tessControlOutputVertices > 0
                 ? program.tessControlOutputVertices : 1;
