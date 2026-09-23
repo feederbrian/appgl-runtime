@@ -984,6 +984,11 @@ public:
         // TCS / TES / GS reads. Default 1.0 matches GL spec's
         // implicit value when VS doesn't write gl_PointSize.
         float pointSize = 1.0f;
+        // Primitive id a prior emulated stage published for this vertex
+        // (a tessellated patch's index within its instance); -1 when the
+        // prior stage carried none, in which case the geometry stage
+        // numbers its input primitives by position.
+        std::int32_t primitiveId = -1;
     };
 
     // Uniform plumbing — keyed by variable name (top-level uniform
@@ -14631,7 +14636,12 @@ EmulatedDraw emulateGeometryDraw(
         vsAttribSources = buildVsAttribFetchSources(vao, objects);
     }
 
-    const GLsizei effectiveInstances = std::max<GLsizei>(1, instanceCount);
+    // A prior emulated stage has already expanded every instance into its
+    // stream, so the geometry stage walks that stream exactly once.
+    const bool priorStageCarriesInstances =
+        priorStageOutput != nullptr && priorStageOutput->ok;
+    const GLsizei effectiveInstances = priorStageCarriesInstances
+        ? 1 : std::max<GLsizei>(1, instanceCount);
     for (GLsizei instanceIdx = 0; instanceIdx < effectiveInstances; ++instanceIdx) {
         const std::int32_t glInstanceID = static_cast<std::int32_t>(instanceIdx);
         const std::int32_t shaderInstanceID = glInstanceID +
@@ -14670,6 +14680,19 @@ EmulatedDraw emulateGeometryDraw(
                         dst[j] = v[cursor + j];
                     }
                     cursor += w;
+                }
+                if (priorStageOutput->hasPrimitiveID) {
+                    // The slot follows the clip/cull distances, the layer
+                    // and the point size in the emulated-draw layout.
+                    const std::size_t pidOff = cursor +
+                        priorStageOutput->clipDistanceLen +
+                        priorStageOutput->cullDistanceLen +
+                        (priorStageOutput->hasLayer ? 1u : 0u) +
+                        (priorStageOutput->hasPointSize ? 1u : 0u);
+                    if (pidOff < fpv) {
+                        std::memcpy(&allVertexInputs[vi].primitiveId,
+                                    &v[pidOff], sizeof(std::int32_t));
+                    }
                 }
             }
         } else if (haveVs) {
@@ -14855,7 +14878,13 @@ EmulatedDraw emulateGeometryDraw(
                     (priorStageOutput != nullptr && priorStageOutput->ok)
                         ? std::vector<std::uint32_t>{} : vsOutComponents);
                 interp.setUniforms(&gsUniforms);
-                interp.setGsPrimitiveId(static_cast<std::int32_t>(p));
+                // A prior tessellation stage publishes the per-instance
+                // patch index as the primitive id; otherwise number the
+                // input primitives by position.
+                interp.setGsPrimitiveId(
+                    (!inputs.empty() && inputs[0].primitiveId >= 0)
+                        ? inputs[0].primitiveId
+                        : static_cast<std::int32_t>(p));
                 interp.setGsInvocationId(static_cast<std::int32_t>(invId));
                 if (gsSampledTextures != nullptr) {
                     interp.setSampledTextures(gsSampledTextures);

@@ -3621,10 +3621,54 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                     program->markUniformsDirty();
                 }
             }
+            // A program with an emulated tessellation stage runs it first,
+            // every instance's patches expanded into one stream, and the
+            // geometry stage consumes that stream — as the non-instanced
+            // and base-vertex paths do. Without it the geometry stage read
+            // the raw patch vertices.
+            appgl::EmulatedDraw priorStage;
+            const bool hasTess = program->tessellationEmulated ||
+                                 program->tessellationInterpreted;
+            if (hasTess) {
+                appgl::SampledTextureMap tcsSamMap, tcsImgMap;
+                appgl::SampledTextureMap tesSamMap, tesImgMap;
+                if (!program->tessControlSpirv.empty()) {
+                    tcsSamMap = impl_->buildSampledTextureMap(
+                        program->tessControlSpirv,
+                        &program->tessControlReflection, *program);
+                    tcsImgMap = impl_->buildStorageImageMap(
+                        program->tessControlSpirv,
+                        &program->tessControlReflection, *program);
+                }
+                if (!program->tessEvalSpirv.empty()) {
+                    tesSamMap = impl_->buildSampledTextureMap(
+                        program->tessEvalSpirv,
+                        &program->tessEvalAsComputeReflection, *program);
+                    tesImgMap = impl_->buildStorageImageMap(
+                        program->tessEvalSpirv,
+                        &program->tessEvalAsComputeReflection, *program);
+                }
+                priorStage = appgl::emulateTessellationDraw(
+                    *program, *vao, *impl_->objects, *impl_->state,
+                    mode, count, first, /*elementIndices=*/nullptr,
+                    instancecount, baseinstance,
+                    tcsSamMap.empty() ? nullptr : &tcsSamMap,
+                    tcsImgMap.empty() ? nullptr : &tcsImgMap,
+                    tesSamMap.empty() ? nullptr : &tesSamMap,
+                    tesImgMap.empty() ? nullptr : &tesImgMap);
+                if (!priorStage.ok && !priorStage.diagnostic.empty()) {
+                    APPGL_LOG(SHADER,
+                              @"drawArraysInstanced tess+GS: tess-emul: %s",
+                              priorStage.diagnostic.c_str());
+                }
+            }
             appgl::EmulatedDraw ed = appgl::emulateGeometryDraw(
                 *program, *vao, *impl_->objects, *impl_->state,
                 mode, count, first, /*elementIndices=*/nullptr,
-                instancecount, baseinstance);
+                instancecount, baseinstance,
+                /*vsSampledTextures=*/nullptr, /*gsSampledTextures=*/nullptr,
+                /*vsStorageImages=*/nullptr, /*gsStorageImages=*/nullptr,
+                (hasTess && priorStage.ok) ? &priorStage : nullptr);
             if (ed.ok) {
                 if (impl_->writeGsXfbAndCheckDiscard(*program, ed)) return true;
                 if (ed.vertexCount == 0) return true;

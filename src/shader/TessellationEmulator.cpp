@@ -2345,18 +2345,39 @@ EmulatedDraw emulateTessellationDraw(
             }
         }
     }
+    // The primitive id of a tessellated primitive is its patch's index
+    // within the instance. Publish it in the stream's primitive-id slot
+    // (between the layer and viewport-index slots, as the emulated-draw
+    // layout orders them) whenever a consumer reads it: a fragment
+    // shader that references the primitive id, or a geometry stage that
+    // follows and seeds gl_PrimitiveIDIn from it.
+    const bool tessCarriesPrimitiveId =
+        program.fragmentMSL.find("[[primitive_id]]") != std::string::npos ||
+        !program.geometrySpirv.empty();
     const std::size_t clipBase = kPosFloats + varyingFloats;
     const std::size_t cullBase = clipBase + tessClipLen;
     const std::size_t layerSlot = tessWritesLayer ? 1u : 0u;
+    const std::size_t pidSlot = tessCarriesPrimitiveId ? 1u : 0u;
     const std::size_t viSlot = tessWritesViewportIndex ? 1u : 0u;
     const std::size_t layerBase = cullBase + tessCullLen;
-    const std::size_t viBase = layerBase + layerSlot;
+    const std::size_t pidBase = layerBase + layerSlot;
+    const std::size_t viBase = pidBase + pidSlot;
     const std::size_t floatsPerVertex = viBase + viSlot;
     d.vertexCount = totalVerts;
     d.floatsPerVertex = floatsPerVertex;
     d.clipDistanceLen = tessClipLen;
     d.cullDistanceLen = tessCullLen;
     d.hasLayer = tessWritesLayer;
+    d.hasPrimitiveID = tessCarriesPrimitiveId;
+    if (d.hasPrimitiveID) {
+        std::uint32_t maxLoc = 0;
+        const auto& locs = d.varyingStageSlotLocations.empty()
+            ? d.varyingLocations : d.varyingStageSlotLocations;
+        for (std::uint32_t loc : locs) {
+            if (loc > maxLoc) maxLoc = loc;
+        }
+        d.primitiveIDLocation = locs.empty() ? 0u : (maxLoc + 1u);
+    }
     d.hasViewportIndex = tessWritesViewportIndex;
     d.expandedVertexData.assign(totalVerts * floatsPerVertex, 0.0f);
     d.topology = domainOut.topology;
@@ -2382,9 +2403,16 @@ EmulatedDraw emulateTessellationDraw(
     // each generated domain coord. Non-emulated path sticks with the
     // phase-2a identity default (u,v,w,1) — harmless since .ok=false
     // will force the draw through the legacy translated path.
-    auto emitVertex = [&](std::size_t dstIdx, float u, float v, float w) {
+    auto emitVertex = [&](std::size_t dstIdx, std::size_t patchIdx,
+                          float u, float v, float w) {
         const float coordsPerPatchLookup[3] = {u, v, w};
         const std::size_t dst = dstIdx * floatsPerVertex;
+        if (d.hasPrimitiveID) {
+            const std::int32_t primID =
+                static_cast<std::int32_t>(localPatchIndex(patchIdx));
+            std::memcpy(&d.expandedVertexData[dst + pidBase], &primID,
+                        sizeof(std::int32_t));
+        }
         // Position first (always 4 floats).
         for (int c = 0; c < 4; ++c) {
             const std::int8_t src = program.tessPositionMapping[c];
@@ -2896,6 +2924,10 @@ EmulatedDraw emulateTessellationDraw(
                     d.maxEmittedLayer = static_cast<std::uint32_t>(outV.layer);
                 }
             }
+            if (d.hasPrimitiveID) {
+                std::memcpy(&d.expandedVertexData[dst + pidBase],
+                            &primID, sizeof(std::int32_t));
+            }
             if (d.hasViewportIndex) {
                 std::memcpy(&d.expandedVertexData[dst + viBase],
                             &outV.viewportIndex, sizeof(std::int32_t));
@@ -2933,7 +2965,7 @@ EmulatedDraw emulateTessellationDraw(
                 if (useInterpreter) {
                     emitVertexInterpreted(dstPatchBase + i, p, u, v, w);
                 } else {
-                    emitVertex(dstPatchBase + i, u, v, w);
+                    emitVertex(dstPatchBase + i, p, u, v, w);
                 }
             }
         } else {
@@ -2945,7 +2977,7 @@ EmulatedDraw emulateTessellationDraw(
                 if (useInterpreter) {
                     emitVertexInterpreted(dstPatchBase + i, p, u, v, w);
                 } else {
-                    emitVertex(dstPatchBase + i, u, v, w);
+                    emitVertex(dstPatchBase + i, p, u, v, w);
                 }
             }
         }
@@ -2961,7 +2993,7 @@ EmulatedDraw emulateTessellationDraw(
         }
         if (primSize > 0) {
             const std::size_t oldFpv = d.floatsPerVertex;
-            const std::size_t newFpv = cullBase + layerSlot + viSlot;
+            const std::size_t newFpv = cullBase + layerSlot + pidSlot + viSlot;
             std::vector<float> filtered;
             filtered.reserve(d.expandedVertexData.size());
             for (std::size_t base = 0; base < d.vertexCount; base += primSize) {
@@ -2991,6 +3023,7 @@ EmulatedDraw emulateTessellationDraw(
                         d.expandedVertexData.data() + (base + k) * oldFpv;
                     filtered.insert(filtered.end(), src, src + cullBase);
                     if (d.hasLayer) filtered.push_back(src[layerBase]);
+                    if (d.hasPrimitiveID) filtered.push_back(src[pidBase]);
                     if (d.hasViewportIndex) filtered.push_back(src[viBase]);
                 }
             }
@@ -3013,7 +3046,8 @@ EmulatedDraw emulateTessellationDraw(
             const std::size_t activeLayerBase =
                 kPosFloats + varyingFloats + d.clipDistanceLen + d.cullDistanceLen;
             const std::size_t activeViBase =
-                activeLayerBase + (d.hasLayer ? 1u : 0u);
+                activeLayerBase + (d.hasLayer ? 1u : 0u) +
+                (d.hasPrimitiveID ? 1u : 0u);
             auto propagateIntSlot = [&](std::size_t slot) {
                 for (std::size_t i = 0; i + primSize <= d.vertexCount; i += primSize) {
                     const std::size_t last =
