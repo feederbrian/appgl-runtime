@@ -8562,6 +8562,11 @@ bool isDefaultUniformBlockResource(spirv_cross::Compiler& compiler,
 // in lockstep manually — the per-category tests will surface any drift.
 static TBuiltInResource makeAppGLBuiltInResources() {
     TBuiltInResource r = *GetDefaultResources();
+    // GL_MAX_TEXTURE_COORDS as GLCapabilities advertises it; glslang's
+    // default is 32. The compatibility rewrite bridges gl_TexCoord through
+    // an array of this many slots, so a redeclaration or an array sized by
+    // gl_MaxTextureCoords lines up with it.
+    r.maxTextureCoords = 8;
     // Vertex stage.
     r.maxVertexAttribs = 32;
     r.maxVertexUniformComponents = 4096;

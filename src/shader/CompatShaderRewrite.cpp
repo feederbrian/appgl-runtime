@@ -3064,6 +3064,95 @@ bool eraseGlobalStorageDeclaration(std::string& source,
     return false;
 }
 
+// GLSL 1.10 §7.6 (and the compatibility profiles after it) let a shader
+// redeclare gl_TexCoord: `vec4 gl_TexCoord[N]` under a varying / in / out
+// storage word, N a literal no larger than gl_MaxTextureCoords (8, the
+// bridge's slot count), the constant itself, or left out. Exactly such a
+// redeclaration is erased — the preamble's bridge array takes its place.
+// Every other shape (another type, a second dimension, an oversized or
+// arbitrary size) stays for the front end to reject. Returns true when a
+// declaration was erased.
+static bool eraseLegalTexCoordRedeclaration(std::string& source) {
+    const std::string clean = maskCommentsAndStrings(source);
+    const std::string_view name = "gl_TexCoord";
+    std::size_t pos = 0;
+    while ((pos = clean.find(name, pos)) != std::string::npos) {
+        std::size_t statementStart = 0;
+        std::size_t semicolon = 0;
+        if (!sourceHasWordAt(clean, pos, name) ||
+            !findGlobalStorageDeclaration(clean, pos, statementStart,
+                                          semicolon)) {
+            pos += name.size();
+            continue;
+        }
+        // Before the name: qualifier words, then the type word.
+        std::vector<std::string_view> words;
+        for (std::size_t i = statementStart; i < pos;) {
+            if (isIdentChar(clean[i])) {
+                std::size_t j = i;
+                while (j < pos && isIdentChar(clean[j])) ++j;
+                words.emplace_back(clean.data() + i, j - i);
+                i = j;
+            } else {
+                ++i;
+            }
+        }
+        bool legal = !words.empty() && words.back() == "vec4";
+        for (std::size_t w = 0; legal && w + 1 < words.size(); ++w) {
+            const std::string_view q = words[w];
+            legal = q == "varying" || q == "in" || q == "out" ||
+                    q == "centroid" || q == "flat" || q == "smooth" ||
+                    q == "noperspective" || q == "invariant" ||
+                    q == "highp" || q == "mediump" || q == "lowp";
+        }
+        // After the name, up to the semicolon: exactly one bracket group.
+        auto trim = [](std::string_view s) {
+            while (!s.empty() &&
+                   std::isspace(static_cast<unsigned char>(s.front()))) {
+                s.remove_prefix(1);
+            }
+            while (!s.empty() &&
+                   std::isspace(static_cast<unsigned char>(s.back()))) {
+                s.remove_suffix(1);
+            }
+            return s;
+        };
+        const std::string_view tail = trim(std::string_view(
+            clean.data() + pos + name.size(),
+            semicolon - (pos + name.size())));
+        if (legal) {
+            legal = tail.size() >= 2 && tail.front() == '[' &&
+                    tail.back() == ']' &&
+                    tail.find('[', 1) == std::string_view::npos;
+        }
+        if (legal) {
+            const std::string_view size = trim(tail.substr(1, tail.size() - 2));
+            if (!size.empty() && size != "gl_MaxTextureCoords") {
+                unsigned value = 0;
+                bool digits = true;
+                for (char c : size) {
+                    if (!std::isdigit(static_cast<unsigned char>(c))) {
+                        digits = false;
+                        break;
+                    }
+                    value = value * 10 + static_cast<unsigned>(c - '0');
+                    if (value > 64) break;
+                }
+                legal = digits && value >= 1 && value <= 8;
+            }
+        }
+        if (!legal) {
+            pos += name.size();
+            continue;
+        }
+        for (std::size_t i = statementStart; i <= semicolon; ++i) {
+            if (source[i] != '\n') source[i] = ' ';
+        }
+        return true;
+    }
+    return false;
+}
+
 std::string globalStorageInterpolationQualifier(
     const std::string& source,
     const char* identifier)
@@ -4290,7 +4379,24 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             identifierUsedOutsideGlobalDeclaration(result.source,
                                                    "gl_SecondaryColor");
     }
-    legacy.texCoordMax = legacyColorBuiltinsLegal ? scanTexCoordMax(source) : -1;
+    // A shader may redeclare gl_TexCoord (GLSL 1.10 §7.6, and the
+    // compatibility profiles after it). The bridge declared below replaces
+    // a legal redeclaration, so size the bridge from the uses outside it: a
+    // redeclaration that nothing reads or writes needs no bridge at all.
+    legacy.texCoordMax = -1;
+    if (legacyColorBuiltinsLegal) {
+        std::string uses(source);
+        while (eraseLegalTexCoordRedeclaration(uses)) {
+            legacy.redeclaresTexCoord = true;
+        }
+        legacy.texCoordMax = scanTexCoordMax(uses);
+        if (legacy.texCoordMax < 0 &&
+            containsCodeIdentifier(uses, "gl_TexCoord")) {
+            // A use with no subscript (a whole-array assignment, a
+            // `.length()` query) needs the whole bridge.
+            legacy.texCoordMax = 7;
+        }
+    }
     // gl_Fog.* field accesses — individual scan per field so the
     // preamble declares only what's used.
     legacy.usesFogColor   = legacyColorBuiltinsLegal && (source.find("gl_Fog.color")   != std::string_view::npos);
@@ -5259,10 +5365,15 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     if (legacy.rewroteTextureCube) {
         replaceIdentifier(result.source, "textureCube", "texture");
     }
-    if (legacy.hadVarying) {
-        if (isArbGeometryShader4LinkView && legacy.texCoordMax >= 0) {
-            eraseGlobalStorageDeclaration(result.source, "gl_TexCoord");
+    // A legally redeclared gl_TexCoord (`varying`, `in` or `out`, in any
+    // stage) would collide with the bridge array the preamble declares
+    // under the same name; the redeclaration goes and the bridge carries
+    // the slots. An illegal one stays, for the front end to reject.
+    if (legacyColorBuiltinsLegal) {
+        while (eraseLegalTexCoordRedeclaration(result.source)) {
         }
+    }
+    if (legacy.hadVarying) {
         if (isVertex) {
             replaceIdentifier(result.source, "varying", "out");
         } else if (isFragment) {
@@ -5698,11 +5809,13 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     }
 
     // 5d. fw¹⁹ — gl_TexCoord[] stage bridge. VS emits an `out` array,
-    // FS emits a matching `in` array. We don't know at rewrite time
-    // which stages share a program, so we always emit an 8-slot array
-    // regardless of the highest subscript observed — this is correct
-    // even if the VS and FS disagree on which slots they touch, because
-    // the interface matcher matches on declared size, not on slot usage.
+    // FS emits a matching `in` array, and a geometry stage emits its own
+    // `out` array (its gl_in side is bridged separately). We don't know at
+    // rewrite time which stages share a program, so we always emit an
+    // 8-slot array regardless of the highest subscript observed — this is
+    // correct even if the stages disagree on which slots they touch,
+    // because the interface matcher matches on declared size, not on slot
+    // usage.
     if (legacy.texCoordMax >= 0) {
         const unsigned int count = 8;
         char buf[160];
@@ -5718,7 +5831,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                           "#define gl_TexCoord appgl_TexCoord\n",
                           count);
             preamble.append(buf);
-        } else if (isArbGeometryStage) {
+        } else if (isGeometry) {
             std::snprintf(buf, sizeof(buf),
                           "out vec4 appgl_TexCoord[%u];\n"
                           "#define gl_TexCoord appgl_TexCoord\n",

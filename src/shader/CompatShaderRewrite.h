@@ -128,6 +128,10 @@ struct LegacyCompatUsage {
     // `appgl_TexCoord[max+1]` array on the VS `out` side and the FS
     // `in` side.
     int texCoordMax = -1;
+    // The shader redeclared gl_TexCoord (GLSL 1.10 §7.6). The rewrite
+    // erases a legal redeclaration so the bridge above can stand in, and a
+    // shader that only redeclares still needs the rewrite to run.
+    bool redeclaresTexCoord = false;
     // gl_Fog.* field accesses. Each sub-field records whether the
     // corresponding flat uniform (`appgl_FogColor`, ...) should be
     // synthesized and mirrored from draw-time fixed-function state.
@@ -274,6 +278,7 @@ struct LegacyCompatUsage {
     bool any() const {
         return upgradedVersion || hadVarying || anyAttribute() ||
                fragColor || fragDataMax >= 0 || texCoordMax >= 0 ||
+               redeclaresTexCoord ||
                compatStructTypes != 0 ||
                usesFogColor || usesFogDensity || usesFogStart ||
                usesFogEnd || usesFogScale || usesFogFragCoord ||
