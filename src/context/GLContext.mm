@@ -23365,7 +23365,9 @@ struct GLContext::Impl {
                     // Build the lookup name: "BlockA" or "BlockA[0]", "BlockA[1]"…
                     std::string lookupName = block.name;
                     if (isArray) {
-                        lookupName += "[" + std::to_string(inst) + "]";
+                        lookupName = appgl::blockArrayInstanceName(
+                            block.name, block.blockArrayDimensions,
+                            static_cast<std::uint32_t>(inst));
                     }
 
                     // Find the GL binding point for this block/element by matching
@@ -23501,7 +23503,11 @@ struct GLContext::Impl {
                     const bool isArray = (ssbo.blockArraySize > 0);
                     for (int inst = 0; inst < numInstances; ++inst) {
                         std::string lookupName = ssbo.name;
-                        if (isArray) lookupName += "[" + std::to_string(inst) + "]";
+                        if (isArray) {
+                            lookupName = appgl::blockArrayInstanceName(
+                                ssbo.name, ssbo.blockArrayDimensions,
+                                static_cast<std::uint32_t>(inst));
+                        }
                         GLuint candidateBinding =
                             effectiveBinding + static_cast<GLuint>(inst);
                         for (const auto& rb : program.resourceStorageBlocks) {
@@ -23543,7 +23549,11 @@ struct GLContext::Impl {
                 const bool isArray = (ssbo.blockArraySize > 0);
                 for (int inst = 0; inst < numInstances; ++inst) {
                     std::string lookupName = ssbo.name;
-                    if (isArray) lookupName += "[" + std::to_string(inst) + "]";
+                    if (isArray) {
+                        lookupName = appgl::blockArrayInstanceName(
+                            ssbo.name, ssbo.blockArrayDimensions,
+                            static_cast<std::uint32_t>(inst));
+                    }
                     GLuint glBindingPoint = effectiveBinding + static_cast<GLuint>(inst);
                     for (const auto& rb : program.resourceStorageBlocks) {
                         if (rb.name == lookupName && rb.location >= 0) {

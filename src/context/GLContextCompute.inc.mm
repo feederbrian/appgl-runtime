@@ -247,7 +247,11 @@ bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint
             // glShaderStorageBlockBinding-driven binding overrides on a
             // specific element honor the resourceStorageBlocks map.
             std::string lookupName = ssbo.name;
-            if (isArray) lookupName += "[" + std::to_string(inst) + "]";
+            if (isArray) {
+                lookupName = appgl::blockArrayInstanceName(
+                    ssbo.name, ssbo.blockArrayDimensions,
+                    static_cast<std::uint32_t>(inst));
+            }
             // Default per-element binding is effectiveBinding+inst
             // (consecutive slots, GL 4.6 §7.8). Override with
             // resourceStorageBlocks location if remapped.
@@ -323,7 +327,9 @@ bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint
             // specific element honor the resourceUniformBlocks map.
             std::string lookupName = ubo.name;
             if (isArray) {
-                lookupName += "[" + std::to_string(inst) + "]";
+                lookupName = appgl::blockArrayInstanceName(
+                    ubo.name, ubo.blockArrayDimensions,
+                    static_cast<std::uint32_t>(inst));
             }
             // Default per-element binding is glBinding+inst (consecutive
             // slots, GL 4.6 §7.6.2). Override with resourceUniformBlocks
@@ -1071,7 +1077,11 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
         const bool isArray = (ssbo.blockArraySize > 0);
         for (int inst = 0; inst < numInstances; ++inst) {
             std::string lookupName = ssbo.name;
-            if (isArray) lookupName += "[" + std::to_string(inst) + "]";
+            if (isArray) {
+                lookupName = appgl::blockArrayInstanceName(
+                    ssbo.name, ssbo.blockArrayDimensions,
+                    static_cast<std::uint32_t>(inst));
+            }
             GLuint glBindingPoint = effectiveBinding + static_cast<GLuint>(inst);
             for (const auto& rb : programObject->resourceStorageBlocks) {
                 if (rb.name == lookupName && rb.location >= 0) {
@@ -1126,7 +1136,9 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
         for (int inst = 0; inst < numInstances; ++inst) {
             std::string lookupName = ubo.name;
             if (isArray) {
-                lookupName += "[" + std::to_string(inst) + "]";
+                lookupName = appgl::blockArrayInstanceName(
+                    ubo.name, ubo.blockArrayDimensions,
+                    static_cast<std::uint32_t>(inst));
             }
             GLuint glBindingPoint = ubo.glBinding + static_cast<GLuint>(inst);
             for (std::size_t bi = 0; bi < programObject->resourceUniformBlocks.size(); ++bi) {

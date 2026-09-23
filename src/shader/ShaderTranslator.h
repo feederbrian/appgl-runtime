@@ -82,6 +82,30 @@ inline constexpr std::uint32_t kVertexAttributeIndexPulled = 0xFFFFFFFEu;
 inline constexpr std::uint32_t kVertexAttributeIndexInactive = 0xFFFFFFFDu;
 inline constexpr std::uint32_t kMaxVertexPulls = 8u;
 
+// The GL name of one instance of a block array by its row-major linear
+// index: `b[i][j]` for the dimensions {N, M} (the last subscript varies
+// fastest, as the translated access chains index the flattened array),
+// `b[k]` when the dimensions are unknown or there is only one.
+inline std::string blockArrayInstanceName(const std::string& baseName,
+                                          const std::vector<std::uint32_t>& dimensions,
+                                          std::uint32_t linearIndex) {
+    if (dimensions.size() < 2) {
+        return baseName + "[" + std::to_string(linearIndex) + "]";
+    }
+    std::vector<std::uint32_t> indices(dimensions.size(), 0u);
+    std::uint32_t remain = linearIndex;
+    for (std::size_t rev = dimensions.size(); rev > 0; --rev) {
+        const std::uint32_t dim = dimensions[rev - 1] > 0 ? dimensions[rev - 1] : 1u;
+        indices[rev - 1] = remain % dim;
+        remain /= dim;
+    }
+    std::string out = baseName;
+    for (std::uint32_t index : indices) {
+        out += "[" + std::to_string(index) + "]";
+    }
+    return out;
+}
+
 struct ShaderReflection {
     struct VertexInput {
         GLuint location = 0;
@@ -146,6 +170,9 @@ struct ShaderReflection {
         std::string name;               // block type name (always)
         bool hasInstanceName = false;    // true if GLSL had an instance name
         std::uint32_t blockArraySize = 0; // >0 for `uniform B { ... } b[N]` arrays
+        // Every dimension of a block array, outermost first (empty for a
+        // non-array). blockArrayInstanceName() names one instance from them.
+        std::vector<std::uint32_t> blockArrayDimensions;
         // Sprint 8 B Cluster F F1 Day 2 (CKPT74): tracks whether the
         // GLSL source had an explicit `layout(binding=N)` qualifier on
         // this block (true) vs glslang auto-assigned the binding

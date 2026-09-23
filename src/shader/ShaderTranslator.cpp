@@ -13868,6 +13868,14 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
                 const auto& varType = compiler.get_type(ubo.type_id);
                 if (!varType.array.empty()) {
                     rb.blockArraySize = entry.arraySize; // true array product (even if [1])
+                    // Every dimension, outermost first (SPIRV-Cross lists the
+                    // innermost first), so a two-dimensional block array names its
+                    // instances the way the link and the draw lookups do.
+                    for (std::size_t dimIndex = varType.array.size(); dimIndex > 0; --dimIndex) {
+                        const auto dim = varType.array[dimIndex - 1];
+                        rb.blockArrayDimensions.push_back(
+                            dim > 0 ? static_cast<std::uint32_t>(dim) : 1u);
+                    }
                 }
             }
 
@@ -14544,6 +14552,14 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
                         count *= dim > 0 ? static_cast<std::uint32_t>(dim) : 1u;
                     }
                     rb.blockArraySize = count;
+                    // Every dimension, outermost first (SPIRV-Cross lists the
+                    // innermost first), so a two-dimensional block array names its
+                    // instances the way the link and the draw lookups do.
+                    for (std::size_t dimIndex = varType.array.size(); dimIndex > 0; --dimIndex) {
+                        const auto dim = varType.array[dimIndex - 1];
+                        rb.blockArrayDimensions.push_back(
+                            dim > 0 ? static_cast<std::uint32_t>(dim) : 1u);
+                    }
                 }
             }
             const std::uint32_t slotSpan =

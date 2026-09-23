@@ -13095,13 +13095,17 @@ bool GLContext::linkProgram(GLuint program) {
         auto parsedBlockInstanceName =
             [](const std::string& baseName,
                const ParsedInterfaceBlockForValidation* parsed,
-               int linearIndex) {
+               int linearIndex,
+               const std::vector<std::uint32_t>& reflectedDimensions) {
                 std::string out = baseName;
                 if (parsed == nullptr ||
                     !parsed->instanceIsArray ||
                     parsed->instanceArrayDimensions.empty()) {
-                    out += "[" + std::to_string(linearIndex) + "]";
-                    return out;
+                    // No GLSL to parse (a SPIR-V program): the reflection's
+                    // dimensions name the instance the same way.
+                    return appgl::blockArrayInstanceName(
+                        baseName, reflectedDimensions,
+                        static_cast<std::uint32_t>(linearIndex));
                 }
                 std::vector<int> indices(parsed->instanceArrayDimensions.size(), 0);
                 int remain = linearIndex;
@@ -13214,7 +13218,8 @@ bool GLContext::linkProgram(GLuint program) {
                     }
                     if (inst == 0) firstInstStageBit = effStageBit;
                     std::string entryName = isArray
-                        ? parsedBlockInstanceName(block.name, parsedBlock, inst)
+                        ? parsedBlockInstanceName(block.name, parsedBlock, inst,
+                                                  block.blockArrayDimensions)
                         : block.name;
                     auto existing = std::find_if(
                         programObject->resourceUniformBlocks.begin(),
@@ -13416,7 +13421,7 @@ bool GLContext::linkProgram(GLuint program) {
                 const int numInstances = parsedBlockInstanceCount(&parsed, 0);
                 for (int inst = 0; inst < numInstances; ++inst) {
                     std::string entryName =
-                        parsedBlockInstanceName(parsed.name, &parsed, inst);
+                        parsedBlockInstanceName(parsed.name, &parsed, inst, {});
                     const auto existing = std::find_if(
                         programObject->resourceUniformBlocks.begin(),
                         programObject->resourceUniformBlocks.end(),
@@ -13714,7 +13719,8 @@ bool GLContext::linkProgram(GLuint program) {
                     }
                     if (inst == 0) firstInstStageBit = effStageBit;
                     std::string entryName = isBlockArray
-                        ? parsedBlockInstanceName(block.name, parsedBlock, inst)
+                        ? parsedBlockInstanceName(block.name, parsedBlock, inst,
+                                                  block.blockArrayDimensions)
                         : block.name;
                     auto existing = std::find_if(
                         programObject->resourceStorageBlocks.begin(),
@@ -13857,7 +13863,7 @@ bool GLContext::linkProgram(GLuint program) {
                 const int numInstances = parsedBlockInstanceCount(&parsed, 0);
                 for (int inst = 0; inst < numInstances; ++inst) {
                     std::string entryName =
-                        parsedBlockInstanceName(parsed.name, &parsed, inst);
+                        parsedBlockInstanceName(parsed.name, &parsed, inst, {});
                     const auto existing = std::find_if(
                         programObject->resourceStorageBlocks.begin(),
                         programObject->resourceStorageBlocks.end(),
