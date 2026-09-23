@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 19 Sep 2026 06:13:58 -0700
-Subject: [PATCH 40/43] MSL: build df64 vector swizzles from single components
+Subject: [PATCH 40/44] MSL: build df64 vector swizzles from single components
 
 An fp64-emulated vector is a struct whose members name single
 components; only the four-component struct adds xy, zw and xyz views.
