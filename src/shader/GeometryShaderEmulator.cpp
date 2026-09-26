@@ -12,6 +12,7 @@
 
 #include "ShaderInterpreter.h"
 #include "TessellationEmulator.h"   // metalBufferContents — Sprint 7 #5 (CKPT56)
+#include "ShaderTranslator.h"        // blockArrayInstanceName
 #include "../objects/GLObjectStore.h"
 #include "../state/GLStateTracker.h"
 
@@ -1860,6 +1861,7 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
     bool uboFirstIndexResolved = false;
     std::uint32_t ssboArrayElemBinding = rootBinding;
     bool ssboFirstIndexResolved = false;
+    std::uint32_t blockArrayLinear = 0;   // the buffer selected so far by the leading array indices
 
     std::uint32_t curType = chainedBase
         ? chainedType : tIt->second.pointeeType;   // deref pointer
@@ -1964,19 +1966,34 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
             // selection is the entire effect of this index.
             // Subsequent indices (struct member, nested array) walk
             // within the selected buffer per std140 byte rules below.
-            if (rootIsUboArray && !uboFirstIndexResolved) {
-                uboArrayElemBinding =
-                    uboMetaIt->second.baseBinding +
-                    static_cast<std::uint32_t>(idx);
-                uboFirstIndexResolved = true;
+            // A block array declared with several dimensions is one run
+            // of buffers: every leading array index selects the buffer,
+            // the last index varying fastest (the flattened order the
+            // link names and binds them in); only the block below is
+            // walked by byte offset.
+            if ((rootIsUboArray && !uboFirstIndexResolved) ||
+                (rootIsSSBOArray && !ssboFirstIndexResolved)) {
+                std::uint32_t dimLen = 1;
+                auto lenIt = module_.constants.find(t.arrayLengthConstId);
+                if (lenIt != module_.constants.end()) {
+                    dimLen = static_cast<std::uint32_t>(lenIt->second.i[0]);
+                }
+                blockArrayLinear = blockArrayLinear * (dimLen > 0 ? dimLen : 1u) +
+                                   static_cast<std::uint32_t>(idx);
                 curType = t.componentType;
-                continue;
-            }
-            if (rootIsSSBOArray && !ssboFirstIndexResolved) {
-                ssboArrayElemBinding =
-                    rootBinding + static_cast<std::uint32_t>(idx);
-                ssboFirstIndexResolved = true;
-                curType = t.componentType;
+                auto nextIt = module_.types.find(curType);
+                const bool moreDims = nextIt != module_.types.end() &&
+                                      nextIt->second.kind == TypeInfo::Kind::Array;
+                if (!moreDims) {
+                    if (rootIsUboArray) {
+                        uboArrayElemBinding =
+                            uboMetaIt->second.baseBinding + blockArrayLinear;
+                        uboFirstIndexResolved = true;
+                    } else {
+                        ssboArrayElemBinding = rootBinding + blockArrayLinear;
+                        ssboFirstIndexResolved = true;
+                    }
+                }
                 continue;
             }
             offset += static_cast<std::uint32_t>(idx) * elemW;
@@ -3524,15 +3541,32 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                 }
             } else if (pT != module_.types.end() &&
                        pT->second.kind == TypeInfo::Kind::Array) {
+                // Walk every array dimension to the block: a block array
+                // declared with several dimensions is one flattened run of
+                // buffers, its length the product of the dimensions.
                 auto innerT = module_.types.find(pT->second.componentType);
+                std::uint32_t blockArrayLen = 1;
+                {
+                    auto lenIt = module_.constants.find(pT->second.arrayLengthConstId);
+                    blockArrayLen = (lenIt != module_.constants.end())
+                        ? static_cast<std::uint32_t>(lenIt->second.i[0]) : 0;
+                    while (innerT != module_.types.end() &&
+                           innerT->second.kind == TypeInfo::Kind::Array) {
+                        lenIt = module_.constants.find(innerT->second.arrayLengthConstId);
+                        blockArrayLen *= (lenIt != module_.constants.end())
+                            ? static_cast<std::uint32_t>(lenIt->second.i[0]) : 0;
+                        innerT = module_.types.find(innerT->second.componentType);
+                    }
+                }
                 if (innerT != module_.types.end() &&
                     innerT->second.kind == TypeInfo::Kind::Struct) {
-                    auto blockDec = module_.decorations.find(pT->second.componentType);
+                    const std::uint32_t blockType = innerT->first;
+                    auto blockDec = module_.decorations.find(blockType);
                     if (blockDec != module_.decorations.end() &&
                         blockDec->second.isBlock &&
                         !blockDec->second.isBufferBlock) {
                         std::string blockName;
-                        auto nameIt = module_.names.find(pT->second.componentType);
+                        auto nameIt = module_.names.find(blockType);
                         if (nameIt != module_.names.end()) blockName = nameIt->second;
                         if (blockName == "_DefaultUniforms") {
                             continue;
@@ -3546,13 +3580,7 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                             uniformBuffers_->count(baseBinding) != 0) {
                             UniformBufferArrayMeta uboMeta;
                             uboMeta.baseBinding = baseBinding;
-                            // OpTypeArray's length lives in
-                            // arrayLengthConstId (SPIR-V constant id);
-                            // resolve via module_.constants. Mirrors the
-                            // pattern in SpirvModule::scalarWidth.
-                            auto lenIt = module_.constants.find(pT->second.arrayLengthConstId);
-                            uboMeta.arrayLen = (lenIt != module_.constants.end())
-                                ? static_cast<std::uint32_t>(lenIt->second.i[0]) : 0;
+                            uboMeta.arrayLen = blockArrayLen;
                             uboArrayVarMeta_[varId] = uboMeta;
                             continue;   // skip varStorage_ seeding for UBO arrays
                         }
@@ -7061,23 +7089,54 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                     SampledImageHandle h;
                     h.arrayVarId = baseId;
                     h.isStorage = baseIsStorageImg;
-                    // Index operand: try constant first, fall back to
-                    // SSA value (e.g. loop counter).
-                    auto cIt = module_.constants.find(w[3]);
-                    if (cIt != module_.constants.end()) {
-                        h.elementIdx = static_cast<std::uint32_t>(cIt->second.i[0]);
-                    } else {
-                        Value idxV;
-                        if (tryGetValue(w[3], idxV)) {
-                            if (idxV.kind == Value::Kind::UInt ||
-                                idxV.kind == Value::Kind::Int) {
-                                h.elementIdx = static_cast<std::uint32_t>(idxV.i[0]);
-                            } else if (idxV.isFloatKind()) {
-                                h.elementIdx =
-                                    static_cast<std::uint32_t>(idxV.f[0]);
-                            }
+                    // The chain carries one index per array dimension of
+                    // the resource; the element is their row-major linear
+                    // index over the nested array lengths (the last index
+                    // varies fastest, as the flattened Metal array is laid
+                    // out). Each index is a constant or an SSA value.
+                    std::vector<std::uint32_t> dims;
+                    {
+                        auto varIt = module_.variables.find(baseId);
+                        auto tIt = varIt != module_.variables.end()
+                            ? module_.types.find(varIt->second.typeId)
+                            : module_.types.end();
+                        auto aIt = tIt != module_.types.end()
+                            ? module_.types.find(tIt->second.pointeeType)
+                            : module_.types.end();
+                        while (aIt != module_.types.end() &&
+                               aIt->second.kind == TypeInfo::Kind::Array) {
+                            auto lenIt = module_.constants.find(
+                                aIt->second.arrayLengthConstId);
+                            dims.push_back(lenIt != module_.constants.end()
+                                ? static_cast<std::uint32_t>(lenIt->second.i[0])
+                                : 1u);
+                            aIt = module_.types.find(aIt->second.componentType);
                         }
                     }
+                    auto indexValue = [&](std::uint32_t id) -> std::uint32_t {
+                        auto cIt = module_.constants.find(id);
+                        if (cIt != module_.constants.end()) {
+                            return static_cast<std::uint32_t>(cIt->second.i[0]);
+                        }
+                        Value idxV;
+                        if (tryGetValue(id, idxV)) {
+                            if (idxV.kind == Value::Kind::UInt ||
+                                idxV.kind == Value::Kind::Int) {
+                                return static_cast<std::uint32_t>(idxV.i[0]);
+                            }
+                            if (idxV.isFloatKind()) {
+                                return static_cast<std::uint32_t>(idxV.f[0]);
+                            }
+                        }
+                        return 0u;
+                    };
+                    const std::uint32_t indexCount = wc - 4;
+                    std::uint32_t linear = 0;
+                    for (std::uint32_t k = 0; k < indexCount; ++k) {
+                        const std::uint32_t stride = k < dims.size() ? dims[k] : 1u;
+                        linear = linear * (stride > 0 ? stride : 1u) + indexValue(w[3 + k]);
+                    }
+                    h.elementIdx = linear;
                     sampledImages_[w[1]] = h;
                     pc += wc;
                     break;
@@ -12122,6 +12181,7 @@ void addUniformBuffersFromModule(const std::vector<std::uint32_t>& spirv,
         region.size = dataSize;
         out[mapBinding] = region;
     };
+    std::vector<std::uint32_t> arrayDims;   // of the block array being registered
     auto remapBinding = [&](std::uint32_t baseBinding,
                             const std::string& blockName,
                             const std::string& varName,
@@ -12137,8 +12197,8 @@ void addUniformBuffersFromModule(const std::vector<std::uint32_t>& spirv,
             ++count;
         };
         if (isArray) {
-            pushName(blockName + "[" + std::to_string(inst) + "]", false);
-            pushName(varName + "[" + std::to_string(inst) + "]", false);
+            pushName(appgl::blockArrayInstanceName(blockName, arrayDims, inst), false);
+            pushName(appgl::blockArrayInstanceName(varName, arrayDims, inst), false);
         }
         pushName(blockName, isArray);
         pushName(varName, isArray);
@@ -12178,21 +12238,32 @@ void addUniformBuffersFromModule(const std::vector<std::uint32_t>& spirv,
                            remapBinding(baseBinding, blockName, info.name, 0, false));
             }
         } else if (pT->second.kind == TypeInfo::Kind::Array) {
-            auto innerT = mod.types.find(pT->second.componentType);
+            // Walk every array dimension to the block: a block array declared
+            // with two dimensions is one flattened run of instances, named per
+            // dimension as the link names them.
+            arrayDims.clear();
+            auto innerT = pT;
+            while (innerT != mod.types.end() &&
+                   innerT->second.kind == TypeInfo::Kind::Array) {
+                auto lenIt = mod.constants.find(innerT->second.arrayLengthConstId);
+                arrayDims.push_back(lenIt != mod.constants.end()
+                    ? static_cast<std::uint32_t>(lenIt->second.i[0]) : 0u);
+                innerT = mod.types.find(innerT->second.componentType);
+            }
             if (innerT == mod.types.end() ||
                 innerT->second.kind != TypeInfo::Kind::Struct) {
                 continue;
             }
-            auto blockDec = mod.decorations.find(pT->second.componentType);
+            const std::uint32_t structType = innerT->first;
+            auto blockDec = mod.decorations.find(structType);
             if (blockDec == mod.decorations.end() || !blockDec->second.isBlock ||
                 blockDec->second.isBufferBlock) {
                 continue;
             }
-            auto lenIt = mod.constants.find(pT->second.arrayLengthConstId);
-            const std::uint32_t arrayLen = (lenIt != mod.constants.end())
-                ? static_cast<std::uint32_t>(lenIt->second.i[0]) : 0;
+            std::uint32_t arrayLen = 1u;
+            for (std::uint32_t dim : arrayDims) arrayLen *= dim;
             std::string blockName;
-            auto nameIt = mod.names.find(pT->second.componentType);
+            auto nameIt = mod.names.find(structType);
             if (nameIt != mod.names.end()) blockName = nameIt->second;
             if (blockName == "_DefaultUniforms") continue;
             for (std::uint32_t inst = 0; inst < arrayLen; ++inst) {
@@ -12249,6 +12320,7 @@ void addStorageBuffersFromModule(const std::vector<std::uint32_t>& spirv,
         }
     };
 
+    std::vector<std::uint32_t> arrayDims;   // of the block array being registered
     auto remapBinding = [&](std::uint32_t baseBinding,
                             const std::string& blockName,
                             const std::string& varName,
@@ -12264,8 +12336,8 @@ void addStorageBuffersFromModule(const std::vector<std::uint32_t>& spirv,
             ++count;
         };
         if (isArray) {
-            pushName(blockName + "[" + std::to_string(inst) + "]", false);
-            pushName(varName + "[" + std::to_string(inst) + "]", false);
+            pushName(appgl::blockArrayInstanceName(blockName, arrayDims, inst), false);
+            pushName(appgl::blockArrayInstanceName(varName, arrayDims, inst), false);
         }
         pushName(blockName, isArray);
         pushName(varName, isArray);
@@ -12311,16 +12383,27 @@ void addStorageBuffersFromModule(const std::vector<std::uint32_t>& spirv,
             addBinding(baseBinding,
                        remapBinding(baseBinding, blockName, info.name, 0, false));
         } else if (pT->second.kind == TypeInfo::Kind::Array) {
-            auto innerT = mod.types.find(pT->second.componentType);
+            // Walk every array dimension to the block: a block array declared
+            // with two dimensions is one flattened run of instances, named per
+            // dimension as the link names them.
+            arrayDims.clear();
+            auto innerT = pT;
+            while (innerT != mod.types.end() &&
+                   innerT->second.kind == TypeInfo::Kind::Array) {
+                auto lenIt = mod.constants.find(innerT->second.arrayLengthConstId);
+                arrayDims.push_back(lenIt != mod.constants.end()
+                    ? static_cast<std::uint32_t>(lenIt->second.i[0]) : 0u);
+                innerT = mod.types.find(innerT->second.componentType);
+            }
             if (innerT == mod.types.end() ||
                 innerT->second.kind != TypeInfo::Kind::Struct) {
                 continue;
             }
-            auto lenIt = mod.constants.find(pT->second.arrayLengthConstId);
-            const std::uint32_t arrayLen = (lenIt != mod.constants.end())
-                ? static_cast<std::uint32_t>(lenIt->second.i[0]) : 0u;
+            const std::uint32_t structType = innerT->first;
+            std::uint32_t arrayLen = 1u;
+            for (std::uint32_t dim : arrayDims) arrayLen *= dim;
             std::string blockName;
-            auto nameIt = mod.names.find(pT->second.componentType);
+            auto nameIt = mod.names.find(structType);
             if (nameIt != mod.names.end()) blockName = nameIt->second;
             for (std::uint32_t inst = 0; inst < arrayLen; ++inst) {
                 addBinding(baseBinding + inst,

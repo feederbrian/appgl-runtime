@@ -11114,6 +11114,24 @@ LinkedProgramSpirv ShaderTranslator::compileGLSLProgram(
     return result;
 }
 
+// Elements of a resource declared as an array (of arrays): the product of
+// every dimension, each read as its literal length or, for a dimension
+// sized by a specialization constant, as that constant's value. The SPIR-V
+// type stores such a dimension as the constant's id, and counting the id
+// as a length shifted every later slot.
+static std::uint32_t appglResourceArrayElementCount(
+    const spirv_cross::Compiler& compiler, const spirv_cross::SPIRType& type) {
+    std::uint32_t count = 1u;
+    for (std::size_t i = 0; i < type.array.size(); ++i) {
+        std::uint32_t dim = type.array[i];
+        if (i < type.array_size_literal.size() && !type.array_size_literal[i]) {
+            dim = compiler.evaluate_constant_u32(dim);
+        }
+        count *= dim > 0 ? dim : 1u;
+    }
+    return count;
+}
+
 std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t wordCount, const BindingMap& bindings, std::string* log) const {
     return spirvToMSL(spirv, wordCount, bindings, log, TranslatorOptions{});
 }
@@ -12362,10 +12380,7 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                 const auto& imgType = compiler.get_type(img.type_id);
                 // Every dimension counts: an array of arrays of resources is
                 // one flattened array on the Metal side.
-                r.arraySize = 1u;
-                for (const auto dim : imgType.array) {
-                    r.arraySize *= dim > 0 ? static_cast<std::uint32_t>(dim) : 1u;
-                }
+                r.arraySize = appglResourceArrayElementCount(compiler, imgType);
                 r.res = &img;
                 sortedSampled.push_back(r);
             }
@@ -12488,10 +12503,7 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                 const auto& imgType = compiler.get_type(img.type_id);
                 // Every dimension counts: an array of arrays of resources is
                 // one flattened array on the Metal side.
-                r.arraySize = 1u;
-                for (const auto dim : imgType.array) {
-                    r.arraySize *= dim > 0 ? static_cast<std::uint32_t>(dim) : 1u;
-                }
+                r.arraySize = appglResourceArrayElementCount(compiler, imgType);
                 const auto& baseType = compiler.get_type(img.base_type_id);
                 const auto& imageType =
                     imgType.basetype == spirv_cross::SPIRType::Image
@@ -14379,10 +14391,7 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
                 const auto& imgType = compiler.get_type(img.type_id);
                 // Every dimension counts: an array of arrays of resources is
                 // one flattened array on the Metal side.
-                r.arraySize = 1u;
-                for (const auto dim : imgType.array) {
-                    r.arraySize *= dim > 0 ? static_cast<std::uint32_t>(dim) : 1u;
-                }
+                r.arraySize = appglResourceArrayElementCount(compiler, imgType);
                 r.res = &img;
                 sortedSampled.push_back(r);
             }
@@ -14471,9 +14480,8 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
                 r.id = img.id;
                 const auto& varType = compiler.get_type(img.type_id);
                 const auto& baseType = compiler.get_type(img.base_type_id);
-                r.arraySize = varType.array.empty()
-                    ? 1u
-                    : (varType.array[0] > 0 ? varType.array[0] : 1u);
+                // Every dimension counts, as the allocators count them.
+                r.arraySize = appglResourceArrayElementCount(compiler, varType);
                 const auto& imageType =
                     varType.basetype == spirv_cross::SPIRType::Image
                         ? varType : baseType;
