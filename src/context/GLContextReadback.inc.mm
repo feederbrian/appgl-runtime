@@ -95,13 +95,14 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
     // When a PBO is bound, resolve the offset into the shadow byte
     // buffer so the downstream readback paths (readFramebufferPixels,
     // readFBOColorNative) can write into the PBO's shadow memory.
-    // Note: `requiredBytes` passed to resolvePackPBO is the MAXIMUM
-    // bytes the native readback could produce — we use bytesPerPixel
-    // of the requested format × width × height. This is the full
-    // RGBA equivalent when readback falls back to the converter path.
+    // `requiredBytes` is the extent of the packed image under the PACK_*
+    // state, which is what every writer below lays out; a buffer shorter
+    // than that is GL_INVALID_OPERATION (GL 4.6 §18.2.8), never a write
+    // past its end.
     if (packPBOBound) {
-        const std::size_t packBytes = static_cast<std::size_t>(width) *
-            static_cast<std::size_t>(height) * std::max<std::size_t>(bytesPerPixel(format, type), 1);
+        const std::size_t packBytes = packedImageBytes(
+            static_cast<std::size_t>(width), static_cast<std::size_t>(height), 1u,
+            std::max<std::size_t>(bytesPerPixel(format, type), 1), impl_->state->pixelStore());
         const std::size_t typeBytes = std::max<std::size_t>(bytesPerComponent(type), 1);
         auto [packDest, packOk] = impl_->resolvePackPBO(pixels, packBytes, typeBytes);
         if (!packOk) {

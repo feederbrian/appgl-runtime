@@ -8089,6 +8089,36 @@ std::size_t alignByteCount(std::size_t value, GLint alignment) {
     return ((value + align - 1u) / align) * align;
 }
 
+// Bytes a packed image of width x height x depth pixels occupies from the
+// start of its destination under the current PACK_* state (GL 4.6 §8.4.4.1):
+// the skipped images, rows and pixels, the row length, the alignment of
+// every row but the last, and the image height for a third dimension. A
+// pixel-pack buffer must hold this many bytes past the offset, and the
+// shadow of a buffer without Metal storage is sized to it; the pixel count
+// alone under-counts whenever any of that state is set.
+std::size_t packedImageBytes(std::size_t width, std::size_t height,
+                             std::size_t depth, std::size_t pixelBytes,
+                             const GLPixelStoreState& store) {
+    if (width == 0 || height == 0 || depth == 0 || pixelBytes == 0) {
+        return 0;
+    }
+    const std::size_t rowPixels = store.packRowLength > 0
+        ? static_cast<std::size_t>(store.packRowLength)
+        : width;
+    const std::size_t rowBytes =
+        alignByteCount(rowPixels * pixelBytes, store.packAlignment);
+    const std::size_t imageRows = store.packImageHeight > 0
+        ? static_cast<std::size_t>(store.packImageHeight)
+        : height;
+    const std::size_t sliceBytes = rowBytes * imageRows;
+    const std::size_t skipBytes =
+        static_cast<std::size_t>(std::max<GLint>(store.packSkipImages, 0)) * sliceBytes +
+        static_cast<std::size_t>(std::max<GLint>(store.packSkipRows, 0)) * rowBytes +
+        static_cast<std::size_t>(std::max<GLint>(store.packSkipPixels, 0)) * pixelBytes;
+    return skipBytes + (depth - 1u) * sliceBytes + (height - 1u) * rowBytes +
+           width * pixelBytes;
+}
+
 // Encode a float as an N-bit unsigned float (GL 4.6 §2.3.4.3):
 // `mantissaBits` is the mantissa width (5 for 10-bit B channel,
 // 6 for 11-bit R/G channels in GL_UNSIGNED_INT_10F_11F_11F_REV).

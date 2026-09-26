@@ -2694,30 +2694,11 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
     };
     const auto packRequiredBytesForReadback =
         [&](const GLTextureDesc& desc, std::size_t dstPixelBytes) -> std::size_t {
-            const GLPixelStoreState& packStore = impl_->state->pixelStore();
-            const std::size_t texW =
-                static_cast<std::size_t>(std::max<GLsizei>(desc.width, 1));
-            const std::size_t texH =
-                static_cast<std::size_t>(std::max<GLsizei>(desc.height, 1));
-            const std::size_t texD =
-                static_cast<std::size_t>(textureDepthForReadback(desc));
-            const std::size_t dstRowStridePixels = packStore.packRowLength > 0
-                ? static_cast<std::size_t>(packStore.packRowLength)
-                : texW;
-            const std::size_t dstRowBytes = alignByteCount(
-                dstRowStridePixels * dstPixelBytes, packStore.packAlignment);
-            const std::size_t dstImageHeight = packStore.packImageHeight > 0
-                ? static_cast<std::size_t>(packStore.packImageHeight)
-                : texH;
-            const std::size_t dstSliceBytes = dstRowBytes * dstImageHeight;
-            const std::size_t dstSkipBytes =
-                static_cast<std::size_t>(packStore.packSkipImages) * dstSliceBytes +
-                static_cast<std::size_t>(packStore.packSkipRows) * dstRowBytes +
-                static_cast<std::size_t>(packStore.packSkipPixels) * dstPixelBytes;
-            return dstSkipBytes +
-                (texD - 1u) * dstSliceBytes +
-                (texH - 1u) * dstRowBytes +
-                texW * dstPixelBytes;
+            return packedImageBytes(
+                static_cast<std::size_t>(std::max<GLsizei>(desc.width, 1)),
+                static_cast<std::size_t>(std::max<GLsizei>(desc.height, 1)),
+                static_cast<std::size_t>(textureDepthForReadback(desc)),
+                dstPixelBytes, impl_->state->pixelStore());
         };
     const auto decodeS3TCLevelToRGBA8 =
         [&](const GLTextureImageLevel& image,
@@ -3313,7 +3294,8 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
             static_cast<std::size_t>(std::max<GLsizei>(readDesc->height, 1));
         const std::size_t depth =
             static_cast<std::size_t>(std::max<GLsizei>(readDesc->depth, 1));
-        const std::size_t requiredBytes = width * height * depth * dstPixelBytes;
+        const std::size_t requiredBytes = packedImageBytes(
+            width, height, depth, dstPixelBytes, impl_->state->pixelStore());
         if (bufSize > 0 && static_cast<std::size_t>(bufSize) < requiredBytes) {
             pushError(GL_INVALID_OPERATION);
             return {true, false};
@@ -3720,11 +3702,10 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
         requestedCubeFace >= 0
             ? 1
             : imageSliceCountForTexture(metalTex, mipLevel);
-    const std::size_t imageOutputBytes =
-        static_cast<std::size_t>(texWidth) *
-        static_cast<std::size_t>(texHeight) *
-        static_cast<std::size_t>(imageSliceCount) *
-        dstPixelBytes;
+    const std::size_t imageOutputBytes = packedImageBytes(
+        static_cast<std::size_t>(texWidth), static_cast<std::size_t>(texHeight),
+        static_cast<std::size_t>(imageSliceCount), dstPixelBytes,
+        impl_->state->pixelStore());
     if (bufSize > 0 && static_cast<std::size_t>(bufSize) < imageOutputBytes) {
         pushError(GL_INVALID_OPERATION);
         return false;
