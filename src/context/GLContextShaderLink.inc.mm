@@ -7704,6 +7704,42 @@ bool GLContext::linkProgram(GLuint program) {
         }
 
         const GLenum producerStage = producer->stage;
+        // Every other compilation unit of the producer stage links alongside
+        // the padded one (main may sit in any of them); each takes the same
+        // source rewrites the same-stage link applies.
+        std::vector<std::string> producerCompanions;
+        {
+            const std::vector<GLShaderObject*>& producerUnits =
+                producerStage == GL_GEOMETRY_SHADER ? geometryShaderObjects
+                : producerStage == GL_TESS_EVALUATION_SHADER ? tessEvalShaderObjects
+                : vertexShaderObjects;
+            for (const GLShaderObject* unit : producerUnits) {
+                if (unit == nullptr || unit == producer || unit->isSpirvBinary) {
+                    continue;
+                }
+                CompatShaderRewriteResult unitRewrite =
+                    rewriteCompatShader(unit->source, producerStage);
+                std::string unitSource =
+                    unitRewrite.didRewrite ? unitRewrite.source : unit->source;
+                unitSource = rewriteShaderDrawParametersForSpirv(
+                    unitSource, producerStage);
+                unitSource = rewriteUnsizedUniformArrayInitializersForSpirv(
+                    unitSource);
+                unitSource = rewriteImageSamplesForSpirv(unitSource);
+                unitSource = rewriteSsboConsecutiveRuntimeArraysForSpirv(
+                    unitSource);
+                unitSource = rewrite420packImplicitConversionsForSpirv(
+                    unitSource);
+                unitSource =
+                    rewrite420packQualifierOrderInvariantInputsForSpirv(
+                        unitSource);
+                if (producerStage == GL_VERTEX_SHADER) {
+                    unitSource = rewriteDuplicateVertexInputLocationsForSpirv(
+                        std::move(unitSource));
+                }
+                producerCompanions.push_back(std::move(unitSource));
+            }
+        }
         CompatShaderRewriteResult producerRewrite;
         std::string paddedSource;
         if (hasGeometryShader4LinkView &&
@@ -7814,8 +7850,14 @@ bool GLContext::linkProgram(GLuint program) {
                 fragmentLinkSource);
 
         std::string compileLog;
+        std::vector<std::string> producerSources;
+        producerSources.reserve(1 + producerCompanions.size());
+        producerSources.push_back(paddedSource);
+        for (std::string& companion : producerCompanions) {
+            producerSources.push_back(std::move(companion));
+        }
         LinkedStagePairSpirv linkedPair = translator.compileGLSLStagePair(
-            paddedSource, producerStage, fragmentLinkSource, 330, &compileLog);
+            producerSources, producerStage, fragmentLinkSource, 330, &compileLog);
         if (!linkedPair.linkSucceeded) {
             programObject->linkLog =
                 "compatibility color final-producer padding failed";
@@ -9892,11 +9934,27 @@ bool GLContext::linkProgram(GLuint program) {
                 computeSources.reserve(computeShaderObjects.size());
                 for (const GLShaderObject* shader : computeShaderObjects) {
                     if (shader != nullptr) {
-                        computeSources.push_back(shader->source);
+                        // Each unit takes the source rewrites a single compute
+                        // shader receives at compile time (the compatibility
+                        // rewrite lifts a GLSL 3.30 kernel declared under
+                        // GL_ARB_compute_shader to 4.20); the raw source never
+                        // passed the front end's version gate.
+                        CompatShaderRewriteResult rewrite =
+                            rewriteCompatShader(shader->source, GL_COMPUTE_SHADER);
+                        std::string source =
+                            rewrite.didRewrite ? rewrite.source : shader->source;
+                        source = rewriteShaderDrawParametersForSpirv(
+                            source, GL_COMPUTE_SHADER);
+                        source = rewriteUnsizedUniformArrayInitializersForSpirv(source);
+                        source = rewriteSsboConsecutiveRuntimeArraysForSpirv(source);
+                        source = rewrite420packImplicitConversionsForSpirv(source);
+                        source =
+                            rewrite420packQualifierOrderInvariantInputsForSpirv(source);
                         if (!linkedComputeSource.empty()) {
                             linkedComputeSource += "\n";
                         }
-                        linkedComputeSource += shader->source;
+                        linkedComputeSource += source;
+                        computeSources.push_back(std::move(source));
                     }
                 }
                 linkedComputeSpirv = translator.compileGLSLStageProgram(

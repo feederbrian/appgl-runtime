@@ -10876,7 +10876,21 @@ bool ShaderTranslator::validateGLSLStagePair(
 LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     std::string_view producerSource, GLenum producerStage,
     std::string_view fragmentSource, int version, std::string* log) const {
+    return compileGLSLStagePair(
+        std::vector<std::string>{std::string(producerSource)}, producerStage,
+        fragmentSource, version, log);
+}
+
+LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
+    const std::vector<std::string>& producerSources, GLenum producerStage,
+    std::string_view fragmentSource, int version, std::string* log) const {
     LinkedStagePairSpirv result;
+    if (producerSources.empty()) {
+        if (log != nullptr) {
+            *log = "no producer sources supplied";
+        }
+        return result;
+    }
     ensureGlslangInit();
 
     const EShLanguage producerLanguage = glStageToEsh(producerStage);
@@ -10888,7 +10902,8 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
         }
         return result;
     }
-    glslang::TShader producerShader(producerLanguage);
+    std::vector<std::unique_ptr<glslang::TShader>> producerShaders;
+    producerShaders.reserve(producerSources.size());
     glslang::TShader fsShader(EShLangFragment);
 
     // Configure both shaders identically to the per-stage `compileGLSL`
@@ -10907,25 +10922,31 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     // dangling stack memory after the lambda returned, yielding parse
     // errors like `'Ä' : unexpected token` and link errors like
     // `Missing entry point`.)
-    const char* producerSourcePtr = producerSource.data();
-    const int producerSourceLen = static_cast<int>(producerSource.size());
+    std::vector<const char*> producerSourcePtrs(producerSources.size());
+    std::vector<int> producerSourceLens(producerSources.size());
     const char* fsSourcePtr = fragmentSource.data();
     const int fsSourceLen = static_cast<int>(fragmentSource.size());
 
-    producerShader.setStringsWithLengths(
-        &producerSourcePtr, &producerSourceLen, 1);
-    producerShader.setEnvInput(glslang::EShSourceGlsl, producerLanguage,
-                         glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
-    producerShader.setEnvClient(
-        glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
-    producerShader.setEnvTarget(
-        glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
-    producerShader.setEnvInputVulkanRulesRelaxed();
-    producerShader.setAutoMapLocations(true);
-    producerShader.setAutoMapBindings(true);
-    producerShader.setGlobalUniformBlockName("_DefaultUniforms");
-    producerShader.setGlobalUniformSet(0);
-    producerShader.setGlobalUniformBinding(0);
+    for (std::size_t unit = 0; unit < producerSources.size(); ++unit) {
+        producerSourcePtrs[unit] = producerSources[unit].data();
+        producerSourceLens[unit] = static_cast<int>(producerSources[unit].size());
+        auto producerShader = std::make_unique<glslang::TShader>(producerLanguage);
+        producerShader->setStringsWithLengths(
+            &producerSourcePtrs[unit], &producerSourceLens[unit], 1);
+        producerShader->setEnvInput(glslang::EShSourceGlsl, producerLanguage,
+                             glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
+        producerShader->setEnvClient(
+            glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
+        producerShader->setEnvTarget(
+            glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
+        producerShader->setEnvInputVulkanRulesRelaxed();
+        producerShader->setAutoMapLocations(true);
+        producerShader->setAutoMapBindings(true);
+        producerShader->setGlobalUniformBlockName("_DefaultUniforms");
+        producerShader->setGlobalUniformSet(0);
+        producerShader->setGlobalUniformBinding(0);
+        producerShaders.push_back(std::move(producerShader));
+    }
     fsShader.setStringsWithLengths(&fsSourcePtr, &fsSourceLen, 1);
     fsShader.setEnvInput(glslang::EShSourceGlsl, EShLangFragment,
                          glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
@@ -10945,12 +10966,16 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     EShMessages messages = static_cast<EShMessages>(EShMsgSpvRules | EShMsgVulkanRules);
 
     AppGLIncluder includer(includeResolver_, includeSearchPaths_);
-    if (!producerShader.parse(resources, version, false, messages, includer)) {
-        if (log != nullptr) {
-            *log = std::string("producer parse: ") +
-                   producerShader.getInfoLog();
+    for (std::size_t unit = 0; unit < producerShaders.size(); ++unit) {
+        if (!producerShaders[unit]->parse(resources, version, false, messages,
+                                          includer)) {
+            if (log != nullptr) {
+                *log = std::string("producer parse (unit ") +
+                       std::to_string(unit) + "): " +
+                       producerShaders[unit]->getInfoLog();
+            }
+            return result;
         }
-        return result;
     }
     if (!fsShader.parse(resources, version, false, messages, includer)) {
         if (log != nullptr) {
@@ -10960,7 +10985,9 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     }
 
     glslang::TProgram program;
-    program.addShader(&producerShader);
+    for (auto& producerShader : producerShaders) {
+        program.addShader(producerShader.get());
+    }
     program.addShader(&fsShader);
 
     if (!program.link(messages)) {

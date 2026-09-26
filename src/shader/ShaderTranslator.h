@@ -742,6 +742,15 @@ public:
         std::string_view fragmentSource,
         int version,
         std::string* log) const;
+    // The same pair link for a producer stage split across several
+    // compilation units (a program with more than one shader object of
+    // that stage); main may sit in any unit.
+    LinkedStagePairSpirv compileGLSLStagePair(
+        const std::vector<std::string>& producerSources,
+        GLenum producerStage,
+        std::string_view fragmentSource,
+        int version,
+        std::string* log) const;
     // Link a producer stage with its consumer through the front end for
     // the verdict only: no IO mapping, no SPIR-V. Returns true when both
     // stages parse and the pair links. On a link failure `log` carries
