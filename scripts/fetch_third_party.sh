@@ -52,7 +52,7 @@ SPIRV_CROSS_REPO="${APPGL_SPIRV_CROSS_REPO:-https://github.com/feederbrian/SPIRV
 # Bumped 2026-09-12 from abbd16ec: a block member's own Location restarts the running
 # location in both interface-block member paths (explicit member locations were ignored
 # after the first member). Branch appgl-block-member-location until folded in at reconcile.
-SPIRV_CROSS_PIN="df2af59b50e5dbd2b823d5a01ee7bdc4083cc9df"
+SPIRV_CROSS_PIN="3951b525c780d2bf2d43e9033aee4e37ed70bbfa"
 
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"

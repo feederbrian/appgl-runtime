@@ -1,0 +1,178 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 26 Sep 2026 05:59:27 -0700
+Subject: [PATCH 45/45] MSL: flatten an array of arrays of blocks only for
+ buffers
+
+The predicate that declares an array of arrays of resources as one
+flattened array admitted every struct decorated Block, and stage
+interface blocks carry that decoration too. An `in` or `out` block
+declared with two array dimensions therefore had its access chains
+flattened to one subscript while its stage-I/O local stayed a nested
+array, and Metal rejected the shader. The predicate now takes the
+variable and flattens a block only when it lives in Uniform or
+StorageBuffer storage; images and samplers flatten as before. The
+access-chain, array-declaration and resource-size consults pass the
+variable through, and the size helper's own comment is back above it.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_glsl.cpp | 12 +++++++-----
+ spirv_glsl.hpp |  5 +++--
+ spirv_msl.cpp  | 29 +++++++++++++++++------------
+ spirv_msl.hpp  |  4 ++--
+ 4 files changed, 29 insertions(+), 21 deletions(-)
+
+diff --git a/spirv_glsl.cpp b/spirv_glsl.cpp
+index 5a512025..f785f5ac 100644
+--- a/spirv_glsl.cpp
++++ b/spirv_glsl.cpp
+@@ -10917,6 +10917,8 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
+ 	bool ptr_chain = (flags & ACCESS_CHAIN_PTR_CHAIN_BIT) != 0;
+ 	bool register_expression_read = (flags & ACCESS_CHAIN_SKIP_REGISTER_EXPRESSION_READ_BIT) == 0;
+ 	bool flatten_member_reference = (flags & ACCESS_CHAIN_FLATTEN_ALL_MEMBERS_BIT) != 0;
++	// The variable behind the chain, for a backend whose flattening decision depends on its storage class.
++	const SPIRVariable *chain_variable = maybe_get_backing_variable(base);
+ 
+ 	if (!chain_only)
+ 	{
+@@ -11012,7 +11014,7 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
+ 			// Pointer chains
+ 			// If we are flattening multidimensional arrays, only create opening bracket on first
+ 			// array index.
+-			if (flatten_multidimensional_array(*type))
++			if (flatten_multidimensional_array(*type, chain_variable))
+ 			{
+ 				dimension_flatten = type->array.size() >= 1;
+ 				pending_array_enclose = dimension_flatten;
+@@ -11103,7 +11105,7 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
+ 			// for itself, so a stale decision never bleeds into its subscripts.
+ 			if (!pending_array_enclose)
+ 			{
+-				dimension_flatten = flatten_multidimensional_array(*type) && type->array.size() > 1;
++				dimension_flatten = flatten_multidimensional_array(*type, chain_variable) && type->array.size() > 1;
+ 				pending_array_enclose = dimension_flatten;
+ 				if (pending_array_enclose)
+ 					expr += "[";
+@@ -17299,12 +17301,12 @@ string CompilerGLSL::to_array_size(const SPIRType &type, uint32_t index)
+ 		return "";
+ }
+ 
+-bool CompilerGLSL::flatten_multidimensional_array(const SPIRType &) const
++bool CompilerGLSL::flatten_multidimensional_array(const SPIRType &, const SPIRVariable *) const
+ {
+ 	return options.flatten_multidimensional_arrays;
+ }
+ 
+-string CompilerGLSL::type_to_array_glsl(const SPIRType &type, uint32_t)
++string CompilerGLSL::type_to_array_glsl(const SPIRType &type, uint32_t variable_id)
+ {
+ 	if (type.pointer && type.storage == StorageClassPhysicalStorageBuffer && type.basetype != SPIRType::Struct)
+ 	{
+@@ -17315,7 +17317,7 @@ string CompilerGLSL::type_to_array_glsl(const SPIRType &type, uint32_t)
+ 	if (type.array.empty())
+ 		return "";
+ 
+-	if (flatten_multidimensional_array(type))
++	if (flatten_multidimensional_array(type, variable_id ? maybe_get<SPIRVariable>(variable_id) : nullptr))
+ 	{
+ 		string res;
+ 		res += "[";
+diff --git a/spirv_glsl.hpp b/spirv_glsl.hpp
+index 0a312e5c..41b631b1 100644
+--- a/spirv_glsl.hpp
++++ b/spirv_glsl.hpp
+@@ -596,8 +596,9 @@ protected:
+ 	// Allow Metal to use the array<T> template to make arrays a value type
+ 	virtual std::string type_to_array_glsl(const SPIRType &type, uint32_t variable_id);
+ 	// Whether this array type is declared, and indexed through an access chain, as a single flattened dimension.
+-	// The GLSL backend answers with the flatten_multidimensional_arrays option; a backend can widen it per type.
+-	virtual bool flatten_multidimensional_array(const SPIRType &type) const;
++	// The GLSL backend answers with the flatten_multidimensional_arrays option; a backend can widen it per type,
++	// consulting the variable that holds the array when the caller knows it.
++	virtual bool flatten_multidimensional_array(const SPIRType &type, const SPIRVariable *variable = nullptr) const;
+ 	std::string to_array_size(const SPIRType &type, uint32_t index);
+ 	uint32_t to_array_size_literal(const SPIRType &type, uint32_t index) const;
+ 	uint32_t to_array_size_literal(const SPIRType &type) const;
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index c9a47f72..cfa437e7 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -414,34 +414,39 @@ bool CompilerMSL::is_var_runtime_size_array(const SPIRVariable &var) const
+ 	return is_runtime_size_array(type) && get_resource_array_size(type, var.self) == 0;
+ }
+ 
+-// Returns the size of the array of resources used by the variable with the specified type and id.
+-// The size is first retrieved from the type, but in the case of runtime array sizing,
+-// the size is retrieved from the resource binding added using add_msl_resource_binding().
+ // Metal has no arrays of arrays of textures, samplers or buffers: a resource declared with more than one
+ // array dimension is declared as one flattened array of the product of its dimensions (array<T, N> for an
+ // opaque resource, one buffer argument per element for a block), its binding range is that product, and
+-// every access chain into it selects an element by the row-major flat index. A buffer is recognised by the
+-// block decoration of its element type, so an array of arrays of plain structs inside a block keeps its shape.
+-bool CompilerMSL::msl_flattens_resource_array(const SPIRType &type) const
++// every access chain into it selects an element by the row-major flat index. A buffer is a Block or
++// BufferBlock struct held by a Uniform or StorageBuffer variable; a stage interface block carries the Block
++// decoration too and keeps its nested shape, as does an array of arrays of plain structs inside a block.
++bool CompilerMSL::msl_flattens_resource_array(const SPIRType &type, const SPIRVariable *variable) const
+ {
+ 	if (type.array.size() <= 1)
+ 		return false;
+ 	if (type.basetype == SPIRType::Image || type.basetype == SPIRType::SampledImage ||
+ 	    type.basetype == SPIRType::Sampler)
+ 		return true;
+-	return type.basetype == SPIRType::Struct &&
+-	       (has_decoration(type.self, DecorationBlock) || has_decoration(type.self, DecorationBufferBlock));
++	if (type.basetype != SPIRType::Struct || variable == nullptr)
++		return false;
++	if (variable->storage != StorageClassUniform && variable->storage != StorageClassStorageBuffer)
++		return false;
++	return has_decoration(type.self, DecorationBlock) || has_decoration(type.self, DecorationBufferBlock);
+ }
+ 
+-bool CompilerMSL::flatten_multidimensional_array(const SPIRType &type) const
++bool CompilerMSL::flatten_multidimensional_array(const SPIRType &type, const SPIRVariable *variable) const
+ {
+-	return CompilerGLSL::flatten_multidimensional_array(type) || msl_flattens_resource_array(type);
++	return CompilerGLSL::flatten_multidimensional_array(type, variable) ||
++	       msl_flattens_resource_array(type, variable);
+ }
+ 
++// Returns the size of the array of resources used by the variable with the specified type and id.
++// The size is first retrieved from the type, but in the case of runtime array sizing,
++// the size is retrieved from the resource binding added using add_msl_resource_binding().
+ uint32_t CompilerMSL::get_resource_array_size(const SPIRType &type, uint32_t id) const
+ {
+ 	uint32_t array_size = to_array_size_literal(type);
+-	if (msl_flattens_resource_array(type))
++	if (msl_flattens_resource_array(type, id ? maybe_get<SPIRVariable>(id) : nullptr))
+ 	{
+ 		for (uint32_t i = 0; i + 1 < uint32_t(type.array.size()); i++)
+ 			array_size *= to_array_size_literal(type, i);
+@@ -1874,7 +1879,7 @@ void CompilerMSL::emit_entry_point_declarations()
+ 			// Emit only buffer arrays here. A flattened array of arrays of buffers points at the
+ 			// innermost element type; see flatten_multidimensional_array().
+ 			const SPIRType *element = &buffer_type;
+-			while (msl_flattens_resource_array(type) && !element->array.empty())
++			while (msl_flattens_resource_array(type, &var) && !element->array.empty())
+ 				element = &get<SPIRType>(element->parent_type);
+ 			statement(get_variable_address_space(var), " ", type_to_glsl(*element), "* ",
+ 			          to_restrict(var.self, true), name, "[] =");
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index 8d9bbde7..fa419259 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1298,8 +1298,8 @@ protected:
+ 
+ 	// Allow Metal to use the array<T> template to make arrays a value type
+ 	std::string type_to_array_glsl(const SPIRType &type, uint32_t variable_id) override;
+-	bool flatten_multidimensional_array(const SPIRType &type) const override;
+-	bool msl_flattens_resource_array(const SPIRType &type) const;
++	bool flatten_multidimensional_array(const SPIRType &type, const SPIRVariable *variable) const override;
++	bool msl_flattens_resource_array(const SPIRType &type, const SPIRVariable *variable) const;
+ 	std::string constant_op_expression(const SPIRConstantOp &cop) override;
+ 	std::string constant_expression_vector(const SPIRConstant &c, uint32_t vector) override;
+ 
+-- 
+2.50.1 (Apple Git-155)
+
