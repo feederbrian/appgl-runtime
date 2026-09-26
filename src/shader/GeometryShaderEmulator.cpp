@@ -1216,8 +1216,9 @@ public:
         tesPrimitiveId_ = primitiveID;
     }
     // The levels the evaluation shader reads as gl_TessLevelOuter /
-    // gl_TessLevelInner: what the control shader wrote for the patch,
-    // or the patch defaults when there is no control shader.
+    // gl_TessLevelInner: the draw-wide set the caller captured from the
+    // control shader's first patch, or the patch defaults when there is
+    // no control shader.
     void setTesLevels(const float outer[4], const float inner[2]) {
         for (std::size_t k = 0; k < 4; ++k) tesLevelOuter_[k] = outer[k];
         for (std::size_t k = 0; k < 2; ++k) tesLevelInner_[k] = inner[k];
@@ -13279,6 +13280,8 @@ std::vector<VsOutputVaryingInfo> discoverVsOutputVaryings(
         info.location = v.location;
         info.baseType = v.baseType;
         info.scalarByteSize = v.scalarByteSize;
+        info.varId = v.varId;
+        info.memberIndex = v.memberIndex;
         result.push_back(std::move(info));
     }
     return result;

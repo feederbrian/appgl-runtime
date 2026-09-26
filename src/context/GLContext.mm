@@ -54517,20 +54517,34 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
             program.fragmentReflection,
             uniformsForEmulationStage(program, 4));
     }
-    if (!program.fragmentUniformLayout.empty()) {
+    // The synthesized fixed-function uniforms feed every kernel of this
+    // route (the control, vertex-compute and evaluation-compute buffers
+    // below are packed from program.uniformValues), so they are pushed
+    // whether or not the fragment stage declares default uniforms, and
+    // the enabled clip planes go with them; gating the push on the
+    // fragment layout left an evaluation shader reading zero matrices.
+    {
         SynthesizedFixedFunctionState synthesizedFfState;
         fillSynthesizedFixedFunctionState(synthesizedFfState);
+        std::uint8_t clipMask = 0;
+        for (unsigned int i = 0; i < clipPlanes.size(); ++i) {
+            if (state->isEnabled(GL_CLIP_PLANE0 + i)) {
+                clipMask |= static_cast<std::uint8_t>(1u << i);
+            }
+        }
         if (pushSynthesizedMatrixUniforms(
                 program, matrixState,
                 state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE), 0, 0, 0,
                 texEnv.color, lighting.modelAmbient,
                 fog.color, fog.density, fog.start, fog.end,
-                nullptr, 0,
+                &clipPlanes, clipMask,
                 static_cast<GLfloat>(state->depthRange().nearValue),
                 static_cast<GLfloat>(state->depthRange().farValue),
                 nullptr, &synthesizedFfState)) {
             program.markUniformsDirty();
         }
+    }
+    if (!program.fragmentUniformLayout.empty()) {
         buildStageUniformBuffer(fragUniformScratch,
             program.fragmentReflection,
             uniformValuesForEmulationStage(program, 4),

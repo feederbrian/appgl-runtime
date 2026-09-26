@@ -2216,9 +2216,11 @@ EmulatedDraw emulateTessellationDraw(
     // (patch × invocation) pairs in the full pre-pass below. This
     // first run is only for getting correct tess levels before we
     // compute the domain.
+    // A synthesized control shader writes constant 1.0 levels; it is not
+    // interpreted here either, so the state defaults stand for it.
     bool tcsLevelsCaptured = false;
     if (program.tessControlInterpreted && !program.tessControlSpirv.empty() &&
-        numPatches > 0) {
+        !program.tessControlSynthesized && numPatches > 0) {
         std::string diag;
         EmulatedVertex scratchOut;
         scratchOut.position[0] = scratchOut.position[1] = 0.0f;
@@ -2622,6 +2624,10 @@ EmulatedDraw emulateTessellationDraw(
         }
         auto vsLocationFor = [&](const std::string& name,
                                  std::uint32_t fallback) -> std::uint32_t {
+            // A nameless module's varyings rendezvous by location alone: a
+            // blank name would otherwise match every blank vertex output
+            // and take the first one's location.
+            if (name.empty()) return fallback;
             for (const auto& o : vsOutputs) {
                 if (o.name == name && o.memberIndex == ~0u) return o.location;
             }
@@ -2882,8 +2888,8 @@ EmulatedDraw emulateTessellationDraw(
             /*pendingImageWrites=*/&d.pendingImageWrites,
             /*inVaryingLocations=*/ &crossStageTcsToTesLocations,
             /*outVaryingLocations=*/&interpVaryingLocations,
-            /*tessLevelOuter=*/outerLevels,
-            /*tessLevelInner=*/innerLevels);
+            /*tessLevelOuter=*/outerLevels,   // the draw-wide set (patch 0's
+            /*tessLevelInner=*/innerLevels);  // capture or the state defaults)
         if (!ok && tesDebug && !diag.empty() &&
             tesBailSeen->insert(diag).second) {
             std::fprintf(stderr, "[tess-emul] TES bail: %s\n", diag.c_str());

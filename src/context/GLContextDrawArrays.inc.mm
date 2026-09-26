@@ -579,12 +579,11 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         }
     }
 
-    // CPU TES emulation — phase-3e-3 hook. Metal has no tessellation
-    // stage; for programs whose TES body matches a recognised
-    // passthrough/affine shape (matchTessEvalPassthrough in
-    // TessellationEmulator.cpp), we generate the domain on the CPU
-    // and render the expanded-vertex buffer through the same synth-
-    // VS path the GS emulator uses.
+    // Tessellation. The Metal tessellator route below runs first for the
+    // programs it admits; otherwise the CPU emulator generates the domain
+    // (a recognised passthrough/affine evaluation shape or the interpreted
+    // stages) and renders the expanded-vertex buffer through the same
+    // synth-VS path the GS emulator uses.
     //
     // Detection happened at link time. If detectTessellationEmulatable
     // returned false (or APPGL_ENABLE_TESS_EMUL=0 was set), the flag
@@ -592,9 +591,9 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
     // to the legacy translated path (which doesn't actually tessellate,
     // same behaviour as before the emulator existed).
     //
-    // GS+TES together: if a program has both emulable stages, skip
-    // the tess path here and let the GS emulator run. Combining the
-    // two is phase 6+ work.
+    // GS+TES together: the geometry hook further down runs the
+    // tessellation stage first and feeds its stream to the geometry
+    // emulator, so this branch skips such programs.
     // Metal-native tessellation path. Tier is set at link time:
     //   Phase2 — factor + indirect only (winding.* shape). Goes
     //     through the Phase-2 code path in `encodeMetalTessellationDraw`.
@@ -3551,21 +3550,26 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
     GLuint programName = impl_->state->currentProgram();
     GLProgramObject* program = impl_->resolveDrawProgram(programName);
 
-    // Phase 3f-16: tess-emul hook for instanced drawArrays. The
-    // interpreter currently treats every instance identically (the
-    // VS pre-pass ignores instance — gl_InstanceID seeding lives
-    // in runVsForVertex but isn't stepped here). Correct for tess
-    // tests that don't read gl_InstanceID in the VS; CTS uses
-    // instancing primarily for attribute-divisor checks that the
-    // passthrough matcher path handles correctly.
+    // Tessellation hook for instanced drawArrays. The emulator expands the
+    // instances itself, stepping gl_InstanceID per patch.
     if (program != nullptr &&
         (program->tessellationEmulated || program->tessellationInterpreted) &&
         !program->geometryEmulated && count > 0 && instancecount > 0) {
         const GLuint vaoName = impl_->state->boundVertexArray();
-        GLVertexArrayObject* tvao = (vaoName != 0) ? impl_->objects->vertexArrays().get(vaoName) : nullptr;
+        // A compatibility context draws from the default vertex array when
+        // none is bound, the same fallback drawArrays takes.
+        GLVertexArrayObject* tvao = (vaoName != 0)
+            ? impl_->objects->vertexArrays().get(vaoName)
+            : (appglCompatProfileEnabled()
+                   ? impl_->currentVertexArrayOrDefault()
+                   : nullptr);
         if (tvao != nullptr) {
-            // Tessellation-only emulation: same rule, the CPU stages read program.uniformValues,
-            // so the synthesized fixed-function uniforms are pushed before they run.
+            // The CPU stages read program.uniformValues, so the synthesized
+            // fixed-function uniforms are pushed before they run, and the
+            // per-stage sampler / storage-image maps resolve texture and image
+            // access through real bindings — the same preparation drawArrays
+            // makes; without it the first draw read zero matrices and every
+            // texture read returned zeros.
             {
                 std::uint8_t emulClipMask = 0;
                 for (unsigned int i = 0; i < impl_->clipPlanes.size(); ++i) {
@@ -3581,10 +3585,35 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                     program->markUniformsDirty();
                 }
             }
+            appgl::SampledTextureMap vsSamMap, vsImgMap, tcsSamMap, tcsImgMap, tesSamMap, tesImgMap;
+            if (!program->vertexSpirv.empty()) {
+                vsSamMap = impl_->buildSampledTextureMap(
+                    program->vertexSpirv, &program->vertexReflection, *program);
+                vsImgMap = impl_->buildStorageImageMap(
+                    program->vertexSpirv, &program->vertexReflection, *program);
+            }
+            if (!program->tessControlSpirv.empty()) {
+                tcsSamMap = impl_->buildSampledTextureMap(
+                    program->tessControlSpirv, &program->tessControlReflection, *program);
+                tcsImgMap = impl_->buildStorageImageMap(
+                    program->tessControlSpirv, &program->tessControlReflection, *program);
+            }
+            if (!program->tessEvalSpirv.empty()) {
+                tesSamMap = impl_->buildSampledTextureMap(
+                    program->tessEvalSpirv, &program->tessEvalAsComputeReflection, *program);
+                tesImgMap = impl_->buildStorageImageMap(
+                    program->tessEvalSpirv, &program->tessEvalAsComputeReflection, *program);
+            }
             appgl::EmulatedDraw ted = appgl::emulateTessellationDraw(
                 *program, *tvao, *impl_->objects, *impl_->state,
                 mode, count, first, /*elementIndices=*/nullptr,
-                instancecount, baseinstance);
+                instancecount, baseinstance,
+                tcsSamMap.empty() ? nullptr : &tcsSamMap,
+                tcsImgMap.empty() ? nullptr : &tcsImgMap,
+                tesSamMap.empty() ? nullptr : &tesSamMap,
+                tesImgMap.empty() ? nullptr : &tesImgMap,
+                vsSamMap.empty() ? nullptr : &vsSamMap,
+                vsImgMap.empty() ? nullptr : &vsImgMap);
             if (ted.ok) {
                 if (impl_->writeGsXfbAndCheckDiscard(*program, ted)) return true;
                 if (ted.vertexCount == 0) return true;
@@ -3599,7 +3628,11 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
             dcr4eRequiresExactCpuGsNoLegacyFallback(
                 program, mode, isTransformFeedbackActive());
         const GLuint vaoName = impl_->state->boundVertexArray();
-        GLVertexArrayObject* vao = (vaoName != 0) ? impl_->objects->vertexArrays().get(vaoName) : nullptr;
+        GLVertexArrayObject* vao = (vaoName != 0)
+            ? impl_->objects->vertexArrays().get(vaoName)
+            : (appglCompatProfileEnabled()
+                   ? impl_->currentVertexArrayOrDefault()
+                   : nullptr);
         if (vao != nullptr) {
             // The emulated stages run on the CPU against program.uniformValues, so the
             // synthesized fixed-function uniforms (matrices, two-side, the enabled clip

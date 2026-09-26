@@ -236,13 +236,13 @@ struct EmulatedDraw {
     // output topology; other topologies have Metal-rejected
     // `[[point_size]]` slots so we gate the emission accordingly.
     bool hasPointSize = false;
-    // True when the GS wrote gl_PrimitiveID on any emitted vertex.
-    // Flips on the `[[user(locnK), flat]] int` output on the synth
-    // VS and instructs the FS MSL post-processor to redirect
-    // `gl_PrimitiveID` reads to that varying. When false, the FS
-    // keeps Metal's rasteriser-generated `[[primitive_id]]` (= the
-    // index of the current primitive in the expanded draw), which
-    // is the right behaviour when the GS doesn't override it.
+    // True when the emulated stage carries gl_PrimitiveID per vertex (a
+    // GS that wrote it, or a tessellation draw whose primitive id is the
+    // patch index). Flips on the `[[user(locnK), flat]] int` output on
+    // the synth VS and instructs the FS MSL post-processor to redirect
+    // `gl_PrimitiveID` reads to that varying. When false, the FS keeps
+    // Metal's rasteriser-generated `[[primitive_id]]` (= the index of the
+    // current primitive in the expanded draw).
     bool hasPrimitiveID = false;
     // Location of the synth-VS `int vsout_prim_id` output varying
     // when hasPrimitiveID is set. Matched by the post-processed

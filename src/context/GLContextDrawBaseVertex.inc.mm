@@ -529,9 +529,56 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
                     static_cast<std::int32_t>(v) + basevertex);
             }
             const GLsizei tessCount = static_cast<GLsizei>(tidx32.size());
+            // The CPU stages read program.uniformValues, so the synthesized
+            // fixed-function uniforms are pushed before they run, and the
+            // per-stage sampler / storage-image maps resolve texture and image
+            // access through real bindings — the same preparation drawArrays
+            // makes; without it the first draw read zero matrices and every
+            // texture read returned zeros.
+            {
+                std::uint8_t emulClipMask = 0;
+                for (unsigned int i = 0; i < impl_->clipPlanes.size(); ++i) {
+                    if (impl_->state->isEnabled(GL_CLIP_PLANE0 + i)) {
+                        emulClipMask |= static_cast<std::uint8_t>(1u << i);
+                    }
+                }
+                if (pushSynthesizedMatrixUniforms(
+                        *program, impl_->matrixState,
+                        impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                        0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
+                        &impl_->clipPlanes, emulClipMask)) {
+                    program->markUniformsDirty();
+                }
+            }
+            appgl::SampledTextureMap vsSamMap, vsImgMap, tcsSamMap, tcsImgMap, tesSamMap, tesImgMap;
+            if (!program->vertexSpirv.empty()) {
+                vsSamMap = impl_->buildSampledTextureMap(
+                    program->vertexSpirv, &program->vertexReflection, *program);
+                vsImgMap = impl_->buildStorageImageMap(
+                    program->vertexSpirv, &program->vertexReflection, *program);
+            }
+            if (!program->tessControlSpirv.empty()) {
+                tcsSamMap = impl_->buildSampledTextureMap(
+                    program->tessControlSpirv, &program->tessControlReflection, *program);
+                tcsImgMap = impl_->buildStorageImageMap(
+                    program->tessControlSpirv, &program->tessControlReflection, *program);
+            }
+            if (!program->tessEvalSpirv.empty()) {
+                tesSamMap = impl_->buildSampledTextureMap(
+                    program->tessEvalSpirv, &program->tessEvalAsComputeReflection, *program);
+                tesImgMap = impl_->buildStorageImageMap(
+                    program->tessEvalSpirv, &program->tessEvalAsComputeReflection, *program);
+            }
             appgl::EmulatedDraw ted = appgl::emulateTessellationDraw(
                 *program, *vao, *impl_->objects, *impl_->state,
-                mode, tessCount, /*first=*/0, tidx32.data());
+                mode, tessCount, /*first=*/0, tidx32.data(),
+                /*instanceCount=*/1, /*baseInstance=*/0,
+                tcsSamMap.empty() ? nullptr : &tcsSamMap,
+                tcsImgMap.empty() ? nullptr : &tcsImgMap,
+                tesSamMap.empty() ? nullptr : &tesSamMap,
+                tesImgMap.empty() ? nullptr : &tesImgMap,
+                vsSamMap.empty() ? nullptr : &vsSamMap,
+                vsImgMap.empty() ? nullptr : &vsImgMap);
             if (ted.ok) {
                 if (impl_->writeGsXfbAndCheckDiscard(*program, ted)) return true;
                 if (ted.vertexCount == 0) return true;
@@ -1139,10 +1186,56 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
                     static_cast<std::int32_t>(v) + basevertex);
             }
             const GLsizei tessCount = static_cast<GLsizei>(tidx32.size());
+            // The CPU stages read program.uniformValues, so the synthesized
+            // fixed-function uniforms are pushed before they run, and the
+            // per-stage sampler / storage-image maps resolve texture and image
+            // access through real bindings — the same preparation drawArrays
+            // makes; without it the first draw read zero matrices and every
+            // texture read returned zeros.
+            {
+                std::uint8_t emulClipMask = 0;
+                for (unsigned int i = 0; i < impl_->clipPlanes.size(); ++i) {
+                    if (impl_->state->isEnabled(GL_CLIP_PLANE0 + i)) {
+                        emulClipMask |= static_cast<std::uint8_t>(1u << i);
+                    }
+                }
+                if (pushSynthesizedMatrixUniforms(
+                        *program, impl_->matrixState,
+                        impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                        0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
+                        &impl_->clipPlanes, emulClipMask)) {
+                    program->markUniformsDirty();
+                }
+            }
+            appgl::SampledTextureMap vsSamMap, vsImgMap, tcsSamMap, tcsImgMap, tesSamMap, tesImgMap;
+            if (!program->vertexSpirv.empty()) {
+                vsSamMap = impl_->buildSampledTextureMap(
+                    program->vertexSpirv, &program->vertexReflection, *program);
+                vsImgMap = impl_->buildStorageImageMap(
+                    program->vertexSpirv, &program->vertexReflection, *program);
+            }
+            if (!program->tessControlSpirv.empty()) {
+                tcsSamMap = impl_->buildSampledTextureMap(
+                    program->tessControlSpirv, &program->tessControlReflection, *program);
+                tcsImgMap = impl_->buildStorageImageMap(
+                    program->tessControlSpirv, &program->tessControlReflection, *program);
+            }
+            if (!program->tessEvalSpirv.empty()) {
+                tesSamMap = impl_->buildSampledTextureMap(
+                    program->tessEvalSpirv, &program->tessEvalAsComputeReflection, *program);
+                tesImgMap = impl_->buildStorageImageMap(
+                    program->tessEvalSpirv, &program->tessEvalAsComputeReflection, *program);
+            }
             appgl::EmulatedDraw ted = appgl::emulateTessellationDraw(
                 *program, *vao, *impl_->objects, *impl_->state,
                 mode, tessCount, /*first=*/0, tidx32.data(),
-                instancecount, baseinstance);
+                instancecount, baseinstance,
+                tcsSamMap.empty() ? nullptr : &tcsSamMap,
+                tcsImgMap.empty() ? nullptr : &tcsImgMap,
+                tesSamMap.empty() ? nullptr : &tesSamMap,
+                tesImgMap.empty() ? nullptr : &tesImgMap,
+                vsSamMap.empty() ? nullptr : &vsSamMap,
+                vsImgMap.empty() ? nullptr : &vsImgMap);
             if (ted.ok) {
                 if (impl_->writeGsXfbAndCheckDiscard(*program, ted)) return true;
                 if (ted.vertexCount == 0) return true;

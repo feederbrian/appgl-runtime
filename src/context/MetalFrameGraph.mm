@@ -26606,15 +26606,12 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             // Layout per MTLQuadTessellationFactorsHalf:
             //   bytes 0..7  : edgeTessellationFactor[4]   (4 halves)
             //   bytes 8..11 : insideTessellationFactor[2] (2 halves)
-            // Triangle subset is read from the same 12-byte slot —
-            // factor budget allocates quad-sized for conservatism per
-            // line ~5006 ("over-size to quad … Metal reads triangle
-            // subset"). For triangles we still write a full quad-sized
-            // record where the Metal-tessellator-relevant bytes (3 outer
-            // + 1 inner per Metal's MTLTriangleTessellationFactorsHalf)
-            // overlap with the quad-layout positions our SPIRV-Cross
-            // fork already writes via TCS dual-write. The domain-gen
-            // kernel reads as `QuadFactors` regardless.
+            // Every domain writes this twelve-byte quad record (the inner
+            // level at half[4]); Metal's eight-byte triangle record reads
+            // its inside factor from half[3], so triangle patches are drawn
+            // from triangle records built from the quad ones by the
+            // triangle-record pass before the tessellator runs. The
+            // domain-gen kernel reads as `QuadFactors` regardless.
             if (factorBufOpts == MTLResourceStorageModeShared) {
                 std::uint8_t* hbytes = static_cast<std::uint8_t*>([factorBuf contents]);
                 if (hbytes != nullptr) {
