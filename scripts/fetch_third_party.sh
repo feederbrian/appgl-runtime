@@ -52,11 +52,15 @@ SPIRV_CROSS_REPO="${APPGL_SPIRV_CROSS_REPO:-https://github.com/feederbrian/SPIRV
 # Bumped 2026-09-12 from abbd16ec: a block member's own Location restarts the running
 # location in both interface-block member paths (explicit member locations were ignored
 # after the first member). Branch appgl-block-member-location until folded in at reconcile.
+# The pin has moved with every fork advance since (each bump is one commit that changes
+# only the line below); the fork branch's log between two pins is the record of what a
+# bump selected. The notes above are history, not a description of the current pin.
 SPIRV_CROSS_PIN="3951b525c780d2bf2d43e9033aee4e37ed70bbfa"
 
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
-# Fork tip that reproduces the gated tree. Use once the fork remote is attached.
+# Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
+# GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
 GLSLANG_FORK_PIN="87fd54ef041fca9a9f529a7ad551f4aff4579d29"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
@@ -68,18 +72,19 @@ GLSLANG_FORK_PIN="87fd54ef041fca9a9f529a7ad551f4aff4579d29"
 # files entirely, so a clean fetch produced a DIFFERENT tree from the one every
 # conformance number in this campaign was measured against.
 #
-#   SPIRV-Cross  fork feederbrian/SPIRV-Cross, branch appgl-fp64-exact-transport.
-#                34 AppGL commits. History is NON-LINEAR (contains an upstream
-#                merge), so the numbered per-commit patches are topic
-#                documentation and do NOT replay in isolation; the artifact that
-#                provably reproduces the tree is spirv-cross-ALL-vs-upstream.diff.
+#   SPIRV-Cross  fork feederbrian/SPIRV-Cross, branch appgl-block-member-location
+#                (off appgl-fp64-exact-transport) at SPIRV_CROSS_PIN. History is
+#                NON-LINEAR (contains an upstream merge), so the numbered
+#                per-commit patches are topic documentation and do NOT replay in
+#                isolation; the artifact that provably reproduces the tree is
+#                spirv-cross-ALL-vs-upstream.diff.
 #
-#   glslang      fork branch appgl-main @ d2ae36e781d952cc68b27889c3397b9a8a43bb94,
-#                24 commits on base dcf1aaa. Linear, so the 24 numbered patches DO
-#                replay and were verified to reproduce the fork tree exactly.
+#   glslang      fork branch appgl-main at GLSLANG_FORK_PIN, a linear series on
+#                base GLSLANG_PIN, one numbered patch per fork commit. The
+#                patches replay onto the base and reproduce the fork tip byte for
+#                byte; GLSLANG_EXPECT holds that tip's digests.
 #                ⚠ THE FORK REMOTE IS NOT YET ATTACHED. Until it is, this script
-#                still fetches Khronos at the base pin and applies the 8 patches
-#                below, whose digests are the gated tree's actual values.
+#                fetches Khronos at the base pin and applies every patch below.
 
 GLSLANG_PATCHES=(
     "glslang-0001-constant-fold-comparisons-matrices-hyperbolics.patch"
@@ -106,20 +111,28 @@ GLSLANG_PATCHES=(
     "glslang-0022-Enforce-the-enhanced-layouts-block-rules-under-relax.patch"
     "glslang-0023-Give-an-array-of-dvec3-the-per-element-location-spli.patch"
     "glslang-0024-Reach-four-extension-features-from-the-versions-thei.patch"
+    "glslang-0025-Stop-binding-gl_NumSamples-to-the-SampleMask-built-i.patch"
+    "glslang-0026-Judge-gl_FragCoord-redeclarations-by-what-each-unit-.patch"
+    "glslang-0027-Accept-line-continuation-at-every-desktop-GLSL-versi.patch"
+    "glslang-0028-Store-a-float-constant-at-single-precision.patch"
+    "glslang-0029-Hoist-an-opaque-struct-member-reached-through-arrays.patch"
 )
 
-# sha256 of each patched file, in the order listed. Verified post-application.
+# sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at
+# the fork tip. Verified after the patches apply; the list must stay complete (a file
+# missing from it is a file a wrong tree may differ in unnoticed).
 GLSLANG_EXPECT=(
     "glslang/Include/Types.h                        a049172fcf59cdec2e6a9dd38dd7d65c1f43f274f93d8729191ceec2ddefe7a1"
     "glslang/MachineIndependent/Constant.cpp        e41398442e22d1a8f9dccd7701a02fa8330758f63080e86118220f09de356675"
-    "glslang/MachineIndependent/Initialize.cpp      ca2dbba6d37e3fea542fe356612f4243b86e78d27469224df55f4f9e6ccc8b0c"
-    "glslang/MachineIndependent/Intermediate.cpp    2f0508d589683b6ccc2b50cbc8c25333c5c67370a0fe1f1e727295e25ee85595"
-    "glslang/MachineIndependent/ParseHelper.cpp     8b206a29e683d3d22be6bed10180075bb1dcf73dbf995c0467cab7218816dae0"
+    "glslang/MachineIndependent/Initialize.cpp      eac25699e9bb4e2b784c4a64fb32be7d1bbe50b1b60be5fed4e74b7fd3cd336c"
+    "glslang/MachineIndependent/Intermediate.cpp    7f92a61563e835baa73dfafb569ff551af2193e01ef4abba6450223445a50a9d"
+    "glslang/MachineIndependent/ParseHelper.cpp     0bf87118011cd645541310412b6adf7f8b42b32a3b74fa2c2833ed21a2e7b1ac"
+    "glslang/MachineIndependent/ParseHelper.h       0f4687523482948841d0e4b1485b4db00992a9f8898a3744ab4eba8c7c7933a9"
     "glslang/MachineIndependent/ShaderLang.cpp      0527d374e16189976e5a225d82f8c734c748d028e133c1ecf446442b99bd7095"
     "glslang/MachineIndependent/Versions.cpp        96f86603211772524bbbe4965f90db62d3ebb625ae2f20345435071732c32cf0"
     "glslang/MachineIndependent/Versions.h          0ab0278a7da623631c4214f4894c6b3952d1bb14f52d8b618e01cc5850d75dae"
-    "glslang/MachineIndependent/linkValidate.cpp    f6ac4d974659498c9d997719668d253baa40feea256fb68d1a7b2a4cd47ad560"
-    "glslang/MachineIndependent/localintermediate.h 4479e9bb08d26926be455315419e0049ac4b4e3fa5b07f304bb9d23e1c4af632"
+    "glslang/MachineIndependent/linkValidate.cpp    d510e2965b675272591e560f58cf2d731ebe53df5aa21e748dfdba549aeeb17b"
+    "glslang/MachineIndependent/localintermediate.h 2850ae3d3120ca8fba40ca6195a3df4f35b52731cdfa997e92469c066049a51b"
     "glslang/MachineIndependent/preprocessor/Pp.cpp ca9bfa022ea27a553e1de9a05b63397101702396833024a98916327d747cb8c2"
     "glslang/Public/ShaderLang.h                    c1e1acc0a3f2f0124791e656ea5a7c539cf1260f5163128ae98dd8ac58b86002"
 )

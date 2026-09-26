@@ -344,7 +344,9 @@ if(APPGL_VENDOR_THIRD_PARTY)
   # glslang cannot use a single equality: its model is a base pin plus replayed
   # patches, so a fetched tree sits at GLSLANG_PIN with the series applied on
   # top while a fork checkout sits at GLSLANG_FORK_PIN. HEAD must be one of
-  # the two; anything else is a tree nothing was gated on.
+  # the two; anything else is a tree nothing was gated on. A HEAD at the base
+  # pin is accepted only when every file the fork changes carries the fork
+  # tip's digest (GLSLANG_EXPECT), since an unpatched base has the same HEAD.
   #
   # Both checks run at configure time only. Two SPIRV-Cross advances (46cbb610,
   # e275e30f) went unnoticed because the build directory was already configured
@@ -406,6 +408,48 @@ if(APPGL_VENDOR_THIRD_PARTY)
                   "requires the fork tip or the patched base (${_appgl_gl_want}). "
                   "Run scripts/fetch_third_party.sh to correct the checkout, or "
                   "update GLSLANG_FORK_PIN if the fork was advanced deliberately.")
+              endif()
+              # A checkout at the base revision is the fetch script's patched tree
+              # only if every file the fork changes carries the fork tip's digest;
+              # an unpatched base has the same HEAD and would build a translator
+              # that was never gated.
+              file(STRINGS "${_appgl_fetch_script}" _appgl_gl_fork_pin_line
+                   REGEX "^GLSLANG_FORK_PIN=\"[0-9a-f]+\"")
+              string(REGEX REPLACE "^GLSLANG_FORK_PIN=\"([0-9a-f]+)\".*" "\\1"
+                     _appgl_gl_fork_pin "${_appgl_gl_fork_pin_line}")
+              if(NOT _appgl_gl_have STREQUAL _appgl_gl_fork_pin)
+                file(STRINGS "${_appgl_fetch_script}" _appgl_gl_expect_lines
+                     REGEX "^    \"glslang/[^\"]+ +[0-9a-f]+\"")
+                list(LENGTH _appgl_gl_expect_lines _appgl_gl_expect_count)
+                if(_appgl_gl_expect_count EQUAL 0)
+                  message(FATAL_ERROR
+                    "third_party/glslang is at the base revision and the fetch "
+                    "script lists no digests to verify the patched tree against.")
+                endif()
+                foreach(_appgl_gl_expect IN LISTS _appgl_gl_expect_lines)
+                  string(REGEX REPLACE "^    \"(glslang/[^\" ]+) +([0-9a-f]+)\".*" "\\1"
+                         _appgl_gl_rel "${_appgl_gl_expect}")
+                  string(REGEX REPLACE "^    \"(glslang/[^\" ]+) +([0-9a-f]+)\".*" "\\2"
+                         _appgl_gl_sha_want "${_appgl_gl_expect}")
+                  if(NOT EXISTS "${_appgl_gl_dir}/${_appgl_gl_rel}")
+                    message(FATAL_ERROR
+                      "third_party/glslang is at the base revision without the "
+                      "fork's patches (${_appgl_gl_rel} is missing). Run "
+                      "scripts/fetch_third_party.sh.")
+                  endif()
+                  file(SHA256 "${_appgl_gl_dir}/${_appgl_gl_rel}" _appgl_gl_sha_have)
+                  if(NOT _appgl_gl_sha_have STREQUAL _appgl_gl_sha_want)
+                    message(FATAL_ERROR
+                      "third_party/glslang is at the base revision but "
+                      "${_appgl_gl_rel} does not match the fork tip; the fork's "
+                      "patches are missing or stale. Run "
+                      "scripts/fetch_third_party.sh to correct the checkout.")
+                  endif()
+                  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+                               "${_appgl_gl_dir}/${_appgl_gl_rel}")
+                endforeach()
+                message(STATUS "AppGL: glslang patched base verified against "
+                               "${_appgl_gl_expect_count} fork-tip digests")
               endif()
               message(STATUS "AppGL: glslang pin verified (${_appgl_gl_have})")
               foreach(_appgl_dep "${_appgl_gl_dir}/.git/HEAD" "${_appgl_gl_dir}/.git/logs/HEAD")
