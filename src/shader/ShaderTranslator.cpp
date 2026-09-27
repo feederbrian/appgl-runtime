@@ -4566,8 +4566,28 @@ bool injectMultisampleStorageReadSidecars(std::string& msl) {
     return true;
 }
 
+// The sample_mask attribute names two different things in a fragment
+// function: the coverage input (`uint gl_SampleMaskIn [[sample_mask]]`
+// in the parameter list) and the coverage output (a `[[sample_mask]]`
+// member of main0_out, SPIRV-Cross's gl_SampleMask). Only the output
+// member is a gl_SampleMask write; a shader that merely reads
+// gl_SampleMaskIn has none, and every consumer that keys on the
+// attribute must look inside the output struct.
+bool mslOutputHasSampleMask(const std::string& msl) {
+    const std::size_t structPos = msl.find("struct main0_out");
+    if (structPos == std::string::npos) {
+        return false;
+    }
+    const std::size_t structEnd = msl.find("};", structPos);
+    if (structEnd == std::string::npos) {
+        return false;
+    }
+    const std::size_t attr = msl.find("[[sample_mask]]", structPos);
+    return attr != std::string::npos && attr < structEnd;
+}
+
 bool injectFixedFunctionSampleMask(std::string& msl) {
-    if (msl.find("[[sample_mask]]") != std::string::npos) {
+    if (mslOutputHasSampleMask(msl)) {
         return false;
     }
     const std::string structNeedle = "struct main0_out";
@@ -13573,8 +13593,11 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         //      `_RESERVED_IDENTIFIER_FIXUP_gl_NumSamples == 1`.
         // This restores MSAA-mask behaviour for samples > 1 while
         // keeping the samples_0 fix from Day 5.
+        // Keyed on the output member: a shader whose only sample_mask
+        // is the gl_SampleMaskIn input has no `out.gl_SampleMask` to
+        // force, and the store did not compile.
         if (execModel == spv::ExecutionModelFragment
-            && msl.find("[[sample_mask]]") != std::string::npos) {
+            && mslOutputHasSampleMask(msl)) {
             (void)injectGlNumSamplesParameter(msl);
             // Gate on `_RESERVED_IDENTIFIER_FIXUP_gl_NumSamples == 1`.
             // The MSL keeps SPIRV-Cross's `[[buffer(0)]]` parameter for
