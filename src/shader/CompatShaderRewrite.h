@@ -124,22 +124,28 @@ struct LegacyCompatUsage {
     // not used. Ns of 0..7 emit an 8-slot array at location 0.
     int fragDataMax = -1;
     // gl_TexCoord[N] stage-bridged varying. The rewriter records the
-    // highest N seen across stages; the preamble emits a matched
-    // `appgl_TexCoord[max+1]` array on the VS `out` side and the FS
-    // `in` side.
+    // highest N used outside a redeclaration (7 for a non-literal
+    // subscript, -1 when unused); the preamble then emits the 8-slot
+    // `appgl_TexCoord` bridge (VS/GS `out`, FS `in`) and, on the VS, its
+    // fan-out to the geometry stage.
     int texCoordMax = -1;
-    // The shader redeclared gl_TexCoord (GLSL 1.10 §7.6). The rewrite
-    // erases a legal redeclaration so the bridge above can stand in, and a
-    // shader that only redeclares still needs the rewrite to run.
+    // The shader redeclared gl_TexCoord (GLSL 1.10 §7.6), as a statement or
+    // as a member of a redeclared gl_PerVertex block. The rewrite erases a
+    // legal redeclaration so the bridge above can stand in, and a shader
+    // that only redeclares still needs the rewrite to run.
     bool redeclaresTexCoord = false;
-    // gl_Fog.* field accesses. Each sub-field records whether the
-    // corresponding flat uniform (`appgl_FogColor`, ...) should be
-    // synthesized and mirrored from draw-time fixed-function state.
+    // A standard geometry stage reads gl_in[i].gl_TexCoord[k]: it declares
+    // the two-dimensional input transport the vertex stage fans out to, and
+    // the member access is rewritten onto it.
+    bool usesTexCoordInput = false;
     // Bit i set when the i-th compatibility aggregate type (the
     // kCompatStructTypes table in the rewriter: gl_PointParameters,
     // gl_MaterialParameters, gl_LightSourceParameters, ...) appears in
     // code and the legacy surface is legal; the preamble declares it.
     unsigned int compatStructTypes = 0;
+    // gl_Fog.* field accesses. Each sub-field records whether the
+    // corresponding flat uniform (`appgl_FogColor`, ...) should be
+    // synthesized and mirrored from draw-time fixed-function state.
     bool usesFogColor = false;
     bool usesFogDensity = false;
     bool usesFogStart = false;
@@ -278,7 +284,7 @@ struct LegacyCompatUsage {
     bool any() const {
         return upgradedVersion || hadVarying || anyAttribute() ||
                fragColor || fragDataMax >= 0 || texCoordMax >= 0 ||
-               redeclaresTexCoord ||
+               redeclaresTexCoord || usesTexCoordInput ||
                compatStructTypes != 0 ||
                usesFogColor || usesFogDensity || usesFogStart ||
                usesFogEnd || usesFogScale || usesFogFragCoord ||

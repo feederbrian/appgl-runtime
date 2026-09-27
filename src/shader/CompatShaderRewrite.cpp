@@ -2278,9 +2278,11 @@ int scanFragDataMax(std::string_view source) {
     }
 }
 
-// Scan `gl_TexCoord[N]` subscripts and return the highest literal N
-// plus one (so the caller can size an array directly), or -1 if the
-// identifier isn't used. Non-literal subscripts size the array to 8.
+// Scan `gl_TexCoord[N]` subscripts and return the highest literal N seen
+// (the caller sizes the 8-slot bridge from it), or -1 if the identifier
+// isn't used. A non-literal subscript counts as 7. A member access
+// (`gl_in[i].gl_TexCoord[k]`) reads another stage's array, not this
+// stage's own, and is left to the input transport.
 int scanTexCoordMax(std::string_view source) {
     int maxIdx = -1;
     std::size_t pos = 0;
@@ -2290,8 +2292,9 @@ int scanTexCoordMax(std::string_view source) {
             return maxIdx;
         }
         const bool leftOk = (found == 0) || !isIdentChar(source[found - 1]);
+        const bool memberAccess = found > 0 && source[found - 1] == '.';
         const std::size_t end = found + 11;  // len("gl_TexCoord")
-        if (!leftOk || end >= source.size()) {
+        if (!leftOk || memberAccess || end >= source.size()) {
             pos = found + 1;
             continue;
         }
@@ -4389,6 +4392,19 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         while (eraseLegalTexCoordRedeclaration(uses)) {
             legacy.redeclaresTexCoord = true;
         }
+        // A redeclared gl_PerVertex block may list gl_TexCoord as a member
+        // (GLSL 1.50 compatibility); the member goes the way of a plain
+        // redeclaration and the bridge stands in for it.
+        {
+            const std::string before = uses;
+            stripPerVertexBlockMember(uses, "gl_TexCoord");
+            if (uses != before) {
+                legacy.redeclaresTexCoord = true;
+            }
+        }
+        legacy.usesTexCoordInput =
+            (isStandardGeometryStage || isTessControl || isTessEvaluation) &&
+            containsIndexedInterfaceMemberAccess(uses, "gl_in", "gl_TexCoord");
         legacy.texCoordMax = scanTexCoordMax(uses);
         if (legacy.texCoordMax < 0 &&
             containsCodeIdentifier(uses, "gl_TexCoord")) {
@@ -4828,7 +4844,11 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             }
         }
         (void)strippedGpuShader4;
-        if (strippedArraysOfArrays) {
+        // The gl_TexCoord input transport of a standard geometry stage is an
+        // array of arrays too; it takes the same front-end view.
+        const bool declaresArraysOfArrays =
+            legacy.usesTexCoordInput && isStandardGeometryStage;
+        if (strippedArraysOfArrays || declaresArraysOfArrays) {
             // The 4.30 view below has no `attribute` keyword; a vertex
             // source written against 1.20 with the extension keeps its
             // inputs under the core spelling.
@@ -5372,6 +5392,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     if (legacyColorBuiltinsLegal) {
         while (eraseLegalTexCoordRedeclaration(result.source)) {
         }
+        stripPerVertexBlockMember(result.source, "gl_TexCoord");
     }
     if (legacy.hadVarying) {
         if (isVertex) {
@@ -5527,6 +5548,13 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     // the plain identifier becomes the stage's own `out vec4 appgl_ClipVertex`.
     rewriteColorInput(legacy.usesClipVertexInput,
                       "gl_ClipVertex", "appgl_ClipVertex");
+    // gl_in[i].gl_TexCoord[k] in a standard geometry stage reads the vertex
+    // stage's fan-out; the trailing [k] stays in place.
+    if (legacy.usesTexCoordInput && isStandardGeometryStage) {
+        (void)rewriteIndexedInterfaceMemberAccess(
+            result.source, "gl_in", "gl_TexCoord",
+            legacyColorTransportName("appgl_TexCoord", "Geometry"));
+    }
     rewriteTessControlColorOutput(legacy.usesClipVertex,
                                   "gl_ClipVertex", "appgl_ClipVertex");
     if (legacy.usesClipVertex || legacy.usesClipVertexInput) {
@@ -5808,14 +5836,20 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         }
     }
 
-    // 5d. fw¹⁹ — gl_TexCoord[] stage bridge. VS emits an `out` array,
-    // FS emits a matching `in` array, and a geometry stage emits its own
-    // `out` array (its gl_in side is bridged separately). We don't know at
-    // rewrite time which stages share a program, so we always emit an
-    // 8-slot array regardless of the highest subscript observed — this is
-    // correct even if the stages disagree on which slots they touch,
-    // because the interface matcher matches on declared size, not on slot
-    // usage.
+    // 5d. gl_TexCoord[] stage bridge: an 8-slot `appgl_TexCoord` array
+    // (VS/GS `out`, FS `in`) that `#define gl_TexCoord appgl_TexCoord`
+    // points the uses at. Always 8 slots: the stages of a program are not
+    // known at rewrite time, and the interface matcher matches on declared
+    // size, not on the slots touched. A standard geometry stage that reads
+    // gl_in[i].gl_TexCoord[k] declares the two-dimensional input transport
+    // the vertex stage fans out to (once the profile is core its gl_in has
+    // no such member); the ARB_geometry_shader4 view keeps its own
+    // gl_TexCoordIn bridge.
+    if (legacy.usesTexCoordInput && isStandardGeometryStage) {
+        preamble.append("in vec4 ")
+            .append(legacyColorTransportName("appgl_TexCoord", "Geometry"))
+            .append("[][8];\n");
+    }
     if (legacy.texCoordMax >= 0) {
         const unsigned int count = 8;
         char buf[160];
@@ -5943,6 +5977,14 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         legacy.usesClipVertexInput,
         std::string(),
         "appgl_ClipVertex");
+    // The vertex stage fans its gl_TexCoord bridge out to a geometry stage
+    // the same way: one whole-array assignment in the wrapper main.
+    if (legacy.texCoordMax >= 0 && isVertex) {
+        const std::string transport =
+            legacyColorTransportName("appgl_TexCoord", "Geometry");
+        preamble.append("out vec4 ").append(transport).append("[8];\n");
+        legacyColorFanoutAssignments.emplace_back(transport, "appgl_TexCoord");
+    }
     if (legacy.synthesizesLegacyClipPlanes && isStandardGeometryStage) {
         // A GS emits vertices one EmitVertex() at a time: compute the clip
         // distances from the vertex's gl_ClipVertex right before each emit.
