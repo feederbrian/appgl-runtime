@@ -49092,7 +49092,17 @@ bool parseAtomicCounterLayoutsForSource(
     std::vector<ParsedAtomicCounterLayoutDecl>& out,
     std::string& error)
 {
-    const std::string s = stripGlslCommentsForAppglValidation(rawSource);
+    // Parse what the compiler compiles: a binding spelled through a macro
+    // that is redefined between declarations, or a counter named through a
+    // token-pasting macro, only resolves on the preprocessed text. The raw
+    // text remains the fallback when the preprocessor rejects the source.
+    std::string expanded;
+    if (rawSource.find("atomic_uint") != std::string::npos &&
+        rawSource.find("#define") != std::string::npos) {
+        expanded = preprocessSourceForLayoutScan(rawSource);
+    }
+    const std::string s = stripGlslCommentsForAppglValidation(
+        expanded.empty() ? rawSource : expanded);
     const auto defines = parseGlslIntegerDefines(s);
     std::unordered_map<int, int> nextOffsetByBinding;
     std::unordered_map<int, std::vector<std::pair<int, int>>> usedRangesByBinding;
@@ -49178,6 +49188,16 @@ bool parseAtomicCounterLayoutsForSource(
             const std::string name = readGlslIdent(declarator, cur);
             if (name.empty()) {
                 continue;
+            }
+            {
+                // A name followed by '(' is a function-like macro invocation
+                // the text cannot resolve; the compiler validates that
+                // declaration on the preprocessed source.
+                std::size_t look = cur;
+                skipGlslWs(declarator, look);
+                if (look < declarator.size() && declarator[look] == '(') {
+                    continue;
+                }
             }
             bool isArray = false;
             int arraySize = 1;

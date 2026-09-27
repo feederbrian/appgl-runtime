@@ -633,6 +633,11 @@ GeometryStageLayoutPresence scanGeometryStageLayouts(std::string_view source);
 // fall back to scanning the raw text.
 std::string preprocessGeometrySourceForLayoutScan(std::string_view source);
 
+// The same expansion for a source of any stage, for the text-level layout
+// parsers that must see macros resolved (a binding or a declaration name
+// spelled through a macro). Empty string on failure.
+std::string preprocessSourceForLayoutScan(std::string_view source);
+
 // Returns `source` unchanged when all three declarations are present;
 // otherwise returns a copy with only the MISSING ones inserted after the
 // `#version`/`#extension`/`#pragma` preamble.

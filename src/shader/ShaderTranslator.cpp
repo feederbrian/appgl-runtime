@@ -8602,7 +8602,7 @@ static TBuiltInResource makeAppGLBuiltInResources() {
     r.maxVertexOutputVectors = 32;
     // Lockstep with GLCapabilities.mm (2 buffers / 8 counters).
     r.maxVertexAtomicCounters = 8;
-    r.maxVertexAtomicCounterBuffers = 2;
+    r.maxVertexAtomicCounterBuffers = 4;
     r.maxVertexImageUniforms = 16;
     // Fragment stage.
     r.maxFragmentUniformComponents = 4096;
@@ -8610,7 +8610,7 @@ static TBuiltInResource makeAppGLBuiltInResources() {
     r.maxFragmentInputComponents = 128;
     r.maxFragmentInputVectors = 32;
     r.maxFragmentAtomicCounters = 8;
-    r.maxFragmentAtomicCounterBuffers = 2;
+    r.maxFragmentAtomicCounterBuffers = 4;
     r.maxFragmentImageUniforms = 16;
     // Combined / pipeline.
     r.maxTextureImageUnits = 48;            // per-stage fragment tex units
@@ -9581,6 +9581,27 @@ bool glslQualifierListHasName(const std::string& list, std::string_view qualifie
 // function macros and #if arithmetic all resolve exactly as the real
 // compile resolves them, and make the presence decision on that text.
 // Injection, when still warranted, goes into the ORIGINAL source.
+std::string preprocessSourceForLayoutScan(std::string_view source) {
+    // The preprocessor does not depend on the stage; the geometry entry
+    // point below keeps its name for its callers.
+    ensureGlslangInit();
+    glslang::TShader shader(EShLangVertex);
+    const char* sourcePtr = source.data();
+    int sourceLen = static_cast<int>(source.size());
+    shader.setStringsWithLengths(&sourcePtr, &sourceLen, 1);
+    static const TBuiltInResource appglResources =
+        makeAppGLBuiltInResources();
+    std::string expanded;
+    glslang::TShader::ForbidIncluder includer;
+    if (!shader.preprocess(&appglResources, 110, ENoProfile,
+                           /*forceDefaultVersionAndProfile=*/false,
+                           /*forwardCompatible=*/false, EShMsgDefault,
+                           &expanded, includer)) {
+        return {};
+    }
+    return expanded;
+}
+
 std::string preprocessGeometrySourceForLayoutScan(std::string_view source) {
     ensureGlslangInit();
     glslang::TShader shader(EShLangGeometry);

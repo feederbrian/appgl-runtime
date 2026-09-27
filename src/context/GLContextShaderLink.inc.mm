@@ -5778,6 +5778,114 @@ bool GLContext::linkProgram(GLuint program) {
             return false;
         }
     }
+    // Every stage has the same pair of caps the geometry block above
+    // enforces; a counter buffer count above MAX_<STAGE>_ATOMIC_COUNTER_BUFFERS
+    // is a link error for that stage too (GL 4.6 §7.6.3, Table 23.66).
+    {
+        struct StageCaps { const GLShaderObject* shader; const char* name; GLenum counters; GLenum buffers; };
+        const StageCaps stageCaps[] = {
+            { vertexShader, "vertex", GL_MAX_VERTEX_ATOMIC_COUNTERS, GL_MAX_VERTEX_ATOMIC_COUNTER_BUFFERS },
+            { tessControlShader, "tessellation control", GL_MAX_TESS_CONTROL_ATOMIC_COUNTERS, GL_MAX_TESS_CONTROL_ATOMIC_COUNTER_BUFFERS },
+            { tessEvalShader, "tessellation evaluation", GL_MAX_TESS_EVALUATION_ATOMIC_COUNTERS, GL_MAX_TESS_EVALUATION_ATOMIC_COUNTER_BUFFERS },
+            { fragmentShader, "fragment", GL_MAX_FRAGMENT_ATOMIC_COUNTERS, GL_MAX_FRAGMENT_ATOMIC_COUNTER_BUFFERS },
+            { computeShader, "compute", GL_MAX_COMPUTE_ATOMIC_COUNTERS, GL_MAX_COMPUTE_ATOMIC_COUNTER_BUFFERS },
+        };
+        for (const StageCaps& sc : stageCaps) {
+            if (sc.shader == nullptr) continue;
+            std::size_t stageCounters = 0;
+            std::unordered_set<GLint> stageBindings;
+            for (const auto& decl : sc.shader->declaredUniforms) {
+                if (decl.type != GL_UNSIGNED_INT_ATOMIC_COUNTER) continue;
+                stageCounters += (decl.arraySize > 0)
+                    ? static_cast<std::size_t>(decl.arraySize) : 1;
+                if (decl.explicitBinding >= 0) {
+                    stageBindings.insert(decl.explicitBinding);
+                }
+            }
+            if (stageCounters == 0) continue;
+            GLint maxCounters = 0, maxBuffers = 0;
+            if (impl_->capabilities != nullptr) {
+                impl_->capabilities->queryInteger(sc.counters, &maxCounters);
+                impl_->capabilities->queryInteger(sc.buffers, &maxBuffers);
+            }
+            // A stage whose caps are published as zero still runs counters
+            // on this implementation (the tessellation stages do); the
+            // published number is the defect there, not the program, so the
+            // check stays out of it until the caps say what the stage does.
+            if (maxCounters <= 0 && maxBuffers <= 0) continue;
+            const char* what = nullptr;
+            std::string message;
+            if (static_cast<GLint>(stageCounters) > maxCounters) {
+                message = std::string(sc.name) + " shader atomic-counter count "
+                    + std::to_string(stageCounters) + " exceeds the stage's maximum of "
+                    + std::to_string(maxCounters);
+                what = "counters";
+            } else if (static_cast<GLint>(stageBindings.size()) > maxBuffers) {
+                message = std::string(sc.name) + " shader atomic-counter-buffer count "
+                    + std::to_string(stageBindings.size()) + " exceeds the stage's maximum of "
+                    + std::to_string(maxBuffers);
+                what = "buffers";
+            }
+            if (what != nullptr) {
+                programObject->linkLog = std::move(message);
+                programObject->linked = false;
+                Runtime::shared().recordShaderTranslation({
+                    programTag, "link", "", "", "", programObject->linkLog, "", false
+                });
+                return false;
+            }
+        }
+    }
+    // The combined limits cover every attached stage together (GL 4.6
+    // §7.6.3, MAX_COMBINED_ATOMIC_COUNTERS and
+    // MAX_COMBINED_ATOMIC_COUNTER_BUFFERS): a vertex stage and a fragment
+    // stage each within their own cap can still exceed the program's. A
+    // buffer used by two stages counts once per stage against the combined
+    // limit, as the extension defines it, so the sum runs over the stages'
+    // own buffer counts rather than over distinct bindings.
+    {
+        std::size_t combinedCounters = 0;
+        std::size_t combinedBuffers = 0;
+        for (const GLShaderObject* stage : attachedShaderObjects) {
+            if (stage == nullptr) continue;
+            std::unordered_set<GLint> stageBindings;
+            for (const auto& decl : stage->declaredUniforms) {
+                if (decl.type != GL_UNSIGNED_INT_ATOMIC_COUNTER) continue;
+                combinedCounters += (decl.arraySize > 0)
+                    ? static_cast<std::size_t>(decl.arraySize) : 1;
+                if (decl.explicitBinding >= 0) {
+                    stageBindings.insert(decl.explicitBinding);
+                }
+            }
+            combinedBuffers += stageBindings.size();
+        }
+        GLint maxCombined = 0, maxCombinedBufs = 0;
+        if (impl_->capabilities != nullptr) {
+            impl_->capabilities->queryInteger(GL_MAX_COMBINED_ATOMIC_COUNTERS, &maxCombined);
+            impl_->capabilities->queryInteger(GL_MAX_COMBINED_ATOMIC_COUNTER_BUFFERS, &maxCombinedBufs);
+        }
+        if (maxCombined > 0 && static_cast<GLint>(combinedCounters) > maxCombined) {
+            programObject->linkLog = "atomic-counter count across stages "
+                + std::to_string(combinedCounters) + " exceeds MAX_COMBINED_ATOMIC_COUNTERS="
+                + std::to_string(maxCombined);
+            programObject->linked = false;
+            Runtime::shared().recordShaderTranslation({
+                programTag, "link", "", "", "", programObject->linkLog, "", false
+            });
+            return false;
+        }
+        if (maxCombinedBufs > 0 && static_cast<GLint>(combinedBuffers) > maxCombinedBufs) {
+            programObject->linkLog = "atomic-counter-buffer count across stages "
+                + std::to_string(combinedBuffers)
+                + " exceeds MAX_COMBINED_ATOMIC_COUNTER_BUFFERS="
+                + std::to_string(maxCombinedBufs);
+            programObject->linked = false;
+            Runtime::shared().recordShaderTranslation({
+                programTag, "link", "", "", "", programObject->linkLog, "", false
+            });
+            return false;
+        }
+    }
     // ─── End AC / ACB limits check ──────────────────────────────────
 
     // ─── Subroutine uniform location validation (GL 4.6 §7.9) ───

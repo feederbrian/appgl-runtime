@@ -1,4 +1,5 @@
 #include "GLSLReflection.h"
+#include "ShaderTranslator.h"
 
 #include <algorithm>
 #include <cctype>
@@ -1105,6 +1106,18 @@ bool parseDeclTail(std::vector<std::string>& tokens, GLShaderDeclaration& out) {
 GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
     GLSLReflectionResult result;
     std::string spliced = spliceLineContinuations(source);
+    // An atomic-counter source is reflected from its preprocessed text: a
+    // counter named through a token-pasting macro, or bound through a macro
+    // that is redefined between declarations, only resolves the way the
+    // compiler resolves it. The raw text stays the fallback when the
+    // preprocessor rejects the source.
+    if (spliced.find("atomic_uint") != std::string::npos &&
+        spliced.find("#define") != std::string::npos) {
+        std::string expanded = preprocessSourceForLayoutScan(spliced);
+        if (!expanded.empty()) {
+            spliced = std::move(expanded);
+        }
+    }
     std::string cleaned = stripComments(spliced);
     // First pass: capture `#define NAME INTEGER_LITERAL[u]` so we can
     // substitute NAME into the rest of the source before dropping

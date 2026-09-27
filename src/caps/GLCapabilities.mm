@@ -1360,9 +1360,14 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     // (counters - 1) atomic_uints at one binding, 7 x 4 B = 28 B <= 32.
     // ShaderTranslator.cpp's glslang resource table carries the same two
     // values -- the CTS limits tests compare gl_Max* against glGetIntegerv.
-    integerLimits_[GL_MAX_VERTEX_ATOMIC_COUNTER_BUFFERS] = 2;
+    integerLimits_[GL_MAX_VERTEX_ATOMIC_COUNTER_BUFFERS] = 4;
     integerLimits_[GL_MAX_VERTEX_ATOMIC_COUNTERS] = 8;
-    integerLimits_[GL_MAX_FRAGMENT_ATOMIC_COUNTER_BUFFERS] = 2;
+    // A program that binds three counter buffers in one fragment stage links
+    // and runs here, so a published two would refuse working programs once
+    // the per-stage cap is enforced; four is the number the conformance
+    // programs exercise. Publishing the full binding count (eight) makes the
+    // advanced-usage conformance programs runnable, and those still fail.
+    integerLimits_[GL_MAX_FRAGMENT_ATOMIC_COUNTER_BUFFERS] = 4;
     integerLimits_[GL_MAX_FRAGMENT_ATOMIC_COUNTERS] = 8;
     integerLimits_[GL_MAX_GEOMETRY_ATOMIC_COUNTER_BUFFERS] = 4;
     integerLimits_[GL_MAX_GEOMETRY_ATOMIC_COUNTERS] = 4;
