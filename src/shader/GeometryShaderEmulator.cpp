@@ -11171,7 +11171,12 @@ bool detectGeometryEmulatable(GLProgramObject& program) {
         }
         return false;
     };
-    auto programStoresClipOrCull = [&]() -> bool {
+    // Only a vertex stage that writes gl_CullDistance keeps the stopgap
+    // below: the cases it was measured to protect pair a vertex cull write
+    // with a geometry stage, and a vertex stage that writes clip distances
+    // alone rides the emulated path like any other varying (the geometry
+    // stage reads them from gl_in[] and forwards or drops them).
+    auto programStoresCull = [&]() -> bool {
         const std::string* entryPointName = program.vertexSpirvEntryPoint.empty()
             ? nullptr
             : &program.vertexSpirvEntryPoint;
@@ -11181,7 +11186,7 @@ bool detectGeometryEmulatable(GLProgramObject& program) {
                 : &program.vertexSpirvSpecializationConstants;
         return programStoresBuiltIn(
             program.vertexSpirv,
-            {spv::BuiltInClipDistance, spv::BuiltInCullDistance},
+            {spv::BuiltInCullDistance},
             entryPointName, specializationConstants);
     };
     auto geometryStoresLayerOrViewport = [&]() -> bool {
@@ -11207,14 +11212,14 @@ bool detectGeometryEmulatable(GLProgramObject& program) {
     // below. A GS writing its own gl_ClipDistance does NOT lift it: the CTS
     // cull_distance functional_test_item_5 cases pair a VS cull write with
     // such a GS and regress through the emulated path (measured 2026-09-11).
-    if (programStoresClipOrCull() &&
+    if (programStoresCull() &&
         !program.usesArbGeometryShader4LinkView &&
         !geometryStoresLayerOrViewport() &&
         !program.vertexClipDistanceSynthesized) {
         if (!program.transformFeedbackVaryingNames.empty()) {
             program.geometryEmulatedTransformFeedbackOnly = true;
         } else {
-            return reject("VS stores gl_Clip/CullDistance; GS emulator path still "
+            return reject("VS stores gl_CullDistance; GS emulator path still "
                           "has pixel-coverage gaps for CTS cull_distance.*");
         }
     }
@@ -15743,6 +15748,19 @@ std::string synthesisePassThroughVertexMSL(const EmulatedDraw& draw,
         src += std::to_string(totalClipN);
         src += "];\n";
     }
+    // A fragment shader that reads gl_ClipDistance / gl_CullDistance takes
+    // each slot through a per-slot user varying (the translator splits the
+    // arrays that way on both sides); the rasteriser slice above does not
+    // feed those inputs, so mirror every slot into its varying too. An
+    // output the fragment stage does not consume is harmless.
+    for (std::uint32_t i = 0; i < draw.clipDistanceLen; ++i) {
+        src += "    float gl_ClipDistance_" + std::to_string(i) +
+               " [[user(clip" + std::to_string(i) + ")]];\n";
+    }
+    for (std::uint32_t i = 0; i < draw.cullDistanceLen; ++i) {
+        src += "    float gl_CullDistance_" + std::to_string(i) +
+               " [[user(cull" + std::to_string(i) + ")]];\n";
+    }
     // Metal point-output pipelines need [[point_size]] on the VS
     // output; without it, GL_POINTS tests render 0-sized / invisible
     // points on Apple GPUs. If the GS did not write gl_PointSize, use
@@ -15905,6 +15923,15 @@ std::string synthesisePassThroughVertexMSL(const EmulatedDraw& draw,
             src += packedValueExpr(cullFloatOff + i, 1, 0);
         }
         src += ";\n";
+    }
+    for (std::uint32_t i = 0; i < draw.clipDistanceLen; ++i) {
+        src += "    out.gl_ClipDistance_" + std::to_string(i) +
+               " = out.gl_ClipDistance[" + std::to_string(i) + "];\n";
+    }
+    for (std::uint32_t i = 0; i < draw.cullDistanceLen; ++i) {
+        src += "    out.gl_CullDistance_" + std::to_string(i) +
+               " = out.gl_ClipDistance[" +
+               std::to_string(draw.clipDistanceLen + i) + "];\n";
     }
     // Route layer index to render_target_array_index. Cast to uint
     // because MSL spec requires the attribute type to be uint; we
