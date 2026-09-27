@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sun, 27 Sep 2026 11:31:37 -0700
+Subject: [PATCH 46/46] MSL: read an atomically updated buffer scalar through a
+ zero RMW
+
+A 32-bit int or uint scalar of a storage buffer that the same entry
+point also updates with an atomic was loaded with a plain load. On
+Apple GPUs a load of such an object inside a compare-exchange retry
+loop makes the dependent atomic in the success branch execute with
+wrong operands: an open-coded atomic add through atomicCompSwap
+produced unique exchange winners whose fetch_or bookkeeping lost bits
+and reported duplicates, reproducibly in a standalone Metal compute
+kernel and independent of orderings, barriers or volatile.
+
+The opcode pre-pass now records the buffer variable behind every
+atomic's pointer, and a scalar load from such a variable is emitted as
+atomic_fetch_add_explicit of zero on the same address, which reads the
+value through the atomic unit. Loads of other types, of other buffers,
+of images and of threadgroup memory are unchanged.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 45 +++++++++++++++++++++++++++++++++++++++++----
+ spirv_msl.hpp |  7 +++++++
+ 2 files changed, 48 insertions(+), 4 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index cfa437e7..ab7ac18a 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -12007,10 +12007,30 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 			}
+ 			else
+ 			{
+-				// Sample mask input for Metal is not an array
+-				if (is_sample_mask)
+-					set_decoration(id, DecorationBuiltIn, BuiltInSampleMask);
+-				CompilerGLSL::emit_instruction(instruction);
++				// [appgl-local] A 32-bit int/uint scalar of a storage buffer the shader also
++				// updates atomically is read through an atomic RMW of zero (see
++				// appgl_atomic_rmw_buffer_vars).
++				auto &appgl_load_type = get<SPIRType>(ops[0]);
++				const bool appgl_rmw_load =
++				    ptr_var && appgl_atomic_rmw_buffer_vars.count(ptr_var->self) != 0 &&
++				    (appgl_load_type.basetype == SPIRType::Int || appgl_load_type.basetype == SPIRType::UInt) &&
++				    appgl_load_type.width == 32 && appgl_load_type.vecsize == 1 && appgl_load_type.columns == 1 &&
++				    appgl_load_type.array.empty() && !appgl_load_type.pointer;
++				if (appgl_rmw_load)
++				{
++					std::string exp = join("atomic_fetch_add_explicit((", get_variable_address_space(*ptr_var), " atomic_",
++					                       type_to_glsl(appgl_load_type), "*)", to_enclosed_pointer_expression(ptr),
++					                       ", 0, memory_order_relaxed)");
++					emit_op(ops[0], id, exp, false);
++					flush_all_atomic_capable_variables();
++				}
++				else
++				{
++					// Sample mask input for Metal is not an array
++					if (is_sample_mask)
++						set_decoration(id, DecorationBuiltIn, BuiltInSampleMask);
++					CompilerGLSL::emit_instruction(instruction);
++				}
+ 			}
+ 		}
+ 		break;
+@@ -15319,6 +15339,19 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+ 	flush_all_atomic_capable_variables();
+ }
+ 
++// [appgl-local] Record the storage-buffer variable behind an atomic's pointer operand.
++void CompilerMSL::appgl_note_atomic_buffer_pointer(uint32_t ptr)
++{
++	auto *var = maybe_get_backing_variable(ptr);
++	if (!var)
++		return;
++	auto &var_type = get<SPIRType>(var->basetype);
++	const bool buffer_block = var->storage == StorageClassStorageBuffer ||
++	                          (var->storage == StorageClassUniform && has_decoration(var_type.self, DecorationBufferBlock));
++	if (buffer_block)
++		appgl_atomic_rmw_buffer_vars.insert(var->self);
++}
++
+ // Metal only supports relaxed memory order for now
+ const char *CompilerMSL::get_memory_order(uint32_t)
+ {
+@@ -23880,13 +23913,17 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+ 			self.atomic_image_vars_emulated.insert(it->second);
+ 		}
+ 		else
++		{
+ 			check_resource_write(args[2]);
++			self.appgl_note_atomic_buffer_pointer(args[2]);
++		}
+ 		break;
+ 	}
+ 
+ 	case OpAtomicStore:
+ 	{
+ 		uses_atomics = true;
++		self.appgl_note_atomic_buffer_pointer(args[0]);
+ 		auto it = image_pointers_emulated.find(args[0]);
+ 		if (it != image_pointers_emulated.end())
+ 		{
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index fa419259..c5ed5153 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1684,6 +1684,13 @@ protected:
+ 	// [appgl-local] texel-pointer id -> MSL residency predicate for emulated
+ 	// multisample storage-image atomics; consumed by emit_atomic_func_op.
+ 	std::unordered_map<uint32_t, std::string> appgl_image_atomic_residency;
++	// [appgl-local] storage-buffer variables that some atomic in the entry point's
++	// reachable code updates; a plain 32-bit int/uint load from one of them is
++	// emitted as an atomic read-modify-write of zero. Metal executes a load of an
++	// object inside a compare-exchange retry loop such that the dependent atomic in
++	// the success branch runs with wrong operands; a RMW read does not.
++	std::unordered_set<uint32_t> appgl_atomic_rmw_buffer_vars;
++	void appgl_note_atomic_buffer_pointer(uint32_t ptr);
+ 	std::unordered_map<uint32_t, uint32_t> fragment_output_components;
+ 	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_input_location;
+ 	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_output_location;
+-- 
+2.50.1 (Apple Git-155)
+
