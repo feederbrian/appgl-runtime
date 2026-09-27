@@ -10390,9 +10390,11 @@ const AppGLExtensionSets& appglExtensionSets() {
     return sets;
 }
 
-// The one preamble both glslang paths (single-stage compile and linked-pair
-// compile) use. Two copies of this logic once drifted, leaving the two paths
-// disagreeing about which macros were defined.
+// The one preamble every glslang path uses: the single-stage compile, the
+// same-stage multi-unit link and both linked-pair paths (validation and
+// compilation). Two copies of this logic once drifted, leaving two paths
+// disagreeing about which macros were defined; a path that set no preamble
+// at all refused sources the per-stage compile accepted.
 // An ES-profile source is compiled through the ES compatibility extensions,
 // whose extension surface GL_EXTENSIONS does not describe: the OES names such
 // a source may require (image atomics, sample variables) are implemented
@@ -10808,6 +10810,15 @@ bool ShaderTranslator::validateGLSLStagePair(
 
     producerShader.setStringsWithLengths(
         &producerSourcePtr, &producerSourceLen, 1);
+    // The same preamble and extension sets the per-stage compile applied,
+    // or a source that parsed there fails here. The preamble strings are
+    // dereferenced at parse() time and live in this frame.
+    const std::string producerPreamble =
+        appglGlslangPreamble(producerSource, producerLanguage);
+    if (!producerPreamble.empty()) {
+        producerShader.setPreamble(producerPreamble.c_str());
+    }
+    appglApplyExtensionSets(producerShader, producerSource);
     producerShader.setEnvInput(glslang::EShSourceGlsl, producerLanguage,
                                glslang::EShClientVulkan,
                                glslang::EShTargetVulkan_1_0);
@@ -10823,6 +10834,12 @@ bool ShaderTranslator::validateGLSLStagePair(
     producerShader.setGlobalUniformBinding(0);
     consumerShader.setStringsWithLengths(
         &consumerSourcePtr, &consumerSourceLen, 1);
+    const std::string consumerPreamble =
+        appglGlslangPreamble(consumerSource, consumerLanguage);
+    if (!consumerPreamble.empty()) {
+        consumerShader.setPreamble(consumerPreamble.c_str());
+    }
+    appglApplyExtensionSets(consumerShader, consumerSource);
     consumerShader.setEnvInput(glslang::EShSourceGlsl, consumerLanguage,
                                glslang::EShClientVulkan,
                                glslang::EShTargetVulkan_1_0);
@@ -10924,15 +10941,27 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     // `Missing entry point`.)
     std::vector<const char*> producerSourcePtrs(producerSources.size());
     std::vector<int> producerSourceLens(producerSources.size());
+    // The same preamble and extension sets the per-stage compile applied,
+    // or a source that parsed there fails here. The preamble strings are
+    // dereferenced at parse() time and live in this frame.
+    std::vector<std::string> producerPreambles(producerSources.size());
     const char* fsSourcePtr = fragmentSource.data();
     const int fsSourceLen = static_cast<int>(fragmentSource.size());
+    const std::string fsPreamble =
+        appglGlslangPreamble(fragmentSource, EShLangFragment);
 
     for (std::size_t unit = 0; unit < producerSources.size(); ++unit) {
         producerSourcePtrs[unit] = producerSources[unit].data();
         producerSourceLens[unit] = static_cast<int>(producerSources[unit].size());
+        producerPreambles[unit] =
+            appglGlslangPreamble(producerSources[unit], producerLanguage);
         auto producerShader = std::make_unique<glslang::TShader>(producerLanguage);
         producerShader->setStringsWithLengths(
             &producerSourcePtrs[unit], &producerSourceLens[unit], 1);
+        if (!producerPreambles[unit].empty()) {
+            producerShader->setPreamble(producerPreambles[unit].c_str());
+        }
+        appglApplyExtensionSets(*producerShader, producerSources[unit]);
         producerShader->setEnvInput(glslang::EShSourceGlsl, producerLanguage,
                              glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
         producerShader->setEnvClient(
@@ -10948,6 +10977,10 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
         producerShaders.push_back(std::move(producerShader));
     }
     fsShader.setStringsWithLengths(&fsSourcePtr, &fsSourceLen, 1);
+    if (!fsPreamble.empty()) {
+        fsShader.setPreamble(fsPreamble.c_str());
+    }
+    appglApplyExtensionSets(fsShader, fragmentSource);
     fsShader.setEnvInput(glslang::EShSourceGlsl, EShLangFragment,
                          glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
     fsShader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);

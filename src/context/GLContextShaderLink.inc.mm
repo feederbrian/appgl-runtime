@@ -7941,7 +7941,16 @@ bool GLContext::linkProgram(GLuint program) {
                 const std::string_view detail(
                     lg.data() + at,
                     (next == std::string::npos ? lg.size() : next) - at);
-                if (detail.find("_DefaultUniforms") == std::string_view::npos) {
+                // The legacy clip-plane synthesis appends gl_ClipDistance to a
+                // stage's redeclared out gl_PerVertex block; the next stage's
+                // redeclared in block may not list it. That difference is the
+                // rewrite's, not the application's, and keeps the per-stage
+                // route rather than failing the link.
+                const bool synthesizedClipDistanceMember =
+                    detail.find("Block: gl_PerVertex") != std::string_view::npos &&
+                    detail.find("gl_ClipDistance") != std::string_view::npos;
+                if (detail.find("_DefaultUniforms") == std::string_view::npos &&
+                    !synthesizedClipDistanceMember) {
                     return true;
                 }
                 at += 1;
