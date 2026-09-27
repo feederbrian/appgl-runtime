@@ -6751,6 +6751,119 @@ static bool appglMslIdentifierChar(char c)
     return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
 }
 
+// GL 4.6 §15.2.2 / ARB_gpu_shader5: gl_SampleMaskIn holds the covered
+// samples of the fragment, with two state-dependent shapes Metal's
+// [[sample_mask]] input does not produce on its own:
+//   - multisample rasterization disabled on a multisample target: only
+//     bit 0 is set (the pixel is covered), and gl_SampleID reads 0;
+//   - a per-sample fragment function: each covered bit belongs to
+//     exactly one invocation, so the current sample's bit alone.
+// The rewrite renames the input parameter and opens main0's body with
+// a local of the original name that carries the GL value; the body
+// reads the local unchanged. Every anchor miss returns the original.
+static std::string rewriteFragmentMSLForCoverageInput(const std::string& fsMsl,
+                                                      bool perSample,
+                                                      bool coverageSingle)
+{
+    if (!perSample && !coverageSingle) return fsMsl;
+    const std::size_t openParen = fsMsl.find("main0(");
+    if (openParen == std::string::npos) return fsMsl;
+    std::size_t depth = 1;
+    std::size_t closeParen = openParen + 6;
+    while (closeParen < fsMsl.size() && depth > 0) {
+        const char c = fsMsl[closeParen];
+        if (c == '(') ++depth;
+        else if (c == ')') { --depth; if (depth == 0) break; }
+        ++closeParen;
+    }
+    if (depth != 0 || closeParen >= fsMsl.size()) return fsMsl;
+    const std::size_t bodyOpen = fsMsl.find('{', closeParen);
+    if (bodyOpen == std::string::npos) return fsMsl;
+
+    // The identifier declared just before an attribute inside main0's
+    // parameter list, or empty when the attribute is not a parameter.
+    auto parameterName = [&](const char* attribute) -> std::string {
+        const std::size_t attr = fsMsl.find(attribute, openParen);
+        if (attr == std::string::npos || attr > closeParen) return std::string();
+        std::size_t end = attr;
+        while (end > openParen && std::isspace(static_cast<unsigned char>(fsMsl[end - 1]))) --end;
+        std::size_t begin = end;
+        while (begin > openParen && appglMslIdentifierChar(fsMsl[begin - 1])) --begin;
+        return fsMsl.substr(begin, end - begin);
+    };
+    // Parameters only: main0_out may carry the same attribute on its
+    // sample-mask member, which stays untouched.
+    auto renameParameter = [&](std::string& text, const std::string& name,
+                               const char* attribute, const char* replacement) {
+        const std::size_t attr = text.find(attribute, openParen);
+        if (attr == std::string::npos || attr > closeParen) return;
+        const std::size_t nameEnd = text.rfind(name, attr);
+        if (nameEnd == std::string::npos) return;
+        text.replace(nameEnd, name.size(), replacement);
+    };
+
+    // Delete a parameter with one adjoining comma; the function then stops
+    // being per sample when the parameter was its only per-sample input.
+    auto removeParameter = [&](std::string& text, const char* attribute) {
+        const std::size_t attr = text.find(attribute, openParen);
+        if (attr == std::string::npos || attr > closeParen) return;
+        std::size_t end = text.find("]]", attr);
+        if (end == std::string::npos) return;
+        end += 2;
+        std::size_t begin = attr;
+        while (begin > openParen && text[begin - 1] != ',' && text[begin - 1] != '(') --begin;
+        if (text[begin - 1] == ',') {
+            --begin;
+        } else {
+            while (end < text.size() && std::isspace(static_cast<unsigned char>(text[end]))) ++end;
+            if (end < text.size() && text[end] == ',') ++end;
+        }
+        text.erase(begin, end - begin);
+    };
+
+    const std::string maskName = parameterName("[[sample_mask]]");
+    if (maskName.empty()) return fsMsl;
+    const std::string sampleIdName = parameterName("[[sample_id]]");
+
+    std::string expr;
+    std::string prologue;
+    if (coverageSingle) {
+        // One invocation per pixel, as GL rasterizes without
+        // multisampling: a [[sample_id]] parameter would make Metal run
+        // the function per sample, so it goes, and the name reads 0.
+        expr = "1u";
+        if (!sampleIdName.empty()) {
+            prologue += "    uint " + sampleIdName + " = 0u;\n";
+        }
+    } else if (!sampleIdName.empty()) {
+        // The body keeps reading the sample id by its own name.
+        expr = "_ap_coverage_in & (1u << " + sampleIdName + ")";
+    } else {
+        return fsMsl;
+    }
+    prologue = "    uint " + maskName + " = " + expr + ";\n" + prologue;
+
+    std::string head = fsMsl.substr(0, bodyOpen + 1);
+    if (coverageSingle) {
+        // Neither per-sample input stays: the coverage is a constant here
+        // and the sample id reads 0, and an input of either kind keeps
+        // Metal on per-sample execution.
+        removeParameter(head, "[[sample_mask]]");
+        if (!sampleIdName.empty()) {
+            removeParameter(head, "[[sample_id]]");
+        }
+    } else {
+        renameParameter(head, maskName, "[[sample_mask]]", "_ap_coverage_in");
+    }
+    std::string out;
+    out.reserve(fsMsl.size() + prologue.size() + 32);
+    out.append(head);
+    out.append("\n");
+    out.append(prologue);
+    out.append(fsMsl, bodyOpen + 1, std::string::npos);
+    return out;
+}
+
 static std::size_t appglFindMatchingBrace(const std::string& text,
                                           std::size_t openBrace)
 {
@@ -9905,6 +10018,25 @@ struct MetalFrameGraph::Impl {
                 if (forcePerSampleFS) {
                     rewrittenFragmentMSL = rewriteFragmentMSLForPerSample(*info.fragmentMSL);
                     fragmentSourceForRewrite = &rewrittenFragmentMSL;
+                }
+                // The coverage input takes its GL shape from the same
+                // state that selects this pipeline variant: the sample
+                // count and multisample enable are in the cache key,
+                // and a per-sample function is one by its own source or
+                // by the rewrite above.
+                {
+                    const bool coverageSingle =
+                        !info.multisampleRasterizationEnabled &&
+                        attachmentSampleCount > 1;
+                    const bool perSampleFunction =
+                        forcePerSampleFS ||
+                        fragmentSourceForRewrite->find("[[sample_id]]") != std::string::npos;
+                    std::string coverageRewritten = rewriteFragmentMSLForCoverageInput(
+                        *fragmentSourceForRewrite, perSampleFunction, coverageSingle);
+                    if (coverageRewritten != *fragmentSourceForRewrite) {
+                        rewrittenFragmentMSL = std::move(coverageRewritten);
+                        fragmentSourceForRewrite = &rewrittenFragmentMSL;
+                    }
                 }
                 if (forceAdvancedBlendFS) {
                     bool advancedBlendRewritten = false;
