@@ -1019,7 +1019,7 @@ public:
           inputVaryingLocations_(std::move(inputVaryingLocations)),
           outputVaryingNames_(std::move(outputVaryingNames)),
           outputVaryingWidths_(std::move(outputVaryingWidths)),
-          stage_(Stage::Geometry) {}
+          stage_(Stage::Geometry) { locatePointSizeSlot(); }
 
     // VS constructor. `outputVaryingNames_/Widths_` mirror the VS
     // stage-out varyings the GS will consume — the caller computes
@@ -1033,7 +1033,7 @@ public:
         : module_(mod),
           outputVaryingNames_(std::move(outputVaryingNames)),
           outputVaryingWidths_(std::move(outputVaryingWidths)),
-          stage_(stage) {}
+          stage_(stage) { locatePointSizeSlot(); }
 
     // Sprint 8 #8 β.2 (CKPT69): TCS/TES need to look up user-block input
     // member names against the cross-stage interface (VS→TCS or
@@ -1521,6 +1521,22 @@ private:
     // non-point draws.
     bool didWritePointSize_ = false;
 
+    // The gl_PointSize output slot, resolved once per module: a
+    // direct BuiltInPointSize variable (offset 0) or the member of a
+    // gl_PerVertex-style block at its scalar offset.
+    struct OutputSlot {
+        std::uint32_t varId = 0;
+        std::uint32_t offset = 0;
+        bool present = false;
+    };
+    OutputSlot pointSizeSlot_;
+    // Whether this run stored into pointSizeSlot_. The block declares
+    // the member whether or not the shader writes it, and the stored
+    // value cannot tell either: 0.0 is a legitimate value to hand the
+    // next stage, which reads it back through gl_in[]. Only the store
+    // knows. Reset with the rest of the run state.
+    bool pointSizeStored_ = false;
+
     // Mirror for BuiltInPrimitiveId written by the GS (OUTPUT).
     // Flips on when any emitted vertex carries a captured
     // primitive-id. The caller then packs a per-vertex int slot +
@@ -1667,6 +1683,11 @@ private:
                     const Value& v);
     void storeMatrixColumnsToVar(std::uint32_t varId, std::uint32_t off,
                                  const std::vector<Value>& columns);
+    // Bookkeeping shared by every store into variable storage: the
+    // written-variable set, and whether [off, off+count) covered the
+    // gl_PointSize output slot.
+    void noteStore(std::uint32_t varId, std::uint32_t off, std::uint32_t count);
+    void locatePointSizeSlot();
 
     // Phase 3f-3: byte-level SSBO read/write via caller-supplied
     // binding → (host ptr, size) map. leafTypeId determines how many
@@ -2420,7 +2441,16 @@ void Interpreter::storeToVar(std::uint32_t varId, std::uint32_t off,
     // had its non-zero invocation-0 write clobbered by invocation-1's
     // unwritten zero storage when both invocations' captures merged
     // into the same per-patch map.
+    noteStore(varId, off, static_cast<std::uint32_t>(v.componentCount()));
+}
+
+void Interpreter::noteStore(std::uint32_t varId, std::uint32_t off,
+                            std::uint32_t count) {
     writtenOutputVars_.insert(varId);
+    if (pointSizeSlot_.present && varId == pointSizeSlot_.varId &&
+        off <= pointSizeSlot_.offset && pointSizeSlot_.offset < off + count) {
+        pointSizeStored_ = true;
+    }
 }
 
 void Interpreter::storeMatrixColumnsToVar(std::uint32_t varId,
@@ -2461,7 +2491,7 @@ void Interpreter::storeMatrixColumnsToVar(std::uint32_t varId,
             }
         }
     }
-    writtenOutputVars_.insert(varId);
+    noteStore(varId, off, width);
 }
 
 // ─── Phase 3f-3: byte-level SSBO load/store ──────────────────────────
@@ -4442,27 +4472,10 @@ void Interpreter::captureClipCull(std::vector<float>& clipOut,
     }
 }
 
-std::optional<float> Interpreter::capturePointSize() const {
-    // Mirror captureLayer, but for BuiltInPointSize (float). Used by
-    // the synth VS to emit `[[point_size]]` on GL_POINTS output.
-    //
-    // The gl_PerVertex output block declares gl_PointSize as a
-    // member even when the GS doesn't write it — the struct just
-    // exists at SPIR-V level. So the member "existing" doesn't
-    // imply the GS wrote to it. Treat a stored value of exactly
-    // 0.0 as "not written" — gl_PointSize = 0 is undefined
-    // behaviour in GL 4.6 §11.2.1 anyway, and the Metal-side
-    // zero-sized point would make the primitive vanish. Returning
-    // std::nullopt here lets the caller fall back to the
-    // historical default 1.0 emit.
-    auto checkStoredValue = [](float v) -> std::optional<float> {
-        if (v == 0.0f) return std::nullopt;
-        return v;
-    };
+void Interpreter::locatePointSizeSlot() {
+    pointSizeSlot_ = OutputSlot{};
     for (const auto& [varId, info] : module_.variables) {
         if (info.storageClass != spv::StorageClassOutput) continue;
-        auto sIt = varStorage_.find(varId);
-        if (sIt == varStorage_.end()) continue;
         auto tIt = module_.types.find(info.typeId);
         if (tIt == module_.types.end()) continue;
         const std::uint32_t pointee = tIt->second.pointeeType;
@@ -4472,8 +4485,8 @@ std::optional<float> Interpreter::capturePointSize() const {
         auto dIt = module_.decorations.find(varId);
         if (dIt != module_.decorations.end() && dIt->second.hasBuiltIn &&
             dIt->second.builtIn == spv::BuiltInPointSize) {
-            if (!sIt->second.empty()) return checkStoredValue(sIt->second[0]);
-            return std::nullopt;
+            pointSizeSlot_ = OutputSlot{varId, 0, true};
+            return;
         }
         // Shape 2: member of a gl_PerVertex-style struct.
         if (pIt->second.kind != TypeInfo::Kind::Struct) continue;
@@ -4482,19 +4495,32 @@ std::optional<float> Interpreter::capturePointSize() const {
         std::uint32_t runningOff = 0;
         for (std::size_t m = 0; m < pIt->second.memberTypes.size(); ++m) {
             const std::uint32_t memberType = pIt->second.memberTypes[m];
-            const std::uint32_t memberWidth = module_.scalarWidth(memberType);
             auto mdm = mdIt->second.perMember.find(static_cast<std::uint32_t>(m));
             if (mdm != mdIt->second.perMember.end() && mdm->second.hasBuiltIn
                 && mdm->second.builtIn == spv::BuiltInPointSize) {
-                if (runningOff < sIt->second.size()) {
-                    return checkStoredValue(sIt->second[runningOff]);
-                }
-                return std::nullopt;
+                pointSizeSlot_ = OutputSlot{varId, runningOff, true};
+                return;
             }
-            runningOff += memberWidth;
+            runningOff += module_.scalarWidth(memberType);
         }
     }
-    return std::nullopt;
+}
+
+std::optional<float> Interpreter::capturePointSize() const {
+    // Mirror captureLayer, but for BuiltInPointSize (float). Used by
+    // the synth VS to emit `[[point_size]]` on GL_POINTS output.
+    //
+    // Only a run that stored to the slot has a point size to report;
+    // the caller keeps the default 1.0 otherwise. The value is returned
+    // as stored, 0.0 included: an earlier reading took 0.0 to mean
+    // "unwritten", and a vertex stage handing 0.0 to a geometry stage
+    // through gl_in[] had it replaced by 1.0.
+    if (!pointSizeStored_ || !pointSizeSlot_.present) return std::nullopt;
+    auto sIt = varStorage_.find(pointSizeSlot_.varId);
+    if (sIt == varStorage_.end() || pointSizeSlot_.offset >= sIt->second.size()) {
+        return std::nullopt;
+    }
+    return sIt->second[pointSizeSlot_.offset];
 }
 
 std::optional<std::int32_t> Interpreter::capturePrimitiveID() const {
@@ -5571,6 +5597,7 @@ void Interpreter::resetExecutionState() {
     varDoubleStorage_.clear();
     accessChains_.clear();
     writtenOutputVars_.clear();
+    pointSizeStored_ = false;
     uboArrayVarMeta_.clear();
     uboVarMeta_.clear();
     ssboVarMeta_.clear();
@@ -5691,9 +5718,9 @@ bool Interpreter::executeVs(EmulatedVertex& out) {
     // Sprint 8 #8 β.2 Day 3 (CKPT71): VS gl_PointSize capture for the
     // tess pre-pass chain. capturePointSize walks Output variables
     // looking for BuiltInPointSize (direct or struct member) and
-    // returns the stored value via the helper's checkStoredValue
-    // zero-sentinel filter (0.0 → nullopt). When the VS doesn't
-    // write gl_PointSize, EmulatedVertex.pointSize keeps default 1.0.
+    // returns the value the run stored (0.0 included) and nullopt
+    // when the VS never wrote gl_PointSize, so EmulatedVertex.pointSize
+    // keeps its default 1.0 in that case.
     if (auto ps = capturePointSize(); ps.has_value()) {
         out.pointSize = *ps;
     }
@@ -6033,7 +6060,7 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 std::copy(agg.doubles.begin(), agg.doubles.end(),
                           dStorage.begin() + static_cast<std::ptrdiff_t>(off));
             }
-            writtenOutputVars_.insert(varId);
+            noteStore(varId, off, static_cast<std::uint32_t>(agg.scalars.size()));
         };
     auto loadAggregateFromVar =
         [&](std::uint32_t varId, std::uint32_t off,
