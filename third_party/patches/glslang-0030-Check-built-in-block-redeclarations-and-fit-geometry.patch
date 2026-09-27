@@ -1,0 +1,156 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sun, 27 Sep 2026 14:33:33 -0700
+Subject: [PATCH 30/30] Check built-in block redeclarations and fit geometry
+ input sizes
+
+An anonymous redeclaration of a built-in block is located through its
+first member, so `in gl_PerVertex { vec4 gl_Position; };` in a geometry
+shader found the anonymous output block, edited it and was accepted;
+the input block carries an instance name and must be redeclared with
+it. The redeclaration now fails when the block found has a different
+storage qualifier from the one declared.
+
+Once a built-in block has been redeclared, none of its members may be
+redeclared outside the block again. The member lookup found the
+anonymous member of the redeclared block below the built-in level and
+took the branch meant for a redeclaration of a redeclared variable, so
+`out float gl_ClipDistance[4];` after an `out gl_PerVertex` block that
+lists gl_ClipDistance was accepted. The parse context records every
+block redeclared this way and refuses a member redeclaration outside it.
+
+Across geometry shader compilation units only provided sizes have to
+match: a sized input array and the input layout. A size implied by
+static use in a unit that declares no input layout need only fit the
+primitive's vertex count, yet the link demanded equality and rejected
+`value[1]` under `layout(triangles) in;`. The check now accepts an
+implicit size that fits, and the final check sizes such an input to the
+primitive's vertex count, since an unsized array that survives linking
+would become a runtime array.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp  | 31 +++++++++++++++++++++
+ glslang/MachineIndependent/ParseHelper.h    |  5 ++++
+ glslang/MachineIndependent/linkValidate.cpp | 24 +++++++++++++++-
+ 3 files changed, 59 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 1495406..1207d58 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -5979,6 +5979,20 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+         if (! symbol)
+             return nullptr;
+ 
++        // A member of a built-in block that this stage redeclared through a block redeclaration
++        // cannot be redeclared again outside that block (whether or not the block listed it).
++        if (! builtIn && symbol->getAsAnonMember() != nullptr) {
++            const TType& containerType = symbol->getAsAnonMember()->getAnonContainer().getType();
++            TString redeclaredKey(containerType.getTypeName());
++            redeclaredKey.append("/");
++            redeclaredKey.append(GetStorageQualifierString(containerType.getQualifier().storage));
++            if (redeclaredBuiltinBlocks.find(redeclaredKey) != redeclaredBuiltinBlocks.end()) {
++                error(loc, "cannot redeclare a member of a redeclared built-in block outside the block redeclaration",
++                      identifier.c_str(), "");
++                return nullptr;
++            }
++        }
++
+         // If it wasn't at a built-in level, then it's already been redeclared;
+         // that is, this is a redeclaration of a redeclaration; reuse that initial
+         // redeclaration.  Otherwise, make the new one.
+@@ -6149,6 +6163,15 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
+         return;
+     }
+ 
++    // An anonymous redeclaration is located through its first member, which finds the anonymous
++    // built-in block of the OTHER direction when the block of this direction carries an instance
++    // name (a geometry shader's gl_in[]). Such a block must be redeclared with its instance name.
++    if (instanceName == nullptr && block->getType().getQualifier().storage != currentBlockQualifier.storage) {
++        error(loc, "built-in block of this storage was declared with an instance name; the redeclaration must keep it",
++              blockName.c_str(), "");
++        return;
++    }
++
+     // Fix XFB stuff up, it applies to the order of the redeclaration, not
+     // the order of the original members.
+     if (currentBlockQualifier.storage == EvqVaryingOut && globalOutputDefaults.hasXfbBuffer()) {
+@@ -6303,6 +6326,14 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
+ 
+     symbolTable.insert(*block);
+ 
++    // Remember the redeclaration: no member of this block may now be redeclared outside it.
++    {
++        TString redeclaredKey(blockName);
++        redeclaredKey.append("/");
++        redeclaredKey.append(GetStorageQualifierString(type.getQualifier().storage));
++        redeclaredBuiltinBlocks.insert(redeclaredKey);
++    }
++
+     // Check for general layout qualifier errors
+     layoutObjectCheck(loc, *block);
+ 
+diff --git a/glslang/MachineIndependent/ParseHelper.h b/glslang/MachineIndependent/ParseHelper.h
+index bc896bb..be61032 100644
+--- a/glslang/MachineIndependent/ParseHelper.h
++++ b/glslang/MachineIndependent/ParseHelper.h
+@@ -632,6 +632,11 @@ protected:
+     //    array-sizing declarations
+     //
+     TVector<TSymbol*> ioArraySymbolResizeList;
++
++    // Built-in blocks redeclared in this stage through redeclareBuiltinBlock(), keyed by block
++    // name and storage qualifier ("gl_PerVertex/out"). A member of such a block cannot be
++    // redeclared again outside the block redeclaration.
++    TSet<TString> redeclaredBuiltinBlocks;
+ };
+ 
+ } // end namespace glslang
+diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
+index 4b1a0e2..acf59ea 100644
+--- a/glslang/MachineIndependent/linkValidate.cpp
++++ b/glslang/MachineIndependent/linkValidate.cpp
+@@ -1158,9 +1158,11 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
+         if (language == EShLangGeometry && unitStage == EShLangGeometry)
+         {
+             TIntermSymbol* unitSymbol = unitLinkerObjects[unitLinkObj]->getAsSymbolNode();
++            // Only PROVIDED sizes (sized arrays and the layout) must match; a size implied by static
++            // usage in a unit that declares no input layout need only fit the primitive's vertex count.
+             if (unitSymbol->isArray() && unitSymbol->getQualifier().storage == EvqVaryingIn && unitSymbol->getQualifier().builtIn == EbvNone)
+                 if ((unitSymbol->getArraySizes()->isImplicitlySized() &&
+-                        unitSymbol->getArraySizes()->getImplicitSize() != TQualifier::mapGeometryToSize(getInputPrimitive())) ||
++                        unitSymbol->getArraySizes()->getImplicitSize() > TQualifier::mapGeometryToSize(getInputPrimitive())) ||
+                     (! unitSymbol->getArraySizes()->isImplicitlySized() &&
+                         unitSymbol->getArraySizes()->getDimSize(0) != TQualifier::mapGeometryToSize(getInputPrimitive())))
+                     error(infoSink, "Not all array sizes match across all geometry shaders in the program");
+@@ -1705,6 +1707,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+             error(infoSink, "At least one shader must specify an output layout primitive");
+         if (vertices == TQualifier::layoutNotSet)
+             error(infoSink, "At least one shader must specify a layout(max_vertices = value)");
++        // A user input array whose unit declared no input layout is still implicitly sized here;
++        // it must fit the primitive and takes the primitive's vertex count (an unsized array that
++        // survives linking would become a runtime array, which a geometry input cannot be).
++        if (inputPrimitive != ElgNone && treeRoot != nullptr) {
++            const int primitiveSize = TQualifier::mapGeometryToSize(inputPrimitive);
++            TIntermSequence& linkerObjects = findLinkerObjects()->getSequence();
++            for (std::size_t i = 0; i < linkerObjects.size(); ++i) {
++                TIntermSymbol* symbol = linkerObjects[i]->getAsSymbolNode();
++                if (symbol == nullptr || ! symbol->isArray())
++                    continue;
++                TType& type = symbol->getWritableType();
++                if (type.getQualifier().storage != EvqVaryingIn || type.getQualifier().builtIn != EbvNone ||
++                    ! type.getArraySizes()->isImplicitlySized() || type.isSizedArray())
++                    continue;
++                if (type.getArraySizes()->getImplicitSize() > primitiveSize)
++                    error(infoSink, "Not all array sizes match across all geometry shaders in the program");
++                else
++                    type.changeOuterArraySize(primitiveSize);
++            }
++        }
+         break;
+     case EShLangFragment:
+         // for GL_ARB_post_depth_coverage, EarlyFragmentTest is set automatically in
+-- 
+2.50.1 (Apple Git-155)
+

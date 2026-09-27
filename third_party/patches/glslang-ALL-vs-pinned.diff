@@ -863,7 +863,7 @@ index 68e57e3..49f6ae5 100644
      TConstUnionArray unionArray(1);
      unionArray[0].setDConst(d);
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..1495406 100644
+index 99771e1..1207d58 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -1239,7 +1239,23 @@ TFunction* TParseContext::handleFunctionDeclarator(const TSourceLoc& loc, TFunct
@@ -956,7 +956,28 @@ index 99771e1..1495406 100644
          (identifier == "gl_FragCoord"           && ((nonEsRedecls && version >= 140) || esRedecls)) ||
           identifier == "gl_ClipDistance"                                                            ||
           identifier == "gl_CullDistance"                                                            ||
-@@ -5996,6 +6034,7 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+@@ -5941,6 +5979,20 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+         if (! symbol)
+             return nullptr;
+ 
++        // A member of a built-in block that this stage redeclared through a block redeclaration
++        // cannot be redeclared again outside that block (whether or not the block listed it).
++        if (! builtIn && symbol->getAsAnonMember() != nullptr) {
++            const TType& containerType = symbol->getAsAnonMember()->getAnonContainer().getType();
++            TString redeclaredKey(containerType.getTypeName());
++            redeclaredKey.append("/");
++            redeclaredKey.append(GetStorageQualifierString(containerType.getQualifier().storage));
++            if (redeclaredBuiltinBlocks.find(redeclaredKey) != redeclaredBuiltinBlocks.end()) {
++                error(loc, "cannot redeclare a member of a redeclared built-in block outside the block redeclaration",
++                      identifier.c_str(), "");
++                return nullptr;
++            }
++        }
++
+         // If it wasn't at a built-in level, then it's already been redeclared;
+         // that is, this is a redeclaration of a redeclaration; reuse that initial
+         // redeclaration.  Otherwise, make the new one.
+@@ -5996,6 +6048,7 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
  
  
              intermediate.setTexCoordRedeclared();
@@ -964,7 +985,38 @@ index 99771e1..1495406 100644
              if (publicType.pixelCenterInteger)
                  intermediate.setPixelCenterInteger();
              if (publicType.originUpperLeft)
-@@ -6679,22 +6718,20 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6110,6 +6163,15 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
+         return;
+     }
+ 
++    // An anonymous redeclaration is located through its first member, which finds the anonymous
++    // built-in block of the OTHER direction when the block of this direction carries an instance
++    // name (a geometry shader's gl_in[]). Such a block must be redeclared with its instance name.
++    if (instanceName == nullptr && block->getType().getQualifier().storage != currentBlockQualifier.storage) {
++        error(loc, "built-in block of this storage was declared with an instance name; the redeclaration must keep it",
++              blockName.c_str(), "");
++        return;
++    }
++
+     // Fix XFB stuff up, it applies to the order of the redeclaration, not
+     // the order of the original members.
+     if (currentBlockQualifier.storage == EvqVaryingOut && globalOutputDefaults.hasXfbBuffer()) {
+@@ -6264,6 +6326,14 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
+ 
+     symbolTable.insert(*block);
+ 
++    // Remember the redeclaration: no member of this block may now be redeclared outside it.
++    {
++        TString redeclaredKey(blockName);
++        redeclaredKey.append("/");
++        redeclaredKey.append(GetStorageQualifierString(type.getQualifier().storage));
++        redeclaredBuiltinBlocks.insert(redeclaredKey);
++    }
++
+     // Check for general layout qualifier errors
+     layoutObjectCheck(loc, *block);
+ 
+@@ -6679,22 +6749,20 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == TQualifier::getLayoutPackingString(ElpPacked)) {
@@ -997,7 +1049,7 @@ index 99771e1..1495406 100644
          publicType.qualifier.layoutPacking = ElpShared;
          return;
      }
-@@ -6703,8 +6740,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6703,8 +6771,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == TQualifier::getLayoutPackingString(ElpStd430)) {
@@ -1008,7 +1060,7 @@ index 99771e1..1495406 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "std430");
          publicType.qualifier.layoutPacking = ElpStd430;
          return;
-@@ -6913,7 +6950,11 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6913,7 +6981,11 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
              if (id == TQualifier::getLayoutDepthString(depth)) {
                  const char* feature = "depth layout qualifier";
                  requireProfile(loc, ECoreProfile | ECompatibilityProfile | EEsProfile, feature);
@@ -1021,7 +1073,7 @@ index 99771e1..1495406 100644
                  profileRequires(loc, EEsProfile, 0, E_GL_EXT_conservative_depth, feature);
                  publicType.shaderQualifiers.layoutDepth = depth;
                  return;
-@@ -6930,7 +6971,7 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6930,7 +7002,7 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          for (TInterlockOrdering order = (TInterlockOrdering)(EioNone + 1); order < EioCount; order = (TInterlockOrdering)(order+1)) {
              if (id == TQualifier::getInterlockOrderingString(order)) {
                  requireProfile(loc, ECoreProfile | ECompatibilityProfile, "fragment shader interlock layout qualifier");
@@ -1030,7 +1082,7 @@ index 99771e1..1495406 100644
                  requireExtensions(loc, 1, &E_GL_ARB_fragment_shader_interlock, TQualifier::getInterlockOrderingString(order));
                  if (order == EioShadingRateInterlockOrdered || order == EioShadingRateInterlockUnordered)
                      requireExtensions(loc, 1, &E_GL_NV_shading_rate_image, TQualifier::getInterlockOrderingString(order));
-@@ -7063,8 +7104,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7063,8 +7135,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
      if (constUnion) {
          value = constUnion->getConstArray()[0].getIConst();
          if (! constUnion->isLiteral()) {
@@ -1041,7 +1093,7 @@ index 99771e1..1495406 100644
          }
      } else {
          // grammar should have give out the error message
-@@ -7098,8 +7139,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7098,8 +7170,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
      } else if (id == "align") {
          const char* feature = "uniform buffer-member align";
          if (spvVersion.spv == 0) {
@@ -1052,7 +1104,7 @@ index 99771e1..1495406 100644
          }
          // "The specified alignment must be a power of 2, or a compile-time error results."
          if (! IsPow2(value))
-@@ -7157,8 +7198,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7157,8 +7229,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == "component") {
@@ -1063,7 +1115,7 @@ index 99771e1..1495406 100644
          if ((unsigned)value >= TQualifier::layoutComponentEnd)
              error(loc, "component is too large", id.c_str(), "");
          else
-@@ -7175,8 +7216,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7175,8 +7247,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          intermediate.setXfbMode();
          const char* feature = "transform feedback qualifier";
          requireStage(loc, (EShLanguageMask)(EShLangVertexMask | EShLangGeometryMask | EShLangTessControlMask | EShLangTessEvaluationMask), feature);
@@ -1074,7 +1126,7 @@ index 99771e1..1495406 100644
          if (id == "xfb_buffer") {
              // "It is a compile-time error to specify an *xfb_buffer* that is greater than
              // the implementation-dependent constant gl_MaxTransformFeedbackBuffers."
-@@ -7340,9 +7381,9 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7340,9 +7412,9 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
  
      case EShLangFragment:
          if (id == "index") {
@@ -1086,7 +1138,7 @@ index 99771e1..1495406 100644
              profileRequires(loc, EEsProfile ,310, E_GL_EXT_blend_func_extended, "index layout qualifier on fragment output");
              // "It is also a compile-time error if a fragment shader sets a layout index to less than 0 or greater than 1."
              if (value < 0 || value > 1) {
-@@ -7722,7 +7763,7 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7722,7 +7794,7 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
          case EvqVaryingIn:
          case EvqVaryingOut:
              if (type.getBasicType() == EbtBlock)
@@ -1095,7 +1147,7 @@ index 99771e1..1495406 100644
              if (type.getQualifier().isTaskMemory())
                  error(loc, "cannot apply to taskNV in/out blocks", "location", "");
              break;
-@@ -7813,10 +7854,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7813,10 +7885,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
                      }
                  }
              }
@@ -1135,7 +1187,7 @@ index 99771e1..1495406 100644
              if (qualifier.layoutBinding >= (unsigned int)resources.maxAtomicCounterBindings) {
                  error(loc, "atomic_uint binding is too large; see gl_MaxAtomicCounterBindings", "binding", "");
                  return;
-@@ -8268,7 +8335,8 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
+@@ -8268,7 +8366,8 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
      else if (version < 400) {
          bool needfindFunction400 = extensionTurnedOn(E_GL_ARB_gpu_shader_fp64)
                                    || extensionTurnedOn(E_GL_ARB_gpu_shader5)
@@ -1145,7 +1197,7 @@ index 99771e1..1495406 100644
          function = needfindFunction400 ? findFunction400(loc, call, builtIn) : findFunction120(loc, call, builtIn);
      }
      else if (explicitTypesEnabled)
-@@ -8948,14 +9016,56 @@ static void ForEachOpaque(const TType& type, const TString& path, Function callb
+@@ -8948,14 +9047,56 @@ static void ForEachOpaque(const TType& type, const TString& path, Function callb
      recursion(type, path, false, recursion);
  }
  
@@ -1204,7 +1256,7 @@ index 99771e1..1495406 100644
                        TArraySizes arraySizes = {};
                        if (type.getArraySizes()) arraySizes = *type.getArraySizes();
                        TTypeParameters typeParameters = {};
-@@ -8979,11 +9089,148 @@ void TParseContext::vkRelaxedRemapUniformMembers(const TSourceLoc& loc, const TP
+@@ -8979,11 +9120,148 @@ void TParseContext::vkRelaxedRemapUniformMembers(const TSourceLoc& loc, const TP
                        memberType.qualifier.storage = publicType.qualifier.storage;
                        memberType.shaderQualifiers = publicType.shaderQualifiers;
  
@@ -1354,7 +1406,7 @@ index 99771e1..1495406 100644
  void TParseContext::vkRelaxedRemapFunctionParameter(TFunction* function, TParameter& param, std::vector<int>* newParams)
  {
      function->addParameter(param);
-@@ -9062,6 +9309,19 @@ struct AccessChainTraverser : public TIntermTraverser {
+@@ -9062,6 +9340,19 @@ struct AccessChainTraverser : public TIntermTraverser {
  
  TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc, TFunction* function, TIntermTyped* intermTyped)
  {
@@ -1374,7 +1426,7 @@ index 99771e1..1495406 100644
      AccessChainTraverser accessChainTraverser{};
      intermTyped->traverse(&accessChainTraverser);
  
-@@ -9084,10 +9344,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9084,10 +9375,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
      {
          TIntermNode* remappedArgument = intermTyped;
          {
@@ -1388,7 +1440,7 @@ index 99771e1..1495406 100644
              else
              {
                  TVariable* variable = new TVariable(param.name, *param.type);
-@@ -9116,10 +9378,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9116,10 +9409,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
          for (int paramIndex : newParams)
          {
              TParameter& newParam = function->operator[](paramIndex);
@@ -1402,7 +1454,7 @@ index 99771e1..1495406 100644
              else
              {
                  TVariable* variable = new TVariable(newParam.name, *newParam.type);
-@@ -9133,12 +9397,27 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9133,12 +9428,27 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
      }
  }
  
@@ -1431,7 +1483,7 @@ index 99771e1..1495406 100644
      AccessChainTraverser traverser{};
      base.traverse(&traverser);
      if (!traverser.path.empty())
-@@ -10411,6 +10690,32 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10411,6 +10721,32 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
          memberQualifier.storage = currentBlockQualifier.storage;
          globalQualifierFixCheck(memberLoc, memberQualifier);
@@ -1464,7 +1516,7 @@ index 99771e1..1495406 100644
          inheritMemoryQualifiers(currentBlockQualifier, memberQualifier);
          if (currentBlockQualifier.perPrimitiveNV)
              memberQualifier.perPrimitiveNV = currentBlockQualifier.perPrimitiveNV;
-@@ -10527,8 +10832,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10527,8 +10863,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              switch (currentBlockQualifier.storage) {
              case EvqVaryingIn:
              case EvqVaryingOut:
@@ -1475,7 +1527,7 @@ index 99771e1..1495406 100644
                  profileRequires(memberLoc, EEsProfile, 320, Num_AEP_shader_io_blocks, AEP_shader_io_blocks, feature);
                  memberWithLocation = true;
                  break;
-@@ -10557,6 +10862,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10557,6 +10893,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          memberQualifier = newMemberQualification;
      }
  
@@ -1498,7 +1550,7 @@ index 99771e1..1495406 100644
      layoutMemberLocationArrayCheck(loc, memberWithLocation, arraySizes);
  
      // Ensure that the block has an XfbBuffer assigned. This is needed
-@@ -10571,6 +10892,25 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10571,6 +10923,25 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
  
      // Process the members
      fixBlockLocations(loc, currentBlockQualifier, typeList, memberWithLocation, memberWithoutLocation);
@@ -1524,7 +1576,7 @@ index 99771e1..1495406 100644
      fixXfbOffsets(currentBlockQualifier, typeList);
      fixBlockUniformOffsets(currentBlockQualifier, typeList);
      fixBlockUniformLayoutMatrix(currentBlockQualifier, &typeList, nullptr);
-@@ -10721,8 +11061,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
+@@ -10721,8 +11092,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
              requireExtensions(loc, 1, &E_GL_EXT_scalar_block_layout, "std430 requires the buffer storage qualifier");
          break;
      case EvqBuffer:
@@ -1535,7 +1587,7 @@ index 99771e1..1495406 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "buffer block");
          break;
      case EvqVaryingIn:
-@@ -10953,7 +11293,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
+@@ -10953,7 +11324,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
  
              // GLSL: "It is a compile-time error to specify an offset that is smaller than the offset of the previous
              // member in the block or that lies within the previous member of the block"
@@ -1547,7 +1599,7 @@ index 99771e1..1495406 100644
                      error(memberLoc, "cannot lie in previous members", "offset", "");
  
 diff --git a/glslang/MachineIndependent/ParseHelper.h b/glslang/MachineIndependent/ParseHelper.h
-index d1d322b..bc896bb 100644
+index d1d322b..be61032 100644
 --- a/glslang/MachineIndependent/ParseHelper.h
 +++ b/glslang/MachineIndependent/ParseHelper.h
 @@ -373,6 +373,16 @@ public:
@@ -1567,6 +1619,18 @@ index d1d322b..bc896bb 100644
  
      void assignError(const TSourceLoc&, const char* op, TString left, TString right);
      void unaryOpError(const TSourceLoc&, const char* op, TString operand);
+@@ -622,6 +632,11 @@ protected:
+     //    array-sizing declarations
+     //
+     TVector<TSymbol*> ioArraySymbolResizeList;
++
++    // Built-in blocks redeclared in this stage through redeclareBuiltinBlock(), keyed by block
++    // name and storage qualifier ("gl_PerVertex/out"). A member of such a block cannot be
++    // redeclared again outside the block redeclaration.
++    TSet<TString> redeclaredBuiltinBlocks;
+ };
+ 
+ } // end namespace glslang
 diff --git a/glslang/MachineIndependent/ShaderLang.cpp b/glslang/MachineIndependent/ShaderLang.cpp
 index 7a0433c..f60eb1d 100644
 --- a/glslang/MachineIndependent/ShaderLang.cpp
@@ -1694,7 +1758,7 @@ index bb17dc9..6bbe36a 100644
  const int Num_AEP_primitive_bounding_box = sizeof(AEP_primitive_bounding_box)/sizeof(AEP_primitive_bounding_box[0]);
  
 diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
-index 0879fa7..4b1a0e2 100644
+index 0879fa7..acf59ea 100644
 --- a/glslang/MachineIndependent/linkValidate.cpp
 +++ b/glslang/MachineIndependent/linkValidate.cpp
 @@ -578,8 +578,31 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
@@ -1731,7 +1795,47 @@ index 0879fa7..4b1a0e2 100644
  
      // The GLSL specification requires that at least one compilation unit
      // must declare the vertex spacing layout, but not all units need to do so.
-@@ -2035,31 +2058,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -1135,9 +1158,11 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
+         if (language == EShLangGeometry && unitStage == EShLangGeometry)
+         {
+             TIntermSymbol* unitSymbol = unitLinkerObjects[unitLinkObj]->getAsSymbolNode();
++            // Only PROVIDED sizes (sized arrays and the layout) must match; a size implied by static
++            // usage in a unit that declares no input layout need only fit the primitive's vertex count.
+             if (unitSymbol->isArray() && unitSymbol->getQualifier().storage == EvqVaryingIn && unitSymbol->getQualifier().builtIn == EbvNone)
+                 if ((unitSymbol->getArraySizes()->isImplicitlySized() &&
+-                        unitSymbol->getArraySizes()->getImplicitSize() != TQualifier::mapGeometryToSize(getInputPrimitive())) ||
++                        unitSymbol->getArraySizes()->getImplicitSize() > TQualifier::mapGeometryToSize(getInputPrimitive())) ||
+                     (! unitSymbol->getArraySizes()->isImplicitlySized() &&
+                         unitSymbol->getArraySizes()->getDimSize(0) != TQualifier::mapGeometryToSize(getInputPrimitive())))
+                     error(infoSink, "Not all array sizes match across all geometry shaders in the program");
+@@ -1682,6 +1707,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+             error(infoSink, "At least one shader must specify an output layout primitive");
+         if (vertices == TQualifier::layoutNotSet)
+             error(infoSink, "At least one shader must specify a layout(max_vertices = value)");
++        // A user input array whose unit declared no input layout is still implicitly sized here;
++        // it must fit the primitive and takes the primitive's vertex count (an unsized array that
++        // survives linking would become a runtime array, which a geometry input cannot be).
++        if (inputPrimitive != ElgNone && treeRoot != nullptr) {
++            const int primitiveSize = TQualifier::mapGeometryToSize(inputPrimitive);
++            TIntermSequence& linkerObjects = findLinkerObjects()->getSequence();
++            for (std::size_t i = 0; i < linkerObjects.size(); ++i) {
++                TIntermSymbol* symbol = linkerObjects[i]->getAsSymbolNode();
++                if (symbol == nullptr || ! symbol->isArray())
++                    continue;
++                TType& type = symbol->getWritableType();
++                if (type.getQualifier().storage != EvqVaryingIn || type.getQualifier().builtIn != EbvNone ||
++                    ! type.getArraySizes()->isImplicitlySized() || type.isSizedArray())
++                    continue;
++                if (type.getArraySizes()->getImplicitSize() > primitiveSize)
++                    error(infoSink, "Not all array sizes match across all geometry shaders in the program");
++                else
++                    type.changeOuterArraySize(primitiveSize);
++            }
++        }
+         break;
+     case EShLangFragment:
+         // for GL_ARB_post_depth_coverage, EarlyFragmentTest is set automatically in
+@@ -2035,31 +2080,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
              usedIoRT[set].push_back(range);
          return collision;
      }
@@ -1795,7 +1899,7 @@ index 0879fa7..4b1a0e2 100644
          }
          return collision;
      }
-@@ -2083,7 +2118,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2083,7 +2140,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
      TIoRange range(locationRange, componentRange, basicTy, qualifier.hasIndex() ? qualifier.getIndex() : 0, qualifier.centroid, qualifier.smooth, qualifier.flat, qualifier.sample, qualifier.patch);
  
      // check for collisions, except for vertex inputs on desktop targeting OpenGL
