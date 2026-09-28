@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 28 Sep 2026 05:19:17 -0700
+Subject: [PATCH 34/34] Require sized block arrays and refuse deprecated member
+ qualifiers
+
+A uniform or shader storage block array names as many buffer bindings
+as it has elements, so the language requires its size; the array-size
+check admitted an unsized outer dimension, which Vulkan uses for
+runtime descriptor arrays, and a GL client saw `uniform B { ... } b[];`
+accepted. The declaration now reports the missing size unless the
+extension that provides runtime descriptor arrays is enabled.
+
+The deprecated attribute and varying qualifiers are not allowed on a
+block member. The grammar mapped them to the stage's plain input or
+output storage, so a member written with `varying` matched the block's
+storage and passed. The qualifier now remembers that a deprecated
+keyword produced it, the merge of qualifiers keeps that mark, and a
+block member carrying it is an error.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/Include/Types.h                    |  2 ++
+ glslang/MachineIndependent/ParseHelper.cpp | 11 +++++++++++
+ glslang/MachineIndependent/glslang.y       |  2 ++
+ glslang/MachineIndependent/glslang_tab.cpp |  2 ++
+ 4 files changed, 17 insertions(+)
+
+diff --git a/glslang/Include/Types.h b/glslang/Include/Types.h
+index dbf93f3..86596e9 100644
+--- a/glslang/Include/Types.h
++++ b/glslang/Include/Types.h
+@@ -514,6 +514,7 @@ public:
+         makeTemporary();
+         declaredBuiltIn = EbvNone;
+         noContraction = false;
++        deprecatedStorage = false;
+         nullInit = false;
+         spirvByReference = false;
+         spirvLiteral = false;
+@@ -586,6 +587,7 @@ public:
+     static_assert(EbvLast < 256, "need to increase size of TBuiltInVariable bitfields!");
+     TPrecisionQualifier precision : 3;
+     bool invariant    : 1; // require canonical treatment for cross-shader invariance
++    bool deprecatedStorage : 1; // the storage came from the deprecated 'attribute' or 'varying' keyword
+     bool centroid     : 1;
+     bool smooth       : 1;
+     bool flat         : 1;
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 18ca337..5a98567 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -5278,6 +5278,8 @@ void TParseContext::mergeQualifiers(const TSourceLoc& loc, TQualifier& dst, cons
+     else if (src.storage != EvqTemporary &&
+              src.storage != EvqGlobal)
+         error(loc, "too many storage qualifiers", GetStorageQualifierString(src.storage), "");
++    if (src.deprecatedStorage)
++        dst.deprecatedStorage = true;
+ 
+     // Precision qualifiers
+     if (! force && src.precision != EpqNone && dst.precision != EpqNone)
+@@ -10707,6 +10709,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+     blockQualifierCheck(loc, currentBlockQualifier, instanceName != nullptr);
+     if (arraySizes != nullptr) {
+         arraySizesCheck(loc, currentBlockQualifier, arraySizes, nullptr, false);
++        // a uniform or shader storage block array names as many buffer bindings as it has elements, so it declares its size;
++        // an unsized outer dimension is a runtime descriptor array, which needs the extension that provides them
++        if (! arraySizes->isSized() && (currentBlockQualifier.storage == EvqUniform || currentBlockQualifier.storage == EvqBuffer) &&
++            ! extensionTurnedOn(E_GL_EXT_nonuniform_qualifier))
++            error(loc, currentBlockQualifier.storage == EvqUniform ? "uniform block array declarations must specify an array size"
++                                                                    : "shader storage block array declarations must specify an array size", "[]", "");
+         arrayOfArrayVersionCheck(loc, arraySizes);
+         if (arraySizes->getNumDims() > 1)
+             requireProfile(loc, ~EEsProfile, "array-of-array of block");
+@@ -10719,6 +10727,9 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+         const TSourceLoc& memberLoc = typeList[member].loc;
+         if (memberQualifier.storage != EvqTemporary && memberQualifier.storage != EvqGlobal && memberQualifier.storage != currentBlockQualifier.storage)
+             error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
++        // the deprecated 'attribute' and 'varying' keywords are not allowed on a block member, even where they name the block's storage
++        if (memberQualifier.deprecatedStorage)
++            error(memberLoc, "deprecated storage qualifier not allowed on a block member", memberType.getFieldName().c_str(), "");
+         memberQualifier.storage = currentBlockQualifier.storage;
+         globalQualifierFixCheck(memberLoc, memberQualifier);
+         // APPGL: the "must be qualified as flat" rule at globalQualifierTypeCheck()
+diff --git a/glslang/MachineIndependent/glslang.y b/glslang/MachineIndependent/glslang.y
+index dc06aac..84961a1 100644
+--- a/glslang/MachineIndependent/glslang.y
++++ b/glslang/MachineIndependent/glslang.y
+@@ -1511,6 +1511,7 @@ storage_qualifier
+ 
+         $$.init($1.loc);
+         $$.qualifier.storage = EvqVaryingIn;
++        $$.qualifier.deprecatedStorage = true;
+     }
+     | VARYING {
+         parseContext.checkDeprecated($1.loc, ENoProfile, 130, "varying");
+@@ -1525,6 +1526,7 @@ storage_qualifier
+             $$.qualifier.storage = EvqVaryingOut;
+         else
+             $$.qualifier.storage = EvqVaryingIn;
++        $$.qualifier.deprecatedStorage = true;
+     }
+     | PATCH {
+         parseContext.globalCheck($1.loc, "patch");
+diff --git a/glslang/MachineIndependent/glslang_tab.cpp b/glslang/MachineIndependent/glslang_tab.cpp
+index 8b56f4d..508e2ce 100644
+--- a/glslang/MachineIndependent/glslang_tab.cpp
++++ b/glslang/MachineIndependent/glslang_tab.cpp
+@@ -7357,6 +7357,7 @@ yyreduce:
+ 
+         (yyval.interm.type).init((yyvsp[0].lex).loc);
+         (yyval.interm.type).qualifier.storage = EvqVaryingIn;
++        (yyval.interm.type).qualifier.deprecatedStorage = true;
+     }
+ #line 7362 "MachineIndependent/glslang_tab.cpp"
+     break;
+@@ -7376,6 +7377,7 @@ yyreduce:
+             (yyval.interm.type).qualifier.storage = EvqVaryingOut;
+         else
+             (yyval.interm.type).qualifier.storage = EvqVaryingIn;
++        (yyval.interm.type).qualifier.deprecatedStorage = true;
+     }
+ #line 7381 "MachineIndependent/glslang_tab.cpp"
+     break;
+-- 
+2.50.1 (Apple Git-155)
+
