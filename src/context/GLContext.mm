@@ -29495,6 +29495,27 @@ struct GLContext::Impl {
         return true;
     }
 
+    // A CPU-side write to part of a depth/stencil level (a scissored clear,
+    // glDrawPixels, a CPU copy) lands in the native shadow, which is then
+    // uploaded whole, so the shadow must hold the level's current contents
+    // first. When the GPU owns the truth, land any deferred clear and pull
+    // the level back. Returns false when the level could not be pulled
+    // (multisample, or a format the readback cannot express); the caller
+    // then writes over whatever the shadow holds, as before.
+    bool primeDepthStencilShadowFromMetal(GLTextureObject& texture, GLint level) {
+        if (texture.depthStencilShadowAuthoritative ||
+            texture.metalTexture == nullptr) {
+            return true;
+        }
+        if (frameGraph != nullptr &&
+            frameGraph->materializePendingFboClearsForTexture(
+                texture.metalTexture)) {
+            frameGraph->flushForReadback();
+        }
+        return syncDepthStencilTextureLevelNativeFromMetal(
+            texture, level, true, true);
+    }
+
     std::size_t nativeShadowOffset(const GLTextureImageLevel& image,
                                    GLsizei width,
                                    GLsizei height,
@@ -29713,6 +29734,11 @@ struct GLContext::Impl {
                         return true;
                     }
                 }
+                if (minX > 0 || minY > 0 || maxX < width || maxY < height ||
+                    firstLayer > 0 || lastLayer < layerCount) {
+                    (void)primeDepthStencilShadowFromMetal(
+                        *texture, attachment.level);
+                }
                 const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
                 for (GLsizei layerIndex = firstLayer;
                      layerIndex < lastLayer; ++layerIndex) {
@@ -29754,6 +29780,10 @@ struct GLContext::Impl {
                     lastLayer > layerCount) {
                     return false;
                 }
+                // Filling only the depth bytes cannot make the shadow the
+                // truth for a format whose stencil bytes the GPU owns.
+                const bool shadowWasAuthoritative =
+                    texture->depthStencilShadowAuthoritative != 0;
                 if (ensureDepthStencilNativeShadow(
                         image, width, height, layerCount)) {
                     for (GLsizei layerIndex = firstLayer;
@@ -29767,7 +29797,9 @@ struct GLContext::Impl {
                             }
                         }
                     }
-                    texture->depthStencilShadowAuthoritative = true;
+                    texture->depthStencilShadowAuthoritative =
+                        shadowWasAuthoritative ||
+                        !isStencilFormat(image.desc.internalFormat);
                 } else {
                     texture->depthStencilShadowAuthoritative = false;
                 }
@@ -29953,6 +29985,11 @@ struct GLContext::Impl {
                     if (minX >= maxX || minY >= maxY) {
                         return true;
                     }
+                }
+                if (minX > 0 || minY > 0 || maxX < width || maxY < height ||
+                    firstLayer > 0 || lastLayer < layerCount) {
+                    (void)primeDepthStencilShadowFromMetal(
+                        *texture, attachment.level);
                 }
                 const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
                 const std::uint8_t stencil =
@@ -32565,6 +32602,11 @@ struct GLContext::Impl {
                     image, destWidth, destHeight, layerCount)) {
                 return false;
             }
+            if (x > 0 || y > 0 || x + width < destWidth ||
+                y + height < destHeight || layerCount > 1) {
+                (void)primeDepthStencilShadowFromMetal(
+                    *texture, attachment.level);
+            }
             const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
             for (GLsizei row = 0; row < height; ++row) {
                 for (GLsizei col = 0; col < width; ++col) {
@@ -32660,6 +32702,11 @@ struct GLContext::Impl {
                 !ensureDepthStencilNativeShadow(
                     image, destWidth, destHeight, layerCount)) {
                 return false;
+            }
+            if (x > 0 || y > 0 || x + width < destWidth ||
+                y + height < destHeight || layerCount > 1) {
+                (void)primeDepthStencilShadowFromMetal(
+                    *texture, attachment.level);
             }
             const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
             for (GLsizei row = 0; row < height; ++row) {
