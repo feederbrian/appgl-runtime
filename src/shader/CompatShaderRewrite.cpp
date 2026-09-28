@@ -74,6 +74,42 @@ void replaceIdentifier(std::string& src,
     }
 }
 
+// Like replaceIdentifier, but only for occurrences at global scope: a keyword
+// inside braces (an interface block body, a function body) is left for the
+// front end to judge. Brace depth is read from the comment- and string-masked
+// text so braces in comments and literals do not count.
+void replaceIdentifierAtGlobalScope(std::string& src,
+                                    std::string_view from,
+                                    std::string_view to) {
+    const std::string masked = maskCommentsAndStrings(src);
+    std::string out;
+    out.reserve(src.size());
+    int depth = 0;
+    std::size_t pos = 0;
+    while (pos < src.size()) {
+        const char c = masked[pos];
+        if (c == '{') {
+            ++depth;
+        } else if (c == '}') {
+            if (depth > 0) {
+                --depth;
+            }
+        } else if (depth == 0 && masked.compare(pos, from.size(), from) == 0) {
+            const bool leftOk = (pos == 0) || !isIdentChar(masked[pos - 1]);
+            const std::size_t end = pos + from.size();
+            const bool rightOk = (end >= masked.size()) || !isIdentChar(masked[end]);
+            if (leftOk && rightOk) {
+                out.append(to);
+                pos = end;
+                continue;
+            }
+        }
+        out.push_back(src[pos]);
+        ++pos;
+    }
+    src = std::move(out);
+}
+
 bool replaceFunctionIdentifier(std::string& src,
                                std::string_view from,
                                std::string_view to) {
@@ -5395,10 +5431,12 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         stripPerVertexBlockMember(result.source, "gl_TexCoord");
     }
     if (legacy.hadVarying) {
+        // Only at global scope: a `varying` on an interface block member is
+        // not allowed, and stays for the front end to refuse.
         if (isVertex) {
-            replaceIdentifier(result.source, "varying", "out");
+            replaceIdentifierAtGlobalScope(result.source, "varying", "out");
         } else if (isFragment) {
-            replaceIdentifier(result.source, "varying", "in");
+            replaceIdentifierAtGlobalScope(result.source, "varying", "in");
         }
     }
     if (legacy.attrVertex) {
