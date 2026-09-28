@@ -1781,10 +1781,18 @@ index bb17dc9..6bbe36a 100644
  const int Num_AEP_primitive_bounding_box = sizeof(AEP_primitive_bounding_box)/sizeof(AEP_primitive_bounding_box[0]);
  
 diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
-index 0879fa7..49270d1 100644
+index 0879fa7..2c2d425 100644
 --- a/glslang/MachineIndependent/linkValidate.cpp
 +++ b/glslang/MachineIndependent/linkValidate.cpp
-@@ -514,6 +514,8 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
+@@ -97,6 +97,7 @@ void TIntermediate::warn(TInfoSink& infoSink, const TSourceLoc* loc, EShMessages
+ //
+ void TIntermediate::merge(TInfoSink& infoSink, TIntermediate& unit)
+ {
++    ++mergedUnitCount;
+     mergeCallGraphs(infoSink, unit);
+     mergeModes(infoSink, unit);
+     mergeTrees(infoSink, unit);
+@@ -514,6 +515,8 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
          version = std::max(version, unit.version);
          requestedExtensions.insert(unit.requestedExtensions.begin(), unit.requestedExtensions.end());
      }
@@ -1793,7 +1801,7 @@ index 0879fa7..49270d1 100644
  
      MERGE_MAX(spvVersion.spv);
      MERGE_MAX(spvVersion.vulkanGlsl);
-@@ -578,8 +580,31 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
+@@ -578,8 +581,31 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
      else if (unit.outputPrimitive != ElgNone && outputPrimitive != unit.outputPrimitive)
          error(infoSink, "Contradictory output layout primitives");
  
@@ -1827,7 +1835,7 @@ index 0879fa7..49270d1 100644
  
      // The GLSL specification requires that at least one compilation unit
      // must declare the vertex spacing layout, but not all units need to do so.
-@@ -1135,9 +1160,11 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
+@@ -1135,9 +1161,11 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
          if (language == EShLangGeometry && unitStage == EShLangGeometry)
          {
              TIntermSymbol* unitSymbol = unitLinkerObjects[unitLinkObj]->getAsSymbolNode();
@@ -1840,7 +1848,7 @@ index 0879fa7..49270d1 100644
                      (! unitSymbol->getArraySizes()->isImplicitlySized() &&
                          unitSymbol->getArraySizes()->getDimSize(0) != TQualifier::mapGeometryToSize(getInputPrimitive())))
                      error(infoSink, "Not all array sizes match across all geometry shaders in the program");
-@@ -1682,6 +1709,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+@@ -1682,6 +1710,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
              error(infoSink, "At least one shader must specify an output layout primitive");
          if (vertices == TQualifier::layoutNotSet)
              error(infoSink, "At least one shader must specify a layout(max_vertices = value)");
@@ -1867,7 +1875,7 @@ index 0879fa7..49270d1 100644
          break;
      case EShLangFragment:
          // for GL_ARB_post_depth_coverage, EarlyFragmentTest is set automatically in
-@@ -1815,6 +1862,145 @@ void TIntermediate::checkCallGraphCycles(TInfoSink& infoSink)
+@@ -1815,6 +1863,149 @@ void TIntermediate::checkCallGraphCycles(TInfoSink& infoSink)
      } while (newRoot);  // redundant loop check; should always exit via the 'break' above
  }
  
@@ -1881,6 +1889,10 @@ index 0879fa7..49270d1 100644
 +{
 +    const size_t paren = call.callee.find('(');
 +    if (paren == TString::npos)
++        return -1;
++    // Only a link of several units resolves across them: a single unit that calls a body-less prototype
++    // keeps the missing body (the client may compile each unit alone before linking the stage's units).
++    if (mergedUnitCount == 0)
 +        return -1;
 +    // GLSL 1.10 has no implicit conversions: a source the client declared at 1.10 keeps the exact rule
 +    // even when the client rewrote it to a later version before compiling.
@@ -2013,7 +2025,7 @@ index 0879fa7..49270d1 100644
  //
  // See which functions are reachable from the entry point and which have bodies.
  // Reachable ones with missing bodies are errors.
-@@ -1871,9 +2057,12 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
+@@ -1871,9 +2062,12 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
          }
      } while (changed);
  
@@ -2027,7 +2039,7 @@ index 0879fa7..49270d1 100644
              if (call->calleeBodyPosition == -1) {
                  error(infoSink, "No function definition (body) found: ");
                  infoSink.info << "    " << call->callee << "\n";
-@@ -2035,31 +2224,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2035,31 +2229,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
              usedIoRT[set].push_back(range);
          return collision;
      }
@@ -2091,7 +2103,7 @@ index 0879fa7..49270d1 100644
          }
          return collision;
      }
-@@ -2083,7 +2284,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2083,7 +2289,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
      TIoRange range(locationRange, componentRange, basicTy, qualifier.hasIndex() ? qualifier.getIndex() : 0, qualifier.centroid, qualifier.smooth, qualifier.flat, qualifier.sample, qualifier.patch);
  
      // check for collisions, except for vertex inputs on desktop targeting OpenGL
@@ -2105,7 +2117,7 @@ index 0879fa7..49270d1 100644
  
      if (collision < 0)
 diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
-index 209a724..96d425b 100644
+index 209a724..1356067 100644
 --- a/glslang/MachineIndependent/localintermediate.h
 +++ b/glslang/MachineIndependent/localintermediate.h
 @@ -394,6 +394,11 @@ public:
@@ -2164,11 +2176,12 @@ index 209a724..96d425b 100644
      void inOutLocationCheck(TInfoSink&);
      void sharedBlockCheck(TInfoSink&);
      bool userOutputUsed() const;
-@@ -1225,9 +1253,12 @@ protected:
+@@ -1225,9 +1253,13 @@ protected:
  
      EProfile profile;                           // source profile
      int version;                                // source version
 +    int sourceVersion = 0;                      // the client's pre-rewrite source version, 0 when unknown
++    int mergedUnitCount = 0;                    // how many other units were merged into this one
      SpvVersion spvVersion;
      TIntermNode* treeRoot;
      std::set<std::string> requestedExtensions;  // cumulation of all enabled or required extensions; not connected to what subset of the shader used them
@@ -2177,7 +2190,7 @@ index 209a724..96d425b 100644
      MustBeAssigned<TBuiltInResource> resources;
      int numEntryPoints;
      int numErrors;
-@@ -1266,6 +1297,9 @@ protected:
+@@ -1266,6 +1298,9 @@ protected:
      bool pixelCenterInteger;
      bool originUpperLeft;
      bool texCoordBuiltinRedeclared;
