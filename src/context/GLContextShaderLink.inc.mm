@@ -7816,6 +7816,7 @@ bool GLContext::linkProgram(GLuint program) {
         // the padded one (main may sit in any of them); each takes the same
         // source rewrites the same-stage link applies.
         std::vector<std::string> producerCompanions;
+        int declaredProducerSourceVersion = glslDeclaredSourceVersion(producer->source);
         {
             const std::vector<GLShaderObject*>& producerUnits =
                 producerStage == GL_GEOMETRY_SHADER ? geometryShaderObjects
@@ -7825,6 +7826,8 @@ bool GLContext::linkProgram(GLuint program) {
                 if (unit == nullptr || unit == producer || unit->isSpirvBinary) {
                     continue;
                 }
+                declaredProducerSourceVersion = std::min(
+                    declaredProducerSourceVersion, glslDeclaredSourceVersion(unit->source));
                 CompatShaderRewriteResult unitRewrite =
                     rewriteCompatShader(unit->source, producerStage);
                 std::string unitSource =
@@ -7965,7 +7968,8 @@ bool GLContext::linkProgram(GLuint program) {
             producerSources.push_back(std::move(companion));
         }
         LinkedStagePairSpirv linkedPair = translator.compileGLSLStagePair(
-            producerSources, producerStage, fragmentLinkSource, 330, &compileLog);
+            producerSources, producerStage, fragmentLinkSource, 330, &compileLog,
+            declaredProducerSourceVersion);
         if (!linkedPair.linkSucceeded) {
             programObject->linkLog =
                 "compatibility color final-producer padding failed";
@@ -8190,10 +8194,14 @@ bool GLContext::linkProgram(GLuint program) {
         std::vector<std::string> sources;
         sources.reserve(stageObjects.size());
         std::string linkedSource;
+        int declaredSourceVersion = 0;
         for (const GLShaderObject* shader : stageObjects) {
             if (shader == nullptr) {
                 continue;
             }
+            const int declared = glslDeclaredSourceVersion(shader->source);
+            declaredSourceVersion = declaredSourceVersion == 0
+                ? declared : std::min(declaredSourceVersion, declared);
             CompatShaderRewriteResult rewrite =
                 rewriteCompatShader(shader->source, stage);
             std::string source = rewrite.didRewrite ? rewrite.source : shader->source;
@@ -8214,7 +8222,8 @@ bool GLContext::linkProgram(GLuint program) {
         }
         std::string linkedLog;
         std::vector<std::uint32_t> linkedSpirv =
-            translator.compileGLSLStageProgram(sources, stage, 330, &linkedLog);
+            translator.compileGLSLStageProgram(sources, stage, 330, &linkedLog,
+                                               declaredSourceVersion);
         if (linkedSpirv.empty()) {
             programObject->linkLog = std::string(stageName) +
                 " same-stage link failed";
@@ -10049,8 +10058,12 @@ bool GLContext::linkProgram(GLuint program) {
                 computeSpirvData == nullptr || computeSpirvWords == 0) {
                 std::vector<std::string> computeSources;
                 computeSources.reserve(computeShaderObjects.size());
+                int declaredComputeSourceVersion = 0;
                 for (const GLShaderObject* shader : computeShaderObjects) {
                     if (shader != nullptr) {
+                        const int declared = glslDeclaredSourceVersion(shader->source);
+                        declaredComputeSourceVersion = declaredComputeSourceVersion == 0
+                            ? declared : std::min(declaredComputeSourceVersion, declared);
                         // Each unit takes the source rewrites a single compute
                         // shader receives at compile time (the compatibility
                         // rewrite lifts a GLSL 3.30 kernel declared under
@@ -10075,7 +10088,8 @@ bool GLContext::linkProgram(GLuint program) {
                     }
                 }
                 linkedComputeSpirv = translator.compileGLSLStageProgram(
-                    computeSources, GL_COMPUTE_SHADER, 330, &linkedComputeLog);
+                    computeSources, GL_COMPUTE_SHADER, 330, &linkedComputeLog,
+                    declaredComputeSourceVersion);
                 if (linkedComputeSpirv.empty()) {
                     bindings = savedBindings;
                     programObject->linkLog = linkedComputeLog.empty()

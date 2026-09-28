@@ -10210,6 +10210,11 @@ bool isBlockLayoutOverrideQualifier(const std::string& name) {
 
 }  // namespace
 
+int glslDeclaredSourceVersion(std::string_view source)
+{
+    return glslSourceVersion(stripGlslCommentsForScan(source)).number;
+}
+
 LayoutQualifierFormResult validateLayoutQualifierDeclarationForm(
     std::string_view source)
 {
@@ -10735,7 +10740,7 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source
 
 std::vector<std::uint32_t> ShaderTranslator::compileGLSLStageProgram(
     const std::vector<std::string>& sources, GLenum stage, int version,
-    std::string* log) const {
+    std::string* log, int sourceVersion) const {
     if (sources.empty()) {
         if (log != nullptr) {
             *log = "no GLSL sources supplied";
@@ -10774,6 +10779,9 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSLStageProgram(
         shader->setEnvTarget(glslang::EShTargetSpv,
                              glslang::EShTargetSpv_1_0);
         shader->setEnvInputVulkanRulesRelaxed();
+        if (sourceVersion != 0) {
+            shader->setSourceVersion(sourceVersion);
+        }
         appglApplyExtensionSets(*shader, std::string_view(sourcePtrs[i], static_cast<std::size_t>(sourceLens[i])));
         shader->setAutoMapLocations(true);
         shader->setAutoMapBindings(true);
@@ -10941,7 +10949,8 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
 
 LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     const std::vector<std::string>& producerSources, GLenum producerStage,
-    std::string_view fragmentSource, int version, std::string* log) const {
+    std::string_view fragmentSource, int version, std::string* log,
+    int sourceVersion) const {
     LinkedStagePairSpirv result;
     if (producerSources.empty()) {
         if (log != nullptr) {
@@ -11010,6 +11019,9 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
         producerShader->setEnvTarget(
             glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
         producerShader->setEnvInputVulkanRulesRelaxed();
+        if (sourceVersion != 0) {
+            producerShader->setSourceVersion(sourceVersion);
+        }
         producerShader->setAutoMapLocations(true);
         producerShader->setAutoMapBindings(true);
         producerShader->setGlobalUniformBlockName("_DefaultUniforms");
@@ -15401,7 +15413,7 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
 
 std::vector<std::uint32_t> ShaderTranslator::compileGLSLStageProgram(
     const std::vector<std::string>& sources, GLenum stage, int version,
-    std::string* log) const {
+    std::string* log, int sourceVersion) const {
     (void)sources;
     (void)stage;
     (void)version;

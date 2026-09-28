@@ -1645,10 +1645,20 @@ index d1d322b..be61032 100644
  
  } // end namespace glslang
 diff --git a/glslang/MachineIndependent/ShaderLang.cpp b/glslang/MachineIndependent/ShaderLang.cpp
-index 7a0433c..f60eb1d 100644
+index 7a0433c..6e11a22 100644
 --- a/glslang/MachineIndependent/ShaderLang.cpp
 +++ b/glslang/MachineIndependent/ShaderLang.cpp
-@@ -1816,6 +1816,10 @@ void TShader::setInvertY(bool invert)                   { intermediate->setInver
+@@ -1811,11 +1811,20 @@ void TShader::setOverrideVersion(int version)
+     overrideVersion = version;
+ }
+ 
++void TShader::setSourceVersion(int version)
++{
++    intermediate->setSourceVersion(version);
++}
++
+ void TShader::setDebugInfo(bool debugInfo)              { intermediate->setDebugInfo(debugInfo); }
+ void TShader::setInvertY(bool invert)                   { intermediate->setInvertY(invert); }
  void TShader::setDxPositionW(bool invert)               { intermediate->setDxPositionW(invert); }
  void TShader::setEnhancedMsgs()                         { intermediate->setEnhancedMsgs(); }
  void TShader::setNanMinMaxClamp(bool useNonNan)         { intermediate->setNanMinMaxClamp(useNonNan); }
@@ -1771,10 +1781,19 @@ index bb17dc9..6bbe36a 100644
  const int Num_AEP_primitive_bounding_box = sizeof(AEP_primitive_bounding_box)/sizeof(AEP_primitive_bounding_box[0]);
  
 diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
-index 0879fa7..acf59ea 100644
+index 0879fa7..49270d1 100644
 --- a/glslang/MachineIndependent/linkValidate.cpp
 +++ b/glslang/MachineIndependent/linkValidate.cpp
-@@ -578,8 +578,31 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
+@@ -514,6 +514,8 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
+         version = std::max(version, unit.version);
+         requestedExtensions.insert(unit.requestedExtensions.begin(), unit.requestedExtensions.end());
+     }
++    if (unit.sourceVersion != 0)
++        sourceVersion = sourceVersion == 0 ? unit.sourceVersion : std::min(sourceVersion, unit.sourceVersion);
+ 
+     MERGE_MAX(spvVersion.spv);
+     MERGE_MAX(spvVersion.vulkanGlsl);
+@@ -578,8 +580,31 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
      else if (unit.outputPrimitive != ElgNone && outputPrimitive != unit.outputPrimitive)
          error(infoSink, "Contradictory output layout primitives");
  
@@ -1808,7 +1827,7 @@ index 0879fa7..acf59ea 100644
  
      // The GLSL specification requires that at least one compilation unit
      // must declare the vertex spacing layout, but not all units need to do so.
-@@ -1135,9 +1158,11 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
+@@ -1135,9 +1160,11 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
          if (language == EShLangGeometry && unitStage == EShLangGeometry)
          {
              TIntermSymbol* unitSymbol = unitLinkerObjects[unitLinkObj]->getAsSymbolNode();
@@ -1821,7 +1840,7 @@ index 0879fa7..acf59ea 100644
                      (! unitSymbol->getArraySizes()->isImplicitlySized() &&
                          unitSymbol->getArraySizes()->getDimSize(0) != TQualifier::mapGeometryToSize(getInputPrimitive())))
                      error(infoSink, "Not all array sizes match across all geometry shaders in the program");
-@@ -1682,6 +1707,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+@@ -1682,6 +1709,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
              error(infoSink, "At least one shader must specify an output layout primitive");
          if (vertices == TQualifier::layoutNotSet)
              error(infoSink, "At least one shader must specify a layout(max_vertices = value)");
@@ -1848,7 +1867,167 @@ index 0879fa7..acf59ea 100644
          break;
      case EShLangFragment:
          // for GL_ARB_post_depth_coverage, EarlyFragmentTest is set automatically in
-@@ -2035,31 +2080,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -1815,6 +1862,145 @@ void TIntermediate::checkCallGraphCycles(TInfoSink& infoSink)
+     } while (newRoot);  // redundant loop check; should always exit via the 'break' above
+ }
+ 
++//
++// A call whose exact signature has no body in any unit: resolve it against the merged
++// units' definitions of that name with the language's implicit-conversion rules, rewrite
++// the call sites to the chosen body and return its position in the function sequence,
++// or -1 when nothing viable (or nothing unambiguous) exists.
++//
++int TIntermediate::resolveCrossUnitCall(TInfoSink& infoSink, TCall& call, TIntermSequence& functionSequence)
++{
++    const size_t paren = call.callee.find('(');
++    if (paren == TString::npos)
++        return -1;
++    // GLSL 1.10 has no implicit conversions: a source the client declared at 1.10 keeps the exact rule
++    // even when the client rewrote it to a later version before compiling.
++    if (sourceVersion != 0 && sourceVersion < 120)
++        return -1;
++    const TString baseName(call.callee, 0, paren + 1);   // "name(" so that "foo(" does not match "foobar("
++
++    // every call site of this signature: the argument types, and the nodes to rewrite
++    class TCallSiteFinder : public TIntermTraverser {
++    public:
++        TCallSiteFinder(const TString& n) : TIntermTraverser(true, false, false), name(n) { }
++        bool visitAggregate(TVisit, TIntermAggregate* node) override
++        {
++            if (node->getOp() == EOpFunctionCall && node->getName() == name)
++                sites.push_back(node);
++            return true;
++        }
++        const TString& name;
++        std::vector<TIntermAggregate*> sites;
++    };
++    TCallSiteFinder finder(call.callee);
++    getTreeRoot()->traverse(&finder);
++    if (finder.sites.empty())
++        return -1;
++    const TIntermSequence& args = finder.sites.front()->getSequence();
++    for (size_t p = 0; p < args.size(); ++p)
++        if (args[p]->getAsTyped() == nullptr)
++            return -1;
++
++    // can an argument of type 'from' bind to a parameter of type 'to'?
++    const auto convertible = [this](const TType& from, const TType& to) -> bool {
++        if (from == to)
++            return true;
++        if (to.getQualifier().isParamOutput())
++            return false;
++        if (from.isArray() || to.isArray() || from.isStruct() || to.isStruct() || from.isOpaque() || to.isOpaque())
++            return false;
++        if (! from.sameElementShape(to))
++            return false;
++        return canImplicitlyPromote(from.getBasicType(), to.getBasicType(), EOpFunctionCall);
++    };
++    // GL 4.00: is converting 'from' to 'to2' better than to 'to1'? (exact match, then float -> double, then -> float over -> double)
++    const auto better = [](const TType& from, const TType& to1, const TType& to2) -> bool {
++        const bool to2Exact = from.getBasicType() == to2.getBasicType();
++        const bool to1Exact = from.getBasicType() == to1.getBasicType();
++        if (to2Exact)
++            return ! to1Exact;
++        if (to1Exact)
++            return false;
++        if (from.getBasicType() == EbtFloat && to2.getBasicType() == EbtDouble && to1.getBasicType() != EbtDouble)
++            return true;
++        return to2.getBasicType() == EbtFloat && to1.getBasicType() == EbtDouble;
++    };
++    const bool rankConversions = getVersion() >= 400 || IsRequestedExtension(E_GL_ARB_gpu_shader5);
++
++    struct TCandidate { int position; TIntermAggregate* body; const TIntermSequence* params; };
++    std::vector<TCandidate> viable;
++    for (int f = 0; f < (int)functionSequence.size(); ++f) {
++        TIntermAggregate* body = functionSequence[f]->getAsAggregate();
++        if (body == nullptr || body->getOp() != EOpFunction || body->getName().compare(0, baseName.size(), baseName) != 0)
++            continue;
++        if (body->getName().compare(getEntryPointMangledName().c_str()) == 0 || body->getSequence().empty())
++            continue;
++        TIntermAggregate* paramNodes = body->getSequence()[0]->getAsAggregate();
++        if (paramNodes == nullptr || paramNodes->getOp() != EOpParameters)
++            continue;
++        const TIntermSequence& params = paramNodes->getSequence();
++        if (params.size() != args.size() || ! (body->getType() == finder.sites.front()->getType()))
++            continue;
++        bool ok = true;
++        for (size_t p = 0; p < params.size() && ok; ++p)
++            ok = params[p]->getAsTyped() != nullptr &&
++                 convertible(args[p]->getAsTyped()->getType(), params[p]->getAsTyped()->getType());
++        if (ok)
++            viable.push_back({f, body, &params});
++    }
++    if (viable.empty())
++        return -1;
++
++    // a candidate has an argument that converts better than the incumbent's
++    const auto hasBetterArgument = [&](const TCandidate& candidate, const TCandidate& incumbent) -> bool {
++        for (size_t p = 0; p < args.size(); ++p) {
++            const TType& from = args[p]->getAsTyped()->getType();
++            if (better(from, (*incumbent.params)[p]->getAsTyped()->getType(), (*candidate.params)[p]->getAsTyped()->getType()))
++                return true;
++        }
++        return false;
++    };
++    const TCandidate* best = &viable[0];
++    bool tie = viable.size() > 1 && ! rankConversions;
++    if (viable.size() > 1 && rankConversions) {
++        for (size_t i = 1; i < viable.size(); ++i)
++            if (hasBetterArgument(viable[i], *best) && ! hasBetterArgument(*best, viable[i]))
++                best = &viable[i];
++        for (size_t i = 0; i < viable.size(); ++i)
++            if (&viable[i] != best && hasBetterArgument(viable[i], *best))
++                tie = true;
++    }
++    if (tie) {
++        error(infoSink, "ambiguous best function under implicit type conversion across compilation units: ");
++        infoSink.info << "    " << call.callee << "\n";
++        return -1;
++    }
++
++    // rewrite every call site to the chosen body, wrapping the converting arguments
++    for (size_t s = 0; s < finder.sites.size(); ++s) {
++        TIntermSequence& siteArgs = finder.sites[s]->getSequence();
++        for (size_t p = 0; p < siteArgs.size() && p < best->params->size(); ++p) {
++            const TType& paramType = (*best->params)[p]->getAsTyped()->getType();
++            TIntermTyped* arg = siteArgs[p]->getAsTyped();
++            if (arg != nullptr && ! (arg->getType() == paramType)) {
++                TIntermTyped* converted = addConversion(EOpFunctionCall, paramType, arg);
++                if (converted != nullptr)
++                    siteArgs[p] = converted;
++            }
++        }
++        finder.sites[s]->setName(best->body->getName());
++    }
++    // every edge of the old signature now points at the body
++    const TString oldCallee = call.callee;
++    for (TGraph::iterator edge = callGraph.begin(); edge != callGraph.end(); ++edge) {
++        if (edge->callee == oldCallee) {
++            edge->callee = best->body->getName();
++            edge->calleeBodyPosition = best->position;
++        }
++    }
++    return best->position;
++}
++
+ //
+ // See which functions are reachable from the entry point and which have bodies.
+ // Reachable ones with missing bodies are errors.
+@@ -1871,9 +2057,12 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
+         }
+     } while (changed);
+ 
+-    // Any call-graph node set to visited but without a callee body is an error.
++    // Any call-graph node set to visited but without a callee body is an error, unless the
++    // merged units define the function under a signature the call's arguments convert to.
+     for (TGraph::iterator call = callGraph.begin(); call != callGraph.end(); ++call) {
+         if (call->visited) {
++            if (call->calleeBodyPosition == -1)
++                call->calleeBodyPosition = resolveCrossUnitCall(infoSink, *call, functionSequence);
+             if (call->calleeBodyPosition == -1) {
+                 error(infoSink, "No function definition (body) found: ");
+                 infoSink.info << "    " << call->callee << "\n";
+@@ -2035,31 +2224,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
              usedIoRT[set].push_back(range);
          return collision;
      }
@@ -1912,7 +2091,7 @@ index 0879fa7..acf59ea 100644
          }
          return collision;
      }
-@@ -2083,7 +2140,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2083,7 +2284,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
      TIoRange range(locationRange, componentRange, basicTy, qualifier.hasIndex() ? qualifier.getIndex() : 0, qualifier.centroid, qualifier.smooth, qualifier.flat, qualifier.sample, qualifier.patch);
  
      // check for collisions, except for vertex inputs on desktop targeting OpenGL
@@ -1926,10 +2105,22 @@ index 0879fa7..acf59ea 100644
  
      if (collision < 0)
 diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
-index 209a724..39f68dc 100644
+index 209a724..96d425b 100644
 --- a/glslang/MachineIndependent/localintermediate.h
 +++ b/glslang/MachineIndependent/localintermediate.h
-@@ -463,6 +463,24 @@ public:
+@@ -394,6 +394,11 @@ public:
+ 
+     int getVersion() const { return version; }
+     EProfile getProfile() const { return profile; }
++    // The version the client's source declared before any rewrite it applied (0 = unknown). A
++    // link that resolves calls across units by implicit conversion consults it, since GLSL 1.10
++    // has no implicit conversions while a rewritten source may carry a later version.
++    void setSourceVersion(int v) { sourceVersion = v; }
++    int getSourceVersion() const { return sourceVersion; }
+     void setSpv(const SpvVersion& s)
+     {
+         spvVersion = s;
+@@ -463,6 +468,24 @@ public:
      EShLanguage getStage() const { return language; }
      void addRequestedExtension(const char* extension) { requestedExtensions.insert(extension); }
      const std::set<std::string>& getRequestedExtensions() const { return requestedExtensions; }
@@ -1954,7 +2145,7 @@ index 209a724..39f68dc 100644
      bool isRayTracingStage() const {
          return language >= EShLangRayGen && language <= EShLangCallableNV;
      }
-@@ -967,6 +985,10 @@ public:
+@@ -967,6 +990,10 @@ public:
      bool getPixelCenterInteger() const { return pixelCenterInteger; }
      void setTexCoordRedeclared() { texCoordBuiltinRedeclared = true; }
      bool getTexCoordRedeclared() const { return texCoordBuiltinRedeclared; }
@@ -1965,7 +2156,19 @@ index 209a724..39f68dc 100644
      void addBlendEquation(TBlendEquationShift b) { blendEquations |= (1 << b); }
      unsigned int getBlendEquations() const { return blendEquations; }
      bool setXfbBufferStride(int buffer, unsigned stride)
-@@ -1228,6 +1250,8 @@ protected:
+@@ -1199,6 +1226,7 @@ protected:
+     void mergeErrorCheck(TInfoSink&, const TIntermSymbol&, const TIntermSymbol&);
+     void checkCallGraphCycles(TInfoSink&);
+     void checkCallGraphBodies(TInfoSink&, bool keepUncalled);
++    int resolveCrossUnitCall(TInfoSink&, TCall&, TIntermSequence& functionSequence);
+     void inOutLocationCheck(TInfoSink&);
+     void sharedBlockCheck(TInfoSink&);
+     bool userOutputUsed() const;
+@@ -1225,9 +1253,12 @@ protected:
+ 
+     EProfile profile;                           // source profile
+     int version;                                // source version
++    int sourceVersion = 0;                      // the client's pre-rewrite source version, 0 when unknown
      SpvVersion spvVersion;
      TIntermNode* treeRoot;
      std::set<std::string> requestedExtensions;  // cumulation of all enabled or required extensions; not connected to what subset of the shader used them
@@ -1974,7 +2177,7 @@ index 209a724..39f68dc 100644
      MustBeAssigned<TBuiltInResource> resources;
      int numEntryPoints;
      int numErrors;
-@@ -1266,6 +1290,9 @@ protected:
+@@ -1266,6 +1297,9 @@ protected:
      bool pixelCenterInteger;
      bool originUpperLeft;
      bool texCoordBuiltinRedeclared;
@@ -2080,10 +2283,18 @@ index 2f4a79b..3f72144 100644
                  break;
              }
 diff --git a/glslang/Public/ShaderLang.h b/glslang/Public/ShaderLang.h
-index 07e4ca5..40604f7 100644
+index 07e4ca5..aef9393 100644
 --- a/glslang/Public/ShaderLang.h
 +++ b/glslang/Public/ShaderLang.h
-@@ -508,6 +508,9 @@ public:
+@@ -481,6 +481,7 @@ public:
+     void addProcesses(const std::vector<std::string>&);
+     void setUniqueId(unsigned long long id);
+     void setOverrideVersion(int version);
++    void setSourceVersion(int version);   // the version the source declared before the client rewrote it (0 = unknown)
+     void setDebugInfo(bool debugInfo);
+ 
+     // IO resolver binding data: see comments in ShaderLang.cpp
+@@ -508,6 +509,9 @@ public:
  #endif
      void setNoStorageFormat(bool useUnknownFormat);
      void setNanMinMaxClamp(bool nanMinMaxClamp);

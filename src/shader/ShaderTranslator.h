@@ -638,6 +638,13 @@ std::string preprocessGeometrySourceForLayoutScan(std::string_view source);
 // spelled through a macro). Empty string on failure.
 std::string preprocessSourceForLayoutScan(std::string_view source);
 
+// The GLSL version a source declares (`#version N`), or 110 when it declares
+// none, as the language defines. Read from the ORIGINAL source: the
+// compatibility rewrite lifts every desktop source below 1.40 to 3.30 before
+// the front end sees it, and a link that resolves calls across units by
+// implicit conversion must still know that a 1.10 program has none.
+int glslDeclaredSourceVersion(std::string_view source);
+
 // Returns `source` unchanged when all three declarations are present;
 // otherwise returns a copy with only the MISSING ones inserted after the
 // `#version`/`#extension`/`#pragma` preamble.
@@ -716,7 +723,11 @@ public:
     void setIncludeEnvironment(const ShaderIncludeResolver* resolver,
                                std::vector<std::string> searchPaths);
     std::vector<std::uint32_t> compileGLSL(std::string_view source, GLenum stage, int version, std::string* log) const;
-    std::vector<std::uint32_t> compileGLSLStageProgram(const std::vector<std::string>& sources, GLenum stage, int version, std::string* log) const;
+    // `sourceVersion`: the smallest version the units' ORIGINAL sources declared
+    // (glslDeclaredSourceVersion), 0 when unknown; the front end keeps GLSL 1.10's
+    // exact-signature rule when it resolves a call across units.
+    std::vector<std::uint32_t> compileGLSLStageProgram(const std::vector<std::string>& sources, GLenum stage, int version, std::string* log,
+                                                       int sourceVersion = 0) const;
     std::string spirvToMSL(const std::uint32_t* spirv, std::size_t wordCount, const BindingMap& bindings, std::string* log) const;
     std::string spirvToMSL(const std::uint32_t* spirv, std::size_t wordCount, const BindingMap& bindings, std::string* log, const TranslatorOptions& options) const;
     ShaderReflection reflect(const std::uint32_t* spirv, std::size_t wordCount, const BindingMap& bindings, std::string* log) const;
@@ -755,7 +766,8 @@ public:
         GLenum producerStage,
         std::string_view fragmentSource,
         int version,
-        std::string* log) const;
+        std::string* log,
+        int sourceVersion = 0) const;
     // Link a producer stage with its consumer through the front end for
     // the verdict only: no IO mapping, no SPIR-V. Returns true when both
     // stages parse and the pair links. On a link failure `log` carries
