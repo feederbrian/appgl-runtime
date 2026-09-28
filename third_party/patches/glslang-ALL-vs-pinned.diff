@@ -863,7 +863,7 @@ index 68e57e3..49f6ae5 100644
      TConstUnionArray unionArray(1);
      unionArray[0].setDConst(d);
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..1207d58 100644
+index 99771e1..18ca337 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -1239,7 +1239,23 @@ TFunction* TParseContext::handleFunctionDeclarator(const TSourceLoc& loc, TFunct
@@ -1576,7 +1576,20 @@ index 99771e1..1207d58 100644
      fixXfbOffsets(currentBlockQualifier, typeList);
      fixBlockUniformOffsets(currentBlockQualifier, typeList);
      fixBlockUniformLayoutMatrix(currentBlockQualifier, &typeList, nullptr);
-@@ -10721,8 +11092,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
+@@ -10640,6 +11011,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+         TVariable* blockNameVar = new TVariable(blockName, blockNameType);
+         if (! symbolTable.insert(*blockNameVar)) {
+             TSymbol* existingName = symbolTable.find(*blockName);
++            // A function of this name refuses the insert too, and functions are keyed by their
++            // mangled names, so the plain-name lookup finds nothing: report the redefinition.
++            if (existingName == nullptr) {
++                error(loc, "block name cannot redefine a non-block name", blockName->c_str(), "");
++                return nullptr;
++            }
+             if (existingName->getType().getBasicType() == EbtBlock) {
+                 if (existingName->getType().getQualifier().storage == blockType.getQualifier().storage) {
+                     error(loc, "Cannot reuse block name within the same interface:", blockName->c_str(), blockType.getStorageQualifierString());
+@@ -10721,8 +11098,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
              requireExtensions(loc, 1, &E_GL_EXT_scalar_block_layout, "std430 requires the buffer storage qualifier");
          break;
      case EvqBuffer:
@@ -1587,7 +1600,7 @@ index 99771e1..1207d58 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "buffer block");
          break;
      case EvqVaryingIn:
-@@ -10953,7 +11324,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
+@@ -10953,7 +11330,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
  
              // GLSL: "It is a compile-time error to specify an offset that is smaller than the offset of the previous
              // member in the block or that lies within the previous member of the block"

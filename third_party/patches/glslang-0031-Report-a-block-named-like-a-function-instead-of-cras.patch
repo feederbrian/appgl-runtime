@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 28 Sep 2026 01:25:52 -0700
+Subject: [PATCH 31/31] Report a block named like a function instead of
+ crashing
+
+Declaring an interface block reserves its name as a variable so the
+name cannot be reused. When a function of that name already exists the
+insertion is refused by the function-name collision check, and the
+lookup that follows finds nothing, because functions are keyed by their
+mangled names; the null symbol was then dereferenced. The refusal now
+reports that a block name cannot redefine a non-block name.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 1207d58..18ca337 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -11011,6 +11011,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+         TVariable* blockNameVar = new TVariable(blockName, blockNameType);
+         if (! symbolTable.insert(*blockNameVar)) {
+             TSymbol* existingName = symbolTable.find(*blockName);
++            // A function of this name refuses the insert too, and functions are keyed by their
++            // mangled names, so the plain-name lookup finds nothing: report the redefinition.
++            if (existingName == nullptr) {
++                error(loc, "block name cannot redefine a non-block name", blockName->c_str(), "");
++                return nullptr;
++            }
+             if (existingName->getType().getBasicType() == EbtBlock) {
+                 if (existingName->getType().getQualifier().storage == blockType.getQualifier().storage) {
+                     error(loc, "Cannot reuse block name within the same interface:", blockName->c_str(), blockType.getStorageQualifierString());
+-- 
+2.50.1 (Apple Git-155)
+
