@@ -9191,8 +9191,25 @@ struct MetalFrameGraph::Impl {
             FG_TRACE(@"encodeTranslatedDraw: no vertex MSL, returning false");
             return false;
         }
+        // A compatibility topology that assembles no primitive draws nothing:
+        // fewer than four vertices of GL_QUADS or GL_QUAD_STRIP, fewer than
+        // three of GL_POLYGON. The expansion further down leaves such a
+        // stream unexpanded, and it would be drawn as a triangle list.
+        {
+            const GLsizei assembledVertices =
+                (info.indices != nullptr && info.indexCount > 0)
+                    ? info.indexCount : info.vertexCount;
+            if (((info.mode == GL_QUADS || info.mode == GL_QUAD_STRIP) &&
+                 assembledVertices < 4) ||
+                (info.mode == GL_POLYGON && assembledVertices < 3)) {
+                return true;
+            }
+        }
+        // Metal leaves the size of a point undefined when the vertex function
+        // does not write it, so the fixed size is spliced in at every size,
+        // one included.
         std::string fixedPointSizeVertexMSL;
-        if (info.mode == GL_POINTS && info.fixedPointSize > 1.0f) {
+        if (info.mode == GL_POINTS) {
             fixedPointSizeVertexMSL =
                 translatedVertexMslWithFixedPointSize(*info.vertexMSL,
                                                        info.fixedPointSize);
@@ -10308,8 +10325,8 @@ struct MetalFrameGraph::Impl {
             }
             // Set inputPrimitiveTopology = Point for GL_POINTS ONLY.
             // Metal uses this flag to enable point-size rasterisation
-            // (default point_size = 1.0 if the VS doesn't write it,
-            // which our shaders typically don't). Leaving it at the
+            // (a vertex function that does not write the size has the
+            // fixed size spliced in at encode time). Leaving it at the
             // Unspecified default for Triangle / Line draws matters:
             // Metal rejects pipelines that write [[point_size]] with
             // an explicit Triangle or Line topology class, and some

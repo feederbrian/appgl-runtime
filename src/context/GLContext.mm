@@ -58903,9 +58903,60 @@ static std::uint32_t readElementIndexU32(const void* indices, GLenum type,
 static bool appendPrimitiveRestartSegment(GLenum mode,
                                           const std::vector<std::uint32_t>& segment,
                                           std::vector<std::uint32_t>& out,
-                                          GLenum& outMode) {
+                                          GLenum& outMode,
+                                          bool provokingFirst,
+                                          bool quadProvokingLast) {
     const std::size_t n = segment.size();
     switch (mode) {
+        // The compatibility topologies keep a form the encoder expands with
+        // its own provoking-vertex and primitive-id rules. A restart ends the
+        // primitive being assembled, so an incomplete one is dropped.
+        case GL_QUADS:
+            outMode = GL_QUADS;
+            for (std::size_t i = 0; i + 3 < n; i += 4) {
+                out.push_back(segment[i]);
+                out.push_back(segment[i + 1]);
+                out.push_back(segment[i + 2]);
+                out.push_back(segment[i + 3]);
+            }
+            return true;
+        case GL_QUAD_STRIP:
+            // Strip quad (i, i+1, i+2, i+3) has the perimeter i, i+1, i+3, i+2.
+            // As an independent quad it starts where its provoking vertex
+            // lands in the slot the encoder splits through: fourth (i+3) under
+            // the last-vertex rule, first (i) otherwise.
+            outMode = GL_QUADS;
+            for (std::size_t i = 0; i + 3 < n; i += 2) {
+                if (quadProvokingLast) {
+                    out.push_back(segment[i + 2]);
+                    out.push_back(segment[i]);
+                    out.push_back(segment[i + 1]);
+                    out.push_back(segment[i + 3]);
+                } else {
+                    out.push_back(segment[i]);
+                    out.push_back(segment[i + 1]);
+                    out.push_back(segment[i + 3]);
+                    out.push_back(segment[i + 2]);
+                }
+            }
+            return true;
+        case GL_POLYGON:
+            // One polygon per segment, as a fan of triangles. Its provoking
+            // vertex is its first vertex under either convention, so that
+            // vertex sits where the convention looks: last, or first.
+            outMode = GL_TRIANGLES;
+            for (std::size_t i = 1; i + 1 < n; ++i) {
+                if (provokingFirst) {
+                    out.push_back(segment[0]);
+                    out.push_back(segment[i]);
+                    out.push_back(segment[i + 1]);
+                } else {
+                    out.push_back(segment[i]);
+                    out.push_back(segment[i + 1]);
+                    out.push_back(segment[0]);
+                }
+            }
+            return true;
         case GL_POINTS:
             outMode = GL_POINTS;
             out.insert(out.end(), segment.begin(), segment.end());
@@ -59014,7 +59065,9 @@ static bool appendPrimitiveRestartSegment(GLenum mode,
 static bool appendGsPrimitiveRestartSegment(GLenum mode,
                                             const std::vector<std::uint32_t>& segment,
                                             std::vector<std::uint32_t>& out,
-                                            GLenum& outMode) {
+                                            GLenum& outMode,
+                                            bool /*provokingFirst*/,
+                                            bool /*quadProvokingLast*/) {
     const std::size_t n = segment.size();
     switch (mode) {
         case GL_POINTS:
@@ -59143,7 +59196,9 @@ using PrimitiveRestartSegmentAppender = bool (*)(
     GLenum,
     const std::vector<std::uint32_t>&,
     std::vector<std::uint32_t>&,
-    GLenum&);
+    GLenum&,
+    bool,
+    bool);
 
 static bool buildPrimitiveRestartExpandedElementsWithAppender(
     GLenum mode,
@@ -59166,6 +59221,13 @@ static bool buildPrimitiveRestartExpandedElementsWithAppender(
         return false;
     }
 
+    // The conventions the encoder applies when it expands quads: a quad is
+    // split through its last vertex unless quads follow a first-vertex
+    // convention.
+    const bool provokingFirst =
+        state.provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION;
+    const bool quadProvokingLast =
+        !provokingFirst || !appglAdvertiseCompatProfile();
     bool sawRestart = false;
     bool supported = true;
     std::vector<std::uint32_t> segment;
@@ -59175,7 +59237,8 @@ static bool buildPrimitiveRestartExpandedElementsWithAppender(
         if (value == restartValue) {
             sawRestart = true;
             if (!segment.empty()) {
-                supported = appendSegment(mode, segment, out, outMode);
+                supported = appendSegment(mode, segment, out, outMode,
+                                          provokingFirst, quadProvokingLast);
                 segment.clear();
                 if (!supported) {
                     out.clear();
@@ -59191,7 +59254,8 @@ static bool buildPrimitiveRestartExpandedElementsWithAppender(
         return false;
     }
     if (!segment.empty()) {
-        supported = appendSegment(mode, segment, out, outMode);
+        supported = appendSegment(mode, segment, out, outMode,
+                                  provokingFirst, quadProvokingLast);
         if (!supported) {
             out.clear();
             outMode = mode;
