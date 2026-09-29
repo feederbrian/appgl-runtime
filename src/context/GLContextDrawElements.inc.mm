@@ -507,6 +507,7 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                 if (pushSynthesizedMatrixUniforms(
                         *program, impl_->matrixState,
                         impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                        impl_->vertexColorClampActive(),
                         0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
                         &impl_->clipPlanes, emulClipMask)) {
                     program->markUniformsDirty();
@@ -610,6 +611,7 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                 if (pushSynthesizedMatrixUniforms(
                         *program, impl_->matrixState,
                         impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                        impl_->vertexColorClampActive(),
                         0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
                         &impl_->clipPlanes, emulClipMask)) {
                     program->markUniformsDirty();
@@ -773,7 +775,8 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
         }
         if (pushSynthesizedMatrixUniforms(
                 *program, impl_->matrixState,
-                impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE))) {
+                impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                impl_->vertexColorClampActive())) {
             program->markUniformsDirty();
         }
         // Resolve the post-primitive-restart drawElements stream

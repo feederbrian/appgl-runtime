@@ -195,7 +195,7 @@ bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint
         programObject->uniformLayoutComputed = true;
     }
     if (pushSynthesizedMatrixUniforms(
-            *programObject, impl_->matrixState, false)) {
+            *programObject, impl_->matrixState, false, false)) {
         programObject->markUniformsDirty();
     }
     buildStageUniformBuffer(computeUniformScratch,
@@ -1210,7 +1210,7 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
         programObject->uniformLayoutComputed = true;
     }
     if (pushSynthesizedMatrixUniforms(
-            *programObject, impl_->matrixState, false)) {
+            *programObject, impl_->matrixState, false, false)) {
         programObject->markUniformsDirty();
     }
     buildStageUniformBuffer(computeUniformScratchIndirect,

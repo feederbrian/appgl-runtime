@@ -5433,7 +5433,9 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     if (legacy.hadVarying) {
         // Only at global scope: a `varying` on an interface block member is
         // not allowed, and stays for the front end to refuse.
-        if (isVertex) {
+        if (isVertex || isStandardGeometryStage) {
+            // A geometry stage's bare `varying` is an output, as in the
+            // vertex stage.
             replaceIdentifierAtGlobalScope(result.source, "varying", "out");
         } else if (isFragment) {
             replaceIdentifierAtGlobalScope(result.source, "varying", "in");
@@ -6040,6 +6042,58 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         replaceCodeIdentifier(result.source, "EmitVertex",
                               "appgl_EmitVertexClipped");
     }
+    // GL_CLAMP_VERTEX_COLOR: the colour outputs of the last vertex-processing
+    // stage are clamped to [0,1] before interpolation. The stage that clamps
+    // is only known at draw time, so every producer declares the clamp and
+    // applies it when the uniform names its own stage id.
+    const bool emitsLegacyColorClamp =
+        (isVertex || isTessEvaluation || isStandardGeometryStage ||
+         isArbGeometryStage) &&
+        (legacy.usesFrontColor || legacy.usesBackColor ||
+         legacy.usesFrontSecondaryColor || legacy.usesBackSecondaryColor);
+    // The preamble carries the uniform and prototypes only: a body that reads
+    // the colour outputs ahead of the shader's own text would stop the shader
+    // from requalifying them (`invariant gl_FrontColor;`). The bodies follow
+    // the source.
+    std::string legacyColorClampDefinitions;
+    if (emitsLegacyColorClamp) {
+        const char* stageId = isVertex ? "1" : isTessEvaluation ? "2" : "3";
+        preamble.append("uniform int ")
+            .append(SUN::kClampVertexColor)
+            .append(";\n");
+        preamble.append("void appgl_ClampLegacyColors();\n");
+        legacyColorClampDefinitions.append(
+            "\nvoid appgl_ClampLegacyColors() {\n    if (")
+            .append(SUN::kClampVertexColor)
+            .append(" != ")
+            .append(stageId)
+            .append(") return;\n");
+        for (const auto& [used, name] : {
+                 std::pair<bool, const char*>{legacy.usesFrontColor, "appgl_FrontColor"},
+                 std::pair<bool, const char*>{legacy.usesBackColor, "appgl_BackColor"},
+                 std::pair<bool, const char*>{legacy.usesFrontSecondaryColor, "appgl_FrontSecondaryColor"},
+                 std::pair<bool, const char*>{legacy.usesBackSecondaryColor, "appgl_BackSecondaryColor"}}) {
+            if (!used) continue;
+            legacyColorClampDefinitions.append("    ").append(name)
+                .append(" = clamp(").append(name).append(", 0.0, 1.0);\n");
+        }
+        legacyColorClampDefinitions.append("}\n");
+        if (isStandardGeometryStage || isArbGeometryStage) {
+            // A geometry stage emits one vertex at a time: clamp right before
+            // each emit, chained after the clip-plane wrapper when present.
+            const char* emitName = legacy.synthesizesLegacyClipPlanes &&
+                    isStandardGeometryStage
+                ? "appgl_EmitVertexClipped" : "EmitVertex";
+            preamble.append("void appgl_EmitVertexClamped();\n");
+            replaceCodeIdentifier(result.source, emitName,
+                                  "appgl_EmitVertexClamped");
+            legacyColorClampDefinitions.append(
+                "void appgl_EmitVertexClamped() {\n"
+                "    appgl_ClampLegacyColors();\n    ")
+                .append(emitName)
+                .append("();\n}\n");
+        }
+    }
     if (isFragment &&
         (legacy.usesFragmentColor || legacy.usesFragmentSecondaryColor)) {
         auto appendColorInput = [&](const std::string& qualifier,
@@ -6297,11 +6351,15 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         result.source.insert(0, injected);
     }
 
+    result.source.append(legacyColorClampDefinitions);
     if (!legacyColorFanoutAssignments.empty() &&
         replaceCodeFunctionIdentifier(
             result.source, "main", "appgl_LegacyColorMain")) {
         result.source.append("\nvoid main() {\n");
         result.source.append("    appgl_LegacyColorMain();\n");
+        if (emitsLegacyColorClamp && (isVertex || isTessEvaluation)) {
+            result.source.append("    appgl_ClampLegacyColors();\n");
+        }
         for (const auto& assignment : legacyColorFanoutAssignments) {
             result.source.append("    ")
                 .append(assignment.first)

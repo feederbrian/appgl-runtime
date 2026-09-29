@@ -819,6 +819,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 if (pushSynthesizedMatrixUniforms(
                         *tessEmulProgram, impl_->matrixState,
                         impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                        impl_->vertexColorClampActive(),
                         0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
                         &impl_->clipPlanes, emulClipMask)) {
                     tessEmulProgram->markUniformsDirty();
@@ -1043,6 +1044,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 if (pushSynthesizedMatrixUniforms(
                         *emulProgram, impl_->matrixState,
                         impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                        impl_->vertexColorClampActive(),
                         0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
                         &impl_->clipPlanes, emulClipMask)) {
                     emulProgram->markUniformsDirty();
@@ -1208,7 +1210,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             // gl_Position expressions observe the current matrix stacks.
             if (pushSynthesizedMatrixUniforms(
                     *program, impl_->matrixState,
-                    impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE))) {
+                    impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                    impl_->vertexColorClampActive())) {
                 program->markUniformsDirty();
             }
             std::vector<std::uint32_t> tfCaptureIndices;
@@ -3580,6 +3583,7 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                 if (pushSynthesizedMatrixUniforms(
                         *program, impl_->matrixState,
                         impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                        impl_->vertexColorClampActive(),
                         0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
                         &impl_->clipPlanes, emulClipMask)) {
                     program->markUniformsDirty();
@@ -3649,6 +3653,7 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                 if (pushSynthesizedMatrixUniforms(
                         *program, impl_->matrixState,
                         impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                        impl_->vertexColorClampActive(),
                         0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
                         &impl_->clipPlanes, emulClipMask)) {
                     program->markUniformsDirty();

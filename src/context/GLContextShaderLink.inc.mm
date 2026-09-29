@@ -1733,6 +1733,10 @@ bool GLContext::linkProgram(GLuint program) {
     // points at it for the rest of the link (uniform-block merges, resource
     // tables), so it must outlive the ProgramKind switch that fills it.
     GLShaderObject synthTcsShader;
+    // The fixed-function colour fragment stage synthesized for a compatibility
+    // program that has none; `fragmentShader` points at it for the rest of
+    // the link.
+    GLShaderObject synthFixedFunctionFragment;
     GeometryShader4LinkPlan geometryShader4LinkPlan;
     GeometryShader4LegacyInputUsage geometryShader4LegacyInputs;
     bool hasGeometryShader4LinkView = false;
@@ -1804,6 +1808,12 @@ bool GLContext::linkProgram(GLuint program) {
             default: break;
         }
         appendDeclarationsAsUniforms(programObject->uniforms, shaderObject->declaredUniforms);
+        // The vertex colour clamp's stage selector has no GL counterpart.
+        for (auto& uniform : programObject->uniforms) {
+            if (uniform.name == SynthesizedUniformNames::kClampVertexColor) {
+                uniform.implementationInternal = true;
+            }
+        }
         if (shaderObject->stage == GL_FRAGMENT_SHADER &&
             !shaderObject->isSpirvBinary) {
             const CompatShaderRewriteResult compatUniformRewrite =
@@ -2711,6 +2721,90 @@ bool GLContext::linkProgram(GLuint program) {
         programObject->hasTessellation = true;
     }
 
+    // A compatibility program without a fragment shader rasterizes with
+    // fixed-function fragment processing; give it a colour-only fragment
+    // stage so it links and draws like a vertex+fragment program (texturing
+    // and fog of that stage are not synthesized). Programs that declare
+    // transform-feedback varyings keep the vertex-only link below.
+    if (appglCompatProfileEnabled() && !programObject->separable &&
+        fragmentShader == nullptr && vertexShader != nullptr &&
+        computeShader == nullptr && !vertexShader->isSpirvBinary &&
+        programObject->transformFeedbackVaryingNames.empty()) {
+        GLShaderObject* producer = geometryShader != nullptr
+            ? geometryShader
+            : (tessEvalShader != nullptr ? tessEvalShader : vertexShader);
+        if (!producer->isSpirvBinary) {
+            const CompatShaderRewriteResult producerRewrite =
+                rewriteCompatShader(producer->source, producer->stage);
+            const bool compatProducer =
+                producer->source.find("#version") == std::string::npos ||
+                producerRewrite.wasCompatProfile ||
+                producerRewrite.legacy.upgradedVersion ||
+                producerRewrite.legacy.any() ||
+                producerRewrite.usage.any();
+            if (compatProducer) {
+                static constexpr const char* kFixedFunctionColorFragment =
+                    "#version 110\n"
+                    "void main() {\n"
+                    "    gl_FragColor = gl_Color;\n"
+                    "}\n";
+                CompatShaderRewriteResult fsRewrite = rewriteCompatShader(
+                    kFixedFunctionColorFragment, GL_FRAGMENT_SHADER);
+                std::string compileLog;
+                ShaderTranslator fragmentTranslator;
+                std::vector<std::uint32_t> fsSpirv = fragmentTranslator.compileGLSL(
+                    fsRewrite.didRewrite ? fsRewrite.source
+                                         : std::string(kFixedFunctionColorFragment),
+                    GL_FRAGMENT_SHADER, 330, &compileLog);
+                if (!fsSpirv.empty()) {
+                    // The same record a compiled fragment object carries. Its
+                    // declared uniforms join the program's table now, so the
+                    // synthesized two-side uniform resolves at link like any
+                    // other and a legacy client-array draw routes through the
+                    // translated program instead of the fixed-function encoder.
+                    GLSLReflectionResult fsReflection = reflectGLSL(
+                        fsRewrite.didRewrite
+                            ? fsRewrite.source
+                            : std::string(kFixedFunctionColorFragment),
+                        GL_FRAGMENT_SHADER);
+                    synthFixedFunctionFragment.stage = GL_FRAGMENT_SHADER;
+                    synthFixedFunctionFragment.source =
+                        kFixedFunctionColorFragment;
+                    synthFixedFunctionFragment.spirv = std::move(fsSpirv);
+                    synthFixedFunctionFragment.declaredUniforms =
+                        std::move(fsReflection.uniforms);
+                    synthFixedFunctionFragment.declaredInputs =
+                        std::move(fsReflection.inputs);
+                    synthFixedFunctionFragment.declaredOutputs =
+                        std::move(fsReflection.outputs);
+                    synthFixedFunctionFragment.compiled = true;
+                    fragmentShader = &synthFixedFunctionFragment;
+                    fragmentShaderObjects.push_back(fragmentShader);
+                    attachedShaderObjects.push_back(fragmentShader);
+                    ++shaderCount;
+                    programObject->linkedStageBits |= GL_FRAGMENT_SHADER_BIT;
+                    appendDeclarationsAsUniforms(
+                        programObject->uniforms,
+                        synthFixedFunctionFragment.declaredUniforms);
+                    synthesizesVertexProgramTwoSideUniform = true;
+                    for (auto& uniform : programObject->uniforms) {
+                        if (uniform.name ==
+                            SynthesizedUniformNames::kVertexProgramTwoSide) {
+                            uniform.implementationInternal = true;
+                        }
+                    }
+                } else {
+                    Runtime::shared().recordShaderTranslation({
+                        programTag + "-fixed-function-fragment", "compile",
+                        "", quickHash(vertexShader->source), "",
+                        compileLog.empty() ? "compileGLSL failed (no log)"
+                                           : compileLog,
+                        "", false
+                    });
+                }
+            }
+        }
+    }
     ProgramKind kind = ProgramKind::Unknown;
     if (computeShader != nullptr && shaderCount == computeShaderCount) {
         kind = ProgramKind::Compute;
@@ -3172,6 +3266,8 @@ bool GLContext::linkProgram(GLuint program) {
             findLocByName(SUN::kLegacyClipPlanesEnabled);
         programObject->synthesizedMatrixSlots.vertexProgramTwoSide =
             findLocByName(SUN::kVertexProgramTwoSide);
+        programObject->synthesizedMatrixSlots.clampVertexColor =
+            findLocByName(SUN::kClampVertexColor);
         programObject->synthesizedMatrixSlots.depthRangeNear =
             findLocByName(SUN::kDepthRangeNear);
         programObject->synthesizedMatrixSlots.depthRangeFar =
@@ -12686,9 +12782,10 @@ bool GLContext::linkProgram(GLuint program) {
                     ? static_cast<GLint>(member.arraySize) : 1;
                 info.isArray = member.isArray;
                 info.implementationInternal =
-                    synthesizesVertexProgramTwoSideUniform &&
-                    member.name ==
-                        SynthesizedUniformNames::kVertexProgramTwoSide;
+                    (synthesizesVertexProgramTwoSideUniform &&
+                     member.name ==
+                         SynthesizedUniformNames::kVertexProgramTwoSide) ||
+                    member.name == SynthesizedUniformNames::kClampVertexColor;
                 info.explicitLocation = -1;
                 info.explicitBinding = -1;
                 // GL 4.6 §7.6.2.2 — when the scanner already registered

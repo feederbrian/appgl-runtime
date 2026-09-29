@@ -454,6 +454,12 @@ inline constexpr const char* kLegacyClipPlanesEnabled =
     "appgl_LegacyClipPlanesEnabled";
 inline constexpr const char* kVertexProgramTwoSide =
     "appgl_VertexProgramTwoSide";
+// GL_CLAMP_VERTEX_COLOR for translated programs: 0 when no clamp applies,
+// else the id of the stage whose colour outputs clamp (1 vertex,
+// 2 tessellation evaluation, 3 geometry) — the last vertex-processing
+// stage of the program, which is only known at draw time.
+inline constexpr const char* kClampVertexColor =
+    "appgl_ClampVertexColor";
 inline constexpr const char* kDepthRangeNear =
     "appgl_DepthRangeNear";
 inline constexpr const char* kDepthRangeFar =

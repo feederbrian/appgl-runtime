@@ -50972,6 +50972,7 @@ static bool pushSynthesizedMatrixUniforms(
     GLProgramObject& program,
     const MatrixStateMirror& matrixState,
     bool vertexProgramTwoSide,
+    bool clampVertexColor,
     GLuint drawID = 0,
     GLint baseVertex = 0,
     GLuint baseInstance = 0,
@@ -51020,6 +51021,16 @@ static bool pushSynthesizedMatrixUniforms(
         auto& value = program.uniformValues[slots.vertexProgramTwoSide];
         changed |= assignSynthesizedUniformInts(
             value, GL_INT, 1, &twoSideValue, 1);
+    }
+    if (slots.clampVertexColor >= 0) {
+        // The clamp applies to the last vertex-processing stage's outputs.
+        const GLint clampStage = !clampVertexColor ? 0
+            : (program.linkedStageBits & GL_GEOMETRY_SHADER_BIT) != 0 ? 3
+            : (program.linkedStageBits & GL_TESS_EVALUATION_SHADER_BIT) != 0 ? 2
+            : 1;
+        auto& value = program.uniformValues[slots.clampVertexColor];
+        changed |= assignSynthesizedUniformInts(
+            value, GL_INT, 1, &clampStage, 1);
     }
     if (pipelineFragmentTwoSideSlot >= 0 &&
         program.pipelineEmulationStageUniformsValid[4]) {
@@ -51518,6 +51529,7 @@ static void prepareTranslatedDrawUniformBuffers(
     GLuint programName,
     const MatrixStateMirror& matrixState,
     bool vertexProgramTwoSide,
+    bool clampVertexColor,
     const GLfloat* textureEnvColor,
     const GLfloat* lightModelAmbient,
     const GLfloat* fogColor,
@@ -51544,7 +51556,8 @@ static void prepareTranslatedDrawUniformBuffers(
     }
 
     if (pushSynthesizedMatrixUniforms(
-            program, matrixState, vertexProgramTwoSide, drawID,
+            program, matrixState, vertexProgramTwoSide, clampVertexColor,
+            drawID,
             tdi.shaderBaseVertex, tdi.baseInstance,
             textureEnvColor, lightModelAmbient,
             fogColor, fogDensity, fogStart, fogEnd,
@@ -54631,7 +54644,8 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
         }
         if (pushSynthesizedMatrixUniforms(
                 program, matrixState,
-                state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE), 0, 0, 0,
+                state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                vertexColorClampActive(), 0, 0, 0,
                 texEnv.color, lighting.modelAmbient,
                 fog.color, fog.density, fog.start, fog.end,
                 &clipPlanes, clipMask,
@@ -55292,7 +55306,8 @@ bool GLContext::Impl::tryMetalMeshGSDraw(GLProgramObject& program,
     fillSynthesizedFixedFunctionState(synthesizedFfState);
     if (pushSynthesizedMatrixUniforms(
             program, matrixState,
-            state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE), 0, 0, 0,
+            state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+            vertexColorClampActive(), 0, 0, 0,
             texEnv.color, lighting.modelAmbient,
             fog.color, fog.density, fog.start, fog.end,
             nullptr, 0,
@@ -55462,6 +55477,7 @@ double GLContext::Impl::prepareBindingConstructionUniformBuffers(
     prepareTranslatedDrawUniformBuffers(
         program, programName, matrixState,
         state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+        vertexColorClampActive(),
         texEnv.color, lighting.modelAmbient,
         fog.color, fog.density, fog.start, fog.end,
         &clipPlanes, legacyClipPlaneMask,

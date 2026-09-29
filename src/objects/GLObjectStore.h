@@ -1128,6 +1128,8 @@ struct GLSynthesizedMatrixSlots {
     // vec4(0)): what the synthesized gl_ClipDistance[] dots against.
     GLint legacyClipPlanesEnabled = -1;
     GLint vertexProgramTwoSide = -1;
+    // GL_CLAMP_VERTEX_COLOR as the id of the stage that clamps (0 = none).
+    GLint clampVertexColor = -1;
     // gl_DepthRange.{near,far,diff} flattened by the compat rewriter into
     // three scalar `appgl_DepthRange*` uniforms.
     GLint depthRangeNear = -1;
@@ -1189,7 +1191,8 @@ struct GLSynthesizedMatrixSlots {
                fogColor >= 0 || fogDensity >= 0 || fogStart >= 0 ||
                fogEnd >= 0 || fogScale >= 0 || legacyClipPlanes >= 0 ||
                legacyClipPlanesEnabled >= 0 ||
-               vertexProgramTwoSide >= 0 || depthRangeNear >= 0 ||
+               vertexProgramTwoSide >= 0 || clampVertexColor >= 0 ||
+               depthRangeNear >= 0 ||
                depthRangeFar >= 0 || depthRangeDiff >= 0 ||
                normalScale >= 0 || hasAnyFixedFunctionAggregate();
     }
