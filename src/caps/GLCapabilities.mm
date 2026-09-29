@@ -1371,8 +1371,12 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     integerLimits_[GL_MAX_FRAGMENT_ATOMIC_COUNTERS] = 8;
     integerLimits_[GL_MAX_GEOMETRY_ATOMIC_COUNTER_BUFFERS] = 4;
     integerLimits_[GL_MAX_GEOMETRY_ATOMIC_COUNTERS] = 4;
-    integerLimits_[GL_MAX_TESS_CONTROL_ATOMIC_COUNTER_BUFFERS] = 0;
-    integerLimits_[GL_MAX_TESS_CONTROL_ATOMIC_COUNTERS] = 0;
+    // The control stage runs on the CPU interpreter, which serves counters
+    // through the same buffer map as the vertex pre-pass. The evaluation
+    // stage is served the same way but stays unpublished: programs that
+    // size their counters from the limit need a larger counter buffer.
+    integerLimits_[GL_MAX_TESS_CONTROL_ATOMIC_COUNTER_BUFFERS] = 4;
+    integerLimits_[GL_MAX_TESS_CONTROL_ATOMIC_COUNTERS] = 8;
     integerLimits_[GL_MAX_TESS_EVALUATION_ATOMIC_COUNTER_BUFFERS] = 0;
     integerLimits_[GL_MAX_TESS_EVALUATION_ATOMIC_COUNTERS] = 0;
 

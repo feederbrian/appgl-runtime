@@ -2515,6 +2515,10 @@ EmulatedDraw emulateTessellationDraw(
     if (program.tessellationInterpreted || program.tessControlInterpreted) {
         addSsbosFromModule(program.tessEvalSpirv);
         addSsbosFromModule(program.tessControlSpirv);
+        // Atomic counters of the control and evaluation stages resolve
+        // through the same storage map, in the interpreter's counter
+        // namespace (the vertex pre-pass below builds its own copy).
+        addAtomicCounterBuffersToSsboMap(program, objects, state, ssboBindings);
     }
     const TesSsboMap* ssboMap = ssboBindings.empty() ? nullptr : &ssboBindings;
 
@@ -2739,8 +2743,22 @@ EmulatedDraw emulateTessellationDraw(
         const bool tcsHasBarrier =
             spirvContainsOpcode(program.tessControlSpirv, 224u) ||
             spirvContainsOpcode(program.tessControlSpirv, 225u);
+        // A control shader that calls barrier() runs twice per patch: the
+        // first pass collects every invocation's per-vertex outputs, the
+        // second sees them all, as the invocations do after the barrier.
+        // Only the second pass may have side effects, so with storage bound
+        // the first pass works on a copy of it. The copy is taken per patch;
+        // storage above the budget keeps the single pass.
+        constexpr std::size_t kBarrierReplayStorageBudget = std::size_t{1} << 20;
+        std::size_t tcsStorageBytes = 0;
+        if (ssboMap != nullptr) {
+            for (const auto& entry : *ssboMap) {
+                if (entry.second.ptr != nullptr) tcsStorageBytes += entry.second.size;
+            }
+        }
         const bool replayBarrierTcs =
-            tcsHasBarrier && ssboMap == nullptr && !hasTcsStorageImages;
+            tcsHasBarrier && !hasTcsStorageImages &&
+            tcsStorageBytes <= kBarrierReplayStorageBudget;
         const int tcsPasses = replayBarrierTcs ? 2 : 1;
         if (tcsDebug) {
             std::fprintf(stderr, "[tess-emul] TCS pre-pass: %zu patches x %d invocations, "
@@ -2766,8 +2784,26 @@ EmulatedDraw emulateTessellationDraw(
             const auto& thisPatchInputs = (p < patchInputs.size())
                 ? patchInputs[p] : emptyPatchInputs;
             TcsSharedOutputStorage sharedOutputStorage;
+            TesSsboMap collectingStorage;
+            std::vector<std::vector<std::uint8_t>> collectingBytes;
+            if (replayBarrierTcs && ssboMap != nullptr) {
+                collectingBytes.reserve(ssboMap->size());
+                for (const auto& entry : *ssboMap) {
+                    TesSsboRegion copy;
+                    if (entry.second.ptr != nullptr && entry.second.size > 0) {
+                        const auto* bytes =
+                            static_cast<const std::uint8_t*>(entry.second.ptr);
+                        collectingBytes.emplace_back(bytes, bytes + entry.second.size);
+                        copy.ptr = collectingBytes.back().data();
+                        copy.size = entry.second.size;
+                    }
+                    collectingStorage[entry.first] = copy;
+                }
+            }
             for (int pass = 0; pass < tcsPasses; ++pass) {
                 const bool finalPass = (pass == tcsPasses - 1);
+                const TesSsboMap* passStorage =
+                    (finalPass || ssboMap == nullptr) ? ssboMap : &collectingStorage;
                 for (std::int32_t iv = 0; iv < outputVertices; ++iv) {
                     std::string diag;
                     EmulatedVertex& slot = tcsOutputs[p][static_cast<std::size_t>(iv)];
@@ -2784,7 +2820,7 @@ EmulatedDraw emulateTessellationDraw(
                         static_cast<std::int32_t>(localPatchIndex(p)),
                         iv,
                         patchVertices,
-                        ssboMap,
+                        passStorage,
                         thisPatchInputs,
                         slot,
                         /*outerLevelsOut=*/nullptr,
@@ -2973,8 +3009,13 @@ EmulatedDraw emulateTessellationDraw(
     // TCS's gl_in[] reads see real VS outputs. `vsFailures` was
     // computed up there.
 
+    // The evaluation shader runs once per tessellated vertex; the primitives
+    // that share a vertex share its outputs.
+    constexpr std::size_t kNotEmitted = static_cast<std::size_t>(-1);
+    std::vector<std::size_t> firstEmitOfCoord;
     for (std::size_t p = 0; p < numPatches; ++p) {
         const std::size_t dstPatchBase = p * expandPerPatch;
+        firstEmitOfCoord.assign(coordsPerPatch, kNotEmitted);
         if (isPoints) {
             for (std::size_t i = 0; i < coordsPerPatch; ++i) {
                 const float u = coords[i * 3 + 0];
@@ -2993,7 +3034,20 @@ EmulatedDraw emulateTessellationDraw(
                 const float v = coords[idx * 3 + 1];
                 const float w = coords[idx * 3 + 2];
                 if (useInterpreter) {
-                    emitVertexInterpreted(dstPatchBase + i, p, u, v, w);
+                    const std::size_t dstIdx = dstPatchBase + i;
+                    if (idx < firstEmitOfCoord.size() &&
+                        firstEmitOfCoord[idx] != kNotEmitted) {
+                        std::copy_n(
+                            d.expandedVertexData.begin() +
+                                static_cast<std::ptrdiff_t>(
+                                    firstEmitOfCoord[idx] * floatsPerVertex),
+                            floatsPerVertex,
+                            d.expandedVertexData.begin() +
+                                static_cast<std::ptrdiff_t>(dstIdx * floatsPerVertex));
+                        continue;
+                    }
+                    emitVertexInterpreted(dstIdx, p, u, v, w);
+                    if (idx < firstEmitOfCoord.size()) firstEmitOfCoord[idx] = dstIdx;
                 } else {
                     emitVertex(dstPatchBase + i, p, u, v, w);
                 }

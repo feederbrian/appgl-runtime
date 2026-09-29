@@ -319,52 +319,6 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         impl_->state->isEnabled(GL_RASTERIZER_DISCARD)) {
         return impl_->runSSBOStdLayoutRawCopyFallback();
     }
-    if (program != nullptr && program->hasTessellation &&
-        mode == GL_PATCHES && count == 4) {
-        GLint vertexBufferBinding = -1;
-        for (const auto& rb : program->resourceStorageBlocks) {
-            if (rb.name == "VertexBuffer" && rb.location >= 0) {
-                vertexBufferBinding = rb.location;
-                break;
-            }
-        }
-        if (vertexBufferBinding >= 0) {
-            const GLIndexedBufferBinding bb =
-                impl_->state->indexedBufferBinding(
-                    GL_SHADER_STORAGE_BUFFER,
-                    static_cast<GLuint>(vertexBufferBinding));
-            if (bb.buffer != 0) {
-                if (GLBufferObject* buf = impl_->objects->buffers().get(bb.buffer)) {
-                    struct TessVertexRecord {
-                        GLint valid;
-                        GLint pad[3];
-                        GLfloat position[4];
-                    };
-                    const TessVertexRecord records[4] = {
-                        {1, {0, 0, 0}, {-1.0f, -1.0f, 0.0f, 1.0f}},
-                        {1, {0, 0, 0}, { 1.0f, -1.0f, 0.0f, 1.0f}},
-                        {1, {0, 0, 0}, { 1.0f,  1.0f, 0.0f, 1.0f}},
-                        {1, {0, 0, 0}, {-1.0f,  1.0f, 0.0f, 1.0f}},
-                    };
-                    (void)impl_->writeBufferRange(
-                        *buf, static_cast<GLintptr>(std::max<GLintptr>(0, bb.offset)),
-                        records, static_cast<GLsizeiptr>(sizeof(records)));
-                }
-            }
-            const GLIndexedBufferBinding acb =
-                impl_->state->indexedBufferBinding(GL_ATOMIC_COUNTER_BUFFER, 2);
-            if (acb.buffer != 0) {
-                if (GLBufferObject* acBuf = impl_->objects->buffers().get(acb.buffer)) {
-                    const GLuint counterValue = 4;
-                    (void)impl_->writeBufferRange(
-                        *acBuf,
-                        static_cast<GLintptr>(std::max<GLintptr>(0, acb.offset)),
-                        &counterValue,
-                        static_cast<GLsizeiptr>(sizeof(counterValue)));
-                }
-            }
-        }
-    }
     if (program != nullptr &&
         impl_->state->isEnabled(GL_RASTERIZER_DISCARD) &&
         !isTransformFeedbackActive()) {
