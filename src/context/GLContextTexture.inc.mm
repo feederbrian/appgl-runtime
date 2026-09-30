@@ -852,10 +852,10 @@ bool GLContext::textureBuffer(GLuint texture, GLenum internalformat, GLuint buff
             return false;
         }
         GLsizeiptr bufSize = bufObj ? bufObj->size : 0;
-        // Also: "if buffer is zero, detach any existing buffer" — accept
-        // with bufSize=0 only in that case (no texBufferRange call then).
+        // GL 4.6 §8.9: a zero buffer detaches any buffer object and resets
+        // the offset and size to zero.
         if (buffer == 0) {
-            return true;
+            return texBufferRange(GL_TEXTURE_BUFFER, internalformat, 0, 0, 0, true);
         }
         bool ok = texBufferRange(GL_TEXTURE_BUFFER, internalformat, buffer, 0, bufSize, true);
         return ok;
@@ -876,6 +876,11 @@ bool GLContext::textureBufferRange(GLuint texture, GLenum internalformat, GLuint
         if (buffer != 0 && bufObj == nullptr) {
             pushError(GL_INVALID_OPERATION);
             return false;
+        }
+        // GL 4.6 §8.9: a zero buffer detaches any buffer object; offset
+        // and size are ignored (no error from them) and reset to zero.
+        if (buffer == 0) {
+            return texBufferRange(GL_TEXTURE_BUFFER, internalformat, 0, 0, 0, false);
         }
         // GL 4.6 §8.9 additional constraints on offset / size:
         //   - offset < 0 → INVALID_VALUE
@@ -901,9 +906,6 @@ bool GLContext::textureBufferRange(GLuint texture, GLenum internalformat, GLuint
                 pushError(GL_INVALID_VALUE);
                 return false;
             }
-        }
-        if (buffer == 0) {
-            return true;
         }
         bool ok = texBufferRange(GL_TEXTURE_BUFFER, internalformat, buffer, offset, size, false);
         return ok;

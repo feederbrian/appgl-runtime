@@ -913,6 +913,15 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         *data = static_cast<GLint>(GL_TEXTURE0 + impl_->state->activeTextureUnit());
         return true;
     }
+    if (pname == GL_TEXTURE_BUFFER_DATA_STORE_BINDING) {
+        // The buffer object attached to the buffer texture bound to
+        // TEXTURE_BUFFER on the active texture unit, 0 when none is
+        // (ARB_texture_buffer_object state; later versions also report it
+        // per texture through GetTexLevelParameter).
+        const GLTextureObject* object = impl_->currentTexture(GL_TEXTURE_BUFFER);
+        *data = object != nullptr ? static_cast<GLint>(object->desc.sourceBuffer) : 0;
+        return true;
+    }
     if (pname == GL_FRAMEBUFFER_SRGB_CAPABLE_EXT) {
         GLboolean capable = GL_FALSE;
         if (!queryBoolean(pname, &capable)) {

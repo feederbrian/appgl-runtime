@@ -2398,20 +2398,23 @@ static void APIENTRY glDrawElementsInstanced(GLenum mode, GLsizei count, GLenum 
 static void APIENTRY glTexBuffer(GLenum target, GLenum internalformat, GLuint buffer) {
     // GL 4.3 §8.9 — glTexBuffer is equivalent to glTexBufferRange
     // with offset=0 and size = size of the buffer. A zero buffer
-    // argument detaches the texture from any buffer and falls into
-    // a no-op on our implementation (the Metal texture stays
-    // whatever it was, and the texture's desc.sourceBuffer is
-    // cleared). CTS `multi_bind.functional_bind_image_textures`
-    // relies on this path to initialise a GL_TEXTURE_BUFFER image
-    // unit with a real internalFormat.
+    // argument detaches the texture from any buffer and resets its
+    // offset and size (the internal format is still recorded). CTS
+    // `multi_bind.functional_bind_image_textures` relies on this path
+    // to initialise a GL_TEXTURE_BUFFER image unit with a real
+    // internalFormat.
     auto* ctx = currentContextOrNull();
     if (ctx == nullptr) return;
     if (buffer == 0) {
-        // Detach: the non-range entry has no size so we can't easily
-        // forward to texBufferRange. Clear the per-texture buffer
-        // state directly if we can reach the currently-bound texture.
-        // For now, leave the binding in place — CTS doesn't exercise
-        // detach via glTexBuffer.
+        // Detach after the same target and internal-format checks as an
+        // attachment. As after an attachment, the texture keeps mutable
+        // storage (see below).
+        if (ctx->texBufferRange(target, internalformat, 0, 0, 0, true)) {
+            const GLuint texName = ctx->state().boundTexture(target);
+            if (auto* texObj = texName != 0 ? ctx->objects().textures().get(texName) : nullptr) {
+                texObj->desc.immutable = false;
+            }
+        }
         return;
     }
     // Query the GL buffer size so texBufferRange has a valid `size`.

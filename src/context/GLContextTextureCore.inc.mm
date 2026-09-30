@@ -3668,7 +3668,15 @@ bool GLContext::texBufferRange(
         pushError(GL_INVALID_ENUM);
         return false;
     }
-    if (offset < 0 || (!wholeBuffer && size <= 0) || (wholeBuffer && size < 0)) {
+    // GL 4.6 §8.9: a zero buffer detaches any buffer object from the buffer
+    // texture. Offset and size are then ignored, so they raise no error, and
+    // the texture's offset and size state are reset to zero.
+    const bool detach = buffer == 0;
+    if (detach) {
+        offset = 0;
+        size = 0;
+    }
+    if (offset < 0 || (!wholeBuffer && !detach && size <= 0) || (wholeBuffer && size < 0)) {
         pushError(GL_INVALID_VALUE);
         return false;
     }
@@ -3718,7 +3726,7 @@ bool GLContext::texBufferRange(
     object->desc.sourceBuffer = buffer;
     object->desc.bufferOffset = offset;
     object->desc.bufferSize = size;
-    object->desc.bufferWholeStorage = wholeBuffer;
+    object->desc.bufferWholeStorage = wholeBuffer && !detach;
     object->desc.immutable = true;
     {
         GLint64 maxTexels = 0;
