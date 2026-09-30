@@ -239,6 +239,12 @@ MANUAL_EXTENSION_COMMANDS = [
      "GLuint texture, GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height"),
     ("glTextureStorage3DEXT", "void",
      "GLuint texture, GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth"),
+    # GL_ARB_texture_buffer_range's EXT_direct_state_access form. It is
+    # not a plain alias: the named texture is bound (created on first use)
+    # around the core range attachment, as the other EXT DSA texture
+    # commands in this block do.
+    ("glTextureBufferRangeEXT", "void",
+     "GLuint texture, GLenum target, GLenum internalformat, GLuint buffer, GLintptr offset, GLsizeiptr size"),
     ("glCopyTextureImage1DEXT", "void",
      "GLuint texture, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLint border"),
     ("glCopyTextureImage2DEXT", "void",

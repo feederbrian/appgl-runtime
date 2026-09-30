@@ -2669,6 +2669,28 @@ extern "C" void APIENTRY glTextureStorage3DEXT(GLuint texture, GLenum target,
                                     internalformat, width, height, depth);
 }
 
+// ARB_texture_buffer_range with EXT_direct_state_access: glTexBufferRange
+// on a named texture. The texture is bound around the attachment (an unused
+// name is created on first use; the previous binding is restored), so the
+// range, alignment, zero-buffer and error rules are glTexBufferRange's. Like
+// glTexBufferRange it executes at once, also while a display list is being
+// compiled.
+extern "C" void APIENTRY glTextureBufferRangeEXT(GLuint texture, GLenum target,
+                                                 GLenum internalformat,
+                                                 GLuint buffer,
+                                                 GLintptr offset,
+                                                 GLsizeiptr size) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    if (target != GL_TEXTURE_BUFFER) {
+        ctx->pushError(GL_INVALID_ENUM, "glTextureBufferRangeEXT",
+                       "target must be GL_TEXTURE_BUFFER");
+        return;
+    }
+    appglWithTextureBinding(*ctx, texture, target, "glTextureBufferRangeEXT",
+        [&]() { (void)ctx->texBufferRange(target, internalformat, buffer, offset, size); });
+}
+
 extern "C" void APIENTRY glCopyTextureImage1DEXT(GLuint texture, GLenum target,
                                                  GLint level,
                                                  GLenum internalformat,

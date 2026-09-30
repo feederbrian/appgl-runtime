@@ -1052,6 +1052,7 @@ void APIENTRY glTextureSubImage3DEXT(GLuint texture, GLenum target, GLint level,
 void APIENTRY glTextureStorage1DEXT(GLuint texture, GLenum target, GLsizei levels, GLenum internalformat, GLsizei width);
 void APIENTRY glTextureStorage2DEXT(GLuint texture, GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height);
 void APIENTRY glTextureStorage3DEXT(GLuint texture, GLenum target, GLsizei levels, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth);
+void APIENTRY glTextureBufferRangeEXT(GLuint texture, GLenum target, GLenum internalformat, GLuint buffer, GLintptr offset, GLsizeiptr size);
 void APIENTRY glCopyTextureImage1DEXT(GLuint texture, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLint border);
 void APIENTRY glCopyTextureImage2DEXT(GLuint texture, GLenum target, GLint level, GLenum internalformat, GLint x, GLint y, GLsizei width, GLsizei height, GLint border);
 void APIENTRY glCopyTextureSubImage1DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint x, GLint y, GLsizei width);
@@ -2636,6 +2637,7 @@ const ProcEntry kProcTable[] = {
     {"glTextureBarrierNV", reinterpret_cast<AppGLProc>(&::glTextureBarrierNV)},
     {"glTextureBuffer", reinterpret_cast<AppGLProc>(&::glTextureBuffer)},
     {"glTextureBufferRange", reinterpret_cast<AppGLProc>(&::glTextureBufferRange)},
+    {"glTextureBufferRangeEXT", reinterpret_cast<AppGLProc>(&::glTextureBufferRangeEXT)},
     {"glTextureImage1DEXT", reinterpret_cast<AppGLProc>(&::glTextureImage1DEXT)},
     {"glTextureImage2DEXT", reinterpret_cast<AppGLProc>(&::glTextureImage2DEXT)},
     {"glTextureImage3DEXT", reinterpret_cast<AppGLProc>(&::glTextureImage3DEXT)},
