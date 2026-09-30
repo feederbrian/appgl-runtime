@@ -470,6 +470,95 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-gpu-shader-int64",
             "APPGL_ADVERTISE_ARB_GPU_SHADER_INT64",
             true),
+        // Default TRUE: transform feedback objects (Gen/Bind/Is/Delete, the
+        // bind-while-active and delete-while-active errors), Pause/Resume with
+        // the PAUSED / ACTIVE queries, and DrawTransformFeedback are core from
+        // 4.0 and implemented.
+        resolveAdvertisingFlag(
+            "GL_ARB_transform_feedback2",
+            "advertise-arb-transform-feedback2",
+            "APPGL_ADVERTISE_ARB_TRANSFORM_FEEDBACK2",
+            true),
+        // Default TRUE: DrawTransformFeedbackInstanced and its stream form are
+        // core from 4.2.
+        resolveAdvertisingFlag(
+            "GL_ARB_transform_feedback_instanced",
+            "advertise-arb-transform-feedback-instanced",
+            "APPGL_ADVERTISE_ARB_TRANSFORM_FEEDBACK_INSTANCED",
+            true),
+        // Default TRUE: TexBufferRange and TextureBufferRange are core from
+        // 4.3. The EXT_direct_state_access form, TextureBufferRangeEXT, is not
+        // exported yet.
+        resolveAdvertisingFlag(
+            "GL_ARB_texture_buffer_range",
+            "advertise-arb-texture-buffer-range",
+            "APPGL_ADVERTISE_ARB_TEXTURE_BUFFER_RANGE",
+            true),
+        // Default TRUE: GetInternalformativ is core from 4.2; the query2
+        // superset is already advertised above.
+        resolveAdvertisingFlag(
+            "GL_ARB_internalformat_query",
+            "advertise-arb-internalformat-query",
+            "APPGL_ADVERTISE_ARB_INTERNALFORMAT_QUERY",
+            true),
+        // Default TRUE: NUM_SPIR_V_EXTENSIONS and GetStringi(SPIR_V_EXTENSIONS)
+        // are core from 4.6; the list follows the advertised GL names.
+        resolveAdvertisingFlag(
+            "GL_ARB_spirv_extensions",
+            "advertise-arb-spirv-extensions",
+            "APPGL_ADVERTISE_ARB_SPIRV_EXTENSIONS",
+            true),
+        // Default TRUE: packed 2_10_10_10 vertex arrays are core from 3.3.
+        // VertexAttribP*ui[v] validate their type but do not yet set the
+        // current attribute value, and the compatibility-profile packed
+        // immediate forms (VertexP*, ColorP*, TexCoordP*, NormalP3ui, ...)
+        // are no-ops; both are known holes, declared by row.
+        resolveAdvertisingFlag(
+            "GL_ARB_vertex_type_2_10_10_10_rev",
+            "advertise-arb-vertex-type-2-10-10-10-rev",
+            "APPGL_ADVERTISE_ARB_VERTEX_TYPE_2_10_10_10_REV",
+            true),
+        // Default TRUE: HALF_FLOAT vertex arrays are core from 3.0.
+        resolveAdvertisingFlag(
+            "GL_ARB_half_float_vertex",
+            "advertise-arb-half-float-vertex",
+            "APPGL_ADVERTISE_ARB_HALF_FLOAT_VERTEX",
+            true),
+        // Default TRUE: MIN_MAP_BUFFER_ALIGNMENT (64) is core from 4.2 and the
+        // pointers MapBuffer / MapBufferRange return honour it.
+        resolveAdvertisingFlag(
+            "GL_ARB_map_buffer_alignment",
+            "advertise-arb-map-buffer-alignment",
+            "APPGL_ADVERTISE_ARB_MAP_BUFFER_ALIGNMENT",
+            true),
+        // Default TRUE: query results, availability and NO_WAIT reads written
+        // into the buffer bound to QUERY_BUFFER are core from 4.4.
+        resolveAdvertisingFlag(
+            "GL_ARB_query_buffer_object",
+            "advertise-arb-query-buffer-object",
+            "APPGL_ADVERTISE_ARB_QUERY_BUFFER_OBJECT",
+            true),
+        // Default TRUE: the compressed block pixel-storage parameters are core
+        // from 4.2.
+        resolveAdvertisingFlag(
+            "GL_ARB_compressed_texture_pixel_storage",
+            "advertise-arb-compressed-texture-pixel-storage",
+            "APPGL_ADVERTISE_ARB_COMPRESSED_TEXTURE_PIXEL_STORAGE",
+            true),
+        // Default TRUE: the six Invalidate* entry points are core from 4.3 and
+        // are accepted as hints.
+        resolveAdvertisingFlag(
+            "GL_ARB_invalidate_subdata",
+            "advertise-arb-invalidate-subdata",
+            "APPGL_ADVERTISE_ARB_INVALIDATE_SUBDATA",
+            true),
+        // Default TRUE: ProvokingVertex is core from 3.2; the EXT name for the
+        // same entry point is already advertised.
+        resolveAdvertisingFlag(
+            "GL_ARB_provoking_vertex",
+            "advertise-arb-provoking-vertex",
+            "APPGL_ADVERTISE_ARB_PROVOKING_VERTEX",
+            true),
         // Default TRUE: texture4() is declared by the front end under this
         // name and lowers to the component-0 gather textureGather already
         // uses: the four base-level texels of the bilinear footprint. The

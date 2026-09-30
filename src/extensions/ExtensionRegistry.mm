@@ -329,6 +329,9 @@ struct SpirvExtensionMapping {
 };
 constexpr SpirvExtensionMapping kSpirvExtensionMappings[] = {
     {"GL_AMD_shader_trinary_minmax", "SPV_AMD_shader_trinary_minmax"},
+    // DrawIndex / BaseVertex / BaseInstance in a SPIR-V module are recognised
+    // at link like the GLSL draw-parameter built-ins.
+    {"GL_ARB_shader_draw_parameters", "SPV_KHR_shader_draw_parameters"},
 };
 bool activeExtensionPresentLocked(const RegistryState& state, const char* name) {
     for (const char* ext : state.activeExtensions) {
