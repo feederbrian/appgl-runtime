@@ -534,7 +534,7 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
             case kOpTypeInt:
                 size = t.operands.empty() ? 4 : t.operands[0] / 8;
                 align = size;
-                return size == 4;
+                return size == 4 || size == 8;
             case kOpTypeFloat:
                 size = t.operands.empty() ? 4 : t.operands[0] / 8;
                 align = size;
@@ -3065,11 +3065,19 @@ bool GLContext::linkProgram(GLuint program) {
                     }
                     break;
                 case GL_INT64_ARB: case GL_INT64_VEC2_ARB: case GL_INT64_VEC3_ARB: case GL_INT64_VEC4_ARB:
-                    value.int64s.assign(componentCount, 0);
+                    if (uniform.defaultInt64s.size() == componentCount) {
+                        value.int64s = uniform.defaultInt64s;
+                    } else {
+                        value.int64s.assign(componentCount, 0);
+                    }
                     break;
                 case GL_UNSIGNED_INT64_ARB: case GL_UNSIGNED_INT64_VEC2_ARB:
                 case GL_UNSIGNED_INT64_VEC3_ARB: case GL_UNSIGNED_INT64_VEC4_ARB:
-                    value.uint64s.assign(componentCount, 0u);
+                    if (uniform.defaultUint64s.size() == componentCount) {
+                        value.uint64s = uniform.defaultUint64s;
+                    } else {
+                        value.uint64s.assign(componentCount, 0u);
+                    }
                     break;
                 case GL_DOUBLE:
                 case GL_DOUBLE_VEC2:
@@ -6672,7 +6680,8 @@ bool GLContext::linkProgram(GLuint program) {
         // not a stage reads it: the application may still set it, and the
         // reference implementations keep it in the active set.
         if (!u.defaultFloats.empty() || !u.defaultInts.empty() ||
-            !u.defaultUints.empty() || !u.defaultDoubles.empty()) {
+            !u.defaultUints.empty() || !u.defaultDoubles.empty() ||
+            !u.defaultInt64s.empty() || !u.defaultUint64s.empty()) {
             return declaredSize;
         }
         if (defaultBlockUsage.referenced.count(u.name) == 0) {
@@ -12920,6 +12929,19 @@ bool GLContext::linkProgram(GLuint program) {
                         break;
                 }
                 if (spirvEntry != nullptr && !spirvEntry->initWords.empty() &&
+                    spirvEntry->initIsDouble &&
+                    (!value.int64s.empty() || !value.uint64s.empty())) {
+                    // A 64-bit integer initializer: two words per component,
+                    // low word first.
+                    const std::size_t n = std::min(cnt, spirvEntry->initWords.size() / 2u);
+                    for (std::size_t i = 0; i < n; ++i) {
+                        const std::uint64_t bits =
+                            static_cast<std::uint64_t>(spirvEntry->initWords[i * 2u]) |
+                            (static_cast<std::uint64_t>(spirvEntry->initWords[i * 2u + 1u]) << 32u);
+                        if (!value.int64s.empty()) value.int64s[i] = static_cast<GLint64>(bits);
+                        else value.uint64s[i] = static_cast<GLuint64>(bits);
+                    }
+                } else if (spirvEntry != nullptr && !spirvEntry->initWords.empty() &&
                     spirvEntry->initIsDouble && !value.doubles.empty()) {
                     // F58-d: a double initializer — two words per component
                     // (low word first) — seeds the double shadow, the float
@@ -12980,6 +13002,10 @@ bool GLContext::linkProgram(GLuint program) {
                             value.ints = leaf.defaultInts;
                         } else if (!value.uints.empty() && leaf.defaultUints.size() == cnt) {
                             value.uints = leaf.defaultUints;
+                        } else if (!value.int64s.empty() && leaf.defaultInt64s.size() == cnt) {
+                            value.int64s = leaf.defaultInt64s;
+                        } else if (!value.uint64s.empty() && leaf.defaultUint64s.size() == cnt) {
+                            value.uint64s = leaf.defaultUint64s;
                         } else if (!value.floats.empty() && value.doubles.empty() &&
                                    leaf.defaultFloats.size() == cnt) {
                             value.floats = leaf.defaultFloats;

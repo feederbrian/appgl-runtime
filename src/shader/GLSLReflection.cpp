@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <cstdlib>
 #include <string>
 #include <unordered_map>
@@ -388,7 +389,7 @@ LayoutQualifiers extractLayoutQualifiers(std::vector<std::string>& tokens) {
 // `uniform sampler2D tex = 0;` style initializer (if we ever saw one) would
 // be interpreted as a texture-unit index, matching how glUniform1i sets
 // sampler uniforms in practice.
-enum class UniformScalarKind { Float, Int, UInt, Double };
+enum class UniformScalarKind { Float, Int, UInt, Double, Int64, UInt64 };
 
 bool matrixShape(GLenum type, GLint& cols, GLint& rows) {
     switch (type) {
@@ -443,6 +444,15 @@ bool matrixShape(GLenum type, GLint& cols, GLint& rows) {
 }
 
 UniformScalarKind scalarKindForType(GLenum type) {
+    switch (type) {
+        case GL_INT64_ARB: case GL_INT64_VEC2_ARB: case GL_INT64_VEC3_ARB: case GL_INT64_VEC4_ARB:
+            return UniformScalarKind::Int64;
+        case GL_UNSIGNED_INT64_ARB: case GL_UNSIGNED_INT64_VEC2_ARB:
+        case GL_UNSIGNED_INT64_VEC3_ARB: case GL_UNSIGNED_INT64_VEC4_ARB:
+            return UniformScalarKind::UInt64;
+        default:
+            break;
+    }
     switch (type) {
         case GL_FLOAT:
         case GL_FLOAT_VEC2:
@@ -501,7 +511,19 @@ UniformScalarKind scalarKindForType(GLenum type) {
 // function bails out silently, leaving the default vectors empty so
 // linkProgram falls back to zero-seeding.
 //
-void storeDefaultValues(GLenum type, const std::vector<double>& values, GLShaderDeclaration& out);
+// A literal collected from an initializer: its value as a double, which every
+// 32-bit and floating kind consumes, and, for an integer literal, its exact
+// 64-bit pattern, which the 64-bit integer kinds consume.
+struct InitValue {
+    double d = 0.0;
+    std::uint64_t bits = 0;
+    bool exact = false;
+    InitValue() = default;
+    InitValue(double v) : d(v) {}   // implicit by design: the collectors build from doubles
+    operator double() const { return d; }
+};
+
+void storeDefaultValues(GLenum type, const std::vector<InitValue>& values, GLShaderDeclaration& out);
 
 bool parseNumericDefaultLiteral(const std::string& tok, double& outValue) {
     if (tok.empty()) {
@@ -627,10 +649,46 @@ bool parseArraySuffix(const std::vector<std::string>& tokens,
     return true;
 }
 
+// The exact 64-bit pattern of an integer literal (decimal, hex or octal, an
+// optional sign, u / l suffixes); false for anything that is not one.
+bool parseExactIntegerLiteral(const std::string& tok, std::uint64_t& outBits, bool& outExact) {
+    outExact = false;
+    std::string literal = tok;
+    while (!literal.empty() && (literal.back() == 'u' || literal.back() == 'U' ||
+                                literal.back() == 'l' || literal.back() == 'L')) {
+        literal.pop_back();
+    }
+    std::size_t pos = 0;
+    bool negative = false;
+    if (!literal.empty() && (literal[0] == '-' || literal[0] == '+')) {
+        negative = literal[0] == '-';
+        pos = 1;
+    }
+    if (pos >= literal.size() || !std::isdigit(static_cast<unsigned char>(literal[pos]))) {
+        return false;
+    }
+    const bool hex = literal.size() > pos + 1 && literal[pos] == '0' &&
+                     (literal[pos + 1] == 'x' || literal[pos + 1] == 'X');
+    for (std::size_t k = pos; k < literal.size(); ++k) {
+        const char c = literal[k];
+        if (c == '.' || (!hex && (c == 'e' || c == 'E'))) {
+            return false;
+        }
+    }
+    char* endp = nullptr;
+    const unsigned long long magnitude = std::strtoull(literal.c_str() + pos, &endp, 0);
+    if (endp == literal.c_str() + pos || *endp != '\0') {
+        return false;
+    }
+    outBits = negative ? (0ull - magnitude) : magnitude;
+    outExact = true;
+    return true;
+}
+
 bool collectInitializerValues(const std::vector<std::string>& tokens,
                               std::size_t begin,
                               std::size_t end,
-                              std::vector<double>& outValues) {
+                              std::vector<InitValue>& outValues) {
     for (std::size_t i = begin; i < end && i < tokens.size();) {
         const std::string& tok = tokens[i];
         if (tok.empty() || tok == "," || tok == "(" || tok == ")" ||
@@ -655,7 +713,7 @@ bool collectInitializerValues(const std::vector<std::string>& tokens,
                 if (!findMatchingToken(tokens, callIndex, "(", ")", end, closeParen)) {
                     return false;
                 }
-                std::vector<double> nested;
+                std::vector<InitValue> nested;
                 if (!collectInitializerValues(tokens, callIndex + 1, closeParen, nested) ||
                     nested.empty()) {
                     return false;
@@ -664,7 +722,7 @@ bool collectInitializerValues(const std::vector<std::string>& tokens,
                     GLint matrixCols = 0;
                     GLint matrixRows = 0;
                     if (matrixShape(ctorType->type, matrixCols, matrixRows)) {
-                        std::vector<double> diagonalMatrix(
+                        std::vector<InitValue> diagonalMatrix(
                             static_cast<std::size_t>(ctorType->components), 0.0);
                         const GLint diagonalCount = std::min(matrixCols, matrixRows);
                         for (GLint diagonal = 0; diagonal < diagonalCount; ++diagonal) {
@@ -690,11 +748,13 @@ bool collectInitializerValues(const std::vector<std::string>& tokens,
             return false;
         }
 
-        double value = 0.0;
+        InitValue value;
         if (tok == "true" || tok == "false") {
-            value = tok == "true" ? 1.0 : 0.0;
-        } else if (!parseNumericDefaultLiteral(tok, value)) {
+            value.d = tok == "true" ? 1.0 : 0.0;
+        } else if (!parseNumericDefaultLiteral(tok, value.d)) {
             return false;
+        } else {
+            parseExactIntegerLiteral(tok, value.bits, value.exact);
         }
         outValues.push_back(value);
         ++i;
@@ -761,7 +821,7 @@ void parseDefaultInitializer(
     // Collect numeric literals from the argument range, skipping punctuation.
     // Constructor calls nested inside array constructors are flattened, with
     // scalar vector constructors broadcast to the declared component width.
-    std::vector<double> values;
+    std::vector<InitValue> values;
     values.reserve(static_cast<std::size_t>(components) *
                    static_cast<std::size_t>(std::max<GLint>(out.arraySize, 1)));
     if (!collectInitializerValues(tokens, argBegin, argEnd, values)) {
@@ -812,7 +872,7 @@ void parseDefaultInitializer(
 
 // Stores collected initializer values in the vector that matches the type's
 // scalar kind; shared by plain uniforms and the leaves of struct uniforms.
-void storeDefaultValues(GLenum type, const std::vector<double>& values, GLShaderDeclaration& out) {
+void storeDefaultValues(GLenum type, const std::vector<InitValue>& values, GLShaderDeclaration& out) {
     const std::size_t expectedComponents = values.size();
     // Integer targets take the low 32 bits of the literal's integer value, so a 32-bit
     // unsigned pattern (`0xffffffff`) lands in an `int` as -1 and `uint(-1)` as 0xffffffff.
@@ -845,6 +905,28 @@ void storeDefaultValues(GLenum type, const std::vector<double>& values, GLShader
             // The literal was parsed as a double; keep every bit of it.
             out.defaultDoubles.assign(values.begin(), values.end());
             break;
+        case UniformScalarKind::Int64:
+        case UniformScalarKind::UInt64: {
+            // An integer literal keeps its exact 64-bit pattern; any other
+            // literal takes the truncated value of its double.
+            auto wideWord = [](const InitValue& v) -> std::uint64_t {
+                if (v.exact) return v.bits;
+                if (v.d < 0.0) {
+                    const double bounded = std::max(-9223372036854775808.0, v.d);
+                    return static_cast<std::uint64_t>(static_cast<long long>(bounded));
+                }
+                const double bounded = std::min(18446744073709549568.0, v.d);
+                return static_cast<std::uint64_t>(bounded);
+            };
+            if (scalarKindForType(type) == UniformScalarKind::Int64) {
+                out.defaultInt64s.reserve(expectedComponents);
+                for (const InitValue& v : values) out.defaultInt64s.push_back(static_cast<GLint64>(wideWord(v)));
+            } else {
+                out.defaultUint64s.reserve(expectedComponents);
+                for (const InitValue& v : values) out.defaultUint64s.push_back(static_cast<GLuint64>(wideWord(v)));
+            }
+            break;
+        }
     }
 }
 
@@ -947,7 +1029,7 @@ bool flattenTypedInitializer(const StructTable& structs, const std::string& type
     const TypeEntry* basic = structIt == structs.end() ? lookupType(typeToken) : nullptr;
     if (structIt == structs.end() && basic == nullptr) return false;
     if (basic != nullptr) {
-        std::vector<double> values;
+        std::vector<InitValue> values;
         // An array leaf arrives wrapped (`vec4[2](...)` or `{ ... }`); the
         // value collector reads one element's constructor at a time, so
         // the wrapper is stripped first.

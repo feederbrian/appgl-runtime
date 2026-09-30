@@ -46533,6 +46533,12 @@ void appendDeclarationsAsUniforms(
             if (existing->defaultDoubles.empty() && !decl.defaultDoubles.empty()) {
                 existing->defaultDoubles = decl.defaultDoubles;
             }
+            if (existing->defaultInt64s.empty() && !decl.defaultInt64s.empty()) {
+                existing->defaultInt64s = decl.defaultInt64s;
+            }
+            if (existing->defaultUint64s.empty() && !decl.defaultUint64s.empty()) {
+                existing->defaultUint64s = decl.defaultUint64s;
+            }
             // RC-D06 / RC-D08: if the second stage carries an explicit
             // location or binding that the first stage lacked, adopt it.
             if (existing->explicitLocation < 0 && decl.explicitLocation >= 0) {
@@ -46582,6 +46588,8 @@ void appendDeclarationsAsUniforms(
         info.defaultInts = decl.defaultInts;
         info.defaultUints = decl.defaultUints;
         info.defaultDoubles = decl.defaultDoubles;
+        info.defaultInt64s = decl.defaultInt64s;
+        info.defaultUint64s = decl.defaultUint64s;
         out.push_back(std::move(info));
     }
 }

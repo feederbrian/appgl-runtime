@@ -854,6 +854,8 @@ struct GLShaderDeclaration {
     std::vector<GLint>   defaultInts;
     std::vector<GLuint>  defaultUints;
     std::vector<GLdouble> defaultDoubles;
+    std::vector<GLint64>  defaultInt64s;
+    std::vector<GLuint64> defaultUint64s;
 };
 
 struct GLShaderObject {
@@ -947,6 +949,8 @@ struct GLProgramUniformInfo {
     std::vector<GLint>   defaultInts;
     std::vector<GLuint>  defaultUints;
     std::vector<GLdouble> defaultDoubles;
+    std::vector<GLint64>  defaultInt64s;
+    std::vector<GLuint64> defaultUint64s;
 };
 
 struct GLProgramAttributeInfo {
