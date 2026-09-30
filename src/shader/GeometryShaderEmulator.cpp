@@ -1486,6 +1486,9 @@ private:
     // Optional precise double sidecar for float-kind values that feed
     // double-precision transform-feedback writes.
     std::unordered_map<std::uint32_t, std::vector<double>> varDoubleStorage_;
+    // The 64-bit integer sidecar, one entry per scalar slot, for variables
+    // that hold a 64-bit integer (see Value::has64).
+    std::unordered_map<std::uint32_t, std::vector<std::int64_t>> varInt64Storage_;
 
     // Resolved access-chain results, keyed by the OpAccessChain's
     // result id. Subsequent OpLoad / OpStore use these to drive
@@ -1740,7 +1743,8 @@ private:
 
     // Apply GLSL.std.450 extended instruction.
     Value evalExtInst(std::uint32_t glslOp, const std::uint32_t* operands,
-                      std::uint32_t nOperands, bool resultIsDouble);
+                      std::uint32_t nOperands, bool resultIsDouble,
+                      bool resultIs64 = false);
     // Apply a SPV_AMD_shader_trinary_minmax extended instruction.
     Value evalTrinaryExtInst(std::uint32_t op, const std::uint32_t* operands,
                              std::uint32_t nOperands);
@@ -2197,6 +2201,45 @@ static bool typeHasDoubleLeaf(const SpirvModule& m, std::uint32_t typeId, int de
     }
 }
 
+// True when the type, or any component / element / member of it, is a
+// 64-bit integer: those are the leaves that carry the integer sidecar.
+static bool typeHasInt64Leaf(const SpirvModule& m, std::uint32_t typeId, int depth = 0) {
+    if (depth > 16) return false;
+    auto it = m.types.find(typeId);
+    if (it == m.types.end()) return false;
+    const TypeInfo& t = it->second;
+    switch (t.kind) {
+        case TypeInfo::Kind::Int: case TypeInfo::Kind::UInt:
+            return t.elementScalarWidth == 8;
+        case TypeInfo::Kind::Vec2: case TypeInfo::Kind::Vec3: case TypeInfo::Kind::Vec4:
+        case TypeInfo::Kind::Matrix: case TypeInfo::Kind::Array:
+            return typeHasInt64Leaf(m, t.componentType, depth + 1);
+        case TypeInfo::Kind::Struct:
+            for (std::uint32_t member : t.memberTypes) {
+                if (typeHasInt64Leaf(m, member, depth + 1)) return true;
+            }
+            return false;
+        default:
+            return false;
+    }
+}
+
+// True for a 64-bit integer scalar or vector type (a load of such a leaf
+// reads the sidecar).
+static bool typeIsWideInt(const SpirvModule& m, std::uint32_t typeId) {
+    auto it = m.types.find(typeId);
+    if (it == m.types.end()) return false;
+    const TypeInfo& t = it->second;
+    if (t.kind == TypeInfo::Kind::Int || t.kind == TypeInfo::Kind::UInt) return t.elementScalarWidth == 8;
+    if (t.kind == TypeInfo::Kind::Vec2 || t.kind == TypeInfo::Kind::Vec3 || t.kind == TypeInfo::Kind::Vec4) {
+        auto cIt = m.types.find(t.componentType);
+        return cIt != m.types.end() &&
+               (cIt->second.kind == TypeInfo::Kind::Int || cIt->second.kind == TypeInfo::Kind::UInt) &&
+               cIt->second.elementScalarWidth == 8;
+    }
+    return false;
+}
+
 Value Interpreter::loadFromVar(std::uint32_t varId, std::uint32_t off,
                                std::uint32_t /*count*/, std::uint32_t leafTypeId) {
     Value v;
@@ -2317,6 +2360,19 @@ Value Interpreter::loadFromVar(std::uint32_t varId, std::uint32_t off,
         default:
             bail("load: unsupported leaf kind");
     }
+    if (v.isIntKind()) {
+        // A 64-bit integer leaf reads its sidecar; a slot the sidecar does
+        // not cover yet widens its low word.
+        auto lIt = varInt64Storage_.find(varId);
+        if (lIt != varInt64Storage_.end() && typeIsWideInt(module_, leafTypeId)) {
+            const auto& lane = lIt->second;
+            for (int k = 0; k < v.componentCount(); ++k) {
+                const std::uint32_t idx = off + static_cast<std::uint32_t>(k);
+                v.l[k] = idx < lane.size() ? lane[idx] : v.wide(k);
+            }
+            v.has64 = true;
+        }
+    }
     if (v.isFloatKind()) {
         const auto dIt = varDoubleStorage_.find(varId);
         // A uniform's lane also holds its float members (narrowed values);
@@ -2423,6 +2479,22 @@ void Interpreter::storeToVar(std::uint32_t varId, std::uint32_t off,
         for (int k = 0; k < v.componentCount(); ++k) {
             std::int32_t iv = v.i[k];
             std::memcpy(&storage[off + k], &iv, 4);
+        }
+        auto lIt = varInt64Storage_.find(varId);
+        if (v.has64 || lIt != varInt64Storage_.end()) {
+            // The sidecar follows the 32-bit slots; slots it did not cover
+            // yet take their widened low word.
+            auto& lane = (lIt != varInt64Storage_.end()) ? lIt->second : varInt64Storage_[varId];
+            if (off + static_cast<std::uint32_t>(v.componentCount()) > lane.size()) {
+                const std::size_t was = lane.size();
+                lane.resize(off + v.componentCount(), 0);
+                for (std::size_t k = was; k < lane.size() && k < storage.size(); ++k) {
+                    std::int32_t low = 0;
+                    std::memcpy(&low, &storage[k], 4);
+                    lane[k] = low;
+                }
+            }
+            for (int k = 0; k < v.componentCount(); ++k) lane[off + k] = v.wide(k);
         }
     } else if (v.kind == Value::Kind::Bool) {
         std::int32_t iv = v.bval ? 1 : 0;
@@ -3654,10 +3726,16 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                 std::uint32_t typeId;
             };
             std::vector<PendingDoubleSeed> pendingDoubleSeeds;
+            // A 64-bit integer uniform arrives the same way: its low words
+            // under its own key and both words under "@i64:" + key.
+            std::vector<PendingDoubleSeed> pendingInt64Seeds;
             auto noteDoubleSeed = [&](const std::string& key, std::uint32_t scalarOffset,
                                       std::uint32_t typeId) {
                 if (uniforms_->find("@f64:" + key) != uniforms_->end()) {
                     pendingDoubleSeeds.push_back({key, scalarOffset, typeId});
+                }
+                if (uniforms_->find("@i64:" + key) != uniforms_->end()) {
+                    pendingInt64Seeds.push_back({key, scalarOffset, typeId});
                 }
             };
             if (pT.kind == TypeInfo::Kind::Struct) {
@@ -3823,6 +3901,31 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                         double d;
                         std::memcpy(&d, &wide[2u * k], sizeof(double));
                         dStorage[seed.scalarOffset + k] = d;
+                    }
+                }
+            }
+            if (!pendingInt64Seeds.empty()) {
+                // The sidecar covers the whole variable: 32-bit members hold
+                // their widened low word, 64-bit members their whole value.
+                auto& lane = varInt64Storage_[varId];
+                if (lane.size() < storage.size()) {
+                    const std::size_t was = lane.size();
+                    lane.resize(storage.size(), 0);
+                    for (std::size_t k = was; k < storage.size(); ++k) {
+                        std::int32_t low = 0;
+                        std::memcpy(&low, &storage[k], 4);
+                        lane[k] = low;
+                    }
+                }
+                for (const auto& seed : pendingInt64Seeds) {
+                    if (!typeHasInt64Leaf(module_, seed.typeId)) continue;
+                    const auto& wide = uniforms_->at("@i64:" + seed.key);
+                    const std::size_t count = std::min<std::size_t>(
+                        wide.size() / 2u, module_.scalarWidth(seed.typeId));
+                    for (std::size_t k = 0; k < count && seed.scalarOffset + k < lane.size(); ++k) {
+                        std::int64_t x = 0;
+                        std::memcpy(&x, &wide[2u * k], sizeof(x));
+                        lane[seed.scalarOffset + k] = x;
                     }
                 }
             }
@@ -5148,7 +5251,8 @@ Value Interpreter::evalTrinaryExtInst(std::uint32_t op,
 Value Interpreter::evalExtInst(std::uint32_t glslOp,
                                const std::uint32_t* operands,
                                std::uint32_t nOperands,
-                               bool resultIsDouble) {
+                               bool resultIsDouble,
+                               bool resultIs64) {
     Value a, b, c;
     if (nOperands >= 1 && !tryGetValue(operands[0], a)) {
         bail("OpExtInst: unknown operand 0");
@@ -5225,6 +5329,58 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
         }
         return r;
     };
+    if (resultIs64) {
+        // The integer functions on the 64-bit lane.
+        auto wideLane = [](const Value& v, int lane) {
+            return v.wide(std::min(lane, v.componentCount() - 1));
+        };
+        auto wideUnaryMap = [&](std::int64_t (*fn)(std::int64_t)) {
+            Value r = a;
+            for (int k = 0; k < a.componentCount(); ++k) r.setWide(k, fn(wideLane(a, k)));
+            return r;
+        };
+        auto wideBinaryMap = [&](std::int64_t (*fn)(std::int64_t, std::int64_t)) {
+            Value r = a;
+            for (int k = 0; k < a.componentCount(); ++k) r.setWide(k, fn(wideLane(a, k), wideLane(b, k)));
+            return r;
+        };
+        auto wideUnsignedBinaryMap = [&](std::uint64_t (*fn)(std::uint64_t, std::uint64_t)) {
+            Value r = a;
+            for (int k = 0; k < a.componentCount(); ++k) {
+                r.setWide(k, static_cast<std::int64_t>(fn(static_cast<std::uint64_t>(wideLane(a, k)),
+                                                          static_cast<std::uint64_t>(wideLane(b, k)))));
+            }
+            return r;
+        };
+        switch (glslOp) {
+            case ::GLSLstd450SAbs:  return wideUnaryMap([](std::int64_t x) {
+                return x < 0 ? static_cast<std::int64_t>(0ull - static_cast<std::uint64_t>(x)) : x; });
+            case ::GLSLstd450SSign: return wideUnaryMap([](std::int64_t x) { return static_cast<std::int64_t>((x > 0) - (x < 0)); });
+            case ::GLSLstd450SMin:  return wideBinaryMap([](std::int64_t x, std::int64_t y) { return std::min(x, y); });
+            case ::GLSLstd450SMax:  return wideBinaryMap([](std::int64_t x, std::int64_t y) { return std::max(x, y); });
+            case ::GLSLstd450UMin:  return wideUnsignedBinaryMap([](std::uint64_t x, std::uint64_t y) { return std::min(x, y); });
+            case ::GLSLstd450UMax:  return wideUnsignedBinaryMap([](std::uint64_t x, std::uint64_t y) { return std::max(x, y); });
+            case ::GLSLstd450SClamp: {
+                Value r = a;
+                for (int k = 0; k < a.componentCount(); ++k) {
+                    r.setWide(k, std::min(std::max(wideLane(a, k), wideLane(b, k)), wideLane(c, k)));
+                }
+                return r;
+            }
+            case ::GLSLstd450UClamp: {
+                Value r = a;
+                for (int k = 0; k < a.componentCount(); ++k) {
+                    const std::uint64_t x = static_cast<std::uint64_t>(wideLane(a, k));
+                    const std::uint64_t lo = static_cast<std::uint64_t>(wideLane(b, k));
+                    const std::uint64_t hi = static_cast<std::uint64_t>(wideLane(c, k));
+                    r.setWide(k, static_cast<std::int64_t>(std::min(std::max(x, lo), hi)));
+                }
+                return r;
+            }
+            default:
+                break;
+        }
+    }
     switch (glslOp) {
         // ─ Unary transcendentals / sign / rounding ─
         case ::GLSLstd450Radians: return scalarMap([](float x) { return x * 0.017453292519943295f; });
@@ -5797,7 +5953,7 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
         }
         const int idx = std::min(lane, v.componentCount() - 1);
         if (v.isIntKind()) {
-            return v.i[idx] != 0;
+            return v.wide(idx) != 0;
         }
         if (v.isFloatKind()) {
             return v.f[idx] != 0.0f;
@@ -5904,6 +6060,40 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
             }
         }
         return 4;
+    };
+    // Byte width of an integer scalar or vector result: 8 selects the
+    // 64-bit lane.
+    auto intScalarByteSizeForType = [&](std::uint32_t typeId) -> std::uint32_t {
+        auto tIt = module_.types.find(typeId);
+        if (tIt == module_.types.end()) return 4;
+        const TypeInfo& t = tIt->second;
+        if (t.kind == TypeInfo::Kind::Int || t.kind == TypeInfo::Kind::UInt) return t.elementScalarWidth;
+        if (t.kind == TypeInfo::Kind::Vec2 || t.kind == TypeInfo::Kind::Vec3 || t.kind == TypeInfo::Kind::Vec4) {
+            auto cIt = module_.types.find(t.componentType);
+            if (cIt != module_.types.end() &&
+                (cIt->second.kind == TypeInfo::Kind::Int || cIt->second.kind == TypeInfo::Kind::UInt)) {
+                return cIt->second.elementScalarWidth;
+            }
+        }
+        return 4;
+    };
+    // The Value kind of an integer result type (a scalar or vector of int
+    // or uint) with n components.
+    auto intKindForType = [&](std::uint32_t typeId, int n) -> Value::Kind {
+        bool isUnsigned = false;
+        auto tIt = module_.types.find(typeId);
+        if (tIt != module_.types.end()) {
+            const TypeInfo& t = tIt->second;
+            if (t.kind == TypeInfo::Kind::UInt) isUnsigned = true;
+            else if (t.kind == TypeInfo::Kind::Vec2 || t.kind == TypeInfo::Kind::Vec3 || t.kind == TypeInfo::Kind::Vec4) {
+                auto cIt = module_.types.find(t.componentType);
+                isUnsigned = cIt != module_.types.end() && cIt->second.kind == TypeInfo::Kind::UInt;
+            }
+        }
+        if (isUnsigned) {
+            return (n == 2) ? Value::Kind::UInt2 : (n == 3) ? Value::Kind::UInt3 : (n == 4) ? Value::Kind::UInt4 : Value::Kind::UInt;
+        }
+        return (n == 2) ? Value::Kind::Int2 : (n == 3) ? Value::Kind::Int3 : (n == 4) ? Value::Kind::Int4 : Value::Kind::Int;
     };
     auto firstStructMemberType = [&](std::uint32_t typeId) -> std::uint32_t {
         auto tIt = module_.types.find(typeId);
@@ -9330,6 +9520,8 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                             const int idx = std::min<int>(
                                 static_cast<int>(lane), r.componentCount() - 1);
                             scalar.i[0] = r.i[idx];
+                            scalar.l[0] = r.wide(idx);
+                            scalar.has64 = r.has64;
                         } else {
                             bail("OpCompositeExtract: unsupported composite member kind");
                             break;
@@ -9400,6 +9592,8 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                     else if (composite.isIntKind()) {
                         r.kind = Value::Kind::Int;
                         r.i[0] = composite.i[idx];
+                        r.l[0] = composite.wide(static_cast<int>(idx));
+                        r.has64 = composite.has64;
                     }
                 }
                 valueStore_[w[1]] = r;
@@ -9474,6 +9668,8 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                                         std::memcpy(&r.i[dstIdx], &cv.f[c], 4);
                                     } else {
                                         r.i[dstIdx] = cv.i[c];
+                                        r.l[dstIdx] = cv.wide(c);
+                                        if (cv.has64) r.has64 = true;
                                     }
                                 } else {
                                     if (srcIsFloat) {
@@ -9848,6 +10044,8 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                             r.i[dstLane] = static_cast<std::int32_t>(src.f[srcLane]);
                         } else {
                             r.i[dstLane] = src.i[srcLane];
+                            r.l[dstLane] = src.wide(static_cast<int>(srcLane));
+                            if (src.has64) r.has64 = true;
                         }
                     } else {
                         if (src.isFloatKind()) {
@@ -10004,7 +10202,8 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                     break;
                 }
                 valueStore_[w[1]] = evalExtInst(
-                    w[3], &w[4], wc - 5, floatScalarByteSizeForType(w[0]) >= 8);
+                    w[3], &w[4], wc - 5, floatScalarByteSizeForType(w[0]) >= 8,
+                    intScalarByteSizeForType(w[0]) >= 8);
                 pc += wc;
                 break;
             }
@@ -10016,6 +10215,38 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 if (!tryGetValue(w[2], a) || !tryGetValue(w[3], b)) { bail("int-arith: unknown operand"); break; }
                 Value r = a;
                 const int n = a.componentCount();
+                if (intScalarByteSizeForType(w[0]) >= 8) {
+                    // 64-bit lane: wrapping arithmetic through the unsigned
+                    // type, the divisor rules of the 32-bit path.
+                    for (int k = 0; k < n; ++k) {
+                        const std::int64_t ai = a.wide(k), bi = b.wide(k);
+                        const std::uint64_t au = static_cast<std::uint64_t>(ai);
+                        const std::uint64_t bu = static_cast<std::uint64_t>(bi);
+                        const bool overflowDiv = (ai == INT64_MIN && bi == -1);
+                        std::int64_t x = 0;
+                        switch (opcode) {
+                            case spv::OpIAdd: x = static_cast<std::int64_t>(au + bu); break;
+                            case spv::OpISub: x = static_cast<std::int64_t>(au - bu); break;
+                            case spv::OpIMul: x = static_cast<std::int64_t>(au * bu); break;
+                            case spv::OpUDiv: x = bu != 0 ? static_cast<std::int64_t>(au / bu) : 0; break;
+                            case spv::OpSDiv: x = bi == 0 ? 0 : (overflowDiv ? ai : ai / bi); break;
+                            case spv::OpSRem: x = (bi == 0 || overflowDiv) ? 0 : ai % bi; break;
+                            case spv::OpSMod: {
+                                if (bi == 0 || overflowDiv) { x = 0; break; }
+                                std::int64_t q = ai / bi;
+                                if ((ai % bi != 0) && ((ai < 0) != (bi < 0))) q -= 1;
+                                x = ai - bi * q;
+                                break;
+                            }
+                            case spv::OpUMod: x = bu != 0 ? static_cast<std::int64_t>(au % bu) : 0; break;
+                        }
+                        r.setWide(k, x);
+                    }
+                    valueStore_[w[1]] = r;
+                    pc += wc;
+                    break;
+                }
+                r.has64 = false;
                 for (int k = 0; k < n; ++k) {
                     switch (opcode) {
                         case spv::OpIAdd: r.i[k] = a.i[k] + b.i[k]; break;
@@ -10064,6 +10295,15 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 Value a;
                 if (!tryGetValue(w[2], a)) { bail("OpSNegate: unknown operand"); break; }
                 Value r = a;
+                if (intScalarByteSizeForType(w[0]) >= 8) {
+                    for (int k = 0; k < a.componentCount(); ++k) {
+                        r.setWide(k, static_cast<std::int64_t>(0ull - static_cast<std::uint64_t>(a.wide(k))));
+                    }
+                    valueStore_[w[1]] = r;
+                    pc += wc;
+                    break;
+                }
+                r.has64 = false;
                 for (int k = 0; k < a.componentCount(); ++k) r.i[k] = -a.i[k];
                 valueStore_[w[1]] = r;
                 pc += wc;
@@ -10093,6 +10333,13 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 Value a, b;
                 if (!tryGetValue(w[2], a) || !tryGetValue(w[3], b)) { bail("OpBitwiseAnd: unknown operand"); break; }
                 Value r = a;
+                if (intScalarByteSizeForType(w[0]) >= 8) {
+                    for (int k = 0; k < a.componentCount(); ++k) r.setWide(k, a.wide(k) & b.wide(k));
+                    valueStore_[w[1]] = r;
+                    pc += wc;
+                    break;
+                }
+                r.has64 = false;
                 for (int k = 0; k < a.componentCount(); ++k) r.i[k] = a.i[k] & b.i[k];
                 valueStore_[w[1]] = r;
                 pc += wc;
@@ -10105,6 +10352,13 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 Value a;
                 if (!tryGetValue(w[2], a)) { bail("OpNot: unknown operand"); break; }
                 Value r = a;
+                if (intScalarByteSizeForType(w[0]) >= 8) {
+                    for (int k = 0; k < a.componentCount(); ++k) r.setWide(k, ~a.wide(k));
+                    valueStore_[w[1]] = r;
+                    pc += wc;
+                    break;
+                }
+                r.has64 = false;
                 for (int k = 0; k < a.componentCount(); ++k) {
                     r.i[k] = ~a.i[k];
                 }
@@ -10117,6 +10371,15 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 Value a, b;
                 if (!tryGetValue(w[2], a) || !tryGetValue(w[3], b)) { bail("OpBitwise: unknown operand"); break; }
                 Value r = a;
+                if (intScalarByteSizeForType(w[0]) >= 8) {
+                    for (int k = 0; k < a.componentCount(); ++k) {
+                        r.setWide(k, (opcode == spv::OpBitwiseOr) ? (a.wide(k) | b.wide(k)) : (a.wide(k) ^ b.wide(k)));
+                    }
+                    valueStore_[w[1]] = r;
+                    pc += wc;
+                    break;
+                }
+                r.has64 = false;
                 for (int k = 0; k < a.componentCount(); ++k) {
                     r.i[k] = (opcode == spv::OpBitwiseOr)
                         ? (a.i[k] | b.i[k])
@@ -10130,6 +10393,16 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 Value a, b;
                 if (!tryGetValue(w[2], a) || !tryGetValue(w[3], b)) { bail("OpShiftLeftLogical: unknown operand"); break; }
                 Value r = a;
+                if (intScalarByteSizeForType(w[0]) >= 8) {
+                    for (int k = 0; k < a.componentCount(); ++k) {
+                        const unsigned shift = static_cast<unsigned>(b.wide(k) & 63);
+                        r.setWide(k, static_cast<std::int64_t>(static_cast<std::uint64_t>(a.wide(k)) << shift));
+                    }
+                    valueStore_[w[1]] = r;
+                    pc += wc;
+                    break;
+                }
+                r.has64 = false;
                 for (int k = 0; k < a.componentCount(); ++k) {
                     r.i[k] = a.i[k] << (b.i[k] & 31);
                 }
@@ -10142,6 +10415,20 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 Value a, b;
                 if (!tryGetValue(w[2], a) || !tryGetValue(w[3], b)) { bail("OpShiftRight: unknown operand"); break; }
                 Value r = a;
+                if (intScalarByteSizeForType(w[0]) >= 8) {
+                    for (int k = 0; k < a.componentCount(); ++k) {
+                        const unsigned shift = static_cast<unsigned>(b.wide(k) & 63);
+                        if (opcode == spv::OpShiftRightLogical) {
+                            r.setWide(k, static_cast<std::int64_t>(static_cast<std::uint64_t>(a.wide(k)) >> shift));
+                        } else {
+                            r.setWide(k, a.wide(k) >> shift);
+                        }
+                    }
+                    valueStore_[w[1]] = r;
+                    pc += wc;
+                    break;
+                }
+                r.has64 = false;
                 for (int k = 0; k < a.componentCount(); ++k) {
                     const std::uint32_t shift =
                         static_cast<std::uint32_t>(b.i[k]) & 31u;
@@ -10174,6 +10461,39 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 const bool srcIsFloat = a.isFloatKind();
                 auto tIt = module_.types.find(w[0]);
                 Value r = a;
+                {
+                    // 64-bit reinterpretation: a double's bits into a 64-bit
+                    // integer, a 64-bit integer's bits into a double, or one
+                    // 64-bit integer kind into the other.
+                    const bool wideIntResult = intScalarByteSizeForType(w[0]) >= 8;
+                    const bool wideFloatResult = !wideIntResult && floatScalarByteSizeForType(w[0]) >= 8 && a.has64;
+                    if (wideIntResult || wideFloatResult) {
+                        const int n = a.componentCount();
+                        r.has64 = false;
+                        r.hasDouble = false;
+                        if (wideIntResult) {
+                            r.kind = intKindForType(w[0], n);
+                            for (int k = 0; k < n; ++k) {
+                                std::int64_t x = 0;
+                                if (srcIsFloat) std::memcpy(&x, &a.d[k], sizeof(x));
+                                else x = a.wide(k);
+                                r.setWide(k, x);
+                            }
+                        } else {
+                            r.kind = (n == 2) ? Value::Kind::Float2 : (n == 3) ? Value::Kind::Float3 :
+                                     (n == 4) ? Value::Kind::Float4 : Value::Kind::Float;
+                            for (int k = 0; k < n; ++k) {
+                                std::memcpy(&r.d[k], &a.l[k], sizeof(double));
+                                r.f[k] = static_cast<float>(r.d[k]);
+                            }
+                            r.hasDouble = true;
+                        }
+                        valueStore_[w[1]] = r;
+                        pc += wc;
+                        break;
+                    }
+                }
+                r.has64 = false;
                 if (tIt != module_.types.end()) {
                     switch (tIt->second.kind) {
                         case TypeInfo::Kind::Int:
@@ -10213,18 +10533,44 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 pc += wc;
                 break;
             }
+            case spv::OpSConvert: case spv::OpUConvert: {
+                // 32 <-> 64-bit integer width change: widening sign- or
+                // zero-extends, narrowing keeps the low word.
+                Value a;
+                if (!tryGetValue(w[2], a)) { bail("OpSConvert/UConvert: unknown operand"); break; }
+                const int n = a.componentCount();
+                const bool toWide = intScalarByteSizeForType(w[0]) >= 8;
+                Value r;
+                r.kind = intKindForType(w[0], n);
+                for (int k = 0; k < n; ++k) {
+                    std::int64_t x = a.wide(k);
+                    if (opcode == spv::OpUConvert && !a.has64) {
+                        x = static_cast<std::int64_t>(static_cast<std::uint32_t>(a.i[k]));
+                    }
+                    if (toWide) {
+                        r.setWide(k, x);
+                    } else {
+                        r.i[k] = static_cast<std::int32_t>(static_cast<std::uint32_t>(static_cast<std::uint64_t>(x) & 0xffffffffull));
+                    }
+                }
+                r.has64 = toWide;
+                valueStore_[w[1]] = r;
+                pc += wc;
+                break;
+            }
             case spv::OpConvertSToF: case spv::OpConvertUToF: {
                 Value a;
                 if (!tryGetValue(w[2], a)) { bail("OpConvertSToF/UToF: unknown operand"); break; }
                 const int n = a.componentCount();
                 Value r = makeFloatValueForType(w[0], n);
                 // A 64-bit result keeps the integer exactly in its double
-                // lane; a 32-bit result rounds once, as before.
+                // lane; a 32-bit result rounds once, as before. A 64-bit
+                // integer source converts from its whole value.
                 const bool toDouble = floatScalarByteSizeForType(w[0]) >= 8;
                 for (int k = 0; k < n; ++k) {
                     const double x = opcode == spv::OpConvertSToF
-                        ? static_cast<double>(a.i[k])
-                        : static_cast<double>(static_cast<std::uint32_t>(a.i[k]));
+                        ? static_cast<double>(a.wide(k))
+                        : static_cast<double>(static_cast<std::uint64_t>(a.wide(k)));
                     r.f[k] = static_cast<float>(x);
                     r.d[k] = toDouble ? x : static_cast<double>(r.f[k]);
                 }
@@ -10261,6 +10607,29 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 if (!tryGetValue(w[2], a)) { bail("OpConvertFToS/FToU: unknown operand"); break; }
                 Value r;
                 const int n = a.componentCount();
+                if (intScalarByteSizeForType(w[0]) >= 8) {
+                    // A 64-bit integer result: truncate toward zero from the
+                    // full-precision lane, NaN gives 0, out of range clamps.
+                    r.kind = intKindForType(w[0], n);
+                    for (int k = 0; k < n; ++k) {
+                        const double x = realLane(a, k);
+                        std::int64_t v = 0;
+                        if (opcode == spv::OpConvertFToS) {
+                            if (std::isnan(x)) v = 0;
+                            else if (x >= 9223372036854775807.0) v = INT64_MAX;
+                            else if (x <= -9223372036854775808.0) v = INT64_MIN;
+                            else v = static_cast<std::int64_t>(x);
+                        } else {
+                            if (std::isnan(x) || x <= 0.0) v = 0;
+                            else if (x >= 18446744073709551615.0) v = static_cast<std::int64_t>(UINT64_MAX);
+                            else v = static_cast<std::int64_t>(static_cast<std::uint64_t>(x));
+                        }
+                        r.setWide(k, v);
+                    }
+                    valueStore_[w[1]] = r;
+                    pc += wc;
+                    break;
+                }
                 // Truncate toward zero from the full-precision lane. A value
                 // the target cannot hold takes its nearest representable
                 // value and NaN gives 0; converting such a value directly is
@@ -10306,9 +10675,11 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 for (int k = 0; k < n && k < 4; ++k) {
                     const int ak = std::min(k, a.componentCount() - 1);
                     const int bk = std::min(k, b.componentCount() - 1);
-                    const std::int32_t ai = a.i[ak], bi = b.i[bk];
-                    const std::uint32_t au = static_cast<std::uint32_t>(ai);
-                    const std::uint32_t bu = static_cast<std::uint32_t>(bi);
+                    // Compared as 64 bits: a 32-bit lane widens by its kind's
+                    // signedness, which keeps every 32-bit comparison as it was.
+                    const std::int64_t ai = a.wide(ak), bi = b.wide(bk);
+                    const std::uint64_t au = static_cast<std::uint64_t>(ai);
+                    const std::uint64_t bu = static_cast<std::uint64_t>(bi);
                     switch (opcode) {
                         case spv::OpIEqual:             lanes[k] = (ai == bi); break;
                         case spv::OpINotEqual:          lanes[k] = (ai != bi); break;
@@ -10429,6 +10800,7 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
 
                 Value r = t;
                 r.hasDouble = t.hasDouble || f.hasDouble;
+                r.has64 = t.has64 || f.has64;
                 const int lanes = std::min(r.componentCount(), 4);
                 for (int k = 0; k < lanes; ++k) {
                     const Value& src = truthy(c, k) ? t : f;
@@ -10438,6 +10810,7 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                         r.d[k] = realLane(src, srcLane);
                     } else if (r.isIntKind()) {
                         r.i[k] = src.i[srcLane];
+                        r.l[k] = src.wide(srcLane);
                     } else if (r.kind == Value::Kind::Bool) {
                         r.bval = truthy(src, srcLane);
                     }
@@ -10881,6 +11254,8 @@ bool isSupportedGsOpcode(std::uint32_t op) {
         case spv::OpSRem:
         case spv::OpSMod:
         case spv::OpUMod:
+        case spv::OpSConvert:
+        case spv::OpUConvert:
         case spv::OpSNegate:
         // ─ Bit ops ─
         case spv::OpNot:
@@ -12153,6 +12528,21 @@ Interpreter::UniformValues buildUniformMapForStage(
             flat.resize(v.uints.size());
             std::memcpy(flat.data(), v.uints.data(), flat.size() * sizeof(float));
         }
+        // A 64-bit integer uniform: its low words are the 32-bit value and
+        // both words travel under a reserved key, so an interpreted stage
+        // seeds its 64-bit lane in full.
+        std::vector<float> wide64;
+        if (!v.int64s.empty() || !v.uint64s.empty()) {
+            const std::size_t count = !v.int64s.empty() ? v.int64s.size() : v.uint64s.size();
+            const void* words = !v.int64s.empty() ? static_cast<const void*>(v.int64s.data())
+                                                  : static_cast<const void*>(v.uint64s.data());
+            wide64.resize(count * 2u);
+            std::memcpy(wide64.data(), words, count * sizeof(std::uint64_t));
+            flat.resize(count);
+            for (std::size_t k = 0; k < count; ++k) {
+                std::memcpy(&flat[k], &wide64[2u * k], sizeof(float));
+            }
+        }
         if (flat.empty()) continue;
         // F58-d: key by Location too — a nameless module's uniforms have no
         // names to find them by (every u.name is "").
@@ -12168,6 +12558,10 @@ Interpreter::UniformValues buildUniformMapForStage(
         if (!wide.empty()) {
             if (u.location >= 0) out["@f64:@loc:" + std::to_string(u.location)] = wide;
             if (!u.name.empty()) out["@f64:" + u.name] = std::move(wide);
+        }
+        if (!wide64.empty()) {
+            if (u.location >= 0) out["@i64:@loc:" + std::to_string(u.location)] = wide64;
+            if (!u.name.empty()) out["@i64:" + u.name] = std::move(wide64);
         }
         if (!u.name.empty()) out[u.name] = std::move(flat);
     }

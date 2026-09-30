@@ -170,6 +170,16 @@ Value makeScalarConstantValue(
         }
         return Value::makeFloat(f);
     }
+    if (t.kind == TypeInfo::Kind::Int || t.kind == TypeInfo::Kind::UInt) {
+        if (t.elementScalarWidth == 8 && wordCount >= 2) {
+            // A 64-bit literal: both words, low first.
+            const std::uint64_t bits =
+                static_cast<std::uint64_t>(words[0]) |
+                (static_cast<std::uint64_t>(words[1]) << 32u);
+            return t.kind == TypeInfo::Kind::Int ? Value::makeInt64(static_cast<std::int64_t>(bits))
+                                                 : Value::makeUInt64(bits);
+        }
+    }
     if (t.kind == TypeInfo::Kind::Int) {
         return Value::makeInt(wordCount >= 1 ? static_cast<std::int32_t>(words[0]) : 0);
     }
@@ -765,6 +775,10 @@ bool SpirvModule::parse(
                                     v.i[k] = isBool
                                         ? (cIt->second.bval ? 1 : 0)
                                         : cIt->second.i[0];
+                                    if (cIt->second.has64) {
+                                        v.l[k] = cIt->second.l[0];
+                                        v.has64 = true;
+                                    }
                                 }
                             }
                         }
@@ -818,6 +832,10 @@ bool SpirvModule::parse(
                                     v.i[k] = isBool
                                         ? (cIt->second.bval ? 1 : 0)
                                         : cIt->second.i[0];
+                                    if (cIt->second.has64) {
+                                        v.l[k] = cIt->second.l[0];
+                                        v.has64 = true;
+                                    }
                                 }
                             }
                         }

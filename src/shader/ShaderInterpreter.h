@@ -37,11 +37,31 @@ struct Value {
     std::array<std::int32_t, 4> i{0, 0, 0, 0};
     bool bval = false;
     bool hasDouble = false;
+    // The 64-bit integer lane. i[k] always holds the low 32 bits, so a
+    // 32-bit consumer keeps working on the low word; once has64 is set,
+    // l[k] holds the whole value (an unsigned value as its bit pattern).
+    std::array<std::int64_t, 4> l{0, 0, 0, 0};
+    bool has64 = false;
 
     static Value makeFloat(float v) { Value r; r.kind = Kind::Float; r.f[0] = v; r.d[0] = static_cast<double>(v); return r; }
     static Value makeInt(std::int32_t v) { Value r; r.kind = Kind::Int; r.i[0] = v; return r; }
     static Value makeUInt(std::uint32_t v) { Value r; r.kind = Kind::UInt; r.i[0] = static_cast<std::int32_t>(v); return r; }
     static Value makeBool(bool v) { Value r; r.kind = Kind::Bool; r.bval = v; return r; }
+    static Value makeInt64(std::int64_t v) { Value r; r.kind = Kind::Int; r.setWide(0, v); return r; }
+    static Value makeUInt64(std::uint64_t v) { Value r; r.kind = Kind::UInt; r.setWide(0, static_cast<std::int64_t>(v)); return r; }
+
+    // The value of lane k as 64 bits: the sidecar when it is set, else the
+    // 32-bit lane widened by the kind's signedness.
+    std::int64_t wide(int k) const {
+        if (has64) return l[k];
+        const bool isUnsigned = kind == Kind::UInt || kind == Kind::UInt2 || kind == Kind::UInt3 || kind == Kind::UInt4;
+        return isUnsigned ? static_cast<std::int64_t>(static_cast<std::uint32_t>(i[k])) : static_cast<std::int64_t>(i[k]);
+    }
+    void setWide(int k, std::int64_t x) {
+        l[k] = x;
+        i[k] = static_cast<std::int32_t>(static_cast<std::uint32_t>(static_cast<std::uint64_t>(x) & 0xffffffffull));
+        has64 = true;
+    }
 
     int componentCount() const {
         switch (kind) {
