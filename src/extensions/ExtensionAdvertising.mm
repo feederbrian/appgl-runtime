@@ -470,6 +470,72 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-gpu-shader-int64",
             "APPGL_ADVERTISE_ARB_GPU_SHADER_INT64",
             true),
+        // Default TRUE: the MIN / MAX blend equations are core from GL 1.4 and
+        // reach Metal's blend operations; glBlendEquationEXT is an exported
+        // alias of glBlendEquation.
+        resolveAdvertisingFlag(
+            "GL_EXT_blend_minmax",
+            "advertise-ext-blend-minmax",
+            "APPGL_ADVERTISE_EXT_BLEND_MINMAX",
+            true),
+        // Default TRUE: 3D textures are core from GL 1.2; glTexImage3DEXT and
+        // glTexSubImage3DEXT are exported aliases of the core commands.
+        resolveAdvertisingFlag(
+            "GL_EXT_texture3D",
+            "advertise-ext-texture3d",
+            "APPGL_ADVERTISE_EXT_TEXTURE3D",
+            true),
+        // Default TRUE: glPolygonOffsetClampEXT is an exported alias of the
+        // core command (GL 4.6); the clamp reaches the depth-bias clamp.
+        resolveAdvertisingFlag(
+            "GL_EXT_polygon_offset_clamp",
+            "advertise-ext-polygon-offset-clamp",
+            "APPGL_ADVERTISE_EXT_POLYGON_OFFSET_CLAMP",
+            true),
+        // Default TRUE: the TIME_ELAPSED query and the 64-bit result getters
+        // (glGetQueryObject[u]i64vEXT, exported aliases) are the ones
+        // GL_ARB_timer_query advertises.
+        resolveAdvertisingFlag(
+            "GL_EXT_timer_query",
+            "advertise-ext-timer-query",
+            "APPGL_ADVERTISE_EXT_TIMER_QUERY",
+            true),
+        // Default TRUE: IMPLEMENTATION_COLOR_READ_FORMAT / _TYPE are answered
+        // (core from GL 4.1 with the same tokens).
+        resolveAdvertisingFlag(
+            "GL_OES_read_format",
+            "advertise-oes-read-format",
+            "APPGL_ADVERTISE_OES_READ_FORMAT",
+            true),
+        // Default: whatever the GL_ARB_copy_image flag above resolves to.
+        // glCopyImageSubDataNV is the core image copy with the extension's
+        // rule that the two internal formats be identical, so the NV name is
+        // offered by default exactly where the ARB name is; setting this flag
+        // still decides it alone.
+        resolveAdvertisingFlag(
+            "GL_NV_copy_image",
+            "advertise-nv-copy-image",
+            "APPGL_ADVERTISE_NV_COPY_IMAGE",
+            feature_flags::isBooleanFlagEnabled(
+                "advertise-arb-copy-image",
+                {},
+                {"APPGL_ADVERTISE_ARB_COPY_IMAGE"},
+                false)),
+        // Default TRUE: glTextureBarrierNV is an exported alias of the core
+        // glTextureBarrier (GL 4.5).
+        resolveAdvertisingFlag(
+            "GL_NV_texture_barrier",
+            "advertise-nv-texture-barrier",
+            "APPGL_ADVERTISE_NV_TEXTURE_BARRIER",
+            true),
+        // Default TRUE: glLabelObjectEXT / glGetObjectLabelEXT label the
+        // objects KHR_debug labels, with the EXT object-type tokens and the EXT
+        // length and error rules.
+        resolveAdvertisingFlag(
+            "GL_EXT_debug_label",
+            "advertise-ext-debug-label",
+            "APPGL_ADVERTISE_EXT_DEBUG_LABEL",
+            true),
         // Default TRUE: transform feedback objects (Gen/Bind/Is/Delete, the
         // bind-while-active and delete-while-active errors), Pause/Resume with
         // the PAUSED / ACTIVE queries, and DrawTransformFeedback are core from

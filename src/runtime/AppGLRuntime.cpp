@@ -257,6 +257,9 @@
 #ifndef GL_GENERATE_MIPMAP
 #define GL_GENERATE_MIPMAP 0x8191
 #endif
+#ifndef GL_GENERATE_MIPMAP_HINT
+#define GL_GENERATE_MIPMAP_HINT 0x8192
+#endif
 #ifndef GL_DEPTH_TEXTURE_MODE
 #define GL_DEPTH_TEXTURE_MODE 0x884B
 #endif
@@ -874,6 +877,9 @@ bool isValidHintTarget(GLenum target) {
         // GL_NICEST) leave a GL_INVALID_ENUM behind.
         case GL_POINT_SMOOTH_HINT:
         case GL_TEXTURE_COMPRESSION_HINT:
+        // The automatic mipmap generation hint (compatibility profile, and
+        // SGIS_generate_mipmap). Stored and returned; generation ignores it.
+        case GL_GENERATE_MIPMAP_HINT:
             return true;
         default:
             return false;

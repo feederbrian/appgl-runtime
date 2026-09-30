@@ -12,6 +12,9 @@
 #ifndef GL_FOG_START
 #define GL_FOG_START 0x0B63
 #endif
+#ifndef GL_GENERATE_MIPMAP_HINT
+#define GL_GENERATE_MIPMAP_HINT 0x8192
+#endif
 #ifndef GL_ALPHA_TEST_FUNC
 #define GL_ALPHA_TEST_FUNC 0x0BC1
 #endif
@@ -368,6 +371,7 @@ bool queryValue(
         case GL_LINE_SMOOTH_HINT:
         case GL_POLYGON_SMOOTH_HINT:
         case GL_POINT_SMOOTH_HINT:
+        case GL_GENERATE_MIPMAP_HINT:
         case GL_TEXTURE_COMPRESSION_HINT: {
             const auto found = hints.find(pname);
             writeScalar(out, found == hints.end() ? GL_DONT_CARE : found->second);

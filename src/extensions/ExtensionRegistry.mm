@@ -163,6 +163,7 @@ RegistryState& registryState() {
 }
 
 void appendExtensionIfMissing(RegistryState& state, const char* extension);
+bool hasExtension(const RegistryState& state, std::string_view extensionName);
 
 void rebuildExtensionBlob(RegistryState& state) {
     state.extensionBlob.clear();
@@ -181,12 +182,23 @@ void seedBaseExtensions(RegistryState& state) {
             appendExtensionIfMissing(state, advertising.extensionName);
         }
     }
+    // The EXT name of sRGB framebuffers: the same FRAMEBUFFER_SRGB enable and
+    // FRAMEBUFFER_SRGB_CAPABLE query as the ARB extension, advertised exactly
+    // when that one is.
+    if (hasExtension(state, "GL_ARB_framebuffer_sRGB")) {
+        appendExtensionIfMissing(state, "GL_EXT_framebuffer_sRGB");
+    }
     if (appglAdvertiseCompatProfile()) {
         state.activeExtensions.push_back("GL_ARB_compatibility");
     }
     if (appglCompatProfileEnabled()) {
         state.activeExtensions.push_back("GL_EXT_framebuffer_blit");
         state.activeExtensions.push_back("GL_EXT_packed_depth_stencil");
+        // Compatibility-profile features under their EXT / SGIS names: the
+        // texture-environment combiner (the ARB_texture_env_combine tokens)
+        // and automatic mipmap generation (the GENERATE_MIPMAP parameter).
+        state.activeExtensions.push_back("GL_EXT_texture_env_combine");
+        state.activeExtensions.push_back("GL_SGIS_generate_mipmap");
         state.activeExtensions.push_back("GL_ARB_depth_buffer_float");
         state.activeExtensions.push_back("GL_ARB_window_pos");
     }
