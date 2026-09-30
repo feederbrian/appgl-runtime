@@ -1790,6 +1790,296 @@ std::uint32_t segmentCount(float level, TessSpacing spacing) {
     return 1;
 }
 
+// Equal-spacing subdivision of triangle and quad patches without point
+// mode (GL 4.6 sections 11.2.2.1 and 11.2.2.2), the same subdivision the
+// Metal domain generator emits: the inner region from the inner levels
+// alone, each outer edge from its own outer level, and a strip between
+// each outer edge and the inner side that faces it filled from those two
+// subdivisions only.
+namespace {
+
+// Vertex k of an n-segment equal subdivision of [0, 1], symmetric about
+// its midpoint.
+float equalSpacingParam(std::uint32_t k, std::uint32_t n) {
+    if (2u * k <= n) {
+        return static_cast<float>(k) / static_cast<float>(n);
+    }
+    return 1.0f - static_cast<float>(n - k) / static_cast<float>(n);
+}
+
+using TessCoord = std::array<float, 3>;
+
+// Barycentric vertex on the side of the triangle domain that faces outer
+// edge `edge`: edge 0 (u = 0) runs from (0,1,0) to (0,0,1), edge 1 (v = 0)
+// from (0,0,1) to (1,0,0), edge 2 (w = 0) from (1,0,0) to (0,1,0).
+TessCoord tessTriSideVertex(std::uint32_t edge, float first, float second,
+                            float opposite) {
+    if (edge == 0u) return {opposite, first, second};
+    if (edge == 1u) return {second, opposite, first};
+    return {first, second, opposite};
+}
+
+// One side of a strip: ring 0 is outer edge `edge` with `segs` segments of
+// its own level; for triangles ring r > 0 is the r-th inner triangle of
+// the n-segment inner subdivision (a single centre vertex when it has no
+// segments); for quads ring 1 is the side of the m-column, n-row inner
+// rectangle.
+struct TessStripSide {
+    bool quads;
+    std::uint32_t edge;
+    std::uint32_t ring;
+    std::uint32_t segs;
+    std::uint32_t n;
+    std::uint32_t m;
+};
+
+float tessStripFoot(const TessStripSide& side, std::uint32_t k) {
+    if (side.ring == 0u) return equalSpacingParam(k, side.segs);
+    if (!side.quads) return equalSpacingParam(side.ring + k, side.n);
+    if (side.edge == 0u || side.edge == 2u) {
+        return equalSpacingParam(1u + k, side.n);
+    }
+    return equalSpacingParam(1u + k, side.m);
+}
+
+TessCoord tessStripVertex(const TessStripSide& side, std::uint32_t k) {
+    if (side.quads) {
+        if (side.ring == 0u) {
+            const float t = equalSpacingParam(k, side.segs);
+            if (side.edge == 0u) return {0.0f, t, 0.0f};
+            if (side.edge == 1u) return {t, 0.0f, 0.0f};
+            if (side.edge == 2u) return {1.0f, t, 0.0f};
+            return {t, 1.0f, 0.0f};
+        }
+        if (side.edge == 0u) {
+            return {equalSpacingParam(1u, side.m),
+                    equalSpacingParam(1u + k, side.n), 0.0f};
+        }
+        if (side.edge == 1u) {
+            return {equalSpacingParam(1u + k, side.m),
+                    equalSpacingParam(1u, side.n), 0.0f};
+        }
+        if (side.edge == 2u) {
+            return {equalSpacingParam(side.m - 1u, side.m),
+                    equalSpacingParam(1u + k, side.n), 0.0f};
+        }
+        return {equalSpacingParam(1u + k, side.m),
+                equalSpacingParam(side.n - 1u, side.n), 0.0f};
+    }
+    if (side.ring == 0u) {
+        return tessTriSideVertex(side.edge,
+                                 equalSpacingParam(side.segs - k, side.segs),
+                                 equalSpacingParam(k, side.segs), 0.0f);
+    }
+    if (side.segs == 0u) {
+        const float third = 1.0f / 3.0f;
+        return {third, third, third};
+    }
+    // A vertex of inner triangle r whose foot on the edge it faces is at x
+    // has weights (1 - x - d/3, x - d/3, 2d/3) with d = r / n; corners are
+    // computed one way so that the two sides sharing a corner agree.
+    const float depth = equalSpacingParam(side.ring, side.n);
+    const float corner = (2.0f * depth) / 3.0f;
+    if (k == 0u) {
+        return tessTriSideVertex(side.edge, 1.0f - 2.0f * corner, corner,
+                                 corner);
+    }
+    if (k == side.segs) {
+        return tessTriSideVertex(side.edge, corner, 1.0f - 2.0f * corner,
+                                 corner);
+    }
+    const std::uint32_t j = side.ring + k;
+    const float third = depth / 3.0f;
+    return tessTriSideVertex(side.edge,
+                             equalSpacingParam(side.n - j, side.n) - third,
+                             equalSpacingParam(j, side.n) - third, corner);
+}
+
+// Collects counter-clockwise triangles into an indexed domain output,
+// emitting each distinct domain vertex once.
+class TessTriangleCollector {
+public:
+    explicit TessTriangleCollector(TessDomainOutput& out) : out_(out) {}
+
+    void triangle(const TessCoord& a, const TessCoord& b,
+                  const TessCoord& c) {
+        const float area = (b[0] - a[0]) * (c[1] - a[1]) -
+                           (c[0] - a[0]) * (b[1] - a[1]);
+        out_.indices.push_back(vertexIndex(a));
+        if (area > 0.0f) {
+            out_.indices.push_back(vertexIndex(b));
+            out_.indices.push_back(vertexIndex(c));
+        } else {
+            out_.indices.push_back(vertexIndex(c));
+            out_.indices.push_back(vertexIndex(b));
+        }
+    }
+
+    // The strip between two sides facing the same outer edge, as the Metal
+    // domain generator fills it: the lower half of both sides walked from
+    // the start of the edge (the side whose next vertex lies earlier, the
+    // inner side on ties), the upper half from its end by the mirrored
+    // steps, then the triangle or pair left between the two walks.
+    void strip(const TessStripSide& outer, const TessStripSide& inner) {
+        const std::uint32_t kHalf = outer.segs / 2u;
+        const std::uint32_t jHalf = inner.segs / 2u;
+        const std::uint32_t kEnd = outer.segs - kHalf;
+        const std::uint32_t jEnd = inner.segs - jHalf;
+        const auto outerFirst = [&](std::uint32_t k, std::uint32_t j) {
+            if (j == jHalf) return true;
+            if (k == kHalf) return false;
+            return tessStripFoot(outer, k + 1u) < tessStripFoot(inner, j + 1u);
+        };
+        std::uint32_t k = 0;
+        std::uint32_t j = 0;
+        while (k < kHalf || j < jHalf) {
+            if (outerFirst(k, j)) {
+                triangle(tessStripVertex(outer, k),
+                         tessStripVertex(outer, k + 1u),
+                         tessStripVertex(inner, j));
+                ++k;
+            } else {
+                triangle(tessStripVertex(outer, k),
+                         tessStripVertex(inner, j),
+                         tessStripVertex(inner, j + 1u));
+                ++j;
+            }
+        }
+        k = outer.segs;
+        j = inner.segs;
+        while (k > kEnd || j > jEnd) {
+            if (outerFirst(outer.segs - k, inner.segs - j)) {
+                triangle(tessStripVertex(outer, k - 1u),
+                         tessStripVertex(outer, k),
+                         tessStripVertex(inner, j));
+                --k;
+            } else {
+                triangle(tessStripVertex(outer, k),
+                         tessStripVertex(inner, j - 1u),
+                         tessStripVertex(inner, j));
+                --j;
+            }
+        }
+        if (jEnd != jHalf) {
+            triangle(tessStripVertex(outer, kHalf),
+                     tessStripVertex(inner, jHalf),
+                     tessStripVertex(inner, jEnd));
+        }
+        if (kEnd != kHalf) {
+            triangle(tessStripVertex(outer, kHalf),
+                     tessStripVertex(outer, kEnd),
+                     tessStripVertex(inner, jEnd));
+        }
+    }
+
+private:
+    struct Key {
+        std::uint32_t bits[3];
+        bool operator==(const Key& other) const {
+            return bits[0] == other.bits[0] && bits[1] == other.bits[1] &&
+                   bits[2] == other.bits[2];
+        }
+    };
+    struct KeyHash {
+        std::size_t operator()(const Key& key) const {
+            std::uint64_t h = 1469598103934665603ull;
+            for (std::uint32_t word : key.bits) {
+                h = (h ^ word) * 1099511628211ull;
+            }
+            return static_cast<std::size_t>(h);
+        }
+    };
+
+    std::uint32_t vertexIndex(const TessCoord& p) {
+        Key key;
+        std::memcpy(key.bits, p.data(), sizeof(key.bits));
+        const auto found = index_.find(key);
+        if (found != index_.end()) return found->second;
+        const std::uint32_t index =
+            static_cast<std::uint32_t>(out_.coords.size() / 3);
+        out_.coords.insert(out_.coords.end(), p.begin(), p.end());
+        index_.emplace(key, index);
+        return index;
+    }
+
+    TessDomainOutput& out_;
+    std::unordered_map<Key, std::uint32_t, KeyHash> index_;
+};
+
+// Triangle patch whose levels are not all 1: strips between consecutive
+// inner triangles (ring r has n - 2r segments per side) down to the centre
+// vertex or the innermost triangle, then one strip per outer edge.
+void tessellateEqualSpacingTriangles(const float outer[4],
+                                     const float inner[2],
+                                     TessDomainOutput& out) {
+    const std::uint32_t outerSegs[3] = {
+        segmentCount(outer[0], TessSpacing::Equal),
+        segmentCount(outer[1], TessSpacing::Equal),
+        segmentCount(outer[2], TessSpacing::Equal)};
+    // An inner level of 1 with any outer level above 1 subdivides as 2.
+    const bool innerRaised = !(inner[0] > 1.0f) &&
+        (outer[0] > 1.0f || outer[1] > 1.0f || outer[2] > 1.0f);
+    const std::uint32_t n =
+        segmentCount(innerRaised ? 2.0f : inner[0], TessSpacing::Equal);
+    out.topology = GL_TRIANGLES;
+    TessTriangleCollector collect(out);
+    for (std::uint32_t r = 1; 2u * r < n; ++r) {
+        const std::uint32_t segs = n - 2u * r;
+        if (segs == 1u) {
+            collect.triangle(
+                tessStripVertex({false, 0u, r, 1u, n, 0u}, 0u),
+                tessStripVertex({false, 1u, r, 1u, n, 0u}, 0u),
+                tessStripVertex({false, 2u, r, 1u, n, 0u}, 0u));
+            break;
+        }
+        for (std::uint32_t e = 0; e < 3u; ++e) {
+            collect.strip({false, e, r, segs, n, 0u},
+                          {false, e, r + 1u, segs - 2u, n, 0u});
+        }
+    }
+    for (std::uint32_t e = 0; e < 3u; ++e) {
+        collect.strip({false, e, 0u, outerSegs[e], 0u, 0u},
+                      {false, e, 1u, n - 2u, n, 0u});
+    }
+}
+
+// Quad patch whose levels are not all 1: inner[0] sets the columns along
+// u and inner[1] the rows along v; two triangles per interior grid cell,
+// then one strip per outer edge against the inner rectangle's side.
+void tessellateEqualSpacingQuads(const float outer[4],
+                                 const float inner[2],
+                                 TessDomainOutput& out) {
+    std::uint32_t outerSegs[4];
+    for (int e = 0; e < 4; ++e) {
+        outerSegs[e] = segmentCount(outer[e], TessSpacing::Equal);
+    }
+    // An inner level of 1 subdivides as 2 unless every level is 1.
+    const std::uint32_t m = segmentCount(
+        inner[0] > 1.0f ? inner[0] : 2.0f, TessSpacing::Equal);
+    const std::uint32_t n = segmentCount(
+        inner[1] > 1.0f ? inner[1] : 2.0f, TessSpacing::Equal);
+    out.topology = GL_TRIANGLES;
+    TessTriangleCollector collect(out);
+    for (std::uint32_t j = 1; j + 1u < n; ++j) {
+        const float v0 = equalSpacingParam(j, n);
+        const float v1 = equalSpacingParam(j + 1u, n);
+        for (std::uint32_t i = 1; i + 1u < m; ++i) {
+            const float u0 = equalSpacingParam(i, m);
+            const float u1 = equalSpacingParam(i + 1u, m);
+            collect.triangle({u0, v0, 0.0f}, {u1, v0, 0.0f}, {u1, v1, 0.0f});
+            collect.triangle({u0, v0, 0.0f}, {u1, v1, 0.0f}, {u0, v1, 0.0f});
+        }
+    }
+    for (std::uint32_t e = 0; e < 4u; ++e) {
+        const std::uint32_t innerSegs =
+            (e == 0u || e == 2u) ? n - 2u : m - 2u;
+        collect.strip({true, e, 0u, outerSegs[e], 0u, 0u},
+                      {true, e, 1u, innerSegs, n, m});
+    }
+}
+
+}  // namespace
+
 // Isoline domain (GL 4.6 §11.2.2.4). outer[0] = v subdivisions
 // (number of lines), outer[1] = u subdivisions (segments per line).
 // No inner levels. Fractional spacing on u only; v is always equal.
@@ -1856,6 +2146,12 @@ static void tessellateQuads(
         std::max(outer[0], std::max(outer[2], inner[0])), spacing);
     const std::uint32_t vN = segmentCount(
         std::max(outer[1], std::max(outer[3], inner[1])), spacing);
+    if (!pointMode && spacing == TessSpacing::Equal && (uN > 1 || vN > 1)) {
+        // Equal spacing takes the specification's subdivision; a patch
+        // whose levels are all 1 stays the single cell below.
+        tessellateEqualSpacingQuads(outer, inner, out);
+        return;
+    }
 
     // Grid: (uN + 1) × (vN + 1) points, u from 0..1, v from 0..1.
     out.coords.reserve((uN + 1) * (vN + 1) * 3);
@@ -1903,6 +2199,12 @@ static void tessellateTriangles(
 {
     const std::uint32_t N = segmentCount(
         std::max({outer[0], outer[1], outer[2], inner[0]}), spacing);
+    if (!pointMode && spacing == TessSpacing::Equal && N > 1) {
+        // Equal spacing takes the specification's subdivision; a patch
+        // whose levels are all 1 stays the single triangle below.
+        tessellateEqualSpacingTriangles(outer, inner, out);
+        return;
+    }
 
     // Row j (0..N) has (N + 1 - j) points. Point (i, j) has:
     //   v = j / N

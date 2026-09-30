@@ -6137,7 +6137,9 @@ static float appglHalfBitsToFloat(std::uint16_t bits) {
 }
 
 static std::uint32_t appglTessSegmentCountForCapacity(float level, GLenum spacing) {
-    if (!std::isfinite(level)) {
+    // A NaN level counts as 1; an infinite one clamps like any other, as
+    // the domain generator clamps it.
+    if (std::isnan(level)) {
         level = 1.0f;
     }
     if (spacing == GL_FRACTIONAL_ODD) {
@@ -6177,59 +6179,58 @@ static std::uint32_t appglTriangleInnerSegmentCountForCapacity(float level,
     return appglTessSegmentCountForCapacity(level, spacing);
 }
 
-static bool appglNearTessLevelForCapacity(float value, float expected) {
-    return std::fabs(value - expected) < 0.25f;
+// The domain generator treats every spacing other than the two fractional
+// ones as equal spacing.
+static bool appglTessSpacingIsEqualForCapacity(GLenum spacing) {
+    return spacing != GL_FRACTIONAL_EVEN && spacing != GL_FRACTIONAL_ODD;
 }
 
-static std::uint32_t appglRule7SlotKindForCapacity(float value, float expected) {
-    if (appglNearTessLevelForCapacity(value, expected)) {
+// Triangles one triangle patch produces under equal spacing without point
+// mode: a strip of (outer + inner) segments along each outer edge, one
+// strip per side between consecutive inner triangles, and the innermost
+// triangle when the inner subdivision is odd. The domain generator writes
+// without bounds checks, so the capacity estimate must cover this count.
+static std::uint64_t appglEqualSpacingTriangleCountForCapacity(
+    float o0, float o1, float o2, float i0) {
+    const std::uint64_t n0 = appglTessSegmentCountForCapacity(o0, GL_EQUAL);
+    const std::uint64_t n1 = appglTessSegmentCountForCapacity(o1, GL_EQUAL);
+    const std::uint64_t n2 = appglTessSegmentCountForCapacity(o2, GL_EQUAL);
+    const std::uint64_t n =
+        appglTriangleInnerSegmentCountForCapacity(i0, o0, o1, o2, GL_EQUAL);
+    if (n == 1u && n0 == 1u && n1 == 1u && n2 == 1u) {
         return 1u;
     }
-    if (appglNearTessLevelForCapacity(value, 64.0f / 3.0f)) {
+    std::uint64_t count = n0 + n1 + n2 + 3u * (n - 2u);
+    for (std::uint64_t segs = n - 2u; segs >= 2u; segs -= 2u) {
+        count += 3u * (2u * segs - 2u);
+    }
+    if ((n & 1u) != 0u) {
+        ++count;
+    }
+    return count;
+}
+
+// Triangles one quad patch produces under equal spacing without point
+// mode: two per interior cell of the inner grid and a strip of
+// (outer + inner) segments along each outer edge.
+static std::uint64_t appglEqualSpacingQuadTriangleCountForCapacity(
+    float o0, float o1, float o2, float o3, float i0, float i1) {
+    const std::uint64_t n0 = appglTessSegmentCountForCapacity(o0, GL_EQUAL);
+    const std::uint64_t n1 = appglTessSegmentCountForCapacity(o1, GL_EQUAL);
+    const std::uint64_t n2 = appglTessSegmentCountForCapacity(o2, GL_EQUAL);
+    const std::uint64_t n3 = appglTessSegmentCountForCapacity(o3, GL_EQUAL);
+    if (appglTessSegmentCountForCapacity(i0, GL_EQUAL) == 1u &&
+        appglTessSegmentCountForCapacity(i1, GL_EQUAL) == 1u &&
+        n0 == 1u && n1 == 1u && n2 == 1u && n3 == 1u) {
         return 2u;
     }
-    return 0u;
-}
-
-static bool appglRule7TriLowLevelsForCapacity(float i0, float i1,
-                                              float o0, float o1, float o2) {
-    if (!appglNearTessLevelForCapacity(i0, 3.0f) ||
-        !appglNearTessLevelForCapacity(i1, 4.0f)) {
-        return false;
-    }
-    const std::uint32_t s0 = appglRule7SlotKindForCapacity(o0, 6.0f);
-    const std::uint32_t s1 = appglRule7SlotKindForCapacity(o1, 5.0f);
-    const std::uint32_t s2 = appglRule7SlotKindForCapacity(o2, 4.0f);
-    if (s0 == 0u || s1 == 0u || s2 == 0u) {
-        return false;
-    }
-    const std::uint32_t modified =
-        (s0 == 2u ? 1u : 0u) +
-        (s1 == 2u ? 1u : 0u) +
-        (s2 == 2u ? 1u : 0u);
-    return modified <= 1u;
-}
-
-static bool appglRule7QuadLowLevelsForCapacity(float i0, float i1,
-                                               float o0, float o1,
-                                               float o2, float o3) {
-    if (!appglNearTessLevelForCapacity(i0, 4.0f) ||
-        !appglNearTessLevelForCapacity(i1, 5.0f)) {
-        return false;
-    }
-    const std::uint32_t s0 = appglRule7SlotKindForCapacity(o0, 7.0f);
-    const std::uint32_t s1 = appglRule7SlotKindForCapacity(o1, 6.0f);
-    const std::uint32_t s2 = appglRule7SlotKindForCapacity(o2, 5.0f);
-    const std::uint32_t s3 = appglRule7SlotKindForCapacity(o3, 4.0f);
-    if (s0 == 0u || s1 == 0u || s2 == 0u || s3 == 0u) {
-        return false;
-    }
-    const std::uint32_t modified =
-        (s0 == 2u ? 1u : 0u) +
-        (s1 == 2u ? 1u : 0u) +
-        (s2 == 2u ? 1u : 0u) +
-        (s3 == 2u ? 1u : 0u);
-    return modified <= 1u;
+    const std::uint64_t columns =
+        appglQuadInnerSegmentCountForCapacity(i0, GL_EQUAL);
+    const std::uint64_t rows =
+        appglQuadInnerSegmentCountForCapacity(i1, GL_EQUAL);
+    return 2u * (columns - 2u) * (rows - 2u) +
+           n0 + n2 + 2u * (rows - 2u) +
+           n1 + n3 + 2u * (columns - 2u);
 }
 
 static std::uint64_t appglTessPatchVertexCountForCapacity(
@@ -6272,13 +6273,19 @@ static std::uint64_t appglTessPatchVertexCountForCapacity(
             return count;
         }
 
-        float axisMax = std::max(std::max(o0, o1), std::max(o2, i0));
-        if (!info.pointMode && info.genSpacing == GL_EQUAL &&
-            appglRule7TriLowLevelsForCapacity(i0, i1, o0, o1, o2)) {
-            axisMax = 6.0f;
-        }
+        const float axisMax = std::max(std::max(o0, o1), std::max(o2, i0));
         const std::uint64_t n =
             appglTessSegmentCountForCapacity(axisMax, info.genSpacing);
+        if (!info.pointMode &&
+            appglTessSpacingIsEqualForCapacity(info.genSpacing)) {
+            // The domain generator's equal-spacing subdivision, and never
+            // less than the single-lattice count that the env-gated
+            // alternative domain routes emit into the same buffers.
+            return 3u * std::max<std::uint64_t>(
+                            appglEqualSpacingTriangleCountForCapacity(
+                                o0, o1, o2, i0),
+                            n * n);
+        }
         return info.pointMode ? ((n + 1u) * (n + 2u)) / 2u
                               : 3u * n * n;
     }
@@ -6325,15 +6332,21 @@ static std::uint64_t appglTessPatchVertexCountForCapacity(
             return count;
         }
 
-        float axisMax = std::max(
+        const float axisMax = std::max(
             std::max(std::max(o0, o1), std::max(o2, o3)),
             std::max(i0, i1));
-        if (!info.pointMode && info.genSpacing == GL_EQUAL &&
-            appglRule7QuadLowLevelsForCapacity(i0, i1, o0, o1, o2, o3)) {
-            axisMax = 7.0f;
-        }
         const std::uint64_t n =
             appglTessSegmentCountForCapacity(axisMax, info.genSpacing);
+        if (!info.pointMode &&
+            appglTessSpacingIsEqualForCapacity(info.genSpacing)) {
+            // The domain generator's equal-spacing subdivision, and never
+            // less than the single-lattice count that the env-gated
+            // alternative domain routes emit into the same buffers.
+            return 3u * std::max<std::uint64_t>(
+                            appglEqualSpacingQuadTriangleCountForCapacity(
+                                o0, o1, o2, o3, i0, i1),
+                            2u * n * n);
+        }
         return info.pointMode ? (n + 1u) * (n + 1u)
                               : 6u * n * n;
     }
@@ -27185,56 +27198,338 @@ inline void emitPoint(
     primIDs[base] = primID;
 }
 
-inline bool appglNearTessLevel(float value, float expected) {
-    return fabs(value - expected) < 0.25f;
+// Equal-spacing subdivision of triangle and quad patches without point
+// mode (GL 4.6 sections 11.2.2.1 and 11.2.2.2). The inner region comes
+// from the inner levels alone and each outer edge from its own outer
+// level; the strip between an outer edge and the inner side that faces
+// it is filled from those two subdivisions only, so the triangles along
+// an edge depend on nothing but that edge's level and the inner level.
+
+// Vertex k of an n-segment equal subdivision of [0, 1]. The upper half is
+// computed as one minus the mirrored lower half, so the subdivision is
+// symmetric about its midpoint.
+inline float equalSpacingParam(uint k, uint n) {
+    if (2u * k <= n) {
+        return precise::divide(float(k), float(n));
+    }
+    return 1.0f - precise::divide(float(n - k), float(n));
 }
 
-inline uint appglRule7SlotKind(float value, float expected) {
-    if (appglNearTessLevel(value, expected)) {
-        return 1u;
+// Barycentric vertex on the side of the triangle domain that faces outer
+// edge `edge`, from the weights of that side's start corner, end corner
+// and opposite corner. Edge 0 (u = 0) runs from (0,1,0) to (0,0,1), edge 1
+// (v = 0) from (0,0,1) to (1,0,0), edge 2 (w = 0) from (1,0,0) to (0,1,0).
+inline float3 tessTriSideVertex(uint edge, float first, float second,
+                                float opposite) {
+    if (edge == 0u) {
+        return float3(opposite, first, second);
     }
-    if (appglNearTessLevel(value, 64.0f / 3.0f)) {
-        return 2u;
+    if (edge == 1u) {
+        return float3(second, opposite, first);
     }
-    return 0u;
+    return float3(first, second, opposite);
 }
 
-inline bool appglRule7TriLowLevels(float i0, float i1,
-                                   float o0, float o1, float o2) {
-    if (!appglNearTessLevel(i0, 3.0f) ||
-        !appglNearTessLevel(i1, 4.0f)) {
-        return false;
-    }
-    uint s0 = appglRule7SlotKind(o0, 6.0f);
-    uint s1 = appglRule7SlotKind(o1, 5.0f);
-    uint s2 = appglRule7SlotKind(o2, 4.0f);
-    if (s0 == 0u || s1 == 0u || s2 == 0u) {
-        return false;
-    }
-    uint modified = (s0 == 2u ? 1u : 0u) +
-                    (s1 == 2u ? 1u : 0u) +
-                    (s2 == 2u ? 1u : 0u);
-    return modified <= 1u;
+// One side of a strip: the chain of vertices along the part of the domain
+// that faces outer edge `edge`. Ring 0 is the outer edge itself, with
+// `segs` segments of its own level. For triangles, ring r > 0 is the r-th
+// inner triangle of the n-segment inner subdivision (n - 2r segments; a
+// single centre vertex when that is zero). For quads, ring 1 is the side
+// of the inner rectangle of the m-column, n-row inner grid.
+struct TessStripSide {
+    uint quads;
+    uint edge;
+    uint ring;
+    uint segs;
+    uint n;
+    uint m;
+};
+
+inline TessStripSide tessStripSide(uint quads, uint edge, uint ring,
+                                   uint segs, uint n, uint m) {
+    TessStripSide side;
+    side.quads = quads;
+    side.edge = edge;
+    side.ring = ring;
+    side.segs = segs;
+    side.n = n;
+    side.m = m;
+    return side;
 }
 
-inline bool appglRule7QuadLowLevels(float i0, float i1,
-                                    float o0, float o1, float o2, float o3) {
-    if (!appglNearTessLevel(i0, 4.0f) ||
-        !appglNearTessLevel(i1, 5.0f)) {
+// Where vertex k of a strip side lies along the outer edge it faces.
+inline float tessStripFoot(TessStripSide side, uint k) {
+    if (side.ring == 0u) {
+        return equalSpacingParam(k, side.segs);
+    }
+    if (side.quads == 0u) {
+        return equalSpacingParam(side.ring + k, side.n);
+    }
+    if (side.edge == 0u || side.edge == 2u) {
+        return equalSpacingParam(1u + k, side.n);
+    }
+    return equalSpacingParam(1u + k, side.m);
+}
+
+inline float3 tessStripVertex(TessStripSide side, uint k) {
+    if (side.quads != 0u) {
+        if (side.ring == 0u) {
+            float t = equalSpacingParam(k, side.segs);
+            if (side.edge == 0u) {
+                return float3(0.0f, t, 0.0f);
+            }
+            if (side.edge == 1u) {
+                return float3(t, 0.0f, 0.0f);
+            }
+            if (side.edge == 2u) {
+                return float3(1.0f, t, 0.0f);
+            }
+            return float3(t, 1.0f, 0.0f);
+        }
+        if (side.edge == 0u) {
+            return float3(equalSpacingParam(1u, side.m),
+                          equalSpacingParam(1u + k, side.n), 0.0f);
+        }
+        if (side.edge == 1u) {
+            return float3(equalSpacingParam(1u + k, side.m),
+                          equalSpacingParam(1u, side.n), 0.0f);
+        }
+        if (side.edge == 2u) {
+            return float3(equalSpacingParam(side.m - 1u, side.m),
+                          equalSpacingParam(1u + k, side.n), 0.0f);
+        }
+        return float3(equalSpacingParam(1u + k, side.m),
+                      equalSpacingParam(side.n - 1u, side.n), 0.0f);
+    }
+    if (side.ring == 0u) {
+        return tessTriSideVertex(side.edge,
+                                 equalSpacingParam(side.segs - k, side.segs),
+                                 equalSpacingParam(k, side.segs), 0.0f);
+    }
+    if (side.segs == 0u) {
+        return float3(precise::divide(1.0f, 3.0f));
+    }
+    // Inner triangle r is built from perpendiculars to the outer edges
+    // through the inner subdivision's points at d = r / n from each
+    // corner: a vertex of it whose foot on the edge it faces is at x has
+    // weights (1 - x - d/3, x - d/3, 2d/3). Corners are computed one way
+    // so that the two sides sharing a corner agree exactly.
+    float depth = equalSpacingParam(side.ring, side.n);
+    float corner = precise::divide(2.0f * depth, 3.0f);
+    if (k == 0u) {
+        return tessTriSideVertex(side.edge, 1.0f - 2.0f * corner, corner,
+                                 corner);
+    }
+    if (k == side.segs) {
+        return tessTriSideVertex(side.edge, corner, 1.0f - 2.0f * corner,
+                                 corner);
+    }
+    uint j = side.ring + k;
+    float third = precise::divide(depth, 3.0f);
+    return tessTriSideVertex(side.edge,
+                             equalSpacingParam(side.n - j, side.n) - third,
+                             equalSpacingParam(j, side.n) - third, corner);
+}
+
+// Emit a triangle wound counter-clockwise in (u, v); emitTriangle then
+// applies the patch's vertex order.
+inline void emitCcwTriangle(
+    float3 a, float3 b, float3 c,
+    uint primID,
+    uint vertexOrder,
+    device atomic_uint* cursor,
+    device packed_float3* coords,
+    device uint* primIDs)
+{
+    float area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
+    if (area > 0.0f) {
+        emitTriangle(a, b, c, primID, vertexOrder, cursor, coords, primIDs);
+    } else {
+        emitTriangle(a, c, b, primID, vertexOrder, cursor, coords, primIDs);
+    }
+}
+
+// Whether a walk along the lower half of a strip, standing on vertex k of
+// the outer side and vertex j of the inner one, steps the outer side next:
+// the side whose next vertex lies earlier along the edge, the inner side
+// on ties, each side only as far as its middle (kHalf, jHalf).
+inline bool tessStripOuterFirst(TessStripSide outer, TessStripSide inner,
+                                uint k, uint j, uint kHalf, uint jHalf)
+{
+    if (j == jHalf) {
+        return true;
+    }
+    if (k == kHalf) {
         return false;
     }
-    uint s0 = appglRule7SlotKind(o0, 7.0f);
-    uint s1 = appglRule7SlotKind(o1, 6.0f);
-    uint s2 = appglRule7SlotKind(o2, 5.0f);
-    uint s3 = appglRule7SlotKind(o3, 4.0f);
-    if (s0 == 0u || s1 == 0u || s2 == 0u || s3 == 0u) {
-        return false;
+    return tessStripFoot(outer, k + 1u) < tessStripFoot(inner, j + 1u);
+}
+
+// Fill the strip between two sides that face the same outer edge and run
+// the same way. The lower half of both sides is walked from the start of
+// the edge and the upper half from its end, each step taken as the step
+// at the mirrored position of the lower half, so the strip is symmetric
+// about the middle of the edge; the triangle or pair of triangles left
+// between the two walks closes it. Every triangle consumes one segment,
+// so the strip holds exactly outer.segs + inner.segs triangles and
+// depends on nothing but the two subdivisions.
+inline void emitTessStrip(
+    TessStripSide outer,
+    TessStripSide inner,
+    uint primID,
+    uint vertexOrder,
+    device atomic_uint* cursor,
+    device packed_float3* coords,
+    device uint* primIDs)
+{
+    const uint kHalf = outer.segs / 2u;
+    const uint jHalf = inner.segs / 2u;
+    const uint kEnd = outer.segs - kHalf;
+    const uint jEnd = inner.segs - jHalf;
+    uint k = 0u;
+    uint j = 0u;
+    while (k < kHalf || j < jHalf) {
+        if (tessStripOuterFirst(outer, inner, k, j, kHalf, jHalf)) {
+            emitCcwTriangle(tessStripVertex(outer, k),
+                            tessStripVertex(outer, k + 1u),
+                            tessStripVertex(inner, j),
+                            primID, vertexOrder, cursor, coords, primIDs);
+            ++k;
+        } else {
+            emitCcwTriangle(tessStripVertex(outer, k),
+                            tessStripVertex(inner, j),
+                            tessStripVertex(inner, j + 1u),
+                            primID, vertexOrder, cursor, coords, primIDs);
+            ++j;
+        }
     }
-    uint modified = (s0 == 2u ? 1u : 0u) +
-                    (s1 == 2u ? 1u : 0u) +
-                    (s2 == 2u ? 1u : 0u) +
-                    (s3 == 2u ? 1u : 0u);
-    return modified <= 1u;
+    k = outer.segs;
+    j = inner.segs;
+    while (k > kEnd || j > jEnd) {
+        if (tessStripOuterFirst(outer, inner, outer.segs - k,
+                                inner.segs - j, kHalf, jHalf)) {
+            emitCcwTriangle(tessStripVertex(outer, k - 1u),
+                            tessStripVertex(outer, k),
+                            tessStripVertex(inner, j),
+                            primID, vertexOrder, cursor, coords, primIDs);
+            --k;
+        } else {
+            emitCcwTriangle(tessStripVertex(outer, k),
+                            tessStripVertex(inner, j - 1u),
+                            tessStripVertex(inner, j),
+                            primID, vertexOrder, cursor, coords, primIDs);
+            --j;
+        }
+    }
+    // The middle segment of an odd inner side, then that of an odd outer
+    // side, each joined to the vertex the other walk left facing it.
+    if (jEnd != jHalf) {
+        emitCcwTriangle(tessStripVertex(outer, kHalf),
+                        tessStripVertex(inner, jHalf),
+                        tessStripVertex(inner, jEnd),
+                        primID, vertexOrder, cursor, coords, primIDs);
+    }
+    if (kEnd != kHalf) {
+        emitCcwTriangle(tessStripVertex(outer, kHalf),
+                        tessStripVertex(outer, kEnd),
+                        tessStripVertex(inner, jEnd),
+                        primID, vertexOrder, cursor, coords, primIDs);
+    }
+}
+
+// Triangle patch: strips between consecutive inner triangles (ring r has
+// n - 2r segments per side) down to the centre vertex or the innermost
+// triangle, then one strip per outer edge against the first inner ring.
+inline void genEqualSpacingTriangles(
+    uint patchID,
+    uint vertexOrder,
+    float o0, float o1, float o2, float i0,
+    device atomic_uint* cursor,
+    device packed_float3* coords,
+    device uint* primIDs)
+{
+    uint outerSegs[3] = { segmentCount(o0, 0u), segmentCount(o1, 0u),
+                          segmentCount(o2, 0u) };
+    uint n = triangleInnerSegmentCount(i0, o0, o1, o2, 0u);
+    if (n == 1u && outerSegs[0] == 1u && outerSegs[1] == 1u &&
+        outerSegs[2] == 1u) {
+        emitTriangle(float3(0.0f, 0.0f, 1.0f), float3(1.0f, 0.0f, 0.0f),
+                     float3(0.0f, 1.0f, 0.0f), patchID, vertexOrder,
+                     cursor, coords, primIDs);
+        return;
+    }
+    for (uint r = 1u; 2u * r < n; ++r) {
+        uint segs = n - 2u * r;
+        if (segs == 1u) {
+            emitCcwTriangle(
+                tessStripVertex(tessStripSide(0u, 0u, r, 1u, n, 0u), 0u),
+                tessStripVertex(tessStripSide(0u, 1u, r, 1u, n, 0u), 0u),
+                tessStripVertex(tessStripSide(0u, 2u, r, 1u, n, 0u), 0u),
+                patchID, vertexOrder, cursor, coords, primIDs);
+            break;
+        }
+        for (uint e = 0u; e < 3u; ++e) {
+            emitTessStrip(tessStripSide(0u, e, r, segs, n, 0u),
+                          tessStripSide(0u, e, r + 1u, segs - 2u, n, 0u),
+                          patchID, vertexOrder, cursor, coords, primIDs);
+        }
+    }
+    for (uint e = 0u; e < 3u; ++e) {
+        emitTessStrip(tessStripSide(0u, e, 0u, outerSegs[e], 0u, 0u),
+                      tessStripSide(0u, e, 1u, n - 2u, n, 0u),
+                      patchID, vertexOrder, cursor, coords, primIDs);
+    }
+}
+
+// Quad patch: inner[0] sets the columns along u and inner[1] the rows
+// along v. Two triangles per interior grid cell, then one strip per outer
+// edge against the inner rectangle's side (a single vertex when that side
+// has no segments).
+inline void genEqualSpacingQuads(
+    uint patchID,
+    uint vertexOrder,
+    float o0, float o1, float o2, float o3, float i0, float i1,
+    device atomic_uint* cursor,
+    device packed_float3* coords,
+    device uint* primIDs)
+{
+    uint outerSegs[4] = { segmentCount(o0, 0u), segmentCount(o1, 0u),
+                          segmentCount(o2, 0u), segmentCount(o3, 0u) };
+    if (segmentCount(i0, 0u) == 1u && segmentCount(i1, 0u) == 1u &&
+        outerSegs[0] == 1u && outerSegs[1] == 1u &&
+        outerSegs[2] == 1u && outerSegs[3] == 1u) {
+        float3 a = float3(0.0f, 0.0f, 0.0f);
+        float3 b = float3(1.0f, 0.0f, 0.0f);
+        float3 c = float3(0.0f, 1.0f, 0.0f);
+        float3 d = float3(1.0f, 1.0f, 0.0f);
+        emitTriangle(a, b, d, patchID, vertexOrder, cursor, coords, primIDs);
+        emitTriangle(a, d, c, patchID, vertexOrder, cursor, coords, primIDs);
+        return;
+    }
+    uint m = quadInnerSegmentCount(i0, 0u);
+    uint n = quadInnerSegmentCount(i1, 0u);
+    for (uint j = 1u; j + 1u < n; ++j) {
+        float v0 = equalSpacingParam(j, n);
+        float v1 = equalSpacingParam(j + 1u, n);
+        for (uint i = 1u; i + 1u < m; ++i) {
+            float u0 = equalSpacingParam(i, m);
+            float u1 = equalSpacingParam(i + 1u, m);
+            float3 a = float3(u0, v0, 0.0f);
+            float3 b = float3(u1, v0, 0.0f);
+            float3 c = float3(u0, v1, 0.0f);
+            float3 d = float3(u1, v1, 0.0f);
+            emitTriangle(a, b, d, patchID, vertexOrder, cursor, coords,
+                         primIDs);
+            emitTriangle(a, d, c, patchID, vertexOrder, cursor, coords,
+                         primIDs);
+        }
+    }
+    for (uint e = 0u; e < 4u; ++e) {
+        uint innerSegs = (e == 0u || e == 2u) ? n - 2u : m - 2u;
+        emitTessStrip(tessStripSide(1u, e, 0u, outerSegs[e], 0u, 0u),
+                      tessStripSide(1u, e, 1u, innerSegs, n, m),
+                      patchID, vertexOrder, cursor, coords, primIDs);
+    }
 }
 
 // Per-patch inner worker. Emits this patch's tess-grid vertices via
@@ -27408,15 +27703,22 @@ void genPatchDomain(
             return;
         }
 
+        // Equal spacing without point mode takes the specification's
+        // subdivision: inner triangles from the inner level, each outer
+        // edge from its own level.
+        if (params.pointMode == 0u && params.genSpacing == 0u) {
+            genEqualSpacingTriangles(patchID, params.vertexOrder,
+                                     o0, o1, o2, i0,
+                                     totalVertCount, domainTessCoord,
+                                     domainPrimID);
+            return;
+        }
+
         // Equal-outer fallback: single-N produces a symmetric grid.
         // CTS `isVertexDefined` uses EXACT == on vertex components;
         // `1.0f - u - v` would produce ULP-different values vs
         // direct division, so we compute w as (N-i-j)/N.
         float triAxisMax = max(max(o0, o1), max(o2, i0));
-        if (params.pointMode == 0u && params.genSpacing == 0u &&
-            appglRule7TriLowLevels(i0, i1, o0, o1, o2)) {
-            triAxisMax = 6.0f;
-        }
         uint N = segmentCount(triAxisMax, params.genSpacing);
         float fN = float(N);
         if (params.pointMode != 0u) {
@@ -27611,6 +27913,17 @@ void genPatchDomain(
             return;
         }
 
+        // Equal spacing without point mode takes the specification's
+        // subdivision: an inner grid from the inner levels, each outer
+        // edge from its own level.
+        if (params.pointMode == 0u && params.genSpacing == 0u) {
+            genEqualSpacingQuads(patchID, params.vertexOrder,
+                                 o0, o1, o2, o3, i0, i1,
+                                 totalVertCount, domainTessCoord,
+                                 domainPrimID);
+            return;
+        }
+
         // Equal-outer fallback: invariance.* tests need single-N
         // (1/N, 0) ↔ (0, 1/N) symmetric grid. CTS `invariance_rule4`
         // iterates with inner=(32,31) outer=(29,29,29,29) and expects
@@ -27619,10 +27932,6 @@ void genPatchDomain(
         // vN picks up inner[1]. Match by using max-of-all-applicable
         // levels for both axes.
         uint axisMax = max(max(max(o0, o1), max(o2, o3)), max(i0, i1));
-        if (params.pointMode == 0u && params.genSpacing == 0u &&
-            appglRule7QuadLowLevels(i0, i1, o0, o1, o2, o3)) {
-            axisMax = 7u;
-        }
 
         uint uN = segmentCount(axisMax, params.genSpacing);
         uint vN = segmentCount(axisMax, params.genSpacing);
