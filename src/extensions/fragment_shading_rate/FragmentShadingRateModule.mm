@@ -4,6 +4,7 @@
 #include "../ExtensionContext.h"
 #include "../ExtensionRegistry.h"
 #include "../../state/GLStateTracker.h"
+#include "../../runtime/AppGLFeatureFlags.h"
 #include "../../../include/AppGL/extensions/fragment_shading_rate.h"
 
 #include <algorithm>
@@ -183,6 +184,16 @@ struct Registrar {
             {},
             {}
         });
+        // Requires GL_OVR_multiview, so it is offered exactly where that is.
+        ExtensionRegistry::registerModule({
+            "ovr_multiview2",
+            multiview2ExtensionString,
+            isMultiview2Available,
+            nullptr,
+            nullptr,
+            {},
+            {}
+        });
     }
 };
 
@@ -295,6 +306,10 @@ const char* multiviewExtensionString() {
     return APPGL_EXTENSION_OVR_MULTIVIEW;
 }
 
+const char* multiview2ExtensionString() {
+    return APPGL_EXTENSION_OVR_MULTIVIEW2;
+}
+
 bool isAvailable(ExtensionContext& ctx) {
     return isRasterizationRateMapAvailable(ctx);
 }
@@ -303,6 +318,21 @@ bool isPrimitiveAvailable(ExtensionContext& ctx) {
     return isAvailable(ctx) &&
            (primitiveShadingRatePipelineProbe(ctx) ||
             primitiveForceAdvertiseForMeasurement());
+}
+
+// GL_OVR_multiview2 only lifts shader-side restrictions: outputs other than
+// gl_Position, and the fragment stage, may depend on gl_ViewID_OVR. The view
+// index is computed per amplified instance in the vertex function and read
+// back from the render-target array index in the fragment function, so every
+// stage already sees it. Default on; the flag keeps de-advertisement
+// measurable on the same binary.
+bool isMultiview2Available(ExtensionContext& ctx) {
+    static const bool enabled = feature_flags::resolveBooleanFlag(
+        "advertise-ovr-multiview2",
+        {},
+        {"APPGL_ADVERTISE_OVR_MULTIVIEW2"},
+        true).enabled;
+    return enabled && isAvailable(ctx);
 }
 
 void initialize(ExtensionContext& ctx) {

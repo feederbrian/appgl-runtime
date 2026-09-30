@@ -470,6 +470,25 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-gpu-shader-int64",
             "APPGL_ADVERTISE_ARB_GPU_SHADER_INT64",
             true),
+        // Default TRUE: texture4() is declared by the front end under this
+        // name and lowers to the component-0 gather textureGather already
+        // uses: the four base-level texels of the bilinear footprint. The
+        // flag keeps de-advertisement measurable on the same binary.
+        resolveAdvertisingFlag(
+            "GL_AMD_texture_texture4",
+            "advertise-amd-texture-texture4",
+            "APPGL_ADVERTISE_AMD_TEXTURE_TEXTURE4",
+            true),
+        // Default TRUE: an image declared without a format qualifier is
+        // loaded through the image unit's bound format, which is how every
+        // storage image is bound; the front end registers the name and
+        // admits such declarations under it. The flag keeps
+        // de-advertisement measurable on the same binary.
+        resolveAdvertisingFlag(
+            "GL_EXT_shader_image_load_formatted",
+            "advertise-ext-shader-image-load-formatted",
+            "APPGL_ADVERTISE_EXT_SHADER_IMAGE_LOAD_FORMATTED",
+            true),
     }};
     return snapshot;
 }
