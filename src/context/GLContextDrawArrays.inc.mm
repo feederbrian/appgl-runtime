@@ -435,23 +435,6 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             addIntAtSsboBinding(buffer121, sizeof(GLint), 3);
         }
     }
-    const bool ssboLayoutCopyResources = [&]() -> bool {
-        if (program == nullptr) return false;
-        bool hasInput = false;
-        bool hasOutput = false;
-        for (const auto& rb : program->resourceStorageBlocks) {
-            const std::string& name = rb.name;
-            if (name == "Input" || name.rfind("Input", 0) == 0 ||
-                name == "g_input" || name.rfind("g_input", 0) == 0) {
-                hasInput = true;
-            }
-            if (name == "Output" || name.rfind("Output", 0) == 0 ||
-                name == "g_output" || name.rfind("g_output", 0) == 0) {
-                hasOutput = true;
-            }
-        }
-        return hasInput && hasOutput;
-    }();
     if (program != nullptr &&
         !program->vertexSpirv.empty() &&
         !program->geometryEmulated &&
@@ -459,7 +442,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         !program->tessellationInterpreted &&
         (program->vertexSsboEmulatedDraw ||
          (impl_->state->isEnabled(GL_RASTERIZER_DISCARD) &&
-          !ssboLayoutCopyResources &&
+          !program->hasTranslatedPipeline &&
           !isTransformFeedbackActive() &&
           (!program->vertexReflection.storageBuffers.empty() ||
            !program->resourceStorageBlocks.empty())))) {

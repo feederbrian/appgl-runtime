@@ -14228,6 +14228,35 @@ EmulatedDraw emulateVsOnlyDrawForTf(
         r.size = span;
         vsSsboMap[mapBinding] = r;
     }
+    // A storage block the program declares and the application bound,
+    // but that the replay did not register (a block array or a layout
+    // it cannot map), would read as zeros and write nowhere. Decline
+    // the replay instead of running it partially.
+    for (const auto& rb : program.resourceStorageBlocks) {
+        if (rb.location < 0) continue;
+        const GLIndexedBufferBinding bb = state.indexedBufferBinding(
+            GL_SHADER_STORAGE_BUFFER, static_cast<std::uint32_t>(rb.location));
+        if (bb.buffer == 0) continue;
+        GLBufferObject* bufObj = objects.buffers().get(bb.buffer);
+        if (bufObj == nullptr || bufObj->metalBuffer == nullptr) continue;
+        const std::uint8_t* base = static_cast<const std::uint8_t*>(
+            metalBufferContents(bufObj->metalBuffer));
+        if (base == nullptr) continue;
+        const std::uint8_t* end = base + static_cast<std::size_t>(bufObj->size);
+        bool registered = false;
+        for (const auto& kv : vsSsboMap) {
+            const std::uint8_t* p =
+                static_cast<const std::uint8_t*>(kv.second.ptr);
+            if (p >= base && p < end) { registered = true; break; }
+        }
+        if (!registered) {
+            markFailure();
+            d.diagnostic = "emulateVsOnlyDrawForTf: storage block " + rb.name +
+                " bound at binding " + std::to_string(rb.location) +
+                " is not registered by the replay";
+            return d;
+        }
+    }
     const Interpreter::StorageBufferMap* vsSsboMapPtr =
         vsSsboMap.empty() ? nullptr : &vsSsboMap;
 
