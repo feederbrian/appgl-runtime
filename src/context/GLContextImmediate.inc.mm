@@ -7076,35 +7076,74 @@ void GLContext::endImmediate() {
                 }
             }
         };
-        const bool smoothAdditiveStipple =
-            impl_->state->isEnabled(GL_LINE_SMOOTH) &&
-            impl_->state->isEnabled(GL_BLEND) &&
-            blend.srcRGB == GL_SRC_ALPHA &&
-            blend.dstRGB == GL_ONE &&
-            blend.srcAlpha == GL_SRC_ALPHA &&
-            blend.dstAlpha == GL_ONE &&
-            blend.equationRGB == GL_FUNC_ADD &&
-            blend.equationAlpha == GL_FUNC_ADD;
+        // Antialiased stippled lines: GL 4.6 compatibility §14.5.2.3 — the
+        // segment is a sequence of one-pixel-long rectangles as wide as the
+        // line, numbered from the start endpoint, each rasterized as an
+        // antialiased polygon; §14.5.2.1 masks rectangle s with stipple bit
+        // floor(s / factor) mod 16, and s continues across the segments of a
+        // strip or loop. The painter takes the exact area of each rectangle
+        // in every pixel as that fragment's coverage and applies the real
+        // blend state; a blend state it does not implement declines the
+        // whole paint, so the unstippled draw stands as it did before.
+        const bool smoothLines = impl_->state->isEnabled(GL_LINE_SMOOTH);
+        const bool blendEnabledForLines = impl_->state->isEnabled(GL_BLEND);
+        auto blendFactorSupported = [](GLenum factor) {
+            switch (factor) {
+                case GL_ZERO: case GL_ONE:
+                case GL_SRC_COLOR: case GL_ONE_MINUS_SRC_COLOR:
+                case GL_DST_COLOR: case GL_ONE_MINUS_DST_COLOR:
+                case GL_SRC_ALPHA: case GL_ONE_MINUS_SRC_ALPHA:
+                case GL_DST_ALPHA: case GL_ONE_MINUS_DST_ALPHA:
+                case GL_CONSTANT_COLOR: case GL_ONE_MINUS_CONSTANT_COLOR:
+                case GL_CONSTANT_ALPHA: case GL_ONE_MINUS_CONSTANT_ALPHA:
+                case GL_SRC_ALPHA_SATURATE:
+                    return true;
+                default:
+                    return false;
+            }
+        };
+        if (smoothLines && blendEnabledForLines &&
+            (blend.equationRGB != GL_FUNC_ADD ||
+             blend.equationAlpha != GL_FUNC_ADD ||
+             !blendFactorSupported(blend.srcRGB) ||
+             !blendFactorSupported(blend.dstRGB) ||
+             !blendFactorSupported(blend.srcAlpha) ||
+             !blendFactorSupported(blend.dstAlpha))) {
+            return false;
+        }
         auto floorByte = [](float value) {
             value = std::clamp(value, 0.0f, 1.0f);
             return static_cast<std::uint8_t>(
                 std::floor(value * 255.0f + 1.0e-6f));
         };
-        auto smoothStippleCoverage = [](float counter, GLint factor) {
-            counter += 0.5f;
-            const float period = 2.0f * static_cast<float>(factor);
-            counter = counter - std::floor(counter / period) * period;
-            const float width = static_cast<float>(factor);
-            return std::clamp(
-                std::fabs(counter - width) -
-                    (width * 0.5f) + 0.5f,
-                0.0f,
-                1.0f);
+        // One blend factor of §17.3.6, evaluated per channel.
+        auto blendFactor = [&](GLenum factor, int c, const float src[4],
+                               const float dst[4]) -> float {
+            const bool alphaChannel = (c == 3);
+            switch (factor) {
+                case GL_ZERO: return 0.0f;
+                case GL_ONE: return 1.0f;
+                case GL_SRC_COLOR: return src[c];
+                case GL_ONE_MINUS_SRC_COLOR: return 1.0f - src[c];
+                case GL_DST_COLOR: return dst[c];
+                case GL_ONE_MINUS_DST_COLOR: return 1.0f - dst[c];
+                case GL_SRC_ALPHA: return src[3];
+                case GL_ONE_MINUS_SRC_ALPHA: return 1.0f - src[3];
+                case GL_DST_ALPHA: return dst[3];
+                case GL_ONE_MINUS_DST_ALPHA: return 1.0f - dst[3];
+                case GL_CONSTANT_COLOR: return blend.color[c];
+                case GL_ONE_MINUS_CONSTANT_COLOR: return 1.0f - blend.color[c];
+                case GL_CONSTANT_ALPHA: return blend.color[3];
+                case GL_ONE_MINUS_CONSTANT_ALPHA: return 1.0f - blend.color[3];
+                case GL_SRC_ALPHA_SATURATE:
+                    return alphaChannel ? 1.0f : std::min(src[3], 1.0f - dst[3]);
+                default: return 0.0f;
+            }
         };
-        auto addSmoothPixel = [&](GLint x,
-                                  GLint y,
-                                  const GLfloat color[4],
-                                  float coverage) {
+        // Writes one antialiased fragment: the colour with its alpha scaled
+        // by the coverage, blended into the shadow when blending is on.
+        auto writeCoveredFragment = [&](GLint x, GLint y,
+                                        const float color[4], float coverage) {
             if (coverage <= 0.0f ||
                 x < 0 || y < 0 ||
                 x >= impl_->defaultFramebufferShadowWidth ||
@@ -7116,19 +7155,78 @@ void GLContext::endImmediate() {
                 (static_cast<std::size_t>(y) *
                  static_cast<std::size_t>(impl_->defaultFramebufferShadowWidth) +
                  static_cast<std::size_t>(x)) * 4u;
+            float src[4];
+            float dst[4];
+            for (int c = 0; c < 4; ++c) {
+                src[c] = std::clamp(color[c], 0.0f, 1.0f);
+                dst[c] = static_cast<float>(impl_->defaultFramebufferRGBA8[
+                    offset + static_cast<std::size_t>(c)]) / 255.0f;
+            }
+            src[3] *= std::clamp(coverage, 0.0f, 1.0f);
+            float out[4];
+            for (int c = 0; c < 4; ++c) {
+                if (!blendEnabledForLines) {
+                    out[c] = src[c];
+                    continue;
+                }
+                const GLenum sf = (c == 3) ? blend.srcAlpha : blend.srcRGB;
+                const GLenum df = (c == 3) ? blend.dstAlpha : blend.dstRGB;
+                out[c] = src[c] * blendFactor(sf, c, src, dst) +
+                         dst[c] * blendFactor(df, c, src, dst);
+            }
             for (int c = 0; c < 4; ++c) {
                 if (blend.colorMask[c] == GL_FALSE) {
                     continue;
                 }
-                const float dst =
-                    static_cast<float>(impl_->defaultFramebufferRGBA8[
-                        offset + static_cast<std::size_t>(c)]) / 255.0f;
-                const float src =
-                    std::clamp(color[c], 0.0f, 1.0f) * coverage;
-                impl_->defaultFramebufferRGBA8[
-                    offset + static_cast<std::size_t>(c)] =
-                    floorByte(dst + src);
+                impl_->defaultFramebufferRGBA8[offset + static_cast<std::size_t>(c)] =
+                    floorByte(out[c]);
             }
+        };
+        // Area of a convex polygon (window space) inside the unit pixel square
+        // at (px, py): Sutherland–Hodgman against the four edges, then the
+        // shoelace formula.
+        auto polygonAreaInPixel = [](const float (*poly)[2], int n, GLint px, GLint py) {
+            float a[8][2];
+            float b[8][2];
+            int na = n;
+            for (int i = 0; i < n; ++i) { a[i][0] = poly[i][0]; a[i][1] = poly[i][1]; }
+            const float lo[2] = {static_cast<float>(px), static_cast<float>(py)};
+            const float hi[2] = {lo[0] + 1.0f, lo[1] + 1.0f};
+            for (int edge = 0; edge < 4 && na > 0; ++edge) {
+                const int axis = edge & 1;
+                const bool keepBelow = edge < 2;   // edges 0,1 keep >= lo; 2,3 keep <= hi
+                const float bound = keepBelow ? lo[axis] : hi[axis];
+                auto inside = [&](const float* p) {
+                    return keepBelow ? (p[axis] >= bound) : (p[axis] <= bound);
+                };
+                int nb = 0;
+                for (int i = 0; i < na; ++i) {
+                    const float* cur = a[i];
+                    const float* prev = a[(i + na - 1) % na];
+                    const bool curIn = inside(cur);
+                    const bool prevIn = inside(prev);
+                    if (curIn != prevIn) {
+                        const float t = (bound - prev[axis]) / (cur[axis] - prev[axis]);
+                        b[nb][0] = prev[0] + (cur[0] - prev[0]) * t;
+                        b[nb][1] = prev[1] + (cur[1] - prev[1]) * t;
+                        ++nb;
+                    }
+                    if (curIn) {
+                        b[nb][0] = cur[0];
+                        b[nb][1] = cur[1];
+                        ++nb;
+                    }
+                }
+                na = nb;
+                for (int i = 0; i < na; ++i) { a[i][0] = b[i][0]; a[i][1] = b[i][1]; }
+            }
+            if (na < 3) return 0.0f;
+            float twice = 0.0f;
+            for (int i = 0; i < na; ++i) {
+                const int j = (i + 1) % na;
+                twice += a[i][0] * a[j][1] - a[j][0] * a[i][1];
+            }
+            return std::fabs(twice) * 0.5f;
         };
         auto paintSegment = [&](const Impl::ImmediateModeVertex& a,
                                 const Impl::ImmediateModeVertex& b,
@@ -7156,39 +7254,69 @@ void GLContext::endImmediate() {
             const GLint factor =
                 std::max<GLint>(1, impl_->fixedFunctionLineStippleFactor);
             const GLushort pattern = impl_->fixedFunctionLineStipplePattern;
-            const bool smoothAlternatingPattern =
-                smoothAdditiveStipple &&
-                factor == 8 &&
-                (pattern == 0x5555u || pattern == 0xaaaau);
-            if (smoothAlternatingPattern &&
-                std::fabs(wb.y - wa.y) <= 1.0e-3f) {
-                const GLint y =
-                    static_cast<GLint>(std::floor((wa.y + wb.y) * 0.5f));
-                const GLint startX =
-                    static_cast<GLint>(std::floor(std::min(wa.x, wb.x)));
-                const GLint endX =
-                    static_cast<GLint>(std::floor(std::max(wa.x, wb.x)));
-                const float direction = (wb.x >= wa.x) ? 1.0f : -1.0f;
-                const float phase =
-                    (pattern == 0x5555u)
-                        ? -0.5f * static_cast<float>(factor)
-                        : 0.5f * static_cast<float>(factor);
-                GLint loopStartX = std::max<GLint>(startX, 0);
-                GLint loopEndX =
-                    std::min<GLint>(endX, impl_->defaultFramebufferShadowWidth);
-                if (impl_->state->isEnabled(GL_SCISSOR_TEST)) {
-                    const auto& sc = impl_->state->scissor();
-                    loopStartX = std::max<GLint>(loopStartX, sc.x);
-                    loopEndX = std::min<GLint>(loopEndX, sc.x + sc.width);
+            if (smoothLines) {
+                // The rectangle rule. Rectangle k covers [k, min(k + 1, L)]
+                // along the segment and half the line width to each side;
+                // its stipple index is the running counter plus k.
+                const float dxf = wb.x - wa.x;
+                const float dyf = wb.y - wa.y;
+                const float length = std::sqrt(dxf * dxf + dyf * dyf);
+                if (!(length > 0.0f)) {
+                    return;
                 }
-                for (GLint x = loopStartX; x < loopEndX; ++x) {
-                    const float distance =
-                        (static_cast<float>(x) - wa.x) * direction;
-                    const float coverage =
-                        smoothStippleCoverage(distance + phase, factor);
-                    addSmoothPixel(x, y, a.color, coverage);
+                const float ux = dxf / length;
+                const float uy = dyf / length;
+                const float halfWidth =
+                    0.5f * std::max(impl_->state->rasterState().lineWidth, 0.0f);
+                const float nx = -uy * halfWidth;
+                const float ny = ux * halfWidth;
+                const bool flatShaded = shadeModel() == GL_FLAT;
+                const bool provokeFirst =
+                    impl_->state->provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION;
+                const Impl::ImmediateModeVertex& provoking = provokeFirst ? a : b;
+                const GLuint rectangles =
+                    static_cast<GLuint>(std::ceil(length - 1.0e-4f));
+                for (GLuint k = 0; k < rectangles; ++k) {
+                    const GLuint bit =
+                        ((fragment + k) / static_cast<GLuint>(factor)) & 15u;
+                    if ((pattern & static_cast<GLushort>(1u << bit)) == 0) {
+                        continue;
+                    }
+                    const float s0 = static_cast<float>(k);
+                    const float s1 = std::min(s0 + 1.0f, length);
+                    const float poly[4][2] = {
+                        {wa.x + ux * s0 + nx, wa.y + uy * s0 + ny},
+                        {wa.x + ux * s1 + nx, wa.y + uy * s1 + ny},
+                        {wa.x + ux * s1 - nx, wa.y + uy * s1 - ny},
+                        {wa.x + ux * s0 - nx, wa.y + uy * s0 - ny},
+                    };
+                    float color[4];
+                    if (flatShaded) {
+                        for (int c = 0; c < 4; ++c) color[c] = provoking.color[c];
+                    } else {
+                        const float t = std::clamp((s0 + s1) * 0.5f / length, 0.0f, 1.0f);
+                        for (int c = 0; c < 4; ++c) {
+                            color[c] = a.color[c] + (b.color[c] - a.color[c]) * t;
+                        }
+                    }
+                    float minX = poly[0][0], maxX = poly[0][0];
+                    float minY = poly[0][1], maxY = poly[0][1];
+                    for (int i = 1; i < 4; ++i) {
+                        minX = std::min(minX, poly[i][0]); maxX = std::max(maxX, poly[i][0]);
+                        minY = std::min(minY, poly[i][1]); maxY = std::max(maxY, poly[i][1]);
+                    }
+                    const GLint px0 = static_cast<GLint>(std::floor(minX));
+                    const GLint px1 = static_cast<GLint>(std::ceil(maxX));
+                    const GLint py0 = static_cast<GLint>(std::floor(minY));
+                    const GLint py1 = static_cast<GLint>(std::ceil(maxY));
+                    for (GLint py = py0; py < py1; ++py) {
+                        for (GLint px = px0; px < px1; ++px) {
+                            const float coverage = polygonAreaInPixel(poly, 4, px, py);
+                            writeCoveredFragment(px, py, color, coverage);
+                        }
+                    }
                 }
-                fragment += static_cast<GLuint>(steps);
+                fragment += rectangles;
                 return;
             }
             for (GLint step = 0; step < steps; ++step, ++fragment) {
