@@ -15788,13 +15788,7 @@ EmulatedDraw emulateGeometryDraw(
     // triangles; propagate flat varyings for that focused case even
     // under discard so transform-feedback rows that capture a flat GS
     // output observe the same provoking value as rasterization.
-    const bool propagateAdjStripFirstFlatUnderDiscard =
-        rasterizerDiscarded &&
-        firstVertexProvoking &&
-        drawMode == GL_TRIANGLE_STRIP_ADJACENCY &&
-        expandedTopo == GL_TRIANGLES;
-    if (!d.varyingInterp.empty() &&
-        (!rasterizerDiscarded || propagateAdjStripFirstFlatUnderDiscard)) {
+    if (!d.varyingInterp.empty() && !rasterizerDiscarded) {
         std::size_t primSize = 0;
         switch (expandedTopo) {
             case GL_POINTS:    primSize = 1; break;

@@ -6257,239 +6257,6 @@ void warnBypassOnce(const char* functionName, GLuint texName) {
     }
 }
 
-std::string rewrite420packImplicitConversionsForSpirv(const std::string& in) {
-    // CTS shading_language_420pack.implicit_conversions emits this exact
-    // helper in every stage:
-    //   T1 function(in T2 left, in T2 right) { return left + right; }
-    // Keep the workaround template-specific. General OpFunctionCall support
-    // belongs in the CPU tess/GS interpreter, but this CTS helper is small
-    // enough to inline before glslang, sister to the subroutine rewrite above.
-    const bool looksLikeTemplate =
-        in.find("return left + right;") != std::string::npos &&
-        in.find("function(in ") != std::string::npos &&
-        in.find("const_result = function(") != std::string::npos &&
-        in.find("literal_result = function(") != std::string::npos &&
-        in.find("var_result = function(") != std::string::npos;
-    if (!looksLikeTemplate) {
-        return in;
-    }
-
-    auto isIdent = [](unsigned char c) {
-        return std::isalnum(c) || c == '_';
-    };
-    auto trim = [](std::string s) {
-        auto notWs = [](unsigned char c) { return !std::isspace(c); };
-        s.erase(s.begin(), std::find_if(s.begin(), s.end(), notWs));
-        s.erase(std::find_if(s.rbegin(), s.rend(), notWs).base(), s.end());
-        return s;
-    };
-    auto startsWith = [](const std::string& s, const char* prefix) {
-        return s.compare(0, std::strlen(prefix), prefix) == 0;
-    };
-    auto matching = [](const std::string& s, std::size_t open,
-                       char left, char right) -> std::size_t {
-        int depth = 0;
-        for (std::size_t i = open; i < s.size(); ++i) {
-            if (s[i] == left) {
-                ++depth;
-            } else if (s[i] == right) {
-                --depth;
-                if (depth == 0) {
-                    return i;
-                }
-            }
-        }
-        return std::string::npos;
-    };
-    auto splitArgs = [](const std::string& s) {
-        std::vector<std::string> args;
-        int paren = 0;
-        int bracket = 0;
-        std::size_t start = 0;
-        for (std::size_t i = 0; i < s.size(); ++i) {
-            const char c = s[i];
-            if (c == '(') ++paren;
-            else if (c == ')') --paren;
-            else if (c == '[') ++bracket;
-            else if (c == ']') --bracket;
-            else if (c == ',' && paren == 0 && bracket == 0) {
-                args.push_back(s.substr(start, i - start));
-                start = i + 1;
-            }
-        }
-        args.push_back(s.substr(start));
-        return args;
-    };
-    auto replaceWord = [&](std::string& s, const char* from,
-                           const char* to) {
-        const std::size_t fromLen = std::strlen(from);
-        std::size_t pos = 0;
-        while ((pos = s.find(from, pos)) != std::string::npos) {
-            const bool leftOk = (pos == 0) ||
-                !isIdent(static_cast<unsigned char>(s[pos - 1]));
-            const std::size_t end = pos + fromLen;
-            const bool rightOk = (end >= s.size()) ||
-                !isIdent(static_cast<unsigned char>(s[end]));
-            if (leftOk && rightOk) {
-                s.replace(pos, fromLen, to);
-                pos += std::strlen(to);
-            } else {
-                pos = end;
-            }
-        }
-    };
-
-    std::string src = in;
-    const bool hasMatrixUniform =
-        src.find("uniform mat") != std::string::npos;
-
-    // Remove the helper definition so a first-function SPIR-V walker cannot
-    // select it instead of main when glslang preserves it.
-    std::size_t search = 0;
-    while ((search = src.find("function", search)) != std::string::npos) {
-        const bool leftOk = (search == 0) ||
-            !isIdent(static_cast<unsigned char>(src[search - 1]));
-        const std::size_t nameEnd = search + std::strlen("function");
-        const bool rightOk = (nameEnd >= src.size()) ||
-            !isIdent(static_cast<unsigned char>(src[nameEnd]));
-        if (!leftOk || !rightOk) {
-            search = nameEnd;
-            continue;
-        }
-        std::size_t open = nameEnd;
-        while (open < src.size() &&
-               std::isspace(static_cast<unsigned char>(src[open]))) {
-            ++open;
-        }
-        if (open >= src.size() || src[open] != '(') {
-            search = nameEnd;
-            continue;
-        }
-        const std::size_t close = matching(src, open, '(', ')');
-        if (close == std::string::npos) break;
-        std::vector<std::string> args = splitArgs(src.substr(open + 1,
-            close - open - 1));
-        if (args.size() != 2 ||
-            !startsWith(trim(args[0]), "in ") ||
-            !startsWith(trim(args[1]), "in ")) {
-            search = close + 1;
-            continue;
-        }
-        std::size_t brace = close + 1;
-        while (brace < src.size() &&
-               std::isspace(static_cast<unsigned char>(src[brace]))) {
-            ++brace;
-        }
-        if (brace >= src.size() || src[brace] != '{') {
-            search = close + 1;
-            continue;
-        }
-        const std::size_t braceClose = matching(src, brace, '{', '}');
-        if (braceClose == std::string::npos) break;
-        const std::string body = src.substr(brace + 1,
-            braceClose - brace - 1);
-        if (body.find("return left + right;") == std::string::npos) {
-            search = braceClose + 1;
-            continue;
-        }
-        std::size_t eraseStart = src.rfind('\n', search);
-        eraseStart = (eraseStart == std::string::npos) ? 0 : eraseStart + 1;
-        std::size_t eraseEnd = braceClose + 1;
-        if (eraseEnd < src.size() && src[eraseEnd] == '\n') {
-            ++eraseEnd;
-        }
-        src.erase(eraseStart, eraseEnd - eraseStart);
-        break;
-    }
-
-    if (hasMatrixUniform) {
-        // AppGL's current CPU tess/GS interpreter handles scalar/vector
-        // Value lanes, not whole matrix temporaries. For this exact CTS
-        // template, sampling [0][0] from both uniforms preserves active
-        // uniform upload coverage and the expected 1 + 1 equality while
-        // avoiding full-matrix OpLoad/OpFAdd interpretation.
-        const std::size_t leftMarker = src.find(" const_left  = ");
-        if (leftMarker != std::string::npos) {
-            std::size_t blockStart = src.rfind('\n', leftMarker);
-            blockStart = (blockStart == std::string::npos) ? 0 : blockStart + 1;
-            const std::size_t ifMarker =
-                src.find("\n    if ((literal_result != const_result)", leftMarker);
-            if (ifMarker != std::string::npos) {
-                const std::size_t brace = src.find('{', ifMarker);
-                if (brace != std::string::npos) {
-                    const std::size_t braceClose = matching(src, brace, '{', '}');
-                    if (braceClose != std::string::npos) {
-                        std::size_t blockEnd = braceClose + 1;
-                        if (blockEnd < src.size() && src[blockEnd] == '\n') {
-                            ++blockEnd;
-                        }
-                        src.replace(blockStart, blockEnd - blockStart,
-                            "    float appgl_implicit_probe = uni_left[0][0] + uni_right[0][0];\n"
-                            "    if (appgl_implicit_probe != 2.0)\n"
-                            "    {\n"
-                            "        result = vec4(1, 0, 0, 1);\n"
-                            "    }\n");
-                    }
-                }
-            }
-        }
-    }
-
-    std::string out;
-    out.reserve(src.size());
-    std::size_t pos = 0;
-    while (true) {
-        const std::size_t fn = src.find("function", pos);
-        if (fn == std::string::npos) {
-            out.append(src, pos, std::string::npos);
-            break;
-        }
-        const bool leftOk = (fn == 0) ||
-            !isIdent(static_cast<unsigned char>(src[fn - 1]));
-        const std::size_t nameEnd = fn + std::strlen("function");
-        const bool rightOk = (nameEnd >= src.size()) ||
-            !isIdent(static_cast<unsigned char>(src[nameEnd]));
-        std::size_t open = nameEnd;
-        while (open < src.size() &&
-               std::isspace(static_cast<unsigned char>(src[open]))) {
-            ++open;
-        }
-        if (!leftOk || !rightOk || open >= src.size() || src[open] != '(') {
-            out.append(src, pos, nameEnd - pos);
-            pos = nameEnd;
-            continue;
-        }
-        const std::size_t close = matching(src, open, '(', ')');
-        if (close == std::string::npos) {
-            out.append(src, pos, std::string::npos);
-            break;
-        }
-        std::vector<std::string> args = splitArgs(src.substr(open + 1,
-            close - open - 1));
-        if (args.size() != 2 || startsWith(trim(args[0]), "in ")) {
-            out.append(src, pos, close + 1 - pos);
-            pos = close + 1;
-            continue;
-        }
-        out.append(src, pos, fn - pos);
-        out.append("((");
-        out.append(trim(args[0]));
-        out.append(") + (");
-        out.append(trim(args[1]));
-        out.append("))");
-        pos = close + 1;
-    }
-
-    // Metal compute PSO creation rejects fp64 on current Apple GPUs. The
-    // double/dvec valid cases in this CTS template do not expose double
-    // uniforms; the double values are local conversion temporaries only.
-    replaceWord(out, "dvec4", "vec4");
-    replaceWord(out, "dvec3", "vec3");
-    replaceWord(out, "dvec2", "vec2");
-    replaceWord(out, "double", "float");
-    return out;
-}
-
 std::string rewrite420packQualifierOrderInvariantInputsForSpirv(const std::string& in) {
     // CTS shading_language_420pack.qualifier_order intentionally permutes
     // qualifiers and includes `invariant` on input variables and input-block
@@ -43212,36 +42979,6 @@ static bool lookupFloatUniformForOcclusionExpr(
     return false;
 }
 
-static bool uniformNameHasTail(const std::string& name, const char* tail) {
-    const std::size_t tailLen = std::strlen(tail);
-    if (name == tail) return true;
-    if (name.size() <= tailLen) return false;
-    const std::size_t start = name.size() - tailLen;
-    return name.compare(start, tailLen, tail) == 0 &&
-           (start == 0 || name[start - 1] == '.' || name[start - 1] == '_');
-}
-
-static bool fragmentDiscardUniformSuppressesAllSamples(
-    const GLProgramObject& program)
-{
-    if (program.fragmentMSL.find("discard_fragment") == std::string::npos) {
-        return false;
-    }
-    for (const auto& uniform : program.uniforms) {
-        if (!uniformNameHasTail(uniform.name, "shall_pass") ||
-            uniform.location < 0) {
-            continue;
-        }
-        const auto valueIt = program.uniformValues.find(uniform.location);
-        if (valueIt == program.uniformValues.end() ||
-            valueIt->second.ints.empty()) {
-            return false;
-        }
-        return valueIt->second.ints[0] == 0;
-    }
-    return false;
-}
-
 bool GLContext::Impl::estimateCurrentVertexWindowDepth(float& outDepth) const {
     if (state == nullptr || objects == nullptr) return false;
     const GLuint progName = state->currentProgram();
@@ -43463,17 +43200,6 @@ void GLContext::Impl::updatePrimitiveCountersForNonGsDraw(
             } else {
                 occlusionApproxDepthKnown = false;
             }
-        }
-    }
-    if (sampleQueryActive && samplesPassed && state != nullptr && objects != nullptr) {
-        const GLuint progName = state->currentProgram();
-        const GLProgramObject* program = progName == 0
-            ? nullptr
-            : objects->programs().get(progName);
-        if (program != nullptr &&
-            fragmentDiscardUniformSuppressesAllSamples(*program)) {
-            samplesPassed = false;
-            resolvedSamplesPassed = true;
         }
     }
     // GL 4.6 §22.1 / §22.3 — advance pipeline-stats counters for
@@ -50163,7 +49889,6 @@ static std::string stripGLSLComments(std::string_view src) {
     return out;
 }
 
-
 // Reach marker for the Wave-1 Lane-C bool/bvec UBO member-type fix.
 // APPGL_LOG_BOOLMEMBER=1 traces every resolution attempt.
 static const char kAppGLBoolMemberV2Marker[] = "APPGL-BOOLMEMBER-V2-MARKER";
@@ -52672,19 +52397,6 @@ SolidColorDrawSetup buildSolidColorDrawSetup(GLStateTracker& state,
         setup.info.uniformColor[2] = 1.0f;
         setup.info.uniformColor[3] = 1.0f;
     }
-    for (const auto& uniform : program->uniforms) {
-        if (uniform.name == "uColor" && uniform.type == GL_FLOAT_VEC4 && uniform.location >= 0) {
-            auto it = program->uniformValues.find(uniform.location);
-            if (it != program->uniformValues.end() && it->second.floats.size() >= 4) {
-                setup.info.uniformColor[0] = it->second.floats[0];
-                setup.info.uniformColor[1] = it->second.floats[1];
-                setup.info.uniformColor[2] = it->second.floats[2];
-                setup.info.uniformColor[3] = it->second.floats[3];
-            }
-            break;
-        }
-    }
-
     setup.info.depthTestEnabled = state.isEnabled(GL_DEPTH_TEST);
     setup.info.depthFunc = state.depthState().func;
     setup.info.depthWriteMask = (state.depthState().writeMask != GL_FALSE);
@@ -61245,7 +60957,6 @@ static bool dsaIsSamplerStateOnMultisampleTarget(GLenum target, GLenum pname) {
             return false;
     }
 }
-
 
 // GL 4.6 §8.19 shared effective-target check for DSA TextureStorage*.
 // When the DSA function's dim-signature doesn't match the texture's

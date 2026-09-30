@@ -2030,8 +2030,6 @@ bool GLContext::linkProgram(GLuint program) {
             normalized = rewriteImageSamplesForSpirv(normalized);
             normalized = rewriteSsboConsecutiveRuntimeArraysForSpirv(
                 normalized);
-            normalized = rewrite420packImplicitConversionsForSpirv(
-                normalized);
             normalized = rewrite420packQualifierOrderInvariantInputsForSpirv(
                 normalized);
             normalizedSources.push_back(std::move(normalized));
@@ -2138,8 +2136,6 @@ bool GLContext::linkProgram(GLuint program) {
                     normalizedVertex);
                 normalizedVertex = rewriteImageSamplesForSpirv(normalizedVertex);
                 normalizedVertex = rewriteSsboConsecutiveRuntimeArraysForSpirv(
-                    normalizedVertex);
-                normalizedVertex = rewrite420packImplicitConversionsForSpirv(
                     normalizedVertex);
                 normalizedVertex = rewrite420packQualifierOrderInvariantInputsForSpirv(
                     normalizedVertex);
@@ -7962,8 +7958,6 @@ bool GLContext::linkProgram(GLuint program) {
                 unitSource = rewriteImageSamplesForSpirv(unitSource);
                 unitSource = rewriteSsboConsecutiveRuntimeArraysForSpirv(
                     unitSource);
-                unitSource = rewrite420packImplicitConversionsForSpirv(
-                    unitSource);
                 unitSource =
                     rewrite420packQualifierOrderInvariantInputsForSpirv(
                         unitSource);
@@ -8000,8 +7994,6 @@ bool GLContext::linkProgram(GLuint program) {
             paddedSource);
         paddedSource = rewriteImageSamplesForSpirv(paddedSource);
         paddedSource = rewriteSsboConsecutiveRuntimeArraysForSpirv(
-            paddedSource);
-        paddedSource = rewrite420packImplicitConversionsForSpirv(
             paddedSource);
         paddedSource = rewrite420packQualifierOrderInvariantInputsForSpirv(
             paddedSource);
@@ -8076,8 +8068,6 @@ bool GLContext::linkProgram(GLuint program) {
             fragmentLinkSource);
         fragmentLinkSource = rewriteImageSamplesForSpirv(fragmentLinkSource);
         fragmentLinkSource = rewriteSsboConsecutiveRuntimeArraysForSpirv(
-            fragmentLinkSource);
-        fragmentLinkSource = rewrite420packImplicitConversionsForSpirv(
             fragmentLinkSource);
         fragmentLinkSource =
             rewrite420packQualifierOrderInvariantInputsForSpirv(
@@ -8266,7 +8256,6 @@ bool GLContext::linkProgram(GLuint program) {
             source = rewriteShaderDrawParametersForSpirv(source, stage);
             source = rewriteUnsizedUniformArrayInitializersForSpirv(source);
             source = rewriteSsboConsecutiveRuntimeArraysForSpirv(source);
-            source = rewrite420packImplicitConversionsForSpirv(source);
             source = rewrite420packQualifierOrderInvariantInputsForSpirv(source);
             if (stage == GL_VERTEX_SHADER) {
                 source = rewriteDuplicateVertexInputLocationsForSpirv(
@@ -8331,7 +8320,6 @@ bool GLContext::linkProgram(GLuint program) {
             source = rewriteShaderDrawParametersForSpirv(source, stage);
             source = rewriteUnsizedUniformArrayInitializersForSpirv(source);
             source = rewriteSsboConsecutiveRuntimeArraysForSpirv(source);
-            source = rewrite420packImplicitConversionsForSpirv(source);
             source = rewrite420packQualifierOrderInvariantInputsForSpirv(source);
             if (stage == GL_VERTEX_SHADER) {
                 source = rewriteDuplicateVertexInputLocationsForSpirv(
@@ -9138,10 +9126,8 @@ bool GLContext::linkProgram(GLuint program) {
             rewriteSsboConsecutiveRuntimeArraysForSpirv(vsDrawIDLinkSource);
         fsDrawIDLinkSource =
             rewriteSsboConsecutiveRuntimeArraysForSpirv(fsDrawIDLinkSource);
-        std::string vs420packLinkSource =
-            rewrite420packImplicitConversionsForSpirv(vsDrawIDLinkSource);
-        std::string fs420packLinkSource =
-            rewrite420packImplicitConversionsForSpirv(fsDrawIDLinkSource);
+        std::string vs420packLinkSource = vsDrawIDLinkSource;
+        std::string fs420packLinkSource = fsDrawIDLinkSource;
         vs420packLinkSource =
             rewrite420packQualifierOrderInvariantInputsForSpirv(
                 vs420packLinkSource);
@@ -9638,10 +9624,6 @@ bool GLContext::linkProgram(GLuint program) {
                         vsLinkSource);
                     fsLinkSource = rewriteSsboConsecutiveRuntimeArraysForSpirv(
                         fsLinkSource);
-                    vsLinkSource = rewrite420packImplicitConversionsForSpirv(
-                        vsLinkSource);
-                    fsLinkSource = rewrite420packImplicitConversionsForSpirv(
-                        fsLinkSource);
                     vsLinkSource =
                         rewrite420packQualifierOrderInvariantInputsForSpirv(
                             vsLinkSource);
@@ -10050,10 +10032,6 @@ bool GLContext::linkProgram(GLuint program) {
                 fsLinkSource =
                     rewriteSsboConsecutiveRuntimeArraysForSpirv(fsLinkSource);
                 vsLinkSource =
-                    rewrite420packImplicitConversionsForSpirv(vsLinkSource);
-                fsLinkSource =
-                    rewrite420packImplicitConversionsForSpirv(fsLinkSource);
-                vsLinkSource =
                     rewrite420packQualifierOrderInvariantInputsForSpirv(vsLinkSource);
                 fsLinkSource =
                     rewrite420packQualifierOrderInvariantInputsForSpirv(fsLinkSource);
@@ -10200,7 +10178,6 @@ bool GLContext::linkProgram(GLuint program) {
                             source, GL_COMPUTE_SHADER);
                         source = rewriteUnsizedUniformArrayInitializersForSpirv(source);
                         source = rewriteSsboConsecutiveRuntimeArraysForSpirv(source);
-                        source = rewrite420packImplicitConversionsForSpirv(source);
                         source =
                             rewrite420packQualifierOrderInvariantInputsForSpirv(source);
                         if (!linkedComputeSource.empty()) {

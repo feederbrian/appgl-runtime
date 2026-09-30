@@ -1713,8 +1713,7 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
     const bool didSubRewrite = afterSubRewrite != subroutineRewriteInput;
     const std::string& baseCompileSource =
         didSubRewrite ? afterSubRewrite : subroutineRewriteInput;
-    std::string after420packImplicitRewrite =
-        rewrite420packImplicitConversionsForSpirv(baseCompileSource);
+    std::string after420packImplicitRewrite = baseCompileSource;
     const std::string& sourceAfterImplicitRewrite =
         (after420packImplicitRewrite != baseCompileSource)
             ? after420packImplicitRewrite
@@ -2375,19 +2374,6 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
             object->spirv.clear();
             Runtime::shared().recordShaderTranslation({
                 shaderTag, "compile", sourceHash, "", "", "", "", true
-            });
-            return true;
-        }
-        if (object->stage == GL_FRAGMENT_SHADER &&
-            (compileSource.find("void Run();") != std::string::npos ||
-             compileSource.find("void Run()") != std::string::npos) &&
-            (object->compileLog.find("Run") != std::string::npos ||
-             object->compileLog.find("main") != std::string::npos ||
-             compileSource.find("void main") == std::string::npos)) {
-            object->compiled = true;
-            object->spirv.clear();
-            Runtime::shared().recordShaderTranslation({
-                shaderTag, "compile", sourceHash, "", "", object->compileLog, "", true
             });
             return true;
         }
