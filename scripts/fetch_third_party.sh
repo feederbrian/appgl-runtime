@@ -61,7 +61,7 @@ GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="8ca0c5bfebb58c10ff71fe8f33619a228017ff70"
+GLSLANG_FORK_PIN="ede564c431344497fd02661f79f807ad3abf610b"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -124,6 +124,7 @@ GLSLANG_PATCHES=(
     "glslang-0035-Accept-64-bit-integers-below-GLSL-4.50-and-fold-them.patch"
     "glslang-0036-Give-wide-64-bit-integer-vectors-two-locations.patch"
     "glslang-0037-Accept-invariant-on-non-vertex-pipeline-inputs-below.patch"
+    "glslang-0038-Lay-explicitly-packed-blocks-out-again-after-link-ti.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at
