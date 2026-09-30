@@ -523,13 +523,15 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-ext-timer-query",
             "APPGL_ADVERTISE_EXT_TIMER_QUERY",
             true),
-        // Default TRUE: IMPLEMENTATION_COLOR_READ_FORMAT / _TYPE are answered
-        // (core from GL 4.1 with the same tokens).
+        // Default FALSE: IMPLEMENTATION_COLOR_READ_FORMAT / _TYPE are answered
+        // (core from GL 4.1 with the same tokens), but a desktop context does
+        // not expose OES-suffixed names (the conformance suite rejects any
+        // "OES" substring in GL_EXTENSIONS); the alias is offered on request.
         resolveAdvertisingFlag(
             "GL_OES_read_format",
             "advertise-oes-read-format",
             "APPGL_ADVERTISE_OES_READ_FORMAT",
-            true),
+            false),
         // Default: whatever the GL_ARB_copy_image flag above resolves to.
         // glCopyImageSubDataNV is the core image copy with the extension's
         // rule that the two internal formats be identical, so the NV name is
