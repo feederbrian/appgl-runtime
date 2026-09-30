@@ -61,7 +61,7 @@ GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="00aa75fbbed11d0f4e53c877e0f19f282ed4d07f"
+GLSLANG_FORK_PIN="94de51424ebd6d28657d9b0471868a1894e77b38"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -116,6 +116,12 @@ GLSLANG_PATCHES=(
     "glslang-0027-Accept-line-continuation-at-every-desktop-GLSL-versi.patch"
     "glslang-0028-Store-a-float-constant-at-single-precision.patch"
     "glslang-0029-Hoist-an-opaque-struct-member-reached-through-arrays.patch"
+    "glslang-0030-Check-built-in-block-redeclarations-and-fit-geometry.patch"
+    "glslang-0031-Report-a-block-named-like-a-function-instead-of-cras.patch"
+    "glslang-0032-Resolve-a-body-less-prototype-s-call-against-the-oth.patch"
+    "glslang-0033-Resolve-calls-across-units-only-when-several-units-w.patch"
+    "glslang-0034-Require-sized-block-arrays-and-refuse-deprecated-mem.patch"
+    "glslang-0035-Accept-64-bit-integers-below-GLSL-4.50-and-fold-them.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at

@@ -1,0 +1,209 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Tue, 29 Sep 2026 21:27:22 -0700
+Subject: [PATCH 35/35] Accept 64-bit integers below GLSL 4.50 and fold them
+ correctly
+
+GL_ARB_gpu_shader_int64 is enabled by sources written from GLSL 1.40 on,
+but the type check required 4.00 and a profile, and the 64-bit overloads
+of abs, sign, min, max, clamp and mix were declared only from 4.50, so a
+call with 64-bit arguments resolved to the double overload and the
+assignment of its result failed. With the extension enabled the types
+are accepted from 1.40 in any desktop profile, and the overloads are
+declared from 1.40. Below 4.50 an implicit promotion to a 64-bit
+integer type now exists only while a 64-bit integer extension is
+enabled, so the added overloads take no part in the overload resolution
+of a source that does not use them.
+
+Constant folding of 64-bit integers had three defects: the zero test of
+a modulo divisor compared only the low 32 bits of a 64-bit constant,
+abs and sign went through the 32-bit member of the constant union, and
+mix with a boolean selector was left unfolded. Each is folded on the
+64-bit member now. The boolean-selector mix of 64-bit operands belongs
+to the 64-bit integer extension and no longer asks for
+GL_EXT_shader_integer_mix below 4.50.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Constant.cpp       | 27 ++++++++++++++++---
+ glslang/MachineIndependent/Initialize.cpp     | 12 ++++++++-
+ glslang/MachineIndependent/Intermediate.cpp   |  9 +++++--
+ glslang/MachineIndependent/ParseHelper.cpp    |  5 +++-
+ glslang/MachineIndependent/Versions.cpp       |  9 +++++++
+ .../MachineIndependent/localintermediate.h    |  1 +
+ 6 files changed, 56 insertions(+), 7 deletions(-)
+
+diff --git a/glslang/MachineIndependent/Constant.cpp b/glslang/MachineIndependent/Constant.cpp
+index 8d88a23..e3b34f9 100644
+--- a/glslang/MachineIndependent/Constant.cpp
++++ b/glslang/MachineIndependent/Constant.cpp
+@@ -259,7 +259,12 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TIntermTyped* right
+ 
+     case EOpMod:
+         for (int i = 0; i < newComps; i++) {
+-            if (rightUnionArray[i] == 0)
++            // A 64-bit divisor is zero only when all of its bits are.
++            const bool zeroDivisor =
++                getType().getBasicType() == EbtInt64 ? rightUnionArray[i].getI64Const() == 0 :
++                getType().getBasicType() == EbtUint64 ? rightUnionArray[i].getU64Const() == 0 :
++                rightUnionArray[i] == 0;
++            if (zeroDivisor)
+                 newConstArray[i] = leftUnionArray[i];
+             else {
+                 switch (getType().getBasicType()) {
+@@ -922,6 +927,10 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+                 newConstArray[i].setDConst(fabs(unionArray[i].getDConst()));
+             else if (unionArray[i].getType() == EbtInt)
+                 newConstArray[i].setIConst(abs(unionArray[i].getIConst()));
++            else if (unionArray[i].getType() == EbtInt64)
++                newConstArray[i].setI64Const(unionArray[i].getI64Const() < 0
++                                                 ? -unionArray[i].getI64Const()
++                                                 : unionArray[i].getI64Const());
+             else
+                 newConstArray[i] = unionArray[i];
+             break;
+@@ -929,6 +938,8 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+             #define SIGN(X) (X == 0 ? 0 : (X < 0 ? -1 : 1))
+             if (unionArray[i].getType() == EbtDouble)
+                 newConstArray[i].setDConst(SIGN(unionArray[i].getDConst()));
++            else if (unionArray[i].getType() == EbtInt64)
++                newConstArray[i].setI64Const(SIGN(unionArray[i].getI64Const()));
+             else
+                 newConstArray[i].setIConst(SIGN(unionArray[i].getIConst()));
+             break;
+@@ -1478,8 +1489,18 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
+                 newConstArray[comp].setBConst(childConstUnions[0][arg0comp] != childConstUnions[1][arg1comp]);
+                 break;
+             case EOpMix:
+-                if (!children[0]->getAsTyped()->isFloatingDomain())
+-                    return aggrNode;
++                if (!children[0]->getAsTyped()->isFloatingDomain()) {
++                    // 64-bit integer operands come with a boolean selector: the result is
++                    // one of the operands, unchanged.
++                    const TBasicType operandType = children[0]->getAsTyped()->getBasicType();
++                    if ((operandType != EbtInt64 && operandType != EbtUint64) ||
++                        children[2]->getAsTyped()->getBasicType() != EbtBool)
++                        return aggrNode;
++                    newConstArray[comp] = childConstUnions[2][arg2comp].getBConst()
++                        ? childConstUnions[1][arg1comp]
++                        : childConstUnions[0][arg0comp];
++                    break;
++                }
+                 if (children[2]->getAsTyped()->getBasicType() == EbtBool) {
+                     newConstArray[comp].setDConst(childConstUnions[2][arg2comp].getBConst()
+                         ? childConstUnions[1][arg1comp].getDConst()
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index 721d4c0..713e584 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -1166,7 +1166,10 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+         "\n");
+     }
+ 
+-    if ((profile != EEsProfile && version >= 450) || (profile == EEsProfile && version >= 310)) {
++    // The arithmetic overloads are declared for every desktop version a 64-bit integer
++    // extension can be enabled in; below 4.50 they take part in overload resolution only
++    // while such an extension is enabled (the promotion to a 64-bit type is gated on it).
++    if ((profile != EEsProfile && version >= 140) || (profile == EEsProfile && version >= 310)) {
+         commonBuiltins.append(
+ 
+             "int64_t abs(int64_t);"
+@@ -1258,6 +1261,13 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+             "ivec2    unpackInt2x32(int64_t);"
+             "uvec2    unpackUint2x32(uint64_t);"
+ 
++            "\n"
++        );
++    }
++
++    if ((profile != EEsProfile && version >= 450) || (profile == EEsProfile && version >= 310)) {
++        commonBuiltins.append(
++
+             "bvec2 lessThan(i64vec2, i64vec2);"
+             "bvec3 lessThan(i64vec3, i64vec3);"
+             "bvec4 lessThan(i64vec4, i64vec4);"
+diff --git a/glslang/MachineIndependent/Intermediate.cpp b/glslang/MachineIndependent/Intermediate.cpp
+index 49f6ae5..1eb2de0 100644
+--- a/glslang/MachineIndependent/Intermediate.cpp
++++ b/glslang/MachineIndependent/Intermediate.cpp
+@@ -1613,7 +1613,10 @@ bool TIntermediate::canImplicitlyPromote(TBasicType from, TBasicType to, TOperat
+             case EbtInt:
+             case EbtUint:
+             case EbtInt64:
+-                return true;
++                // Below 4.50 the promotion belongs to a 64-bit integer extension.
++                return version >= 450 ||
++                       numericFeatures.contains(TNumericFeatures::gpu_shader_int64) ||
++                       numericFeatures.contains(TNumericFeatures::nv_gpu_shader5_types);
+             case EbtInt16:
+             case EbtUint16:
+                 return numericFeatures.contains(TNumericFeatures::gpu_shader_int16) ||
+@@ -1627,7 +1630,9 @@ bool TIntermediate::canImplicitlyPromote(TBasicType from, TBasicType to, TOperat
+         case EbtInt64:
+             switch (from) {
+             case EbtInt:
+-                return true;
++                return version >= 450 ||
++                       numericFeatures.contains(TNumericFeatures::gpu_shader_int64) ||
++                       numericFeatures.contains(TNumericFeatures::nv_gpu_shader5_types);
+             case EbtInt8:
+                 return numericFeatures.contains(TNumericFeatures::nv_gpu_shader5_types);
+             case EbtInt16:
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 5a98567..4646373 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -3539,7 +3539,10 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+         }
+ 
+         if (profile != EEsProfile && version < 450) {
+-            if ((*argp)[0]->getAsTyped()->getBasicType() != EbtFloat &&
++            // The 64-bit overloads belong to the 64-bit integer extensions.
++            if ((*argp)[0]->getAsTyped()->getBasicType() != EbtInt64 &&
++                (*argp)[0]->getAsTyped()->getBasicType() != EbtUint64 &&
++                (*argp)[0]->getAsTyped()->getBasicType() != EbtFloat &&
+                 (*argp)[0]->getAsTyped()->getBasicType() != EbtDouble &&
+                 (*argp)[1]->getAsTyped()->getBasicType() != EbtFloat &&
+                 (*argp)[1]->getAsTyped()->getBasicType() != EbtDouble &&
+diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
+index 647e6c2..8060928 100644
+--- a/glslang/MachineIndependent/Versions.cpp
++++ b/glslang/MachineIndependent/Versions.cpp
+@@ -1118,6 +1118,8 @@ void TParseVersions::updateExtensionBehavior(int line, const char* extension, co
+         intermediate.updateNumericFeature(TNumericFeatures::shader_implicit_conversions, on);
+     else if (strcmp(extension, "GL_ARB_gpu_shader_fp64") == 0)
+         intermediate.updateNumericFeature(TNumericFeatures::gpu_shader_fp64, on);
++    else if (strcmp(extension, "GL_ARB_gpu_shader_int64") == 0)
++        intermediate.updateNumericFeature(TNumericFeatures::gpu_shader_int64, on);
+     else if (strcmp(extension, "GL_AMD_gpu_shader_int16") == 0)
+         intermediate.updateNumericFeature(TNumericFeatures::gpu_shader_int16, on);
+     else if (strcmp(extension, "GL_AMD_gpu_shader_half_float") == 0)
+@@ -1488,6 +1490,13 @@ void TParseVersions::int64Check(const TSourceLoc& loc, const char* op, bool buil
+                                            E_GL_NV_gpu_shader5,
+                                            E_GL_EXT_shader_explicit_arithmetic_types_int64};
+         requireExtensions(loc, sizeof(extensions) / sizeof(extensions[0]), extensions, op);
++        if (extensionTurnedOn(E_GL_ARB_gpu_shader_int64)) {
++            // The ARB extension is enabled by sources written from GLSL 1.40 on, where
++            // there is no profile yet.
++            requireProfile(loc, ENoProfile | ECoreProfile | ECompatibilityProfile, op);
++            profileRequires(loc, ENoProfile | ECoreProfile | ECompatibilityProfile, 140, nullptr, op);
++            return;
++        }
+         requireProfile(loc, ECoreProfile | ECompatibilityProfile, op);
+         if (extensionTurnedOn(E_GL_NV_gpu_shader5))
+             profileRequires(loc, ECoreProfile | ECompatibilityProfile, 150, nullptr, op);
+diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
+index 1356067..d410e67 100644
+--- a/glslang/MachineIndependent/localintermediate.h
++++ b/glslang/MachineIndependent/localintermediate.h
+@@ -270,6 +270,7 @@ public:
+         gpu_shader_int16                          = 1 << 10,
+         gpu_shader_half_float                     = 1 << 11,
+         nv_gpu_shader5_types                      = 1 << 12,
++        gpu_shader_int64                          = 1 << 13,
+     } feature;
+     void insert(feature f) { features |= f; }
+     void erase(feature f) { features &= ~f; }
+-- 
+2.50.1 (Apple Git-155)
+

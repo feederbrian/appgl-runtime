@@ -30,7 +30,7 @@ index c6b89e0..86596e9 100644
          }
          for (int i = 0; i < 3; ++i) {
 diff --git a/glslang/MachineIndependent/Constant.cpp b/glslang/MachineIndependent/Constant.cpp
-index d6528b7..8d88a23 100644
+index d6528b7..e3b34f9 100644
 --- a/glslang/MachineIndependent/Constant.cpp
 +++ b/glslang/MachineIndependent/Constant.cpp
 @@ -41,6 +41,7 @@
@@ -41,7 +41,21 @@ index d6528b7..8d88a23 100644
  
  namespace {
  
-@@ -344,11 +345,17 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TIntermTyped* right
+@@ -258,7 +259,12 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TIntermTyped* right
+ 
+     case EOpMod:
+         for (int i = 0; i < newComps; i++) {
+-            if (rightUnionArray[i] == 0)
++            // A 64-bit divisor is zero only when all of its bits are.
++            const bool zeroDivisor =
++                getType().getBasicType() == EbtInt64 ? rightUnionArray[i].getI64Const() == 0 :
++                getType().getBasicType() == EbtUint64 ? rightUnionArray[i].getU64Const() == 0 :
++                rightUnionArray[i] == 0;
++            if (zeroDivisor)
+                 newConstArray[i] = leftUnionArray[i];
+             else {
+                 switch (getType().getBasicType()) {
+@@ -344,11 +350,17 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TIntermTyped* right
          returnType.shallowCopy(constBool);
          break;
      case EOpEqual:
@@ -63,7 +77,7 @@ index d6528b7..8d88a23 100644
          returnType.shallowCopy(constBool);
          break;
  
-@@ -362,6 +369,47 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TIntermTyped* right
+@@ -362,6 +374,47 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TIntermTyped* right
      return newNode;
  }
  
@@ -111,7 +125,7 @@ index d6528b7..8d88a23 100644
  //
  // Do single unary node folding
  //
-@@ -411,6 +459,8 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+@@ -411,6 +464,8 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
      case EOpUnpack16:
      case EOpUnpack8:
      case EOpNormalize:
@@ -120,7 +134,7 @@ index d6528b7..8d88a23 100644
          componentWise = false;
          resultSize = objectSize;
          break;
-@@ -480,7 +530,45 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+@@ -480,7 +535,45 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
      case EOpDeterminant:
      case EOpMatrixInverse:
      case EOpTranspose:
@@ -167,7 +181,7 @@ index d6528b7..8d88a23 100644
  
      default:
          assert(componentWise);
-@@ -700,6 +788,78 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+@@ -700,6 +793,78 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
          case EOpBitwiseNot:
              newConstArray[i] = ~unionArray[i];
              break;
@@ -246,7 +260,27 @@ index d6528b7..8d88a23 100644
          case EOpRadians:
              newConstArray[i].setDConst(unionArray[i].getDConst() * pi / 180.0);
              break;
-@@ -818,19 +978,49 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+@@ -762,6 +927,10 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+                 newConstArray[i].setDConst(fabs(unionArray[i].getDConst()));
+             else if (unionArray[i].getType() == EbtInt)
+                 newConstArray[i].setIConst(abs(unionArray[i].getIConst()));
++            else if (unionArray[i].getType() == EbtInt64)
++                newConstArray[i].setI64Const(unionArray[i].getI64Const() < 0
++                                                 ? -unionArray[i].getI64Const()
++                                                 : unionArray[i].getI64Const());
+             else
+                 newConstArray[i] = unionArray[i];
+             break;
+@@ -769,6 +938,8 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
+             #define SIGN(X) (X == 0 ? 0 : (X < 0 ? -1 : 1))
+             if (unionArray[i].getType() == EbtDouble)
+                 newConstArray[i].setDConst(SIGN(unionArray[i].getDConst()));
++            else if (unionArray[i].getType() == EbtInt64)
++                newConstArray[i].setI64Const(SIGN(unionArray[i].getI64Const()));
+             else
+                 newConstArray[i].setIConst(SIGN(unionArray[i].getIConst()));
+             break;
+@@ -818,19 +989,49 @@ TIntermTyped* TIntermConstantUnion::fold(TOperator op, const TType& returnType)
          case EOpConstructReference:
              newConstArray[i].setU64Const(unionArray[i].getU64Const()); break;
  
@@ -270,13 +304,13 @@ index d6528b7..8d88a23 100644
          case EOpAtanh:
 +            newConstArray[i].setDConst(atanh(unionArray[i].getDConst()));
 +            break;
++
++        // TODO: 3.0 Functionality: unary constant folding: the rest of the ops have to be fleshed out
  
 -        case EOpFloatBitsToInt:
 -        case EOpFloatBitsToUint:
 -        case EOpIntBitsToFloat:
 -        case EOpUintBitsToFloat:
-+        // TODO: 3.0 Functionality: unary constant folding: the rest of the ops have to be fleshed out
-+
 +        // [appgl-local] the 32-bit bit-cast functions fold (a constant array
 +        // size may be written with them); the value is rounded to float first.
 +        case EOpFloatBitsToInt: {
@@ -302,7 +336,7 @@ index d6528b7..8d88a23 100644
          case EOpDoubleBitsToInt64:
          case EOpDoubleBitsToUint64:
          case EOpInt64BitsToDouble:
-@@ -876,11 +1066,17 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
+@@ -876,11 +1077,17 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
      switch (aggrNode->getOp()) {
      case EOpAtan:
      case EOpPow:
@@ -320,7 +354,7 @@ index d6528b7..8d88a23 100644
      case EOpLessThan:
      case EOpGreaterThan:
      case EOpLessThanEqual:
-@@ -948,6 +1144,21 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
+@@ -948,6 +1155,21 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
              case EOpPow:
                  newConstArray[comp].setDConst(pow(childConstUnions[0][arg0comp].getDConst(), childConstUnions[1][arg1comp].getDConst()));
                  break;
@@ -342,7 +376,7 @@ index d6528b7..8d88a23 100644
              case EOpMod:
              {
                  double arg0 = childConstUnions[0][arg0comp].getDConst();
-@@ -1030,6 +1241,123 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
+@@ -1030,6 +1252,123 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
                  default: assert(false && "Default missing");
                  }
                  break;
@@ -466,7 +500,7 @@ index d6528b7..8d88a23 100644
              case EOpClamp:
                  switch(children[0]->getAsTyped()->getBasicType()) {
                  case EbtFloat16:
-@@ -1076,6 +1404,61 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
+@@ -1076,6 +1415,61 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
                  default: assert(false && "Default missing");
                  }
                  break;
@@ -528,11 +562,58 @@ index d6528b7..8d88a23 100644
              case EOpLessThan:
                  newConstArray[comp].setBConst(childConstUnions[0][arg0comp] < childConstUnions[1][arg1comp]);
                  break;
+@@ -1095,8 +1489,18 @@ TIntermTyped* TIntermediate::fold(TIntermAggregate* aggrNode)
+                 newConstArray[comp].setBConst(childConstUnions[0][arg0comp] != childConstUnions[1][arg1comp]);
+                 break;
+             case EOpMix:
+-                if (!children[0]->getAsTyped()->isFloatingDomain())
+-                    return aggrNode;
++                if (!children[0]->getAsTyped()->isFloatingDomain()) {
++                    // 64-bit integer operands come with a boolean selector: the result is
++                    // one of the operands, unchanged.
++                    const TBasicType operandType = children[0]->getAsTyped()->getBasicType();
++                    if ((operandType != EbtInt64 && operandType != EbtUint64) ||
++                        children[2]->getAsTyped()->getBasicType() != EbtBool)
++                        return aggrNode;
++                    newConstArray[comp] = childConstUnions[2][arg2comp].getBConst()
++                        ? childConstUnions[1][arg1comp]
++                        : childConstUnions[0][arg0comp];
++                    break;
++                }
+                 if (children[2]->getAsTyped()->getBasicType() == EbtBool) {
+                     newConstArray[comp].setDConst(childConstUnions[2][arg2comp].getBConst()
+                         ? childConstUnions[1][arg1comp].getDConst()
 diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
-index d4f87a4..721d4c0 100644
+index d4f87a4..713e584 100644
 --- a/glslang/MachineIndependent/Initialize.cpp
 +++ b/glslang/MachineIndependent/Initialize.cpp
-@@ -1335,7 +1335,11 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -1166,7 +1166,10 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+         "\n");
+     }
+ 
+-    if ((profile != EEsProfile && version >= 450) || (profile == EEsProfile && version >= 310)) {
++    // The arithmetic overloads are declared for every desktop version a 64-bit integer
++    // extension can be enabled in; below 4.50 they take part in overload resolution only
++    // while such an extension is enabled (the promotion to a 64-bit type is gated on it).
++    if ((profile != EEsProfile && version >= 140) || (profile == EEsProfile && version >= 310)) {
+         commonBuiltins.append(
+ 
+             "int64_t abs(int64_t);"
+@@ -1258,6 +1261,13 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+             "ivec2    unpackInt2x32(int64_t);"
+             "uvec2    unpackUint2x32(uint64_t);"
+ 
++            "\n"
++        );
++    }
++
++    if ((profile != EEsProfile && version >= 450) || (profile == EEsProfile && version >= 310)) {
++        commonBuiltins.append(
++
+             "bvec2 lessThan(i64vec2, i64vec2);"
+             "bvec3 lessThan(i64vec3, i64vec3);"
+             "bvec4 lessThan(i64vec4, i64vec4);"
+@@ -1335,7 +1345,11 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
      }
  
      // GL_AMD_shader_trinary_minmax
@@ -545,7 +626,7 @@ index d4f87a4..721d4c0 100644
          commonBuiltins.append(
              "float min3(float, float, float);"
              "vec2  min3(vec2,  vec2,  vec2);"
-@@ -1754,8 +1758,10 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -1754,8 +1768,10 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
  
              "\n");
  
@@ -558,7 +639,7 @@ index d4f87a4..721d4c0 100644
              commonBuiltins.append(
                  "float determinant(mat2 m);"
                  "float determinant(mat3 m);"
-@@ -1912,7 +1918,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -1912,7 +1928,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
  
                  "\n");
          }
@@ -569,7 +650,7 @@ index d4f87a4..721d4c0 100644
              commonBuiltins.append(
                  "uint atomicCounterAddARB(atomic_uint, uint);"
                  "uint atomicCounterSubtractARB(atomic_uint, uint);"
-@@ -1970,6 +1978,22 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -1970,6 +1988,22 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "uint atomicCounterExchange(volatile coherent nontemporal uint, uint);"
                  "uint atomicCounterCompSwap(volatile coherent nontemporal uint, uint, uint);"
  
@@ -592,7 +673,7 @@ index d4f87a4..721d4c0 100644
                  "\n");
          }
      }
-@@ -2288,7 +2312,8 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -2288,7 +2322,8 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
      }
  
      // GL_ARB_shader_group_vote
@@ -602,7 +683,7 @@ index d4f87a4..721d4c0 100644
          commonBuiltins.append(
              "bool anyInvocationARB(bool);"
              "bool allInvocationsARB(bool);"
-@@ -5428,7 +5453,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -5428,7 +5463,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
      }
  
      // GL_ARB_derivative_control
@@ -613,7 +694,7 @@ index d4f87a4..721d4c0 100644
          stageBuiltins[EShLangFragment].append(derivativeControls);
          stageBuiltins[EShLangFragment].append("\n");
      }
-@@ -6754,11 +6781,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -6754,11 +6791,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "     out int  gl_SampleMask[];"
                  );
  
@@ -639,7 +720,7 @@ index d4f87a4..721d4c0 100644
          }
  
          if (version >= 150)
-@@ -6766,7 +6802,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -6766,7 +6812,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "flat in  int  gl_SampleMaskIn[];"
              );
  
@@ -650,7 +731,7 @@ index d4f87a4..721d4c0 100644
              stageBuiltins[EShLangFragment].append(
                  "flat in int gl_Layer;"
                  "flat in int gl_ViewportIndex;"
-@@ -6846,10 +6884,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -6846,10 +6894,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "flat  in highp    int gl_SampleMaskIn[];"
                  "     out highp    int gl_SampleMask[];"
                  );
@@ -675,7 +756,7 @@ index d4f87a4..721d4c0 100644
          }
          stageBuiltins[EShLangFragment].append(
              "highp float gl_FragDepthEXT;"       // GL_EXT_frag_depth
-@@ -7450,7 +7498,10 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+@@ -7450,7 +7508,10 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
  
      int sizeDims = dimMap[sampler.dim] + (sampler.arrayed ? 1 : 0) - (sampler.dim == EsdCube ? 1 : 0);
  
@@ -687,7 +768,7 @@ index d4f87a4..721d4c0 100644
          return;
  
      if (profile == EEsProfile)
-@@ -7477,7 +7528,22 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+@@ -7477,7 +7538,22 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
  
      // GL_ARB_shader_texture_image_samples
      // TODO: spec issue? there are no memory qualifiers; how to query a writeonly/readonly image, etc?
@@ -711,7 +792,7 @@ index d4f87a4..721d4c0 100644
          commonBuiltins.append("int ");
          if (sampler.isImage())
              commonBuiltins.append("imageSamples(readonly writeonly volatile coherent nontemporal ");
-@@ -8676,7 +8742,9 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
+@@ -8676,7 +8752,9 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
          }
  
          // enhanced layouts
@@ -722,7 +803,7 @@ index d4f87a4..721d4c0 100644
              snprintf(builtInConstant, maxSize, "const int gl_MaxTransformFeedbackBuffers = %d;", resources.maxTransformFeedbackBuffers);
              s.append(builtInConstant);
              snprintf(builtInConstant, maxSize, "const int gl_MaxTransformFeedbackInterleavedComponents = %d;", resources.maxTransformFeedbackInterleavedComponents);
-@@ -8774,7 +8842,17 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
+@@ -8774,7 +8852,17 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
      }
  
      // GL_ARB_cull_distance
@@ -741,7 +822,7 @@ index d4f87a4..721d4c0 100644
          snprintf(builtInConstant, maxSize, "const int gl_MaxCullDistances = %d;",                resources.maxCullDistances);
          s.append(builtInConstant);
          snprintf(builtInConstant, maxSize, "const int gl_MaxCombinedClipAndCullDistances = %d;", resources.maxCombinedClipAndCullDistances);
-@@ -8970,7 +9048,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -8970,7 +9058,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
              symbolTable.setFunctionExtensions("readInvocationARB",      1, &E_GL_ARB_shader_ballot);
              symbolTable.setFunctionExtensions("readFirstInvocationARB", 1, &E_GL_ARB_shader_ballot);
  
@@ -750,7 +831,7 @@ index d4f87a4..721d4c0 100644
                  symbolTable.setFunctionExtensions("anyInvocationARB",       1, &E_GL_ARB_shader_group_vote);
                  symbolTable.setFunctionExtensions("allInvocationsARB",      1, &E_GL_ARB_shader_group_vote);
                  symbolTable.setFunctionExtensions("allInvocationsEqualARB", 1, &E_GL_ARB_shader_group_vote);
-@@ -9403,7 +9481,15 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9403,7 +9491,15 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
                  BuiltInVariable("gl_SampleMaskIn",    EbvSampleMask,     symbolTable);
                  symbolTable.setVariableExtensions("gl_SampleMaskIn", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
  
@@ -767,7 +848,7 @@ index d4f87a4..721d4c0 100644
  
                  symbolTable.setVariableExtensions("gl_SampleMask",     1, &E_GL_ARB_sample_shading);
                  symbolTable.setVariableExtensions("gl_SampleID",       1, &E_GL_ARB_sample_shading);
-@@ -9424,6 +9510,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9424,6 +9520,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  
          BuiltInVariable("gl_Layer",           EbvLayer,          symbolTable);
          BuiltInVariable("gl_ViewportIndex",   EbvViewportIndex,  symbolTable);
@@ -780,7 +861,7 @@ index d4f87a4..721d4c0 100644
  
          // Compatibility variables
  
-@@ -9510,16 +9602,16 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9510,16 +9612,16 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  
          // E_GL_ARB_gpu_shader5/E_GL_NV_gpu_shader5 
          if (profile != EEsProfile && version < 400) {
@@ -807,7 +888,7 @@ index d4f87a4..721d4c0 100644
              symbolTable.setFunctionExtensions("interpolateAtCentroid", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
              symbolTable.setFunctionExtensions("interpolateAtSample", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
              symbolTable.setFunctionExtensions("interpolateAtOffset", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
-@@ -9540,7 +9632,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9540,7 +9642,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
          }
  
          // E_GL_ARB_shader_atomic_counter_ops
@@ -816,7 +897,7 @@ index d4f87a4..721d4c0 100644
              symbolTable.setFunctionExtensions("atomicCounterAddARB"     , 1, &E_GL_ARB_shader_atomic_counter_ops);
              symbolTable.setFunctionExtensions("atomicCounterSubtractARB", 1, &E_GL_ARB_shader_atomic_counter_ops);
              symbolTable.setFunctionExtensions("atomicCounterMinARB"     , 1, &E_GL_ARB_shader_atomic_counter_ops);
-@@ -10992,7 +11084,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -10992,7 +11094,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
      symbolTable.relateToOperator("clockRealtimeEXT",     EOpReadClockDeviceKHR);
      symbolTable.relateToOperator("clockRealtime2x32EXT", EOpReadClockDeviceKHR);
  
@@ -825,7 +906,7 @@ index d4f87a4..721d4c0 100644
          symbolTable.relateToOperator("atomicCounterAddARB",      EOpAtomicCounterAdd);
          symbolTable.relateToOperator("atomicCounterSubtractARB", EOpAtomicCounterSubtract);
          symbolTable.relateToOperator("atomicCounterMinARB",      EOpAtomicCounterMin);
-@@ -11182,7 +11274,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -11182,7 +11284,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
              symbolTable.relateToOperator("readInvocationARB",               EOpReadInvocation);
              symbolTable.relateToOperator("readFirstInvocationARB",          EOpReadFirstInvocation);
  
@@ -834,7 +915,7 @@ index d4f87a4..721d4c0 100644
                  symbolTable.relateToOperator("anyInvocationARB",            EOpAnyInvocation);
                  symbolTable.relateToOperator("allInvocationsARB",           EOpAllInvocations);
                  symbolTable.relateToOperator("allInvocationsEqualARB",      EOpAllInvocationsEqual);
-@@ -11422,7 +11514,8 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -11422,7 +11524,8 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
          break;
  
      case EShLangFragment:
@@ -844,7 +925,7 @@ index d4f87a4..721d4c0 100644
              symbolTable.relateToOperator("dFdxFine",     EOpDPdxFine);
              symbolTable.relateToOperator("dFdyFine",     EOpDPdyFine);
              symbolTable.relateToOperator("fwidthFine",   EOpFwidthFine);
-@@ -11690,7 +11783,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -11690,7 +11793,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  //
  void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion& spvVersion, EShLanguage language, TSymbolTable& symbolTable, const TBuiltInResource &resources)
  {
@@ -854,7 +935,7 @@ index d4f87a4..721d4c0 100644
          symbolTable.setVariableExtensions("gl_MaxTransformFeedbackInterleavedComponents", 1, &E_GL_ARB_enhanced_layouts);
      }
 diff --git a/glslang/MachineIndependent/Intermediate.cpp b/glslang/MachineIndependent/Intermediate.cpp
-index 68e57e3..49f6ae5 100644
+index 68e57e3..1eb2de0 100644
 --- a/glslang/MachineIndependent/Intermediate.cpp
 +++ b/glslang/MachineIndependent/Intermediate.cpp
 @@ -1582,6 +1582,7 @@ bool TIntermediate::canImplicitlyPromote(TBasicType from, TBasicType to, TOperat
@@ -865,7 +946,30 @@ index 68e57e3..49f6ae5 100644
  						numericFeatures.contains(TNumericFeatures::nv_gpu_shader5_types);
              case EbtBool:
                  return getSource() == EShSourceHlsl;
-@@ -2560,6 +2561,12 @@ TIntermConstantUnion* TIntermediate::addConstantUnion(double d, TBasicType baseT
+@@ -1612,7 +1613,10 @@ bool TIntermediate::canImplicitlyPromote(TBasicType from, TBasicType to, TOperat
+             case EbtInt:
+             case EbtUint:
+             case EbtInt64:
+-                return true;
++                // Below 4.50 the promotion belongs to a 64-bit integer extension.
++                return version >= 450 ||
++                       numericFeatures.contains(TNumericFeatures::gpu_shader_int64) ||
++                       numericFeatures.contains(TNumericFeatures::nv_gpu_shader5_types);
+             case EbtInt16:
+             case EbtUint16:
+                 return numericFeatures.contains(TNumericFeatures::gpu_shader_int16) ||
+@@ -1626,7 +1630,9 @@ bool TIntermediate::canImplicitlyPromote(TBasicType from, TBasicType to, TOperat
+         case EbtInt64:
+             switch (from) {
+             case EbtInt:
+-                return true;
++                return version >= 450 ||
++                       numericFeatures.contains(TNumericFeatures::gpu_shader_int64) ||
++                       numericFeatures.contains(TNumericFeatures::nv_gpu_shader5_types);
+             case EbtInt8:
+                 return numericFeatures.contains(TNumericFeatures::nv_gpu_shader5_types);
+             case EbtInt16:
+@@ -2560,6 +2566,12 @@ TIntermConstantUnion* TIntermediate::addConstantUnion(double d, TBasicType baseT
              d = 0.0;
          }
      }
@@ -879,7 +983,7 @@ index 68e57e3..49f6ae5 100644
      TConstUnionArray unionArray(1);
      unionArray[0].setDConst(d);
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..5a98567 100644
+index 99771e1..4646373 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -1239,7 +1239,23 @@ TFunction* TParseContext::handleFunctionDeclarator(const TSourceLoc& loc, TFunct
@@ -907,7 +1011,19 @@ index 99771e1..5a98567 100644
                  error(loc, "overloaded functions must have the same parameter precision qualifiers for argument", function[i].type->getPrecisionQualifierString(), "%d", i+1);
  
              if (*(*prevDec)[i].type != *function[i].type)
-@@ -3546,11 +3562,21 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+@@ -3523,7 +3539,10 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+         }
+ 
+         if (profile != EEsProfile && version < 450) {
+-            if ((*argp)[0]->getAsTyped()->getBasicType() != EbtFloat &&
++            // The 64-bit overloads belong to the 64-bit integer extensions.
++            if ((*argp)[0]->getAsTyped()->getBasicType() != EbtInt64 &&
++                (*argp)[0]->getAsTyped()->getBasicType() != EbtUint64 &&
++                (*argp)[0]->getAsTyped()->getBasicType() != EbtFloat &&
+                 (*argp)[0]->getAsTyped()->getBasicType() != EbtDouble &&
+                 (*argp)[1]->getAsTyped()->getBasicType() != EbtFloat &&
+                 (*argp)[1]->getAsTyped()->getBasicType() != EbtDouble &&
+@@ -3546,11 +3565,21 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
          }
      break;
      case EOpFma:
@@ -930,7 +1046,7 @@ index 99771e1..5a98567 100644
              }
          }
  
-@@ -4326,9 +4352,12 @@ bool TParseContext::lineContinuationCheck(const TSourceLoc& loc, bool endOfComme
+@@ -4326,9 +4355,12 @@ bool TParseContext::lineContinuationCheck(const TSourceLoc& loc, bool endOfComme
          if (! lineContinuationAllowed)
              warn(loc, "not allowed in this version", message, "");
          return true;
@@ -945,7 +1061,7 @@ index 99771e1..5a98567 100644
      }
  
      return lineContinuationAllowed;
-@@ -5249,6 +5278,8 @@ void TParseContext::mergeQualifiers(const TSourceLoc& loc, TQualifier& dst, cons
+@@ -5249,6 +5281,8 @@ void TParseContext::mergeQualifiers(const TSourceLoc& loc, TQualifier& dst, cons
      else if (src.storage != EvqTemporary &&
               src.storage != EvqGlobal)
          error(loc, "too many storage qualifiers", GetStorageQualifierString(src.storage), "");
@@ -954,7 +1070,7 @@ index 99771e1..5a98567 100644
  
      // Precision qualifiers
      if (! force && src.precision != EpqNone && dst.precision != EpqNone)
-@@ -5499,7 +5530,11 @@ void TParseContext::arraySizeCheck(const TSourceLoc& loc, TIntermTyped* expr, TA
+@@ -5499,7 +5533,11 @@ void TParseContext::arraySizeCheck(const TSourceLoc& loc, TIntermTyped* expr, TA
              return;
          }
      } else {
@@ -967,7 +1083,7 @@ index 99771e1..5a98567 100644
              error(loc, sizeType, "", "must be a constant integer expression");
              return;
          }
-@@ -5910,7 +5945,12 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+@@ -5910,7 +5948,12 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
      // Potentially redeclaring a built-in variable...
  
      if (ssoPre150 ||
@@ -981,7 +1097,7 @@ index 99771e1..5a98567 100644
          (identifier == "gl_FragCoord"           && ((nonEsRedecls && version >= 140) || esRedecls)) ||
           identifier == "gl_ClipDistance"                                                            ||
           identifier == "gl_CullDistance"                                                            ||
-@@ -5941,6 +5981,20 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+@@ -5941,6 +5984,20 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
          if (! symbol)
              return nullptr;
  
@@ -1002,7 +1118,7 @@ index 99771e1..5a98567 100644
          // If it wasn't at a built-in level, then it's already been redeclared;
          // that is, this is a redeclaration of a redeclaration; reuse that initial
          // redeclaration.  Otherwise, make the new one.
-@@ -5996,6 +6050,7 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+@@ -5996,6 +6053,7 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
  
  
              intermediate.setTexCoordRedeclared();
@@ -1010,7 +1126,7 @@ index 99771e1..5a98567 100644
              if (publicType.pixelCenterInteger)
                  intermediate.setPixelCenterInteger();
              if (publicType.originUpperLeft)
-@@ -6110,6 +6165,15 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
+@@ -6110,6 +6168,15 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
          return;
      }
  
@@ -1026,7 +1142,7 @@ index 99771e1..5a98567 100644
      // Fix XFB stuff up, it applies to the order of the redeclaration, not
      // the order of the original members.
      if (currentBlockQualifier.storage == EvqVaryingOut && globalOutputDefaults.hasXfbBuffer()) {
-@@ -6264,6 +6328,14 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
+@@ -6264,6 +6331,14 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
  
      symbolTable.insert(*block);
  
@@ -1041,7 +1157,7 @@ index 99771e1..5a98567 100644
      // Check for general layout qualifier errors
      layoutObjectCheck(loc, *block);
  
-@@ -6679,22 +6751,20 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6679,22 +6754,20 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == TQualifier::getLayoutPackingString(ElpPacked)) {
@@ -1074,7 +1190,7 @@ index 99771e1..5a98567 100644
          publicType.qualifier.layoutPacking = ElpShared;
          return;
      }
-@@ -6703,8 +6773,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6703,8 +6776,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == TQualifier::getLayoutPackingString(ElpStd430)) {
@@ -1085,7 +1201,7 @@ index 99771e1..5a98567 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "std430");
          publicType.qualifier.layoutPacking = ElpStd430;
          return;
-@@ -6913,7 +6983,11 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6913,7 +6986,11 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
              if (id == TQualifier::getLayoutDepthString(depth)) {
                  const char* feature = "depth layout qualifier";
                  requireProfile(loc, ECoreProfile | ECompatibilityProfile | EEsProfile, feature);
@@ -1098,7 +1214,7 @@ index 99771e1..5a98567 100644
                  profileRequires(loc, EEsProfile, 0, E_GL_EXT_conservative_depth, feature);
                  publicType.shaderQualifiers.layoutDepth = depth;
                  return;
-@@ -6930,7 +7004,7 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6930,7 +7007,7 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          for (TInterlockOrdering order = (TInterlockOrdering)(EioNone + 1); order < EioCount; order = (TInterlockOrdering)(order+1)) {
              if (id == TQualifier::getInterlockOrderingString(order)) {
                  requireProfile(loc, ECoreProfile | ECompatibilityProfile, "fragment shader interlock layout qualifier");
@@ -1107,7 +1223,7 @@ index 99771e1..5a98567 100644
                  requireExtensions(loc, 1, &E_GL_ARB_fragment_shader_interlock, TQualifier::getInterlockOrderingString(order));
                  if (order == EioShadingRateInterlockOrdered || order == EioShadingRateInterlockUnordered)
                      requireExtensions(loc, 1, &E_GL_NV_shading_rate_image, TQualifier::getInterlockOrderingString(order));
-@@ -7063,8 +7137,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7063,8 +7140,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
      if (constUnion) {
          value = constUnion->getConstArray()[0].getIConst();
          if (! constUnion->isLiteral()) {
@@ -1118,7 +1234,7 @@ index 99771e1..5a98567 100644
          }
      } else {
          // grammar should have give out the error message
-@@ -7098,8 +7172,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7098,8 +7175,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
      } else if (id == "align") {
          const char* feature = "uniform buffer-member align";
          if (spvVersion.spv == 0) {
@@ -1129,7 +1245,7 @@ index 99771e1..5a98567 100644
          }
          // "The specified alignment must be a power of 2, or a compile-time error results."
          if (! IsPow2(value))
-@@ -7157,8 +7231,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7157,8 +7234,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == "component") {
@@ -1140,7 +1256,7 @@ index 99771e1..5a98567 100644
          if ((unsigned)value >= TQualifier::layoutComponentEnd)
              error(loc, "component is too large", id.c_str(), "");
          else
-@@ -7175,8 +7249,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7175,8 +7252,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          intermediate.setXfbMode();
          const char* feature = "transform feedback qualifier";
          requireStage(loc, (EShLanguageMask)(EShLangVertexMask | EShLangGeometryMask | EShLangTessControlMask | EShLangTessEvaluationMask), feature);
@@ -1151,7 +1267,7 @@ index 99771e1..5a98567 100644
          if (id == "xfb_buffer") {
              // "It is a compile-time error to specify an *xfb_buffer* that is greater than
              // the implementation-dependent constant gl_MaxTransformFeedbackBuffers."
-@@ -7340,9 +7414,9 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7340,9 +7417,9 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
  
      case EShLangFragment:
          if (id == "index") {
@@ -1163,7 +1279,7 @@ index 99771e1..5a98567 100644
              profileRequires(loc, EEsProfile ,310, E_GL_EXT_blend_func_extended, "index layout qualifier on fragment output");
              // "It is also a compile-time error if a fragment shader sets a layout index to less than 0 or greater than 1."
              if (value < 0 || value > 1) {
-@@ -7722,7 +7796,7 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7722,7 +7799,7 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
          case EvqVaryingIn:
          case EvqVaryingOut:
              if (type.getBasicType() == EbtBlock)
@@ -1172,7 +1288,7 @@ index 99771e1..5a98567 100644
              if (type.getQualifier().isTaskMemory())
                  error(loc, "cannot apply to taskNV in/out blocks", "location", "");
              break;
-@@ -7813,10 +7887,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7813,10 +7890,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
                      }
                  }
              }
@@ -1212,7 +1328,7 @@ index 99771e1..5a98567 100644
              if (qualifier.layoutBinding >= (unsigned int)resources.maxAtomicCounterBindings) {
                  error(loc, "atomic_uint binding is too large; see gl_MaxAtomicCounterBindings", "binding", "");
                  return;
-@@ -8268,7 +8368,8 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
+@@ -8268,7 +8371,8 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
      else if (version < 400) {
          bool needfindFunction400 = extensionTurnedOn(E_GL_ARB_gpu_shader_fp64)
                                    || extensionTurnedOn(E_GL_ARB_gpu_shader5)
@@ -1222,7 +1338,7 @@ index 99771e1..5a98567 100644
          function = needfindFunction400 ? findFunction400(loc, call, builtIn) : findFunction120(loc, call, builtIn);
      }
      else if (explicitTypesEnabled)
-@@ -8948,14 +9049,56 @@ static void ForEachOpaque(const TType& type, const TString& path, Function callb
+@@ -8948,14 +9052,56 @@ static void ForEachOpaque(const TType& type, const TString& path, Function callb
      recursion(type, path, false, recursion);
  }
  
@@ -1281,7 +1397,7 @@ index 99771e1..5a98567 100644
                        TArraySizes arraySizes = {};
                        if (type.getArraySizes()) arraySizes = *type.getArraySizes();
                        TTypeParameters typeParameters = {};
-@@ -8979,11 +9122,148 @@ void TParseContext::vkRelaxedRemapUniformMembers(const TSourceLoc& loc, const TP
+@@ -8979,11 +9125,148 @@ void TParseContext::vkRelaxedRemapUniformMembers(const TSourceLoc& loc, const TP
                        memberType.qualifier.storage = publicType.qualifier.storage;
                        memberType.shaderQualifiers = publicType.shaderQualifiers;
  
@@ -1431,7 +1547,7 @@ index 99771e1..5a98567 100644
  void TParseContext::vkRelaxedRemapFunctionParameter(TFunction* function, TParameter& param, std::vector<int>* newParams)
  {
      function->addParameter(param);
-@@ -9062,6 +9342,19 @@ struct AccessChainTraverser : public TIntermTraverser {
+@@ -9062,6 +9345,19 @@ struct AccessChainTraverser : public TIntermTraverser {
  
  TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc, TFunction* function, TIntermTyped* intermTyped)
  {
@@ -1451,7 +1567,7 @@ index 99771e1..5a98567 100644
      AccessChainTraverser accessChainTraverser{};
      intermTyped->traverse(&accessChainTraverser);
  
-@@ -9084,10 +9377,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9084,10 +9380,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
      {
          TIntermNode* remappedArgument = intermTyped;
          {
@@ -1465,7 +1581,7 @@ index 99771e1..5a98567 100644
              else
              {
                  TVariable* variable = new TVariable(param.name, *param.type);
-@@ -9116,10 +9411,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9116,10 +9414,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
          for (int paramIndex : newParams)
          {
              TParameter& newParam = function->operator[](paramIndex);
@@ -1479,7 +1595,7 @@ index 99771e1..5a98567 100644
              else
              {
                  TVariable* variable = new TVariable(newParam.name, *newParam.type);
-@@ -9133,12 +9430,27 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9133,12 +9433,27 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
      }
  }
  
@@ -1508,7 +1624,7 @@ index 99771e1..5a98567 100644
      AccessChainTraverser traverser{};
      base.traverse(&traverser);
      if (!traverser.path.empty())
-@@ -10397,6 +10709,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10397,6 +10712,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
      blockQualifierCheck(loc, currentBlockQualifier, instanceName != nullptr);
      if (arraySizes != nullptr) {
          arraySizesCheck(loc, currentBlockQualifier, arraySizes, nullptr, false);
@@ -1521,7 +1637,7 @@ index 99771e1..5a98567 100644
          arrayOfArrayVersionCheck(loc, arraySizes);
          if (arraySizes->getNumDims() > 1)
              requireProfile(loc, ~EEsProfile, "array-of-array of block");
-@@ -10409,8 +10727,37 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10409,8 +10730,37 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          const TSourceLoc& memberLoc = typeList[member].loc;
          if (memberQualifier.storage != EvqTemporary && memberQualifier.storage != EvqGlobal && memberQualifier.storage != currentBlockQualifier.storage)
              error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
@@ -1559,7 +1675,7 @@ index 99771e1..5a98567 100644
          inheritMemoryQualifiers(currentBlockQualifier, memberQualifier);
          if (currentBlockQualifier.perPrimitiveNV)
              memberQualifier.perPrimitiveNV = currentBlockQualifier.perPrimitiveNV;
-@@ -10527,8 +10874,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10527,8 +10877,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              switch (currentBlockQualifier.storage) {
              case EvqVaryingIn:
              case EvqVaryingOut:
@@ -1570,7 +1686,7 @@ index 99771e1..5a98567 100644
                  profileRequires(memberLoc, EEsProfile, 320, Num_AEP_shader_io_blocks, AEP_shader_io_blocks, feature);
                  memberWithLocation = true;
                  break;
-@@ -10557,6 +10904,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10557,6 +10907,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          memberQualifier = newMemberQualification;
      }
  
@@ -1593,7 +1709,7 @@ index 99771e1..5a98567 100644
      layoutMemberLocationArrayCheck(loc, memberWithLocation, arraySizes);
  
      // Ensure that the block has an XfbBuffer assigned. This is needed
-@@ -10571,6 +10934,25 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10571,6 +10937,25 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
  
      // Process the members
      fixBlockLocations(loc, currentBlockQualifier, typeList, memberWithLocation, memberWithoutLocation);
@@ -1619,7 +1735,7 @@ index 99771e1..5a98567 100644
      fixXfbOffsets(currentBlockQualifier, typeList);
      fixBlockUniformOffsets(currentBlockQualifier, typeList);
      fixBlockUniformLayoutMatrix(currentBlockQualifier, &typeList, nullptr);
-@@ -10640,6 +11022,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10640,6 +11025,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          TVariable* blockNameVar = new TVariable(blockName, blockNameType);
          if (! symbolTable.insert(*blockNameVar)) {
              TSymbol* existingName = symbolTable.find(*blockName);
@@ -1632,7 +1748,7 @@ index 99771e1..5a98567 100644
              if (existingName->getType().getBasicType() == EbtBlock) {
                  if (existingName->getType().getQualifier().storage == blockType.getQualifier().storage) {
                      error(loc, "Cannot reuse block name within the same interface:", blockName->c_str(), blockType.getStorageQualifierString());
-@@ -10721,8 +11109,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
+@@ -10721,8 +11112,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
              requireExtensions(loc, 1, &E_GL_EXT_scalar_block_layout, "std430 requires the buffer storage qualifier");
          break;
      case EvqBuffer:
@@ -1643,7 +1759,7 @@ index 99771e1..5a98567 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "buffer block");
          break;
      case EvqVaryingIn:
-@@ -10953,7 +11341,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
+@@ -10953,7 +11344,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
  
              // GLSL: "It is a compile-time error to specify an offset that is smaller than the offset of the previous
              // member in the block or that lies within the previous member of the block"
@@ -1713,7 +1829,7 @@ index 7a0433c..6e11a22 100644
  // Set binding base for given resource type
  void TShader::setShiftBinding(TResourceType res, unsigned int base) {
 diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
-index ce705a3..647e6c2 100644
+index ce705a3..8060928 100644
 --- a/glslang/MachineIndependent/Versions.cpp
 +++ b/glslang/MachineIndependent/Versions.cpp
 @@ -212,7 +212,7 @@ void TParseVersions::initializeExtensionBehavior()
@@ -1750,7 +1866,16 @@ index ce705a3..647e6c2 100644
              "#define GL_ARB_post_depth_coverage 1\n"
              "#define GL_ARB_fragment_shader_interlock 1\n"
              "#define GL_ARB_uniform_buffer_object 1\n"
-@@ -1132,6 +1140,27 @@ void TParseVersions::updateExtensionBehavior(const char* extension, TExtensionBe
+@@ -1110,6 +1118,8 @@ void TParseVersions::updateExtensionBehavior(int line, const char* extension, co
+         intermediate.updateNumericFeature(TNumericFeatures::shader_implicit_conversions, on);
+     else if (strcmp(extension, "GL_ARB_gpu_shader_fp64") == 0)
+         intermediate.updateNumericFeature(TNumericFeatures::gpu_shader_fp64, on);
++    else if (strcmp(extension, "GL_ARB_gpu_shader_int64") == 0)
++        intermediate.updateNumericFeature(TNumericFeatures::gpu_shader_int64, on);
+     else if (strcmp(extension, "GL_AMD_gpu_shader_int16") == 0)
+         intermediate.updateNumericFeature(TNumericFeatures::gpu_shader_int16, on);
+     else if (strcmp(extension, "GL_AMD_gpu_shader_half_float") == 0)
+@@ -1132,6 +1142,27 @@ void TParseVersions::updateExtensionBehavior(const char* extension, TExtensionBe
                  iter->second = behavior;
          }
      } else {
@@ -1778,6 +1903,20 @@ index ce705a3..647e6c2 100644
          // Do the update for this single extension
          auto iter = extensionBehavior.find(TString(extension));
          if (iter == extensionBehavior.end()) {
+@@ -1459,6 +1490,13 @@ void TParseVersions::int64Check(const TSourceLoc& loc, const char* op, bool buil
+                                            E_GL_NV_gpu_shader5,
+                                            E_GL_EXT_shader_explicit_arithmetic_types_int64};
+         requireExtensions(loc, sizeof(extensions) / sizeof(extensions[0]), extensions, op);
++        if (extensionTurnedOn(E_GL_ARB_gpu_shader_int64)) {
++            // The ARB extension is enabled by sources written from GLSL 1.40 on, where
++            // there is no profile yet.
++            requireProfile(loc, ENoProfile | ECoreProfile | ECompatibilityProfile, op);
++            profileRequires(loc, ENoProfile | ECoreProfile | ECompatibilityProfile, 140, nullptr, op);
++            return;
++        }
+         requireProfile(loc, ECoreProfile | ECompatibilityProfile, op);
+         if (extensionTurnedOn(E_GL_NV_gpu_shader5))
+             profileRequires(loc, ECoreProfile | ECompatibilityProfile, 150, nullptr, op);
 diff --git a/glslang/MachineIndependent/Versions.h b/glslang/MachineIndependent/Versions.h
 index bb17dc9..6bbe36a 100644
 --- a/glslang/MachineIndependent/Versions.h
@@ -2200,10 +2339,18 @@ index 0879fa7..2c2d425 100644
  
      if (collision < 0)
 diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
-index 209a724..1356067 100644
+index 209a724..d410e67 100644
 --- a/glslang/MachineIndependent/localintermediate.h
 +++ b/glslang/MachineIndependent/localintermediate.h
-@@ -394,6 +394,11 @@ public:
+@@ -270,6 +270,7 @@ public:
+         gpu_shader_int16                          = 1 << 10,
+         gpu_shader_half_float                     = 1 << 11,
+         nv_gpu_shader5_types                      = 1 << 12,
++        gpu_shader_int64                          = 1 << 13,
+     } feature;
+     void insert(feature f) { features |= f; }
+     void erase(feature f) { features &= ~f; }
+@@ -394,6 +395,11 @@ public:
  
      int getVersion() const { return version; }
      EProfile getProfile() const { return profile; }
@@ -2215,7 +2362,7 @@ index 209a724..1356067 100644
      void setSpv(const SpvVersion& s)
      {
          spvVersion = s;
-@@ -463,6 +468,24 @@ public:
+@@ -463,6 +469,24 @@ public:
      EShLanguage getStage() const { return language; }
      void addRequestedExtension(const char* extension) { requestedExtensions.insert(extension); }
      const std::set<std::string>& getRequestedExtensions() const { return requestedExtensions; }
@@ -2240,7 +2387,7 @@ index 209a724..1356067 100644
      bool isRayTracingStage() const {
          return language >= EShLangRayGen && language <= EShLangCallableNV;
      }
-@@ -967,6 +990,10 @@ public:
+@@ -967,6 +991,10 @@ public:
      bool getPixelCenterInteger() const { return pixelCenterInteger; }
      void setTexCoordRedeclared() { texCoordBuiltinRedeclared = true; }
      bool getTexCoordRedeclared() const { return texCoordBuiltinRedeclared; }
@@ -2251,7 +2398,7 @@ index 209a724..1356067 100644
      void addBlendEquation(TBlendEquationShift b) { blendEquations |= (1 << b); }
      unsigned int getBlendEquations() const { return blendEquations; }
      bool setXfbBufferStride(int buffer, unsigned stride)
-@@ -1199,6 +1226,7 @@ protected:
+@@ -1199,6 +1227,7 @@ protected:
      void mergeErrorCheck(TInfoSink&, const TIntermSymbol&, const TIntermSymbol&);
      void checkCallGraphCycles(TInfoSink&);
      void checkCallGraphBodies(TInfoSink&, bool keepUncalled);
@@ -2259,7 +2406,7 @@ index 209a724..1356067 100644
      void inOutLocationCheck(TInfoSink&);
      void sharedBlockCheck(TInfoSink&);
      bool userOutputUsed() const;
-@@ -1225,9 +1253,13 @@ protected:
+@@ -1225,9 +1254,13 @@ protected:
  
      EProfile profile;                           // source profile
      int version;                                // source version
@@ -2273,7 +2420,7 @@ index 209a724..1356067 100644
      MustBeAssigned<TBuiltInResource> resources;
      int numEntryPoints;
      int numErrors;
-@@ -1266,6 +1298,9 @@ protected:
+@@ -1266,6 +1299,9 @@ protected:
      bool pixelCenterInteger;
      bool originUpperLeft;
      bool texCoordBuiltinRedeclared;
