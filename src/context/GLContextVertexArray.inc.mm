@@ -933,6 +933,29 @@ bool GLContext::setVertexAttribIImmediate(GLuint index, const GLint* values, boo
     return true;
 }
 
+void GLContext::unpackPacked2101010(GLenum type, GLuint packed, bool normalized, GLfloat out[4]) {
+    static constexpr int kBits[4] = {10, 10, 10, 2};
+    static constexpr int kShift[4] = {0, 10, 20, 30};
+    const bool isSigned = type == GL_INT_2_10_10_10_REV;
+    for (int i = 0; i < 4; ++i) {
+        const GLuint field = (packed >> kShift[i]) & ((1u << kBits[i]) - 1u);
+        if (isSigned) {
+            // Flipping the sign bit and subtracting its weight sign-extends
+            // the two's-complement field.
+            const GLint signBit = 1 << (kBits[i] - 1);
+            const GLint value =
+                static_cast<GLint>(field ^ static_cast<GLuint>(signBit)) - signBit;
+            out[i] = normalized
+                ? std::max(static_cast<GLfloat>(value) / static_cast<GLfloat>(signBit - 1), -1.0f)
+                : static_cast<GLfloat>(value);
+        } else {
+            out[i] = normalized
+                ? static_cast<GLfloat>(field) / static_cast<GLfloat>((1u << kBits[i]) - 1u)
+                : static_cast<GLfloat>(field);
+        }
+    }
+}
+
 // Integer mirrors of a current-attribute component that is stored as a double.
 // The conversion truncates toward zero. A value the target type cannot hold
 // takes the nearest representable value, because converting it directly is

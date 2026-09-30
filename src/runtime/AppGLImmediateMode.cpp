@@ -4048,6 +4048,252 @@ extern "C" void APIENTRY glMultiTexCoord4fv(GLenum target, const GLfloat* v) {
     ctx->immediateTexCoord(multiTextureUnitIndex(target), v[0], v[1], v[2], v[3]);
 }
 
+// ── Packed 2_10_10_10_REV immediates ─────────────────────────────────
+//
+// ARB_vertex_type_2_10_10_10_rev, compatibility profile: VertexP*,
+// TexCoordP*, MultiTexCoordP*, NormalP3ui, ColorP* and SecondaryColorP3ui
+// unpack one GL_INT_2_10_10_10_REV or GL_UNSIGNED_INT_2_10_10_10_REV word
+// (x in bits 0-9, y in 10-19, z in 20-29, w in 30-31) and then behave as the
+// float command of the same arity above, so capture inside glBegin/glEnd,
+// display-list compilation and the current values follow that command.
+// Vertex and texture coordinates take the components as integers; normals
+// and colours as normalized fixed-point. The *uiv forms read the word
+// through the pointer. Any other type is INVALID_ENUM and changes nothing.
+
+namespace {
+
+bool appglUnpackPackedImmediate(const char* functionName,
+                                GLenum type,
+                                const GLuint* packed,
+                                bool normalized,
+                                GLfloat out[4]) {
+    if (type != GL_INT_2_10_10_10_REV &&
+        type != GL_UNSIGNED_INT_2_10_10_10_REV) {
+        if (auto* ctx = immediateContext()) {
+            ctx->pushError(GL_INVALID_ENUM, functionName,
+                           "type must be GL_INT_2_10_10_10_REV or GL_UNSIGNED_INT_2_10_10_10_REV");
+        }
+        return false;
+    }
+    if (packed == nullptr) {
+        return false;
+    }
+    appgl::GLContext::unpackPacked2101010(type, *packed, normalized, out);
+    return true;
+}
+
+}  // namespace
+
+extern "C" void APIENTRY glVertexP2ui(GLenum type, GLuint value) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glVertexP2ui", type, &value, false, v)) {
+        glVertex2f(v[0], v[1]);
+    }
+}
+
+extern "C" void APIENTRY glVertexP2uiv(GLenum type, const GLuint* value) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glVertexP2uiv", type, value, false, v)) {
+        glVertex2f(v[0], v[1]);
+    }
+}
+
+extern "C" void APIENTRY glVertexP3ui(GLenum type, GLuint value) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glVertexP3ui", type, &value, false, v)) {
+        glVertex3f(v[0], v[1], v[2]);
+    }
+}
+
+extern "C" void APIENTRY glVertexP3uiv(GLenum type, const GLuint* value) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glVertexP3uiv", type, value, false, v)) {
+        glVertex3f(v[0], v[1], v[2]);
+    }
+}
+
+extern "C" void APIENTRY glVertexP4ui(GLenum type, GLuint value) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glVertexP4ui", type, &value, false, v)) {
+        glVertex4f(v[0], v[1], v[2], v[3]);
+    }
+}
+
+extern "C" void APIENTRY glVertexP4uiv(GLenum type, const GLuint* value) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glVertexP4uiv", type, value, false, v)) {
+        glVertex4f(v[0], v[1], v[2], v[3]);
+    }
+}
+
+extern "C" void APIENTRY glTexCoordP1ui(GLenum type, GLuint coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glTexCoordP1ui", type, &coords, false, v)) {
+        glTexCoord1f(v[0]);
+    }
+}
+
+extern "C" void APIENTRY glTexCoordP1uiv(GLenum type, const GLuint* coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glTexCoordP1uiv", type, coords, false, v)) {
+        glTexCoord1f(v[0]);
+    }
+}
+
+extern "C" void APIENTRY glTexCoordP2ui(GLenum type, GLuint coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glTexCoordP2ui", type, &coords, false, v)) {
+        glTexCoord2f(v[0], v[1]);
+    }
+}
+
+extern "C" void APIENTRY glTexCoordP2uiv(GLenum type, const GLuint* coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glTexCoordP2uiv", type, coords, false, v)) {
+        glTexCoord2f(v[0], v[1]);
+    }
+}
+
+extern "C" void APIENTRY glTexCoordP3ui(GLenum type, GLuint coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glTexCoordP3ui", type, &coords, false, v)) {
+        glTexCoord3f(v[0], v[1], v[2]);
+    }
+}
+
+extern "C" void APIENTRY glTexCoordP3uiv(GLenum type, const GLuint* coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glTexCoordP3uiv", type, coords, false, v)) {
+        glTexCoord3f(v[0], v[1], v[2]);
+    }
+}
+
+extern "C" void APIENTRY glTexCoordP4ui(GLenum type, GLuint coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glTexCoordP4ui", type, &coords, false, v)) {
+        glTexCoord4f(v[0], v[1], v[2], v[3]);
+    }
+}
+
+extern "C" void APIENTRY glTexCoordP4uiv(GLenum type, const GLuint* coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glTexCoordP4uiv", type, coords, false, v)) {
+        glTexCoord4f(v[0], v[1], v[2], v[3]);
+    }
+}
+
+extern "C" void APIENTRY glMultiTexCoordP1ui(GLenum texture, GLenum type, GLuint coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glMultiTexCoordP1ui", type, &coords, false, v)) {
+        glMultiTexCoord1f(texture, v[0]);
+    }
+}
+
+extern "C" void APIENTRY glMultiTexCoordP1uiv(GLenum texture, GLenum type, const GLuint* coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glMultiTexCoordP1uiv", type, coords, false, v)) {
+        glMultiTexCoord1f(texture, v[0]);
+    }
+}
+
+extern "C" void APIENTRY glMultiTexCoordP2ui(GLenum texture, GLenum type, GLuint coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glMultiTexCoordP2ui", type, &coords, false, v)) {
+        glMultiTexCoord2f(texture, v[0], v[1]);
+    }
+}
+
+extern "C" void APIENTRY glMultiTexCoordP2uiv(GLenum texture, GLenum type, const GLuint* coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glMultiTexCoordP2uiv", type, coords, false, v)) {
+        glMultiTexCoord2f(texture, v[0], v[1]);
+    }
+}
+
+extern "C" void APIENTRY glMultiTexCoordP3ui(GLenum texture, GLenum type, GLuint coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glMultiTexCoordP3ui", type, &coords, false, v)) {
+        glMultiTexCoord3f(texture, v[0], v[1], v[2]);
+    }
+}
+
+extern "C" void APIENTRY glMultiTexCoordP3uiv(GLenum texture, GLenum type, const GLuint* coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glMultiTexCoordP3uiv", type, coords, false, v)) {
+        glMultiTexCoord3f(texture, v[0], v[1], v[2]);
+    }
+}
+
+extern "C" void APIENTRY glMultiTexCoordP4ui(GLenum texture, GLenum type, GLuint coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glMultiTexCoordP4ui", type, &coords, false, v)) {
+        glMultiTexCoord4f(texture, v[0], v[1], v[2], v[3]);
+    }
+}
+
+extern "C" void APIENTRY glMultiTexCoordP4uiv(GLenum texture, GLenum type, const GLuint* coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glMultiTexCoordP4uiv", type, coords, false, v)) {
+        glMultiTexCoord4f(texture, v[0], v[1], v[2], v[3]);
+    }
+}
+
+extern "C" void APIENTRY glNormalP3ui(GLenum type, GLuint coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glNormalP3ui", type, &coords, true, v)) {
+        glNormal3f(v[0], v[1], v[2]);
+    }
+}
+
+extern "C" void APIENTRY glNormalP3uiv(GLenum type, const GLuint* coords) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glNormalP3uiv", type, coords, true, v)) {
+        glNormal3f(v[0], v[1], v[2]);
+    }
+}
+
+extern "C" void APIENTRY glColorP3ui(GLenum type, GLuint color) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glColorP3ui", type, &color, true, v)) {
+        glColor3f(v[0], v[1], v[2]);
+    }
+}
+
+extern "C" void APIENTRY glColorP3uiv(GLenum type, const GLuint* color) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glColorP3uiv", type, color, true, v)) {
+        glColor3f(v[0], v[1], v[2]);
+    }
+}
+
+extern "C" void APIENTRY glColorP4ui(GLenum type, GLuint color) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glColorP4ui", type, &color, true, v)) {
+        glColor4f(v[0], v[1], v[2], v[3]);
+    }
+}
+
+extern "C" void APIENTRY glColorP4uiv(GLenum type, const GLuint* color) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glColorP4uiv", type, color, true, v)) {
+        glColor4f(v[0], v[1], v[2], v[3]);
+    }
+}
+
+extern "C" void APIENTRY glSecondaryColorP3ui(GLenum type, GLuint color) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glSecondaryColorP3ui", type, &color, true, v)) {
+        glSecondaryColor3f(v[0], v[1], v[2]);
+    }
+}
+
+extern "C" void APIENTRY glSecondaryColorP3uiv(GLenum type, const GLuint* color) {
+    GLfloat v[4];
+    if (appglUnpackPackedImmediate("glSecondaryColorP3uiv", type, color, true, v)) {
+        glSecondaryColor3f(v[0], v[1], v[2]);
+    }
+}
+
 // ── glLightModel* ────────────────────────────────────────────────────
 
 extern "C" void APIENTRY glLightModelfv(GLenum pname, const GLfloat* params) {

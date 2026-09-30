@@ -215,6 +215,12 @@ public:
     bool vertexAttribLPointer(GLuint index, GLint size, GLenum type, GLsizei stride, const void* pointer);
     bool setVertexAttribImmediate(GLuint index, GLint count, const GLdouble* values);
     bool setVertexAttribIImmediate(GLuint index, const GLint* values, bool isUnsigned);
+    // Unpacks one packed vertex word of `type` GL_INT_2_10_10_10_REV or
+    // GL_UNSIGNED_INT_2_10_10_10_REV (x in bits 0-9, y in 10-19, z in 20-29,
+    // w in 30-31) into four floats: as integers, or, when `normalized`, as
+    // normalized fixed-point (GL 4.6 §2.3.5.1: unsigned c / (2^b - 1),
+    // signed max(c / (2^(b-1) - 1), -1)).
+    static void unpackPacked2101010(GLenum type, GLuint packed, bool normalized, GLfloat out[4]);
     bool setVertexAttribLImmediate(GLuint index, GLint count, const GLdouble* values);
     bool getVertexAttribLdv(GLuint index, GLenum pname, GLdouble* params);
     bool activeTexture(GLenum texture);

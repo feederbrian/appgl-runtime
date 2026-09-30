@@ -3403,60 +3403,59 @@ static bool validateVertexAttribPType(const char* functionName, GLenum type) {
     return false;
 }
 
+// GL 4.6 §10.2.1: VertexAttribP{1,2,3,4}ui[v] set the current value of a
+// generic attribute from one packed word, as VertexAttrib{1,2,3,4}f would
+// (components not given default to 0, 0 and 1). The word is unpacked as
+// integers, or as normalized fixed-point when `normalized` is TRUE.
+static void setCurrentPackedAttrib(GLuint index, GLenum type, GLboolean normalized,
+                                   GLuint value, GLint count) {
+    GLfloat v[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    GLContext::unpackPacked2101010(type, value, normalized != GL_FALSE, v);
+    setCurrentFloatAttrib(index, v[0], v[1], v[2], v[3], count);
+}
+
 static void APIENTRY glVertexAttribP1ui(GLuint index, GLenum type, GLboolean normalized, GLuint value) {
     if (!validateVertexAttribPType("glVertexAttribP1ui", type)) return;
-    (void)index;
-    (void)normalized;
-    (void)value;
+    setCurrentPackedAttrib(index, type, normalized, value, 1);
 }
 
 static void APIENTRY glVertexAttribP1uiv(GLuint index, GLenum type, GLboolean normalized, const GLuint *value) {
     if (!validateVertexAttribPType("glVertexAttribP1uiv", type)) return;
-    (void)index;
-    (void)normalized;
-    (void)value;
+    if (value == nullptr) return;
+    setCurrentPackedAttrib(index, type, normalized, *value, 1);
 }
 
 static void APIENTRY glVertexAttribP2ui(GLuint index, GLenum type, GLboolean normalized, GLuint value) {
     if (!validateVertexAttribPType("glVertexAttribP2ui", type)) return;
-    (void)index;
-    (void)normalized;
-    (void)value;
+    setCurrentPackedAttrib(index, type, normalized, value, 2);
 }
 
 static void APIENTRY glVertexAttribP2uiv(GLuint index, GLenum type, GLboolean normalized, const GLuint *value) {
     if (!validateVertexAttribPType("glVertexAttribP2uiv", type)) return;
-    (void)index;
-    (void)normalized;
-    (void)value;
+    if (value == nullptr) return;
+    setCurrentPackedAttrib(index, type, normalized, *value, 2);
 }
 
 static void APIENTRY glVertexAttribP3ui(GLuint index, GLenum type, GLboolean normalized, GLuint value) {
     if (!validateVertexAttribPType("glVertexAttribP3ui", type)) return;
-    (void)index;
-    (void)normalized;
-    (void)value;
+    setCurrentPackedAttrib(index, type, normalized, value, 3);
 }
 
 static void APIENTRY glVertexAttribP3uiv(GLuint index, GLenum type, GLboolean normalized, const GLuint *value) {
     if (!validateVertexAttribPType("glVertexAttribP3uiv", type)) return;
-    (void)index;
-    (void)normalized;
-    (void)value;
+    if (value == nullptr) return;
+    setCurrentPackedAttrib(index, type, normalized, *value, 3);
 }
 
 static void APIENTRY glVertexAttribP4ui(GLuint index, GLenum type, GLboolean normalized, GLuint value) {
     if (!validateVertexAttribPType("glVertexAttribP4ui", type)) return;
-    (void)index;
-    (void)normalized;
-    (void)value;
+    setCurrentPackedAttrib(index, type, normalized, value, 4);
 }
 
 static void APIENTRY glVertexAttribP4uiv(GLuint index, GLenum type, GLboolean normalized, const GLuint *value) {
     if (!validateVertexAttribPType("glVertexAttribP4uiv", type)) return;
-    (void)index;
-    (void)normalized;
-    (void)value;
+    if (value == nullptr) return;
+    setCurrentPackedAttrib(index, type, normalized, *value, 4);
 }
 
 // --- Phase 8 query-object subset (functional) -----------------------------

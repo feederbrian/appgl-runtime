@@ -212,34 +212,6 @@ extern "C" void APIENTRY glColor4usv(const GLushort *v) {
     return;
 }
 
-extern "C" void APIENTRY glColorP3ui(GLenum type, GLuint color) {
-    (void)type;
-    (void)color;
-    appgl::Runtime::shared().recordFixedFunctionStub("glColorP3ui");
-    return;
-}
-
-extern "C" void APIENTRY glColorP3uiv(GLenum type, const GLuint *color) {
-    (void)type;
-    (void)color;
-    appgl::Runtime::shared().recordFixedFunctionStub("glColorP3uiv");
-    return;
-}
-
-extern "C" void APIENTRY glColorP4ui(GLenum type, GLuint color) {
-    (void)type;
-    (void)color;
-    appgl::Runtime::shared().recordFixedFunctionStub("glColorP4ui");
-    return;
-}
-
-extern "C" void APIENTRY glColorP4uiv(GLenum type, const GLuint *color) {
-    (void)type;
-    (void)color;
-    appgl::Runtime::shared().recordFixedFunctionStub("glColorP4uiv");
-    return;
-}
-
 extern "C" void APIENTRY glEvalCoord1d(GLdouble u) {
     (void)u;
     appgl::Runtime::shared().recordFixedFunctionStub("glEvalCoord1d");
@@ -890,84 +862,6 @@ extern "C" void APIENTRY glMultiTexCoord4sv(GLenum target, const GLshort *v) {
     return;
 }
 
-extern "C" void APIENTRY glMultiTexCoordP1ui(GLenum texture, GLenum type, GLuint coords) {
-    (void)texture;
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glMultiTexCoordP1ui");
-    return;
-}
-
-extern "C" void APIENTRY glMultiTexCoordP1uiv(GLenum texture, GLenum type, const GLuint *coords) {
-    (void)texture;
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glMultiTexCoordP1uiv");
-    return;
-}
-
-extern "C" void APIENTRY glMultiTexCoordP2ui(GLenum texture, GLenum type, GLuint coords) {
-    (void)texture;
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glMultiTexCoordP2ui");
-    return;
-}
-
-extern "C" void APIENTRY glMultiTexCoordP2uiv(GLenum texture, GLenum type, const GLuint *coords) {
-    (void)texture;
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glMultiTexCoordP2uiv");
-    return;
-}
-
-extern "C" void APIENTRY glMultiTexCoordP3ui(GLenum texture, GLenum type, GLuint coords) {
-    (void)texture;
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glMultiTexCoordP3ui");
-    return;
-}
-
-extern "C" void APIENTRY glMultiTexCoordP3uiv(GLenum texture, GLenum type, const GLuint *coords) {
-    (void)texture;
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glMultiTexCoordP3uiv");
-    return;
-}
-
-extern "C" void APIENTRY glMultiTexCoordP4ui(GLenum texture, GLenum type, GLuint coords) {
-    (void)texture;
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glMultiTexCoordP4ui");
-    return;
-}
-
-extern "C" void APIENTRY glMultiTexCoordP4uiv(GLenum texture, GLenum type, const GLuint *coords) {
-    (void)texture;
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glMultiTexCoordP4uiv");
-    return;
-}
-
-extern "C" void APIENTRY glNormalP3ui(GLenum type, GLuint coords) {
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glNormalP3ui");
-    return;
-}
-
-extern "C" void APIENTRY glNormalP3uiv(GLenum type, const GLuint *coords) {
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glNormalP3uiv");
-    return;
-}
-
 extern "C" void APIENTRY glPassThrough(GLfloat token) {
     (void)token;
     appgl::Runtime::shared().recordFixedFunctionStub("glPassThrough");
@@ -1094,20 +988,6 @@ extern "C" void APIENTRY glSecondaryColor3us(GLushort red, GLushort green, GLush
 extern "C" void APIENTRY glSecondaryColor3usv(const GLushort *v) {
     (void)v;
     appgl::Runtime::shared().recordFixedFunctionStub("glSecondaryColor3usv");
-    return;
-}
-
-extern "C" void APIENTRY glSecondaryColorP3ui(GLenum type, GLuint color) {
-    (void)type;
-    (void)color;
-    appgl::Runtime::shared().recordFixedFunctionStub("glSecondaryColorP3ui");
-    return;
-}
-
-extern "C" void APIENTRY glSecondaryColorP3uiv(GLenum type, const GLuint *color) {
-    (void)type;
-    (void)color;
-    appgl::Runtime::shared().recordFixedFunctionStub("glSecondaryColorP3uiv");
     return;
 }
 
@@ -1270,103 +1150,5 @@ extern "C" void APIENTRY glTexCoord4s(GLshort s, GLshort t, GLshort r, GLshort q
 extern "C" void APIENTRY glTexCoord4sv(const GLshort *v) {
     (void)v;
     appgl::Runtime::shared().recordFixedFunctionStub("glTexCoord4sv");
-    return;
-}
-
-extern "C" void APIENTRY glTexCoordP1ui(GLenum type, GLuint coords) {
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glTexCoordP1ui");
-    return;
-}
-
-extern "C" void APIENTRY glTexCoordP1uiv(GLenum type, const GLuint *coords) {
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glTexCoordP1uiv");
-    return;
-}
-
-extern "C" void APIENTRY glTexCoordP2ui(GLenum type, GLuint coords) {
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glTexCoordP2ui");
-    return;
-}
-
-extern "C" void APIENTRY glTexCoordP2uiv(GLenum type, const GLuint *coords) {
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glTexCoordP2uiv");
-    return;
-}
-
-extern "C" void APIENTRY glTexCoordP3ui(GLenum type, GLuint coords) {
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glTexCoordP3ui");
-    return;
-}
-
-extern "C" void APIENTRY glTexCoordP3uiv(GLenum type, const GLuint *coords) {
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glTexCoordP3uiv");
-    return;
-}
-
-extern "C" void APIENTRY glTexCoordP4ui(GLenum type, GLuint coords) {
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glTexCoordP4ui");
-    return;
-}
-
-extern "C" void APIENTRY glTexCoordP4uiv(GLenum type, const GLuint *coords) {
-    (void)type;
-    (void)coords;
-    appgl::Runtime::shared().recordFixedFunctionStub("glTexCoordP4uiv");
-    return;
-}
-
-extern "C" void APIENTRY glVertexP2ui(GLenum type, GLuint value) {
-    (void)type;
-    (void)value;
-    appgl::Runtime::shared().recordFixedFunctionStub("glVertexP2ui");
-    return;
-}
-
-extern "C" void APIENTRY glVertexP2uiv(GLenum type, const GLuint *value) {
-    (void)type;
-    (void)value;
-    appgl::Runtime::shared().recordFixedFunctionStub("glVertexP2uiv");
-    return;
-}
-
-extern "C" void APIENTRY glVertexP3ui(GLenum type, GLuint value) {
-    (void)type;
-    (void)value;
-    appgl::Runtime::shared().recordFixedFunctionStub("glVertexP3ui");
-    return;
-}
-
-extern "C" void APIENTRY glVertexP3uiv(GLenum type, const GLuint *value) {
-    (void)type;
-    (void)value;
-    appgl::Runtime::shared().recordFixedFunctionStub("glVertexP3uiv");
-    return;
-}
-
-extern "C" void APIENTRY glVertexP4ui(GLenum type, GLuint value) {
-    (void)type;
-    (void)value;
-    appgl::Runtime::shared().recordFixedFunctionStub("glVertexP4ui");
-    return;
-}
-
-extern "C" void APIENTRY glVertexP4uiv(GLenum type, const GLuint *value) {
-    (void)type;
-    (void)value;
-    appgl::Runtime::shared().recordFixedFunctionStub("glVertexP4uiv");
     return;
 }
