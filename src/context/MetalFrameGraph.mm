@@ -10864,6 +10864,28 @@ struct MetalFrameGraph::Impl {
         // stage has textures (sampled or storage; same list), SSBOs,
         // or atomic counters; desc_set 1 if the stage has a default
         // uniform block or any UBO.
+        // A vertex function rewritten for this draw is not kept on the
+        // program object, so a pipeline-cache hit finds none; the
+        // argument-buffer encoders still need it, or the vertex stage's
+        // resources are never encoded on this draw.
+        if (useArgBuf && vertexUsesArgBuf && cachedVertFn == nil &&
+            info.vertexMSL != nullptr) {
+            id<MTLLibrary> hitVertLib = getOrCompileLibrary(*info.vertexMSL);
+            if (hitVertLib != nil) {
+                MTLFunctionConstantValues* hitConstants =
+                    [[MTLFunctionConstantValues alloc] init];
+                ownedEmptyConstants.reset(hitConstants);
+                NSError* hitVertFnError = nil;
+                id<MTLFunction> hitVertFn =
+                    [hitVertLib newFunctionWithName:@"main0"
+                                     constantValues:hitConstants
+                                              error:&hitVertFnError];
+                if (hitVertFn != nil) {
+                    ownedVertFn.reset(hitVertFn);
+                    cachedVertFn = hitVertFn;
+                }
+            }
+        }
         if (useArgBuf) {
             bool vertNeedsSet0 = vertexUsesArgBuf && !info.vertexTextures.empty();
             bool fragNeedsSet0 = fragmentUsesArgBuf &&
