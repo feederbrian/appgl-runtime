@@ -1384,6 +1384,10 @@ struct GLProgramObject {
     // provoking vertex, so the draw rotates primitives when they differ.
     bool fragmentMslHasFlatInputs = false;
     bool gsPassThroughFragmentMslHasFlatInputs = false;
+    // A pipeline container's fragment outputs: those of the pipeline's
+    // fragment program, not the vertex program's declared outputs.
+    std::vector<GLProgramResourceEntry> pipelineFragmentOutputs;
+    bool pipelineFragmentOutputsValid = false;
     // GL 4.6 compat §13.4: with a vertex shader active, glShadeModel(GL_FLAT)
     // flat-shades the built-in colour varyings that carry no interpolation
     // qualifier of their own. Metal fixes interpolation on the fragment input

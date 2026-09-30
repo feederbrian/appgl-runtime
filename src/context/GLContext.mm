@@ -3242,7 +3242,15 @@ static void assignTranslatedDrawProgramMsl(TranslatedDrawInfo& tdi,
     tdi.fragmentMSL = &program.fragmentMSL;
     tdi.fragmentHasFlatInputs = program.fragmentMslHasFlatInputs;
     tdi.fragmentOutputLocationCount = 0;
-    for (const auto& output : program.resourceOutputs) {
+    // A pipeline's fragment outputs come from its fragment program; a
+    // vertex program's declared outputs are not colour attachments.
+    const auto& fragmentOutputs = program.pipelineFragmentOutputsValid
+        ? program.pipelineFragmentOutputs
+        : program.resourceOutputs;
+    for (const auto& output : fragmentOutputs) {
+        if ((output.referencedBy & 0x02u) == 0) {
+            continue;
+        }
         if (output.location < 0 || output.location >= 8) {
             continue;
         }
@@ -52969,6 +52977,9 @@ GLProgramObject* GLContext::Impl::resolveDrawProgram(GLuint& programName) {
     if (programName != 0) {
         GLProgramObject* program = objects->programs().get(programName);
         clearPipelineEmulationStageUniforms(program);
+        if (program != nullptr) {
+            program->pipelineFragmentOutputsValid = false;
+        }
         return program;
     }
     // No current program — check for an active program pipeline and
@@ -53015,6 +53026,13 @@ GLProgramObject* GLContext::Impl::resolveDrawProgram(GLuint& programName) {
                     vsProg->vertexMSL, vsProg->fragmentMSL);
             }
             vsProg->fragmentReflection = fsProg->fragmentReflection;
+            vsProg->pipelineFragmentOutputs.clear();
+            for (const auto& output : fsProg->resourceOutputs) {
+                if ((output.referencedBy & 0x02u) != 0) {
+                    vsProg->pipelineFragmentOutputs.push_back(output);
+                }
+            }
+            vsProg->pipelineFragmentOutputsValid = true;
             for (const auto& fsUniform : fsProg->uniforms) {
                 auto existing = std::find_if(
                     vsProg->uniforms.begin(), vsProg->uniforms.end(),
@@ -53096,6 +53114,8 @@ GLProgramObject* GLContext::Impl::resolveDrawProgram(GLuint& programName) {
         vsProg->fragmentMslUsesArgumentBuffer = false;
         vsProg->fragmentMslUsesFragCoordParams = false;
         vsProg->fragmentReflection = ShaderReflection{};
+        vsProg->pipelineFragmentOutputs.clear();
+        vsProg->pipelineFragmentOutputsValid = true;
         vsProg->uniformLayoutComputed = false;
         vsProg->markUniformsDirty();
     }
