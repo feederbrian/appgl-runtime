@@ -28836,7 +28836,12 @@ struct GLContext::Impl {
 
         if (programSupportsAdvancedBlendGpuPath(*program)) {
             bool materializedGpuDestination = false;
-            if (!defaultTarget && attachment != nullptr &&
+            if (defaultTarget) {
+                // The default framebuffer is blended on the GPU when it is
+                // single-sampled; the destination read does not cover
+                // multisample targets.
+                materializedGpuDestination = !defaultFramebufferMsaaEnabled();
+            } else if (attachment != nullptr &&
                 attachment->kind == GLFramebufferAttachment::Kind::Texture) {
                 GLTextureObject* textureTarget =
                     objects->textures().get(attachment->object);

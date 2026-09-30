@@ -7297,6 +7297,7 @@ static inline float4 _appgl_ab_eval(int mode, float4 premulSrc, float4 premulDst
 
 static std::string rewriteFragmentMSLForAdvancedBlend(const std::string& fsMsl,
                                                       GLenum equation,
+                                                      bool framebufferFetch,
                                                       bool* rewritten)
 {
     if (rewritten != nullptr) {
@@ -7377,13 +7378,23 @@ static std::string rewriteFragmentMSLForAdvancedBlend(const std::string& fsMsl,
         positionExpr = paramSlice.substr(nameStart, nameEnd - nameStart);
         addPositionParam = false;
     }
-    std::string dstParams =
-        "texture2d<float, access::read> _appglAdvancedBlendSource [[texture(";
-    dstParams.append(std::to_string(
-        static_cast<unsigned long long>(kAppGLAdvancedBlendSourceTextureSlot)));
-    dstParams.append(")]]");
-    if (addPositionParam) {
-        dstParams.append(", float4 _appglAdvancedBlendPos [[position]]");
+    std::string dstParams;
+    if (framebufferFetch) {
+        // The destination is read from the colour attachment in the
+        // fragment function: it holds the pass's load-action clear and every
+        // earlier fragment's write at this pixel, so the blend is coherent
+        // within a draw.
+        dstParams =
+            "float4 _appglAdvancedBlendDst [[color(0), raster_order_group(0)]]";
+    } else {
+        dstParams =
+            "texture2d<float, access::read> _appglAdvancedBlendSource [[texture(";
+        dstParams.append(std::to_string(
+            static_cast<unsigned long long>(kAppGLAdvancedBlendSourceTextureSlot)));
+        dstParams.append(")]]");
+        if (addPositionParam) {
+            dstParams.append(", float4 _appglAdvancedBlendPos [[position]]");
+        }
     }
     working.insert(paramEnd, (hasExistingParams ? ", " : "") + dstParams);
 
@@ -7414,8 +7425,9 @@ static std::string rewriteFragmentMSLForAdvancedBlend(const std::string& fsMsl,
     std::string pixelExpr = "uint2(";
     pixelExpr.append(positionExpr);
     pixelExpr.append(".xy)");
-    const std::string dstExpr =
-        std::string("_appglAdvancedBlendSource.read(") + pixelExpr + ")";
+    const std::string dstExpr = framebufferFetch
+        ? std::string("_appglAdvancedBlendDst")
+        : std::string("_appglAdvancedBlendSource.read(") + pixelExpr + ")";
     std::string colorExpr;
     colorExpr.append("_appgl_ab_eval(");
     colorExpr.append(modeLiteral);
@@ -7912,6 +7924,19 @@ struct MetalFrameGraph::Impl {
     bool defaultFramebufferMsaaEnabled() const {
         return defaultFramebufferSamples == 2u || defaultFramebufferSamples == 4u;
     }
+
+    // Apple-family GPUs read colour attachments inside the fragment
+    // function ([[color(n)]] inputs), ordered per pixel with the writes of
+    // earlier fragments.
+    bool framebufferFetchSupported() {
+        if (framebufferFetchSupport < 0) {
+            framebufferFetchSupport =
+                (device != nil && [device supportsFamily:MTLGPUFamilyApple1])
+                    ? 1 : 0;
+        }
+        return framebufferFetchSupport == 1;
+    }
+    int framebufferFetchSupport = -1;
 
     id<MTLTexture> defaultSingleSampleColorTexture() const {
         return usesOffscreenTarget
@@ -9712,6 +9737,11 @@ struct MetalFrameGraph::Impl {
             info.blend.equationAlpha == info.blend.equationRGB &&
             !isIntegerColorFormat(colorFormat);
         const bool advancedBlendShaderTargetDraw = forceAdvancedBlendFS;
+        // Where the GPU reads colour attachments in the fragment function the
+        // advanced-blend destination is the attachment itself; elsewhere it
+        // is a copy taken when the pass opens.
+        const bool advancedBlendFramebufferFetch =
+            advancedBlendShaderTargetDraw && framebufferFetchSupported();
         ScopedOwnedObjCObject advancedBlendSourceCopyRelease;
         id<MTLTexture> advancedBlendSourceCopyTexture = nil;
 
@@ -10169,6 +10199,7 @@ struct MetalFrameGraph::Impl {
                         rewriteFragmentMSLForAdvancedBlend(
                             *fragmentSourceForRewrite,
                             info.blend.equationRGB,
+                            advancedBlendFramebufferFetch,
                             &advancedBlendRewritten);
                     if (!advancedBlendRewritten) {
                         FG_TRACE(@"encodeTranslatedDraw: advanced blend rewrite failed");
@@ -11108,6 +11139,14 @@ struct MetalFrameGraph::Impl {
             activeRenderPassFragmentShadingRate = GL_SHADING_RATE_1X1_PIXELS_EXT;
             resetCachedEncoderState();
         }
+        // A destination copy is taken when a pass opens, so a draw that
+        // reads its destination through a copy cannot join an open
+        // default-framebuffer pass.
+        if (!isFBODraw && currentRenderEncoder != nil &&
+            advancedBlendShaderTargetDraw && !advancedBlendFramebufferFetch) {
+            endRenderPass();
+            resetCachedEncoderState();
+        }
         if (!isFBODraw &&
             currentRenderEncoder != nil &&
             activeRenderPassFragmentShadingRate != info.fragmentShadingRate) {
@@ -11303,6 +11342,15 @@ struct MetalFrameGraph::Impl {
                     colorTexture.sampleCount != 1) {
                     return false;
                 }
+                // The copy route snapshots the destination before the pass
+                // opens, so a pending default-framebuffer clear lands first
+                // instead of becoming this pass's load action.
+                if (!advancedBlendFramebufferFetch && !isFBODraw &&
+                    hasPendingClear) {
+                    flushPendingClear();
+                }
+            }
+            if (advancedBlendShaderTargetDraw && !advancedBlendFramebufferFetch) {
                 @autoreleasepool {
                     MTLTextureDescriptor* copyDesc =
                         [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:colorTexture.pixelFormat
@@ -13731,7 +13779,8 @@ struct MetalFrameGraph::Impl {
                 }
             }
         }
-        if (advancedBlendShaderTargetDraw && colorTexture != nil) {
+        if (advancedBlendShaderTargetDraw && !advancedBlendFramebufferFetch &&
+            colorTexture != nil) {
             id<MTLTexture> advancedBlendSourceTexture =
                 advancedBlendSourceCopyTexture != nil
                     ? advancedBlendSourceCopyTexture
