@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 11 Sep 2026 17:20:43 -0700
-Subject: [PATCH 35/46] MSL: reserve the C++ keywords the identifier sanitiser
+Subject: [PATCH 35/47] MSL: reserve the C++ keywords the identifier sanitiser
  never covered
 
 The reserved set held Metal's own words and left every C++ keyword to

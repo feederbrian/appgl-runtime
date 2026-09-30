@@ -11481,6 +11481,11 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             spirvModuleDeclaresFp64(spirv, wordCount)) {
             mslOpts.appgl_fp64_emulation = true;
         }
+        // 64-bit integer varyings ride as 32-bit words between a
+        // vertex-style stage output and the fragment stage input (Metal
+        // refuses long/ulong in stage IO). The fork keys on the SPIR-V
+        // type, so a module without 64-bit integers translates unchanged.
+        mslOpts.appgl_int64_stage_transport = true;
         if (resourcesUseFragmentShadingRateBuiltins(shaderResourcesForOptions)) {
             mslOpts.set_msl_version(2, 4);
         } else {

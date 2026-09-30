@@ -2003,7 +2003,7 @@ index 8b56f4d..508e2ce 100644
  #line 7381 "MachineIndependent/glslang_tab.cpp"
      break;
 diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
-index 0879fa7..2c2d425 100644
+index 0879fa7..ddaffce 100644
 --- a/glslang/MachineIndependent/linkValidate.cpp
 +++ b/glslang/MachineIndependent/linkValidate.cpp
 @@ -97,6 +97,7 @@ void TIntermediate::warn(TInfoSink& infoSink, const TSourceLoc* loc, EShMessages
@@ -2338,6 +2338,18 @@ index 0879fa7..2c2d425 100644
          collision = checkLocationRange(set, range, type, typeCollision);
  
      if (collision < 0)
+@@ -2238,7 +2448,10 @@ int TIntermediate::computeTypeLocationSize(const TType& type, EShLanguage stage)
+     if (type.isVector()) {
+         if (stage == EShLangVertex && type.getQualifier().isPipeInput())
+             return 1;
+-        if (type.getBasicType() == EbtDouble && type.getVectorSize() > 2)
++        // AppGL: 64-bit integer vectors follow the double rule; i64vec3 / u64vec3 / i64vec4 / u64vec4
++        // take two consecutive locations, int64_t / uint64_t and their 2-vectors take one.
++        if ((type.getBasicType() == EbtDouble || type.getBasicType() == EbtInt64 ||
++             type.getBasicType() == EbtUint64) && type.getVectorSize() > 2)
+             return 2;
+         else
+             return 1;
 diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
 index 209a724..d410e67 100644
 --- a/glslang/MachineIndependent/localintermediate.h

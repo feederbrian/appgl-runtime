@@ -55,13 +55,13 @@ SPIRV_CROSS_REPO="${APPGL_SPIRV_CROSS_REPO:-https://github.com/feederbrian/SPIRV
 # The pin has moved with every fork advance since (each bump is one commit that changes
 # only the line below); the fork branch's log between two pins is the record of what a
 # bump selected. The notes above are history, not a description of the current pin.
-SPIRV_CROSS_PIN="f6eacc0c21c69c2ea9580cc0a1625500b07fcea1"
+SPIRV_CROSS_PIN="562148f1d7ead93a0fe830fd995b1bda4df29799"
 
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="94de51424ebd6d28657d9b0471868a1894e77b38"
+GLSLANG_FORK_PIN="31db4620f5062a80312bf265d61d5548abc2f839"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -72,7 +72,7 @@ GLSLANG_FORK_PIN="94de51424ebd6d28657d9b0471868a1894e77b38"
 # files entirely, so a clean fetch produced a DIFFERENT tree from the one every
 # conformance number in this campaign was measured against.
 #
-#   SPIRV-Cross  fork feederbrian/SPIRV-Cross, branch appgl-block-member-location
+#   SPIRV-Cross  fork feederbrian/SPIRV-Cross, branch appgl-int64 (off appgl-block-member-location)
 #                (off appgl-fp64-exact-transport) at SPIRV_CROSS_PIN. History is
 #                NON-LINEAR (contains an upstream merge), so the numbered
 #                per-commit patches are topic documentation and do NOT replay in
@@ -122,6 +122,7 @@ GLSLANG_PATCHES=(
     "glslang-0033-Resolve-calls-across-units-only-when-several-units-w.patch"
     "glslang-0034-Require-sized-block-arrays-and-refuse-deprecated-mem.patch"
     "glslang-0035-Accept-64-bit-integers-below-GLSL-4.50-and-fold-them.patch"
+    "glslang-0036-Give-wide-64-bit-integer-vectors-two-locations.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at

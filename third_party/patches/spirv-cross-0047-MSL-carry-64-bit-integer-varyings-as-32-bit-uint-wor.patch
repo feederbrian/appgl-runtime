@@ -1,0 +1,399 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Tue, 29 Sep 2026 22:53:31 -0700
+Subject: [PATCH 47/47] MSL: carry 64-bit integer varyings as 32-bit uint words
+
+Metal refuses long and ulong in stage IO, so a 64-bit integer varying
+between a vertex-style stage output and the fragment stage input made
+the shader fail to compile. Behind the new option
+appgl_int64_stage_transport the interface member becomes uint2 for a
+scalar, uint4 for a 2-vector, and a uint4 plus a uint2 or uint4
+secondary member (<name>_apw1, next location) for a 3- or 4-vector; the
+entry point keeps a local of the original type and the fixup hooks
+bit-cast on store and load, so component-wise stores never touch the
+interface member. A wide 64-bit integer vector spans two locations
+(type_to_location_count is now virtual), so array elements and struct
+members that follow advance past the secondary member in both stages.
+Capture-to-buffer outputs and buffer-fed tessellation inputs, where a
+64-bit integer is legal, are untouched.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_glsl.hpp |   2 +-
+ spirv_msl.cpp  | 180 ++++++++++++++++++++++++++++++++++++++++++++++---
+ spirv_msl.hpp  |  16 +++++
+ 3 files changed, 189 insertions(+), 9 deletions(-)
+
+diff --git a/spirv_glsl.hpp b/spirv_glsl.hpp
+index 41b631b1..03be4853 100644
+--- a/spirv_glsl.hpp
++++ b/spirv_glsl.hpp
+@@ -903,7 +903,7 @@ protected:
+ 	uint32_t type_to_packed_alignment(const SPIRType &type, const Bitset &flags, BufferPackingStandard packing);
+ 	uint32_t type_to_packed_array_stride(const SPIRType &type, const Bitset &flags, BufferPackingStandard packing);
+ 	uint32_t type_to_packed_size(const SPIRType &type, const Bitset &flags, BufferPackingStandard packing);
+-	uint32_t type_to_location_count(const SPIRType &type) const;
++	virtual uint32_t type_to_location_count(const SPIRType &type) const;
+ 
+ 	std::string bitcast_glsl(const SPIRType &result_type, uint32_t arg);
+ 	virtual std::string bitcast_glsl_op(const SPIRType &result_type, const SPIRType &argument_type);
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index ab7ac18a..f5e1db4a 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -3160,6 +3160,106 @@ bool CompilerMSL::add_component_variable_to_interface_block(StorageClass storage
+ 		return false;
+ }
+ 
++// AppGL fork: 64-bit integer varyings ride as 32-bit uint words between a
++// vertex-style stage output and the fragment stage input, because Metal
++// refuses long/ulong in stage IO. A scalar travels as uint2, a 2-vector as
++// uint4, a 3- or 4-vector as a uint4 plus a uint2 / uint4 secondary member
++// named <m>_apw1 at the next location. The entry point keeps a local of the
++// original type and the fixup hooks bit-cast on store and load, so
++// component-wise stores never touch the interface member. A wide 64-bit
++// integer vector therefore spans two locations, as it does under the GL
++// location rules.
++uint32_t CompilerMSL::type_to_location_count(const SPIRType &type) const
++{
++	uint32_t count = CompilerGLSL::type_to_location_count(type);
++	if (msl_options.appgl_int64_stage_transport &&
++	    (type.basetype == SPIRType::Int64 || type.basetype == SPIRType::UInt64) && type.vecsize > 2)
++		count *= 2;
++	return count;
++}
++
++bool CompilerMSL::int64_stage_transport_applies(StorageClass storage, const SPIRType &type) const
++{
++	if (!msl_options.appgl_int64_stage_transport)
++		return false;
++	if (type.basetype != SPIRType::Int64 && type.basetype != SPIRType::UInt64)
++		return false;
++	if (type.columns > 1 || type.vecsize > 4 || !type.array.empty())
++		return false;
++	if (!variable_storage_requires_stage_io(storage))
++		return false;
++	if (storage == StorageClassOutput)
++		return entry_point_is_vertex();
++	if (storage == StorageClassInput)
++		return get_execution_model() == ExecutionModelFragment;
++	return false;
++}
++
++uint32_t CompilerMSL::int64_transport_word_type_id(uint32_t components)
++{
++	uint32_t scalar_id = get_uint_type_id();
++	if (components <= 1)
++		return scalar_id;
++	uint32_t id = ir.increase_bound_by(1);
++	SPIRType type { OpTypeVector };
++	type.basetype = SPIRType::UInt;
++	type.width = 32;
++	type.vecsize = components;
++	type.parent_type = scalar_id;
++	set<SPIRType>(id, type);
++	return id;
++}
++
++void CompilerMSL::int64_transport_member(SPIRType &ib_type, uint32_t ib_mbr_idx, uint32_t vecsize, bool is_flat)
++{
++	ib_type.member_types[ib_mbr_idx] = int64_transport_word_type_id(vecsize <= 1 ? 2u : 4u);
++	if (vecsize <= 2)
++		return;
++	uint32_t sec_idx = uint32_t(ib_type.member_types.size());
++	ib_type.member_types.push_back(int64_transport_word_type_id(vecsize == 3 ? 2u : 4u));
++	set_member_name(ib_type.self, sec_idx, join(to_member_name(ib_type, ib_mbr_idx), "_apw1"));
++	if (has_member_decoration(ib_type.self, ib_mbr_idx, DecorationLocation))
++		set_member_decoration(ib_type.self, sec_idx, DecorationLocation,
++		                      get_member_decoration(ib_type.self, ib_mbr_idx, DecorationLocation) + 1);
++	if (is_flat)
++		set_member_decoration(ib_type.self, sec_idx, DecorationFlat);
++}
++
++string CompilerMSL::int64_transport_store(const string &ib_var_ref, const string &mbr_name, SPIRType::BaseType,
++                                          uint32_t vecsize, const string &src)
++{
++	string m = join(ib_var_ref, ".", mbr_name);
++	switch (vecsize)
++	{
++	case 1:
++		return join(m, " = as_type<uint2>(", src, ");");
++	case 2:
++		return join(m, " = as_type<uint4>(", src, ");");
++	case 3:
++		return join(m, " = as_type<uint4>(", src, ".xy); ", m, "_apw1 = as_type<uint2>(", src, ".z);");
++	default:
++		return join(m, " = as_type<uint4>(", src, ".xy); ", m, "_apw1 = as_type<uint4>(", src, ".zw);");
++	}
++}
++
++string CompilerMSL::int64_transport_load(const string &ib_var_ref, const string &mbr_name, SPIRType::BaseType base,
++                                         uint32_t vecsize, const string &dst)
++{
++	const char *t = base == SPIRType::Int64 ? "long" : "ulong";
++	string m = join(ib_var_ref, ".", mbr_name);
++	switch (vecsize)
++	{
++	case 1:
++		return join(dst, " = as_type<", t, ">(", m, ");");
++	case 2:
++		return join(dst, " = as_type<", t, "2>(", m, ");");
++	case 3:
++		return join(dst, " = ", t, "3(as_type<", t, "2>(", m, "), as_type<", t, ">(", m, "_apw1));");
++	default:
++		return join(dst, " = ", t, "4(as_type<", t, "2>(", m, "), as_type<", t, "2>(", m, "_apw1));");
++	}
++}
++
+ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, const string &ib_var_ref,
+                                                         SPIRType &ib_type, SPIRVariable &var, InterfaceBlockMeta &meta)
+ {
+@@ -3191,6 +3291,11 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
+ 	if (add_component_variable_to_interface_block(storage, ib_var_ref, var, type, meta))
+ 		return;
+ 
++	const bool int64_transport = int64_stage_transport_applies(storage, type) &&
++	                             !(storage == StorageClassInput && pull_model_inputs.count(var.self));
++	const SPIRType::BaseType int64_src_base = type.basetype;
++	const uint32_t int64_src_vec = type.vecsize;
++
+ 	bool pad_fragment_output = has_decoration(var.self, DecorationLocation) &&
+ 	                           msl_options.pad_fragment_output_components &&
+ 	                           get_entry_point().model == ExecutionModelFragment && storage == StorageClassOutput;
+@@ -3229,7 +3334,24 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
+ 			qual_var_name += ".interpolate_at_center()";
+ 	}
+ 
+-	if (padded_output || padded_input)
++	if (int64_transport)
++	{
++		entry_func.add_local_variable(var.self);
++		vars_needing_early_declaration.push_back(var.self);
++		if (storage == StorageClassOutput)
++		{
++			entry_func.fixup_hooks_out.push_back([=, &var]() {
++				statement(int64_transport_store(ib_var_ref, mbr_name, int64_src_base, int64_src_vec, to_name(var.self)));
++			});
++		}
++		else
++		{
++			entry_func.fixup_hooks_in.push_back([=, &var]() {
++				statement(int64_transport_load(ib_var_ref, mbr_name, int64_src_base, int64_src_vec, to_name(var.self)));
++			});
++		}
++	}
++	else if (padded_output || padded_input)
+ 	{
+ 		entry_func.add_local_variable(var.self);
+ 		vars_needing_early_declaration.push_back(var.self);
+@@ -3254,7 +3376,7 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
+ 
+ 	if (var.storage == StorageClassOutput && var.initializer != ID(0))
+ 	{
+-		if (padded_output || padded_input)
++		if (padded_output || padded_input || int64_transport)
+ 		{
+ 			entry_func.fixup_hooks_in.push_back(
+ 			    [=, &var]() { statement(to_name(var.self), " = ", to_expression(var.initializer), ";"); });
+@@ -3352,6 +3474,9 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
+ 			set_member_decoration(ib_type.self, ib_mbr_idx, DecorationSample);
+ 	}
+ 
++	if (int64_transport)
++		int64_transport_member(ib_type, ib_mbr_idx, int64_src_vec, is_flat);
++
+ 	set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
+ }
+ 
+@@ -3410,6 +3535,11 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+ 		usable_type = &get<SPIRType>(usable_type->parent_type);
+ 	while (is_array(*usable_type) || is_matrix(*usable_type))
+ 		usable_type = &get<SPIRType>(usable_type->parent_type);
++	const bool int64_transport = int64_stage_transport_applies(storage, *usable_type) &&
++	                             !(storage == StorageClassInput && pull_model_inputs.count(var.self));
++	const SPIRType::BaseType int64_src_base = usable_type->basetype;
++	const uint32_t int64_src_vec = usable_type->vecsize;
++	const uint32_t int64_elem_span = type_to_location_count(*usable_type);
+ 	// Maps a flattened interface-member index back onto the nested local composite.
+ 	// Flattening order is the GLSL declaration walk: outermost array index varies
+ 	// slowest, matrix column fastest — so decompose column first, then array
+@@ -3515,7 +3645,7 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+ 		// There is no qualified alias since we need to flatten the internal array on return.
+ 		if (get_decoration_bitset(var.self).get(DecorationLocation))
+ 		{
+-			uint32_t locn = get_decoration(var.self, DecorationLocation) + i;
++			uint32_t locn = get_decoration(var.self, DecorationLocation) + i * int64_elem_span;
+ 			uint32_t comp = get_decoration(var.self, DecorationComponent);
+ 			if (storage == StorageClassInput)
+ 			{
+@@ -3570,6 +3700,8 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+ 		}
+ 
+ 		set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
++		if (int64_transport)
++			int64_transport_member(ib_type, ib_mbr_idx, int64_src_vec, is_flat);
+ 
+ 		// Only flatten/unflatten IO composites for non-tessellation cases where arrays are not stripped.
+ 		if (!meta.strip_array)
+@@ -3589,6 +3721,11 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+ 								lerp_call = ".interpolate_at_center()";
+ 							statement(to_name(var.self), flat_index_expr(i), " = ", ib_var_ref, ".", mbr_name, lerp_call, ";");
+ 						}
++						else if (int64_transport)
++						{
++							statement(int64_transport_load(ib_var_ref, mbr_name, int64_src_base, int64_src_vec,
++							                               join(to_name(var.self), flat_index_expr(i))));
++						}
+ 						else
+ 						{
+ 							statement(to_name(var.self), flat_index_expr(i), " = ", ib_var_ref, ".", mbr_name, ";");
+@@ -3610,6 +3747,8 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+ 						else if (flatten_from_ib_var)
+ 							statement(ib_var_ref, ".", mbr_name, " = ", ib_var_ref, ".", flatten_from_ib_mbr_name, "[", i,
+ 							          "];");
++						else if (int64_transport)
++							statement(int64_transport_store(ib_var_ref, mbr_name, int64_src_base, int64_src_vec, var_ref));
+ 						else
+ 							statement(ib_var_ref, ".", mbr_name, " = ", var_ref, ";");
+ 					});
+@@ -3702,6 +3841,11 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+ 		usable_type = &get<SPIRType>(usable_type->parent_type);
+ 	while (is_array(*usable_type) || is_matrix(*usable_type))
+ 		usable_type = &get<SPIRType>(usable_type->parent_type);
++	const bool int64_transport = int64_stage_transport_applies(storage, *usable_type) &&
++	                             !(storage == StorageClassInput && pull_model_inputs.count(var.self));
++	const SPIRType::BaseType int64_src_base = usable_type->basetype;
++	const uint32_t int64_src_vec = usable_type->vecsize;
++	const uint32_t int64_elem_span = type_to_location_count(*usable_type);
+ 	auto member_flat_index_expr = [&](uint32_t idx) -> string {
+ 		if (mbr_is_array_of_matrix)
+ 			return join("[", idx / mbr_array_matrix_columns, "][", idx % mbr_array_matrix_columns, "]");
+@@ -3811,7 +3955,7 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+ 		// we've recursively tunnelled into structs, arrays, and matrices, and are
+ 		// down to a single location for each member now.
+ 		if (ir_location != UINT32_MAX && (location == UINT32_MAX || has_member_loc_decor))
+-			location = ir_location + i;
++			location = ir_location + i * int64_elem_span;
+ 
+ 		if (storage == StorageClassInput && (has_member_loc_decor || has_var_loc_decor))
+ 		{
+@@ -3840,7 +3984,7 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+ 		{
+ 			set_member_decoration(ib_type.self, ib_mbr_idx, DecorationLocation, location);
+ 			mark_location_as_used_by_shader(location, *usable_type, storage);
+-			location++;
++			location += int64_elem_span;
+ 		}
+ 		else if (is_builtin && (builtin == BuiltInClipDistance || builtin == BuiltInCullDistance))
+ 		{
+@@ -3867,6 +4011,8 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+ 
+ 		set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
+ 		set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceMemberIndex, var_mbr_idx);
++		if (int64_transport)
++			int64_transport_member(ib_type, ib_mbr_idx, int64_src_vec, is_flat);
+ 
+ 		// Unflatten or flatten from [[stage_in]] or [[stage_out]] as appropriate.
+ 		if (!meta.strip_array && meta.allow_local_declaration)
+@@ -3889,7 +4035,10 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+ 					}
+ 					if (orig_vecsize != UINT32_MAX)
+ 						swizzle = vector_swizzle(orig_vecsize, 0);
+-					statement(var_chain, " = ", ib_var_ref, ".", mbr_name, lerp_call, swizzle, ";");
++					if (int64_transport)
++						statement(int64_transport_load(ib_var_ref, mbr_name, int64_src_base, int64_src_vec, var_chain));
++					else
++						statement(var_chain, " = ", ib_var_ref, ".", mbr_name, lerp_call, swizzle, ";");
+ 				});
+ 				break;
+ 
+@@ -3897,6 +4046,8 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+ 				entry_func.fixup_hooks_out.push_back([=]() {
+ 					if (flatten_from_ib_var)
+ 						statement(ib_var_ref, ".", mbr_name, " = ", ib_var_ref, ".", flatten_from_ib_mbr_name, "[", i, "];");
++					else if (int64_transport)
++						statement(int64_transport_store(ib_var_ref, mbr_name, int64_src_base, int64_src_vec, var_chain));
+ 					else
+ 						statement(ib_var_ref, ".", mbr_name, " = ", var_chain, ";");
+ 				});
+@@ -3935,6 +4086,10 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
+ 	uint32_t ib_mbr_idx = uint32_t(ib_type.member_types.size());
+ 	mbr_type_id = ensure_correct_builtin_type(mbr_type_id, builtin);
+ 	var_type.member_types[mbr_idx] = mbr_type_id;
++	const bool int64_transport = int64_stage_transport_applies(storage, get<SPIRType>(mbr_type_id)) &&
++	                             !(storage == StorageClassInput && pull_model_inputs.count(var.self));
++	const SPIRType::BaseType int64_src_base = get<SPIRType>(mbr_type_id).basetype;
++	const uint32_t int64_src_vec = get<SPIRType>(mbr_type_id).vecsize;
+ 	if (storage == StorageClassInput && pull_model_inputs.count(var.self))
+ 		ib_type.member_types.push_back(build_msl_interpolant_type(mbr_type_id, is_noperspective));
+ 	else
+@@ -4027,14 +4182,20 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
+ 				// Insert swizzle for widened interface block vector from interface matching
+ 				if (orig_vecsize != UINT32_MAX)
+ 					swizzle = vector_swizzle(orig_vecsize, 0);
+-				statement(var_chain, " = ", qual_var_name, swizzle, ";");
++				if (int64_transport)
++					statement(int64_transport_load(ib_var_ref, mbr_name, int64_src_base, int64_src_vec, var_chain));
++				else
++					statement(var_chain, " = ", qual_var_name, swizzle, ";");
+ 			});
+ 			break;
+ 
+ 		case StorageClassOutput:
+ 			flatten_stage_out = true;
+ 			entry_func.fixup_hooks_out.push_back([=]() {
+-				statement(qual_var_name, " = ", var_chain, ";");
++				if (int64_transport)
++					statement(int64_transport_store(ib_var_ref, mbr_name, int64_src_base, int64_src_vec, var_chain));
++				else
++					statement(qual_var_name, " = ", var_chain, ";");
+ 			});
+ 			break;
+ 
+@@ -4107,6 +4268,9 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
+ 			set_member_decoration(ib_type.self, ib_mbr_idx, DecorationSample);
+ 	}
+ 
++	if (int64_transport)
++		int64_transport_member(ib_type, ib_mbr_idx, int64_src_vec, is_flat);
++
+ 	set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
+ 	set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceMemberIndex, var_mbr_idx);
+ }
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index c5ed5153..2c165775 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -480,6 +480,14 @@ public:
+ 		// Runtime extension advertising remains owned by AppGL's FP64 module.
+ 		bool appgl_fp64_emulation = false;
+ 
++		// AppGL fork: carry 64-bit integer varyings between a vertex-style
++		// stage output and the fragment stage input as 32-bit uint words
++		// (uint2 per scalar, uint4 per 2-vector, a uint4 + uint2 / uint4 pair
++		// at two consecutive locations per 3- / 4-vector). Metal refuses
++		// long/ulong in stage IO; the words are bit-cast back in the fixup
++		// hooks, and a wide 64-bit integer vector spans two locations.
++		bool appgl_int64_stage_transport = false;
++
+ 		// AppGL fork addition (phase-3B-metal-tess-TF): when set, a
+ 		// tessellation evaluation shader is translated as a compute
+ 		// kernel rather than a `[[patch(...)]] vertex` function.
+@@ -1496,6 +1504,14 @@ protected:
+ 	void fix_up_shader_inputs_outputs();
+ 
+ 	bool entry_point_is_vertex() const;
++	uint32_t type_to_location_count(const SPIRType &type) const override;
++	bool int64_stage_transport_applies(StorageClass storage, const SPIRType &type) const;
++	uint32_t int64_transport_word_type_id(uint32_t components);
++	void int64_transport_member(SPIRType &ib_type, uint32_t ib_mbr_idx, uint32_t vecsize, bool is_flat);
++	std::string int64_transport_store(const std::string &ib_var_ref, const std::string &mbr_name, SPIRType::BaseType base,
++	                                  uint32_t vecsize, const std::string &src);
++	std::string int64_transport_load(const std::string &ib_var_ref, const std::string &mbr_name, SPIRType::BaseType base,
++	                                 uint32_t vecsize, const std::string &dst);
+ 	bool entry_point_returns_stage_output() const;
+ 	bool entry_point_requires_const_device_buffers() const;
+ 	std::string func_type_decl(SPIRType &type);
+-- 
+2.50.1 (Apple Git-155)
+
