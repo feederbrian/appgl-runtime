@@ -1,0 +1,117 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 30 Sep 2026 10:13:48 -0700
+Subject: [PATCH 39/39] Register GL_AMD_texture_texture4 and declare texture4
+ as a gather
+
+The front end did not know GL_AMD_texture_texture4, so a directive
+naming it was refused and texture4() was undeclared. The extension is
+now registered with its macro predefined in the desktop preamble, and
+its one function, vec4 texture4(sampler2D, vec2), is declared for every
+desktop version and callable only while the extension is enabled.
+
+texture4() maps to the gather operation with the default component:
+the first component of each of the four base-level texels of the 2x2
+bilinear footprint, in the order the extension gives (i0j1, i1j1, i1j0,
+i0j0), which is textureGather's order. The gather check no longer asks
+texture4() for GL_ARB_texture_gather or GLSL 4.00; its own extension is
+its only requirement.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Initialize.cpp  | 14 ++++++++++++++
+ glslang/MachineIndependent/ParseHelper.cpp |  5 +++++
+ glslang/MachineIndependent/Versions.cpp    |  2 ++
+ glslang/MachineIndependent/Versions.h      |  1 +
+ 4 files changed, 22 insertions(+)
+
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index 713e584..0033e12 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -1344,6 +1344,16 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+         );
+     }
+ 
++    // GL_AMD_texture_texture4
++    // texture4() returns the four base-level texels of the 2x2 bilinear footprint,
++    // first component of each, in textureGather's order. Declared for every desktop
++    // version; the extension gate (setFunctionExtensions below) makes it callable.
++    if (profile != EEsProfile) {
++        commonBuiltins.append(
++            "vec4 texture4(sampler2D, vec2);"
++            "\n");
++    }
++
+     // GL_AMD_shader_trinary_minmax
+     // Declared for every desktop version: the extension gate below (setFunctionExtensions on
+     // min3/max3/mid3, all desktop profiles) is what makes them callable, and the corpus written
+@@ -9103,6 +9113,9 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+             symbolTable.setFunctionExtensions("mid3", 1, &E_GL_AMD_shader_trinary_minmax);
+         }
+ 
++        if (profile != EEsProfile)
++            symbolTable.setFunctionExtensions("texture4", 1, &E_GL_AMD_texture_texture4);
++
+         if (profile != EEsProfile) {
+             symbolTable.setVariableExtensions("gl_SIMDGroupSizeAMD", 1, &E_GL_AMD_gcn_shader);
+             SpecialQualifier("gl_SIMDGroupSizeAMD", EvqVaryingIn, EbvSubGroupSize, symbolTable);
+@@ -11184,6 +11197,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+         symbolTable.relateToOperator("subpassLoadMS",           EOpSubpassLoadMS);
+ 
+         symbolTable.relateToOperator("textureGather",           EOpTextureGather);
++        symbolTable.relateToOperator("texture4",                EOpTextureGather);
+         symbolTable.relateToOperator("textureGatherOffset",     EOpTextureGatherOffset);
+         symbolTable.relateToOperator("textureGatherOffsets",    EOpTextureGatherOffsets);
+ 
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 6812c64..91d4a0c 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -2945,6 +2945,11 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+                                                         E_GL_NV_gpu_shader5};
+         switch (callNode.getOp()) {
+         case EOpTextureGather:
++            // texture4() (GL_AMD_texture_texture4) is this operation with the
++            // default component; its own extension, checked when the call was
++            // resolved, is its only requirement at every desktop version.
++            if (fnCandidate.getName() == "texture4")
++                break;
+             // More than two arguments needs gpu_shader5, and rectangular or shadow needs gpu_shader5,
+             // otherwise, need GL_ARB_texture_gather.
+             if (fnCandidate.getParamCount() > 2 || fnCandidate[0].type->getSampler().dim == EsdRect || fnCandidate[0].type->getSampler().shadow) {
+diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
+index 8060928..8e32577 100644
+--- a/glslang/MachineIndependent/Versions.cpp
++++ b/glslang/MachineIndependent/Versions.cpp
+@@ -225,6 +225,7 @@ void TParseVersions::initializeExtensionBehavior()
+     extensionBehavior[E_GL_MESA_shader_integer_functions]    = EBhDisable;
+     extensionBehavior[E_GL_ARB_fragment_layer_viewport]       = EBhDisable;
+     extensionBehavior[E_GL_AMD_conservative_depth]            = EBhDisable;
++    extensionBehavior[E_GL_AMD_texture_texture4]              = EBhDisable;
+     extensionBehavior[E_GL_ARB_shader_storage_buffer_object] = EBhDisable;
+     extensionBehavior[E_GL_ARB_shading_language_packing]     = EBhDisable;
+     extensionBehavior[E_GL_ARB_texture_query_lod]            = EBhDisable;
+@@ -528,6 +529,7 @@ void TParseVersions::getPreamble(std::string& preamble)
+             "#define GL_MESA_shader_integer_functions 1\n"
+             "#define GL_ARB_fragment_layer_viewport 1\n"
+             "#define GL_AMD_conservative_depth 1\n"
++            "#define GL_AMD_texture_texture4 1\n"
+             "#define GL_ARB_shading_language_packing 1\n"
+             "#define GL_ARB_cull_distance 1\n"    // AppGL Sprint 15 Day 19 (CKPT192): emit the preprocessor define so `#ifdef GL_ARB_cull_distance` blocks compile.
+             "#define GL_ARB_post_depth_coverage 1\n"
+diff --git a/glslang/MachineIndependent/Versions.h b/glslang/MachineIndependent/Versions.h
+index 6bbe36a..6bc1077 100644
+--- a/glslang/MachineIndependent/Versions.h
++++ b/glslang/MachineIndependent/Versions.h
+@@ -162,6 +162,7 @@ const char* const E_GL_ARB_shader_precision             = "GL_ARB_shader_precisi
+ const char* const E_GL_MESA_shader_integer_functions    = "GL_MESA_shader_integer_functions";
+ const char* const E_GL_ARB_fragment_layer_viewport       = "GL_ARB_fragment_layer_viewport";
+ const char* const E_GL_AMD_conservative_depth            = "GL_AMD_conservative_depth";
++const char* const E_GL_AMD_texture_texture4              = "GL_AMD_texture_texture4";
+ const char* const E_GL_ARB_shader_storage_buffer_object = "GL_ARB_shader_storage_buffer_object";
+ const char* const E_GL_ARB_shading_language_packing     = "GL_ARB_shading_language_packing";
+ const char* const E_GL_ARB_texture_query_lod            = "GL_ARB_texture_query_lod";
+-- 
+2.50.1 (Apple Git-155)
+

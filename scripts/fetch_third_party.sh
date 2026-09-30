@@ -61,7 +61,7 @@ GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="ede564c431344497fd02661f79f807ad3abf610b"
+GLSLANG_FORK_PIN="c9cf03c36434b5bbc440c9cc905a71d459824199"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -125,25 +125,28 @@ GLSLANG_PATCHES=(
     "glslang-0036-Give-wide-64-bit-integer-vectors-two-locations.patch"
     "glslang-0037-Accept-invariant-on-non-vertex-pipeline-inputs-below.patch"
     "glslang-0038-Lay-explicitly-packed-blocks-out-again-after-link-ti.patch"
+    "glslang-0039-Register-GL_AMD_texture_texture4-and-declare-texture.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at
 # the fork tip. Verified after the patches apply; the list must stay complete (a file
 # missing from it is a file a wrong tree may differ in unnoticed).
 GLSLANG_EXPECT=(
-    "glslang/Include/Types.h                        a049172fcf59cdec2e6a9dd38dd7d65c1f43f274f93d8729191ceec2ddefe7a1"
-    "glslang/MachineIndependent/Constant.cpp        e41398442e22d1a8f9dccd7701a02fa8330758f63080e86118220f09de356675"
-    "glslang/MachineIndependent/Initialize.cpp      eac25699e9bb4e2b784c4a64fb32be7d1bbe50b1b60be5fed4e74b7fd3cd336c"
-    "glslang/MachineIndependent/Intermediate.cpp    7f92a61563e835baa73dfafb569ff551af2193e01ef4abba6450223445a50a9d"
-    "glslang/MachineIndependent/ParseHelper.cpp     0bf87118011cd645541310412b6adf7f8b42b32a3b74fa2c2833ed21a2e7b1ac"
-    "glslang/MachineIndependent/ParseHelper.h       0f4687523482948841d0e4b1485b4db00992a9f8898a3744ab4eba8c7c7933a9"
-    "glslang/MachineIndependent/ShaderLang.cpp      0527d374e16189976e5a225d82f8c734c748d028e133c1ecf446442b99bd7095"
-    "glslang/MachineIndependent/Versions.cpp        96f86603211772524bbbe4965f90db62d3ebb625ae2f20345435071732c32cf0"
-    "glslang/MachineIndependent/Versions.h          0ab0278a7da623631c4214f4894c6b3952d1bb14f52d8b618e01cc5850d75dae"
-    "glslang/MachineIndependent/linkValidate.cpp    d510e2965b675272591e560f58cf2d731ebe53df5aa21e748dfdba549aeeb17b"
-    "glslang/MachineIndependent/localintermediate.h 2850ae3d3120ca8fba40ca6195a3df4f35b52731cdfa997e92469c066049a51b"
+    "glslang/Include/Types.h                        24172e55b14a2352d13a44f4ca5bb6ed7b4b52e4ec9892607a07077b527f7e37"
+    "glslang/MachineIndependent/Constant.cpp        942bbf00cbf438c67b50fb7e097a7813f1d7761be3f39a2b92f4e2cb5cbf7991"
+    "glslang/MachineIndependent/Initialize.cpp      6e31d9750065d3e6f3b249f935da2939aaf6537549b584eed891cdcea5e0f48a"
+    "glslang/MachineIndependent/Intermediate.cpp    1bfa4f441082d8fbfdf52676eb556af45304ef7cc522507acc08438468703d2d"
+    "glslang/MachineIndependent/ParseHelper.cpp     19a7a2004e4a8a6882465a2e0290442aa20184c6d63ee2afaa2f6587c8f3d80b"
+    "glslang/MachineIndependent/ParseHelper.h       2bdda85e1f8c1c6ba2c66b99b51d6090a6070bb56205e37b93d451cdf94c6901"
+    "glslang/MachineIndependent/ShaderLang.cpp      b33b432f83f5f3335668897e30fd0cf11f859b7006caed37d58eeed7ec6a6c6a"
+    "glslang/MachineIndependent/Versions.cpp        0ef71f8c47c9f63075d0b559f5970720b50f9369582541ca3b8b6242b1331297"
+    "glslang/MachineIndependent/Versions.h          5998218a4cfa2b048636efa23a9332ab92f0e26a0dd466aa13f7b7a2c06717ee"
+    "glslang/MachineIndependent/glslang.y           3b894c0cb9177963f0bdd9991b47fb1db8069e33c27489195d68966b83d20392"
+    "glslang/MachineIndependent/glslang_tab.cpp     c0b8d13e05dfb6f2d420ed0e2d0e409a9f1e11e3deeb4b9b9e497cd57e752de4"
+    "glslang/MachineIndependent/linkValidate.cpp    6d2180b696bc94b952ca3cf3ea743930dbb1a35e4828e6a5781f048ba68217e3"
+    "glslang/MachineIndependent/localintermediate.h 62352f9e86fc5d54b87abc6a950df9a33b7ad6c04421bfe1bb5532c215bdc71a"
     "glslang/MachineIndependent/preprocessor/Pp.cpp ca9bfa022ea27a553e1de9a05b63397101702396833024a98916327d747cb8c2"
-    "glslang/Public/ShaderLang.h                    c1e1acc0a3f2f0124791e656ea5a7c539cf1260f5163128ae98dd8ac58b86002"
+    "glslang/Public/ShaderLang.h                    be458fede759f806556cdee543c8afc9a9082ccfce954ec2808f5a4654ce6e1d"
 )
 
 # ---------------------------------------------------------------------------

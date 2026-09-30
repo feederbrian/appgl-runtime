@@ -19,6 +19,7 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_AMD_shader_image_load_store_lod",
     "GL_AMD_shader_trinary_minmax",
     "GL_AMD_texture_gather_bias_lod",
+    "GL_AMD_texture_texture4",
     "GL_ANDROID_extension_pack_es31a",
     "GL_ARB_bindless_texture",
     "GL_ARB_compute_shader",
@@ -222,6 +223,6 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_QCOM_image_processing2",
     "GL_QCOM_tile_shading",
 };
-inline constexpr std::size_t kGlslangKnownExtensionCount = 215;
+inline constexpr std::size_t kGlslangKnownExtensionCount = 216;
 
 }  // namespace appgl
