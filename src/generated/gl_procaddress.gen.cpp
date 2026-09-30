@@ -447,6 +447,7 @@ void APIENTRY glTexStorage3DMultisampleOES(GLenum target, GLsizei samples, GLenu
 void APIENTRY glTexSubImage1DEXT(GLenum target, GLint level, GLint xoffset, GLsizei width, GLenum format, GLenum type, const void *pixels);
 void APIENTRY glTexSubImage2DEXT(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLenum type, const void *pixels);
 void APIENTRY glTexSubImage3DEXT(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLenum type, const void *pixels);
+void APIENTRY glTextureBarrierNV(void);
 void APIENTRY glTextureViewEXT(GLuint texture, GLenum target, GLuint origtexture, GLenum internalformat, GLuint minlevel, GLuint numlevels, GLuint minlayer, GLuint numlayers);
 void APIENTRY glTextureViewOES(GLuint texture, GLenum target, GLuint origtexture, GLenum internalformat, GLuint minlevel, GLuint numlevels, GLuint minlayer, GLuint numlayers);
 void APIENTRY glTransformFeedbackVaryingsEXT(GLuint program, GLsizei count, const GLchar *const*varyings, GLenum bufferMode);
@@ -1027,6 +1028,9 @@ void APIENTRY glNamedBufferDataEXT(GLuint buffer, GLsizeiptr size, const void *d
 void APIENTRY glGetNamedBufferPointervEXT(GLuint buffer, GLenum pname, void **params);
 void APIENTRY glClearNamedBufferDataEXT(GLuint buffer, GLenum internalformat, GLenum format, GLenum type, const void *data);
 void APIENTRY glClearNamedBufferSubDataEXT(GLuint buffer, GLenum internalformat, GLsizeiptr offset, GLsizeiptr size, GLenum format, GLenum type, const void *data);
+void APIENTRY glCopyImageSubDataNV(GLuint srcName, GLenum srcTarget, GLint srcLevel, GLint srcX, GLint srcY, GLint srcZ, GLuint dstName, GLenum dstTarget, GLint dstLevel, GLint dstX, GLint dstY, GLint dstZ, GLsizei width, GLsizei height, GLsizei depth);
+void APIENTRY glLabelObjectEXT(GLenum type, GLuint object, GLsizei length, const GLchar *label);
+void APIENTRY glGetObjectLabelEXT(GLenum type, GLuint object, GLsizei bufSize, GLsizei *length, GLchar *label);
 void APIENTRY glBindMultiTextureEXT(GLenum texunit, GLenum target, GLuint texture);
 void APIENTRY glTextureParameterfEXT(GLuint texture, GLenum target, GLenum pname, GLfloat param);
 void APIENTRY glTextureParameterfvEXT(GLuint texture, GLenum target, GLenum pname, const GLfloat *params);
@@ -1427,6 +1431,7 @@ const ProcEntry kProcTable[] = {
     {"glCopyBufferSubDataNV", reinterpret_cast<AppGLProc>(&::glCopyBufferSubDataNV)},
     {"glCopyImageSubData", reinterpret_cast<AppGLProc>(&::glCopyImageSubData)},
     {"glCopyImageSubDataEXT", reinterpret_cast<AppGLProc>(&::glCopyImageSubDataEXT)},
+    {"glCopyImageSubDataNV", reinterpret_cast<AppGLProc>(&::glCopyImageSubDataNV)},
     {"glCopyImageSubDataOES", reinterpret_cast<AppGLProc>(&::glCopyImageSubDataOES)},
     {"glCopyMultiTexImage1DEXT", reinterpret_cast<AppGLProc>(&::glCopyMultiTexImage1DEXT)},
     {"glCopyMultiTexImage2DEXT", reinterpret_cast<AppGLProc>(&::glCopyMultiTexImage2DEXT)},
@@ -1781,6 +1786,7 @@ const ProcEntry kProcTable[] = {
     {"glGetNamedStringARB", reinterpret_cast<AppGLProc>(&::glGetNamedStringARB)},
     {"glGetNamedStringivARB", reinterpret_cast<AppGLProc>(&::glGetNamedStringivARB)},
     {"glGetObjectLabel", reinterpret_cast<AppGLProc>(&::glGetObjectLabel)},
+    {"glGetObjectLabelEXT", reinterpret_cast<AppGLProc>(&::glGetObjectLabelEXT)},
     {"glGetObjectLabelKHR", reinterpret_cast<AppGLProc>(&::glGetObjectLabelKHR)},
     {"glGetObjectPtrLabel", reinterpret_cast<AppGLProc>(&::glGetObjectPtrLabel)},
     {"glGetObjectPtrLabelKHR", reinterpret_cast<AppGLProc>(&::glGetObjectPtrLabelKHR)},
@@ -1994,6 +2000,7 @@ const ProcEntry kProcTable[] = {
     {"glIsVertexArray", reinterpret_cast<AppGLProc>(&::glIsVertexArray)},
     {"glIsVertexArrayAPPLE", reinterpret_cast<AppGLProc>(&::glIsVertexArrayAPPLE)},
     {"glIsVertexArrayOES", reinterpret_cast<AppGLProc>(&::glIsVertexArrayOES)},
+    {"glLabelObjectEXT", reinterpret_cast<AppGLProc>(&::glLabelObjectEXT)},
     {"glLightModelf", reinterpret_cast<AppGLProc>(&::glLightModelf)},
     {"glLightModelfv", reinterpret_cast<AppGLProc>(&::glLightModelfv)},
     {"glLightModeli", reinterpret_cast<AppGLProc>(&::glLightModeli)},
@@ -2624,6 +2631,7 @@ const ProcEntry kProcTable[] = {
     {"glTexSubImage3D", reinterpret_cast<AppGLProc>(&::glTexSubImage3D)},
     {"glTexSubImage3DEXT", reinterpret_cast<AppGLProc>(&::glTexSubImage3DEXT)},
     {"glTextureBarrier", reinterpret_cast<AppGLProc>(&::glTextureBarrier)},
+    {"glTextureBarrierNV", reinterpret_cast<AppGLProc>(&::glTextureBarrierNV)},
     {"glTextureBuffer", reinterpret_cast<AppGLProc>(&::glTextureBuffer)},
     {"glTextureBufferRange", reinterpret_cast<AppGLProc>(&::glTextureBufferRange)},
     {"glTextureImage1DEXT", reinterpret_cast<AppGLProc>(&::glTextureImage1DEXT)},

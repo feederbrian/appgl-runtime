@@ -120,6 +120,10 @@ EXTRA_ALIASES = [
     ("glProgramUniformMatrix4dvEXT", "glProgramUniformMatrix4dv"),
     ("glProgramUniformMatrix4x2dvEXT", "glProgramUniformMatrix4x2dv"),
     ("glProgramUniformMatrix4x3dvEXT", "glProgramUniformMatrix4x3dv"),
+    # NV_texture_barrier. ARB_texture_barrier promoted the command unchanged
+    # (no parameters, same guarantee), but gl.xml declares no <alias> from
+    # the NV spelling to the core glTextureBarrier.
+    ("glTextureBarrierNV", "glTextureBarrier"),
 ]
 
 # Extension commands whose names aren't reachable through the core-
@@ -168,6 +172,20 @@ MANUAL_EXTENSION_COMMANDS = [
      "GLuint buffer, GLenum internalformat, GLenum format, GLenum type, const void *data"),
     ("glClearNamedBufferSubDataEXT", "void",
      "GLuint buffer, GLenum internalformat, GLsizeiptr offset, GLsizeiptr size, GLenum format, GLenum type, const void *data"),
+    # GL_NV_copy_image — hand-written in src/runtime/AppGLGroup8.cpp. The
+    # core copy with NV_copy_image's stricter rule: the source and
+    # destination internal formats must be identical (ARB_copy_image
+    # relaxed this to view-compatible formats), so it is not a plain alias.
+    ("glCopyImageSubDataNV", "void",
+     "GLuint srcName, GLenum srcTarget, GLint srcLevel, GLint srcX, GLint srcY, GLint srcZ, GLuint dstName, GLenum dstTarget, GLint dstLevel, GLint dstX, GLint dstY, GLint dstZ, GLsizei width, GLsizei height, GLsizei depth"),
+    # GL_EXT_debug_label — hand-written in src/runtime/AppGLGroup8.cpp. The
+    # KHR_debug object labels under the EXT object-type tokens, with the
+    # EXT length and error rules (zero length means null-terminated; a name
+    # that is not an object of the type is INVALID_OPERATION).
+    ("glLabelObjectEXT", "void",
+     "GLenum type, GLuint object, GLsizei length, const GLchar *label"),
+    ("glGetObjectLabelEXT", "void",
+     "GLenum type, GLuint object, GLsizei bufSize, GLsizei *length, GLchar *label"),
     # GL_EXT_direct_state_access named texture and multitexture
     # compatibility entry points. These need target-aware named-texture
     # binding, per-texture-unit fixed-function state, and display-list

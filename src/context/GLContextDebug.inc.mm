@@ -122,9 +122,37 @@ bool GLContext::popDebugGroup() {
 }
 
 #elif defined(APPGL_GLCONTEXT_DEBUG_LABELS)
-static bool isDebugObjectName(GLContext& context, GLenum identifier, GLuint name) {
+// With `reservedNamesCount` (EXT_debug_label), a name reserved by glGen* is
+// already an object of its type; otherwise (KHR_debug) only a bound or
+// created object is. Shaders and programs exist from creation either way.
+static bool isDebugObjectName(GLContext& context, GLenum identifier, GLuint name,
+                              bool reservedNamesCount = false) {
     if (name == 0) {
         return false;
+    }
+    if (reservedNamesCount) {
+        switch (identifier) {
+            case GL_BUFFER:
+                return context.objects().buffers().get(name) != nullptr;
+            case GL_VERTEX_ARRAY:
+                return context.objects().vertexArrays().get(name) != nullptr;
+            case GL_QUERY:
+                return context.objects().queries().get(name) != nullptr;
+            case GL_PROGRAM_PIPELINE:
+                return context.objects().programPipelines().get(name) != nullptr;
+            case GL_TRANSFORM_FEEDBACK:
+                return context.objects().transformFeedbacks().get(name) != nullptr;
+            case GL_SAMPLER:
+                return context.objects().samplers().get(name) != nullptr;
+            case GL_TEXTURE:
+                return context.objects().textures().get(name) != nullptr;
+            case GL_RENDERBUFFER:
+                return context.objects().renderbuffers().get(name) != nullptr;
+            case GL_FRAMEBUFFER:
+                return context.objects().framebuffers().get(name) != nullptr;
+            default:
+                break;
+        }
     }
     switch (identifier) {
         case GL_BUFFER:
@@ -162,9 +190,9 @@ static bool isDebugObjectName(GLContext& context, GLenum identifier, GLuint name
     }
 }
 
-void GLContext::setObjectLabel(GLenum identifier, GLuint name, std::string_view label) {
-    if (!isDebugObjectName(*this, identifier, name)) {
-        pushError(GL_INVALID_VALUE);
+void GLContext::setObjectLabel(GLenum identifier, GLuint name, std::string_view label, bool extNaming) {
+    if (!isDebugObjectName(*this, identifier, name, extNaming)) {
+        pushError(extNaming ? GL_INVALID_OPERATION : GL_INVALID_VALUE);
         return;
     }
     if (label.size() >= kMaxDebugMessageLength) {
@@ -179,13 +207,14 @@ void GLContext::setObjectLabel(GLenum identifier, GLuint name, std::string_view 
     impl_->objectLabels[key] = std::string(label);
 }
 
-void GLContext::getObjectLabel(GLenum identifier, GLuint name, GLsizei bufSize, GLsizei* length, GLchar* label) {
+void GLContext::getObjectLabel(GLenum identifier, GLuint name, GLsizei bufSize, GLsizei* length, GLchar* label,
+                               bool extNaming) {
     if (bufSize < 0) {
         pushError(GL_INVALID_VALUE);
         return;
     }
-    if (!isDebugObjectName(*this, identifier, name)) {
-        pushError(GL_INVALID_VALUE);
+    if (!isDebugObjectName(*this, identifier, name, extNaming)) {
+        pushError(extNaming ? GL_INVALID_OPERATION : GL_INVALID_VALUE);
         return;
     }
     const auto found = impl_->objectLabels.find(objectLabelKey(identifier, name));

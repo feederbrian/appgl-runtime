@@ -1836,6 +1836,10 @@ extern "C" void APIENTRY glTexSubImage3DEXT(GLenum target, GLint level, GLint xo
     ::glTexSubImage3D(target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
 }
 
+extern "C" void APIENTRY glTextureBarrierNV(void) {
+    ::glTextureBarrier();
+}
+
 extern "C" void APIENTRY glTextureViewEXT(GLuint texture, GLenum target, GLuint origtexture, GLenum internalformat, GLuint minlevel, GLuint numlevels, GLuint minlayer, GLuint numlayers) {
     ::glTextureView(texture, target, origtexture, internalformat, minlevel, numlevels, minlayer, numlayers);
 }

@@ -164,8 +164,13 @@ public:
     );
     void pushDebugGroup(GLenum source, GLuint id, std::string_view message);
     bool popDebugGroup();
-    void setObjectLabel(GLenum identifier, GLuint name, std::string_view label);
-    void getObjectLabel(GLenum identifier, GLuint name, GLsizei bufSize, GLsizei* length, GLchar* label);
+    // `extNaming` applies EXT_debug_label's reading of a name: one reserved
+    // by glGen* is an object of its type, and a name that is not an object
+    // of the type is INVALID_OPERATION (KHR_debug: INVALID_VALUE, and only
+    // bound or created objects are labelled).
+    void setObjectLabel(GLenum identifier, GLuint name, std::string_view label, bool extNaming = false);
+    void getObjectLabel(GLenum identifier, GLuint name, GLsizei bufSize, GLsizei* length, GLchar* label,
+                        bool extNaming = false);
     void setObjectPtrLabel(const void* ptr, std::string_view label);
     void getObjectPtrLabel(const void* ptr, GLsizei bufSize, GLsizei* length, GLchar* label);
     bool getPointer(GLenum pname, void** params);
@@ -433,10 +438,14 @@ public:
     bool invalidateBufferData(GLuint buffer);
     bool invalidateBufferSubData(GLuint buffer, GLintptr offset, GLsizeiptr length);
 
-    // GL 4.3 — texture operations.
+    // GL 4.3 — texture operations. `requireIdenticalFormats` applies
+    // NV_copy_image's rule on top of the core validation: the source and
+    // destination internal formats must match exactly (the core command
+    // accepts any two formats of the same texel or block size).
     bool copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLevel, GLint srcX, GLint srcY, GLint srcZ,
                           GLuint dstName, GLenum dstTarget, GLint dstLevel, GLint dstX, GLint dstY, GLint dstZ,
-                          GLsizei srcWidth, GLsizei srcHeight, GLsizei srcDepth);
+                          GLsizei srcWidth, GLsizei srcHeight, GLsizei srcDepth,
+                          bool requireIdenticalFormats = false);
     bool textureView(GLuint texture, GLenum target, GLuint origtexture, GLenum internalformat,
                      GLuint minlevel, GLuint numlevels, GLuint minlayer, GLuint numlayers);
     bool invalidateTexImage(GLuint texture, GLint level);

@@ -3,7 +3,8 @@
 
 bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLevel, GLint srcX, GLint srcY, GLint srcZ,
                                  GLuint dstName, GLenum dstTarget, GLint dstLevel, GLint dstX, GLint dstY, GLint dstZ,
-                                 GLsizei srcWidth, GLsizei srcHeight, GLsizei srcDepth) {
+                                 GLsizei srcWidth, GLsizei srcHeight, GLsizei srcDepth,
+                                 bool requireIdenticalFormats) {
     if (srcWidth < 0 || srcHeight < 0 || srcDepth < 0) {
         pushError(GL_INVALID_VALUE);
         return false;
@@ -447,6 +448,14 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
     }
 
     if (srcBits > 0 && dstBits > 0 && srcBits != dstBits) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+
+    // NV_copy_image: the source and destination internal formats must be
+    // identical (the sample counts were compared above); INVALID_OPERATION
+    // otherwise. The core command stops at the texel / block size above.
+    if (requireIdenticalFormats && srcInternal != dstInternal) {
         pushError(GL_INVALID_OPERATION);
         return false;
     }

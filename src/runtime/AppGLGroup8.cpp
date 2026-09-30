@@ -2505,6 +2505,117 @@ extern "C" void APIENTRY glGetNamedBufferPointervEXT(GLuint buffer,
     ::glGetNamedBufferPointerv(buffer, pname, params);
 }
 
+// GL_NV_copy_image: the core image copy under NV_copy_image's format rule.
+// The source and destination internal formats must be identical;
+// ARB_copy_image, which promoted the command, relaxed that to formats of
+// equal texel or block size. Targets, names, levels, bounds and sample
+// counts are validated exactly as for the core command, first.
+extern "C" void APIENTRY glCopyImageSubDataNV(GLuint srcName, GLenum srcTarget, GLint srcLevel,
+                                              GLint srcX, GLint srcY, GLint srcZ,
+                                              GLuint dstName, GLenum dstTarget, GLint dstLevel,
+                                              GLint dstX, GLint dstY, GLint dstZ,
+                                              GLsizei width, GLsizei height, GLsizei depth) {
+    auto* context = currentContextOrNull();
+    if (context == nullptr) return;
+    (void)context->copyImageSubData(srcName, srcTarget, srcLevel, srcX, srcY, srcZ,
+                                    dstName, dstTarget, dstLevel, dstX, dstY, dstZ,
+                                    width, height, depth,
+                                    /*requireIdenticalFormats=*/true);
+}
+
+#ifndef GL_BUFFER_OBJECT_EXT
+#define GL_BUFFER_OBJECT_EXT 0x9151
+#endif
+#ifndef GL_SHADER_OBJECT_EXT
+#define GL_SHADER_OBJECT_EXT 0x8B48
+#endif
+#ifndef GL_PROGRAM_OBJECT_EXT
+#define GL_PROGRAM_OBJECT_EXT 0x8B40
+#endif
+#ifndef GL_VERTEX_ARRAY_OBJECT_EXT
+#define GL_VERTEX_ARRAY_OBJECT_EXT 0x9154
+#endif
+#ifndef GL_QUERY_OBJECT_EXT
+#define GL_QUERY_OBJECT_EXT 0x9153
+#endif
+#ifndef GL_PROGRAM_PIPELINE_OBJECT_EXT
+#define GL_PROGRAM_PIPELINE_OBJECT_EXT 0x8A4F
+#endif
+
+namespace {
+
+// The KHR_debug identifier of an EXT_debug_label object type, or 0 when the
+// type is not one the extension labels. The KHR_debug tokens of the same
+// object types are accepted as they are; display lists are not an EXT type.
+GLenum debugLabelIdentifierFromEXT(GLenum type) {
+    switch (type) {
+        case GL_BUFFER_OBJECT_EXT:
+        case GL_BUFFER:
+            return GL_BUFFER;
+        case GL_SHADER_OBJECT_EXT:
+        case GL_SHADER:
+            return GL_SHADER;
+        case GL_PROGRAM_OBJECT_EXT:
+        case GL_PROGRAM:
+            return GL_PROGRAM;
+        case GL_VERTEX_ARRAY_OBJECT_EXT:
+        case GL_VERTEX_ARRAY:
+            return GL_VERTEX_ARRAY;
+        case GL_QUERY_OBJECT_EXT:
+        case GL_QUERY:
+            return GL_QUERY;
+        case GL_PROGRAM_PIPELINE_OBJECT_EXT:
+        case GL_PROGRAM_PIPELINE:
+            return GL_PROGRAM_PIPELINE;
+        case GL_TEXTURE:
+        case GL_FRAMEBUFFER:
+        case GL_RENDERBUFFER:
+        case GL_TRANSFORM_FEEDBACK:
+        case GL_SAMPLER:
+            return type;
+        default:
+            return 0;
+    }
+}
+
+}  // namespace
+
+// GL_EXT_debug_label: the object labels KHR_debug keeps, under the EXT
+// rules. A zero length means the label is null-terminated, a negative one is
+// INVALID_VALUE, a null label removes it, and a name that is not an object
+// of the type (a name reserved by glGen* is one) is INVALID_OPERATION.
+extern "C" void APIENTRY glLabelObjectEXT(GLenum type, GLuint object, GLsizei length, const GLchar* label) {
+    auto* context = currentContextOrNull();
+    if (context == nullptr) return;
+    const GLenum identifier = debugLabelIdentifierFromEXT(type);
+    if (identifier == 0) {
+        context->pushError(GL_INVALID_ENUM, "glLabelObjectEXT", "type is not a labelled object type");
+        return;
+    }
+    if (length < 0) {
+        context->pushError(GL_INVALID_VALUE, "glLabelObjectEXT", "length is negative");
+        return;
+    }
+    std::string_view text;
+    if (label != nullptr) {
+        text = length == 0 ? std::string_view(label)
+                           : std::string_view(label, static_cast<std::size_t>(length));
+    }
+    context->setObjectLabel(identifier, object, text, /*extNaming=*/true);
+}
+
+extern "C" void APIENTRY glGetObjectLabelEXT(GLenum type, GLuint object, GLsizei bufSize,
+                                             GLsizei* length, GLchar* label) {
+    auto* context = currentContextOrNull();
+    if (context == nullptr) return;
+    const GLenum identifier = debugLabelIdentifierFromEXT(type);
+    if (identifier == 0) {
+        context->pushError(GL_INVALID_ENUM, "glGetObjectLabelEXT", "type is not a labelled object type");
+        return;
+    }
+    context->getObjectLabel(identifier, object, bufSize, length, label, /*extNaming=*/true);
+}
+
 namespace {
 
 static bool uniformResourceNameMatches(const std::string& stored,
