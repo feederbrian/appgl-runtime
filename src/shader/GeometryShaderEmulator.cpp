@@ -14826,6 +14826,12 @@ EmulatedDraw emulateGeometryDraw(
                 const bool isFirst = (i == 0);
                 const bool isLast = (N > 0 && i == N - 1);
                 const bool isOdd = (i & 1u) != 0u;
+                // Under the first-vertex convention the odd rows follow
+                // Table 10.2: a cyclic rotation of Table 10.1's rows with the
+                // adjacency rotated along, so the provoking vertex 2i sits in
+                // slot 0 while winding and the edge adjacency stay the same.
+                const bool provokeFirst =
+                    state.provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION;
                 if (isFirst && isLast) {
                     switch (v) {
                         case 0: return 0;
@@ -14843,6 +14849,24 @@ EmulatedDraw emulateGeometryDraw(
                         case 3: return 6;
                         case 4: return 4;
                         case 5: return 3;
+                    }
+                } else if (isOdd && isLast && provokeFirst) {
+                    switch (v) {
+                        case 0: return 2 * i;
+                        case 1: return 2 * i + 3;
+                        case 2: return 2 * i + 4;
+                        case 3: return 2 * i + 5;
+                        case 4: return 2 * i + 2;
+                        case 5: return 2 * i - 2;
+                    }
+                } else if (isOdd && provokeFirst) {
+                    switch (v) {
+                        case 0: return 2 * i;
+                        case 1: return 2 * i + 3;
+                        case 2: return 2 * i + 4;
+                        case 3: return 2 * i + 6;
+                        case 4: return 2 * i + 2;
+                        case 5: return 2 * i - 2;
                     }
                 } else if (isOdd && isLast) {
                     switch (v) {
@@ -15539,15 +15563,24 @@ EmulatedDraw emulateGeometryDraw(
                 if (endIdx <= prev) continue;
                 // Each strip of N verts → (N-2) triangles with
                 // alternating winding.
+                const bool outputProvokeFirst =
+                    state.provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION;
                 for (std::size_t i = prev; i + 2 < endIdx; ++i) {
                     const std::size_t offset = i - prev;
                     // Odd offset flips winding — this preserves the
                     // GL-spec front-facing order of every triangle
-                    // once decomposed into a list.
+                    // once decomposed into a list. Under the first-vertex
+                    // convention the rotation (t, t+2, t+1) keeps vertex t
+                    // as the provoking vertex of triangle t (Table 13.2);
+                    // under the last convention (t+1, t, t+2) keeps t+2.
                     if ((offset & 1u) == 0u) {
                         expanded.push_back(emittedAll[i]);
                         expanded.push_back(emittedAll[i + 1]);
                         expanded.push_back(emittedAll[i + 2]);
+                    } else if (outputProvokeFirst) {
+                        expanded.push_back(emittedAll[i]);
+                        expanded.push_back(emittedAll[i + 2]);
+                        expanded.push_back(emittedAll[i + 1]);
                     } else {
                         expanded.push_back(emittedAll[i + 1]);
                         expanded.push_back(emittedAll[i]);
@@ -15659,22 +15692,9 @@ EmulatedDraw emulateGeometryDraw(
         state.isEnabled(GL_RASTERIZER_DISCARD);
     const bool firstVertexProvoking =
         state.provokingVertexMode() == GL_FIRST_VERTEX_CONVENTION;
-    auto provokingVertexOffset = [&](std::size_t primIndex,
+    auto provokingVertexOffset = [&](std::size_t /*primIndex*/,
                                      std::size_t primSize) -> std::size_t {
-        if (firstVertexProvoking) {
-            // Triangle-strip-adjacency presents odd primitives in a
-            // cyclic table order for correct winding. For flat output
-            // semantics, the raw strip's first provoking vertex is the
-            // second emitted vertex of the decomposed triangle.
-            if (drawMode == GL_TRIANGLE_STRIP_ADJACENCY &&
-                expandedTopo == GL_TRIANGLES &&
-                primSize == 3 &&
-                (primIndex & 1u) != 0u) {
-                return 1;
-            }
-            return 0;
-        }
-        return primSize - 1;
+        return firstVertexProvoking ? 0 : primSize - 1;
     };
 
     // Per-primitive gl_Layer propagation. GL 4.6 §14.5.1 with
@@ -15827,15 +15847,6 @@ EmulatedDraw emulateGeometryDraw(
                         auto& dst = emittedAll[i + k].varyings;
                         if (dst.size() < varyOff + width) continue;
                         for (std::uint32_t w = 0; w < width; ++w) {
-                            const bool preserveAdjStripFirstAlpha =
-                                firstVertexProvoking &&
-                                drawMode == GL_TRIANGLE_STRIP_ADJACENCY &&
-                                expandedTopo == GL_TRIANGLES &&
-                                primSize == 3 &&
-                                (primIndex & 1u) != 0u &&
-                                width == 4 &&
-                                w == 3;
-                            if (preserveAdjStripFirstAlpha) continue;
                             std::memcpy(&dst[varyOff + w],
                                         &emittedAll[provoking].varyings[varyOff + w],
                                         sizeof(float));

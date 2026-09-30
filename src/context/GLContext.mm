@@ -58826,7 +58826,7 @@ static bool appendGsPrimitiveRestartSegment(GLenum mode,
                                             const std::vector<std::uint32_t>& segment,
                                             std::vector<std::uint32_t>& out,
                                             GLenum& outMode,
-                                            bool /*provokingFirst*/,
+                                            bool provokingFirst,
                                             bool /*quadProvokingLast*/) {
     const std::size_t n = segment.size();
     switch (mode) {
@@ -58931,6 +58931,14 @@ static bool appendGsPrimitiveRestartSegment(GLenum mode,
                     pushTuple({0, 1, 2, 5, 4, 3});
                 } else if (isFirst) {
                     pushTuple({0, 1, 2, 6, 4, 3});
+                } else if (isOdd && isLast && provokingFirst) {
+                    // Table 10.2 under the first-vertex convention: the
+                    // provoking vertex 2i in slot 0, adjacency rotated along.
+                    pushTuple({2 * i, 2 * i + 3, 2 * i + 4,
+                               2 * i + 5, 2 * i + 2, 2 * i - 2});
+                } else if (isOdd && provokingFirst) {
+                    pushTuple({2 * i, 2 * i + 3, 2 * i + 4,
+                               2 * i + 6, 2 * i + 2, 2 * i - 2});
                 } else if (isOdd && isLast) {
                     pushTuple({2 * i + 2, 2 * i - 2, 2 * i,
                                2 * i + 3, 2 * i + 4, 2 * i + 5});
