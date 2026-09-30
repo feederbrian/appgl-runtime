@@ -1093,6 +1093,22 @@ extern "C" void APIENTRY glPopAttrib(void) {
     ctx->popAttribCompat();
 }
 
+extern "C" void APIENTRY glPushClientAttrib(GLbitfield mask) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->pushClientAttribCompat(mask);
+}
+
+extern "C" void APIENTRY glPopClientAttrib(void) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->popClientAttribCompat();
+}
+
 extern "C" void APIENTRY glLineStipple(GLint factor, GLushort pattern) {
     auto* ctx = immediateContext();
     if (ctx == nullptr) {

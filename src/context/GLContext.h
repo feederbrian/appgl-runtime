@@ -837,6 +837,10 @@ public:
     bool pixelMapCompat(GLenum map, GLsizei mapsize, const GLfloat* values);
     void pushAttribCompat(GLbitfield mask);
     void popAttribCompat();
+    // The client attribute stack (glPushClientAttrib / glPopClientAttrib):
+    // the client vertex array state and the pixel-store state.
+    void pushClientAttribCompat(GLbitfield mask);
+    void popClientAttribCompat();
     void setColorMaterialCompat(GLenum face, GLenum mode);
     void setMaterialFloatCompat(GLenum face, GLenum pname, const GLfloat* params);
     void getMaterialFloatCompat(GLenum face, GLenum pname, GLfloat* params) const;

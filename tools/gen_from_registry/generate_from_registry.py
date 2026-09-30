@@ -1147,6 +1147,10 @@ MANUAL_FIXED_FUNCTION_OVERRIDES = {
     "glShadeModel",
     "glPushAttrib",
     "glPopAttrib",
+    # The client attribute stack saves and restores the client vertex
+    # arrays and the pixel-store state in the context.
+    "glPushClientAttrib",
+    "glPopClientAttrib",
     # Compat alpha-test state is real under AppGLCompatFeature::AlphaTest
     # admission and feeds fragment-discard synthesis.
     "glAlphaFunc",

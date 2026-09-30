@@ -174,6 +174,18 @@
 #ifndef GL_NAME_STACK_DEPTH
 #define GL_NAME_STACK_DEPTH 0x0D70
 #endif
+#ifndef GL_CLIENT_ATTRIB_STACK_DEPTH
+#define GL_CLIENT_ATTRIB_STACK_DEPTH 0x0BB1
+#endif
+#ifndef GL_MAX_CLIENT_ATTRIB_STACK_DEPTH
+#define GL_MAX_CLIENT_ATTRIB_STACK_DEPTH 0x0D3B
+#endif
+#ifndef GL_CLIENT_PIXEL_STORE_BIT
+#define GL_CLIENT_PIXEL_STORE_BIT 0x00000001
+#endif
+#ifndef GL_CLIENT_VERTEX_ARRAY_BIT
+#define GL_CLIENT_VERTEX_ARRAY_BIT 0x00000002
+#endif
 #ifndef GL_SELECTION_BUFFER_SIZE
 #define GL_SELECTION_BUFFER_SIZE 0x0DF4
 #endif
@@ -38642,6 +38654,38 @@ fragment float4 appgl_bptc_readback_fs(
         GLenum clipDepthMode = GL_NEGATIVE_ONE_TO_ONE;
     };
     std::vector<CompatAttribSnapshot> compatAttribStack;
+    // One client attribute stack entry (GL 4.6 compatibility 21.6).
+    // CLIENT_PIXEL_STORE_BIT: the pack and unpack modes of the pixel-store
+    // group and the pixel pack / unpack buffer bindings (the compressed-block
+    // modes belong to no attribute group). CLIENT_VERTEX_ARRAY_BIT: the
+    // vertex array binding and whether that object has APPLE semantics, the
+    // fixed-function client arrays of every texture unit (enable, size, type,
+    // stride, pointer, buffer), the ARRAY_BUFFER binding and the primitive
+    // restart state. Not held: the bound object's generic attribute arrays,
+    // vertex buffer bindings and element array buffer, and the client active
+    // texture, which this context keeps as the server active texture unit.
+    struct CompatClientAttribSnapshot {
+        bool hasPixelStore = false;
+        GLPixelStoreState pixelStore;
+        GLuint pixelPackBuffer = 0;
+        GLuint pixelUnpackBuffer = 0;
+        bool hasVertexArray = false;
+        GLuint vertexArrayBinding = 0;
+        bool vertexArrayAppleSemantics = false;
+        GLuint arrayBuffer = 0;
+        LegacyClientArray vertexArray;
+        LegacyClientArray colorArray;
+        LegacyClientArray secondaryColorArray;
+        LegacyClientArray edgeFlagArray;
+        LegacyClientArray indexArray;
+        LegacyClientArray normalArray;
+        LegacyClientArray fogCoordArray;
+        std::array<LegacyClientArray, MatrixStateMirror::kMaxTextureUnits> texCoordArrays{};
+        bool primitiveRestart = false;
+        bool primitiveRestartFixedIndex = false;
+        GLuint primitiveRestartIndex = 0;
+    };
+    std::vector<CompatClientAttribSnapshot> compatClientAttribStack;
 
     struct DisplayListCommand {
         enum class Kind {

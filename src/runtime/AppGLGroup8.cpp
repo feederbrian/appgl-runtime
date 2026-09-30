@@ -2542,15 +2542,25 @@ extern "C" void APIENTRY glGetNamedBufferPointervEXT(GLuint buffer,
 // the default vertex array. ARB and APPLE objects share one name space
 // (ARB_vertex_array_object, "Interactions with APPLE_vertex_array_object"):
 // either bind accepts the other's names. A compatibility context accepts
-// client memory arrays in every non-zero object, which is the APPLE rule, so
-// the object needs no record of which bind created it. Gen, Delete and Is
-// are generated aliases of the core commands, whose semantics agree.
+// client memory arrays in every non-zero object, which is the APPLE rule.
+// The first bind of an object decides its semantics (ARB_vertex_array_object,
+// "Interactions with APPLE_vertex_array_object"), so an object this entry
+// point binds first is marked as an APPLE object: glPopClientAttrib
+// re-creates such an object when it was deleted while pushed, and leaves a
+// deleted ARB object deleted. Gen, Delete and Is are generated aliases of
+// the core commands, whose semantics agree.
 extern "C" void APIENTRY glBindVertexArrayAPPLE(GLuint array) {
     auto* context = currentContextOrNull();
     if (context == nullptr) return;
-    if (array != 0 &&
-        context->objects().vertexArrays().get(array) == nullptr) {
-        (void)context->objects().vertexArrays().insertAt(array);
+    if (array != 0) {
+        auto& vertexArrays = context->objects().vertexArrays();
+        auto* object = vertexArrays.get(array);
+        if (object == nullptr) {
+            object = vertexArrays.insertAt(array);
+        }
+        if (object != nullptr && !object->instantiated) {
+            object->appleSemantics = true;
+        }
     }
     ::glBindVertexArray(array);
 }

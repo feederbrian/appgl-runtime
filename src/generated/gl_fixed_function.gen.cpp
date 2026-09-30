@@ -874,22 +874,11 @@ extern "C" void APIENTRY glPolygonStipple(const GLubyte *mask) {
     return;
 }
 
-extern "C" void APIENTRY glPopClientAttrib(void) {
-    appgl::Runtime::shared().recordFixedFunctionStub("glPopClientAttrib");
-    return;
-}
-
 extern "C" void APIENTRY glPrioritizeTextures(GLsizei n, const GLuint *textures, const GLfloat *priorities) {
     (void)n;
     (void)textures;
     (void)priorities;
     appgl::Runtime::shared().recordFixedFunctionStub("glPrioritizeTextures");
-    return;
-}
-
-extern "C" void APIENTRY glPushClientAttrib(GLbitfield mask) {
-    (void)mask;
-    appgl::Runtime::shared().recordFixedFunctionStub("glPushClientAttrib");
     return;
 }
 

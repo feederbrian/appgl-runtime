@@ -3740,6 +3740,152 @@ void GLContext::popAttribCompat() {
     }
 }
 
+// The client attribute stack (GL 4.6 compatibility 21.6), as deep as
+// MAX_CLIENT_ATTRIB_STACK_DEPTH. A push adds one entry whatever the mask
+// holds (bits that name no client group are ignored). A push onto a full
+// stack is STACK_OVERFLOW and a pop of an empty one STACK_UNDERFLOW, each
+// with no other change. Neither command may run between glBegin and glEnd;
+// neither is compiled into a display list (both execute at once).
+void GLContext::pushClientAttribCompat(GLbitfield mask) {
+    if (impl_->immediate.active) {
+        pushError(GL_INVALID_OPERATION, "glPushClientAttrib",
+                  "cannot push client state inside glBegin/glEnd");
+        return;
+    }
+    GLint maxDepth = 0;
+    if (impl_->capabilities == nullptr ||
+        !impl_->capabilities->queryInteger(GL_MAX_CLIENT_ATTRIB_STACK_DEPTH, &maxDepth) ||
+        maxDepth < 16) {
+        maxDepth = 16;
+    }
+    if (impl_->compatClientAttribStack.size() >= static_cast<std::size_t>(maxDepth)) {
+        pushError(GL_STACK_OVERFLOW, "glPushClientAttrib",
+                  "client attribute stack is full");
+        return;
+    }
+    Impl::CompatClientAttribSnapshot snapshot;
+    if ((mask & GL_CLIENT_PIXEL_STORE_BIT) != 0) {
+        snapshot.hasPixelStore = true;
+        snapshot.pixelStore = impl_->state->pixelStore();
+        snapshot.pixelPackBuffer = impl_->state->boundBuffer(GL_PIXEL_PACK_BUFFER);
+        snapshot.pixelUnpackBuffer = impl_->state->boundBuffer(GL_PIXEL_UNPACK_BUFFER);
+    }
+    if ((mask & GL_CLIENT_VERTEX_ARRAY_BIT) != 0) {
+        snapshot.hasVertexArray = true;
+        snapshot.vertexArrayBinding = impl_->state->boundVertexArray();
+        if (const GLVertexArrayObject* object =
+                impl_->objects->vertexArrays().get(snapshot.vertexArrayBinding);
+            object != nullptr) {
+            snapshot.vertexArrayAppleSemantics = object->appleSemantics;
+        }
+        snapshot.arrayBuffer = impl_->state->boundBuffer(GL_ARRAY_BUFFER);
+        snapshot.vertexArray = impl_->legacyVertexArray;
+        snapshot.colorArray = impl_->legacyColorArray;
+        snapshot.secondaryColorArray = impl_->legacySecondaryColorArray;
+        snapshot.edgeFlagArray = impl_->legacyEdgeFlagArray;
+        snapshot.indexArray = impl_->legacyIndexArray;
+        snapshot.normalArray = impl_->legacyNormalArray;
+        snapshot.fogCoordArray = impl_->legacyFogCoordArray;
+        snapshot.texCoordArrays = impl_->legacyTexCoordArrays;
+        snapshot.primitiveRestart = impl_->state->isEnabled(GL_PRIMITIVE_RESTART);
+        snapshot.primitiveRestartFixedIndex =
+            impl_->state->isEnabled(GL_PRIMITIVE_RESTART_FIXED_INDEX);
+        snapshot.primitiveRestartIndex = impl_->state->primitiveRestartIndex();
+    }
+    impl_->compatClientAttribStack.push_back(snapshot);
+}
+
+void GLContext::popClientAttribCompat() {
+    if (impl_->immediate.active) {
+        pushError(GL_INVALID_OPERATION, "glPopClientAttrib",
+                  "cannot pop client state inside glBegin/glEnd");
+        return;
+    }
+    if (impl_->compatClientAttribStack.empty()) {
+        pushError(GL_STACK_UNDERFLOW, "glPopClientAttrib",
+                  "client attribute stack is empty");
+        return;
+    }
+    const Impl::CompatClientAttribSnapshot snapshot =
+        impl_->compatClientAttribStack.back();
+    impl_->compatClientAttribStack.pop_back();
+    // A buffer deleted while pushed leaves nothing to bind: that binding is
+    // restored as zero.
+    const auto liveBuffer = [this](GLuint name) -> GLuint {
+        return name == 0 || impl_->objects->buffers().get(name) != nullptr
+            ? name
+            : 0u;
+    };
+    if (snapshot.hasPixelStore) {
+        const GLPixelStoreState& store = snapshot.pixelStore;
+        auto* st = impl_->state.get();
+        st->setPixelStore(GL_UNPACK_SWAP_BYTES, store.unpackSwapBytes);
+        st->setPixelStore(GL_UNPACK_LSB_FIRST, store.unpackLsbFirst);
+        st->setPixelStore(GL_UNPACK_ROW_LENGTH, store.unpackRowLength);
+        st->setPixelStore(GL_UNPACK_SKIP_ROWS, store.unpackSkipRows);
+        st->setPixelStore(GL_UNPACK_SKIP_PIXELS, store.unpackSkipPixels);
+        st->setPixelStore(GL_UNPACK_ALIGNMENT, store.unpackAlignment);
+        st->setPixelStore(GL_UNPACK_IMAGE_HEIGHT, store.unpackImageHeight);
+        st->setPixelStore(GL_UNPACK_SKIP_IMAGES, store.unpackSkipImages);
+        st->setPixelStore(GL_PACK_SWAP_BYTES, store.packSwapBytes);
+        st->setPixelStore(GL_PACK_LSB_FIRST, store.packLsbFirst);
+        st->setPixelStore(GL_PACK_ROW_LENGTH, store.packRowLength);
+        st->setPixelStore(GL_PACK_SKIP_ROWS, store.packSkipRows);
+        st->setPixelStore(GL_PACK_SKIP_PIXELS, store.packSkipPixels);
+        st->setPixelStore(GL_PACK_ALIGNMENT, store.packAlignment);
+        st->setPixelStore(GL_PACK_IMAGE_HEIGHT, store.packImageHeight);
+        st->setPixelStore(GL_PACK_SKIP_IMAGES, store.packSkipImages);
+        st->bindBuffer(GL_PIXEL_PACK_BUFFER, liveBuffer(snapshot.pixelPackBuffer));
+        st->bindBuffer(GL_PIXEL_UNPACK_BUFFER, liveBuffer(snapshot.pixelUnpackBuffer));
+    }
+    if (snapshot.hasVertexArray) {
+        const GLuint name = snapshot.vertexArrayBinding;
+        auto& vertexArrays = impl_->objects->vertexArrays();
+        bool restore = true;
+        if (name != 0 && vertexArrays.get(name) == nullptr) {
+            // Deleted while pushed. The object's first bind decided its
+            // semantics: restoring the binding of an APPLE object re-creates
+            // it (binding an unused name creates an APPLE object), while a
+            // deleted ARB object stays deleted (a core bind of a deleted name
+            // fails) and none of this group is restored.
+            restore = false;
+            if (snapshot.vertexArrayAppleSemantics) {
+                if (GLVertexArrayObject* object = vertexArrays.insertAt(name);
+                    object != nullptr) {
+                    object->appleSemantics = true;
+                    restore = true;
+                }
+            }
+        }
+        // The binding first, then the arrays of the object it selects.
+        if (restore && bindVertexArray(name)) {
+            impl_->legacyVertexArray = snapshot.vertexArray;
+            impl_->legacyColorArray = snapshot.colorArray;
+            impl_->legacySecondaryColorArray = snapshot.secondaryColorArray;
+            impl_->legacyEdgeFlagArray = snapshot.edgeFlagArray;
+            impl_->legacyIndexArray = snapshot.indexArray;
+            impl_->legacyNormalArray = snapshot.normalArray;
+            impl_->legacyFogCoordArray = snapshot.fogCoordArray;
+            impl_->legacyTexCoordArrays = snapshot.texCoordArrays;
+            impl_->legacyTexCoordArray = impl_->legacyTexCoordArrays[
+                legacyTexCoordClientArrayUnit(impl_->state->activeTextureUnit())];
+            impl_->syncCompatClientArraysToBoundVertexArray();
+            impl_->state->bindBuffer(GL_ARRAY_BUFFER, liveBuffer(snapshot.arrayBuffer));
+            if (snapshot.primitiveRestart) {
+                impl_->state->enable(GL_PRIMITIVE_RESTART);
+            } else {
+                impl_->state->disable(GL_PRIMITIVE_RESTART);
+            }
+            if (snapshot.primitiveRestartFixedIndex) {
+                impl_->state->enable(GL_PRIMITIVE_RESTART_FIXED_INDEX);
+            } else {
+                impl_->state->disable(GL_PRIMITIVE_RESTART_FIXED_INDEX);
+            }
+            impl_->state->setPrimitiveRestartIndex(snapshot.primitiveRestartIndex);
+        }
+    }
+}
+
 void GLContext::setColorMaterialCompat(GLenum face, GLenum mode) {
     switch (face) {
         case GL_FRONT:

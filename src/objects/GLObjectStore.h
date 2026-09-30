@@ -773,6 +773,10 @@ struct GLVertexArrayObject {
     std::vector<GLVertexArrayBufferBinding> vertexBufferBindings;
     GLuint elementArrayBuffer = 0;
     bool instantiated = false;
+    // True when the object's first bind was glBindVertexArrayAPPLE: the first
+    // bind decides whether an object has APPLE or ARB semantics. A popped
+    // APPLE object deleted while pushed is re-created by glPopClientAttrib.
+    bool appleSemantics = false;
     bool vertexDescriptorDirty = true;
     std::uint32_t attribGeneration = 1;
     std::array<GLVertexArrayCachedLayout, 4> cachedLayouts;

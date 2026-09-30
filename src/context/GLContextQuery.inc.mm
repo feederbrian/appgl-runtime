@@ -1033,6 +1033,10 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         *data = GLContext::Impl::kMaxSelectNameStackDepth;
         return true;
     }
+    if (pname == GL_CLIENT_ATTRIB_STACK_DEPTH) {
+        *data = static_cast<GLint>(impl_->compatClientAttribStack.size());
+        return true;
+    }
     if (pname == GL_SELECTION_BUFFER_SIZE) {
         *data = impl_->selection.bufferSize;
         return true;
@@ -1479,6 +1483,7 @@ bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
     }
     if (pname == GL_RENDER_MODE || pname == GL_NAME_STACK_DEPTH ||
         pname == GL_MAX_NAME_STACK_DEPTH || pname == GL_SELECTION_BUFFER_SIZE ||
+        pname == GL_CLIENT_ATTRIB_STACK_DEPTH ||
         pname == GL_CURRENT_RASTER_POSITION_VALID || pname == GL_CURRENT_RASTER_INDEX ||
         pname == GL_CURRENT_RASTER_DISTANCE) {
         GLint integerValue = 0;
