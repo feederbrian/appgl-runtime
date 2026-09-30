@@ -26518,8 +26518,7 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         // Size each slot from the emitted MSL structs; 256 bytes remains the
         // legacy minimum, but CTS max-in/out cases can legitimately carry
         // larger arrays through VS/TCS/TES handoff buffers.
-        const bool isPhase3 =
-            info.vertexComputePipelineState != nullptr || info.forcePhase3Buffers;
+        const bool isPhase3 = info.vertexComputePipelineState != nullptr;
         const NSUInteger kPhase3SlotBytes = 256;
         const NSUInteger vsOutStride = std::max<NSUInteger>(
             kPhase3SlotBytes,
@@ -26572,9 +26571,9 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             // shared storage mode so we can blit-read post-write contents and
             // verify per-patch buffer wiring vs symbolic-expected.
             static const bool s_trBuf = (std::getenv("APPGL_TRACE_TESS_BUF") != nullptr);
-	            const MTLResourceOptions storageOpt = (s_trBuf || info.forcePhase3Buffers)
-	                ? MTLResourceStorageModeShared
-	                : MTLResourceStorageModePrivate;
+            const MTLResourceOptions storageOpt = s_trBuf
+                ? MTLResourceStorageModeShared
+                : MTLResourceStorageModePrivate;
             vsOutBuf = [device newBufferWithLength:vsOutBytes
                                            options:storageOpt];
             cpOutBuf = [device newBufferWithLength:cpOutBytes
@@ -26616,11 +26615,6 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                 AppGLCommandReason::TessControlCompute,
                 20,
                 static_cast<std::size_t>(patchOutBytes));
-	            if (info.forcePhase3Buffers) {
-	                if (void* p = [vsOutBuf contents]) {
-	                    std::memset(p, 0, (std::size_t)vsOutBytes);
-	                }
-	            }
             if (s_trBuf) {
                 std::fprintf(stderr,
                     "[TESS-BUF] alloc vsOutBuf=%p (sz=%lu stride=%lu) "
@@ -26696,7 +26690,7 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         // `vsOutBuf` at [[buffer(28)]]. TCS reads from this buffer via
         // `spvIn [[buffer(22)]]` (no stage-input descriptor needed with
         // `multi_patch_workgroup = true`).
-        if (isPhase3 && info.vertexComputePipelineState != nullptr) {
+        if (isPhase3) {
             info.submissionGroup.addSubgroup(
                 AppGLSubmissionGroupKind::TessVertex,
                 AppGLCommandReason::TessVertexCompute);
@@ -26802,10 +26796,6 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                         f[8], f[9], f[10], f[11], f[12], f[13], f[14], f[15]);
                 }
             }
-        } else if (isPhase3 && std::getenv("APPGL_TRACE_TESS_BUF") != nullptr) {
-            std::fprintf(stderr,
-                "[TESS-BUF] VS-compute skipped; using zeroed vsOutBuf len=%lu\n",
-                (unsigned long)vsOutBytes);
         }
 
         // (3b) Compute-encode the TCS dispatch.

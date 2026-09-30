@@ -282,12 +282,9 @@ struct EmulatedDraw {
     // matches the vertex's stream tag.
     std::vector<std::uint32_t> varyingStreams;
     // Tessellation-emulator metadata. Populated only by
-    // emulateTessellationDraw so shared TF writing can recover
-    // per-input-patch semantics after the tessellator has expanded
-    // each patch into its output-domain vertex stream.
+    // emulateTessellationDraw: the expanded vertex count of one patch,
+    // nonzero only for a draw the CPU tessellator expanded.
     std::size_t tessOutputVerticesPerPatch = 0;
-    std::size_t tessPatchesPerInstance = 0;
-    std::int32_t tessPatchVerticesIn = 0;
     // CKPT162 (Sprint 14 Day 9): captured imageStore() writes from the
     // GS interpreter. Appended by the OpImageWrite handler. The runtime
     // walks this list after GS execution and applies each write to the
@@ -747,6 +744,9 @@ bool runTesForVertex(
     const GLProgramObject& program,
     const std::array<float, 3>& tessCoord,
     std::int32_t primitiveID,
+    // gl_PatchVerticesIn: the number of vertices in the evaluation
+    // stage's input patch.
+    std::int32_t patchVerticesIn,
     const std::vector<std::string>& outVaryingNames,
     const std::vector<std::uint32_t>& outVaryingWidths,
     const TesSsboMap* ssboMap,

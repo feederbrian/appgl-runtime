@@ -2407,8 +2407,6 @@ EmulatedDraw emulateTessellationDraw(
     const bool isPoints = (domainOut.topology == GL_POINTS);
     const std::size_t expandPerPatch = isPoints ? coordsPerPatch : indices.size();
     d.tessOutputVerticesPerPatch = expandPerPatch;
-    d.tessPatchesPerInstance = patchesPerInstance;
-    d.tessPatchVerticesIn = patchVertices;
     // Recompute if point-mode path was chosen — indices empty, walk coords.
     d.vertexCount = expandPerPatch * numPatches;
     d.expandedVertexData.assign(d.vertexCount * floatsPerVertex, 0.0f);
@@ -2896,6 +2894,14 @@ EmulatedDraw emulateTessellationDraw(
     // "undefined on shader error" behaviour.
     auto anyTesBailed = std::make_shared<bool>(false);
 
+    // The evaluation stage's input patch is the control stage's output
+    // patch, or the application's patch when no control stage is active
+    // (a synthesized pass-through control stage stands for none).
+    const std::int32_t tesPatchVerticesIn =
+        (controlShaderCarriesVaryings && program.tessControlOutputVertices > 0)
+            ? static_cast<std::int32_t>(program.tessControlOutputVertices)
+            : static_cast<std::int32_t>(patchVertices);
+
     auto emitVertexInterpreted = [&, tesDebug, tesBailSeen, anyTesBailed](
                                      std::size_t dstIdx,
                                      std::size_t patchIdx,
@@ -2924,7 +2930,7 @@ EmulatedDraw emulateTessellationDraw(
         const bool ok = runTesForVertex(
             program.tessEvalSpirv.data(),
             program.tessEvalSpirv.size(),
-            program, tessCoord, primID,
+            program, tessCoord, primID, tesPatchVerticesIn,
             interpVaryingNames, interpVaryingWidths,
             ssboMap, thisPatchInputs, outV,
             tesUniformMapPtr, thisPatchVaryings, &diag,
@@ -3151,25 +3157,7 @@ EmulatedDraw emulateTessellationDraw(
         // Preserves the spec's "undefined on shader error" semantic
         // and avoids false-pass on tests that don't check bad
         // vertices.
-        auto hasTfName = [&](const char* name) -> bool {
-            const auto& names = program.transformFeedbackVaryingNames;
-            return std::find(names.begin(), names.end(), name) != names.end();
-        };
-        const bool semanticInvocationTf =
-            program.transformFeedbackVaryingNames.size() == 5 &&
-            hasTfName("te_tc_invocation_id") &&
-            hasTfName("te_tc_patch_vertices_in") &&
-            hasTfName("te_tc_primitive_id") &&
-            hasTfName("te_patch_vertices_in") &&
-            hasTfName("te_primitive_id");
-        const bool primitivePairTf =
-            program.transformFeedbackVaryingNames.size() == 2 &&
-            hasTfName("te_tc_primitive_id") &&
-            hasTfName("te_primitive_id");
-        const bool allowSyntheticTfAfterTesBail =
-            state.isEnabled(GL_RASTERIZER_DISCARD) &&
-            (semanticInvocationTf || primitivePairTf);
-        if (*anyTesBailed && !allowSyntheticTfAfterTesBail) {
+        if (*anyTesBailed) {
             d.ok = false;
             d.diagnostic = "tess-emul 3f-15: TES interpreter bailed on one or "
                            "more invocations; falling back to legacy path. "

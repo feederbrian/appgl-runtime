@@ -1125,11 +1125,6 @@ struct MetalTessDrawInfo {
 	    // encoders. When null, the encoder takes the Phase 2 path
 	    // (factor + indirect only).
 	    void* vertexComputePipelineState = nullptr;  // id<MTLComputePipelineState>
-	    // Targeted fallback for TF-only tessellation draws whose VS-compute
-	    // PSO cannot be built because Metal rejected an empty stage_in
-	    // descriptor. The encoder allocates the Phase-3 handoff buffers,
-	    // skips the VS dispatch, and seeds a zeroed VS-output buffer.
-	    bool forcePhase3Buffers = false;
     // Phase 3B.4 [metal-tess-TF]: TES-as-compute pipeline state.
     // When non-null, the encoder can extend the compute chain with a
     // domain-point generator dispatch + a TES-as-compute dispatch whose

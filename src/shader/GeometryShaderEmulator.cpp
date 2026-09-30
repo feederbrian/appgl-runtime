@@ -1210,11 +1210,15 @@ public:
     // barycentric, for quads (.x, .y) are the domain coords. The
     // shader always sees a vec3, so we splat all three components.
     // `primitiveID` feeds BuiltInPrimitiveId (=7) with the patch-
-    // in-draw index per GL 4.6 §11.2.3.
+    // in-draw index per GL 4.6 §11.2.3. `patchVertices` feeds
+    // BuiltInPatchVertices (=14): the number of vertices in the
+    // evaluation stage's input patch.
     void setTesInputs(const std::array<float, 3>& tessCoord,
-                      std::int32_t primitiveID) {
+                      std::int32_t primitiveID,
+                      std::int32_t patchVertices) {
         tesTessCoord_ = tessCoord;
         tesPrimitiveId_ = primitiveID;
+        tesPatchVertices_ = patchVertices;
     }
     // The levels the evaluation shader reads as gl_TessLevelOuter /
     // gl_TessLevelInner: the draw-wide set the caller captured from the
@@ -1309,10 +1313,11 @@ private:
     std::int32_t gsInvocationId_ = 0;
 
     // TES-stage inputs (see setTesInputs). Read by initVariables when
-    // a variable is decorated BuiltInTessCoord / BuiltInPrimitiveId in
-    // Stage::TessEvaluation.
+    // a variable is decorated BuiltInTessCoord / BuiltInPrimitiveId /
+    // BuiltInPatchVertices in Stage::TessEvaluation.
     std::array<float, 3> tesTessCoord_{0.0f, 0.0f, 0.0f};
     std::int32_t tesPrimitiveId_ = 0;
+    std::int32_t tesPatchVertices_ = 0;
     std::array<float, 4> tesLevelOuter_{0.0f, 0.0f, 0.0f, 0.0f};
     std::array<float, 2> tesLevelInner_{0.0f, 0.0f};
 
@@ -4006,11 +4011,12 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                     }
                     continue;
                 }
-                // Phase 3f-1 stub: BuiltInPatchVertices = 14. We don't
-                // plumb a runtime value yet — leave the storage at 0
-                // (safe default; TES bodies that consult it for bounds-
-                // checking fall back through the matcher's strictness
-                // gate anyway).
+                // gl_PatchVerticesIn: the number of vertices in the
+                // evaluation stage's input patch.
+                if (dIt->second.builtIn == 14 /*BuiltInPatchVertices*/ && width >= 1) {
+                    std::memcpy(&storage[0], &tesPatchVertices_, 4);
+                    continue;
+                }
             }
             // Phase 3f-14: patch-in varyings — scalar/vec/scalar-array
             // Input variables decorated with DecorationPatch.
@@ -17120,6 +17126,7 @@ bool runTesForVertex(
     const GLProgramObject& program,
     const std::array<float, 3>& tessCoord,
     std::int32_t primitiveID,
+    std::int32_t patchVerticesIn,
     const std::vector<std::string>& outVaryingNames,
     const std::vector<std::uint32_t>& outVaryingWidths,
     const TesSsboMap* ssboMap,
@@ -17189,7 +17196,7 @@ bool runTesForVertex(
     if (uniformBuffers != nullptr) {
         tesInterp.setUniformBuffers(uniformBuffers);
     }
-    tesInterp.setTesInputs(tessCoord, primitiveID);
+    tesInterp.setTesInputs(tessCoord, primitiveID, patchVerticesIn);
     if (tessLevelOuter != nullptr && tessLevelInner != nullptr) {
         tesInterp.setTesLevels(tessLevelOuter, tessLevelInner);
     }

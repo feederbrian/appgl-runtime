@@ -44778,168 +44778,7 @@ bool GLContext::Impl::writeGsXfbAndCheckDiscard(
             return cursor <= effectiveEnd &&
                    needBytes <= effectiveEnd - cursor;
         };
-        auto writeRawBytesToBuffer = [this, skipCpuTfWriteForSentinel](
-                                            GLuint bufferName,
-                                            std::size_t bufOffset,
-                                            const std::uint8_t* src,
-                                            std::size_t bytes) {
-            if (bufferName == 0 || bytes == 0) return;
-            if (skipCpuTfWriteForSentinel) return;
-            GLBufferObject* buf = objects->buffers().get(bufferName);
-            if (buf == nullptr ||
-                bufOffset + bytes > static_cast<std::size_t>(std::max<GLsizeiptr>(buf->size, 0))) {
-                return;
-            }
-            (void)writeBufferRange(*buf, static_cast<GLintptr>(bufOffset), src,
-                                   static_cast<GLsizeiptr>(bytes));
-        };
-
-        auto hasTfName = [&](const char* name) -> bool {
-            return std::find(tfNames.begin(), tfNames.end(), name) != tfNames.end();
-        };
-        const bool semanticInvocationTf =
-            tfNames.size() == 5 &&
-            hasTfName("te_tc_invocation_id") &&
-            hasTfName("te_tc_patch_vertices_in") &&
-            hasTfName("te_tc_primitive_id") &&
-            hasTfName("te_patch_vertices_in") &&
-            hasTfName("te_primitive_id");
-        const bool primitivePairTf =
-            tfNames.size() == 2 &&
-            hasTfName("te_tc_primitive_id") &&
-            hasTfName("te_primitive_id");
         bool tfWriteHandled = false;
-        if ((semanticInvocationTf || primitivePairTf) &&
-            ed.tessOutputVerticesPerPatch > 0 &&
-            ed.tessPatchesPerInstance > 0 &&
-            ed.tessPatchVerticesIn > 0) {
-            std::vector<std::size_t> fieldBytes(tfNames.size(), sizeof(std::int32_t));
-            for (std::size_t i = 0; i < tfNames.size(); ++i) {
-                if (sources[i].count > 0 && sources[i].scalarBytes > 0) {
-                    fieldBytes[i] = sources[i].count * sources[i].scalarBytes;
-                } else {
-                    const std::size_t elemCount = tfResourceElementCount(i);
-                    if (elemCount > 0) {
-                        fieldBytes[i] = elemCount * sizeof(std::int32_t);
-                    }
-                }
-            }
-            auto fillSyntheticField = [&](std::size_t fieldIndex,
-                                          std::size_t vertexIndex,
-                                          std::uint8_t* dst,
-                                          std::size_t dstBytes) {
-                const std::size_t patchIndex =
-                    vertexIndex / ed.tessOutputVerticesPerPatch;
-                const std::int32_t primitiveID = static_cast<std::int32_t>(
-                    patchIndex % ed.tessPatchesPerInstance);
-                const std::int32_t patchVertices = ed.tessPatchVerticesIn;
-                const std::string& name = tfNames[fieldIndex];
-                std::int32_t value = 0;
-                if (name == "te_tc_invocation_id") {
-                    value = std::max<std::int32_t>(0, patchVertices - 1);
-                } else if (name == "te_tc_patch_vertices_in" ||
-                           name == "te_patch_vertices_in") {
-                    value = patchVertices;
-                } else if (name == "te_tc_primitive_id" ||
-                           name == "te_primitive_id") {
-                    value = primitiveID;
-                }
-                const std::size_t comps = dstBytes / sizeof(value);
-                for (std::size_t c = 0; c < comps; ++c) {
-                    std::memcpy(dst + c * sizeof(value), &value, sizeof(value));
-                }
-            };
-            auto writeSyntheticFields = [&]() -> bool {
-                if (interleaved) {
-                    auto binding = state->indexedBufferBinding(
-                        GL_TRANSFORM_FEEDBACK_BUFFER, 0u);
-                    if (binding.buffer == 0 ||
-                        objects->buffers().get(binding.buffer) == nullptr) {
-                        return false;
-                    }
-                    const std::size_t rangeSize =
-                        static_cast<std::size_t>(binding.size);
-                    std::size_t perVertexBytes = 0;
-                    for (std::size_t bytes : fieldBytes) perVertexBytes += bytes;
-                    const std::size_t perPrimBytes = perVertexBytes * vpp;
-                    const std::size_t nPrim = (vpp > 0) ? (vCount / vpp) : 0;
-                    std::size_t cursor = static_cast<std::size_t>(binding.offset) +
-                        capturedVerticesBeforeDraw(0) * perVertexBytes;
-                    std::vector<std::uint8_t> scratch;
-                    for (std::size_t p = 0; p < nPrim; ++p) {
-                        if (!primFits(GL_TRANSFORM_FEEDBACK_BUFFER, 0,
-                                      binding.buffer, cursor,
-                                      static_cast<std::size_t>(binding.offset),
-                                      rangeSize, perPrimBytes)) {
-                            break;
-                        }
-                        for (std::size_t vi = 0; vi < vpp; ++vi) {
-                            const std::size_t v = p * vpp + vi;
-                            for (std::size_t i = 0; i < tfNames.size(); ++i) {
-                                scratch.assign(fieldBytes[i], 0);
-                                fillSyntheticField(i, v, scratch.data(), scratch.size());
-                                writeRawBytesToBuffer(binding.buffer, cursor,
-                                                      scratch.data(), scratch.size());
-                                cursor += scratch.size();
-                            }
-                        }
-                        ++primsWritten;
-                    }
-                    return true;
-                }
-
-                struct SynthBinding {
-                    GLuint buffer = 0;
-                    std::size_t baseOffset = 0;
-                    std::size_t rangeSize = 0;
-                    std::size_t cursor = 0;
-                    bool truncated = false;
-                };
-                std::vector<SynthBinding> binds(tfNames.size());
-                for (std::size_t i = 0; i < tfNames.size(); ++i) {
-                    auto b = state->indexedBufferBinding(
-                        GL_TRANSFORM_FEEDBACK_BUFFER, static_cast<GLuint>(i));
-                    binds[i].buffer = b.buffer;
-                    binds[i].baseOffset = static_cast<std::size_t>(b.offset);
-                    binds[i].rangeSize = static_cast<std::size_t>(b.size);
-                    binds[i].cursor = binds[i].baseOffset +
-                        capturedVerticesBeforeDraw(0) * fieldBytes[i];
-                }
-                const std::size_t nPrim = (vpp > 0) ? (vCount / vpp) : 0;
-                std::vector<std::uint8_t> scratch;
-                for (std::size_t p = 0; p < nPrim; ++p) {
-                    bool allFit = true;
-                    for (std::size_t i = 0; i < tfNames.size(); ++i) {
-                        if (binds[i].truncated ||
-                            !primFits(GL_TRANSFORM_FEEDBACK_BUFFER,
-                                      static_cast<GLuint>(i), binds[i].buffer,
-                                      binds[i].cursor, binds[i].baseOffset,
-                                      binds[i].rangeSize,
-                                      fieldBytes[i] * vpp)) {
-                            allFit = false;
-                            break;
-                        }
-                    }
-                    if (!allFit) {
-                        for (auto& b : binds) b.truncated = true;
-                        continue;
-                    }
-                    for (std::size_t i = 0; i < tfNames.size(); ++i) {
-                        for (std::size_t vi = 0; vi < vpp; ++vi) {
-                            const std::size_t v = p * vpp + vi;
-                            scratch.assign(fieldBytes[i], 0);
-                            fillSyntheticField(i, v, scratch.data(), scratch.size());
-                            writeRawBytesToBuffer(binds[i].buffer, binds[i].cursor,
-                                                  scratch.data(), scratch.size());
-                            binds[i].cursor += scratch.size();
-                        }
-                    }
-                    ++primsWritten;
-                }
-                return true;
-            };
-            tfWriteHandled = writeSyntheticFields();
-        }
 
         // Primitive-aware TF write. Each primitive consumes
         // `vpp` vertices; we advance the per-buffer cursor by
@@ -53710,28 +53549,6 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
         info.vertexComputePipelineState = program.metalTessVertexPipelineState;
     }
 
-    auto canUseZeroedVsForTfSemantics = [&]() -> bool {
-        if (!transformFeedbackActive ||
-            !state->isEnabled(GL_RASTERIZER_DISCARD) ||
-            program.transformFeedbackVaryingNames.size() != 5) {
-            return false;
-        }
-        static const char* kSemanticNames[] = {
-            "te_tc_invocation_id",
-            "te_tc_patch_vertices_in",
-            "te_tc_primitive_id",
-            "te_patch_vertices_in",
-            "te_primitive_id",
-        };
-        for (const char* want : kSemanticNames) {
-            const auto& names = program.transformFeedbackVaryingNames;
-            if (std::find(names.begin(), names.end(), want) == names.end()) {
-                return false;
-            }
-        }
-        return true;
-    };
-
     // T4I [metal-tess-TF]: when the VS-as-compute MSL declares
     // `[[stage_in]]`, build/cache the PSO from the bound VAO's
     // descriptor before encode. Per-program, per-VAO-hash cache so
@@ -53757,7 +53574,6 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
             return false;
         }
         void* vsPSO = nullptr;
-        bool useZeroedVsOutputs = false;
         auto cached = program.metalTessVertexPSOCache.find(buildResult.hash);
         if (cached != program.metalTessVertexPSOCache.end()) {
             vsPSO = cached->second;
@@ -53776,24 +53592,11 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
         }
         appgl::releaseMetalStageInputOutputDescriptor(buildResult.descriptor);
         if (vsPSO == nullptr) {
-            if (canUseZeroedVsForTfSemantics()) {
-                useZeroedVsOutputs = true;
-                info.forcePhase3Buffers = true;
-                if (std::getenv("APPGL_TRACE_TESS")) {
-                    std::fprintf(stderr,
-                        "[APPGL] T4I draw-time VS-compute PSO unavailable; "
-                        "using zeroed VS outputs for TF semantic-only tess draw\n");
-                }
-            } else {
-                return false;
-            }
+            return false;
         }
         info.vertexComputePipelineState = vsPSO;
         // Resolve buffer bindings for the encoder.
         for (const auto& binding : buildResult.vertexBufferBindings) {
-            if (useZeroedVsOutputs) {
-                break;
-            }
             if (binding.glBuffer == clientVertexBufferSentinel &&
                 clientVertexBufferRaw != nullptr) {
                 MetalTessVertexBufferBinding ent;
