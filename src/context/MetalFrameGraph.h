@@ -1346,6 +1346,25 @@ public:
         GLdouble clearDepth,
         GLint clearStencil
     );
+    // A scissored or colour-masked clear of the default framebuffer's
+    // colour, encoded in order, after any pending clear, as a scissored,
+    // masked draw. The box is in GL window coordinates. False when it could
+    // not be encoded.
+    bool encodeDefaultFramebufferColorClearRegion(
+        bool scissorEnabled,
+        GLint x,
+        GLint y,
+        GLsizei width,
+        GLsizei height,
+        GLfloat clearRed,
+        GLfloat clearGreen,
+        GLfloat clearBlue,
+        GLfloat clearAlpha,
+        bool writeRed,
+        bool writeGreen,
+        bool writeBlue,
+        bool writeAlpha
+    );
     void beginRenderPassForCurrentFramebuffer(GLStateTracker& state, GLObjectStore& objects);
     void* currentRenderEncoder() const;
     bool currentRenderEncoderTargetsTexture(void* tex) const;

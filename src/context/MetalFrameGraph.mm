@@ -8757,6 +8757,114 @@ struct MetalFrameGraph::Impl {
         pendingPresent = true;
     }
 
+    // A scissored or colour-masked clear of the default framebuffer's
+    // colour, drawn now as a full-target triangle under the scissor box with
+    // the write mask on the pipeline, after any earlier pending clear. A
+    // load-action clear covers the whole attachment, so only a full clear can
+    // wait for the next pass (GL 4.6 17.4.3: the scissor box and the colour
+    // write mask apply to clears). The box is in GL window coordinates,
+    // lower-left origin; an empty box clears nothing. False when the clear
+    // could not be encoded.
+    bool encodeDefaultFramebufferColorClearRegion(bool scissorEnabled,
+                                                  GLint x,
+                                                  GLint y,
+                                                  GLsizei width,
+                                                  GLsizei height,
+                                                  const float rgba[4],
+                                                  MTLColorWriteMask writeMask) {
+        if (device == nil || commandQueue == nil) {
+            return false;
+        }
+        acquireRingSlot();
+        endRenderPass();
+        ensureDrawableResources();
+        if (hasPendingClear) {
+            flushPendingClear();
+        }
+        if (currentCommandBuffer == nil) {
+            ensureCurrentCommandBuffer(AppGLCommandReason::FlushClear);
+            if (currentCommandBuffer == nil) {
+                return false;
+            }
+        }
+        if (!acquireDrawableIfNeeded()) {
+            return false;
+        }
+        id<MTLTexture> colorTexture = defaultColorRenderTargetTexture();
+        if (colorTexture == nil) {
+            return false;
+        }
+        const std::int64_t targetWidth =
+            static_cast<std::int64_t>(colorTexture.width);
+        const std::int64_t targetHeight =
+            static_cast<std::int64_t>(colorTexture.height);
+        std::int64_t minX = 0;
+        std::int64_t minY = 0;
+        std::int64_t maxX = targetWidth;
+        std::int64_t maxY = targetHeight;
+        if (scissorEnabled) {
+            minX = std::max<std::int64_t>(x, 0);
+            minY = std::max<std::int64_t>(y, 0);
+            maxX = std::min<std::int64_t>(
+                static_cast<std::int64_t>(x) + width, targetWidth);
+            maxY = std::min<std::int64_t>(
+                static_cast<std::int64_t>(y) + height, targetHeight);
+        }
+        if (minX >= maxX || minY >= maxY ||
+            writeMask == MTLColorWriteMaskNone) {
+            return true;
+        }
+        id<MTLRenderPipelineState> pso =
+            multisampleColorRegionClearPipelineState(
+                colorTexture.pixelFormat,
+                std::max<NSUInteger>(colorTexture.sampleCount, 1u),
+                writeMask);
+        if (pso == nil) {
+            return false;
+        }
+
+        MTLRenderPassDescriptor* pass = getReusablePassDescriptor();
+        pass.colorAttachments[0].texture = colorTexture;
+        pass.colorAttachments[0].level = 0;
+        pass.colorAttachments[0].slice = 0;
+        pass.colorAttachments[0].depthPlane = 0;
+        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+        noteDrawablePassOpenForSurvival(pass);
+        id<MTLRenderCommandEncoder> encoder =
+            [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
+        if (encoder == nil) {
+            return false;
+        }
+        [encoder setRenderPipelineState:pso];
+        [encoder setViewport:(MTLViewport){
+            0.0, 0.0,
+            static_cast<double>(targetWidth),
+            static_cast<double>(targetHeight),
+            0.0, 1.0
+        }];
+        // Metal's scissor origin is the top-left corner.
+        [encoder setScissorRect:(MTLScissorRect){
+            static_cast<NSUInteger>(minX),
+            static_cast<NSUInteger>(targetHeight - maxY),
+            static_cast<NSUInteger>(maxX - minX),
+            static_cast<NSUInteger>(maxY - minY)
+        }];
+        [encoder setFragmentBytes:rgba length:sizeof(float) * 4u atIndex:0];
+        [encoder setCullMode:MTLCullModeNone];
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangle
+                    vertexStart:0
+                    vertexCount:3];
+        [encoder endEncoding];
+        resetCachedEncoderState();
+        readbackSourceTexture = colorTexture;
+        readbackSourceIsBGRA =
+            colorTexture.pixelFormat == MTLPixelFormatBGRA8Unorm;
+        markDefaultMsaaColorDirty();
+        pendingPresent = true;
+        return true;
+    }
+
     // Solid-color fallback draw path.
     //
     // Hand-written "solid color" MSL pipeline consuming one float3 position
@@ -21993,9 +22101,12 @@ fragment float4 appgl_ms_color_region_clear_fs(
                multisampleColorRegionClearFragmentFn != nil;
     }
 
+    // Also serves single-sample targets. The colour write mask is part of
+    // the pipeline; the all-channel mask keeps the original cache keys.
     id<MTLRenderPipelineState> multisampleColorRegionClearPipelineState(
         MTLPixelFormat format,
-        NSUInteger sampleCount) {
+        NSUInteger sampleCount,
+        MTLColorWriteMask writeMask = MTLColorWriteMaskAll) {
         if (!ensureMultisampleColorRegionClearLibrary()) {
             return nil;
         }
@@ -22004,7 +22115,8 @@ fragment float4 appgl_ms_color_region_clear_fs(
         }
         const std::uint64_t key =
             static_cast<std::uint64_t>(format) |
-            (static_cast<std::uint64_t>(sampleCount) << 32);
+            (static_cast<std::uint64_t>(sampleCount) << 32) |
+            (static_cast<std::uint64_t>(~writeMask & MTLColorWriteMaskAll) << 48);
         auto it = multisampleColorRegionClearPSOCache.find(key);
         if (it != multisampleColorRegionClearPSOCache.end()) {
             return it->second;
@@ -22017,6 +22129,7 @@ fragment float4 appgl_ms_color_region_clear_fs(
         desc.fragmentFunction = multisampleColorRegionClearFragmentFn;
         desc.rasterSampleCount = sampleCount;
         desc.colorAttachments[0].pixelFormat = format;
+        desc.colorAttachments[0].writeMask = writeMask;
 
         NSError* error = nil;
         id<MTLRenderPipelineState> state =
@@ -33618,6 +33731,31 @@ void MetalFrameGraph::encodeDefaultFramebufferClear(
     GLint clearStencil
 ) {
     impl_->encodeClear(mask, clearRed, clearGreen, clearBlue, clearAlpha, clearDepth, clearStencil);
+}
+
+bool MetalFrameGraph::encodeDefaultFramebufferColorClearRegion(
+    bool scissorEnabled,
+    GLint x,
+    GLint y,
+    GLsizei width,
+    GLsizei height,
+    GLfloat clearRed,
+    GLfloat clearGreen,
+    GLfloat clearBlue,
+    GLfloat clearAlpha,
+    bool writeRed,
+    bool writeGreen,
+    bool writeBlue,
+    bool writeAlpha
+) {
+    MTLColorWriteMask writeMask = MTLColorWriteMaskNone;
+    if (writeRed) writeMask |= MTLColorWriteMaskRed;
+    if (writeGreen) writeMask |= MTLColorWriteMaskGreen;
+    if (writeBlue) writeMask |= MTLColorWriteMaskBlue;
+    if (writeAlpha) writeMask |= MTLColorWriteMaskAlpha;
+    const float rgba[4] = {clearRed, clearGreen, clearBlue, clearAlpha};
+    return impl_->encodeDefaultFramebufferColorClearRegion(
+        scissorEnabled, x, y, width, height, rgba, writeMask);
 }
 
 void MetalFrameGraph::beginRenderPassForCurrentFramebuffer(GLStateTracker& state, GLObjectStore& objects) {

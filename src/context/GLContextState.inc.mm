@@ -74,12 +74,10 @@ void GLContext::clear(GLbitfield mask) {
     }
     const auto& clearState = impl_->state->clearState();
     if ((mask & GL_COLOR_BUFFER_BIT) != 0) {
-        impl_->pendingClearColor = {
-            clearState.color[0],
-            clearState.color[1],
-            clearState.color[2],
-            clearState.color[3],
-        };
+        // A full colour clear joins the pending load-action clear; a
+        // scissored or masked one is encoded in order now.
+        impl_->encodeDefaultFramebufferColorClear();
+        pendingBits &= ~GL_COLOR_BUFFER_BIT;
     }
     if ((pendingBits & GL_DEPTH_BUFFER_BIT) != 0) {
         GLsizei minX = 0;

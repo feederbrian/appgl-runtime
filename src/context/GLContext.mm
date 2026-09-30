@@ -38048,6 +38048,7 @@ fragment float4 appgl_bptc_readback_fs(
     }
 
     void applyDefaultFramebufferColorClear() {
+        const bool shadowWasValid = defaultFramebufferShadowValid;
         GLsizei requiredWidth = 0;
         GLsizei requiredHeight = 0;
         if (state->isEnabled(GL_SCISSOR_TEST)) {
@@ -38083,7 +38084,13 @@ fragment float4 appgl_bptc_readback_fs(
             ++shadowClearsDeferred;
             return;
         }
-        // Partial/masked clears apply on top of materialized contents.
+        // Partial/masked clears apply on top of materialized contents. A
+        // copy that was stale before a partial clear stays stale: the GPU
+        // holds newer contents outside the box and receives the same clear,
+        // so reads keep going to the GPU.
+        if (!shadowWasValid && !fullUnmasked && frameGraph != nullptr) {
+            defaultFramebufferShadowValid = false;
+        }
         materializeDefaultFbShadowClear();
         const std::uint8_t rgba[4] = {
             normalizedByte(state->clearState().color[0]),
@@ -38124,6 +38131,45 @@ fragment float4 appgl_bptc_readback_fs(
                 }
             }
         }
+    }
+
+    // The GPU side of a colour clear of the default framebuffer with the
+    // current clear colour. A clear of every channel of every pixel joins
+    // the pending load-action clear. A scissored or colour-masked clear is
+    // encoded in order now, after any earlier pending clear, as a scissored,
+    // masked draw, so the scissor box and the write mask own the result on
+    // the GPU as they do in the CPU copy (GL 4.6 17.4.3).
+    void encodeDefaultFramebufferColorClear() {
+        const auto& clearState = state->clearState();
+        const GLBlendState& blend = state->blendState();
+        const bool scissorEnabled = state->isEnabled(GL_SCISSOR_TEST);
+        const bool partial = scissorEnabled ||
+            blend.colorMask[0] == GL_FALSE ||
+            blend.colorMask[1] == GL_FALSE ||
+            blend.colorMask[2] == GL_FALSE ||
+            blend.colorMask[3] == GL_FALSE;
+        if (partial && frameGraph != nullptr) {
+            encodePendingWork();
+            const GLScissorState& s = state->scissor();
+            if (frameGraph->encodeDefaultFramebufferColorClearRegion(
+                    scissorEnabled, s.x, s.y, s.width, s.height,
+                    clearState.color[0], clearState.color[1],
+                    clearState.color[2], clearState.color[3],
+                    blend.colorMask[0] != GL_FALSE,
+                    blend.colorMask[1] != GL_FALSE,
+                    blend.colorMask[2] != GL_FALSE,
+                    blend.colorMask[3] != GL_FALSE)) {
+                return;
+            }
+        }
+        pendingClearColor = {
+            clearState.color[0],
+            clearState.color[1],
+            clearState.color[2],
+            clearState.color[3],
+        };
+        pendingMask |= GL_COLOR_BUFFER_BIT;
+        pendingClear = true;
     }
 
     bool copyDefaultFramebufferShadowPixels(
