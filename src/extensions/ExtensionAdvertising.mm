@@ -536,6 +536,13 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-ext-debug-label",
             "APPGL_ADVERTISE_EXT_DEBUG_LABEL",
             true),
+        // Default TRUE: multiple colour outputs are core (GL 2.0);
+        // glDrawBuffersATI is an exported alias of glDrawBuffers.
+        resolveAdvertisingFlag(
+            "GL_ATI_draw_buffers",
+            "advertise-ati-draw-buffers",
+            "APPGL_ADVERTISE_ATI_DRAW_BUFFERS",
+            true),
         // Default TRUE: transform feedback objects (Gen/Bind/Is/Delete, the
         // bind-while-active and delete-while-active errors), Pause/Resume with
         // the PAUSED / ACTIVE queries, and DrawTransformFeedback are core from

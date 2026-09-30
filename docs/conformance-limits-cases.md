@@ -20,7 +20,7 @@ Measured 2026-09-01. Test names are Piglit labels; the suite is given per row gr
 - [W03 — Tests that exclude themselves from a conformant implementation](#w03-tests-that-exclude-themselves-from-a-conformant-implementation) · 500 tests
 - [W05 — Sixty-four-bit integers in AppGL's own 32-bit emulation paths](#w05-sixty-four-bit-integers-in-appgl-s-own-32-bit-emulation-paths) · resolved
 - [W07 — Bindless samplers in the GLSL type system](#w07-bindless-samplers-in-the-glsl-type-system) · 50 tests
-- [W10 — Abandoned vendor assembly and register-combiner profiles](#w10-abandoned-vendor-assembly-and-register-combiner-profiles) · 47 tests
+- [W10 — Abandoned vendor assembly and register-combiner profiles](#w10-abandoned-vendor-assembly-and-register-combiner-profiles) · 44 tests
 - [W14 — Advertisement that is measurably net-negative](#w14-advertisement-that-is-measurably-net-negative) · 43 tests
 - [W15 — Features absent from every layer of the stack](#w15-features-absent-from-every-layer-of-the-stack) · 22 tests
 
@@ -1937,33 +1937,32 @@ spec@arb_bindless_texture@compiler@samplers@uniform-block-initializer.frag
 
 **Class:** software-gated  
 **Gate:** Four pre-shader-era programmable interfaces with zero API surface in the runtime and, for three of them, zero declared commands or enumerants in the registry at all. Nothing physical blocks any of them; each would need a complete front end, an instruction representation and a code generator built for a handful of rows.  
-**Tests affected:** 47
+**Tests affected:** 44
 
-This wall is deliberately distinguished from the tractable ARB assembly entry, and the distinction is the point. The core ARB vertex and fragment assembly languages are a real, buildable subsystem with a large row count behind them; they are tractable at very large effort. What is here is the tail that sits on top of that subsystem or beside it: the NV assembler profiles, the ARB fragment-program shadow profile, the ATI register-combiner API and the ATI draw-buffers extension that is itself gated on ARB assembly programs.
+This wall is deliberately distinguished from the tractable ARB assembly entry, and the distinction is the point. The core ARB vertex and fragment assembly languages are a real, buildable subsystem with a large row count behind them; they are tractable at very large effort. What is here is the tail that sits on top of that subsystem or beside it: the NV assembler profiles, the ARB fragment-program shadow profile and the ATI register-combiner API.
 
 The NV profiles and the shadow profile are pure grammar-and-semantics extensions declaring zero commands and zero enumerants. They add opcodes and options on top of a core assembler that does not exist yet, so they cannot be reached until that assembler lands and are additive tail work afterwards. The ATI register-combiner API is a different shape entirely: twelve entry points, a shader-object model, an instruction representation and a code generator, all absent, for twenty-four rows. Its operations lower trivially to MSL arithmetic, so there is no technical obstacle at all — the wall is cost against benefit, and that is how it should be stated in public rather than dressed up as a limitation.
 
 This is the wall most likely to be re-opened by an application need rather than by a conformance number. If a real target is measured calling any of these entry points, the arithmetic changes.
+
+**Correction to the earlier entry.** It also counted the ATI draw-buffers extension, whose three rows are not behind this wall. glDrawBuffersATI is an alias of glDrawBuffers and the extension is advertised; the rows also require ARB fragment programs, so what they wait for is the tractable ARB assembly entry, not anything here.
 
 **Evidence**
 
 - Registry: the NV vertex-program profiles and the ARB fragment-program shadow profile each declare zero commands and zero enumerants — they are pure profile strings
 - src/extensions/ExtensionRegistry.mm and src/extensions/ExtensionAdvertising.mm — none of the profile strings is present
 - Zero occurrences of the ARB assembly program magic or the assembly language identifiers across src and third_party
-- Catalog: 24 rows on the ATI fragment-shader string, 8 on the fragment-program shadow string, 3 on ATI draw buffers, and 12 rows in the NV assembler profile families
+- Catalog: 24 rows on the ATI fragment-shader string, 8 on the fragment-program shadow string and 12 rows in the NV assembler profile families
 
 **Re-opens when:** Re-open per sub-block and only after the core assembler exists: the NV profiles need vertex texturing opcodes, branching and the address stack; the shadow profile is downstream of ARB fragment program. Re-open the register-combiner API only if a live application target is measured calling one of its entry points.
 
 <details>
-<summary>All 47 affected tests</summary>
+<summary>All 44 affected tests</summary>
 
 
-*Piglit OpenGL — 39*
+*Piglit OpenGL — 36*
 
 ```
-spec@ati_draw_buffers@arbfp-no-index
-spec@ati_draw_buffers@arbfp-no-option
-spec@ati_draw_buffers@ati_draw_buffers-arbfp
 spec@ati_fragment_shader@ati_fragment_shader-api-alphafirst
 spec@ati_fragment_shader@ati_fragment_shader-api-gen
 spec@ati_fragment_shader@ati_fragment_shader-error01-genzero
