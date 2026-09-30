@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 30 Sep 2026 04:15:25 -0700
+Subject: [PATCH 37/37] Accept invariant on non-vertex pipeline inputs below
+ GLSL 4.60
+
+Desktop GLSL 4.20 through 4.50 list `invariant centroid in vec4 Color;`
+among the valid fragment-shader inputs (section 4.3.4) and say only
+outputs need be declared invariant (section 4.8.1); GLSL 4.60 is the
+first to make an invariant input an error (section 4.13). Apply the
+4.60 rule from 4.60 on: a non-vertex pipeline input may carry the
+keyword below that version, with no effect. Vertex inputs, uniforms,
+temporaries, struct members and ES stay errors as before.
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 4646373..6094cc8 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -11558,8 +11558,14 @@ void TParseContext::invariantCheck(const TSourceLoc& loc, const TQualifier& qual
+ 
+     bool pipeOut = qualifier.isPipeOutput();
+     bool pipeIn = qualifier.isPipeInput();
++    // Desktop GLSL 4.20 through 4.50 still list `invariant centroid in` among the
++    // fragment inputs (section 4.3.4); GLSL 4.60 is the first to make an invariant
++    // input an error (section 4.13). Before 4.60 a non-vertex input may carry the
++    // keyword; it has no effect on the input.
++    const bool inputMayBeInvariant = !isEsProfile() && version < 460 &&
++                                     pipeIn && language != EShLangVertex;
+     if ((version >= 300 && isEsProfile()) || (!isEsProfile() && version >= 420)) {
+-        if (! pipeOut)
++        if (! pipeOut && ! inputMayBeInvariant)
+             error(loc, "can only apply to an output", "invariant", "");
+     } else {
+         if ((language == EShLangVertex && pipeIn) || (! pipeOut && ! pipeIn))
+-- 
+2.50.1 (Apple Git-155)
+
