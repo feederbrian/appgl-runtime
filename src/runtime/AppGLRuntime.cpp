@@ -9100,6 +9100,308 @@ void APIENTRY glGetUniformdv(GLuint program, GLint location, GLdouble* params) {
     }
 }
 
+// GL_ARB_gpu_shader_int64: 64-bit integer uniforms, stored as set and read back exactly.
+void APIENTRY glUniform1i64ARB(GLint location, GLint64 x) {
+    auto* context = requireCurrentContext("glUniform1i64ARB");
+    if (context == nullptr) return;
+    GLint64 v[1] = {x};
+    if (context->setUniformInt64(location, true, 1, 1, v)) {
+        markProgramFunction(FunctionId::glUniform1i64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform1i64ARB", location);
+    }
+}
+void APIENTRY glUniform1i64vARB(GLint location, GLsizei count, const GLint64 *value) {
+    auto* context = requireCurrentContext("glUniform1i64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64(location, true, 1, count, value)) {
+        markProgramFunction(FunctionId::glUniform1i64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform1i64vARB", location);
+    }
+}
+void APIENTRY glUniform2i64ARB(GLint location, GLint64 x, GLint64 y) {
+    auto* context = requireCurrentContext("glUniform2i64ARB");
+    if (context == nullptr) return;
+    GLint64 v[2] = {x, y};
+    if (context->setUniformInt64(location, true, 2, 1, v)) {
+        markProgramFunction(FunctionId::glUniform2i64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform2i64ARB", location);
+    }
+}
+void APIENTRY glUniform2i64vARB(GLint location, GLsizei count, const GLint64 *value) {
+    auto* context = requireCurrentContext("glUniform2i64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64(location, true, 2, count, value)) {
+        markProgramFunction(FunctionId::glUniform2i64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform2i64vARB", location);
+    }
+}
+void APIENTRY glUniform3i64ARB(GLint location, GLint64 x, GLint64 y, GLint64 z) {
+    auto* context = requireCurrentContext("glUniform3i64ARB");
+    if (context == nullptr) return;
+    GLint64 v[3] = {x, y, z};
+    if (context->setUniformInt64(location, true, 3, 1, v)) {
+        markProgramFunction(FunctionId::glUniform3i64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform3i64ARB", location);
+    }
+}
+void APIENTRY glUniform3i64vARB(GLint location, GLsizei count, const GLint64 *value) {
+    auto* context = requireCurrentContext("glUniform3i64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64(location, true, 3, count, value)) {
+        markProgramFunction(FunctionId::glUniform3i64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform3i64vARB", location);
+    }
+}
+void APIENTRY glUniform4i64ARB(GLint location, GLint64 x, GLint64 y, GLint64 z, GLint64 w) {
+    auto* context = requireCurrentContext("glUniform4i64ARB");
+    if (context == nullptr) return;
+    GLint64 v[4] = {x, y, z, w};
+    if (context->setUniformInt64(location, true, 4, 1, v)) {
+        markProgramFunction(FunctionId::glUniform4i64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform4i64ARB", location);
+    }
+}
+void APIENTRY glUniform4i64vARB(GLint location, GLsizei count, const GLint64 *value) {
+    auto* context = requireCurrentContext("glUniform4i64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64(location, true, 4, count, value)) {
+        markProgramFunction(FunctionId::glUniform4i64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform4i64vARB", location);
+    }
+}
+void APIENTRY glUniform1ui64ARB(GLint location, GLuint64 x) {
+    auto* context = requireCurrentContext("glUniform1ui64ARB");
+    if (context == nullptr) return;
+    GLuint64 v[1] = {x};
+    if (context->setUniformInt64(location, false, 1, 1, v)) {
+        markProgramFunction(FunctionId::glUniform1ui64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform1ui64ARB", location);
+    }
+}
+void APIENTRY glUniform1ui64vARB(GLint location, GLsizei count, const GLuint64 *value) {
+    auto* context = requireCurrentContext("glUniform1ui64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64(location, false, 1, count, value)) {
+        markProgramFunction(FunctionId::glUniform1ui64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform1ui64vARB", location);
+    }
+}
+void APIENTRY glUniform2ui64ARB(GLint location, GLuint64 x, GLuint64 y) {
+    auto* context = requireCurrentContext("glUniform2ui64ARB");
+    if (context == nullptr) return;
+    GLuint64 v[2] = {x, y};
+    if (context->setUniformInt64(location, false, 2, 1, v)) {
+        markProgramFunction(FunctionId::glUniform2ui64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform2ui64ARB", location);
+    }
+}
+void APIENTRY glUniform2ui64vARB(GLint location, GLsizei count, const GLuint64 *value) {
+    auto* context = requireCurrentContext("glUniform2ui64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64(location, false, 2, count, value)) {
+        markProgramFunction(FunctionId::glUniform2ui64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform2ui64vARB", location);
+    }
+}
+void APIENTRY glUniform3ui64ARB(GLint location, GLuint64 x, GLuint64 y, GLuint64 z) {
+    auto* context = requireCurrentContext("glUniform3ui64ARB");
+    if (context == nullptr) return;
+    GLuint64 v[3] = {x, y, z};
+    if (context->setUniformInt64(location, false, 3, 1, v)) {
+        markProgramFunction(FunctionId::glUniform3ui64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform3ui64ARB", location);
+    }
+}
+void APIENTRY glUniform3ui64vARB(GLint location, GLsizei count, const GLuint64 *value) {
+    auto* context = requireCurrentContext("glUniform3ui64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64(location, false, 3, count, value)) {
+        markProgramFunction(FunctionId::glUniform3ui64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform3ui64vARB", location);
+    }
+}
+void APIENTRY glUniform4ui64ARB(GLint location, GLuint64 x, GLuint64 y, GLuint64 z, GLuint64 w) {
+    auto* context = requireCurrentContext("glUniform4ui64ARB");
+    if (context == nullptr) return;
+    GLuint64 v[4] = {x, y, z, w};
+    if (context->setUniformInt64(location, false, 4, 1, v)) {
+        markProgramFunction(FunctionId::glUniform4ui64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform4ui64ARB", location);
+    }
+}
+void APIENTRY glUniform4ui64vARB(GLint location, GLsizei count, const GLuint64 *value) {
+    auto* context = requireCurrentContext("glUniform4ui64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64(location, false, 4, count, value)) {
+        markProgramFunction(FunctionId::glUniform4ui64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glUniform4ui64vARB", location);
+    }
+}
+void APIENTRY glProgramUniform1i64ARB(GLuint program, GLint location, GLint64 x) {
+    auto* context = requireCurrentContext("glProgramUniform1i64ARB");
+    if (context == nullptr) return;
+    GLint64 v[1] = {x};
+    if (context->setUniformInt64ForProgram(program, location, true, 1, 1, v)) {
+        markProgramFunction(FunctionId::glProgramUniform1i64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform1i64ARB", location);
+    }
+}
+void APIENTRY glProgramUniform1i64vARB(GLuint program, GLint location, GLsizei count, const GLint64 *value) {
+    auto* context = requireCurrentContext("glProgramUniform1i64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64ForProgram(program, location, true, 1, count, value)) {
+        markProgramFunction(FunctionId::glProgramUniform1i64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform1i64vARB", location);
+    }
+}
+void APIENTRY glProgramUniform2i64ARB(GLuint program, GLint location, GLint64 x, GLint64 y) {
+    auto* context = requireCurrentContext("glProgramUniform2i64ARB");
+    if (context == nullptr) return;
+    GLint64 v[2] = {x, y};
+    if (context->setUniformInt64ForProgram(program, location, true, 2, 1, v)) {
+        markProgramFunction(FunctionId::glProgramUniform2i64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform2i64ARB", location);
+    }
+}
+void APIENTRY glProgramUniform2i64vARB(GLuint program, GLint location, GLsizei count, const GLint64 *value) {
+    auto* context = requireCurrentContext("glProgramUniform2i64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64ForProgram(program, location, true, 2, count, value)) {
+        markProgramFunction(FunctionId::glProgramUniform2i64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform2i64vARB", location);
+    }
+}
+void APIENTRY glProgramUniform3i64ARB(GLuint program, GLint location, GLint64 x, GLint64 y, GLint64 z) {
+    auto* context = requireCurrentContext("glProgramUniform3i64ARB");
+    if (context == nullptr) return;
+    GLint64 v[3] = {x, y, z};
+    if (context->setUniformInt64ForProgram(program, location, true, 3, 1, v)) {
+        markProgramFunction(FunctionId::glProgramUniform3i64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform3i64ARB", location);
+    }
+}
+void APIENTRY glProgramUniform3i64vARB(GLuint program, GLint location, GLsizei count, const GLint64 *value) {
+    auto* context = requireCurrentContext("glProgramUniform3i64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64ForProgram(program, location, true, 3, count, value)) {
+        markProgramFunction(FunctionId::glProgramUniform3i64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform3i64vARB", location);
+    }
+}
+void APIENTRY glProgramUniform4i64ARB(GLuint program, GLint location, GLint64 x, GLint64 y, GLint64 z, GLint64 w) {
+    auto* context = requireCurrentContext("glProgramUniform4i64ARB");
+    if (context == nullptr) return;
+    GLint64 v[4] = {x, y, z, w};
+    if (context->setUniformInt64ForProgram(program, location, true, 4, 1, v)) {
+        markProgramFunction(FunctionId::glProgramUniform4i64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform4i64ARB", location);
+    }
+}
+void APIENTRY glProgramUniform4i64vARB(GLuint program, GLint location, GLsizei count, const GLint64 *value) {
+    auto* context = requireCurrentContext("glProgramUniform4i64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64ForProgram(program, location, true, 4, count, value)) {
+        markProgramFunction(FunctionId::glProgramUniform4i64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform4i64vARB", location);
+    }
+}
+void APIENTRY glProgramUniform1ui64ARB(GLuint program, GLint location, GLuint64 x) {
+    auto* context = requireCurrentContext("glProgramUniform1ui64ARB");
+    if (context == nullptr) return;
+    GLuint64 v[1] = {x};
+    if (context->setUniformInt64ForProgram(program, location, false, 1, 1, v)) {
+        markProgramFunction(FunctionId::glProgramUniform1ui64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform1ui64ARB", location);
+    }
+}
+void APIENTRY glProgramUniform1ui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64 *value) {
+    auto* context = requireCurrentContext("glProgramUniform1ui64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64ForProgram(program, location, false, 1, count, value)) {
+        markProgramFunction(FunctionId::glProgramUniform1ui64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform1ui64vARB", location);
+    }
+}
+void APIENTRY glProgramUniform2ui64ARB(GLuint program, GLint location, GLuint64 x, GLuint64 y) {
+    auto* context = requireCurrentContext("glProgramUniform2ui64ARB");
+    if (context == nullptr) return;
+    GLuint64 v[2] = {x, y};
+    if (context->setUniformInt64ForProgram(program, location, false, 2, 1, v)) {
+        markProgramFunction(FunctionId::glProgramUniform2ui64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform2ui64ARB", location);
+    }
+}
+void APIENTRY glProgramUniform2ui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64 *value) {
+    auto* context = requireCurrentContext("glProgramUniform2ui64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64ForProgram(program, location, false, 2, count, value)) {
+        markProgramFunction(FunctionId::glProgramUniform2ui64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform2ui64vARB", location);
+    }
+}
+void APIENTRY glProgramUniform3ui64ARB(GLuint program, GLint location, GLuint64 x, GLuint64 y, GLuint64 z) {
+    auto* context = requireCurrentContext("glProgramUniform3ui64ARB");
+    if (context == nullptr) return;
+    GLuint64 v[3] = {x, y, z};
+    if (context->setUniformInt64ForProgram(program, location, false, 3, 1, v)) {
+        markProgramFunction(FunctionId::glProgramUniform3ui64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform3ui64ARB", location);
+    }
+}
+void APIENTRY glProgramUniform3ui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64 *value) {
+    auto* context = requireCurrentContext("glProgramUniform3ui64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64ForProgram(program, location, false, 3, count, value)) {
+        markProgramFunction(FunctionId::glProgramUniform3ui64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform3ui64vARB", location);
+    }
+}
+void APIENTRY glProgramUniform4ui64ARB(GLuint program, GLint location, GLuint64 x, GLuint64 y, GLuint64 z, GLuint64 w) {
+    auto* context = requireCurrentContext("glProgramUniform4ui64ARB");
+    if (context == nullptr) return;
+    GLuint64 v[4] = {x, y, z, w};
+    if (context->setUniformInt64ForProgram(program, location, false, 4, 1, v)) {
+        markProgramFunction(FunctionId::glProgramUniform4ui64ARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform4ui64ARB", location);
+    }
+}
+void APIENTRY glProgramUniform4ui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64 *value) {
+    auto* context = requireCurrentContext("glProgramUniform4ui64vARB");
+    if (context == nullptr) return;
+    if (context->setUniformInt64ForProgram(program, location, false, 4, count, value)) {
+        markProgramFunction(FunctionId::glProgramUniform4ui64vARB, "64-bit integer uniforms are live.");
+        traceUniform("glProgramUniform4ui64vARB", location);
+    }
+}
+void APIENTRY glGetUniformi64vARB(GLuint program, GLint location, GLint64 *params) {
+    auto* context = requireCurrentContext("glGetUniformi64vARB");
+    if (context == nullptr) return;
+    if (context->getUniformInt64(program, location, true, params)) {
+        markProgramFunction(FunctionId::glGetUniformi64vARB, "64-bit integer uniform readback is live.");
+    }
+}
+void APIENTRY glGetUniformui64vARB(GLuint program, GLint location, GLuint64 *params) {
+    auto* context = requireCurrentContext("glGetUniformui64vARB");
+    if (context == nullptr) return;
+    if (context->getUniformInt64(program, location, false, params)) {
+        markProgramFunction(FunctionId::glGetUniformui64vARB, "64-bit integer uniform readback is live.");
+    }
+}
+void APIENTRY glGetnUniformi64vARB(GLuint program, GLint location, GLsizei bufSize, GLint64 *params) {
+    auto* context = requireCurrentContext("glGetnUniformi64vARB");
+    if (context == nullptr) return;
+    if (context->getnUniformInt64(program, location, bufSize, true, params)) {
+        markProgramFunction(FunctionId::glGetnUniformi64vARB, "64-bit integer uniform readback is live.");
+    }
+}
+void APIENTRY glGetnUniformui64vARB(GLuint program, GLint location, GLsizei bufSize, GLuint64 *params) {
+    auto* context = requireCurrentContext("glGetnUniformui64vARB");
+    if (context == nullptr) return;
+    if (context->getnUniformInt64(program, location, bufSize, false, params)) {
+        markProgramFunction(FunctionId::glGetnUniformui64vARB, "64-bit integer uniform readback is live.");
+    }
+}
+
 void APIENTRY glUniform1d(GLint location, GLdouble x) {
     auto* context = requireCurrentContext("glUniform1d");
     if (context == nullptr) return;

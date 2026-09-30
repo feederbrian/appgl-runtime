@@ -66,6 +66,14 @@ const std::unordered_map<std::string, TypeEntry>& typeTable() {
         {"dvec2", {GL_DOUBLE_VEC2, 2, "dvec2"}},
         {"dvec3", {GL_DOUBLE_VEC3, 3, "dvec3"}},
         {"dvec4", {GL_DOUBLE_VEC4, 4, "dvec4"}},
+        {"int64_t", {GL_INT64_ARB, 1, "int64_t"}},
+        {"i64vec2", {GL_INT64_VEC2_ARB, 2, "i64vec2"}},
+        {"i64vec3", {GL_INT64_VEC3_ARB, 3, "i64vec3"}},
+        {"i64vec4", {GL_INT64_VEC4_ARB, 4, "i64vec4"}},
+        {"uint64_t", {GL_UNSIGNED_INT64_ARB, 1, "uint64_t"}},
+        {"u64vec2", {GL_UNSIGNED_INT64_VEC2_ARB, 2, "u64vec2"}},
+        {"u64vec3", {GL_UNSIGNED_INT64_VEC3_ARB, 3, "u64vec3"}},
+        {"u64vec4", {GL_UNSIGNED_INT64_VEC4_ARB, 4, "u64vec4"}},
         // Float sampler types.
         {"sampler1D", {GL_SAMPLER_1D, 1, "sampler1D"}},
         {"sampler2D", {GL_SAMPLER_2D, 1, "sampler2D"}},
@@ -468,6 +476,10 @@ UniformScalarKind scalarKindForType(GLenum type) {
         case GL_UNSIGNED_INT_VEC2:
         case GL_UNSIGNED_INT_VEC3:
         case GL_UNSIGNED_INT_VEC4:
+        case GL_UNSIGNED_INT64_ARB:
+        case GL_UNSIGNED_INT64_VEC2_ARB:
+        case GL_UNSIGNED_INT64_VEC3_ARB:
+        case GL_UNSIGNED_INT64_VEC4_ARB:
             return UniformScalarKind::UInt;
         default:
             // GL_INT*, GL_BOOL*, all sampler types.

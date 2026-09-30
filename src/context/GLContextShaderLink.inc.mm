@@ -3064,6 +3064,13 @@ bool GLContext::linkProgram(GLuint program) {
                         value.uints.assign(componentCount, 0u);
                     }
                     break;
+                case GL_INT64_ARB: case GL_INT64_VEC2_ARB: case GL_INT64_VEC3_ARB: case GL_INT64_VEC4_ARB:
+                    value.int64s.assign(componentCount, 0);
+                    break;
+                case GL_UNSIGNED_INT64_ARB: case GL_UNSIGNED_INT64_VEC2_ARB:
+                case GL_UNSIGNED_INT64_VEC3_ARB: case GL_UNSIGNED_INT64_VEC4_ARB:
+                    value.uint64s.assign(componentCount, 0u);
+                    break;
                 case GL_DOUBLE:
                 case GL_DOUBLE_VEC2:
                 case GL_DOUBLE_VEC3:
@@ -3547,12 +3554,15 @@ bool GLContext::linkProgram(GLuint program) {
                     return 1;
                 case GL_FLOAT_VEC2: case GL_INT_VEC2: case GL_UNSIGNED_INT_VEC2:
                 case GL_BOOL_VEC2: case GL_DOUBLE_VEC2:
+                case GL_INT64_VEC2_ARB: case GL_UNSIGNED_INT64_VEC2_ARB:
                     return 2;
                 case GL_FLOAT_VEC3: case GL_INT_VEC3: case GL_UNSIGNED_INT_VEC3:
                 case GL_BOOL_VEC3: case GL_DOUBLE_VEC3:
+                case GL_INT64_VEC3_ARB: case GL_UNSIGNED_INT64_VEC3_ARB:
                     return 3;
                 case GL_FLOAT_VEC4: case GL_INT_VEC4: case GL_UNSIGNED_INT_VEC4:
                 case GL_BOOL_VEC4: case GL_DOUBLE_VEC4:
+                case GL_INT64_VEC4_ARB: case GL_UNSIGNED_INT64_VEC4_ARB:
                     return 4;
                 case GL_FLOAT_MAT2: case GL_DOUBLE_MAT2:   return 4;
                 case GL_FLOAT_MAT3: case GL_DOUBLE_MAT3:   return 9;
@@ -3666,6 +3676,14 @@ bool GLContext::linkProgram(GLuint program) {
                 if (k == "dvec2") return GL_DOUBLE_VEC2;
                 if (k == "dvec3") return GL_DOUBLE_VEC3;
                 if (k == "dvec4") return GL_DOUBLE_VEC4;
+                if (k == "int64_t") return GL_INT64_ARB;
+                if (k == "i64vec2") return GL_INT64_VEC2_ARB;
+                if (k == "i64vec3") return GL_INT64_VEC3_ARB;
+                if (k == "i64vec4") return GL_INT64_VEC4_ARB;
+                if (k == "uint64_t") return GL_UNSIGNED_INT64_ARB;
+                if (k == "u64vec2") return GL_UNSIGNED_INT64_VEC2_ARB;
+                if (k == "u64vec3") return GL_UNSIGNED_INT64_VEC3_ARB;
+                if (k == "u64vec4") return GL_UNSIGNED_INT64_VEC4_ARB;
                 if (k == "mat2" || k == "mat2x2") return GL_FLOAT_MAT2;
                 if (k == "mat3" || k == "mat3x3") return GL_FLOAT_MAT3;
                 if (k == "mat4" || k == "mat4x4") return GL_FLOAT_MAT4;
@@ -12877,6 +12895,14 @@ bool GLContext::linkProgram(GLuint program) {
                     case GL_UNSIGNED_INT: case GL_UNSIGNED_INT_VEC2:
                     case GL_UNSIGNED_INT_VEC3: case GL_UNSIGNED_INT_VEC4:
                         value.uints.assign(cnt, 0u);
+                        break;
+                    case GL_INT64_ARB: case GL_INT64_VEC2_ARB:
+                    case GL_INT64_VEC3_ARB: case GL_INT64_VEC4_ARB:
+                        value.int64s.assign(cnt, 0);
+                        break;
+                    case GL_UNSIGNED_INT64_ARB: case GL_UNSIGNED_INT64_VEC2_ARB:
+                    case GL_UNSIGNED_INT64_VEC3_ARB: case GL_UNSIGNED_INT64_VEC4_ARB:
+                        value.uint64s.assign(cnt, 0u);
                         break;
                     case GL_DOUBLE: case GL_DOUBLE_VEC2:
                     case GL_DOUBLE_VEC3: case GL_DOUBLE_VEC4:

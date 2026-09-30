@@ -460,6 +460,12 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-occlusion-query2",
             "APPGL_ADVERTISE_ARB_OCCLUSION_QUERY2",
             true),
+        // Default OFF until every row the name makes runnable passes: the uniform
+        // lane, the front end and the varying transport land first.
+        resolveAdvertisingFlag(
+            "GL_ARB_gpu_shader_int64",
+            "advertise-arb-gpu-shader-int64",
+            "APPGL_ADVERTISE_ARB_GPU_SHADER_INT64"),
     }};
     return snapshot;
 }

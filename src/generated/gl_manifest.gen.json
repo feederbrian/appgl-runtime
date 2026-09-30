@@ -6144,6 +6144,330 @@
       "firstPassingTestId": "",
       "firstPassingBenchmarkId": "",
       "notes": ""
+    },
+    {
+      "name": "glUniform1i64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniform1i64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniform2i64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniform2i64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniform3i64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniform3i64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniform4i64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniform4i64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniform1ui64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniform1ui64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniform2ui64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniform2ui64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniform3ui64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniform3ui64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniform4ui64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniform4ui64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform1i64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform1i64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform2i64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform2i64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform3i64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform3i64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform4i64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform4i64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform1ui64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform1ui64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform2ui64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform2ui64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform3ui64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform3ui64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform4ui64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniform4ui64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetUniformi64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetUniformui64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetnUniformi64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetnUniformui64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_gpu_shader_int64",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
     }
   ]
 }

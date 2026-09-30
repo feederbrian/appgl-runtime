@@ -8805,6 +8805,21 @@ void GLContext::callListCompat(GLuint list) {
                                  command.count,
                                  command.uniformDoubles.data());
                 break;
+            case Impl::DisplayListCommand::Kind::UniformInt64:
+                setUniformInt64(command.location,
+                                command.uniformSigned64,
+                                command.vectorSize,
+                                command.count,
+                                command.uniformWords64.data());
+                break;
+            case Impl::DisplayListCommand::Kind::ProgramUniformInt64:
+                setUniformInt64ForProgram(command.program,
+                                          command.location,
+                                          command.uniformSigned64,
+                                          command.vectorSize,
+                                          command.count,
+                                          command.uniformWords64.data());
+                break;
             case Impl::DisplayListCommand::Kind::UniformDoubleMatrix:
                 setUniformDoubleMatrix(command.location,
                                        command.rows,
@@ -9292,6 +9307,56 @@ bool GLContext::recordDisplayListUniformDouble(GLint location,
         static_cast<std::size_t>(vectorSize) *
         static_cast<std::size_t>(std::max<GLsizei>(count, 1));
     command.uniformDoubles.assign(values, values + elementCount);
+    impl_->displayLists.compileCommands.push_back(std::move(command));
+    return !impl_->displayLists.compileAndExecute;
+}
+
+bool GLContext::recordDisplayListUniformInt64(GLint location,
+                                              bool isSigned,
+                                              GLint vectorSize,
+                                              GLsizei count,
+                                              const void* values) {
+    if (!impl_->displayLists.compiling || impl_->displayLists.replaying) {
+        return false;
+    }
+
+    Impl::DisplayListCommand command;
+    command.kind = Impl::DisplayListCommand::Kind::UniformInt64;
+    command.location = location;
+    command.vectorSize = vectorSize;
+    command.count = count;
+    command.uniformSigned64 = isSigned;
+    const auto elementCount =
+        static_cast<std::size_t>(vectorSize) *
+        static_cast<std::size_t>(std::max<GLsizei>(count, 1));
+    const auto* words = static_cast<const std::uint64_t*>(values);
+    command.uniformWords64.assign(words, words + elementCount);
+    impl_->displayLists.compileCommands.push_back(std::move(command));
+    return !impl_->displayLists.compileAndExecute;
+}
+
+bool GLContext::recordDisplayListProgramUniformInt64(GLuint program,
+                                                     GLint location,
+                                                     bool isSigned,
+                                                     GLint vectorSize,
+                                                     GLsizei count,
+                                                     const void* values) {
+    if (!impl_->displayLists.compiling || impl_->displayLists.replaying) {
+        return false;
+    }
+
+    Impl::DisplayListCommand command;
+    command.kind = Impl::DisplayListCommand::Kind::ProgramUniformInt64;
+    command.program = program;
+    command.location = location;
+    command.vectorSize = vectorSize;
+    command.count = count;
+    command.uniformSigned64 = isSigned;
+    const auto elementCount =
+        static_cast<std::size_t>(vectorSize) *
+        static_cast<std::size_t>(std::max<GLsizei>(count, 1));
+    const auto* words = static_cast<const std::uint64_t*>(values);
+    command.uniformWords64.assign(words, words + elementCount);
     impl_->displayLists.compileCommands.push_back(std::move(command));
     return !impl_->displayLists.compileAndExecute;
 }

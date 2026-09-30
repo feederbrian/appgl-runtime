@@ -305,6 +305,7 @@ static void writeBoolUniformValues(GLProgramUniformValue& slot,
 }
 
 static GLint doubleUniformVectorWidth(GLenum type);
+static GLint int64UniformVectorWidth(GLenum type, bool* isSigned = nullptr);
 static bool doubleUniformMatrixShape(GLenum type, GLint& cols, GLint& rows);
 
 bool GLContext::setUniformScalarVector(GLint location, UniformElementType element, GLint vectorSize, GLsizei count, const void* values) {
@@ -362,7 +363,8 @@ bool GLContext::setUniformScalarVector(GLint location, UniformElementType elemen
         GLint dcols = 0;
         GLint drows = 0;
         if (doubleUniformVectorWidth(ref.type) != 0 ||
-            doubleUniformMatrixShape(ref.type, dcols, drows)) {
+            doubleUniformMatrixShape(ref.type, dcols, drows) ||
+            int64UniformVectorWidth(ref.type) != 0) {
             pushError(GL_INVALID_OPERATION);
             return false;
         }
@@ -475,7 +477,8 @@ bool GLContext::setUniformMatrix(GLint location, GLint rows, GLint cols, GLsizei
         GLint dcols = 0;
         GLint drows = 0;
         if (doubleUniformVectorWidth(ref.type) != 0 ||
-            doubleUniformMatrixShape(ref.type, dcols, drows)) {
+            doubleUniformMatrixShape(ref.type, dcols, drows) ||
+            int64UniformVectorWidth(ref.type) != 0) {
             pushError(GL_INVALID_OPERATION);
             return false;
         }
@@ -591,6 +594,50 @@ static bool uniformWriteCountFits(const UniformSlotRef& ref, GLsizei count) {
     return count <= remaining;
 }
 
+// GL_ARB_gpu_shader_int64: the eight 64-bit integer uniform types, their width and signedness.
+static GLint int64UniformVectorWidth(GLenum type, bool* isSigned) {
+    switch (type) {
+        case GL_INT64_ARB:               if (isSigned) *isSigned = true;  return 1;
+        case GL_INT64_VEC2_ARB:          if (isSigned) *isSigned = true;  return 2;
+        case GL_INT64_VEC3_ARB:          if (isSigned) *isSigned = true;  return 3;
+        case GL_INT64_VEC4_ARB:          if (isSigned) *isSigned = true;  return 4;
+        case GL_UNSIGNED_INT64_ARB:      if (isSigned) *isSigned = false; return 1;
+        case GL_UNSIGNED_INT64_VEC2_ARB: if (isSigned) *isSigned = false; return 2;
+        case GL_UNSIGNED_INT64_VEC3_ARB: if (isSigned) *isSigned = false; return 3;
+        case GL_UNSIGNED_INT64_VEC4_ARB: if (isSigned) *isSigned = false; return 4;
+        default: return 0;
+    }
+}
+
+static void writeInt64UniformSlot(GLProgramUniformValue& slot,
+                                  GLint arraySize,
+                                  GLint elementIndex,
+                                  GLint vectorSize,
+                                  GLsizei count,
+                                  bool isSigned,
+                                  const void* values) {
+    const GLint remaining = std::max<GLint>(arraySize - elementIndex, 1);
+    const GLsizei effCount = std::min<GLsizei>(std::max<GLsizei>(count, 1), remaining);
+    const std::size_t components = static_cast<std::size_t>(vectorSize);
+    const std::size_t writeCount = components * static_cast<std::size_t>(effCount);
+    const std::size_t fullCount = components * static_cast<std::size_t>(std::max<GLint>(arraySize, 1));
+    const std::size_t writeOffset = components * static_cast<std::size_t>(elementIndex);
+    if (isSigned) {
+        if (slot.int64s.size() < fullCount) slot.int64s.resize(fullCount, 0);
+        std::memcpy(slot.int64s.data() + writeOffset, values, writeCount * sizeof(std::int64_t));
+        slot.uint64s.clear();
+    } else {
+        if (slot.uint64s.size() < fullCount) slot.uint64s.resize(fullCount, 0u);
+        std::memcpy(slot.uint64s.data() + writeOffset, values, writeCount * sizeof(std::uint64_t));
+        slot.int64s.clear();
+    }
+    slot.floats.clear();
+    slot.ints.clear();
+    slot.uints.clear();
+    slot.doubles.clear();
+    slot.df64TransportWords.clear();
+}
+
 static void writeDoubleUniformSlot(GLProgramUniformValue& slot,
                                    GLint arraySize,
                                    GLint elementIndex,
@@ -669,6 +716,53 @@ bool GLContext::setUniformDouble(GLint location, GLint vectorSize, GLsizei count
                            vectorSize,
                            count,
                            values);
+    object->markUniformsDirty();
+    return true;
+}
+
+bool GLContext::setUniformInt64(GLint location, bool isSigned, GLint vectorSize, GLsizei count, const void* values) {
+    if (!validateUniformLocationCompat(this, location)) {
+        return false;
+    }
+    if (location == -1) {
+        return true;
+    }
+    if (count < 0 || vectorSize < 1 || vectorSize > 4 || values == nullptr) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
+    GLuint currentProgram = impl_->state->currentProgram();
+    if (currentProgram == 0) {
+        const GLuint pipelineName = impl_->state->currentProgramPipeline();
+        if (pipelineName != 0) {
+            GLProgramPipelineObject* ppo = impl_->objects->programPipelines().get(pipelineName);
+            if (ppo != nullptr) currentProgram = ppo->activeShaderProgram;
+        }
+    }
+    GLProgramObject* object = impl_->objects->programs().get(currentProgram);
+    if (object == nullptr) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    UniformSlotRef ref = resolveUniformSlot(object, *impl_->objects, location);
+    if (ref.inactiveExplicitNoop) {
+        return true;
+    }
+    if (ref.slot == nullptr) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    bool declaredSigned = false;
+    if (int64UniformVectorWidth(ref.type, &declaredSigned) != vectorSize ||
+        declaredSigned != isSigned ||
+        !uniformWriteCountFits(ref, count)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    if (recordDisplayListUniformInt64(location, isSigned, vectorSize, count, values)) {
+        return true;
+    }
+    writeInt64UniformSlot(*ref.slot, ref.arraySize, ref.elementIndex, vectorSize, count, isSigned, values);
     object->markUniformsDirty();
     return true;
 }
@@ -816,7 +910,8 @@ bool GLContext::setUniformScalarVectorForProgram(GLuint program, GLint location,
         GLint dcols = 0;
         GLint drows = 0;
         if (doubleUniformVectorWidth(ref.type) != 0 ||
-            doubleUniformMatrixShape(ref.type, dcols, drows)) {
+            doubleUniformMatrixShape(ref.type, dcols, drows) ||
+            int64UniformVectorWidth(ref.type) != 0) {
             pushError(GL_INVALID_OPERATION);
             return false;
         }
@@ -896,7 +991,8 @@ bool GLContext::setUniformMatrixForProgram(GLuint program, GLint location, GLint
         GLint dcols = 0;
         GLint drows = 0;
         if (doubleUniformVectorWidth(ref.type) != 0 ||
-            doubleUniformMatrixShape(ref.type, dcols, drows)) {
+            doubleUniformMatrixShape(ref.type, dcols, drows) ||
+            int64UniformVectorWidth(ref.type) != 0) {
             pushError(GL_INVALID_OPERATION);
             return false;
         }
@@ -976,6 +1072,30 @@ bool GLContext::setUniformDoubleForProgram(GLuint program, GLint location, GLint
                            vectorSize,
                            count,
                            values);
+    object->markUniformsDirty();
+    return true;
+}
+
+bool GLContext::setUniformInt64ForProgram(GLuint program, GLint location, bool isSigned, GLint vectorSize, GLsizei count, const void* values) {
+    GLProgramObject* object = validateProgramUniformTarget(program);
+    if (object == nullptr) return false;
+    if (!validateUniformLocationCompat(this, location)) return false;
+    if (location == -1) return true;
+    if (count < 0 || vectorSize < 1 || vectorSize > 4 || values == nullptr) { pushError(GL_INVALID_VALUE); return false; }
+    UniformSlotRef ref = resolveUniformSlot(object, *impl_->objects, location);
+    if (ref.inactiveExplicitNoop) return true;
+    if (ref.slot == nullptr) { pushError(GL_INVALID_OPERATION); return false; }
+    bool declaredSigned = false;
+    if (int64UniformVectorWidth(ref.type, &declaredSigned) != vectorSize ||
+        declaredSigned != isSigned ||
+        !uniformWriteCountFits(ref, count)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    if (recordDisplayListProgramUniformInt64(program, location, isSigned, vectorSize, count, values)) {
+        return true;
+    }
+    writeInt64UniformSlot(*ref.slot, ref.arraySize, ref.elementIndex, vectorSize, count, isSigned, values);
     object->markUniformsDirty();
     return true;
 }
@@ -1078,6 +1198,71 @@ bool GLContext::getUniformdv(GLuint program, GLint location, GLdouble* params) {
         }
     }
     return true;
+}
+
+bool GLContext::getUniformInt64(GLuint program, GLint location, bool isSigned, void* params) {
+    if (params == nullptr) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
+    if (impl_->objects->shaders().get(program) != nullptr) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    GLProgramObject* object = impl_->objects->programs().get(program);
+    if (object == nullptr) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
+    UniformSlotRef ref = resolveUniformSlot(object, *impl_->objects, location);
+    if (ref.slot == nullptr) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    GLProgramUniformValue* value = ref.slot;
+    const std::size_t components = uniformTypeComponentCount(ref.type ? ref.type : value->type);
+    const std::size_t offset = static_cast<std::size_t>(ref.elementIndex) * components;
+    // The lane of the declared type first; a value set through a narrower command is widened.
+    auto avail = [&](std::size_t size) -> std::size_t { return size > offset ? std::min(components, size - offset) : 0; };
+    std::uint64_t out[4] = {0u, 0u, 0u, 0u};
+    if (!value->int64s.empty()) {
+        for (std::size_t i = 0, n = avail(value->int64s.size()); i < n; ++i) out[i] = static_cast<std::uint64_t>(value->int64s[offset + i]);
+    } else if (!value->uint64s.empty()) {
+        for (std::size_t i = 0, n = avail(value->uint64s.size()); i < n; ++i) out[i] = value->uint64s[offset + i];
+    } else if (!value->doubles.empty()) {
+        for (std::size_t i = 0, n = avail(value->doubles.size()); i < n; ++i)
+            out[i] = isSigned ? static_cast<std::uint64_t>(static_cast<std::int64_t>(value->doubles[offset + i]))
+                              : static_cast<std::uint64_t>(value->doubles[offset + i]);
+    } else if (!value->ints.empty()) {
+        for (std::size_t i = 0, n = avail(value->ints.size()); i < n; ++i) out[i] = static_cast<std::uint64_t>(static_cast<std::int64_t>(value->ints[offset + i]));
+    } else if (!value->uints.empty()) {
+        for (std::size_t i = 0, n = avail(value->uints.size()); i < n; ++i) out[i] = value->uints[offset + i];
+    } else if (!value->floats.empty()) {
+        for (std::size_t i = 0, n = avail(value->floats.size()); i < n; ++i)
+            out[i] = isSigned ? static_cast<std::uint64_t>(static_cast<std::int64_t>(value->floats[offset + i]))
+                              : static_cast<std::uint64_t>(value->floats[offset + i]);
+    }
+    std::memcpy(params, out, std::min<std::size_t>(components, 4u) * sizeof(std::uint64_t));
+    return true;
+}
+
+bool GLContext::getnUniformInt64(GLuint program, GLint location, GLsizei bufSize, bool isSigned, void* params) {
+    if (params == nullptr || bufSize < 0) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
+    GLProgramObject* object = impl_->objects->programs().get(program);
+    if (object != nullptr) {
+        UniformSlotRef ref = resolveUniformSlot(object, *impl_->objects, location);
+        if (ref.slot != nullptr) {
+            const std::size_t components = uniformTypeComponentCount(ref.type ? ref.type : ref.slot->type);
+            if (static_cast<std::size_t>(bufSize) < components * sizeof(std::uint64_t)) {
+                pushError(GL_INVALID_OPERATION);
+                return false;
+            }
+        }
+    }
+    return getUniformInt64(program, location, isSigned, params);
 }
 
 #elif defined(APPGL_GLCONTEXT_SHADER_ATOMIC_COUNTERS)

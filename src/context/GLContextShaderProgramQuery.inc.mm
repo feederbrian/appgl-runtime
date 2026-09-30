@@ -1055,12 +1055,15 @@ std::size_t uniformTypeComponentCount(GLenum type) {
     switch (type) {
         case GL_FLOAT_VEC2: case GL_INT_VEC2: case GL_UNSIGNED_INT_VEC2:
         case GL_BOOL_VEC2: case GL_DOUBLE_VEC2:
+        case GL_INT64_VEC2_ARB: case GL_UNSIGNED_INT64_VEC2_ARB:
             return 2;
         case GL_FLOAT_VEC3: case GL_INT_VEC3: case GL_UNSIGNED_INT_VEC3:
         case GL_BOOL_VEC3: case GL_DOUBLE_VEC3:
+        case GL_INT64_VEC3_ARB: case GL_UNSIGNED_INT64_VEC3_ARB:
             return 3;
         case GL_FLOAT_VEC4: case GL_INT_VEC4: case GL_UNSIGNED_INT_VEC4:
         case GL_BOOL_VEC4: case GL_DOUBLE_VEC4:
+        case GL_INT64_VEC4_ARB: case GL_UNSIGNED_INT64_VEC4_ARB:
             return 4;
         case GL_FLOAT_MAT2: case GL_DOUBLE_MAT2:       return 4;
         case GL_FLOAT_MAT3: case GL_DOUBLE_MAT3:       return 9;

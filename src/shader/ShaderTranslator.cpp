@@ -8429,6 +8429,16 @@ GLenum spirvBaseTypeToGL(const spirv_cross::SPIRType& type) {
             default: return GL_DOUBLE;
         }
     }
+    if (type.basetype == BT::Int64 || type.basetype == BT::UInt64) {
+        const bool s = type.basetype == BT::Int64;
+        switch (type.vecsize) {
+            case 1: return s ? GL_INT64_ARB : GL_UNSIGNED_INT64_ARB;
+            case 2: return s ? GL_INT64_VEC2_ARB : GL_UNSIGNED_INT64_VEC2_ARB;
+            case 3: return s ? GL_INT64_VEC3_ARB : GL_UNSIGNED_INT64_VEC3_ARB;
+            case 4: return s ? GL_INT64_VEC4_ARB : GL_UNSIGNED_INT64_VEC4_ARB;
+            default: return s ? GL_INT64_ARB : GL_UNSIGNED_INT64_ARB;
+        }
+    }
     if (type.basetype == BT::Int) {
         switch (type.vecsize) {
             case 1: return GL_INT;

@@ -334,6 +334,8 @@ public:
     bool getUniformiv(GLuint program, GLint location, GLint* params);
     bool getUniformuiv(GLuint program, GLint location, GLuint* params);
     bool getUniformdv(GLuint program, GLint location, GLdouble* params);
+    bool getUniformInt64(GLuint program, GLint location, bool isSigned, void* params);
+    bool getnUniformInt64(GLuint program, GLint location, GLsizei bufSize, bool isSigned, void* params);
 
     enum class UniformElementType { Float, Int, UnsignedInt };
     bool setUniformScalarVector(GLint location, UniformElementType element, GLint vectorSize, GLsizei count, const void* values);
@@ -345,6 +347,11 @@ public:
     bool setUniformMatrixForProgram(GLuint program, GLint location, GLint rows, GLint cols, GLsizei count, GLboolean transpose, const GLfloat* values);
     bool setUniformDoubleForProgram(GLuint program, GLint location, GLint vectorSize, GLsizei count, const GLdouble* values);
     bool setUniformDoubleMatrixForProgram(GLuint program, GLint location, GLint rows, GLint cols, GLsizei count, GLboolean transpose, const GLdouble* values);
+    // GL_ARB_gpu_shader_int64: 64-bit integer scalars and vectors (isSigned picks the lane and the declared type it must match).
+    bool setUniformInt64(GLint location, bool isSigned, GLint vectorSize, GLsizei count, const void* values);
+    bool setUniformInt64ForProgram(GLuint program, GLint location, bool isSigned, GLint vectorSize, GLsizei count, const void* values);
+    bool recordDisplayListUniformInt64(GLint location, bool isSigned, GLint vectorSize, GLsizei count, const void* values);
+    bool recordDisplayListProgramUniformInt64(GLuint program, GLint location, bool isSigned, GLint vectorSize, GLsizei count, const void* values);
     bool recordDisplayListUniformScalarVector(GLint location, UniformElementType element, GLint vectorSize, GLsizei count, const void* values);
     bool recordDisplayListUniformMatrix(GLint location, GLint rows, GLint cols, GLsizei count, GLboolean transpose, const GLfloat* values);
     bool recordDisplayListUniformDouble(GLint location, GLint vectorSize, GLsizei count, const GLdouble* values);

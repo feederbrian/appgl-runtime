@@ -986,6 +986,8 @@ struct GLProgramUniformValue {
     std::vector<GLuint> uints;
     std::vector<GLdouble> doubles;  // CPU-side shadow for f64→f32 narrowing (lossless glGetUniformdv readback)
     std::vector<std::uint32_t> df64TransportWords;  // hi/lo float-bit pairs for AppGL df64 uint2 transport
+    std::vector<std::int64_t> int64s;    // GL_ARB_gpu_shader_int64: the value as set, 8-byte components
+    std::vector<std::uint64_t> uint64s;
 };
 
 // GL 4.3 program resource introspection — per-resource entry used by

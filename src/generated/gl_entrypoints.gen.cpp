@@ -6098,3 +6098,327 @@ extern "C" void APIENTRY glFramebufferTextureFaceARB(GLenum target, GLenum attac
     }
     appgl::unimplementedReturn<void>(appgl::FunctionId::glFramebufferTextureFaceARB, "glFramebufferTextureFaceARB");
 }
+
+extern "C" void APIENTRY glUniform1i64ARB(GLint location, GLint64 x) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1i64ARB, "glUniform1i64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1i64ARB) {
+        fn(location, x);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform1i64ARB, "glUniform1i64ARB");
+}
+
+extern "C" void APIENTRY glUniform1i64vARB(GLint location, GLsizei count, const GLint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1i64vARB, "glUniform1i64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1i64vARB) {
+        fn(location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform1i64vARB, "glUniform1i64vARB");
+}
+
+extern "C" void APIENTRY glUniform2i64ARB(GLint location, GLint64 x, GLint64 y) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2i64ARB, "glUniform2i64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2i64ARB) {
+        fn(location, x, y);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform2i64ARB, "glUniform2i64ARB");
+}
+
+extern "C" void APIENTRY glUniform2i64vARB(GLint location, GLsizei count, const GLint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2i64vARB, "glUniform2i64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2i64vARB) {
+        fn(location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform2i64vARB, "glUniform2i64vARB");
+}
+
+extern "C" void APIENTRY glUniform3i64ARB(GLint location, GLint64 x, GLint64 y, GLint64 z) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3i64ARB, "glUniform3i64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3i64ARB) {
+        fn(location, x, y, z);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform3i64ARB, "glUniform3i64ARB");
+}
+
+extern "C" void APIENTRY glUniform3i64vARB(GLint location, GLsizei count, const GLint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3i64vARB, "glUniform3i64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3i64vARB) {
+        fn(location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform3i64vARB, "glUniform3i64vARB");
+}
+
+extern "C" void APIENTRY glUniform4i64ARB(GLint location, GLint64 x, GLint64 y, GLint64 z, GLint64 w) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4i64ARB, "glUniform4i64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4i64ARB) {
+        fn(location, x, y, z, w);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform4i64ARB, "glUniform4i64ARB");
+}
+
+extern "C" void APIENTRY glUniform4i64vARB(GLint location, GLsizei count, const GLint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4i64vARB, "glUniform4i64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4i64vARB) {
+        fn(location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform4i64vARB, "glUniform4i64vARB");
+}
+
+extern "C" void APIENTRY glUniform1ui64ARB(GLint location, GLuint64 x) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1ui64ARB, "glUniform1ui64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1ui64ARB) {
+        fn(location, x);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform1ui64ARB, "glUniform1ui64ARB");
+}
+
+extern "C" void APIENTRY glUniform1ui64vARB(GLint location, GLsizei count, const GLuint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform1ui64vARB, "glUniform1ui64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform1ui64vARB) {
+        fn(location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform1ui64vARB, "glUniform1ui64vARB");
+}
+
+extern "C" void APIENTRY glUniform2ui64ARB(GLint location, GLuint64 x, GLuint64 y) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2ui64ARB, "glUniform2ui64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2ui64ARB) {
+        fn(location, x, y);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform2ui64ARB, "glUniform2ui64ARB");
+}
+
+extern "C" void APIENTRY glUniform2ui64vARB(GLint location, GLsizei count, const GLuint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform2ui64vARB, "glUniform2ui64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform2ui64vARB) {
+        fn(location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform2ui64vARB, "glUniform2ui64vARB");
+}
+
+extern "C" void APIENTRY glUniform3ui64ARB(GLint location, GLuint64 x, GLuint64 y, GLuint64 z) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3ui64ARB, "glUniform3ui64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3ui64ARB) {
+        fn(location, x, y, z);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform3ui64ARB, "glUniform3ui64ARB");
+}
+
+extern "C" void APIENTRY glUniform3ui64vARB(GLint location, GLsizei count, const GLuint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform3ui64vARB, "glUniform3ui64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform3ui64vARB) {
+        fn(location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform3ui64vARB, "glUniform3ui64vARB");
+}
+
+extern "C" void APIENTRY glUniform4ui64ARB(GLint location, GLuint64 x, GLuint64 y, GLuint64 z, GLuint64 w) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4ui64ARB, "glUniform4ui64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4ui64ARB) {
+        fn(location, x, y, z, w);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform4ui64ARB, "glUniform4ui64ARB");
+}
+
+extern "C" void APIENTRY glUniform4ui64vARB(GLint location, GLsizei count, const GLuint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniform4ui64vARB, "glUniform4ui64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniform4ui64vARB) {
+        fn(location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniform4ui64vARB, "glUniform4ui64vARB");
+}
+
+extern "C" void APIENTRY glProgramUniform1i64ARB(GLuint program, GLint location, GLint64 x) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1i64ARB, "glProgramUniform1i64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1i64ARB) {
+        fn(program, location, x);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform1i64ARB, "glProgramUniform1i64ARB");
+}
+
+extern "C" void APIENTRY glProgramUniform1i64vARB(GLuint program, GLint location, GLsizei count, const GLint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1i64vARB, "glProgramUniform1i64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1i64vARB) {
+        fn(program, location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform1i64vARB, "glProgramUniform1i64vARB");
+}
+
+extern "C" void APIENTRY glProgramUniform2i64ARB(GLuint program, GLint location, GLint64 x, GLint64 y) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2i64ARB, "glProgramUniform2i64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2i64ARB) {
+        fn(program, location, x, y);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform2i64ARB, "glProgramUniform2i64ARB");
+}
+
+extern "C" void APIENTRY glProgramUniform2i64vARB(GLuint program, GLint location, GLsizei count, const GLint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2i64vARB, "glProgramUniform2i64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2i64vARB) {
+        fn(program, location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform2i64vARB, "glProgramUniform2i64vARB");
+}
+
+extern "C" void APIENTRY glProgramUniform3i64ARB(GLuint program, GLint location, GLint64 x, GLint64 y, GLint64 z) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3i64ARB, "glProgramUniform3i64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3i64ARB) {
+        fn(program, location, x, y, z);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform3i64ARB, "glProgramUniform3i64ARB");
+}
+
+extern "C" void APIENTRY glProgramUniform3i64vARB(GLuint program, GLint location, GLsizei count, const GLint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3i64vARB, "glProgramUniform3i64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3i64vARB) {
+        fn(program, location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform3i64vARB, "glProgramUniform3i64vARB");
+}
+
+extern "C" void APIENTRY glProgramUniform4i64ARB(GLuint program, GLint location, GLint64 x, GLint64 y, GLint64 z, GLint64 w) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4i64ARB, "glProgramUniform4i64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4i64ARB) {
+        fn(program, location, x, y, z, w);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform4i64ARB, "glProgramUniform4i64ARB");
+}
+
+extern "C" void APIENTRY glProgramUniform4i64vARB(GLuint program, GLint location, GLsizei count, const GLint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4i64vARB, "glProgramUniform4i64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4i64vARB) {
+        fn(program, location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform4i64vARB, "glProgramUniform4i64vARB");
+}
+
+extern "C" void APIENTRY glProgramUniform1ui64ARB(GLuint program, GLint location, GLuint64 x) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1ui64ARB, "glProgramUniform1ui64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1ui64ARB) {
+        fn(program, location, x);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform1ui64ARB, "glProgramUniform1ui64ARB");
+}
+
+extern "C" void APIENTRY glProgramUniform1ui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform1ui64vARB, "glProgramUniform1ui64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform1ui64vARB) {
+        fn(program, location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform1ui64vARB, "glProgramUniform1ui64vARB");
+}
+
+extern "C" void APIENTRY glProgramUniform2ui64ARB(GLuint program, GLint location, GLuint64 x, GLuint64 y) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2ui64ARB, "glProgramUniform2ui64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2ui64ARB) {
+        fn(program, location, x, y);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform2ui64ARB, "glProgramUniform2ui64ARB");
+}
+
+extern "C" void APIENTRY glProgramUniform2ui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform2ui64vARB, "glProgramUniform2ui64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform2ui64vARB) {
+        fn(program, location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform2ui64vARB, "glProgramUniform2ui64vARB");
+}
+
+extern "C" void APIENTRY glProgramUniform3ui64ARB(GLuint program, GLint location, GLuint64 x, GLuint64 y, GLuint64 z) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3ui64ARB, "glProgramUniform3ui64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3ui64ARB) {
+        fn(program, location, x, y, z);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform3ui64ARB, "glProgramUniform3ui64ARB");
+}
+
+extern "C" void APIENTRY glProgramUniform3ui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform3ui64vARB, "glProgramUniform3ui64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform3ui64vARB) {
+        fn(program, location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform3ui64vARB, "glProgramUniform3ui64vARB");
+}
+
+extern "C" void APIENTRY glProgramUniform4ui64ARB(GLuint program, GLint location, GLuint64 x, GLuint64 y, GLuint64 z, GLuint64 w) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4ui64ARB, "glProgramUniform4ui64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4ui64ARB) {
+        fn(program, location, x, y, z, w);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform4ui64ARB, "glProgramUniform4ui64ARB");
+}
+
+extern "C" void APIENTRY glProgramUniform4ui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniform4ui64vARB, "glProgramUniform4ui64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniform4ui64vARB) {
+        fn(program, location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniform4ui64vARB, "glProgramUniform4ui64vARB");
+}
+
+extern "C" void APIENTRY glGetUniformi64vARB(GLuint program, GLint location, GLint64 *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformi64vARB, "glGetUniformi64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetUniformi64vARB) {
+        fn(program, location, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetUniformi64vARB, "glGetUniformi64vARB");
+}
+
+extern "C" void APIENTRY glGetUniformui64vARB(GLuint program, GLint location, GLuint64 *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetUniformui64vARB, "glGetUniformui64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetUniformui64vARB) {
+        fn(program, location, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetUniformui64vARB, "glGetUniformui64vARB");
+}
+
+extern "C" void APIENTRY glGetnUniformi64vARB(GLuint program, GLint location, GLsizei bufSize, GLint64 *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnUniformi64vARB, "glGetnUniformi64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetnUniformi64vARB) {
+        fn(program, location, bufSize, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetnUniformi64vARB, "glGetnUniformi64vARB");
+}
+
+extern "C" void APIENTRY glGetnUniformui64vARB(GLuint program, GLint location, GLsizei bufSize, GLuint64 *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetnUniformui64vARB, "glGetnUniformui64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetnUniformui64vARB) {
+        fn(program, location, bufSize, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetnUniformui64vARB, "glGetnUniformui64vARB");
+}

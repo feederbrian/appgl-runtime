@@ -39221,6 +39221,8 @@ fragment float4 appgl_bptc_readback_fs(
             UniformMatrix,
             UniformDouble,
             UniformDoubleMatrix,
+            UniformInt64,
+            ProgramUniformInt64,
             ProgramUniformScalarVector,
             ProgramUniformMatrix,
             ProgramUniformDouble,
@@ -39260,6 +39262,8 @@ fragment float4 appgl_bptc_readback_fs(
         std::vector<GLint> uniformInts;
         std::vector<GLuint> uniformUInts;
         std::vector<GLdouble> uniformDoubles;
+        std::vector<std::uint64_t> uniformWords64;   // 64-bit integer uniforms, both signednesses
+        bool uniformSigned64 = false;
         std::vector<ImmediateModeVertex> drawVertices;
         std::function<void(GLContext&)> callback;
     };
@@ -43814,12 +43818,15 @@ void GLContext::Impl::writeTessTFAndUpdateCounters(
                     return 1;
                 case GL_FLOAT_VEC2: case GL_INT_VEC2: case GL_UNSIGNED_INT_VEC2:
                 case GL_BOOL_VEC2: case GL_DOUBLE_VEC2:
+                case GL_INT64_VEC2_ARB: case GL_UNSIGNED_INT64_VEC2_ARB:
                     return 2;
                 case GL_FLOAT_VEC3: case GL_INT_VEC3: case GL_UNSIGNED_INT_VEC3:
                 case GL_BOOL_VEC3: case GL_DOUBLE_VEC3:
+                case GL_INT64_VEC3_ARB: case GL_UNSIGNED_INT64_VEC3_ARB:
                     return 3;
                 case GL_FLOAT_VEC4: case GL_INT_VEC4: case GL_UNSIGNED_INT_VEC4:
                 case GL_BOOL_VEC4: case GL_DOUBLE_VEC4:
+                case GL_INT64_VEC4_ARB: case GL_UNSIGNED_INT64_VEC4_ARB:
                     return 4;
                 case GL_FLOAT_MAT2: case GL_DOUBLE_MAT2:     return 4;
                 case GL_FLOAT_MAT3: case GL_DOUBLE_MAT3:     return 9;
@@ -45152,12 +45159,15 @@ bool GLContext::Impl::writeGsXfbAndCheckDiscard(
                     return 1;
                 case GL_FLOAT_VEC2: case GL_INT_VEC2: case GL_UNSIGNED_INT_VEC2:
                 case GL_BOOL_VEC2: case GL_DOUBLE_VEC2:
+                case GL_INT64_VEC2_ARB: case GL_UNSIGNED_INT64_VEC2_ARB:
                     return 2;
                 case GL_FLOAT_VEC3: case GL_INT_VEC3: case GL_UNSIGNED_INT_VEC3:
                 case GL_BOOL_VEC3: case GL_DOUBLE_VEC3:
+                case GL_INT64_VEC3_ARB: case GL_UNSIGNED_INT64_VEC3_ARB:
                     return 3;
                 case GL_FLOAT_VEC4: case GL_INT_VEC4: case GL_UNSIGNED_INT_VEC4:
                 case GL_BOOL_VEC4: case GL_DOUBLE_VEC4:
+                case GL_INT64_VEC4_ARB: case GL_UNSIGNED_INT64_VEC4_ARB:
                     return 4;
                 case GL_FLOAT_MAT2: case GL_DOUBLE_MAT2:     return 4;
                 case GL_FLOAT_MAT3: case GL_DOUBLE_MAT3:     return 9;
@@ -50437,6 +50447,10 @@ static std::size_t uniformScalarBytes(GLenum type) {
         case GL_DOUBLE_MAT3x4:
         case GL_DOUBLE_MAT4x3:
             return sizeof(GLdouble);
+        case GL_INT64_ARB: case GL_INT64_VEC2_ARB: case GL_INT64_VEC3_ARB: case GL_INT64_VEC4_ARB:
+        case GL_UNSIGNED_INT64_ARB: case GL_UNSIGNED_INT64_VEC2_ARB:
+        case GL_UNSIGNED_INT64_VEC3_ARB: case GL_UNSIGNED_INT64_VEC4_ARB:
+            return sizeof(std::uint64_t);
         default:
             return sizeof(GLfloat);
     }
@@ -51421,6 +51435,12 @@ static void buildStageUniformBuffer(
         if (entry.containsFp64 && !val.df64TransportWords.empty()) {
             srcData = val.df64TransportWords.data();
             srcBytes = val.df64TransportWords.size() * sizeof(std::uint32_t);
+        } else if (!val.int64s.empty()) {
+            srcData = val.int64s.data();
+            srcBytes = val.int64s.size() * sizeof(std::int64_t);
+        } else if (!val.uint64s.empty()) {
+            srcData = val.uint64s.data();
+            srcBytes = val.uint64s.size() * sizeof(std::uint64_t);
         } else if (!val.floats.empty()) {
             srcData = val.floats.data();
             srcBytes = val.floats.size() * sizeof(GLfloat);
@@ -52361,11 +52381,15 @@ static GLint shaderVertexInputComponentCount(GLenum type) {
         case GL_INT_VEC3:
         case GL_UNSIGNED_INT_VEC3:
         case GL_DOUBLE_VEC3:
+        case GL_INT64_VEC3_ARB:
+        case GL_UNSIGNED_INT64_VEC3_ARB:
             return 3;
         case GL_FLOAT_VEC4:
         case GL_INT_VEC4:
         case GL_UNSIGNED_INT_VEC4:
         case GL_DOUBLE_VEC4:
+        case GL_INT64_VEC4_ARB:
+        case GL_UNSIGNED_INT64_VEC4_ARB:
             return 4;
         default:
             return 4;
