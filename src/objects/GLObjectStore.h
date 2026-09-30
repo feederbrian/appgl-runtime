@@ -1685,10 +1685,6 @@ struct GLProgramObject {
     // which depend on color format / blend mode).
     std::string computeMSL;
     ShaderReflection computeReflection;
-    // Narrow CPU-VS replay for graphics SSBO layouts that cannot be
-    // represented faithfully by SPIRV-Cross's Metal SSBO structs, or that
-    // require same-draw VS SSBO writes to be visible to the FS.
-    bool vertexSsboEmulatedDraw = false;
     std::uint32_t computeLocalSizeX = 1;
     std::uint32_t computeLocalSizeY = 1;
     std::uint32_t computeLocalSizeZ = 1;

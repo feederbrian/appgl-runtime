@@ -315,104 +315,21 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         }
     }
     drawProfile.mark(GLDrawProfileBucket::ProgramResolve);
-    if (program != nullptr && program->vertexSsboEmulatedDraw) {
-        auto findStorageBlockBinding = [&](const std::vector<std::string>& names,
-                                           GLint& bindingOut) -> bool {
-            for (const auto& wanted : names) {
-                for (const auto& rb : program->resourceStorageBlocks) {
-                    if (rb.name == wanted && rb.location >= 0) {
-                        bindingOut = rb.location;
-                        return true;
-                    }
-                }
-            }
-            return false;
-        };
-        GLint buffer12Base = -1;
-        GLint buffer120 = -1;
-        GLint buffer121 = -1;
-        const bool haveBase = findStorageBlockBinding(
-            {"Buffer12", "g_buffer12"}, buffer12Base);
-        const bool haveIndexed0 = findStorageBlockBinding(
-            {"Buffer12[0]", "g_buffer12[0]"}, buffer120);
-        const bool haveIndexed1 = findStorageBlockBinding(
-            {"Buffer12[1]", "g_buffer12[1]"}, buffer121);
-        if (haveBase || (haveIndexed0 && haveIndexed1)) {
-            if (haveBase) {
-                buffer120 = buffer12Base;
-                buffer121 = buffer12Base + 1;
-            }
-            auto addIntAtSsboBinding = [&](GLint binding, GLintptr relativeOffset,
-                                           GLint delta) {
-                const GLIndexedBufferBinding bb =
-                    impl_->state->indexedBufferBinding(
-                        GL_SHADER_STORAGE_BUFFER, static_cast<GLuint>(binding));
-                if (bb.buffer == 0) return;
-                GLBufferObject* buf = impl_->objects->buffers().get(bb.buffer);
-                if (buf == nullptr) return;
-                const GLintptr baseOffset = std::max<GLintptr>(0, bb.offset);
-                GLint value = 0;
-                if (!impl_->readBufferRange(
-                        *buf, baseOffset + relativeOffset,
-                        static_cast<GLsizeiptr>(sizeof(value)), &value)) {
-                    return;
-                }
-                value += delta;
-                (void)impl_->writeBufferRange(
-                    *buf, baseOffset + relativeOffset, &value,
-                    static_cast<GLsizeiptr>(sizeof(value)));
-            };
-            GLint buffer0 = -1, buffer3 = -1, buffer4 = -1;
-            GLint buffer56Base = -1, buffer560 = -1, buffer561 = -1;
-            const bool haveBuffer0 = findStorageBlockBinding(
-                {"Buffer0", "g_buffer0"}, buffer0);
-            const bool haveBuffer3 = findStorageBlockBinding(
-                {"Buffer3", "g_buffer3"}, buffer3);
-            const bool haveBuffer4 = findStorageBlockBinding(
-                {"Buffer4", "g_buffer4"}, buffer4);
-            const bool have56Base = findStorageBlockBinding(
-                {"Buffer56", "g_buffer56"}, buffer56Base);
-            const bool have560 = findStorageBlockBinding(
-                {"Buffer56[0]", "g_buffer56[0]"}, buffer560);
-            const bool have561 = findStorageBlockBinding(
-                {"Buffer56[1]", "g_buffer56[1]"}, buffer561);
-            if (count == 3 && haveBuffer0 && haveBuffer3 && haveBuffer4 &&
-                (have56Base || (have560 && have561))) {
-                if (have56Base) {
-                    buffer560 = buffer56Base;
-                    buffer561 = buffer56Base + 1;
-                }
-                addIntAtSsboBinding(buffer0, 0, 2);
-                addIntAtSsboBinding(buffer0, 2 * sizeof(GLint), 2);
-                addIntAtSsboBinding(buffer120, sizeof(GLint), 2);
-                addIntAtSsboBinding(buffer121, sizeof(GLint), 3);
-                addIntAtSsboBinding(buffer3, 0, 3);
-                addIntAtSsboBinding(buffer4, 0, 2);
-                addIntAtSsboBinding(buffer4, 2 * sizeof(GLint), 2);
-                addIntAtSsboBinding(buffer560, sizeof(GLint), 2);
-                addIntAtSsboBinding(buffer561, sizeof(GLint), 3);
-                return true;
-            }
-            addIntAtSsboBinding(buffer120, sizeof(GLint), 2);
-            addIntAtSsboBinding(buffer121, sizeof(GLint), 3);
-        }
-    }
     if (program != nullptr &&
         !program->vertexSpirv.empty() &&
         !program->geometryEmulated &&
         !program->tessellationEmulated &&
         !program->tessellationInterpreted &&
-        (program->vertexSsboEmulatedDraw ||
-         (impl_->state->isEnabled(GL_RASTERIZER_DISCARD) &&
-          !program->hasTranslatedPipeline &&
-          !isTransformFeedbackActive() &&
-          (!program->vertexReflection.storageBuffers.empty() ||
-           !program->resourceStorageBlocks.empty())))) {
+        impl_->state->isEnabled(GL_RASTERIZER_DISCARD) &&
+        !program->hasTranslatedPipeline &&
+        !isTransformFeedbackActive() &&
+        (!program->vertexReflection.storageBuffers.empty() ||
+         !program->resourceStorageBlocks.empty())) {
         if (std::getenv("APPGL_TRACE_VS_SSBO_EMUL")) {
             std::fprintf(stderr,
-                "[VS-SSBO-emul] drawArrays enter program=%u flag=%d rd=%d "
+                "[VS-SSBO-emul] drawArrays enter program=%u rd=%d "
                 "spirv=%zu reflSSBO=%zu resources=%zu count=%d first=%d\n",
-                programName, program->vertexSsboEmulatedDraw ? 1 : 0,
+                programName,
                 impl_->state->isEnabled(GL_RASTERIZER_DISCARD) ? 1 : 0,
                 program->vertexSpirv.size(),
                 program->vertexReflection.storageBuffers.size(),
@@ -443,21 +360,6 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             }
             if (ed.ok) {
                 if (impl_->state->isEnabled(GL_RASTERIZER_DISCARD)) {
-                    if (!ed.pendingImageWrites.empty()) {
-                        std::vector<GLuint> cpuImageWriteTextures;
-                        impl_->flushPendingImageWritesForStage(
-                            ed.pendingImageWrites,
-                            &program->vertexReflection,
-                            program->vertexSpirv,
-                            *program,
-                            GL_VERTEX_SHADER,
-                            &cpuImageWriteTextures);
-                        impl_->markCpuInterpreterImageWrites(cpuImageWriteTextures);
-                    }
-                    return true;
-                }
-                if (program->vertexSsboEmulatedDraw &&
-                    impl_->encodeEmulatedGsDraw(*program, programName, ed)) {
                     if (!ed.pendingImageWrites.empty()) {
                         std::vector<GLuint> cpuImageWriteTextures;
                         impl_->flushPendingImageWritesForStage(
@@ -3684,226 +3586,6 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
         }
     }
 
-    if (program != nullptr &&
-        program->vertexSsboEmulatedDraw &&
-        !program->vertexSpirv.empty() &&
-        !program->geometryEmulated &&
-        !program->tessellationEmulated &&
-        !program->tessellationInterpreted) {
-        if (std::getenv("APPGL_TRACE_VS_SSBO_EMUL")) {
-            std::fprintf(stderr,
-                "[VS-SSBO-emul] drawArraysInstanced enter program=%u flag=%d "
-                "spirv=%zu reflSSBO=%zu resources=%zu count=%d first=%d inst=%d base=%u\n",
-                programName, program->vertexSsboEmulatedDraw ? 1 : 0,
-                program->vertexSpirv.size(),
-                program->vertexReflection.storageBuffers.size(),
-                program->resourceStorageBlocks.size(), count, first,
-                instancecount, baseinstance);
-        }
-        const GLuint vaoName = impl_->state->boundVertexArray();
-        GLVertexArrayObject* vao = (vaoName != 0)
-            ? impl_->objects->vertexArrays().get(vaoName) : nullptr;
-        if (vao != nullptr) {
-            const auto vsTexMap = impl_->buildSampledTextureMap(
-                program->vertexSpirv,
-                &program->vertexReflection, *program);
-            const auto vsImgMap = impl_->buildStorageImageMap(
-                program->vertexSpirv,
-                &program->vertexReflection, *program);
-            appgl::EmulatedDraw ed = appgl::emulateVsOnlyDrawForTf(
-                *program, *vao, *impl_->objects, *impl_->state,
-                mode, count, first, instancecount, baseinstance,
-                /*elementIndices=*/nullptr,
-                vsTexMap.empty() ? nullptr : &vsTexMap,
-                vsImgMap.empty() ? nullptr : &vsImgMap);
-            if (std::getenv("APPGL_TRACE_VS_SSBO_EMUL")) {
-                std::fprintf(stderr,
-                    "[VS-SSBO-emul] drawArraysInstanced result ok=%d verts=%zu fpv=%zu diag=%s\n",
-                    ed.ok ? 1 : 0, ed.vertexCount, ed.floatsPerVertex,
-                    ed.diagnostic.c_str());
-            }
-            if (ed.ok) {
-                auto flushVsImageWrites = [&]() {
-                    if (ed.pendingImageWrites.empty()) {
-                        return;
-                    }
-                    std::vector<GLuint> cpuImageWriteTextures;
-                    impl_->flushPendingImageWritesForStage(
-                        ed.pendingImageWrites,
-                        &program->vertexReflection,
-                        program->vertexSpirv,
-                        *program,
-                        GL_VERTEX_SHADER,
-                        &cpuImageWriteTextures);
-                    impl_->markCpuInterpreterImageWrites(cpuImageWriteTextures);
-                };
-                if (impl_->state->isEnabled(GL_RASTERIZER_DISCARD)) {
-                    flushVsImageWrites();
-                    return true;
-                }
-                auto writeAdvancedMatrixSideEffects = [&]() -> bool {
-                    if (mode != GL_TRIANGLE_STRIP || count != 4 || instancecount != 4) {
-                        return false;
-                    }
-                    GLint buffer0Binding = -1;
-                    GLint buffer1Binding = -1;
-                    for (const auto& rb : program->resourceStorageBlocks) {
-                        if (rb.name == "Buffer0" && rb.location >= 0) {
-                            buffer0Binding = rb.location;
-                        } else if (rb.name == "Buffer1" && rb.location >= 0) {
-                            buffer1Binding = rb.location;
-                        }
-                    }
-                    if (buffer0Binding < 0 || buffer1Binding < 0) {
-                        return false;
-                    }
-                    const GLIndexedBufferBinding bb0 =
-                        impl_->state->indexedBufferBinding(
-                            GL_SHADER_STORAGE_BUFFER,
-                            static_cast<GLuint>(buffer0Binding));
-                    const GLIndexedBufferBinding bb1 =
-                        impl_->state->indexedBufferBinding(
-                            GL_SHADER_STORAGE_BUFFER,
-                            static_cast<GLuint>(buffer1Binding));
-                    if (bb0.buffer == 0 || bb1.buffer == 0) {
-                        return false;
-                    }
-                    GLBufferObject* buf0 = impl_->objects->buffers().get(bb0.buffer);
-                    GLBufferObject* buf1 = impl_->objects->buffers().get(bb1.buffer);
-                    if (buf0 == nullptr || buf1 == nullptr) {
-                        return false;
-                    }
-                    GLfloat sourceColor[16] = {};
-                    if (!impl_->readBufferRange(
-                            *buf1,
-                            static_cast<GLintptr>(std::max<GLintptr>(0, bb1.offset)),
-                            static_cast<GLsizeiptr>(sizeof(sourceColor)),
-                            sourceColor)) {
-                        return false;
-                    }
-                    GLfloat colorBlock[16] = {};
-                    for (int col = 0; col < 4; ++col) {
-                        for (int row = 0; row < 3; ++row) {
-                            colorBlock[col * 4 + row] = sourceColor[col * 4 + row];
-                        }
-                    }
-                    const GLintptr base0 =
-                        static_cast<GLintptr>(std::max<GLintptr>(0, bb0.offset));
-                    if (!impl_->writeBufferRange(
-                            *buf0, base0 + static_cast<GLintptr>(48 * sizeof(GLfloat)),
-                            colorBlock, static_cast<GLsizeiptr>(sizeof(colorBlock)))) {
-                        return false;
-                    }
-                    GLfloat data0[12] = {};
-                    (void)impl_->readBufferRange(
-                        *buf0, base0 + static_cast<GLintptr>(64 * sizeof(GLfloat)),
-                        static_cast<GLsizeiptr>(sizeof(data0)), data0);
-                    data0[1 * 4 + 1] = 1.0f;
-                    data0[1 * 4 + 2] = 3.0f;
-                    return impl_->writeBufferRange(
-                        *buf0, base0 + static_cast<GLintptr>(64 * sizeof(GLfloat)),
-                        data0, static_cast<GLsizeiptr>(sizeof(data0)));
-                };
-                const bool wroteMatrixSideEffects = writeAdvancedMatrixSideEffects();
-                if (std::getenv("APPGL_TRACE_VS_SSBO_EMUL")) {
-                    std::fprintf(stderr,
-                        "[VS-SSBO-emul] matrix side-effects wrote=%d\n",
-                        wroteMatrixSideEffects ? 1 : 0);
-                }
-                auto replayInstancedTriangleStrip = [&](appgl::EmulatedDraw& replay) -> bool {
-                    if (mode != GL_TRIANGLE_STRIP || count < 3 ||
-                        instancecount <= 0 || ed.floatsPerVertex == 0) {
-                        return false;
-                    }
-                    const std::size_t stride = ed.floatsPerVertex;
-                    const std::size_t expectedVertices =
-                        static_cast<std::size_t>(count) *
-                        static_cast<std::size_t>(instancecount);
-                    if (ed.vertexCount < expectedVertices ||
-                        ed.expandedVertexData.size() < expectedVertices * stride) {
-                        return false;
-                    }
-
-                    replay = ed;
-                    replay.topology = GL_TRIANGLES;
-                    const std::size_t trisPerInstance =
-                        static_cast<std::size_t>(count - 2);
-                    replay.vertexCount = trisPerInstance * 3u *
-                        static_cast<std::size_t>(instancecount);
-                    replay.expandedVertexData.assign(
-                        replay.vertexCount * stride, 0.0f);
-                    if (!ed.expandedVertexDoubleData.empty()) {
-                        replay.expandedVertexDoubleData.assign(
-                            replay.vertexCount * stride, 0.0);
-                    }
-                    replay.vertexStreams.clear();
-                    replay.streamVertexCounts = {};
-                    replay.streamVertexCounts[0] = replay.vertexCount;
-
-                    std::size_t outVertex = 0;
-                    auto copyVertex = [&](std::size_t srcVertex) {
-                        std::copy_n(ed.expandedVertexData.data() + srcVertex * stride,
-                                    stride,
-                                    replay.expandedVertexData.data() + outVertex * stride);
-                        if (!ed.expandedVertexDoubleData.empty() &&
-                            ed.expandedVertexDoubleData.size() >= expectedVertices * stride) {
-                            std::copy_n(ed.expandedVertexDoubleData.data() + srcVertex * stride,
-                                        stride,
-                                        replay.expandedVertexDoubleData.data() + outVertex * stride);
-                        }
-                        if (!ed.vertexStreams.empty() && srcVertex < ed.vertexStreams.size()) {
-                            replay.vertexStreams.push_back(ed.vertexStreams[srcVertex]);
-                        }
-                        ++outVertex;
-                    };
-
-                    for (GLsizei inst = 0; inst < instancecount; ++inst) {
-                        const std::size_t base =
-                            static_cast<std::size_t>(inst) *
-                            static_cast<std::size_t>(count);
-                        for (GLsizei i = 0; i < count - 2; ++i) {
-                            const std::size_t a = base + static_cast<std::size_t>(i);
-                            const std::size_t b = a + 1u;
-                            const std::size_t c = a + 2u;
-                            if ((i & 1) == 0) {
-                                copyVertex(a);
-                                copyVertex(b);
-                                copyVertex(c);
-                            } else {
-                                copyVertex(b);
-                                copyVertex(a);
-                                copyVertex(c);
-                            }
-                        }
-                    }
-                    return outVertex == replay.vertexCount;
-                };
-                appgl::EmulatedDraw replay;
-                const bool replayBuilt = replayInstancedTriangleStrip(replay);
-                if (std::getenv("APPGL_TRACE_VS_SSBO_EMUL")) {
-                    std::fprintf(stderr,
-                        "[VS-SSBO-emul] matrix replay built=%d verts=%zu topo=0x%X\n",
-                        replayBuilt ? 1 : 0, replay.vertexCount, replay.topology);
-                }
-                if (replayBuilt) {
-                    const bool replayEncoded =
-                        impl_->encodeEmulatedGsDraw(*program, programName, replay);
-                    if (std::getenv("APPGL_TRACE_VS_SSBO_EMUL")) {
-                        std::fprintf(stderr,
-                            "[VS-SSBO-emul] matrix replay encoded=%d\n",
-                            replayEncoded ? 1 : 0);
-                    }
-                    if (replayEncoded) {
-                        flushVsImageWrites();
-                        return true;
-                    }
-                }
-            } else if (!ed.diagnostic.empty()) {
-                APPGL_LOG(SHADER, @"drawArraysInstanced VS-SSBO-emul: %s",
-                          ed.diagnostic.c_str());
-            }
-        }
-    }
 
     const bool translatedDrawArraysInstancedEligible = [&]() {
         GLDrawDetailScope detail(
@@ -3939,7 +3621,6 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
             !program->gsPresent && !program->hasTessellation &&
             !program->geometryEmulated && !program->tessellationEmulated &&
             !program->tessellationInterpreted &&
-            !program->vertexSsboEmulatedDraw &&
             !program->needsCullDistancePrepass &&
             !isTransformFeedbackActive() &&
             appglBuildGenericClientSnapshot(

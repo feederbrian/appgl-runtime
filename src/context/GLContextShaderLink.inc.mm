@@ -7730,7 +7730,6 @@ bool GLContext::linkProgram(GLuint program) {
     programObject->tessEvalAsComputeMSL.clear();
     programObject->computeMSL.clear();
     programObject->computeReflection = ShaderReflection{};
-    programObject->vertexSsboEmulatedDraw = false;
     // Zero default so glGetProgramiv(GL_COMPUTE_WORK_GROUP_SIZE) returns
     // (0,0,0) for non-compute programs (matches native drivers).
     // Overwritten by the Compute kind branch below with the shader's
@@ -9324,10 +9323,6 @@ bool GLContext::linkProgram(GLuint program) {
                 programObject->vertexReflection = std::move(vsRefl);
                 programObject->fragmentReflection = std::move(fsRefl);
                 programObject->hasTranslatedPipeline = true;
-                if (vertexShader != nullptr &&
-                    sourceNeedsVertexSsboEmulatedDraw(vertexShader->source)) {
-                    programObject->vertexSsboEmulatedDraw = true;
-                }
                 rasterTranslationOk = true;
             }
             // Sprint 7 #9 (CKPT65): preserve VS SPIR-V on the
@@ -9649,17 +9644,8 @@ bool GLContext::linkProgram(GLuint program) {
                 if (vsOk) {
                     programObject->vertexReflection = std::move(vsRefl);
                     programObject->hasTranslatedPipeline = true;
-                    if (vertexShader != nullptr &&
-                        sourceNeedsVertexSsboEmulatedDraw(
-                            vertexShader->source)) {
-                        programObject->vertexSsboEmulatedDraw = true;
-                    }
                     rasterTranslationOk = true;
                 }
-            } else if (vertexShader != nullptr &&
-                       sourceNeedsVertexSsboEmulatedDraw(
-                           vertexShader->source)) {
-                programObject->vertexSsboEmulatedDraw = true;
             }
             // β [metal-tess-TF]: preserve VS SPIR-V on separable VS so
             // a pipeline-bound tess draw can re-translate VS as compute

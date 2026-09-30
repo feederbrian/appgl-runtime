@@ -1228,7 +1228,6 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                 !program->gsPresent && !program->hasTessellation &&
                 !program->geometryEmulated && !program->tessellationEmulated &&
                 !program->tessellationInterpreted &&
-                !program->vertexSsboEmulatedDraw &&
                 !program->needsCullDistancePrepass &&
                 !isTransformFeedbackActive() &&
                 clientSnapshotIndicesReady() &&
