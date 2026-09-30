@@ -4458,6 +4458,33 @@ static std::uint64_t phase2PlanBindingShapeSegmentHashForKey(
     return fallback;
 }
 
+// The per-draw-buffer blend state (TranslatedDrawInfo::drawBufferBlend); 0
+// when every colour attachment uses draw buffer 0's state, so those draws
+// keep their plan keys.
+static std::uint64_t phase2PlanDrawBufferBlendDigest(
+    const TranslatedDrawInfo& tdi)
+{
+    if (!tdi.drawBufferBlendDiffers) {
+        return 0;
+    }
+    std::uint64_t hash = kPhase2PlanHashOffset;
+    for (const TranslatedDrawInfo::BlendState& slot : tdi.drawBufferBlend) {
+        phase2PlanHashBool(hash, slot.enabled);
+        phase2PlanHashU64(hash, slot.srcRGB);
+        phase2PlanHashU64(hash, slot.dstRGB);
+        phase2PlanHashU64(hash, slot.srcAlpha);
+        phase2PlanHashU64(hash, slot.dstAlpha);
+        phase2PlanHashU64(hash, slot.equationRGB);
+        phase2PlanHashU64(hash, slot.equationAlpha);
+        phase2PlanHashBool(hash, slot.advancedEquation);
+        phase2PlanHashBool(hash, slot.colorMaskR);
+        phase2PlanHashBool(hash, slot.colorMaskG);
+        phase2PlanHashBool(hash, slot.colorMaskB);
+        phase2PlanHashBool(hash, slot.colorMaskA);
+    }
+    return hash;
+}
+
 static std::uint64_t phase2PlanBuildFixedStateSegmentHash(
     const TranslatedDrawInfo& tdi)
 {
@@ -4527,6 +4554,9 @@ static std::uint64_t phase2PlanBuildFixedStateSegmentHash(
     phase2PlanHashBool(hash, tdi.blend.colorMaskG);
     phase2PlanHashBool(hash, tdi.blend.colorMaskB);
     phase2PlanHashBool(hash, tdi.blend.colorMaskA);
+    if (tdi.drawBufferBlendDiffers) {
+        phase2PlanHashU64(hash, phase2PlanDrawBufferBlendDigest(tdi));
+    }
     return hash;
 }
 
@@ -4599,6 +4629,9 @@ static std::uint64_t phase2PlanBuildFixedStateReferenceSegmentHash(
     phase2PlanHashBool(hash, tdi.blend.colorMaskG);
     phase2PlanHashBool(hash, tdi.blend.colorMaskB);
     phase2PlanHashBool(hash, tdi.blend.colorMaskA);
+    if (tdi.drawBufferBlendDiffers) {
+        phase2PlanHashU64(hash, phase2PlanDrawBufferBlendDigest(tdi));
+    }
     return hash;
 }
 
@@ -5138,6 +5171,7 @@ struct Phase2PlanKeyMemoSignature {
     bool blendColorMaskG = true;
     bool blendColorMaskB = true;
     bool blendColorMaskA = true;
+    std::uint64_t drawBufferBlendDigest = 0;
     std::vector<Phase2PlanMemoBufferBinding> uboBindings;
     std::vector<Phase2PlanMemoBufferBinding> ssboBindings;
     std::vector<Phase2PlanMemoBufferBinding> atomicCounterBindings;
@@ -5281,6 +5315,7 @@ struct Phase2PlanKeyMemoSignature {
                blendColorMaskG == other.blendColorMaskG &&
                blendColorMaskB == other.blendColorMaskB &&
                blendColorMaskA == other.blendColorMaskA &&
+               drawBufferBlendDigest == other.drawBufferBlendDigest &&
                uboBindings == other.uboBindings &&
                ssboBindings == other.ssboBindings &&
                atomicCounterBindings == other.atomicCounterBindings &&
@@ -5589,6 +5624,7 @@ static bool phase2PlanBuildKeyMemoSignature(const TranslatedDrawInfo& tdi,
     out.blendColorMaskG = tdi.blend.colorMaskG;
     out.blendColorMaskB = tdi.blend.colorMaskB;
     out.blendColorMaskA = tdi.blend.colorMaskA;
+    out.drawBufferBlendDigest = phase2PlanDrawBufferBlendDigest(tdi);
     out.uboBindings.reserve(tdi.uboBindings.size());
     for (const auto& binding : tdi.uboBindings) {
         out.uboBindings.push_back(phase2PlanMemoBufferBindingFor(binding));
@@ -8018,6 +8054,49 @@ bool isAdvancedBlendEquationKHR(GLenum mode) {
         default:
             return false;
     }
+}
+
+// The blend state of each draw buffer, for the colour attachment of the same
+// index (GL 4.6 17.3.6: Enablei, BlendFunci, BlendEquationi and ColorMaski
+// set one draw buffer's state). `base` is draw buffer 0's state as the draw
+// carries it; every entry starts from it and takes its draw buffer's enable,
+// functions, equations and write mask. With `blendAllowed` false (a colour
+// logic op is on) blending stays off for every draw buffer. Returns false,
+// filling nothing, when every draw buffer's state equals draw buffer 0's, so
+// such draws keep one state for all attachments.
+static bool fillDrawBufferBlendStates(
+    const GLStateTracker& state,
+    const TranslatedDrawInfo::BlendState& base,
+    bool blendAllowed,
+    std::array<TranslatedDrawInfo::BlendState, 8>& out) {
+    if (!state.drawBufferBlendStateDiffers()) {
+        return false;
+    }
+    const GLBlendState& gl = state.blendState();
+    for (std::size_t i = 0; i < out.size(); ++i) {
+        TranslatedDrawInfo::BlendState& slot = out[i];
+        slot = base;
+        if (i == 0) {
+            continue;
+        }
+        const GLBlendPerTarget& target = gl.indexedBlend[i];
+        slot.enabled = blendAllowed &&
+            state.isBlendEnabledi(static_cast<GLuint>(i));
+        slot.srcRGB = target.srcRGB;
+        slot.dstRGB = target.dstRGB;
+        slot.srcAlpha = target.srcAlpha;
+        slot.dstAlpha = target.dstAlpha;
+        slot.equationRGB = target.equationRGB;
+        slot.equationAlpha = target.equationAlpha;
+        slot.advancedEquation =
+            isAdvancedBlendEquationKHR(target.equationRGB) &&
+            target.equationAlpha == target.equationRGB;
+        slot.colorMaskR = gl.indexedColorMasks[i][0] != GL_FALSE;
+        slot.colorMaskG = gl.indexedColorMasks[i][1] != GL_FALSE;
+        slot.colorMaskB = gl.indexedColorMasks[i][2] != GL_FALSE;
+        slot.colorMaskA = gl.indexedColorMasks[i][3] != GL_FALSE;
+    }
+    return true;
 }
 
 std::uint32_t advancedBlendModeBit(GLenum mode) {
@@ -28607,6 +28686,45 @@ struct GLContext::Impl {
             return true;
         }
 
+        return false;
+    }
+
+    // Dual-source blending (GL 4.6 17.3.6.3): with MAX_DUAL_SOURCE_DRAW_BUFFERS
+    // at 1, blend functions of any draw buffer that use a second-source factor
+    // (SRC1_COLOR, SRC1_ALPHA and their ONE_MINUS forms) cannot be combined
+    // with a draw buffer at index 1 or above that is not NONE. True when the
+    // current state does that.
+    bool dualSourceBlendExceedsDrawBuffers() {
+        auto secondSource = [](GLenum factor) {
+            return factor == GL_SRC1_COLOR ||
+                   factor == GL_ONE_MINUS_SRC1_COLOR ||
+                   factor == GL_SRC1_ALPHA ||
+                   factor == GL_ONE_MINUS_SRC1_ALPHA;
+        };
+        const GLBlendState& blend = state->blendState();
+        bool usesSecondSource = false;
+        for (const GLBlendPerTarget& target : blend.indexedBlend) {
+            if (secondSource(target.srcRGB) || secondSource(target.dstRGB) ||
+                secondSource(target.srcAlpha) || secondSource(target.dstAlpha)) {
+                usesSecondSource = true;
+                break;
+            }
+        }
+        if (!usesSecondSource) {
+            return false;
+        }
+        const GLuint framebufferName = state->boundDrawFramebuffer();
+        const GLFramebufferObject* framebuffer = framebufferName != 0
+            ? objects->framebuffers().get(framebufferName)
+            : nullptr;
+        for (GLuint i = 1; i < 8; ++i) {
+            const GLenum buffer = framebuffer != nullptr
+                ? framebuffer->drawBuffers[i]
+                : state->drawBuffer(i);
+            if (buffer != GL_NONE) {
+                return true;
+            }
+        }
         return false;
     }
 
@@ -51012,6 +51130,8 @@ static void populateTranslatedDrawFixedFunctionState(
     tdi.blend.colorMaskG = (gl.colorMask[1] != GL_FALSE);
     tdi.blend.colorMaskB = (gl.colorMask[2] != GL_FALSE);
     tdi.blend.colorMaskA = (gl.colorMask[3] != GL_FALSE);
+    tdi.drawBufferBlendDiffers = fillDrawBufferBlendStates(
+        state, tdi.blend, /*blendAllowed=*/true, tdi.drawBufferBlend);
 
     // RC-A02: viewport state.
     const auto& vp = state.viewport();

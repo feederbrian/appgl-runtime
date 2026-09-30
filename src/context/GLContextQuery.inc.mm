@@ -421,6 +421,18 @@ bool GLContext::queryBooleanIndexed(GLenum target, GLuint index, GLboolean* data
         *data = (value != 0) ? GL_TRUE : GL_FALSE;
         return true;
     }
+    // A draw buffer's COLOR_WRITEMASK is four booleans.
+    if (target == GL_COLOR_WRITEMASK) {
+        GLint mask[4] = {0, 0, 0, 0};
+        if (!impl_->state->queryDrawBufferBlendState(target, index, mask)) {
+            pushError(GL_INVALID_VALUE);
+            return false;
+        }
+        for (std::size_t c = 0; c < 4; ++c) {
+            data[c] = mask[c] != 0 ? GL_TRUE : GL_FALSE;
+        }
+        return true;
+    }
     // GL 4.2+ per-image-unit state — fall back to the indexed-integer
     // query so glGetBooleani_v returns TRUE iff the integer value is
     // non-zero. CTS `shader_image_load_store.basic-api-bind` queries
@@ -1584,6 +1596,26 @@ bool GLContext::queryIntegerIndexed(GLenum pname, GLuint index, GLint* data) {
             else                                        *data = static_cast<GLint>(ib.format);
             return true;
         }
+        // Blend state and colour write mask of draw buffer `index`
+        // (EXT_draw_buffers2, ARB_draw_buffers_blend, GL 4.6 17.3.6):
+        // INVALID_VALUE at or above MAX_DRAW_BUFFERS. BLEND_SRC and
+        // BLEND_DST read the RGB functions; BLEND_EQUATION is
+        // BLEND_EQUATION_RGB.
+        case GL_BLEND:
+        case GL_BLEND_SRC:
+        case GL_BLEND_DST:
+        case GL_BLEND_SRC_RGB:
+        case GL_BLEND_DST_RGB:
+        case GL_BLEND_SRC_ALPHA:
+        case GL_BLEND_DST_ALPHA:
+        case GL_BLEND_EQUATION_RGB:
+        case GL_BLEND_EQUATION_ALPHA:
+        case GL_COLOR_WRITEMASK:
+            if (!impl_->state->queryDrawBufferBlendState(pname, index, data)) {
+                pushError(GL_INVALID_VALUE);
+                return false;
+            }
+            return true;
         case GL_SAMPLE_MASK_VALUE:
             if (index != 0) {
                 pushError(GL_INVALID_VALUE);

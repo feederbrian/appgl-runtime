@@ -6330,6 +6330,28 @@ static std::uint64_t computePipelineCacheKeyPrefix(
     for (auto alphaMode : info.fboColorAlphaModes) {
         mix(static_cast<std::uint32_t>(alphaMode));
     }
+    // Draw buffers whose blend state differs from draw buffer 0's configure
+    // their own colour attachments; a draw with one state for every draw
+    // buffer mixes nothing here and keeps its key.
+    if (info.drawBufferBlendDiffers) {
+        mix(0x44424253u);
+        for (std::size_t i = 1; i < info.drawBufferBlend.size(); ++i) {
+            const TranslatedDrawInfo::BlendState& slot =
+                info.drawBufferBlend[i];
+            mix((slot.enabled ? 1u : 0u) |
+                (slot.colorMaskR ? 2u : 0u) |
+                (slot.colorMaskG ? 4u : 0u) |
+                (slot.colorMaskB ? 8u : 0u) |
+                (slot.colorMaskA ? 16u : 0u) |
+                (slot.advancedEquation ? 32u : 0u));
+            mix(static_cast<std::uint32_t>(slot.srcRGB));
+            mix(static_cast<std::uint32_t>(slot.dstRGB));
+            mix(static_cast<std::uint32_t>(slot.srcAlpha));
+            mix(static_cast<std::uint32_t>(slot.dstAlpha));
+            mix(static_cast<std::uint32_t>(slot.equationRGB));
+            mix(static_cast<std::uint32_t>(slot.equationAlpha));
+        }
+    }
     key |= static_cast<std::uint64_t>(hash & 0x0FFFFFFFu);  // 28 bits (bit 28 = rasterizerDiscard)
     return key;
 }
@@ -10589,7 +10611,9 @@ struct MetalFrameGraph::Impl {
                 configurePipelineColorAttachmentBlend(
                     desc.colorAttachments[ei + 1],
                     extraTex.pixelFormat,
-                    info.blend,
+                    info.drawBufferBlendDiffers
+                        ? info.drawBufferBlend[ei + 1]
+                        : info.blend,
                     info.fboColorAlphaModes[ei + 1]);
             }
             if (rasterOnDiscard) {
@@ -23516,7 +23540,8 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                           : TranslatedDrawInfo::FboColorAlphaMode::Stored);
         const TranslatedDrawInfo::BlendState immediateBlend1 =
             effectiveBlendStateForFboAlphaMode(
-                info.blend,
+                info.drawBufferBlendDiffers ? info.drawBufferBlend[1]
+                                            : info.blend,
                 useMRT2 ? info.fboColorAlphaModes[1]
                         : TranslatedDrawInfo::FboColorAlphaMode::Stored);
         if (!ensureImmediateModePipelines(

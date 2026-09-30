@@ -1025,6 +1025,87 @@ void GLStateTracker::setColorMaski(GLuint index, GLboolean red, GLboolean green,
     markDirty(DirtyBit::BlendState);
 }
 
+void GLStateTracker::setBlendEnabledi(GLuint index, bool enabled) {
+    if (index >= blend_.indexedEnabled.size()) {
+        return;
+    }
+    blend_.indexedEnabled[index] = enabled;
+    if (index == 0) {
+        if (enabled) {
+            enabledCaps_.insert(GL_BLEND);
+        } else {
+            enabledCaps_.erase(GL_BLEND);
+        }
+    }
+    markDirty(DirtyBit::BlendState);
+}
+
+bool GLStateTracker::isBlendEnabledi(GLuint index) const {
+    if (index >= blend_.indexedEnabled.size()) {
+        return false;
+    }
+    return index == 0 ? enabledCaps_.contains(GL_BLEND)
+                      : blend_.indexedEnabled[index];
+}
+
+bool GLStateTracker::drawBufferBlendStateDiffers() const {
+    const GLBlendPerTarget& first = blend_.indexedBlend[0];
+    const bool firstEnabled = isBlendEnabledi(0);
+    for (std::size_t i = 1; i < blend_.indexedBlend.size(); ++i) {
+        const GLBlendPerTarget& target = blend_.indexedBlend[i];
+        if (blend_.indexedEnabled[i] != firstEnabled ||
+            target.srcRGB != first.srcRGB ||
+            target.dstRGB != first.dstRGB ||
+            target.srcAlpha != first.srcAlpha ||
+            target.dstAlpha != first.dstAlpha ||
+            target.equationRGB != first.equationRGB ||
+            target.equationAlpha != first.equationAlpha ||
+            blend_.indexedColorMasks[i] != blend_.indexedColorMasks[0]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool GLStateTracker::queryDrawBufferBlendState(GLenum pname, GLuint index, GLint* out) const {
+    if (out == nullptr || index >= blend_.indexedBlend.size()) {
+        return false;
+    }
+    const GLBlendPerTarget& target = blend_.indexedBlend[index];
+    switch (pname) {
+        case GL_BLEND:
+            *out = isBlendEnabledi(index) ? GL_TRUE : GL_FALSE;
+            return true;
+        case GL_BLEND_SRC:
+        case GL_BLEND_SRC_RGB:
+            *out = static_cast<GLint>(target.srcRGB);
+            return true;
+        case GL_BLEND_DST:
+        case GL_BLEND_DST_RGB:
+            *out = static_cast<GLint>(target.dstRGB);
+            return true;
+        case GL_BLEND_SRC_ALPHA:
+            *out = static_cast<GLint>(target.srcAlpha);
+            return true;
+        case GL_BLEND_DST_ALPHA:
+            *out = static_cast<GLint>(target.dstAlpha);
+            return true;
+        case GL_BLEND_EQUATION_RGB:
+            *out = static_cast<GLint>(target.equationRGB);
+            return true;
+        case GL_BLEND_EQUATION_ALPHA:
+            *out = static_cast<GLint>(target.equationAlpha);
+            return true;
+        case GL_COLOR_WRITEMASK:
+            for (std::size_t c = 0; c < 4; ++c) {
+                out[c] = blend_.indexedColorMasks[index][c] != GL_FALSE ? GL_TRUE : GL_FALSE;
+            }
+            return true;
+        default:
+            return false;
+    }
+}
+
 void GLStateTracker::setMinSampleShading(GLfloat value) {
     blend_.minSampleShading = std::clamp(value, 0.0f, 1.0f);
     markDirty(DirtyBit::BlendState);
@@ -1332,6 +1413,11 @@ void GLStateTracker::enable(GLenum cap) {
     if (cap == GL_SCISSOR_TEST) {
         for (auto& v : indexedScissorTest_) v = true;
     }
+    // Enable(BLEND) enables blending for every draw buffer.
+    if (cap == GL_BLEND) {
+        blend_.indexedEnabled.fill(true);
+        markDirty(DirtyBit::BlendState);
+    }
 }
 
 void GLStateTracker::disable(GLenum cap) {
@@ -1360,6 +1446,11 @@ void GLStateTracker::disable(GLenum cap) {
     }
     if (cap == GL_SCISSOR_TEST) {
         for (auto& v : indexedScissorTest_) v = false;
+    }
+    // Disable(BLEND) disables blending for every draw buffer.
+    if (cap == GL_BLEND) {
+        blend_.indexedEnabled.fill(false);
+        markDirty(DirtyBit::BlendState);
     }
 }
 

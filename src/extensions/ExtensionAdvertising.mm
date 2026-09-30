@@ -470,6 +470,29 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-gpu-shader-int64",
             "APPGL_ADVERTISE_ARB_GPU_SHADER_INT64",
             true),
+        // Default TRUE: blending is enabled per draw buffer
+        // (glEnableIndexedEXT / glDisableIndexedEXT / glIsEnabledIndexedEXT,
+        // aliases of the indexed core commands) and colour write masks are
+        // set per draw buffer (glColorMaskIndexedEXT); both reach the Metal
+        // colour attachment of the same index, and glGetIntegerIndexedvEXT /
+        // glGetBooleanIndexedvEXT return them. Known holes: fixed-function
+        // draws reach draw buffers 0 and 1 only, and framebuffer-object
+        // colour clears ignore the colour write mask.
+        resolveAdvertisingFlag(
+            "GL_EXT_draw_buffers2",
+            "advertise-ext-draw-buffers2",
+            "APPGL_ADVERTISE_EXT_DRAW_BUFFERS2",
+            true),
+        // Default TRUE: blend functions and equations are set per draw buffer
+        // (glBlendFunci / glBlendFuncSeparatei / glBlendEquationi /
+        // glBlendEquationSeparatei, core from 4.0, and their ARB aliases) and
+        // reach the Metal colour attachment of the same index; the indexed
+        // getters return them. The same known holes apply.
+        resolveAdvertisingFlag(
+            "GL_ARB_draw_buffers_blend",
+            "advertise-arb-draw-buffers-blend",
+            "APPGL_ADVERTISE_ARB_DRAW_BUFFERS_BLEND",
+            true),
         // Default TRUE: the MIN / MAX blend equations are core from GL 1.4 and
         // reach Metal's blend operations; glBlendEquationEXT is an exported
         // alias of glBlendEquation.

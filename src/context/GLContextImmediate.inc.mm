@@ -5370,6 +5370,14 @@ void GLContext::beginImmediate(GLenum mode) {
         pushError(GL_INVALID_OPERATION);
         return;
     }
+    // A second-source blend factor with a draw buffer at index 1 or above
+    // in use fails at Begin (MAX_DUAL_SOURCE_DRAW_BUFFERS is 1; GL 4.6
+    // 17.3.6.3). Checked when the Begin executes, not while a list records it.
+    if (!(impl_->displayLists.compiling && !impl_->displayLists.replaying) &&
+        impl_->dualSourceBlendExceedsDrawBuffers()) {
+        pushError(GL_INVALID_OPERATION);
+        return;
+    }
     if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
         Impl::DisplayListCommand command;
         command.kind = Impl::DisplayListCommand::Kind::Begin;
@@ -7364,6 +7372,13 @@ void GLContext::endImmediate() {
         if (!appglCompatProfileEnabled()) {
             return false;
         }
+        // This mirror paints every draw buffer with draw buffer 0's blend
+        // enable and write mask; when a framebuffer object's draw buffers
+        // differ, only the GPU draw holds the right result.
+        if (impl_->state->boundDrawFramebuffer() != 0 &&
+            impl_->state->drawBufferBlendStateDiffers()) {
+            return false;
+        }
         const bool filledPrimitiveMode =
             mode == GL_TRIANGLES ||
             mode == GL_TRIANGLE_STRIP ||
@@ -8451,6 +8466,10 @@ void GLContext::endImmediate() {
         info.blend.colorMaskG = (glBlend.colorMask[1] != GL_FALSE);
         info.blend.colorMaskB = (glBlend.colorMask[2] != GL_FALSE);
         info.blend.colorMaskA = (glBlend.colorMask[3] != GL_FALSE);
+        info.drawBufferBlendDiffers = fillDrawBufferBlendStates(
+            *impl_->state, info.blend,
+            !impl_->state->isEnabled(GL_COLOR_LOGIC_OP),
+            info.drawBufferBlend);
         info.scissorTestEnabled = impl_->state->isEnabled(GL_SCISSOR_TEST);
         const auto& sc = impl_->state->scissor();
         info.scissorX = sc.x;
@@ -11295,6 +11314,10 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         info.blend.colorMaskG = (glBlend.colorMask[1] != GL_FALSE);
         info.blend.colorMaskB = (glBlend.colorMask[2] != GL_FALSE);
         info.blend.colorMaskA = (glBlend.colorMask[3] != GL_FALSE);
+        info.drawBufferBlendDiffers = fillDrawBufferBlendStates(
+            *impl_->state, info.blend,
+            !impl_->state->isEnabled(GL_COLOR_LOGIC_OP),
+            info.drawBufferBlend);
         info.scissorTestEnabled = impl_->state->isEnabled(GL_SCISSOR_TEST);
         const auto& sc = impl_->state->scissor();
         info.scissorX = sc.x;
@@ -11343,6 +11366,13 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
 	            impl_->state->isEnabled(GL_BLEND) ||
 	            hasFixedFunctionTextureForShadow()) {
 	            return false;
+        }
+        // As in the glBegin mirror: when a framebuffer object's draw
+        // buffers differ in blend state or write mask, only the GPU draw
+        // holds the right result.
+        if (impl_->state->boundDrawFramebuffer() != 0 &&
+            impl_->state->drawBufferBlendStateDiffers()) {
+            return false;
         }
         const auto& blend = impl_->state->blendState();
 	        const bool stencilTestEnabled =

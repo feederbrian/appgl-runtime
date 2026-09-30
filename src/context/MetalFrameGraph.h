@@ -649,6 +649,12 @@ struct TranslatedDrawInfo {
         bool colorMaskA = true;
     };
     BlendState blend;
+    // Blend state per draw buffer, for the colour attachment of the same
+    // index. Filled only when some draw buffer's blend enable, functions,
+    // equations or write mask differ from draw buffer 0's (entry 0 equals
+    // `blend`); otherwise every attachment uses `blend`.
+    bool drawBufferBlendDiffers = false;
+    std::array<BlendState, 8> drawBufferBlend{};
 
     enum class FboColorAlphaMode : std::uint8_t {
         Stored = 0,
@@ -1017,6 +1023,10 @@ struct ImmediateDrawInfo {
     GLenum alphaTestFunc = GL_ALWAYS;
     GLfloat alphaTestRef = 0.0f;
     TranslatedDrawInfo::BlendState blend;
+    // Blend state per draw buffer when it differs from draw buffer 0's, as
+    // in TranslatedDrawInfo; this route draws to attachments 0 and 1.
+    bool drawBufferBlendDiffers = false;
+    std::array<TranslatedDrawInfo::BlendState, 8> drawBufferBlend{};
     bool scissorTestEnabled = false;
     GLint scissorX = 0;
     GLint scissorY = 0;

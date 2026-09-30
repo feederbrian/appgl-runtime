@@ -1690,6 +1690,16 @@ static void APIENTRY glEnablei(GLenum target, GLuint index) {
         ctx->state().setTextureEnableIndexed(target, index, true);
         return;
     }
+    // BLEND is indexed by draw buffer: INVALID_VALUE at or above
+    // MAX_DRAW_BUFFERS (8).
+    if (target == GL_BLEND) {
+        if (index >= 8) {
+            ctx->pushError(GL_INVALID_VALUE);
+            return;
+        }
+        ctx->state().setBlendEnabledi(index, true);
+        return;
+    }
     if (index >= 16) {
         ctx->pushError(GL_INVALID_VALUE);
         return;
@@ -1710,6 +1720,14 @@ static void APIENTRY glDisablei(GLenum target, GLuint index) {
         ctx->state().setTextureEnableIndexed(target, index, false);
         return;
     }
+    if (target == GL_BLEND) {
+        if (index >= 8) {
+            ctx->pushError(GL_INVALID_VALUE);
+            return;
+        }
+        ctx->state().setBlendEnabledi(index, false);
+        return;
+    }
     if (index >= 16) {
         ctx->pushError(GL_INVALID_VALUE);
         return;
@@ -1728,6 +1746,13 @@ static GLboolean APIENTRY glIsEnabledi(GLenum target, GLuint index) {
             return GL_FALSE;
         }
         return ctx->state().isTextureEnableIndexed(target, index) ? GL_TRUE : GL_FALSE;
+    }
+    if (target == GL_BLEND) {
+        if (index >= 8) {
+            ctx->pushError(GL_INVALID_VALUE);
+            return GL_FALSE;
+        }
+        return ctx->state().isBlendEnabledi(index) ? GL_TRUE : GL_FALSE;
     }
     if (index >= 16) {
         ctx->pushError(GL_INVALID_VALUE);

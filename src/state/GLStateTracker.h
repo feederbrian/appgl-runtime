@@ -85,6 +85,8 @@ struct GLBlendState {
     std::array<GLboolean, 4> colorMask = {GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE};
     std::array<std::array<GLboolean, 4>, 8> indexedColorMasks{};
     std::array<GLBlendPerTarget, 8> indexedBlend{};
+    // Blend enable per draw buffer; entry 0 follows the BLEND capability.
+    std::array<bool, 8> indexedEnabled{};
     GLfloat minSampleShading = 0.0f;
 };
 
@@ -272,6 +274,19 @@ public:
     void setBlendColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha);
     void setColorMask(GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha);
     void setColorMaski(GLuint index, GLboolean red, GLboolean green, GLboolean blue, GLboolean alpha);
+    // Blending enabled for one draw buffer (GL 4.6 17.3.6). Enable and
+    // Disable of BLEND set every draw buffer; IsEnabled(BLEND) reads draw
+    // buffer 0. An index at or above 8 (MAX_DRAW_BUFFERS) is ignored.
+    void setBlendEnabledi(GLuint index, bool enabled);
+    bool isBlendEnabledi(GLuint index) const;
+    // True when a draw buffer's blend enable, functions, equations or
+    // colour write mask differ from draw buffer 0's.
+    bool drawBufferBlendStateDiffers() const;
+    // One draw buffer's BLEND, BLEND_SRC / BLEND_DST (the RGB functions),
+    // BLEND_{SRC,DST}_{RGB,ALPHA}, BLEND_EQUATION_{RGB,ALPHA} or
+    // COLOR_WRITEMASK (four values). False for an index at or above 8 or
+    // any other pname.
+    bool queryDrawBufferBlendState(GLenum pname, GLuint index, GLint* out) const;
     void setMinSampleShading(GLfloat value);
     const GLBlendState& blendState() const;
     void setSampleCoverage(GLfloat value, GLboolean invert);
