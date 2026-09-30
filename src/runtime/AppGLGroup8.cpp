@@ -2505,6 +2505,28 @@ extern "C" void APIENTRY glGetNamedBufferPointervEXT(GLuint buffer,
     ::glGetNamedBufferPointerv(buffer, pname, params);
 }
 
+// GL_APPLE_vertex_array_object: "A vertex array object is created by binding
+// an unused name", so glBindVertexArrayAPPLE accepts a name no Gen call
+// returned, and one deleted since, where core glBindVertexArray raises
+// INVALID_OPERATION; that difference is why this is not a generated alias
+// forwarder. The name is created here and the core entry point binds it, so
+// a new object starts from the default vertex array state and zero selects
+// the default vertex array. ARB and APPLE objects share one name space
+// (ARB_vertex_array_object, "Interactions with APPLE_vertex_array_object"):
+// either bind accepts the other's names. A compatibility context accepts
+// client memory arrays in every non-zero object, which is the APPLE rule, so
+// the object needs no record of which bind created it. Gen, Delete and Is
+// are generated aliases of the core commands, whose semantics agree.
+extern "C" void APIENTRY glBindVertexArrayAPPLE(GLuint array) {
+    auto* context = currentContextOrNull();
+    if (context == nullptr) return;
+    if (array != 0 &&
+        context->objects().vertexArrays().get(array) == nullptr) {
+        (void)context->objects().vertexArrays().insertAt(array);
+    }
+    ::glBindVertexArray(array);
+}
+
 // GL_NV_copy_image: the core image copy under NV_copy_image's format rule.
 // The source and destination internal formats must be identical;
 // ARB_copy_image, which promoted the command, relaxed that to formats of

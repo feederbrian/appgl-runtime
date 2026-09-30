@@ -1026,6 +1026,7 @@ void APIENTRY glGetNamedStringARB(GLint namelen, const GLchar *name, GLsizei buf
 void APIENTRY glGetNamedStringivARB(GLint namelen, const GLchar *name, GLenum pname, GLint *params);
 void APIENTRY glNamedBufferDataEXT(GLuint buffer, GLsizeiptr size, const void *data, GLenum usage);
 void APIENTRY glGetNamedBufferPointervEXT(GLuint buffer, GLenum pname, void **params);
+void APIENTRY glBindVertexArrayAPPLE(GLuint array);
 void APIENTRY glClearNamedBufferDataEXT(GLuint buffer, GLenum internalformat, GLenum format, GLenum type, const void *data);
 void APIENTRY glClearNamedBufferSubDataEXT(GLuint buffer, GLenum internalformat, GLsizeiptr offset, GLsizeiptr size, GLenum format, GLenum type, const void *data);
 void APIENTRY glCopyImageSubDataNV(GLuint srcName, GLenum srcTarget, GLint srcLevel, GLint srcX, GLint srcY, GLint srcZ, GLuint dstName, GLenum dstTarget, GLint dstLevel, GLint dstX, GLint dstY, GLint dstZ, GLsizei width, GLsizei height, GLsizei depth);
@@ -1276,6 +1277,7 @@ const ProcEntry kProcTable[] = {
     {"glBindTextures", reinterpret_cast<AppGLProc>(&::glBindTextures)},
     {"glBindTransformFeedback", reinterpret_cast<AppGLProc>(&::glBindTransformFeedback)},
     {"glBindVertexArray", reinterpret_cast<AppGLProc>(&::glBindVertexArray)},
+    {"glBindVertexArrayAPPLE", reinterpret_cast<AppGLProc>(&::glBindVertexArrayAPPLE)},
     {"glBindVertexArrayOES", reinterpret_cast<AppGLProc>(&::glBindVertexArrayOES)},
     {"glBindVertexBuffer", reinterpret_cast<AppGLProc>(&::glBindVertexBuffer)},
     {"glBindVertexBuffers", reinterpret_cast<AppGLProc>(&::glBindVertexBuffers)},

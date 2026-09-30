@@ -201,6 +201,12 @@ void seedBaseExtensions(RegistryState& state) {
         state.activeExtensions.push_back("GL_SGIS_generate_mipmap");
         state.activeExtensions.push_back("GL_ARB_depth_buffer_float");
         state.activeExtensions.push_back("GL_ARB_window_pos");
+        // Named vertex array objects over the compatibility client arrays:
+        // glBindVertexArrayAPPLE creates an object for any unused name, and
+        // Gen, Delete and Is share the core vertex array name space. The
+        // extension describes fixed-function array state, so it is offered
+        // only where that state exists.
+        state.activeExtensions.push_back("GL_APPLE_vertex_array_object");
     }
     if (appglCompatFeatureEnabled(AppGLCompatFeature::GpuShader4)) {
         state.activeExtensions.push_back("GL_EXT_gpu_shader4");

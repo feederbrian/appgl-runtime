@@ -165,6 +165,14 @@ MANUAL_EXTENSION_COMMANDS = [
      "GLuint buffer, GLsizeiptr size, const void *data, GLenum usage"),
     ("glGetNamedBufferPointervEXT", "void",
      "GLuint buffer, GLenum pname, void **params"),
+    # GL_APPLE_vertex_array_object bind. NOT a plain alias: binding an unused
+    # name creates the vertex array object (APPLE_vertex_array_object,
+    # chapter 5), while core glBindVertexArray raises INVALID_OPERATION for a
+    # name glGenVertexArrays did not return. The hand-written definition in
+    # src/runtime/AppGLGroup8.cpp creates the name and then forwards to the
+    # core entry point. Gen, Delete and Is are registry aliases of the core
+    # commands.
+    ("glBindVertexArrayAPPLE", "void", "GLuint array"),
     # GL_EXT_direct_state_access named buffer clears (ARB_clear_buffer_object's
     # DSA interaction) — hand-written in src/runtime/AppGLGroup8.cpp as forwards
     # to the core named clears, preceded by the EXT create-on-first-use.
