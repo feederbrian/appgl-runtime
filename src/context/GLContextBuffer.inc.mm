@@ -794,12 +794,23 @@ bool GLContext::clearBufferSubData(GLenum target, GLenum internalformat, GLintpt
 }
 
 #elif defined(APPGL_GLCONTEXT_BUFFER_INVALIDATE)
+// GL 4.6 §6.5. The buffer must be an existing buffer object: one bound or
+// created, not a name glGenBuffers only reserved (INVALID_VALUE). A buffer
+// mapped without MAP_PERSISTENT_BIT may not be invalidated over a mapped
+// byte (INVALID_OPERATION): the whole store for InvalidateBufferData, the
+// intersection with the mapped range for InvalidateBufferSubData. The
+// invalidation itself is a hint; the contents are kept.
 bool GLContext::invalidateBufferData(GLuint buffer) {
-    if (!impl_->objects->buffers().contains(buffer)) {
+    const GLBufferObject* buf =
+        buffer != 0 ? impl_->objects->buffers().get(buffer) : nullptr;
+    if (buf == nullptr || !buf->instantiated) {
         pushError(GL_INVALID_VALUE);
         return false;
     }
-    // Hint that the entire buffer's contents are no longer needed.
+    if (buf->mapped && (buf->mapAccessFlags & GL_MAP_PERSISTENT_BIT) == 0) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     return true;
 }
 
@@ -808,13 +819,21 @@ bool GLContext::invalidateBufferSubData(GLuint buffer, GLintptr offset, GLsizeip
         pushError(GL_INVALID_VALUE);
         return false;
     }
-    GLBufferObject* buf = impl_->objects->buffers().get(buffer);
-    if (buf == nullptr) {
+    const GLBufferObject* buf =
+        buffer != 0 ? impl_->objects->buffers().get(buffer) : nullptr;
+    if (buf == nullptr || !buf->instantiated) {
         pushError(GL_INVALID_VALUE);
         return false;
     }
     if (offset + length > buf->size) {
         pushError(GL_INVALID_VALUE);
+        return false;
+    }
+    // An empty range intersects no mapping.
+    if (buf->mapped && (buf->mapAccessFlags & GL_MAP_PERSISTENT_BIT) == 0 &&
+        length > 0 && offset < buf->mapOffset + buf->mapLength &&
+        buf->mapOffset < offset + length) {
+        pushError(GL_INVALID_OPERATION);
         return false;
     }
     return true;
