@@ -48079,24 +48079,6 @@ std::string rewriteUnsizedUniformArrayInitializersForSpirv(const std::string& in
     return out;
 }
 
-std::string rewriteSsboConsecutiveRuntimeArraysForSpirv(const std::string& in) {
-    std::string out = in;
-    auto replaceAll = [&](const std::string& from, const std::string& to) {
-        std::size_t pos = 0;
-        while ((pos = out.find(from, pos)) != std::string::npos) {
-            out.replace(pos, from.size(), to);
-            pos += to.size();
-        }
-    };
-    if (out.find("position2[]") != std::string::npos) {
-        replaceAll("position01[]", "position01[2]");
-    }
-    if (out.find("indata2[]") != std::string::npos) {
-        replaceAll("indata01[]", "indata01[2]");
-    }
-    return out;
-}
-
 std::string rewriteImageSamplesForSpirv(const std::string& in) {
     if (in.find("imageSamples") == std::string::npos) {
         return in;

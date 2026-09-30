@@ -2028,8 +2028,6 @@ bool GLContext::linkProgram(GLuint program) {
             normalized = rewriteUnsizedUniformArrayInitializersForSpirv(
                 normalized);
             normalized = rewriteImageSamplesForSpirv(normalized);
-            normalized = rewriteSsboConsecutiveRuntimeArraysForSpirv(
-                normalized);
             normalizedSources.push_back(std::move(normalized));
         }
         if (normalizedSources.empty()) {
@@ -2133,8 +2131,6 @@ bool GLContext::linkProgram(GLuint program) {
                 normalizedVertex = rewriteUnsizedUniformArrayInitializersForSpirv(
                     normalizedVertex);
                 normalizedVertex = rewriteImageSamplesForSpirv(normalizedVertex);
-                normalizedVertex = rewriteSsboConsecutiveRuntimeArraysForSpirv(
-                    normalizedVertex);
                 normalizedVertexSources.push_back(std::move(normalizedVertex));
             }
             if (normalizedVertexSources.empty()) {
@@ -7951,8 +7947,6 @@ bool GLContext::linkProgram(GLuint program) {
                 unitSource = rewriteUnsizedUniformArrayInitializersForSpirv(
                     unitSource);
                 unitSource = rewriteImageSamplesForSpirv(unitSource);
-                unitSource = rewriteSsboConsecutiveRuntimeArraysForSpirv(
-                    unitSource);
                 if (producerStage == GL_VERTEX_SHADER) {
                     unitSource = rewriteDuplicateVertexInputLocationsForSpirv(
                         std::move(unitSource));
@@ -7985,8 +7979,6 @@ bool GLContext::linkProgram(GLuint program) {
         paddedSource = rewriteUnsizedUniformArrayInitializersForSpirv(
             paddedSource);
         paddedSource = rewriteImageSamplesForSpirv(paddedSource);
-        paddedSource = rewriteSsboConsecutiveRuntimeArraysForSpirv(
-            paddedSource);
         if (producerStage == GL_VERTEX_SHADER) {
             paddedSource = rewriteDuplicateVertexInputLocationsForSpirv(
                 std::move(paddedSource));
@@ -8057,8 +8049,6 @@ bool GLContext::linkProgram(GLuint program) {
         fragmentLinkSource = rewriteUnsizedUniformArrayInitializersForSpirv(
             fragmentLinkSource);
         fragmentLinkSource = rewriteImageSamplesForSpirv(fragmentLinkSource);
-        fragmentLinkSource = rewriteSsboConsecutiveRuntimeArraysForSpirv(
-            fragmentLinkSource);
 
         std::string compileLog;
         std::vector<std::string> producerSources;
@@ -8242,7 +8232,6 @@ bool GLContext::linkProgram(GLuint program) {
                 rewrite.didRewrite ? rewrite.source : stageObject->source;
             source = rewriteShaderDrawParametersForSpirv(source, stage);
             source = rewriteUnsizedUniformArrayInitializersForSpirv(source);
-            source = rewriteSsboConsecutiveRuntimeArraysForSpirv(source);
             if (stage == GL_VERTEX_SHADER) {
                 source = rewriteDuplicateVertexInputLocationsForSpirv(
                     std::move(source));
@@ -8305,7 +8294,6 @@ bool GLContext::linkProgram(GLuint program) {
             std::string source = rewrite.didRewrite ? rewrite.source : shader->source;
             source = rewriteShaderDrawParametersForSpirv(source, stage);
             source = rewriteUnsizedUniformArrayInitializersForSpirv(source);
-            source = rewriteSsboConsecutiveRuntimeArraysForSpirv(source);
             if (stage == GL_VERTEX_SHADER) {
                 source = rewriteDuplicateVertexInputLocationsForSpirv(
                     std::move(source));
@@ -9107,10 +9095,6 @@ bool GLContext::linkProgram(GLuint program) {
             rewriteUnsizedUniformArrayInitializersForSpirv(vsDrawIDLinkSource);
         fsDrawIDLinkSource =
             rewriteUnsizedUniformArrayInitializersForSpirv(fsDrawIDLinkSource);
-        vsDrawIDLinkSource =
-            rewriteSsboConsecutiveRuntimeArraysForSpirv(vsDrawIDLinkSource);
-        fsDrawIDLinkSource =
-            rewriteSsboConsecutiveRuntimeArraysForSpirv(fsDrawIDLinkSource);
         std::string vsProgramLinkSource = vsDrawIDLinkSource;
         std::string fsProgramLinkSource = fsDrawIDLinkSource;
         const std::size_t explicitAttribLocationCount =
@@ -9595,10 +9579,6 @@ bool GLContext::linkProgram(GLuint program) {
                     fsLinkSource =
                         rewriteUnsizedUniformArrayInitializersForSpirv(
                             fsLinkSource);
-                    vsLinkSource = rewriteSsboConsecutiveRuntimeArraysForSpirv(
-                        vsLinkSource);
-                    fsLinkSource = rewriteSsboConsecutiveRuntimeArraysForSpirv(
-                        fsLinkSource);
 
                     std::string linkErrorLog;
                     LinkedProgramSpirv linked = translator.compileGLSLProgram(
@@ -9988,10 +9968,6 @@ bool GLContext::linkProgram(GLuint program) {
                     rewriteUnsizedUniformArrayInitializersForSpirv(vsLinkSource);
                 fsLinkSource =
                     rewriteUnsizedUniformArrayInitializersForSpirv(fsLinkSource);
-                vsLinkSource =
-                    rewriteSsboConsecutiveRuntimeArraysForSpirv(vsLinkSource);
-                fsLinkSource =
-                    rewriteSsboConsecutiveRuntimeArraysForSpirv(fsLinkSource);
 
                 std::string linkErrorLog;
                 LinkedProgramSpirv linked = translator.compileGLSLProgram(
@@ -10134,7 +10110,6 @@ bool GLContext::linkProgram(GLuint program) {
                         source = rewriteShaderDrawParametersForSpirv(
                             source, GL_COMPUTE_SHADER);
                         source = rewriteUnsizedUniformArrayInitializersForSpirv(source);
-                        source = rewriteSsboConsecutiveRuntimeArraysForSpirv(source);
                         if (!linkedComputeSource.empty()) {
                             linkedComputeSource += "\n";
                         }

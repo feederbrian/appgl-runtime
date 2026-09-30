@@ -1731,13 +1731,7 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
         (afterImageSamplesRewrite != sourceAfterUnsizedUniformArrayRewrite)
             ? afterImageSamplesRewrite
             : sourceAfterUnsizedUniformArrayRewrite;
-    std::string afterSsboRuntimeArrayRewrite =
-        rewriteSsboConsecutiveRuntimeArraysForSpirv(
-            sourceAfterImageSamplesRewrite);
-    const std::string& compileSource =
-        (afterSsboRuntimeArrayRewrite != sourceAfterImageSamplesRewrite)
-            ? afterSsboRuntimeArrayRewrite
-            : sourceAfterImageSamplesRewrite;
+    const std::string& compileSource = sourceAfterImageSamplesRewrite;
     std::string afterVertexInputAliasRewrite;
     // Tess-eval sources without a primitive-mode layout are compiled from an
     // injected copy; it must go through the common compile below so a
