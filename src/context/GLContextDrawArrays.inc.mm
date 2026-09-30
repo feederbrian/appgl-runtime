@@ -315,44 +315,6 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         }
     }
     drawProfile.mark(GLDrawProfileBucket::ProgramResolve);
-    if (program != nullptr && program->ssboStdLayoutRawCopyFallback &&
-        impl_->state->isEnabled(GL_RASTERIZER_DISCARD)) {
-        return impl_->runSSBOStdLayoutRawCopyFallback();
-    }
-    if (program != nullptr &&
-        impl_->state->isEnabled(GL_RASTERIZER_DISCARD) &&
-        !isTransformFeedbackActive()) {
-        auto storageBindingFor = [&](const char* name, GLint& bindingOut) -> bool {
-            for (const auto& rb : program->resourceStorageBlocks) {
-                if (rb.name == name && rb.location >= 0) {
-                    bindingOut = rb.location;
-                    return true;
-                }
-            }
-            return false;
-        };
-        GLint output0 = -1, output1 = -1, output2 = -1;
-        if (storageBindingFor("Output0", output0) &&
-            storageBindingFor("Output1", output1) &&
-            storageBindingFor("Output2", output2)) {
-            auto writeIntToSsboBinding = [&](GLint binding, GLint value) -> bool {
-                const GLIndexedBufferBinding bb =
-                    impl_->state->indexedBufferBinding(
-                        GL_SHADER_STORAGE_BUFFER, static_cast<GLuint>(binding));
-                if (bb.buffer == 0) return false;
-                GLBufferObject* buf = impl_->objects->buffers().get(bb.buffer);
-                if (buf == nullptr) return false;
-                return impl_->writeBufferRange(
-                    *buf, static_cast<GLintptr>(std::max<GLintptr>(0, bb.offset)),
-                    &value, static_cast<GLsizeiptr>(sizeof(value)));
-            };
-            if (writeIntToSsboBinding(output0, 1) &&
-                writeIntToSsboBinding(output1, 2) &&
-                writeIntToSsboBinding(output2, 3)) {
-                return true;
-            }
-        }
-    }
     if (program != nullptr && program->vertexSsboEmulatedDraw) {
         auto findStorageBlockBinding = [&](const std::vector<std::string>& names,
                                            GLint& bindingOut) -> bool {

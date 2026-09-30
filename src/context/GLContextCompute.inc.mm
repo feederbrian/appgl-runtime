@@ -104,9 +104,8 @@ bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint
             if (ppo != nullptr && ppo->computeProgram != 0) {
                 GLProgramObject* csProg =
                     impl_->objects->programs().get(ppo->computeProgram);
-                if (csProg != nullptr && csProg->linked
-                    && (csProg->metalComputePipelineState != nullptr ||
-                        csProg->ssboStdLayoutRawCopyFallback)) {
+                if (csProg != nullptr && csProg->linked &&
+                    csProg->metalComputePipelineState != nullptr) {
                     programObject = csProg;
                     progName = ppo->computeProgram;
                 }
@@ -115,10 +114,7 @@ bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint
         const bool hasComputePipeline =
             programObject != nullptr && programObject->linked &&
             programObject->metalComputePipelineState != nullptr;
-        const bool hasRawCopyFallback =
-            programObject != nullptr && programObject->linked &&
-            programObject->ssboStdLayoutRawCopyFallback;
-        if (!hasComputePipeline && !hasRawCopyFallback) {
+        if (!hasComputePipeline) {
             pushError(GL_INVALID_OPERATION);
             return false;
         }
@@ -145,10 +141,6 @@ bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint
         q.result += groups * (local == 0 ? 1 : local);
     });
 
-    if (programObject->metalComputePipelineState == nullptr &&
-        programObject->ssboStdLayoutRawCopyFallback) {
-        return impl_->runSSBOStdLayoutRawCopyFallback();
-    }
     if (impl_->frameGraph == nullptr) {
         // Pipeline was built but the frame graph is torn down — no
         // dispatch is possible. Treat as a silent no-op to avoid

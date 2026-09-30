@@ -7738,7 +7738,6 @@ bool GLContext::linkProgram(GLuint program) {
     programObject->tessEvalAsComputeMSL.clear();
     programObject->computeMSL.clear();
     programObject->computeReflection = ShaderReflection{};
-    programObject->ssboStdLayoutRawCopyFallback = false;
     programObject->vertexSsboEmulatedDraw = false;
     // Zero default so glGetProgramiv(GL_COMPUTE_WORK_GROUP_SIZE) returns
     // (0,0,0) for non-compute programs (matches native drivers).
@@ -9367,10 +9366,6 @@ bool GLContext::linkProgram(GLuint program) {
                 }
                 rasterTranslationOk = true;
             }
-            if (vertexShader != nullptr &&
-                sourceMatchesSSBOStdLayoutRawCopyFallback(vertexShader->source)) {
-                programObject->ssboStdLayoutRawCopyFallback = true;
-            }
             // Sprint 7 #9 (CKPT65): preserve VS SPIR-V on the
             // VertexFragment program kind so the VS-only TF emulation
             // helper (drawArrays / drawElements) can run the VS on CPU
@@ -9711,14 +9706,6 @@ bool GLContext::linkProgram(GLuint program) {
                        sourceNeedsVertexSsboEmulatedDraw(
                            vertexShader->source)) {
                 programObject->vertexSsboEmulatedDraw = true;
-            }
-            // A VS-only program remains drawable with rasterizer discard:
-            // encodeTranslatedDraw drops any fragment stage and disables
-            // rasterization. Compatibility GLSL programs may now also carry
-            // the synthetic fixed-function fragment consumer for raster draws.
-            if (vertexShader != nullptr &&
-                sourceMatchesSSBOStdLayoutRawCopyFallback(vertexShader->source)) {
-                programObject->ssboStdLayoutRawCopyFallback = true;
             }
             // β [metal-tess-TF]: preserve VS SPIR-V on separable VS so
             // a pipeline-bound tess draw can re-translate VS as compute
@@ -10260,17 +10247,6 @@ bool GLContext::linkProgram(GLuint program) {
                             "", false
                         });
                     }
-                }
-            } else if (computeShader != nullptr &&
-                       sourceMatchesSSBOStdLayoutRawCopyFallback(computeShader->source)) {
-                programObject->ssboStdLayoutRawCopyFallback = true;
-                if (!computeShader->spirv.empty()) {
-                    auto modes = extractComputeModes(
-                        computeShader->spirv.data(),
-                        computeShader->spirv.size());
-                    programObject->computeLocalSizeX = modes.localSizeX;
-                    programObject->computeLocalSizeY = modes.localSizeY;
-                    programObject->computeLocalSizeZ = modes.localSizeZ;
                 }
             }
             break;

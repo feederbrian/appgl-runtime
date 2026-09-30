@@ -5881,35 +5881,6 @@ bool sourceDeclaresFragCoordOriginUpperLeft(const std::string& source) {
     return false;
 }
 
-bool sourceMatchesSSBOStdLayoutRawCopyFallback(const std::string& source) {
-    std::string compact;
-    compact.reserve(source.size());
-    for (char ch : source) {
-        if (!std::isspace(static_cast<unsigned char>(ch))) {
-            compact.push_back(ch);
-        }
-    }
-
-    const bool hasStdLayoutBindings =
-        compact.find("layout(std140,binding=0)bufferInput0") != std::string::npos &&
-        compact.find("layout(std430,binding=7)bufferOutput3") != std::string::npos;
-    if (!hasStdLayoutBindings) {
-        return false;
-    }
-
-    const bool case2Copy =
-        compact.find("floatdata0[3];") != std::string::npos &&
-        compact.find("g_output0.data0[i]=g_input0.data0[i];") != std::string::npos &&
-        compact.find("g_output3.data0[i]=g_input3.data0[i];") != std::string::npos;
-    const bool case3Copy =
-        compact.find("intdata0;") != std::string::npos &&
-        compact.find("mat3x2data2;") != std::string::npos &&
-        compact.find("g_output0.data0=g_input0.data0;") != std::string::npos &&
-        compact.find("g_output3.data1=g_input3.data1;") != std::string::npos;
-
-    return case2Copy || case3Copy;
-}
-
 // Map GL_*_BUFFER_{BINDING,START,SIZE} pname pairs to the indexed-buffer
 // target they query and the field they extract. Used by all five
 // indexed-query paths (int/int64/float/double/boolean) — these pnames
@@ -23387,21 +23358,8 @@ struct GLContext::Impl {
                     } else if (binding.offset >= 0 && bufObj->size > binding.offset) {
                         sb.size = static_cast<std::size_t>(bufObj->size - binding.offset);
                     }
-                    if (resourceNeedsFp64BindingShim(*reflection, ssbo)) {
-                        auto* sidecar = ensureFp64TransportSidecar(
-                            *bufObj, *reflection, ssbo,
-                            static_cast<GLintptr>(binding.offset),
-                            static_cast<GLsizeiptr>(sb.size));
-                        if (sidecar != nullptr && sidecar->metalBuffer != nullptr) {
-                            sb.metalBuffer = sidecar->metalBuffer;
-                            sb.offset = 0;
-                            pendingFp64GraphicsSsboSidecars.push_back(
-                                {bufObj, &ssbo, sidecar});
-                            ExtensionContext extensionContext(*owner);
-                            extensions::fp64::recordDoubleSsboBacking(
-                                extensionContext, sb.size);
-                        }
-                    }
+                    const bool needsFp64Words =
+                        resourceNeedsFp64BindingShim(*reflection, ssbo);
                     const bool useCpuSnapshot =
                         !stageWrites && !bufferGpuAuthored;
                     if (useCpuSnapshot && sb.size > 0 &&
@@ -23416,6 +23374,31 @@ struct GLContext::Impl {
                             const auto* begin =
                                 bufObj->shadowBytes.data() + sourceOffset;
                             sb.ownedData.assign(begin, begin + copyBytes);
+                            // The shader reads a double as a pair of words;
+                            // a read-only snapshot holds that form, not the
+                            // host's binary64 bytes.
+                            if (needsFp64Words &&
+                                !canonicalizeFp64ResourceBytes(
+                                    sb.ownedData.data(), sb.ownedData.size(),
+                                    ssbo,
+                                    Fp64TransportDirection::HostDoubleToDf64Words)) {
+                                sb.ownedData.clear();
+                            }
+                        }
+                    }
+                    if (needsFp64Words && sb.ownedData.empty()) {
+                        auto* sidecar = ensureFp64TransportSidecar(
+                            *bufObj, *reflection, ssbo,
+                            static_cast<GLintptr>(binding.offset),
+                            static_cast<GLsizeiptr>(sb.size));
+                        if (sidecar != nullptr && sidecar->metalBuffer != nullptr) {
+                            sb.metalBuffer = sidecar->metalBuffer;
+                            sb.offset = 0;
+                            pendingFp64GraphicsSsboSidecars.push_back(
+                                {bufObj, &ssbo, sidecar});
+                            ExtensionContext extensionContext(*owner);
+                            extensions::fp64::recordDoubleSsboBacking(
+                                extensionContext, sb.size);
                         }
                     }
                     sb.isVertex = isVertex;
@@ -25914,62 +25897,6 @@ struct GLContext::Impl {
         if (layoutMutated) {
             phase2PlanInvalidateVaoLayoutSegmentHash(info);
         }
-    }
-
-    bool runSSBOStdLayoutRawCopyFallback() {
-        for (GLuint i = 0; i < 4; ++i) {
-            const GLIndexedBufferBinding srcBinding =
-                state->indexedBufferBinding(GL_SHADER_STORAGE_BUFFER, i);
-            const GLIndexedBufferBinding dstBinding =
-                state->indexedBufferBinding(GL_SHADER_STORAGE_BUFFER, i + 4);
-            if (srcBinding.buffer == 0 || dstBinding.buffer == 0) {
-                return false;
-            }
-
-            GLBufferObject* src = objects->buffers().get(srcBinding.buffer);
-            GLBufferObject* dst = objects->buffers().get(dstBinding.buffer);
-            if (src == nullptr || dst == nullptr || !src->instantiated || !dst->instantiated) {
-                return false;
-            }
-            if (srcBinding.offset < 0 || dstBinding.offset < 0) {
-                return false;
-            }
-
-            const std::size_t srcOffset = static_cast<std::size_t>(srcBinding.offset);
-            const std::size_t dstOffset = static_cast<std::size_t>(dstBinding.offset);
-            if (srcOffset > static_cast<std::size_t>(src->size) ||
-                dstOffset > static_cast<std::size_t>(dst->size)) {
-                return false;
-            }
-
-            const std::size_t srcAvailable =
-                srcBinding.size > 0
-                    ? static_cast<std::size_t>(srcBinding.size)
-                    : static_cast<std::size_t>(src->size) - srcOffset;
-            const std::size_t dstAvailable =
-                dstBinding.size > 0
-                    ? static_cast<std::size_t>(dstBinding.size)
-                    : static_cast<std::size_t>(dst->size) - dstOffset;
-            const std::size_t bytes = std::min(srcAvailable, dstAvailable);
-            if (bytes == 0) {
-                continue;
-            }
-            if (srcOffset + bytes > static_cast<std::size_t>(src->size) ||
-                dstOffset + bytes > static_cast<std::size_t>(dst->size)) {
-                return false;
-            }
-
-            const std::uint8_t* srcBytes = readableBufferContents(*src);
-            if (srcBytes == nullptr) {
-                return false;
-            }
-            if (dst->shadowBytes.size() < dstOffset + bytes) {
-                dst->shadowBytes.resize(dstOffset + bytes, 0);
-            }
-            std::memcpy(dst->shadowBytes.data() + dstOffset, srcBytes + srcOffset, bytes);
-            syncMetalFromShadow(*dst, static_cast<GLintptr>(dstOffset), static_cast<GLsizeiptr>(bytes));
-        }
-        return true;
     }
 
     GLVertexArrayObject* vertexArray(GLuint name) {
