@@ -1713,24 +1713,12 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
     const bool didSubRewrite = afterSubRewrite != subroutineRewriteInput;
     const std::string& baseCompileSource =
         didSubRewrite ? afterSubRewrite : subroutineRewriteInput;
-    std::string after420packImplicitRewrite = baseCompileSource;
-    const std::string& sourceAfterImplicitRewrite =
-        (after420packImplicitRewrite != baseCompileSource)
-            ? after420packImplicitRewrite
-            : baseCompileSource;
-    std::string after420packQualifierRewrite =
-        rewrite420packQualifierOrderInvariantInputsForSpirv(
-            sourceAfterImplicitRewrite);
-    const std::string& sourceAfterQualifierRewrite =
-        (after420packQualifierRewrite != sourceAfterImplicitRewrite)
-            ? after420packQualifierRewrite
-            : sourceAfterImplicitRewrite;
     std::string afterDrawIDRewrite =
-        rewriteShaderDrawParametersForSpirv(sourceAfterQualifierRewrite, object->stage);
+        rewriteShaderDrawParametersForSpirv(baseCompileSource, object->stage);
     const std::string& sourceAfterDrawIDRewrite =
-        (afterDrawIDRewrite != sourceAfterQualifierRewrite)
+        (afterDrawIDRewrite != baseCompileSource)
             ? afterDrawIDRewrite
-            : sourceAfterQualifierRewrite;
+            : baseCompileSource;
     std::string afterUnsizedUniformArrayRewrite =
         rewriteUnsizedUniformArrayInitializersForSpirv(sourceAfterDrawIDRewrite);
     const std::string& sourceAfterUnsizedUniformArrayRewrite =
