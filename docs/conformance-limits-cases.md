@@ -18,7 +18,7 @@ Measured 2026-09-01. Test names are Piglit labels; the suite is given per row gr
 **software-gated**
 
 - [W03 — Tests that exclude themselves from a conformant implementation](#w03-tests-that-exclude-themselves-from-a-conformant-implementation) · 500 tests
-- [W05 — Sixty-four-bit integers in AppGL's own 32-bit emulation paths](#w05-sixty-four-bit-integers-in-appgl-s-own-32-bit-emulation-paths) · 350 tests
+- [W05 — Sixty-four-bit integers in AppGL's own 32-bit emulation paths](#w05-sixty-four-bit-integers-in-appgl-s-own-32-bit-emulation-paths) · resolved
 - [W07 — Bindless samplers in the GLSL type system](#w07-bindless-samplers-in-the-glsl-type-system) · 50 tests
 - [W10 — Abandoned vendor assembly and register-combiner profiles](#w10-abandoned-vendor-assembly-and-register-combiner-profiles) · 47 tests
 - [W14 — Advertisement that is measurably net-negative](#w14-advertisement-that-is-measurably-net-negative) · 43 tests
@@ -1450,31 +1450,28 @@ spec@ext_texture_array@preprocessor@disabled-undefined-core.vert
 
 ## W05 — Sixty-four-bit integers in AppGL's own 32-bit emulation paths
 
-**Class:** software-gated  
-**Gate:** Three AppGL-owned value models are 32-bit by construction: the CPU SPIR-V interpreter's value type carries float, double, int32 and bool with no 64-bit integer kind; the emulated double-float conversion helpers are 32-bit in both directions; and the vendored builtin sets for two vendor extensions are implemented only at 32-bit width.  
-**Tests affected:** 350
+**Class:** resolved (2026-09-30)  
+**Gate:** none any more. The CPU SPIR-V interpreter carries a 64-bit integer lane beside its 32-bit one (constants, uniforms,
+loads and stores, arithmetic, bitwise, shift, conversion, comparison, select, composite and integer built-in handlers, and the
+32-to-64 and 64-to-32 width changes), the emulated-double conversion helpers have exact 64-bit forms in both directions, and
+GL_ARB_gpu_shader_int64 is advertised.  
+**Tests affected:** 0 (350 were listed below; a further 262 tessellation-control rows sat on the same interpreter and were never
+listed, see the correction)
 
-Metal has no geometry stage, so AppGL routes geometry work to one of two tiers: a Metal mesh-shader tier and a CPU SPIR-V interpreter. Three hundred and fifty of these rows are geometry-stage integer-64 work, and both tiers decline them for independent reasons. The mesh tier is guarded by an environment switch that is default-off, so the whole block is unreachable in a stock build; the earlier reading attributed the demotion to a stage_in vertex shader, and that is not what the code does at this commit — a stage_in pipeline error sets a descriptor flag and leaves the mesh link viable, exactly as the tessellation path does. The interpreter that actually runs these shaders has a value type with no 64-bit integer kind at all, so the work would be a new lane in the interpreter's value model, not a routing change.
-
-Thirty-two rows are double-to-integer-64 and integer-64-to-double conversions in the fragment and vertex stages. These compile; they cannot compute. The emulated double carrier's conversion helpers are 32-bit in both directions, so the conversion silently loses the range the test is measuring. They were previously counted as recovered by the double-float emulation flag and are carved out here because that reading was wrong.
-
-The remaining twenty-two rows require a second vendor extension whose builtins exist in the vendored front end only at 32-bit width — twenty integer-function rows and two ballot rows. Advertising the integer-64 string alone moves them skip-to-skip.
-
-The whole wall is software, all of it inside code the project owns, and the reopen condition is concrete rather than aspirational: promoting the mesh geometry tier to default-on already admits all two hundred and sixty-two geometry built-in rows on the shape gate as written, and a 64-bit integer lane in the interpreter's value type would be reusable across every other geometry and tessellation cluster. The reason it is a wall and not a backlog item is the size of the value-model change and the fact that a dedicated 64-bit float lane already exists in the interpreter as the precedent for exactly how much work that is.
+**Correction to the earlier entry.** Its re-open condition claimed that promoting the mesh geometry tier to default-on would admit
+the 262 geometry built-in rows. It could not: the mesh tier is tried only for geometry shaders the CPU interpreter rejects, and its
+draw path handles point draws only, while these rows draw triangle strips. The entry also listed only geometry rows; the 262
+tessellation-control rows of the same generator run on the same interpreter, because every one stores its inner tessellation levels
+as a whole array, which keeps the program off the Metal tessellation route. Both populations are served by the interpreter lane.
 
 **Evidence**
 
-- src/shader/ShaderInterpreter.h:28-45 — the interpreter value type is float[4], double[4], int32_t[4], bool; the kind enumeration has no Int64 or UInt64
-- src/context/GLContextShaderLink.inc.mm:8749-8750 — the mesh geometry tier is guarded by a default-off environment switch, and :8961 is the block it guards
-- src/context/GLContextShaderLink.inc.mm:9139-9141 — a stage_in pipeline error sets a descriptor flag and does NOT demote the mesh link; :9147 is the real demotion and :9204-9207 the fall to the CPU interpreter
-- src/shader/GeometryShaderEmulator.cpp:1379, 2076, 2144-2152 — the dedicated 64-bit float lane, the precedent for the work and its size
-- Population derived by label: 262 geometry built-in rows plus 88 geometry conversion rows equals the 350 of the research reading exactly; 32 double-conversion rows on the shader leg; 22 second-extension rows
+- src/shader/ShaderInterpreter.h — the interpreter value type carries the 64-bit integer lane (`l`, `has64`) beside the 32-bit lane
+- src/shader/GeometryShaderEmulator.cpp — the sidecar storage, the uniform key that carries both words of a 64-bit uniform, and the 64-bit paths of the integer handlers; the link-time allowlist admits the width-change opcodes
+- third_party/SPIRV-Cross (fork) — `appgl_df64_from_long` / `_from_ulong` / `_to_long` / `_to_ulong` in the emulated-double helper block
+- src/extensions/ExtensionAdvertising.mm — the extension is advertised by default
 
-**Apple documentation**
-
-- metal/adjusting-the-level-of-detail-using-metal-mesh-shaders.md
-
-**Re-opens when:** Re-open when the mesh geometry tier is promoted to default-on — the shape gate already admits all 262 geometry built-in rows — or when the interpreter value type gains a 64-bit integer lane for any other reason. Do not re-open on the withdrawn claim that the mesh tier demotes on a stage_in vertex shader; it does not.
+**Re-opens when:** never; the list below is kept for the record.
 
 <details>
 <summary>All 350 affected tests</summary>

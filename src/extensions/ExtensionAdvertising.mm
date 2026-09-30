@@ -460,12 +460,16 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-occlusion-query2",
             "APPGL_ADVERTISE_ARB_OCCLUSION_QUERY2",
             true),
-        // Default OFF until every row the name makes runnable passes: the uniform
-        // lane, the front end and the varying transport land first.
+        // Default TRUE: 64-bit integers compile from GLSL 1.40 on, the uniform
+        // lane carries them (defaults and SPIR-V programs included), varyings
+        // ride as 32-bit words where Metal refuses them, conversions to and
+        // from emulated doubles are exact, and the emulated geometry and
+        // tessellation stages interpret them in full.
         resolveAdvertisingFlag(
             "GL_ARB_gpu_shader_int64",
             "advertise-arb-gpu-shader-int64",
-            "APPGL_ADVERTISE_ARB_GPU_SHADER_INT64"),
+            "APPGL_ADVERTISE_ARB_GPU_SHADER_INT64",
+            true),
     }};
     return snapshot;
 }
