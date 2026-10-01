@@ -253,6 +253,7 @@ bool ifqValidPname(GLenum pname) {
         case GL_SIMULTANEOUS_TEXTURE_AND_STENCIL_WRITE: case GL_TEXTURE_COMPRESSED: case GL_TEXTURE_COMPRESSED_BLOCK_WIDTH:
         case GL_TEXTURE_COMPRESSED_BLOCK_HEIGHT: case GL_TEXTURE_COMPRESSED_BLOCK_SIZE: case GL_CLEAR_BUFFER: case GL_TEXTURE_VIEW:
         case GL_VIEW_COMPATIBILITY_CLASS:
+        case GL_CLEAR_TEXTURE:
         // ARB_sparse_texture / ARB_texture_filter_minmax additions
         case GL_NUM_VIRTUAL_PAGE_SIZES_ARB: case GL_VIRTUAL_PAGE_SIZE_X_ARB: case GL_VIRTUAL_PAGE_SIZE_Y_ARB:
         case GL_VIRTUAL_PAGE_SIZE_Z_ARB: case GL_TEXTURE_REDUCTION_MODE_ARB:
@@ -645,6 +646,9 @@ bool GLContext::getInternalformativ(GLenum target, GLenum internalformat, GLenum
             return true;
         }
         case GL_CLEAR_BUFFER: params[0] = support(target == GL_TEXTURE_BUFFER); return true;
+        // ClearTexImage / ClearTexSubImage take every texture except a buffer
+        // texture and one with a compressed internal format (§8.21).
+        case GL_CLEAR_TEXTURE: params[0] = support(textureTarget && target != GL_TEXTURE_BUFFER && !compressed); return true;
         case GL_TEXTURE_VIEW: params[0] = support(textureTarget && target != GL_TEXTURE_BUFFER); return true;
         case GL_VIEW_COMPATIBILITY_CLASS: params[0] = static_cast<GLint>(textureTarget && target != GL_TEXTURE_BUFFER ? ifqViewClass(*desc) : GL_NONE); return true;
         case GL_NUM_SAMPLE_COUNTS: params[0] = static_cast<GLint>(samples.size()); return true;

@@ -971,6 +971,15 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     integerLimits_[GL_MAX_DEBUG_GROUP_STACK_DEPTH] = 64;
     integerLimits_[GL_MAX_LABEL_LENGTH] = 1024;
     integerLimits_[GL_MIN_MAP_BUFFER_ALIGNMENT] = 64;
+    // GL 4.6 §7.2: a shader compiler is always present. ShaderBinary
+    // takes the formats SHADER_BINARY_FORMATS lists (§7.2) and the one it
+    // takes here is SPIR-V, so that list has the single entry. No program
+    // binary format exists: the count is 0, and the context answers the
+    // empty PROGRAM_BINARY_FORMATS list itself, without writing.
+    integerLimits_[GL_SHADER_COMPILER] = GL_TRUE;
+    integerLimits_[GL_NUM_SHADER_BINARY_FORMATS] = 1;
+    integerLimits_[GL_SHADER_BINARY_FORMATS] = GL_SHADER_BINARY_FORMAT_SPIR_V;
+    integerLimits_[GL_NUM_PROGRAM_BINARY_FORMATS] = 0;
     // GL_NUM_EXTENSIONS is served dynamically by ExtensionRegistry so the
     // monolithic string, indexed list, and count stay in one Decision H4
     // source of truth.

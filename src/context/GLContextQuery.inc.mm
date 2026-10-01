@@ -4,6 +4,9 @@
 #ifndef GL_RGBA_INTEGER_MODE_EXT
 #define GL_RGBA_INTEGER_MODE_EXT 0x8D9E
 #endif
+#ifndef GL_RGBA_SIGNED_COMPONENTS_EXT
+#define GL_RGBA_SIGNED_COMPONENTS_EXT 0x8C3C
+#endif
 
 #ifndef GL_FRAMEBUFFER_SRGB_CAPABLE_EXT
 #define GL_FRAMEBUFFER_SRGB_CAPABLE_EXT 0x8DBA
@@ -672,6 +675,59 @@ static Destination fogFloatToInteger(GLenum pname, GLfloat value) {
     return static_cast<Destination>(std::floor(static_cast<double>(value) + 0.5));
 }
 
+/* EXT_packed_float RGBA_SIGNED_COMPONENTS: element i is TRUE when a colour buffer
+ * of this internal format stores component i (R, G, B, A) as a signed value.
+ * Signed normalized, signed integer and floating-point formats are signed;
+ * unsigned normalized and unsigned integer formats, the packed unsigned floats
+ * (R11F_G11F_B10F, RGB9_E5) and anything that is not a colour format are not. A
+ * component the format lacks has zero bits and is never signed (issue 17 of the
+ * extension). Luminance and intensity occupy R, G and B; intensity also A. */
+static void signedColorComponents(GLenum internalFormat, GLint out[4]) {
+    int channels = 0;        // leading components present: 1 = R .. 4 = RGBA
+    bool alphaOnly = false;
+    switch (internalFormat) {
+        case GL_RED_SNORM: case GL_R8_SNORM: case GL_R16_SNORM:
+        case GL_R8I: case GL_R16I: case GL_R32I:
+        case GL_R16F: case GL_R32F:
+            channels = 1;
+            break;
+        case GL_RG_SNORM: case GL_RG8_SNORM: case GL_RG16_SNORM:
+        case GL_RG8I: case GL_RG16I: case GL_RG32I:
+        case GL_RG16F: case GL_RG32F:
+            channels = 2;
+            break;
+        case GL_RGB_SNORM: case GL_RGB8_SNORM: case GL_RGB16_SNORM:
+        case GL_RGB8I: case GL_RGB16I: case GL_RGB32I:
+        case GL_RGB16F: case GL_RGB32F:
+        case GL_LUMINANCE_SNORM: case GL_LUMINANCE8_SNORM: case GL_LUMINANCE16_SNORM:
+        case GL_LUMINANCE8I_EXT: case GL_LUMINANCE16I_EXT: case GL_LUMINANCE32I_EXT:
+        case GL_LUMINANCE16F_ARB: case GL_LUMINANCE32F_ARB:
+            channels = 3;
+            break;
+        case GL_RGBA_SNORM: case GL_RGBA8_SNORM: case GL_RGBA16_SNORM:
+        case GL_RGBA8I: case GL_RGBA16I: case GL_RGBA32I:
+        case GL_RGBA16F: case GL_RGBA32F:
+        case GL_LUMINANCE_ALPHA_SNORM: case GL_LUMINANCE8_ALPHA8_SNORM: case GL_LUMINANCE16_ALPHA16_SNORM:
+        case GL_LUMINANCE_ALPHA8I_EXT: case GL_LUMINANCE_ALPHA16I_EXT: case GL_LUMINANCE_ALPHA32I_EXT:
+        case GL_LUMINANCE_ALPHA16F_ARB: case GL_LUMINANCE_ALPHA32F_ARB:
+        case GL_INTENSITY_SNORM: case GL_INTENSITY8_SNORM: case GL_INTENSITY16_SNORM:
+        case GL_INTENSITY8I_EXT: case GL_INTENSITY16I_EXT: case GL_INTENSITY32I_EXT:
+        case GL_INTENSITY16F_ARB: case GL_INTENSITY32F_ARB:
+            channels = 4;
+            break;
+        case GL_ALPHA_SNORM: case GL_ALPHA8_SNORM: case GL_ALPHA16_SNORM:
+        case GL_ALPHA8I_EXT: case GL_ALPHA16I_EXT: case GL_ALPHA32I_EXT:
+        case GL_ALPHA16F_ARB: case GL_ALPHA32F_ARB:
+            alphaOnly = true;
+            break;
+        default:
+            break;
+    }
+    for (int i = 0; i < 4; ++i) {
+        out[i] = (alphaOnly ? i == 3 : i < channels) ? GL_TRUE : GL_FALSE;
+    }
+}
+
 bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
     if (pname == GL_QUADS_FOLLOW_PROVOKING_VERTEX_CONVENTION) {
         // See queryInteger: exposed only by a context advertising the
@@ -829,6 +885,19 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
             return false;
         }
         *data = mode != GL_FALSE ? GL_TRUE : GL_FALSE;
+        return true;
+    }
+    if (pname == GL_PROGRAM_BINARY_FORMATS) {
+        return true;  // an empty list, see queryInteger
+    }
+    if (pname == GL_RGBA_SIGNED_COMPONENTS_EXT) {
+        GLint components[4] = {};
+        if (!queryInteger(pname, components)) {
+            return false;
+        }
+        for (int i = 0; i < 4; ++i) {
+            data[i] = components[i] != 0 ? GL_TRUE : GL_FALSE;
+        }
         return true;
     }
     bool fragmentShadingRateHandled = false;
@@ -1388,6 +1457,37 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         }
         return true;
     }
+    if (pname == GL_PROGRAM_BINARY_FORMATS) {
+        // A list of NUM_PROGRAM_BINARY_FORMATS entries.
+        // No program binary format is supported, so the query succeeds and
+        // writes nothing. Every Get* width answers the same way.
+        return true;
+    }
+    if (pname == GL_RGBA_SIGNED_COMPONENTS_EXT) {
+        // Framebuffer-dependent state of the colour buffer that draw buffer 0
+        // of the draw framebuffer selects. The default framebuffer is
+        // unsigned normalized; a draw buffer 0 that is NONE or has no
+        // complete colour image has no signed component either.
+        GLenum colorFormat = GL_NONE;
+        const GLuint framebufferName = impl_->state->boundDrawFramebuffer();
+        if (framebufferName != 0) {
+            if (const GLFramebufferObject* framebuffer =
+                    impl_->objects->framebuffers().get(framebufferName)) {
+                const GLenum drawBuffer = framebuffer->drawBuffers[0];
+                const GLFramebufferAttachment* attachment = drawBuffer != GL_NONE
+                    ? impl_->framebufferAttachment(*framebuffer, drawBuffer)
+                    : nullptr;
+                if (attachment != nullptr) {
+                    const auto info = impl_->framebufferAttachmentInfo(*attachment);
+                    if (info.complete) {
+                        colorFormat = info.internalFormat;
+                    }
+                }
+            }
+        }
+        signedColorComponents(colorFormat, data);
+        return true;
+    }
     bool fragmentShadingRateHandled = false;
     if (!queryFragmentShadingRateInteger(*this, pname, data, fragmentShadingRateHandled)) {
         return false;
@@ -1512,6 +1612,19 @@ bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
         const auto& compressedFormats = impl_->capabilities->compressedTextureFormats();
         for (std::size_t i = 0; i < compressedFormats.size(); ++i) {
             data[i] = static_cast<GLint64>(compressedFormats[i]);
+        }
+        return true;
+    }
+    if (pname == GL_PROGRAM_BINARY_FORMATS) {
+        return true;  // an empty list, see queryInteger
+    }
+    if (pname == GL_RGBA_SIGNED_COMPONENTS_EXT) {
+        GLint components[4] = {};
+        if (!queryInteger(pname, components)) {
+            return false;
+        }
+        for (int i = 0; i < 4; ++i) {
+            data[i] = static_cast<GLint64>(components[i]);
         }
         return true;
     }
@@ -1969,6 +2082,19 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
             data)) {
         return true;
     }
+    if (pname == GL_PROGRAM_BINARY_FORMATS) {
+        return true;  // an empty list, see queryInteger
+    }
+    if (pname == GL_RGBA_SIGNED_COMPONENTS_EXT) {
+        GLint components[4] = {};
+        if (!queryInteger(pname, components)) {
+            return false;
+        }
+        for (int i = 0; i < 4; ++i) {
+            data[i] = static_cast<GLfloat>(components[i]);
+        }
+        return true;
+    }
     bool fragmentShadingRateHandled = false;
     if (!queryFragmentShadingRateFloat(*this, pname, data, fragmentShadingRateHandled)) {
         return false;
@@ -2088,6 +2214,19 @@ bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
             impl_->state->activeTextureUnit(),
             pname,
             data)) {
+        return true;
+    }
+    if (pname == GL_PROGRAM_BINARY_FORMATS) {
+        return true;  // an empty list, see queryInteger
+    }
+    if (pname == GL_RGBA_SIGNED_COMPONENTS_EXT) {
+        GLint components[4] = {};
+        if (!queryInteger(pname, components)) {
+            return false;
+        }
+        for (int i = 0; i < 4; ++i) {
+            data[i] = static_cast<GLdouble>(components[i]);
+        }
         return true;
     }
     bool fragmentShadingRateHandled = false;

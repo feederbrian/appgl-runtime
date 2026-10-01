@@ -53,6 +53,26 @@
 #ifndef GL_POINT_SMOOTH_HINT
 #define GL_POINT_SMOOTH_HINT 0x0C51
 #endif
+// Fixed-function enables that glEnable tracks (isValidEnableCap in
+// AppGLRuntime.cpp), named here so the simple queries can answer them.
+#ifndef GL_FOG
+#define GL_FOG 0x0B60
+#endif
+#ifndef GL_LIGHTING
+#define GL_LIGHTING 0x0B50
+#endif
+#ifndef GL_COLOR_MATERIAL
+#define GL_COLOR_MATERIAL 0x0B57
+#endif
+#ifndef GL_LINE_STIPPLE
+#define GL_LINE_STIPPLE 0x0B24
+#endif
+#ifndef GL_LIGHT0
+#define GL_LIGHT0 0x4000
+#endif
+#ifndef GL_LIGHT7
+#define GL_LIGHT7 0x4007
+#endif
 
 namespace appgl {
 namespace {
@@ -210,6 +230,10 @@ bool queryValue(
         writeBooleanScalar(out, enabled(pname));
         return true;
     }
+    if (pname >= GL_LIGHT0 && pname <= GL_LIGHT7) {
+        writeBooleanScalar(out, enabled(pname));
+        return true;
+    }
 
     switch (pname) {
         case GL_VIEWPORT:
@@ -260,6 +284,18 @@ bool queryValue(
         case GL_SAMPLE_ALPHA_TO_COVERAGE:
         case GL_SAMPLE_ALPHA_TO_ONE:
         case GL_SAMPLE_MASK:
+        // GL 4.6 chapter 23 (State Tables): state whose query command is
+        // IsEnabled also answers the simple queries (GetBooleanv, GetIntegerv,
+        // GetInteger64v, GetFloatv, GetDoublev). These are the remaining
+        // capabilities glEnable tracks context-wide; both routes report the
+        // same value.
+        case GL_SAMPLE_SHADING:
+        case GL_COLOR_LOGIC_OP:
+        case GL_BLEND_ADVANCED_COHERENT_KHR:
+        case GL_LINE_STIPPLE:
+        case GL_COLOR_MATERIAL:
+        case GL_FOG:
+        case GL_LIGHTING:
         case GL_TEXTURE_1D:
         case GL_TEXTURE_2D:
         case GL_TEXTURE_3D:
