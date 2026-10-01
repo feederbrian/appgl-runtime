@@ -3139,6 +3139,13 @@ bool GLContext::texStorage(
         }
     }
 
+    // GL 4.6 §8.19: immutable storage cannot be given to the default
+    // texture, which is what zero bound to the target names.
+    if (impl_->state->boundTexture(
+            Impl::normalizeTextureBindingTarget(target)) == 0) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     GLTextureObject* object = impl_->currentTexture(target);
     if (object == nullptr || !object->instantiated) {
         pushError(GL_INVALID_OPERATION);
@@ -3435,6 +3442,15 @@ bool GLContext::texStorageMultisample(
         }
     }
 
+    // GL 4.6 §8.19: TexStorage*Multisample cannot give the default texture
+    // immutable storage. glTexImage*Multisample reaches this function with
+    // immutable == false and may specify the default texture.
+    if (immutable &&
+        impl_->state->boundTexture(
+            Impl::normalizeTextureBindingTarget(target)) == 0) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     GLTextureObject* object = impl_->currentTexture(target);
     if (object == nullptr || !object->instantiated) {
         pushError(GL_INVALID_OPERATION);

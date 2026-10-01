@@ -15,6 +15,125 @@ void GLContext::swapBuffers() {
 }
 
 #elif defined(APPGL_GLCONTEXT_READBACK_READ_PIXELS)
+// Writes an RGBA8 image (`width` x `height`, four bytes a pixel) to `pixels`
+// as one packed value per pixel, laid out under the PACK_* state. The first
+// component of `format` fills the first field of `type`, in the bit order of
+// GL 4.6 tables 8.6-8.8. Returns false for a type with no packed colour
+// layout.
+static bool writePackedColorPixels(const std::uint8_t* rgba8,
+                                   GLsizei width,
+                                   GLsizei height,
+                                   GLenum format,
+                                   GLenum type,
+                                   const GLPixelStoreState& packStore,
+                                   void* pixels) {
+    const std::size_t packedBpp = bytesPerPixel(format, type);
+    if (packedBpp == 0) {
+        return false;
+    }
+    const std::size_t rowStridePixels = packStore.packRowLength > 0
+        ? static_cast<std::size_t>(packStore.packRowLength)
+        : static_cast<std::size_t>(width);
+    const std::size_t rowBytes = alignByteCount(
+        rowStridePixels * packedBpp, packStore.packAlignment);
+    auto* dest = static_cast<std::uint8_t*>(pixels)
+        + static_cast<std::size_t>(packStore.packSkipRows) * rowBytes
+        + static_cast<std::size_t>(packStore.packSkipPixels) * packedBpp;
+    const bool blueFirst = format == GL_BGR || format == GL_BGRA;
+    const auto field = [](double value, unsigned bits) -> std::uint32_t {
+        const double maxValue = static_cast<double>((1u << bits) - 1u);
+        return static_cast<std::uint32_t>(
+            std::clamp(value, 0.0, 1.0) * maxValue + 0.5);
+    };
+    for (GLsizei row = 0; row < height; ++row) {
+        for (GLsizei col = 0; col < width; ++col) {
+            const std::uint8_t* src = rgba8 +
+                (static_cast<std::size_t>(row) * static_cast<std::size_t>(width) +
+                 static_cast<std::size_t>(col)) * 4u;
+            const double c[4] = {
+                static_cast<double>(src[blueFirst ? 2 : 0]) / 255.0,
+                static_cast<double>(src[1]) / 255.0,
+                static_cast<double>(src[blueFirst ? 0 : 2]) / 255.0,
+                static_cast<double>(src[3]) / 255.0,
+            };
+            std::uint32_t value = 0;
+            switch (type) {
+                case GL_UNSIGNED_BYTE_3_3_2:
+                    value = (field(c[0], 3) << 5) | (field(c[1], 3) << 2) |
+                            field(c[2], 2);
+                    break;
+                case GL_UNSIGNED_BYTE_2_3_3_REV:
+                    value = (field(c[2], 2) << 6) | (field(c[1], 3) << 3) |
+                            field(c[0], 3);
+                    break;
+                case GL_UNSIGNED_SHORT_5_6_5:
+                    value = (field(c[0], 5) << 11) | (field(c[1], 6) << 5) |
+                            field(c[2], 5);
+                    break;
+                case GL_UNSIGNED_SHORT_5_6_5_REV:
+                    value = (field(c[2], 5) << 11) | (field(c[1], 6) << 5) |
+                            field(c[0], 5);
+                    break;
+                case GL_UNSIGNED_SHORT_4_4_4_4:
+                    value = (field(c[0], 4) << 12) | (field(c[1], 4) << 8) |
+                            (field(c[2], 4) << 4) | field(c[3], 4);
+                    break;
+                case GL_UNSIGNED_SHORT_4_4_4_4_REV:
+                    value = (field(c[3], 4) << 12) | (field(c[2], 4) << 8) |
+                            (field(c[1], 4) << 4) | field(c[0], 4);
+                    break;
+                case GL_UNSIGNED_SHORT_5_5_5_1:
+                    value = (field(c[0], 5) << 11) | (field(c[1], 5) << 6) |
+                            (field(c[2], 5) << 1) | field(c[3], 1);
+                    break;
+                case GL_UNSIGNED_SHORT_1_5_5_5_REV:
+                    value = (field(c[3], 1) << 15) | (field(c[2], 5) << 10) |
+                            (field(c[1], 5) << 5) | field(c[0], 5);
+                    break;
+                case GL_UNSIGNED_INT_8_8_8_8:
+                    value = (field(c[0], 8) << 24) | (field(c[1], 8) << 16) |
+                            (field(c[2], 8) << 8) | field(c[3], 8);
+                    break;
+                case GL_UNSIGNED_INT_8_8_8_8_REV:
+                    value = (field(c[3], 8) << 24) | (field(c[2], 8) << 16) |
+                            (field(c[1], 8) << 8) | field(c[0], 8);
+                    break;
+                case GL_UNSIGNED_INT_10_10_10_2:
+                    value = (field(c[0], 10) << 22) | (field(c[1], 10) << 12) |
+                            (field(c[2], 10) << 2) | field(c[3], 2);
+                    break;
+                case GL_UNSIGNED_INT_2_10_10_10_REV:
+                    value = (field(c[3], 2) << 30) | (field(c[2], 10) << 20) |
+                            (field(c[1], 10) << 10) | field(c[0], 10);
+                    break;
+                case GL_UNSIGNED_INT_10F_11F_11F_REV:
+                    value = packUF_10F11F11F_REV(c[0], c[1], c[2]);
+                    break;
+                case GL_UNSIGNED_INT_5_9_9_9_REV:
+                    value = packUF_5_9_9_9_REV(c[0], c[1], c[2]);
+                    break;
+                default:
+                    return false;
+            }
+            std::uint8_t* dst = dest
+                + static_cast<std::size_t>(row) * rowBytes
+                + static_cast<std::size_t>(col) * packedBpp;
+            if (packedBpp == 1) {
+                dst[0] = static_cast<std::uint8_t>(value);
+            } else if (packedBpp == 2) {
+                const std::uint16_t value16 = static_cast<std::uint16_t>(value);
+                std::memcpy(dst, &value16, sizeof(value16));
+            } else {
+                std::memcpy(dst, &value, sizeof(value));
+            }
+            if (packStore.packSwapBytes == GL_TRUE) {
+                std::reverse(dst, dst + packedBpp);
+            }
+        }
+    }
+    return true;
+}
+
 bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void* pixels) {
     const auto integerReadPixelsFormat = [](GLenum value) -> bool {
         switch (value) {
@@ -1271,6 +1390,21 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
          !impl_->frameGraph->copyRGBA8Pixels(x, y, width, height, rgba8.data()))) {
         pushError(GL_INVALID_OPERATION);
         return false;
+    }
+    // A packed type holds a whole pixel in one value (GL 4.6 §8.4.4.2), so
+    // the per-component loop below cannot write it. The format has to supply
+    // the components the type packs, as it does for a framebuffer object.
+    if (isPackedPixelType(type)) {
+        if (!isFormatTypeCompatible_extern(format, type)) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        if (!writePackedColorPixels(rgba8.data(), width, height, format, type,
+                                    impl_->state->pixelStore(), pixels)) {
+            pushError(GL_INVALID_ENUM);
+            return false;
+        }
+        return true;
     }
     // Simple RGBA8 → requested format conversion (same as FBO path above)
     const std::size_t components = componentCountForFormat(format);

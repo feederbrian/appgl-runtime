@@ -1389,13 +1389,24 @@ static void APIENTRY glPointParameteri(GLenum pname, GLint param) {
         if (auto* ctx = currentContextOrNull()) {
             (void)ctx->setPointSpriteCoordOrigin(static_cast<GLenum>(param));
         }
+        return;
     }
+    // The size parameters are the same state whichever entry sets them.
+    glPointParameterf(pname, static_cast<GLfloat>(param));
 }
 
 static void APIENTRY glPointParameteriv(GLenum pname, const GLint *params) {
-    if (pname == GL_POINT_SPRITE_COORD_ORIGIN && params != nullptr) {
-        glPointParameteri(pname, params[0]);
+    if (params == nullptr) {
+        return;
     }
+    if (pname == 0x8129) {  // GL_POINT_DISTANCE_ATTENUATION: three values
+        const GLfloat values[3] = {static_cast<GLfloat>(params[0]),
+                                   static_cast<GLfloat>(params[1]),
+                                   static_cast<GLfloat>(params[2])};
+        glPointParameterfv(pname, values);
+        return;
+    }
+    glPointParameteri(pname, params[0]);
 }
 
 static void APIENTRY glGetVertexAttribdv(GLuint index, GLenum pname, GLdouble *params) {

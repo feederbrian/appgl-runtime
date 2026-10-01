@@ -12,6 +12,16 @@
 #define GL_FRAMEBUFFER_SRGB_CAPABLE_EXT 0x8DBA
 #endif
 
+#ifndef GL_POINT_SIZE_MIN
+#define GL_POINT_SIZE_MIN 0x8126
+#endif
+#ifndef GL_POINT_SIZE_MAX
+#define GL_POINT_SIZE_MAX 0x8127
+#endif
+#ifndef GL_POINT_DISTANCE_ATTENUATION
+#define GL_POINT_DISTANCE_ATTENUATION 0x8129
+#endif
+
 #ifndef GL_CLAMP_VERTEX_COLOR
 #define GL_CLAMP_VERTEX_COLOR 0x891A
 #endif
@@ -661,6 +671,15 @@ static int fogQueryComponents(GLenum pname) {
         case GL_FOG_END:
         case GL_FOG_MODE:
             return 1;
+        // The point parameters are float state of the same kind: gettable by
+        // every Get* width and rounded to nearest for the integer ones, so
+        // they take the same conversions.
+        case GL_POINT_SIZE_MIN:
+        case GL_POINT_SIZE_MAX:
+        case GL_POINT_FADE_THRESHOLD_SIZE:
+            return 1;
+        case GL_POINT_DISTANCE_ATTENUATION:
+            return 3;
         default:
             return 0;
     }
@@ -2053,6 +2072,26 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
     }
     if (pname == GL_FOG_MODE) {
         *data = static_cast<GLfloat>(impl_->fog.mode);
+        return true;
+    }
+    /* The point parameters set by glPointParameter*. They were stored and fed
+     * to gl_Point but had no query, so glGet raised GL_INVALID_ENUM and left
+     * the caller's variable unwritten. */
+    if (pname == GL_POINT_SIZE_MIN) {
+        *data = impl_->pointParams.sizeMin;
+        return true;
+    }
+    if (pname == GL_POINT_SIZE_MAX) {
+        *data = impl_->pointParams.sizeMax;
+        return true;
+    }
+    if (pname == GL_POINT_FADE_THRESHOLD_SIZE) {
+        *data = impl_->pointParams.fadeThresholdSize;
+        return true;
+    }
+    if (pname == GL_POINT_DISTANCE_ATTENUATION) {
+        std::memcpy(data, impl_->pointParams.distanceAttenuation,
+                    3 * sizeof(GLfloat));
         return true;
     }
     if (pname == GL_CURRENT_RASTER_COLOR) {

@@ -735,7 +735,7 @@ struct SynthesizedFixedFunctionState {
     float eyePlanes[4][8][4] = {};
     float objectPlanes[4][8][4] = {};
     // size, sizeMin, sizeMax, fadeThresholdSize, distance attenuation c/l/q
-    float pointParams[7] = {1.0f, 0.0f, 8192.0f, 1.0f, 1.0f, 0.0f, 0.0f};
+    float pointParams[7] = {1.0f, 0.0f, 256.0f, 1.0f, 1.0f, 0.0f, 0.0f};
 };
 
 namespace appgl {
@@ -38848,7 +38848,9 @@ fragment float4 appgl_bptc_readback_fs(
     FixedFunctionLightingState lighting;
     struct FixedFunctionPointParameters {
         float sizeMin = 0.0f;
-        float sizeMax = 8192.0f;
+        // Initial value: the largest supported point size, the upper end of
+        // GL_ALIASED_POINT_SIZE_RANGE and GL_SMOOTH_POINT_SIZE_RANGE.
+        float sizeMax = 256.0f;
         float fadeThresholdSize = 1.0f;
         float distanceAttenuation[3] = {1.0f, 0.0f, 0.0f};
     };
