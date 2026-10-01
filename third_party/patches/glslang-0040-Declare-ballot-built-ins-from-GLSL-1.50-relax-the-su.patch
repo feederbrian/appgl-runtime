@@ -1,0 +1,103 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 1 Oct 2026 08:03:23 -0700
+Subject: [PATCH 40/40] Declare ballot built-ins from GLSL 1.50; relax the
+ subgroup SPIR-V check
+
+GL_ARB_shader_ballot's functions and variables were declared from GLSL
+4.50 only, so a 1.50 source that enabled the extension found ballotARB,
+readInvocationARB, readFirstInvocationARB and the gl_SubGroup*ARB
+variables undeclared. Both declaration blocks now start at 1.50; the
+names stay bound to the extension below 4.50, as the group-vote
+functions already are.
+
+The GL_KHR_shader_subgroup operations raised "requires SPIR-V 1.3" for
+any lower SPIR-V target. Under the relaxed GL rules the module is read
+in-process by the MSL translator, which accepts the group operations at
+any SPIR-V version, so the check applies only outside those rules.
+
+The 64-bit pack, unpack and double-bits functions were bound to
+GL_NV_gpu_shader5 alone below GLSL 4.50, so a 1.50 shader requiring
+GL_ARB_gpu_shader_int64, which defines the same functions, could not
+call unpackUint2x32. They bind to either extension now; the half-float
+pack functions stay with GL_NV_gpu_shader5.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Initialize.cpp  | 26 +++++++++++++---------
+ glslang/MachineIndependent/ParseHelper.cpp |  5 ++++-
+ 2 files changed, 20 insertions(+), 11 deletions(-)
+
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index 0033e12..4812e14 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -2294,7 +2294,8 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+     }
+ 
+     // GL_ARB_shader_ballot
+-    if (profile != EEsProfile && version >= 450) {
++    // [appgl-local] from 1.50 under the extension (bound in identifyBuiltIns).
++    if (profile != EEsProfile && version >= 150) {
+         commonBuiltins.append(
+             "uint64_t ballotARB(bool);"
+ 
+@@ -6976,7 +6977,8 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+     }
+ 
+     // GL_ARB_shader_ballot
+-    if (profile != EEsProfile && version >= 450) {
++    // [appgl-local] from 1.50 under the extension, like the functions above.
++    if (profile != EEsProfile && version >= 150) {
+         const char* ballotDecls =
+             "uniform uint gl_SubGroupSizeARB;"
+             "in uint     gl_SubGroupInvocationARB;"
+@@ -9641,17 +9643,21 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+         }
+ 
+         // E_GL_NV_gpu_shader5
++        // [appgl-local] the 64-bit pack / unpack and double-bits functions also belong to
++        // GL_ARB_gpu_shader_int64, which the desktop front end accepts below 4.50: bind them
++        // to either extension. The half-float pack functions stay NV-only.
+         if (profile != EEsProfile && version < 450) {
+-            symbolTable.setFunctionExtensions("packInt2x32",     1, &E_GL_NV_gpu_shader5);
+-            symbolTable.setFunctionExtensions("packUint2x32",     1, &E_GL_NV_gpu_shader5);
+-            symbolTable.setFunctionExtensions("unpackInt2x32",     1, &E_GL_NV_gpu_shader5);
+-            symbolTable.setFunctionExtensions("unpackUint2x32",     1, &E_GL_NV_gpu_shader5);
++            const char* int64PackExts[] = { E_GL_NV_gpu_shader5, E_GL_ARB_gpu_shader_int64 };
++            symbolTable.setFunctionExtensions("packInt2x32",     2, int64PackExts);
++            symbolTable.setFunctionExtensions("packUint2x32",     2, int64PackExts);
++            symbolTable.setFunctionExtensions("unpackInt2x32",     2, int64PackExts);
++            symbolTable.setFunctionExtensions("unpackUint2x32",     2, int64PackExts);
+             symbolTable.setFunctionExtensions("packFloat2x16",     1, &E_GL_NV_gpu_shader5);
+             symbolTable.setFunctionExtensions("unpackFloat2x16",     1, &E_GL_NV_gpu_shader5);
+-            symbolTable.setFunctionExtensions("doubleBitsToInt64",     1, &E_GL_NV_gpu_shader5);
+-            symbolTable.setFunctionExtensions("doubleBitsToUint64",     1, &E_GL_NV_gpu_shader5);
+-            symbolTable.setFunctionExtensions("int64BitsToDouble",     1, &E_GL_NV_gpu_shader5);
+-            symbolTable.setFunctionExtensions("uint64BitsToDouble",     1, &E_GL_NV_gpu_shader5);
++            symbolTable.setFunctionExtensions("doubleBitsToInt64",     2, int64PackExts);
++            symbolTable.setFunctionExtensions("doubleBitsToUint64",     2, int64PackExts);
++            symbolTable.setFunctionExtensions("int64BitsToDouble",     2, int64PackExts);
++            symbolTable.setFunctionExtensions("uint64BitsToDouble",     2, int64PackExts);
+         }
+ 
+         // E_GL_ARB_shader_atomic_counter_ops
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 91d4a0c..672cd7e 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -3775,7 +3775,10 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+ 
+     if (callNode.isSubgroup()) {
+         // these require SPIR-V 1.3
+-        if (spvVersion.spv > 0 && spvVersion.spv < EShTargetSpv_1_3)
++        // [appgl-local] except under the relaxed GL rules: that module is read
++        // in-process by the MSL translator, which accepts the group operations at
++        // any SPIR-V version.
++        if (spvVersion.spv > 0 && spvVersion.spv < EShTargetSpv_1_3 && !spvVersion.vulkanRelaxed)
+             error(loc, "requires SPIR-V 1.3", "subgroup op", "");
+ 
+         // Check that if extended types are being used that the correct extensions are enabled.
+-- 
+2.50.1 (Apple Git-155)
+
