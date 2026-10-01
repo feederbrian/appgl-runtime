@@ -4489,6 +4489,64 @@ bool GLContext::linkProgram(GLuint program) {
         const bool haveOutputDecls = !outputTypeMap.empty() ||
             !xfbStage->declaredOutputs.empty();
 
+        // The declaration scan reads the source text as written, so an
+        // output whose type is spelled through a preprocessor macro
+        // (`#define T vec4` ... `out T v;`) is missing from the table.
+        // Macros are expanded before declarations are parsed (GLSL 4.60
+        // section 3.3) and any output of the last vertex-processing stage
+        // may be captured (GL 4.6 section 11.1.2.1), so before a name is
+        // rejected the stage sources are scanned once more after
+        // preprocessing and the outputs found only there are added.
+        bool preprocessedStageOutputsScanned = false;
+        auto addPreprocessedStageOutputs = [&]() -> bool {
+            if (preprocessedStageOutputsScanned ||
+                xfbStageObjects == nullptr) {
+                return false;
+            }
+            preprocessedStageOutputsScanned = true;
+            bool added = false;
+            for (const GLShaderObject* stageObject : *xfbStageObjects) {
+                if (stageObject == nullptr ||
+                    stageObject->source.find("define") == std::string::npos) {
+                    continue;
+                }
+                const std::string expanded =
+                    preprocessSourceForLayoutScan(stageObject->source);
+                if (expanded.empty()) {
+                    continue;
+                }
+                const GLSLReflectionResult expandedReflection =
+                    reflectGLSL(expanded, stageObject->stage);
+                for (const auto& decl : expandedReflection.outputs) {
+                    if (decl.type == 0 ||
+                        outputTypeMap.find(decl.name) != outputTypeMap.end()) {
+                        continue;
+                    }
+                    const GLint arraySize = decl.arraySize > 0
+                        ? decl.arraySize : 1;
+                    OutputInfo info = makeOutputInfo(
+                        decl.type, arraySize, decl.isArray, decl.name, 0,
+                        glTypeComponents(decl.type) * arraySize);
+                    if (decl.arrayDimensions.size() > 1) {
+                        info.arrayDimensions = decl.arrayDimensions;
+                        GLint flatElems = 1;
+                        bool dimsKnown = true;
+                        for (GLint dim : decl.arrayDimensions) {
+                            if (dim <= 0) { dimsKnown = false; break; }
+                            flatElems *= dim;
+                        }
+                        if (dimsKnown) {
+                            info.tfComponentCount =
+                                glTypeComponents(decl.type) * flatElems;
+                        }
+                    }
+                    outputTypeMap[decl.name] = std::move(info);
+                    added = true;
+                }
+            }
+            return added;
+        };
+
         for (const auto& varyName : programObject->transformFeedbackVaryingNames) {
             if (isSpecialName(varyName)) {
                 // GL 4.6 §7.3.1.1: `gl_NextBuffer` / `gl_SkipComponentsN`
@@ -4624,6 +4682,11 @@ bool GLContext::linkProgram(GLuint program) {
                                 it = aoaIt;
                             }
                         }
+                    }
+                    if (it == outputTypeMap.end() &&
+                        addPreprocessedStageOutputs()) {
+                        it = outputTypeMap.find(
+                            captureIsArrayElement ? lookupName : varyName);
                     }
                     if (it == outputTypeMap.end()) {
                         programObject->linkLog = "transform feedback varying '" + varyName +

@@ -41,9 +41,13 @@ bool GLContext::memoryBarrier(GLbitfield barriers) {
     // ordering implicitly, but there's no implicit sync to CPU, and SSBO
     // writes via a VS under GL_RASTERIZER_DISCARD (CTS
     // shader_storage_buffer_object.*-vs) are only readable after the draw's
-    // command buffer completes.
+    // command buffer completes. Transform-feedback capture is written into
+    // the feedback buffer by the CPU, so TRANSFORM_FEEDBACK_BARRIER_BIT
+    // (shader writes issued before the barrier are reflected by feedback
+    // writes issued after it, GL 4.6 section 7.13.2) needs the same wait.
     constexpr GLbitfield kCpuVisibleBarriers =
         GL_BUFFER_UPDATE_BARRIER_BIT |
+        GL_TRANSFORM_FEEDBACK_BARRIER_BIT |
         GL_TEXTURE_UPDATE_BARRIER_BIT |
         GL_PIXEL_BUFFER_BARRIER_BIT |
         GL_CLIENT_MAPPED_BUFFER_BARRIER_BIT;
