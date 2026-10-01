@@ -12330,6 +12330,10 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                                                 spv::DecorationDescriptorSet);
                     binding.binding = entry.glBinding;
                     binding.msl_buffer = 192 + entry.glBinding;
+                    // An array of storage blocks occupies one id per element,
+                    // counted over every dimension: the argument-buffer member
+                    // is declared with this many pointers.
+                    binding.count = slotSpan;
                 } else {
                     constexpr std::uint32_t kDirectSSBODescSet = 3;
                     const std::uint32_t syntheticBinding =

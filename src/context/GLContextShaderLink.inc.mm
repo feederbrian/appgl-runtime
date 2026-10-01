@@ -8378,9 +8378,12 @@ bool GLContext::linkProgram(GLuint program) {
                 }
                 std::uint32_t slotSpan = 1;
                 try {
+                    // One direct slot per element of every dimension, as
+                    // the direct allocator reserves them: an array of
+                    // arrays of blocks is one flattened array of buffers.
                     const auto& type = compiler.get_type(ssbo.type_id);
-                    if (!type.array.empty() && type.array[0] > 0) {
-                        slotSpan = type.array[0];
+                    for (const auto dim : type.array) {
+                        slotSpan *= dim > 0 ? static_cast<std::uint32_t>(dim) : 1u;
                     }
                 } catch (...) {
                 }
