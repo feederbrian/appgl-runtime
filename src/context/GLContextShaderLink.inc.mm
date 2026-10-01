@@ -238,6 +238,383 @@ void scanDefaultBlockUniformUsage(
     }
 }
 
+// ── ARB_gl_spirv: default-block structs holding opaque members ───────
+// GL treats every member of a uniform struct as a uniform of its own: the
+// member path names it ("s.tex", "s.green_offset") and the struct's location
+// plus the member's ordinal locates it. A sampler or image member is a
+// resource, not bytes, so it can live neither in the synthetic block the
+// repack below builds nor in a Metal struct: a module declaring such a
+// struct reached SPIRV-Cross as one UniformConstant struct with a texture
+// inside and the stage never compiled. Split such a uniform first into one
+// UniformConstant variable per member leaf (named by its member path when
+// the module names the uniform and its members, located at the struct's
+// location plus the leaf's ordinal), with every access chain re-based onto
+// its leaf; the plain leaves then repack like any bare uniform and the
+// opaque ones bind like any sampler or image. Scope: a struct reached
+// through no array (an array on the path gives each element's leaves
+// locations interleaved with the other members', which one variable per
+// leaf cannot carry). A uniform used other than through access chains
+// that reach a leaf is left alone. Returns true when the module changed.
+bool splitSpirvOpaqueStructUniforms(std::vector<std::uint32_t>& spirv) {
+    constexpr std::uint32_t kMagic = 0x07230203u;
+    if (spirv.size() < 5 || spirv[0] != kMagic) return false;
+
+    constexpr std::uint16_t kOpName = 5;
+    constexpr std::uint16_t kOpMemberName = 6;
+    constexpr std::uint16_t kOpEntryPoint = 15;
+    constexpr std::uint16_t kOpTypeImage = 25;
+    constexpr std::uint16_t kOpTypeSampler = 26;
+    constexpr std::uint16_t kOpTypeSampledImage = 27;
+    constexpr std::uint16_t kOpTypeArray = 28;
+    constexpr std::uint16_t kOpTypeRuntimeArray = 29;
+    constexpr std::uint16_t kOpTypeStruct = 30;
+    constexpr std::uint16_t kOpTypePointer = 32;
+    constexpr std::uint16_t kOpConstant = 43;
+    constexpr std::uint16_t kOpFunction = 54;
+    constexpr std::uint16_t kOpFunctionCall = 57;
+    constexpr std::uint16_t kOpVariable = 59;
+    constexpr std::uint16_t kOpImageTexelPointer = 60;
+    constexpr std::uint16_t kOpLoad = 61;
+    constexpr std::uint16_t kOpStore = 62;
+    constexpr std::uint16_t kOpCopyMemory = 63;
+    constexpr std::uint16_t kOpCopyMemorySized = 64;
+    constexpr std::uint16_t kOpAccessChain = 65;
+    constexpr std::uint16_t kOpInBoundsAccessChain = 66;
+    constexpr std::uint16_t kOpPtrAccessChain = 67;
+    constexpr std::uint16_t kOpInBoundsPtrAccessChain = 70;
+    constexpr std::uint16_t kOpDecorate = 71;
+    constexpr std::uint16_t kOpGroupDecorate = 74;
+    constexpr std::uint16_t kOpCopyObject = 83;
+    constexpr std::uint16_t kOpPhi = 245;
+    constexpr std::uint16_t kOpSelect = 169;
+    constexpr std::uint16_t kOpReturnValue = 254;
+    constexpr std::uint16_t kOpDecorateId = 332;
+    constexpr std::uint32_t kStorageUniformConstant = 0;
+    constexpr std::uint32_t kDecorationLocation = 30;
+
+    struct TypeInfo {
+        std::uint16_t opcode = 0;
+        std::vector<std::uint32_t> operands;  // words after the result id
+    };
+    std::unordered_map<std::uint32_t, TypeInfo> types;
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> pointerFor;  // (storage, pointee) -> type
+    std::unordered_map<std::uint32_t, std::uint32_t> pointeeOf;                    // pointer type -> pointee
+    std::unordered_map<std::uint32_t, std::uint32_t> intConstants;                 // id -> value (32-bit)
+    std::unordered_map<std::uint32_t, std::string> names;
+    std::unordered_map<std::uint32_t, std::unordered_map<std::uint32_t, std::string>> memberNames;
+    std::unordered_map<std::uint32_t, GLint> locations;
+    std::vector<std::uint32_t> uniformConstantVars;
+    std::unordered_map<std::uint32_t, std::uint32_t> varPointerType;
+    std::unordered_set<std::uint32_t> initialized;
+    const std::uint32_t version = spirv[1];
+
+    auto readString = [&](std::size_t at, std::size_t end) {
+        std::string out;
+        for (std::size_t w = at; w < end; ++w) {
+            const std::uint32_t word = spirv[w];
+            for (int b = 0; b < 4; ++b) {
+                const char c = static_cast<char>((word >> (8 * b)) & 0xFFu);
+                if (c == '\0') return out;
+                out.push_back(c);
+            }
+        }
+        return out;
+    };
+
+    for (std::size_t pc = 5; pc < spirv.size();) {
+        const std::uint16_t opcode = static_cast<std::uint16_t>(spirv[pc] & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(spirv[pc] >> 16);
+        if (wc == 0 || pc + wc > spirv.size()) return false;
+        if (opcode == kOpFunction) break;
+        switch (opcode) {
+            case kOpName:
+                if (wc >= 3) names[spirv[pc + 1]] = readString(pc + 2, pc + wc);
+                break;
+            case kOpMemberName:
+                if (wc >= 4) memberNames[spirv[pc + 1]][spirv[pc + 2]] = readString(pc + 3, pc + wc);
+                break;
+            case kOpTypeImage:
+            case kOpTypeSampler:
+            case kOpTypeSampledImage:
+            case kOpTypeArray:
+            case kOpTypeRuntimeArray:
+            case kOpTypeStruct: {
+                TypeInfo info;
+                info.opcode = opcode;
+                for (std::uint16_t i = 2; i < wc; ++i) info.operands.push_back(spirv[pc + i]);
+                types[spirv[pc + 1]] = std::move(info);
+                break;
+            }
+            case kOpTypePointer:
+                if (wc >= 4) {
+                    pointerFor.emplace(std::make_pair(spirv[pc + 2], spirv[pc + 3]), spirv[pc + 1]);
+                    pointeeOf[spirv[pc + 1]] = spirv[pc + 3];
+                }
+                break;
+            case kOpConstant:
+                if (wc == 4) intConstants[spirv[pc + 2]] = spirv[pc + 3];
+                break;
+            case kOpVariable:
+                if (wc >= 4 && spirv[pc + 3] == kStorageUniformConstant) {
+                    uniformConstantVars.push_back(spirv[pc + 2]);
+                    varPointerType[spirv[pc + 2]] = spirv[pc + 1];
+                    if (wc >= 5) initialized.insert(spirv[pc + 2]);
+                }
+                break;
+            case kOpDecorate:
+                if (wc >= 4 && spirv[pc + 2] == kDecorationLocation)
+                    locations[spirv[pc + 1]] = static_cast<GLint>(spirv[pc + 3]);
+                break;
+            default:
+                break;
+        }
+        pc += wc;
+    }
+
+    std::function<bool(std::uint32_t)> holdsOpaque = [&](std::uint32_t id) -> bool {
+        auto it = types.find(id);
+        if (it == types.end()) return false;
+        switch (it->second.opcode) {
+            case kOpTypeImage:
+            case kOpTypeSampler:
+            case kOpTypeSampledImage:
+                return true;
+            case kOpTypeArray:
+            case kOpTypeRuntimeArray:
+                return holdsOpaque(it->second.operands[0]);
+            case kOpTypeStruct:
+                for (std::uint32_t m : it->second.operands)
+                    if (holdsOpaque(m)) return true;
+                return false;
+            default:
+                return false;
+        }
+    };
+    std::function<bool(std::uint32_t)> holdsArray = [&](std::uint32_t id) -> bool {
+        auto it = types.find(id);
+        if (it == types.end()) return false;
+        if (it->second.opcode == kOpTypeArray || it->second.opcode == kOpTypeRuntimeArray) return true;
+        if (it->second.opcode == kOpTypeStruct)
+            for (std::uint32_t m : it->second.operands)
+                if (holdsArray(m)) return true;
+        return false;
+    };
+
+    struct Leaf {
+        std::vector<std::uint32_t> path;  // member indices from the struct
+        std::uint32_t type = 0;
+        std::string name;                 // empty: the module names nothing on the path
+        GLint location = -1;
+        std::uint32_t var = 0;            // the new variable
+        std::uint32_t pointerType = 0;
+    };
+    std::function<void(std::uint32_t, std::vector<std::uint32_t>&, const std::string&, std::vector<Leaf>&)> collect =
+        [&](std::uint32_t typeId, std::vector<std::uint32_t>& path, const std::string& name, std::vector<Leaf>& out) {
+            auto it = types.find(typeId);
+            if (it != types.end() && it->second.opcode == kOpTypeStruct) {
+                for (std::uint32_t m = 0; m < it->second.operands.size(); ++m) {
+                    std::string memberName;
+                    auto sIt = memberNames.find(typeId);
+                    if (sIt != memberNames.end()) {
+                        auto mIt = sIt->second.find(m);
+                        if (mIt != sIt->second.end()) memberName = mIt->second;
+                    }
+                    path.push_back(m);
+                    collect(it->second.operands[m], path,
+                            (!name.empty() && !memberName.empty()) ? name + "." + memberName : std::string(), out);
+                    path.pop_back();
+                }
+                return;
+            }
+            Leaf leaf;
+            leaf.path = path;
+            leaf.type = typeId;
+            leaf.name = name;
+            out.push_back(std::move(leaf));
+        };
+
+    std::map<std::uint32_t, std::vector<Leaf>> split;  // variable -> leaves, in declaration order
+    for (std::uint32_t var : uniformConstantVars) {
+        auto pIt = pointeeOf.find(varPointerType[var]);
+        if (pIt == pointeeOf.end() || initialized.count(var)) continue;
+        auto tIt = types.find(pIt->second);
+        if (tIt == types.end() || tIt->second.opcode != kOpTypeStruct) continue;
+        if (!holdsOpaque(pIt->second) || holdsArray(pIt->second)) continue;
+        std::vector<Leaf> leaves;
+        std::vector<std::uint32_t> path;
+        auto nIt = names.find(var);
+        collect(pIt->second, path, nIt != names.end() ? nIt->second : std::string(), leaves);
+        auto lIt = locations.find(var);
+        for (std::size_t k = 0; k < leaves.size(); ++k)
+            leaves[k].location = lIt != locations.end() ? lIt->second + static_cast<GLint>(k) : -1;
+        split.emplace(var, std::move(leaves));
+    }
+    if (split.empty()) return false;
+
+    // The leaf an access chain on a split variable reaches, and how many of
+    // its indices that took (-1: the chain stops inside the struct or
+    // indexes it with a non-constant).
+    auto leafOf = [&](const std::vector<Leaf>& leaves, std::size_t at, std::size_t end,
+                      std::size_t& consumed) -> const Leaf* {
+        std::vector<std::uint32_t> path;
+        for (std::size_t w = at; w < end; ++w) {
+            auto cIt = intConstants.find(spirv[w]);
+            if (cIt == intConstants.end()) return nullptr;
+            path.push_back(cIt->second);
+            for (const Leaf& leaf : leaves) {
+                if (leaf.path == path) {
+                    consumed = path.size();
+                    return &leaf;
+                }
+            }
+        }
+        return nullptr;
+    };
+
+    // Every use must be an access chain that reaches a leaf. A pointer to the
+    // uniform can appear only in these operand positions.
+    bool inFunctions = false;
+    for (std::size_t pc = 5; pc < spirv.size();) {
+        const std::uint16_t opcode = static_cast<std::uint16_t>(spirv[pc] & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(spirv[pc] >> 16);
+        if (opcode == kOpFunction) inFunctions = true;
+        auto refuse = [&](std::size_t from, std::size_t to, std::size_t step) {
+            for (std::size_t w = pc + from; w < pc + to && w < pc + wc; w += step)
+                split.erase(spirv[w]);
+        };
+        if (!inFunctions) {
+            if (opcode == kOpDecorateId || opcode == kOpGroupDecorate) refuse(1, wc, 1);
+        } else if (opcode == kOpAccessChain || opcode == kOpInBoundsAccessChain) {
+            auto sIt = wc >= 4 ? split.find(spirv[pc + 3]) : split.end();
+            std::size_t consumed = 0;
+            if (sIt != split.end() && leafOf(sIt->second, pc + 4, pc + wc, consumed) == nullptr)
+                split.erase(sIt);
+        } else if (opcode == kOpLoad || opcode == kOpCopyObject || opcode == kOpImageTexelPointer ||
+                   opcode == kOpPtrAccessChain || opcode == kOpInBoundsPtrAccessChain) {
+            refuse(3, 4, 1);
+        } else if (opcode == kOpStore || opcode == kOpCopyMemory || opcode == kOpCopyMemorySized) {
+            refuse(1, 3, 1);
+        } else if (opcode == kOpFunctionCall) {
+            refuse(4, wc, 1);
+        } else if (opcode == kOpPhi) {
+            refuse(3, wc, 2);
+        } else if (opcode == kOpSelect) {
+            refuse(4, 6, 1);
+        } else if (opcode == kOpReturnValue) {
+            refuse(1, 2, 1);
+        }
+        pc += wc;
+    }
+    if (split.empty()) return false;
+
+    std::uint32_t nextId = spirv[3];
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> newPointers;  // (id, pointee)
+    for (auto& [var, leaves] : split) {
+        for (Leaf& leaf : leaves) {
+            leaf.var = nextId++;
+            auto pIt = pointerFor.find(std::make_pair(kStorageUniformConstant, leaf.type));
+            if (pIt == pointerFor.end()) {
+                pIt = pointerFor.emplace(std::make_pair(kStorageUniformConstant, leaf.type), nextId++).first;
+                newPointers.emplace_back(pIt->second, leaf.type);
+            }
+            leaf.pointerType = pIt->second;
+        }
+    }
+
+    std::vector<std::uint32_t> out;
+    out.reserve(spirv.size() + 16 * split.size());
+    out.insert(out.end(), spirv.begin(), spirv.begin() + 5);
+    out[3] = nextId;
+    auto emitVec = [&](std::uint16_t opcode, const std::vector<std::uint32_t>& words) {
+        out.push_back(static_cast<std::uint32_t>((words.size() + 1) << 16) | opcode);
+        out.insert(out.end(), words.begin(), words.end());
+    };
+    auto packString = [](const std::string& s, std::vector<std::uint32_t>& words) {
+        std::uint32_t word = 0;
+        int b = 0;
+        for (char c : s) {
+            word |= static_cast<std::uint32_t>(static_cast<unsigned char>(c)) << (8 * b);
+            if (++b == 4) {
+                words.push_back(word);
+                word = 0;
+                b = 0;
+            }
+        }
+        words.push_back(word);  // includes the terminator
+    };
+    std::unordered_set<std::uint32_t> namesEmitted, locationsEmitted;
+    bool globalsEmitted = false;
+    for (std::size_t pc = 5; pc < spirv.size();) {
+        const std::uint16_t opcode = static_cast<std::uint16_t>(spirv[pc] & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(spirv[pc] >> 16);
+        const std::vector<std::uint32_t> operands(spirv.begin() + pc + 1, spirv.begin() + pc + wc);
+        pc += wc;
+        if (opcode == kOpFunction && !globalsEmitted) {
+            globalsEmitted = true;
+            for (const auto& [id, pointee] : newPointers)
+                emitVec(kOpTypePointer, {id, kStorageUniformConstant, pointee});
+            for (const auto& [var, leaves] : split)
+                for (const Leaf& leaf : leaves)
+                    emitVec(kOpVariable, {leaf.pointerType, leaf.var, kStorageUniformConstant});
+        }
+        if (opcode == kOpEntryPoint) {
+            std::vector<std::uint32_t> words;
+            std::size_t w = 0;
+            words.push_back(operands[w++]);  // execution model
+            words.push_back(operands[w++]);  // entry point
+            while (w < operands.size()) {    // name literal, up to its terminator
+                const std::uint32_t word = operands[w++];
+                words.push_back(word);
+                if ((word & 0xFF000000u) == 0 || (word & 0x00FF0000u) == 0 ||
+                    (word & 0x0000FF00u) == 0 || (word & 0x000000FFu) == 0)
+                    break;
+            }
+            for (; w < operands.size(); ++w) {
+                auto sIt = split.find(operands[w]);
+                if (sIt == split.end()) {
+                    words.push_back(operands[w]);
+                } else if (version >= 0x00010400u) {
+                    for (const Leaf& leaf : sIt->second) words.push_back(leaf.var);
+                }
+            }
+            emitVec(kOpEntryPoint, words);
+            continue;
+        }
+        if (opcode == kOpName && !operands.empty() && split.count(operands[0])) {
+            if (namesEmitted.insert(operands[0]).second) {
+                for (const Leaf& leaf : split[operands[0]]) {
+                    if (leaf.name.empty()) continue;
+                    std::vector<std::uint32_t> words{leaf.var};
+                    packString(leaf.name, words);
+                    emitVec(kOpName, words);
+                }
+            }
+            continue;
+        }
+        if (opcode == kOpDecorate && !operands.empty() && split.count(operands[0])) {
+            if (locationsEmitted.insert(operands[0]).second) {
+                for (const Leaf& leaf : split[operands[0]])
+                    if (leaf.location >= 0)
+                        emitVec(kOpDecorate, {leaf.var, kDecorationLocation, static_cast<std::uint32_t>(leaf.location)});
+            }
+            continue;  // the struct's own decorations retire with it
+        }
+        if (opcode == kOpVariable && operands.size() >= 3 && split.count(operands[1])) continue;
+        if ((opcode == kOpAccessChain || opcode == kOpInBoundsAccessChain) && operands.size() >= 3 &&
+            split.count(operands[2])) {
+            std::size_t consumed = 0;
+            const Leaf* leaf = leafOf(split[operands[2]], pc - wc + 4, pc, consumed);
+            std::vector<std::uint32_t> words{operands[0], operands[1], leaf->var};
+            words.insert(words.end(), operands.begin() + 3 + consumed, operands.end());
+            emitVec(opcode, words);
+            continue;
+        }
+        emitVec(opcode, operands);
+    }
+    spirv = std::move(out);
+    return true;
+}
+
 // ── ARB_gl_spirv default-block repack ────────────────────────────────
 // User SPIR-V declares default-block uniforms as bare UniformConstant
 // globals carrying Location decorations — a shape nothing downstream
@@ -8741,6 +9118,10 @@ bool GLContext::linkProgram(GLuint program) {
         std::vector<std::uint32_t> repackedSpirv;
         if (linkedFromSpirvBinary) {
             repackedSpirv.assign(spirvData, spirvData + spirvWords);
+            // A struct uniform holding a sampler or image becomes one
+            // uniform per member first; its plain members then repack.
+            const bool splitOpaqueStructs =
+                splitSpirvOpaqueStructUniforms(repackedSpirv);
             std::string repackDiag;
             std::vector<SpirvRepackedUniform> repacked;
             if (repackSpirvPlainUniformsIntoDefaultBlock(
@@ -8751,6 +9132,9 @@ bool GLContext::linkProgram(GLuint program) {
             } else if (!repackDiag.empty()) {
                 noteTranslationFailure(stageName, repackDiag);
                 return false;
+            } else if (splitOpaqueStructs) {
+                spirvData = repackedSpirv.data();
+                spirvWords = repackedSpirv.size();
             }
         }
         const std::string stageTag = programTag + "-" + stageName;
