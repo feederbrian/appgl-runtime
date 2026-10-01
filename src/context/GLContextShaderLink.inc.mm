@@ -831,6 +831,17 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
             emitVec(kOpMemberName, w);
         }
     };
+    // The matrix a type reaches through any number of array dimensions (0 when
+    // it reaches none): an array of matrices is laid out as its matrices are.
+    std::function<std::uint32_t(std::uint32_t)> matrixUnderArrays =
+        [&](std::uint32_t id) -> std::uint32_t {
+            auto it = types.find(id);
+            if (it == types.end()) return 0;
+            if (it->second.opcode == kOpTypeMatrix) return id;
+            if (it->second.opcode == kOpTypeArray && !it->second.operands.empty())
+                return matrixUnderArrays(it->second.operands[0]);
+            return 0;
+        };
     // Member decorations for matrix-bearing and array/struct members.
     std::function<void(std::uint32_t)> decorateInterior =
         [&](std::uint32_t id) {
@@ -854,9 +865,8 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
                     emit(kOpMemberDecorate,
                          {id, static_cast<std::uint32_t>(m),
                           kDecorationOffset, off});
-                    auto mt = types.find(t.operands[m]);
-                    if (mt != types.end() &&
-                        mt->second.opcode == kOpTypeMatrix) {
+                    auto mt = types.find(matrixUnderArrays(t.operands[m]));
+                    if (mt != types.end()) {
                         std::uint32_t cs = 0, ca = 0;
                         std140SizeAlign(mt->second.operands[0], cs, ca);
                         emit(kOpMemberDecorate,
@@ -883,18 +893,8 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
             emit(kOpMemberDecorate,
                  {blockStructId, static_cast<std::uint32_t>(i),
                   kDecorationOffset, layout[i].offset});
-            auto mt = types.find(candidates[i].pointee);
-            std::uint32_t matrixType = 0;
-            if (mt != types.end()) {
-                if (mt->second.opcode == kOpTypeMatrix) {
-                    matrixType = candidates[i].pointee;
-                } else if (mt->second.opcode == kOpTypeArray) {
-                    auto et = types.find(mt->second.operands[0]);
-                    if (et != types.end() &&
-                        et->second.opcode == kOpTypeMatrix)
-                        matrixType = mt->second.operands[0];
-                }
-            }
+            const std::uint32_t matrixType =
+                matrixUnderArrays(candidates[i].pointee);
             if (matrixType != 0) {
                 auto mtt = types.find(matrixType);
                 std::uint32_t cs = 0, ca = 0;
@@ -1037,7 +1037,17 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
         auto tIt = types.find(candidates[i].pointee);
         const bool isPlainStruct =
             tIt != types.end() && tIt->second.opcode == kOpTypeStruct;
-        if (isPlainStruct) {
+        // An array of structs reflects as one member per element per leaf
+        // (`s[1].c4`), located in that order from the uniform's location,
+        // so its entries expand the same way as a plain struct's.
+        bool isStructArray = false;
+        if (tIt != types.end() && tIt->second.opcode == kOpTypeArray &&
+            !tIt->second.operands.empty()) {
+            auto elemIt = types.find(tIt->second.operands[0]);
+            isStructArray = elemIt != types.end() &&
+                            elemIt->second.opcode == kOpTypeStruct;
+        }
+        if (isPlainStruct || isStructArray) {
             std::string base;
             auto nameIt = names.find(candidates[i].varId);
             if (nameIt != names.end()) base = nameIt->second;
