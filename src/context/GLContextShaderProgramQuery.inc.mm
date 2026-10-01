@@ -1091,6 +1091,35 @@ GLuint roundFp64UniformToGLuint(GLdouble value) {
     return static_cast<GLuint>(std::floor(narrowed + 0.5f));
 }
 
+// GL 4.6 §2.2.2: a query that returns integers for floating-point state
+// rounds the value to the nearest integer, an unsigned query first clamps
+// a negative value to zero, and a value the returned type cannot hold
+// becomes the nearest one it can. glGetUniformiv / uiv read a float
+// uniform this way, and the 64-bit forms a float or double one.
+template <typename Destination>
+Destination roundUniformToInteger(GLdouble value) {
+    if (std::isnan(value)) {
+        return Destination{0};
+    }
+    // Halves round up, as for the other state queries. Splitting off the
+    // fraction keeps integers above 2^52 exact, where adding 0.5 would not.
+    GLdouble rounded = std::floor(value);
+    if (value - rounded >= 0.5) {
+        rounded += 1.0;
+    }
+    // max() + 1 is a power of two and so exact as a double, where max()
+    // itself is not for the 64-bit types.
+    const GLdouble pastMax =
+        static_cast<GLdouble>(std::numeric_limits<Destination>::max() / 2 + 1) * 2.0;
+    if (rounded >= pastMax) {
+        return std::numeric_limits<Destination>::max();
+    }
+    if (rounded <= static_cast<GLdouble>(std::numeric_limits<Destination>::lowest())) {
+        return std::numeric_limits<Destination>::lowest();
+    }
+    return static_cast<Destination>(rounded);
+}
+
 }  // namespace
 
 bool GLContext::getUniformfv(GLuint program, GLint location, GLfloat* params) {
@@ -1182,7 +1211,7 @@ bool GLContext::getUniformiv(GLuint program, GLint location, GLint* params) {
         const std::size_t avail = value->floats.size() > offset
             ? std::min(components, value->floats.size() - offset) : 0;
         for (std::size_t i = 0; i < avail; ++i) {
-            params[i] = static_cast<GLint>(value->floats[offset + i]);
+            params[i] = roundUniformToInteger<GLint>(value->floats[offset + i]);
         }
     } else if (!value->uints.empty()) {
         const std::size_t avail = value->uints.size() > offset
@@ -1238,7 +1267,7 @@ bool GLContext::getUniformuiv(GLuint program, GLint location, GLuint* params) {
         const std::size_t avail = value->floats.size() > offset
             ? std::min(components, value->floats.size() - offset) : 0;
         for (std::size_t i = 0; i < avail; ++i) {
-            params[i] = static_cast<GLuint>(value->floats[offset + i]);
+            params[i] = roundUniformToInteger<GLuint>(value->floats[offset + i]);
         }
     }
     return true;

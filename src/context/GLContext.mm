@@ -8795,6 +8795,7 @@ bool setTextureParameterInteger(GLTextureParameters& params, GLenum pname, const
                     params.borderColor[static_cast<std::size_t>(c)] =
                         std::max(static_cast<GLfloat>(values[c]) / 2147483647.0f, -1.0f);
                 }
+                params.borderColorIsInteger = false;
                 return true;
             }
             params.borderColor = {
@@ -8803,6 +8804,8 @@ bool setTextureParameterInteger(GLTextureParameters& params, GLenum pname, const
                 static_cast<GLfloat>(values[2]),
                 static_cast<GLfloat>(values[3])
             };
+            params.borderColorInteger = {values[0], values[1], values[2], values[3]};
+            params.borderColorIsInteger = true;
             return true;
         case GL_DEPTH_STENCIL_TEXTURE_MODE:
             params.depthStencilTextureMode = values[0];
@@ -8864,6 +8867,7 @@ bool setTextureParameterFloat(GLTextureParameters& params, GLenum pname, const G
             return true;
         case GL_TEXTURE_BORDER_COLOR:
             params.borderColor = {values[0], values[1], values[2], values[3]};
+            params.borderColorIsInteger = false;
             return true;
         case GL_TEXTURE_SWIZZLE_RGBA: {
             const GLint converted[4] = {
@@ -8952,6 +8956,13 @@ bool getTextureParameterInteger(const GLTextureParameters& params, GLenum pname,
                     const GLfloat f = std::clamp(params.borderColor[static_cast<std::size_t>(c)], -1.0f, 1.0f);
                     values[c] = static_cast<GLint>(std::llround(static_cast<double>(f) * 2147483647.0));
                 }
+                return true;
+            }
+            if (params.borderColorIsInteger) {
+                values[0] = params.borderColorInteger[0];
+                values[1] = params.borderColorInteger[1];
+                values[2] = params.borderColorInteger[2];
+                values[3] = params.borderColorInteger[3];
                 return true;
             }
             values[0] = static_cast<GLint>(params.borderColor[0]);
@@ -12007,6 +12018,7 @@ struct GLContext::Impl {
         const GLenum bindingTarget = normalizeTextureBindingTarget(target);
         GLTextureObject& object = compatDefaultTextures[bindingTarget];
         if (object.target == 0) {
+            appglApplyInitialTextureParametersForTarget(object.params, bindingTarget);
             object.target = bindingTarget;
             object.desc.target = bindingTarget;
             object.instantiated = true;
@@ -20910,8 +20922,10 @@ struct GLContext::Impl {
                 }
                 for (std::size_t component = 0; component < binding.borderColor.size(); ++component) {
                     binding.borderColor[component] =
-                        static_cast<std::int32_t>(
-                            samplerParamsForCompleteness->borderColor[component]);
+                        samplerParamsForCompleteness->borderColorIsInteger
+                            ? samplerParamsForCompleteness->borderColorInteger[component]
+                            : static_cast<std::int32_t>(
+                                  samplerParamsForCompleteness->borderColor[component]);
                 }
                 const GLenum resolvedTarget =
                     preferredTarget != 0 ? preferredTarget : discoveredTarget;
@@ -38424,6 +38438,8 @@ fragment float4 appgl_bptc_readback_fs(
                 params.compareMode = sampler->params.compareMode;
                 params.compareFunc = sampler->params.compareFunc;
                 params.borderColor = sampler->params.borderColor;
+                params.borderColorInteger = sampler->params.borderColorInteger;
+                params.borderColorIsInteger = sampler->params.borderColorIsInteger;
                 params.lodBias = sampler->params.lodBias;
                 params.maxAnisotropy = sampler->params.maxAnisotropy;
                 params.reductionMode = sampler->params.reductionMode;
@@ -58853,7 +58869,7 @@ GLint getResourceProperty(const GLProgramResourceEntry& entry, GLenum prop) {
             // this). `entry.location == -1` is our signal.
             return entry.location < 0 ? -1 : entry.locationIndex;
         case GL_IS_PER_PATCH:           return entry.isPerPatch ? GL_TRUE : GL_FALSE;
-        case GL_LOCATION_COMPONENT:     return 0;
+        case GL_LOCATION_COMPONENT:     return entry.locationComponent;
         default: return 0;
     }
 }

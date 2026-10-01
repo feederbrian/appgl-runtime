@@ -1544,7 +1544,8 @@ bool GLContext::textureView(GLuint texture, GLenum target, GLuint origtexture, G
     // MIN_FILTER across suppresses mip selection inside the view and breaks
     // minified sampling through it.
     {
-        const GLTextureParameters viewDefaults{};
+        GLTextureParameters viewDefaults{};
+        appglApplyInitialTextureParametersForTarget(viewDefaults, target);
         GLTextureParameters inherited = origObj->params;
         inherited.minFilter = viewDefaults.minFilter;
         inherited.baseLevel = viewDefaults.baseLevel;

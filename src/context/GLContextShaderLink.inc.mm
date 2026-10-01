@@ -2957,6 +2957,7 @@ bool GLContext::linkProgram(GLuint program) {
             attrib.arraySize = input.arraySize;
             attrib.isArray = input.isArray;
             attrib.arrayDimensions = input.arrayDimensions;
+            attrib.component = std::max<GLint>(input.explicitComponent, 0);
             const GLint locationArraySize =
                 arrayElementCount(input.arrayDimensions, input.arraySize);
             const GLuint slotCount =
@@ -7149,6 +7150,7 @@ bool GLContext::linkProgram(GLuint program) {
                 entry.arrayDimensions.assign(
                     a.arrayDimensions.begin() + 1,
                     a.arrayDimensions.end());
+                entry.locationComponent = a.component;
                 entry.referencedBy = 0x01; // vertex
                 programObject->resourceInputs.push_back(std::move(entry));
             }
@@ -7159,6 +7161,7 @@ bool GLContext::linkProgram(GLuint program) {
         entry.name = a.isArray ? (a.name + "[0]") : a.name;
         entry.type = a.type;
         entry.location = a.location;
+        entry.locationComponent = a.component;
         entry.arraySize = a.arraySize;
         entry.isArray = a.isArray;
         entry.referencedBy = 0x01; // vertex
@@ -7208,6 +7211,7 @@ bool GLContext::linkProgram(GLuint program) {
                     location = nextOutputLoc;
                 }
                 entry.location = location;
+                entry.locationComponent = std::max<GLint>(output.explicitComponent, 0);
                 // Dual-source-blend index set by
                 // glBindFragDataLocationIndexed OR the GLSL-side
                 // `layout(index=N)` qualifier (GL 4.6 §15.2). API
@@ -7569,6 +7573,7 @@ bool GLContext::linkProgram(GLuint program) {
                 entry.isArray = input.isArray;
                 entry.location = input.explicitLocation >= 0
                     ? input.explicitLocation : nextInputLoc;
+                entry.locationComponent = std::max<GLint>(input.explicitComponent, 0);
                 entry.referencedBy = 0x02;  // fragment
                 const GLint consumed = std::max<GLint>(1, input.arraySize);
                 nextInputLoc = entry.location + consumed;
@@ -7624,6 +7629,7 @@ bool GLContext::linkProgram(GLuint program) {
                     entry.isArray = input.isArray;
                     entry.location = input.explicitLocation >= 0
                         ? input.explicitLocation : nextInputLoc;
+                    entry.locationComponent = std::max<GLint>(input.explicitComponent, 0);
                     entry.referencedBy = stageBit;
                     const GLint consumed = std::max<GLint>(1, input.arraySize);
                     nextInputLoc = entry.location + consumed;
@@ -7912,6 +7918,7 @@ bool GLContext::linkProgram(GLuint program) {
                     entry.location = output.explicitLocation >= 0
                         ? output.explicitLocation
                         : (linkerAssignsLocation ? nextVaryingLoc : -1);
+                    entry.locationComponent = std::max<GLint>(output.explicitComponent, 0);
                     entry.referencedBy = stageBit;
                     // GL 4.6 §7.3.1: GL_LOCATION_INDEX is meaningful
                     // only for fragment shader outputs (dual-source

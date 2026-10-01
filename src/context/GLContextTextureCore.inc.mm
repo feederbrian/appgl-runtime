@@ -238,6 +238,11 @@ bool GLContext::bindTexture(GLenum target, GLuint texture) {
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    if (object->target == 0) {
+        // The first bind gives the object its target and that target's
+        // initial state.
+        appglApplyInitialTextureParametersForTarget(object->params, target);
+    }
     object->target = target;
     object->desc.target = target;
     object->instantiated = true;
@@ -4173,7 +4178,8 @@ bool GLContext::getTexParameterInteger(GLenum target, GLenum pname, GLint* param
                 if (params) *params = static_cast<GLint>(target);
                 return true;
         }
-        const GLTextureParameters defaults;
+        GLTextureParameters defaults;
+        appglApplyInitialTextureParametersForTarget(defaults, target);
         if (!getTextureParameterInteger(defaults, pname, params, normalizedBorderColor)) {
             pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
             return false;
@@ -4291,7 +4297,8 @@ bool GLContext::getTexParameterFloat(GLenum target, GLenum pname, GLfloat* param
     GLTextureObject* object = impl_->currentTexture(target);
     // Default texture query returns spec defaults (see getTexParameterInteger).
     if (object == nullptr) {
-        const GLTextureParameters defaults;
+        GLTextureParameters defaults;
+        appglApplyInitialTextureParametersForTarget(defaults, target);
         if (!getTextureParameterFloat(defaults, pname, params)) {
             pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
             return false;

@@ -263,6 +263,9 @@ struct LayoutQualifiers {
     // (GLSL treats that as "append after previous counter in the
     // same binding"; we default to 0 when first-seen in a binding).
     GLint offset   = -1;
+    // First component within the location from `layout(component = N)`
+    // on a stage input or output (ARB_enhanced_layouts). -1 = unspecified.
+    GLint component = -1;
     // Image format qualifier — `layout(rgba32f)` etc. on an image
     // load/store uniform. Stored as internal-format GLenum. 0 =
     // unspecified. Cross-stage link consistency compares this.
@@ -365,6 +368,8 @@ LayoutQualifiers extractLayoutQualifiers(std::vector<std::string>& tokens) {
                 result.offset = static_cast<GLint>(std::strtol(tokens[i + 2].c_str(), nullptr, 0));
             } else if (tokens[i] == "stream") {
                 result.stream = static_cast<GLint>(std::strtol(tokens[i + 2].c_str(), nullptr, 0));
+            } else if (tokens[i] == "component") {
+                result.component = static_cast<GLint>(std::strtol(tokens[i + 2].c_str(), nullptr, 0));
             }
         } else {
             // Bare token (no `= value`) — check for image format
@@ -1468,6 +1473,7 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
             if (q.index    >= 0)     acc.index    = q.index;
             if (q.offset   >= 0)     acc.offset   = q.offset;
             if (q.stream   >= 0)     acc.stream   = q.stream;
+            if (q.component >= 0)    acc.component = q.component;
             if (q.imageFormat != 0)  acc.imageFormat = q.imageFormat;
         };
         LayoutQualifiers layoutQ;
@@ -1620,6 +1626,7 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
         decl.explicitBinding  = layoutQ.binding;
         decl.explicitIndex    = layoutQ.index;
         decl.explicitOffset   = layoutQ.offset;
+        decl.explicitComponent = layoutQ.component;
         decl.imageFormat      = layoutQ.imageFormat;
         decl.invariant        = sawInvariant;
         decl.centroid         = sawCentroid;

@@ -1230,17 +1230,18 @@ bool GLContext::getUniformInt64(GLuint program, GLint location, bool isSigned, v
     } else if (!value->uint64s.empty()) {
         for (std::size_t i = 0, n = avail(value->uint64s.size()); i < n; ++i) out[i] = value->uint64s[offset + i];
     } else if (!value->doubles.empty()) {
+        // A floating-point uniform is rounded and clamped to the returned type (GL 4.6 §2.2.2).
         for (std::size_t i = 0, n = avail(value->doubles.size()); i < n; ++i)
-            out[i] = isSigned ? static_cast<std::uint64_t>(static_cast<std::int64_t>(value->doubles[offset + i]))
-                              : static_cast<std::uint64_t>(value->doubles[offset + i]);
+            out[i] = isSigned ? static_cast<std::uint64_t>(roundUniformToInteger<std::int64_t>(value->doubles[offset + i]))
+                              : roundUniformToInteger<std::uint64_t>(value->doubles[offset + i]);
     } else if (!value->ints.empty()) {
         for (std::size_t i = 0, n = avail(value->ints.size()); i < n; ++i) out[i] = static_cast<std::uint64_t>(static_cast<std::int64_t>(value->ints[offset + i]));
     } else if (!value->uints.empty()) {
         for (std::size_t i = 0, n = avail(value->uints.size()); i < n; ++i) out[i] = value->uints[offset + i];
     } else if (!value->floats.empty()) {
         for (std::size_t i = 0, n = avail(value->floats.size()); i < n; ++i)
-            out[i] = isSigned ? static_cast<std::uint64_t>(static_cast<std::int64_t>(value->floats[offset + i]))
-                              : static_cast<std::uint64_t>(value->floats[offset + i]);
+            out[i] = isSigned ? static_cast<std::uint64_t>(roundUniformToInteger<std::int64_t>(value->floats[offset + i]))
+                              : roundUniformToInteger<std::uint64_t>(value->floats[offset + i]);
     }
     std::memcpy(params, out, std::min<std::size_t>(components, 4u) * sizeof(std::uint64_t));
     return true;

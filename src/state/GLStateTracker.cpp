@@ -858,11 +858,11 @@ GLuint GLStateTracker::primitiveRestartIndex() const {
 }
 
 void GLStateTracker::setMaxShaderCompilerThreads(GLuint count) {
-    maxShaderCompilerThreads_ = count;
+    maxShaderCompilerThreads_ = static_cast<GLint>(count);
 }
 
 GLuint GLStateTracker::maxShaderCompilerThreads() const {
-    return maxShaderCompilerThreads_;
+    return static_cast<GLuint>(maxShaderCompilerThreads_);
 }
 
 void GLStateTracker::setClearColor(GLfloat red, GLfloat green, GLfloat blue, GLfloat alpha) {

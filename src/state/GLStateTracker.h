@@ -461,13 +461,14 @@ private:
     GLuint primitiveRestartIndex_ = 0;
     // GL_ARB/KHR_parallel_shader_compile. Our compile path is
     // synchronous so this is purely a round-trippable setting.
-    // Initial value 0 — a consistent non-negative integer that
-    // casts identically through every get query flavour. Spec
-    // technically allows 0xFFFFFFFF (unlimited) but the CTS
-    // `parallel_shader_compile.simple_queries` test's
-    // cross-query-type comparison breaks on the GLint/GLfloat
-    // casts of that value.
-    GLuint maxShaderCompilerThreads_ = 0;
+    // The extension's state table gives the initial value 0xFFFFFFFF
+    // (an implementation-chosen maximum) and has GetIntegerv return
+    // the value as it was set. It is held as the signed 32-bit number
+    // GetIntegerv reports (0xFFFFFFFF is -1), so that the boolean,
+    // 64-bit, float and double queries convert that one number and
+    // agree with it; converting the unsigned value instead gives a
+    // float no GLint can hold.
+    GLint maxShaderCompilerThreads_ = -1;
     GLBlendState blend_;
     GLfloat sampleCoverageValue_ = 1.0f;
     GLboolean sampleCoverageInvert_ = GL_FALSE;

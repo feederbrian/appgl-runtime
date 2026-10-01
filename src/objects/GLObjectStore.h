@@ -288,6 +288,13 @@ struct GLTextureParameters {
     GLint compareMode = GL_NONE;
     GLint compareFunc = GL_LEQUAL;
     std::array<GLfloat, 4> borderColor = {0.0f, 0.0f, 0.0f, 0.0f};
+    // The border colour as TexParameterIiv / Iuiv or SamplerParameterIiv /
+    // Iuiv stored it. A float holds 24 bits, so the integer entry points
+    // also keep their four 32-bit words here and the Iiv / Iuiv queries
+    // return them bit for bit (GL 4.6 §8.11). borderColorIsInteger says
+    // that the last write came from one of those entry points.
+    std::array<GLint, 4> borderColorInteger = {0, 0, 0, 0};
+    bool borderColorIsInteger = false;
     std::array<GLint, 4> swizzle = {GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA};
     GLint depthStencilTextureMode = GL_DEPTH_COMPONENT;
     GLint depthTextureMode = GL_LUMINANCE;
@@ -302,6 +309,25 @@ struct GLTextureParameters {
     GLfloat maxAnisotropy = 1.0f;
     GLint reductionMode = GL_WEIGHTED_AVERAGE_ARB;
 };
+
+// The sampler state a texture object starts with depends on the target it
+// is created for. A multisample texture is only ever fetched, never
+// filtered or wrapped (ARB_texture_multisample: "Multisample textures
+// support only NEAREST filtering"), and TexParameter cannot change its
+// sampler state afterwards (GL 4.6 §8.10), so the values are only ever
+// read back. GL 4.6 §8.22 lists no multisample exception to the generic
+// initial values; this implementation reports the state a fetch actually
+// uses, NEAREST filters and CLAMP_TO_EDGE wraps, rather than a
+// NEAREST_MIPMAP_LINEAR / REPEAT state such a texture can never have.
+inline void appglApplyInitialTextureParametersForTarget(GLTextureParameters& params, GLenum target) {
+    if (target == GL_TEXTURE_2D_MULTISAMPLE || target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY) {
+        params.minFilter = GL_NEAREST;
+        params.magFilter = GL_NEAREST;
+        params.wrapS = GL_CLAMP_TO_EDGE;
+        params.wrapT = GL_CLAMP_TO_EDGE;
+        params.wrapR = GL_CLAMP_TO_EDGE;
+    }
+}
 
 struct GLTextureObject;
 
@@ -802,6 +828,10 @@ struct GLShaderDeclaration {
     // `layout(index=N)` on a fragment output — dual-source-blend
     // color index per GL 4.6 §15.2. -1 = unspecified.
     GLint explicitIndex = -1;
+    // `layout(component = N)` on a stage input or output: the first
+    // component of the location the variable occupies. -1 = unspecified,
+    // which GL_LOCATION_COMPONENT reports as 0 (GL 4.6 §7.3.1.1).
+    GLint explicitComponent = -1;
     // RC-D08: explicit `layout(binding=N)` qualifier from the GLSL source.
     // -1 means no explicit binding was specified.  The GLSL scanner
     // (`extractLayoutQualifiers`) populates this when it finds a
@@ -968,6 +998,9 @@ struct GLProgramAttributeInfo {
     // True when location came from GLSL layout(location=N) or
     // glBindAttribLocation rather than link-time auto assignment.
     bool locationExplicit = false;
+    // First component of the location, from `layout(component = N)`;
+    // 0 when the declaration names none.
+    GLint component = 0;
     // Array dimension from the GLSL declaration. `in float c[2]`
     // sets arraySize=2, plain `in float c` sets arraySize=1.
     // Carried through so `glGetProgramResourceName(GL_PROGRAM_INPUT,
@@ -1031,6 +1064,10 @@ struct GLProgramResourceEntry {
     // Set by glBindFragDataLocationIndexed per GL 4.6 §15.2.
     // Non-output resources keep the default 0.
     GLint locationIndex = 0;
+    // GL 4.6 §7.3.1.1 `GL_LOCATION_COMPONENT`: the first component of the
+    // location an input or output occupies, from `layout(component = N)`;
+    // 0 when the declaration names none.
+    GLint locationComponent = 0;
     // Only populated for block entries (UNIFORM_BLOCK,
     // SHADER_STORAGE_BLOCK, ATOMIC_COUNTER_BUFFER,
     // TRANSFORM_FEEDBACK_BUFFER). Indices of the block's

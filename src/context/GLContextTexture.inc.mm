@@ -684,6 +684,7 @@ bool GLContext::createTextures(GLenum target, GLsizei n, GLuint* textures) {
         // DSA textures know their target from creation and are immediately usable.
         auto* obj = impl_->objects->textures().get(textures[i]);
         if (obj) {
+            appglApplyInitialTextureParametersForTarget(obj->params, target);
             obj->target = target;
             obj->instantiated = true;
         }
