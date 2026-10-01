@@ -57,6 +57,13 @@ struct Value {
         const bool isUnsigned = kind == Kind::UInt || kind == Kind::UInt2 || kind == Kind::UInt3 || kind == Kind::UInt4;
         return isUnsigned ? static_cast<std::int64_t>(static_cast<std::uint32_t>(i[k])) : static_cast<std::int64_t>(i[k]);
     }
+    // Lane k as 64 bits for an operation that fixes the signedness itself (a
+    // signed or unsigned comparison, extension or conversion): a 32-bit lane
+    // widens by the operation, not by the kind recorded for the value.
+    std::int64_t wideAs(int k, bool unsignedOperation) const {
+        if (has64) return l[k];
+        return unsignedOperation ? static_cast<std::int64_t>(static_cast<std::uint32_t>(i[k])) : static_cast<std::int64_t>(i[k]);
+    }
     void setWide(int k, std::int64_t x) {
         l[k] = x;
         i[k] = static_cast<std::int32_t>(static_cast<std::uint32_t>(static_cast<std::uint64_t>(x) & 0xffffffffull));

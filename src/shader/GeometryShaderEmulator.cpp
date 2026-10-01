@@ -10679,10 +10679,7 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 Value r;
                 r.kind = intKindForType(w[0], n);
                 for (int k = 0; k < n; ++k) {
-                    std::int64_t x = a.wide(k);
-                    if (opcode == spv::OpUConvert && !a.has64) {
-                        x = static_cast<std::int64_t>(static_cast<std::uint32_t>(a.i[k]));
-                    }
+                    const std::int64_t x = a.wideAs(k, opcode == spv::OpUConvert);
                     if (toWide) {
                         r.setWide(k, x);
                     } else {
@@ -10705,8 +10702,8 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 const bool toDouble = floatScalarByteSizeForType(w[0]) >= 8;
                 for (int k = 0; k < n; ++k) {
                     const double x = opcode == spv::OpConvertSToF
-                        ? static_cast<double>(a.wide(k))
-                        : static_cast<double>(static_cast<std::uint64_t>(a.wide(k)));
+                        ? static_cast<double>(a.wideAs(k, false))
+                        : static_cast<double>(static_cast<std::uint64_t>(a.wideAs(k, true)));
                     r.f[k] = static_cast<float>(x);
                     r.d[k] = toDouble ? x : static_cast<double>(r.f[k]);
                 }
@@ -10811,9 +10808,15 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 for (int k = 0; k < n && k < 4; ++k) {
                     const int ak = std::min(k, a.componentCount() - 1);
                     const int bk = std::min(k, b.componentCount() - 1);
-                    // Compared as 64 bits: a 32-bit lane widens by its kind's
-                    // signedness, which keeps every 32-bit comparison as it was.
-                    const std::int64_t ai = a.wide(ak), bi = b.wide(bk);
+                    // Compared as 64 bits. Two 32-bit lanes widen by the
+                    // comparison (signed ones sign-extend; unsigned ones and
+                    // equality zero-extend), so equal bit patterns compare
+                    // equal whatever kind each value was recorded with.
+                    const bool narrow = !a.has64 && !b.has64;
+                    const bool signedCompare = opcode == spv::OpSLessThan || opcode == spv::OpSGreaterThan ||
+                        opcode == spv::OpSLessThanEqual || opcode == spv::OpSGreaterThanEqual;
+                    const std::int64_t ai = narrow ? a.wideAs(ak, !signedCompare) : a.wide(ak);
+                    const std::int64_t bi = narrow ? b.wideAs(bk, !signedCompare) : b.wide(bk);
                     const std::uint64_t au = static_cast<std::uint64_t>(ai);
                     const std::uint64_t bu = static_cast<std::uint64_t>(bi);
                     switch (opcode) {
