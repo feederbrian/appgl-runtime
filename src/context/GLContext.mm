@@ -28104,6 +28104,17 @@ struct GLContext::Impl {
             std::uint8_t renderbufferRgba[4] = {
                 rgba[0], rgba[1], rgba[2], rgba[3]
             };
+            // sRGB conversion applies to a clear (GL 4.6 section 17.4.3):
+            // with FRAMEBUFFER_SRGB enabled an sRGB renderbuffer stores the
+            // encoded clear colour. These bytes feed the CPU shadow and the
+            // byte upload below; the Metal clear routes are handed the linear
+            // colour and encode it themselves (metalClearColorForStorage).
+            if (state->isEnabled(GL_FRAMEBUFFER_SRGB) &&
+                isSRGBTextureFormat(renderbuffer->internalFormat)) {
+                encodeRGBA8ClearBytesForAttachment(
+                    renderbuffer->internalFormat, true, color,
+                    renderbufferRgba);
+            }
             canonicalizeFboStorageRGBA8(
                 renderbuffer->internalFormat, renderbufferRgba);
             GLfloat renderbufferColor[4] = {
