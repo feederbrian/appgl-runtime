@@ -1,0 +1,158 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 1 Oct 2026 06:45:54 -0700
+Subject: [PATCH 49/49] MSL: pad array and matrix strides of several 16-byte
+ slots
+
+A block member whose explicit ArrayStride or MatrixStride exceeds what
+its element needs is remapped to a wider physical vector, and the MSL
+backend could represent that only as one 16-byte slot of 16-bit
+elements; a vec4 array with a 32-byte stride or a mat3x2 with a
+32-byte matrix stride threw instead. A stride of two or more whole
+16-byte slots on 16- or 32-bit elements is now declared through a
+stride form of the std140 wrapper, the element 16-byte aligned and
+padded to the stride, with a matrix form for columns and rows. Access
+chains and loads already reach the payload through its data member.
+The size model follows: such a wrapper is 16-byte aligned and its
+matrix stride is its padded size; for the existing one-slot wrapper
+both values are unchanged, and so is its output.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 60 ++++++++++++++++++++++++++++++++++++++++++---------
+ spirv_msl.hpp |  1 +
+ 2 files changed, 51 insertions(+), 10 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 2ac842c4..0f30d436 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -6463,15 +6463,23 @@ void CompilerMSL::ensure_member_packing_rules_msl(SPIRType &ib_type, uint32_t in
+ 		uint32_t mbr_width_in_bytes = is_buff_ptr ? 8 : (mbr_type.width / 8);
+ 		uint32_t elems_per_stride = array_stride / mbr_width_in_bytes;
+ 
++		// A stride of two or more whole 16-byte slots of 16- or 32-bit elements is a padded element: the element
++		// followed by padding up to the stride (spvPaddedStd140Stride). One slot of 16-bit elements keeps the
++		// std140 wrapper.
++		bool padded_slots = !is_buff_ptr && (mbr_type.width == 16 || mbr_type.width == 32) && array_stride > 16 &&
++		                    array_stride % 16 == 0;
++
+ 		if (elems_per_stride == 3)
+ 			SPIRV_CROSS_THROW("Cannot use ArrayStride of 3 elements in remapping scenarios.");
+-		else if (elems_per_stride > 4 && elems_per_stride != 8)
++		else if (elems_per_stride > 4 && elems_per_stride != 8 && !padded_slots)
+ 			SPIRV_CROSS_THROW("Cannot represent vectors with more than 4 elements in MSL.");
+ 
+-		if (elems_per_stride == 8)
++		if (elems_per_stride > 4)
+ 		{
+-			if (mbr_type.width == 16)
++			if (mbr_type.width == 16 && elems_per_stride == 8)
+ 				add_spv_func_and_recompile(SPVFuncImplPaddedStd140);
++			else if (padded_slots)
++				add_spv_func_and_recompile(SPVFuncImplPaddedStd140Stride);
+ 			else
+ 				SPIRV_CROSS_THROW("Unexpected type in std140 wide array resolve.");
+ 		}
+@@ -6505,16 +6513,24 @@ void CompilerMSL::ensure_member_packing_rules_msl(SPIRType &ib_type, uint32_t in
+ 
+ 		uint32_t elems_per_stride = matrix_stride / (mbr_type.width / 8);
+ 
++		// As for arrays: a matrix stride of two or more whole 16-byte slots pads each column (or row) of a half or
++		// float matrix to the stride.
++		bool padded_slots = (mbr_type.basetype == SPIRType::Half || mbr_type.basetype == SPIRType::Float) &&
++		                    matrix_stride > 16 && matrix_stride % 16 == 0;
++
+ 		if (elems_per_stride == 3)
+ 			SPIRV_CROSS_THROW("Cannot use ArrayStride of 3 elements in remapping scenarios.");
+-		else if (elems_per_stride > 4 && elems_per_stride != 8)
++		else if (elems_per_stride > 4 && elems_per_stride != 8 && !padded_slots)
+ 			SPIRV_CROSS_THROW("Cannot represent vectors with more than 4 elements in MSL.");
+ 
+-		if (elems_per_stride == 8)
++		if (elems_per_stride > 4)
+ 		{
+-			if (mbr_type.basetype != SPIRType::Half)
++			if (mbr_type.basetype == SPIRType::Half && elems_per_stride == 8)
++				add_spv_func_and_recompile(SPVFuncImplPaddedStd140);
++			else if (padded_slots)
++				add_spv_func_and_recompile(SPVFuncImplPaddedStd140Stride);
++			else
+ 				SPIRV_CROSS_THROW("Unexpected type in std140 wide matrix stride resolve.");
+-			add_spv_func_and_recompile(SPVFuncImplPaddedStd140);
+ 		}
+ 
+ 		bool row_major = has_member_decoration(ib_type.self, index, DecorationRowMajor);
+@@ -11027,6 +11043,15 @@ void CompilerMSL::emit_custom_functions()
+ 			statement("");
+ 			break;
+ 
++		case SPVFuncImplPaddedStd140Stride:
++			// .data is used in access chain. The stride is two or more whole 16-byte slots, so the padding is never empty.
++			statement("template <typename T, int stride>");
++			statement("struct spvPaddedStd140Stride { alignas(16) T data; char padding[stride - sizeof(T)]; };");
++			statement("template <typename T, int n, int stride>");
++			statement("using spvPaddedStd140StrideMatrix = spvPaddedStd140Stride<T, stride>[n];");
++			statement("");
++			break;
++
+ 		case SPVFuncImplPaddedArrayElement:
+ 			// .data is used in access chain.
+ 			statement("template <typename T, int stride>");
+@@ -17968,7 +17993,14 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+ 		orig_type.columns = 1;
+ 		decl_type = type_to_glsl(orig_type, orig_id, true);
+ 
+-		if (declared_type->columns > 1)
++		// The physical vector's size is the padded element: one 16-byte slot is the std140 wrapper, more slots its
++		// stride form.
++		uint32_t padded_size = declared_type->vecsize * (declared_type->width / 8);
++		if (padded_size != 16 && declared_type->columns > 1)
++			decl_type = join("spvPaddedStd140StrideMatrix<", decl_type, ", ", declared_type->columns, ", ", padded_size, ">");
++		else if (padded_size != 16)
++			decl_type = join("spvPaddedStd140Stride<", decl_type, ", ", padded_size, ">");
++		else if (declared_type->columns > 1)
+ 			decl_type = join("spvPaddedStd140Matrix<", decl_type, ", ", declared_type->columns, ">");
+ 		else
+ 			decl_type = join("spvPaddedStd140<", decl_type, ">");
+@@ -23729,8 +23761,13 @@ uint32_t CompilerMSL::get_declared_type_matrix_stride_msl(TypeID type_id, const
+ 	// Otherwise, MatrixStride == alignment, which is the size of the underlying vector type.
+ 	if (packed)
+ 		return (type.width / 8) * ((row_major && type.columns > 1) ? type.columns : type.vecsize);
+-	else
+-		return get_declared_type_alignment_msl(type_id, special_type, false, row_major);
++
++	// A column wider than four is a padded std140 wrapper: its stride is its padded size, which can exceed its
++	// 16-byte alignment.
++	uint32_t major_vecsize = (row_major && type.columns > 1) ? type.columns : type.vecsize;
++	if (major_vecsize > 4)
++		return (type.width / 8) * major_vecsize;
++	return get_declared_type_alignment_msl(type_id, special_type, false, row_major);
+ }
+ 
+ uint32_t CompilerMSL::get_declared_struct_member_matrix_stride_msl(const SPIRType &type, uint32_t index) const
+@@ -23938,6 +23975,9 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
+ 		{
+ 			// This is the general rule for MSL. Size == alignment.
+ 			uint32_t vecsize = (row_major && type.columns > 1) ? type.columns : type.vecsize;
++			// A vector wider than four is a padded std140 wrapper, 16-byte aligned whatever its padded size.
++			if (vecsize > 4)
++				return 16;
+ 			return (type.width / 8) * (vecsize == 3 ? 4 : vecsize);
+ 		}
+ 	}
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index 2c165775..1d4589b9 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1259,6 +1259,7 @@ protected:
+ 		SPVFuncImplVariableSizedDescriptor,
+ 		SPVFuncImplVariableDescriptorArray,
+ 		SPVFuncImplPaddedStd140,
++		SPVFuncImplPaddedStd140Stride,
+ 		SPVFuncImplPaddedArrayElement,
+ 		SPVFuncImplReduceAdd,
+ 		SPVFuncImplImageFence,
+-- 
+2.50.1 (Apple Git-155)
+
