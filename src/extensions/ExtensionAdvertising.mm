@@ -377,6 +377,27 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-shader-group-vote",
             "APPGL_ADVERTISE_ARB_SHADER_GROUP_VOTE",
             true),
+        // Default TRUE: the front end declares the ballot built-ins from GLSL
+        // 1.50 under the extension; the translated fragment and compute stages
+        // lower them to Metal SIMD-group functions, and the interpreted stages
+        // run each invocation as a sub-group of one. Known hole: a vertex shader
+        // on the translated route (no tessellation or geometry stage) that reads
+        // gl_SubGroupInvocationARB, gl_SubGroupSizeARB or a gl_SubGroup*MaskARB
+        // does not translate, because Metal vertex functions have no SIMD-group
+        // lane attributes; ballotARB and the two read functions alone do.
+        resolveAdvertisingFlag(
+            "GL_ARB_shader_ballot",
+            "advertise-arb-shader-ballot",
+            "APPGL_ADVERTISE_ARB_SHADER_BALLOT",
+            true),
+        // Default TRUE: the sub-group queries answer from the capability table
+        // and the shading-language names of the supported features
+        // (kSubgroupFeatures) are honoured while this name is advertised.
+        resolveAdvertisingFlag(
+            "GL_KHR_shader_subgroup",
+            "advertise-khr-shader-subgroup",
+            "APPGL_ADVERTISE_KHR_SHADER_SUBGROUP",
+            true),
         // Default TRUE: the front end registers the name; the interlock reaches
         // Metal's raster order groups.
         resolveAdvertisingFlag(

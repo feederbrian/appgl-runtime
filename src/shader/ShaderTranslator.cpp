@@ -10405,6 +10405,14 @@ const AppGLExtensionSets& appglExtensionSets() {
                 advertised.insert(name);
             }
         }
+        // GL_KHR_shader_subgroup reaches shaders through one shading-language
+        // name per supported feature; those names are supported exactly while
+        // the GL name is advertised.
+        if (advertised.count("GL_KHR_shader_subgroup") != 0) {
+            for (const auto& feature : extensions::kSubgroupFeatures) {
+                advertised.insert(feature.shadingLanguageExtension);
+            }
+        }
         const std::set<std::string> known(std::begin(kGlslangKnownExtensions),
                                           std::end(kGlslangKnownExtensions));
         std::set<std::string> exempt(appglPreambleInjectedExtensions().begin(),

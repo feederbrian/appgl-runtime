@@ -3,7 +3,9 @@
 #import <Metal/Metal.h>
 
 #include <algorithm>
+#include <cstring>
 
+#include "../extensions/ExtensionAdvertising.h"
 #include "../extensions/ExtensionRegistry.h"
 #include "../runtime/AppGLProfile.h"
 #include "../shader/ShaderTranslator.h"
@@ -1172,6 +1174,32 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     integerLimits_[GL_MAX_COMPUTE_UNIFORM_BLOCKS] = std::max<GLint64>(uniformBindings, 14);
     integerLimits_[GL_MAX_COMPUTE_ATOMIC_COUNTERS] = 8;
     integerLimits_[GL_MAX_COMPUTE_ATOMIC_COUNTER_BUFFERS] = 8;
+
+    // GL_KHR_shader_subgroup (enum values from the extension), answered while
+    // the name is advertised. The sub-group is Metal's SIMD-group; the
+    // translated fragment and compute stages expose its lanes, while vertex
+    // functions have no SIMD-group lane attributes and the tessellation and
+    // geometry stages run on the CPU route, so only the first two are listed.
+    // Features: extensions::kSubgroupFeatures.
+    {
+        bool subgroupAdvertised = false;
+        for (const auto& gate : extensions::extensionAdvertisingSnapshot()) {
+            if (gate.extensionName != nullptr &&
+                std::strcmp(gate.extensionName, "GL_KHR_shader_subgroup") == 0) {
+                subgroupAdvertised = gate.resolution.enabled;
+            }
+        }
+        if (subgroupAdvertised) {
+            GLint64 features = 0;
+            for (const auto& feature : extensions::kSubgroupFeatures) {
+                features |= feature.bit;
+            }
+            integerLimits_[0x9532] = extensions::kSubgroupSize;                       // GL_SUBGROUP_SIZE_KHR
+            integerLimits_[0x9533] = GL_FRAGMENT_SHADER_BIT | GL_COMPUTE_SHADER_BIT;  // GL_SUBGROUP_SUPPORTED_STAGES_KHR
+            integerLimits_[0x9534] = features;                                        // GL_SUBGROUP_SUPPORTED_FEATURES_KHR
+            integerLimits_[0x9535] = GL_FALSE;                                        // GL_SUBGROUP_QUAD_ALL_STAGES_KHR
+        }
+    }
 
     // Indexed compute caps. x/y/z tuples — glGetIntegeri_v(pname, i) picks
     // the per-dimension value. Scalar glGetIntegerv falls through to the
