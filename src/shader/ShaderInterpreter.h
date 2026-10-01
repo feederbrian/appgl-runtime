@@ -291,6 +291,21 @@ struct UniformBufferArrayMeta {
     std::uint32_t arrayLen = 1;
 };
 
+// Sub-groups on the interpreted stages. The interpreter runs one invocation
+// at a time, so each invocation is a sub-group of its own: invocation 0, the
+// only active one, of a sub-group of kInterpreterSubgroupSize invocations,
+// the size the translated stages report (ARB_shader_ballot makes it one
+// constant for the implementation).
+inline constexpr std::uint32_t kInterpreterSubgroupSize = 32;
+static_assert(kInterpreterSubgroupSize >= 1 && kInterpreterSubgroupSize <= 32,
+              "the interpreted masks fill word 0 only");
+
+// The sub-group built-in inputs the interpreter seeds: SubgroupSize (36),
+// SubgroupLocalInvocationId (41) and the Eq/Ge/Gt/Le/Lt masks (4416-4420).
+inline bool isInterpreterSubgroupBuiltIn(std::uint32_t builtIn) {
+    return builtIn == 36 || builtIn == 41 || (builtIn >= 4416 && builtIn <= 4420);
+}
+
 }  // namespace appgl::interp
 
 #endif   // APPGL_SHADER_SHADER_INTERPRETER_H

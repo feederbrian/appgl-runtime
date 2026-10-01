@@ -104,6 +104,9 @@ namespace spv {
         OpAtomicSMin = 236, OpAtomicUMin = 237,
         OpAtomicSMax = 238, OpAtomicUMax = 239,
         OpAtomicAnd = 240, OpAtomicOr = 241, OpAtomicXor = 242,
+        OpSubgroupBallotKHR = 4421, OpSubgroupFirstInvocationKHR = 4422,
+        OpSubgroupAllKHR = 4428, OpSubgroupAnyKHR = 4429,
+        OpSubgroupAllEqualKHR = 4430, OpSubgroupReadInvocationKHR = 4432,
     };
     enum ExecutionMode : std::uint32_t {
         ExecutionModeInvocations = 0,
@@ -3458,6 +3461,33 @@ bool Interpreter::executeAtomicRMW(std::uint32_t opcode,
     return true;
 }
 
+// Seeds a sub-group built-in input of an interpreted invocation: invocation 0,
+// the only active one, of a sub-group of kInterpreterSubgroupSize. The masks
+// are the uvec4 bitfields SPIR-V declares, word 0 first. False for any other
+// built-in.
+bool seedSubgroupBuiltIn(std::uint32_t builtIn, std::vector<float>& storage) {
+    if (!isInterpreterSubgroupBuiltIn(builtIn) || storage.empty()) return false;
+    const std::uint32_t groupMask = kInterpreterSubgroupSize >= 32
+        ? 0xFFFFFFFFu
+        : ((1u << kInterpreterSubgroupSize) - 1u);
+    std::uint32_t words[4] = {0u, 0u, 0u, 0u};
+    switch (builtIn) {
+        case 36:   words[0] = kInterpreterSubgroupSize; break;  // SubgroupSize
+        case 41:   words[0] = 0u; break;                        // SubgroupLocalInvocationId
+        case 4416: words[0] = 1u; break;                        // SubgroupEqMask
+        case 4417: words[0] = groupMask; break;                 // SubgroupGeMask
+        case 4418: words[0] = groupMask & ~1u; break;           // SubgroupGtMask
+        case 4419: words[0] = 1u; break;                        // SubgroupLeMask
+        case 4420: words[0] = 0u; break;                        // SubgroupLtMask
+        default: return false;
+    }
+    const std::size_t n = std::min<std::size_t>(storage.size(), 4);
+    for (std::size_t k = 0; k < n; ++k) {
+        std::memcpy(&storage[k], &words[k], sizeof(words[k]));
+    }
+    return true;
+}
+
 void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
     // Resolve input locations once up front — glslang doesn't emit
     // DecorationLocation when the GLSL omits `layout(location=N)`,
@@ -3935,6 +3965,15 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                 }
             }
             continue;
+        }
+
+        // Sub-group built-ins, every interpreted stage.
+        if (info.storageClass == spv::StorageClassInput) {
+            auto sgIt = module_.decorations.find(varId);
+            if (sgIt != module_.decorations.end() && sgIt->second.hasBuiltIn &&
+                seedSubgroupBuiltIn(sgIt->second.builtIn, storage)) {
+                continue;
+            }
         }
 
         // ── VS-stage built-ins: gl_VertexID / gl_InstanceID.
@@ -10449,6 +10488,51 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 pc += wc;
                 break;
             }
+            // Sub-group operations. Each interpreted invocation is a sub-group
+            // of its own and invocation 0 of it (seedSubgroupBuiltIn).
+            case spv::OpSubgroupBallotKHR: {
+                // The uvec4 bitfield of the active invocations whose
+                // predicate is true.
+                Value p;
+                if (!tryGetValue(w[2], p)) { bail("OpSubgroupBallotKHR: unknown operand"); break; }
+                Value r;
+                r.kind = Value::Kind::UInt4;
+                r.i[0] = truthy(p, 0) ? 1 : 0;
+                valueStore_[w[1]] = r;
+                pc += wc;
+                break;
+            }
+            case spv::OpSubgroupFirstInvocationKHR:
+            case spv::OpSubgroupReadInvocationKHR: {
+                // The first active invocation's value, or the named
+                // invocation's (w[3]); this invocation is the only active
+                // one, and reading an inactive one is undefined, so the
+                // result is this invocation's own value.
+                Value a;
+                if (!tryGetValue(w[2], a)) { bail("sub-group read: unknown operand"); break; }
+                valueStore_[w[1]] = a;
+                pc += wc;
+                break;
+            }
+            case spv::OpSubgroupAllKHR:
+            case spv::OpSubgroupAnyKHR: {
+                Value p;
+                if (!tryGetValue(w[2], p)) { bail("sub-group vote: unknown operand"); break; }
+                std::array<bool, 4> lanes{};
+                lanes[0] = truthy(p, 0);
+                valueStore_[w[1]] = makeBoolResult(w[0], lanes, 1);
+                pc += wc;
+                break;
+            }
+            case spv::OpSubgroupAllEqualKHR: {
+                Value a;
+                if (!tryGetValue(w[2], a)) { bail("OpSubgroupAllEqualKHR: unknown operand"); break; }
+                std::array<bool, 4> lanes{};
+                lanes[0] = true;
+                valueStore_[w[1]] = makeBoolResult(w[0], lanes, 1);
+                pc += wc;
+                break;
+            }
             case spv::OpBitcast: {
                 // Reinterpret bits. Source can be int/uint/float; target
                 // is int/uint/float. Read from the operand's native slot
@@ -10467,6 +10551,52 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 const bool srcIsFloat = a.isFloatKind();
                 auto tIt = module_.types.find(w[0]);
                 Value r = a;
+                {
+                    // Two 32-bit integer words and one 64-bit integer, the
+                    // first word being the low half (packUint2x32 and its
+                    // kin, the ballot result, the 64-bit sub-group masks).
+                    const int resultComponents = static_cast<int>(module_.scalarWidth(w[0]));
+                    const int sourceComponents = a.componentCount();
+                    const std::uint32_t resultIntBytes = intScalarByteSizeForType(w[0]);
+                    bool resultIsInt = false;
+                    if (tIt != module_.types.end()) {
+                        const TypeInfo& rt = tIt->second;
+                        std::uint32_t scalarTypeId = w[0];
+                        if (rt.kind == TypeInfo::Kind::Vec2 || rt.kind == TypeInfo::Kind::Vec3 ||
+                            rt.kind == TypeInfo::Kind::Vec4) {
+                            scalarTypeId = rt.componentType;
+                        }
+                        auto sIt = module_.types.find(scalarTypeId);
+                        resultIsInt = sIt != module_.types.end() &&
+                            (sIt->second.kind == TypeInfo::Kind::Int || sIt->second.kind == TypeInfo::Kind::UInt);
+                    }
+                    if (resultIsInt && !srcIsFloat && a.isIntKind() && resultIntBytes >= 8 && !a.has64 &&
+                        resultComponents >= 1 && resultComponents <= 2 && sourceComponents == 2 * resultComponents) {
+                        Value joined;
+                        joined.kind = intKindForType(w[0], resultComponents);
+                        for (int k = 0; k < resultComponents; ++k) {
+                            const std::uint64_t lo = static_cast<std::uint32_t>(a.i[2 * k]);
+                            const std::uint64_t hi = static_cast<std::uint32_t>(a.i[2 * k + 1]);
+                            joined.setWide(k, static_cast<std::int64_t>(lo | (hi << 32)));
+                        }
+                        valueStore_[w[1]] = joined;
+                        pc += wc;
+                        break;
+                    }
+                    if (resultIsInt && !srcIsFloat && a.isIntKind() && resultIntBytes == 4 && a.has64 &&
+                        sourceComponents >= 1 && sourceComponents <= 2 && resultComponents == 2 * sourceComponents) {
+                        Value split;
+                        split.kind = intKindForType(w[0], resultComponents);
+                        for (int k = 0; k < sourceComponents; ++k) {
+                            const std::uint64_t x = static_cast<std::uint64_t>(a.l[k]);
+                            split.i[2 * k] = static_cast<std::int32_t>(static_cast<std::uint32_t>(x & 0xffffffffull));
+                            split.i[2 * k + 1] = static_cast<std::int32_t>(static_cast<std::uint32_t>(x >> 32));
+                        }
+                        valueStore_[w[1]] = split;
+                        pc += wc;
+                        break;
+                    }
+                }
                 {
                     // 64-bit reinterpretation: a double's bits into a 64-bit
                     // integer, a 64-bit integer's bits into a double, or one
@@ -11344,6 +11474,13 @@ bool isSupportedGsOpcode(std::uint32_t op) {
         case spv::OpSelectionMerge:
         case spv::OpControlBarrier:
         case spv::OpMemoryBarrier:
+        // Sub-group operations (one-invocation sub-groups)
+        case spv::OpSubgroupBallotKHR:
+        case spv::OpSubgroupFirstInvocationKHR:
+        case spv::OpSubgroupReadInvocationKHR:
+        case spv::OpSubgroupAllKHR:
+        case spv::OpSubgroupAnyKHR:
+        case spv::OpSubgroupAllEqualKHR:
         // ─ GS-specific ─
         case spv::OpEmitVertex:
         case spv::OpEndPrimitive:

@@ -759,7 +759,8 @@ TessBodyInterpretabilityCheck classifyTessEvalInterpretable(
                 bi == 7  /*PrimitiveId*/ ||
                 bi == 11 /*TessLevelOuter*/ ||
                 bi == 12 /*TessLevelInner*/ ||
-                bi == 14 /*PatchVertices*/) {
+                bi == 14 /*PatchVertices*/ ||
+                appgl::interp::isInterpreterSubgroupBuiltIn(bi)) {
                 continue;
             }
             out.diagnostic = "unsupported builtin input: " + std::to_string(bi);
@@ -942,7 +943,8 @@ TessBodyInterpretabilityCheck classifyTessControlInterpretable(
             const std::uint32_t bi = dIt->second.builtIn;
             if (bi == 7  /*PrimitiveId*/   ||
                 bi == 8  /*InvocationId*/  ||
-                bi == 14 /*PatchVertices*/) {
+                bi == 14 /*PatchVertices*/ ||
+                appgl::interp::isInterpreterSubgroupBuiltIn(bi)) {
                 continue;
             }
             out.diagnostic = "TCS unsupported builtin input: " + std::to_string(bi);
@@ -2681,6 +2683,20 @@ EmulatedDraw emulateTessellationDraw(
         // with none bound, gets an empty map and therefore a nullptr.
         TesSsboMap vsAtomicCounterMap;
         addAtomicCounterBuffersToSsboMap(program, objects, state, vsAtomicCounterMap);
+        // The vertex stage's own storage buffers resolve through the same
+        // map, as on the geometry route's vertex pre-pass; without them a
+        // vertex-stage buffer read bails and the patch degenerates. The
+        // binding walk is the one the control and evaluation stages use;
+        // their map is set aside meanwhile and restored unchanged.
+        {
+            TesSsboMap stageBuffers;
+            stageBuffers.swap(ssboBindings);
+            addSsbosFromModule(program.vertexSpirv);
+            for (const auto& [binding, region] : ssboBindings) {
+                vsAtomicCounterMap.emplace(binding, region);
+            }
+            ssboBindings.swap(stageBuffers);
+        }
         const TesSsboMap* vsAtomicCounterMapPtr =
             vsAtomicCounterMap.empty() ? nullptr : &vsAtomicCounterMap;
         patchInputs.assign(numPatches,
