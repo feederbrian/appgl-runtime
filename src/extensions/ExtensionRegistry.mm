@@ -350,6 +350,9 @@ constexpr SpirvExtensionMapping kSpirvExtensionMappings[] = {
     // DrawIndex / BaseVertex / BaseInstance in a SPIR-V module are recognised
     // at link like the GLSL draw-parameter built-ins.
     {"GL_ARB_shader_draw_parameters", "SPV_KHR_shader_draw_parameters"},
+    // The IntegerFunctions2INTEL operations of a SPIR-V module lower like the
+    // GLSL built-ins of the same extension.
+    {"GL_INTEL_shader_integer_functions2", "SPV_INTEL_shader_integer_functions2"},
 };
 bool activeExtensionPresentLocked(const RegistryState& state, const char* name) {
     for (const char* ext : state.activeExtensions) {

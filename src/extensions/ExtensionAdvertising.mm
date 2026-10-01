@@ -676,6 +676,21 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-ext-shader-image-load-formatted",
             "APPGL_ADVERTISE_EXT_SHADER_IMAGE_LOAD_FORMATTED",
             true),
+        // Default TRUE: countLeadingZeros, countTrailingZeros,
+        // absoluteDifference, addSaturate, subtractSaturate, average,
+        // averageRounded and multiply32x16 are declared by the front end under
+        // this name. They lower to the Metal integer functions clz, ctz,
+        // absdiff, addsat, subsat, hadd and rhadd, for 32-bit and, with
+        // GL_ARB_gpu_shader_int64, 64-bit operands, and multiply32x16 to the
+        // first operand times the extended low 16 bits of the second, modulo
+        // 2^32. The forms taking 16-bit types need a 16-bit integer extension,
+        // which is not advertised. The flag keeps de-advertisement measurable
+        // on the same binary.
+        resolveAdvertisingFlag(
+            "GL_INTEL_shader_integer_functions2",
+            "advertise-intel-shader-integer-functions2",
+            "APPGL_ADVERTISE_INTEL_SHADER_INTEGER_FUNCTIONS2",
+            true),
     }};
     return snapshot;
 }
