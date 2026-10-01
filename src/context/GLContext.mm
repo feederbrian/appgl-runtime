@@ -51038,6 +51038,15 @@ static ResolvedVertexAttrib resolveVertexAttrib(
                 return 4;
         }
     };
+    // Element size when no stride is given. A packed element is one 32-bit
+    // word whatever its component count.
+    const std::size_t tightElementBytes =
+        (attr.type == GL_INT_2_10_10_10_REV ||
+         attr.type == GL_UNSIGNED_INT_2_10_10_10_REV ||
+         attr.type == GL_UNSIGNED_INT_10F_11F_11F_REV)
+            ? sizeof(GLuint)
+            : attributeScalarBytes(attr.type) *
+                static_cast<std::size_t>(attr.size);
     ResolvedVertexAttrib r;
     // GL 4.3 separated vertex format: attribute[i].bindingIndex = i by
     // default (see `GLObjectStore::initializeVertexArray`), and
@@ -51063,8 +51072,7 @@ static ResolvedVertexAttrib resolveVertexAttrib(
             r.bufferName = bp.buffer;
             r.stride = bp.stride > 0
                 ? static_cast<std::size_t>(bp.stride)
-                : attributeScalarBytes(attr.type) *
-                    static_cast<std::size_t>(attr.size);
+                : tightElementBytes;
             r.offset = static_cast<std::size_t>(bp.offset)
                      + static_cast<std::size_t>(attr.relativeOffset);
             return r;
@@ -51073,8 +51081,7 @@ static ResolvedVertexAttrib resolveVertexAttrib(
     r.bufferName = attr.buffer;
     r.stride = attr.stride > 0
         ? static_cast<std::size_t>(attr.stride)
-        : attributeScalarBytes(attr.type) *
-            static_cast<std::size_t>(attr.size);
+        : tightElementBytes;
     r.offset = static_cast<std::size_t>(attr.pointer);
     return r;
 }

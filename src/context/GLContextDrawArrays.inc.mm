@@ -2040,7 +2040,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 genericPosition != nullptr &&
                 genericPosition->buffer == 0 &&
                 genericPosition->pointer != 0 &&
-                genericPosition->type == GL_FLOAT &&
+                appglLegacyClientArrayTypeConvertibleToFloat(
+                    genericPosition->type) &&
                 genericPosition->size >= 2 &&
                 genericPosition->size <= 4) {
                 // Compatibility triangle-family draws with a generic client
@@ -2167,6 +2168,16 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                         int component) -> float {
                     if (component >= attr.size) {
                         return defaultFloatComponent(component);
+                    }
+                    if (appglLegacyClientArrayTypeIsPacked(attr.type)) {
+                        // One 32-bit word carries all four components.
+                        GLuint word = 0;
+                        std::memcpy(&word, src, sizeof(word));
+                        GLfloat unpacked[4] = {};
+                        GLContext::unpackPacked2101010(
+                            attr.type, word, attr.normalized == GL_TRUE,
+                            unpacked);
+                        return unpacked[component];
                     }
                     const std::size_t scalarBytes =
                         clientAttributeScalarBytes(attr.type);
@@ -2329,10 +2340,17 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                             vao->attributes[input.sourceLocation];
                         const ResolvedVertexAttrib resolved =
                             resolveVertexAttrib(attr, *vao);
-                        const std::size_t scalarBytes =
-                            clientAttributeScalarBytes(attr.type);
-                        const std::size_t sourceElementBytes = scalarBytes *
-                            static_cast<std::size_t>(std::max(0, attr.size));
+                        // A packed element is one 32-bit word whatever
+                        // its component count.
+                        const bool packedWord =
+                            appglLegacyClientArrayTypeIsPacked(attr.type);
+                        const std::size_t scalarBytes = packedWord
+                            ? sizeof(GLuint)
+                            : clientAttributeScalarBytes(attr.type);
+                        const std::size_t sourceElementBytes = packedWord
+                            ? sizeof(GLuint)
+                            : scalarBytes *
+                                static_cast<std::size_t>(std::max(0, attr.size));
                         const bool usesFloatShaderInput =
                             !shaderVertexInputIsSignedInteger(input.type) &&
                             !shaderVertexInputIsUnsignedInteger(input.type);
@@ -2347,7 +2365,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                             attr.size < 1 || attr.size > 4 || scalarBytes == 0 ||
                             sourceElementBytes == 0 ||
                             resolved.stride < sourceElementBytes ||
-                            (attr.longData && !usesFloatShaderInput)) {
+                            (attr.longData && !usesFloatShaderInput) ||
+                            (packedWord && !usesFloatShaderInput)) {
                             usePackedClientAttributes = false;
                             break;
                         }
@@ -2628,9 +2647,14 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     }
                 }
 
+                // One array element: a packed word, or `size` components of
+                // the array's type.
+                const std::size_t genericElementBytes =
+                    appglLegacyClientArrayElementSize(
+                        genericPosition->type, genericPosition->size);
                 const std::size_t genericStride = genericPosition->stride > 0
                     ? static_cast<std::size_t>(genericPosition->stride)
-                    : static_cast<std::size_t>(genericPosition->size) * sizeof(GLfloat);
+                    : genericElementBytes;
                 const auto* genericBase =
                     reinterpret_cast<const std::uint8_t*>(genericPosition->pointer);
                 std::vector<GLfloat> genericPositions;
@@ -2648,17 +2672,14 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     // whenever the packed path declined), so it carries every draw
                     // the two fast-path guards do not.
                     //
-                    // src[0] and src[1] are read UNCONDITIONALLY below; only src[2]
-                    // and src[3] are gated on size. The guarded extent is therefore
-                    // max(2, size) floats, not size floats.
+                    // The loop below reads one whole array element per vertex,
+                    // so the guarded extent is the element size.
                     //
                     // Deliberately NOT a bounds check: a GL client array is a bare
                     // pointer with no knowable extent.
                     const std::uintptr_t gBase =
                         static_cast<std::uintptr_t>(genericPosition->pointer);
-                    const std::size_t gBytes =
-                        static_cast<std::size_t>(
-                            std::max(2, genericPosition->size)) * sizeof(GLfloat);
+                    const std::size_t gBytes = genericElementBytes;
                     const std::size_t gFirst =
                         first > 0 ? static_cast<std::size_t>(first) : 0u;
                     const std::size_t gMax =
@@ -2685,12 +2706,22 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                             genericRangeOk = false;
                             break;
                         }
-                        const auto* src = reinterpret_cast<const GLfloat*>(
-                            genericBase + static_cast<std::size_t>(logical) * genericStride);
-                        genericPositions.push_back(src[0]);
-                        genericPositions.push_back(src[1]);
-                        genericPositions.push_back(genericPosition->size >= 3 ? src[2] : 0.0f);
-                        genericPositions.push_back(genericPosition->size >= 4 ? src[3] : 1.0f);
+                        // The position becomes four floats by its array type:
+                        // cast, or normalized when the array asks for it, with
+                        // (0, 0, 0, 1) for the components it does not supply.
+                        const float positionDefaults[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+                        float position[4] = {};
+                        if (!appglLegacyClientArrayReadFloatVector(
+                                genericBase, static_cast<std::size_t>(-1),
+                                static_cast<GLuint>(logical), genericStride,
+                                genericPosition->size, genericPosition->type,
+                                genericPosition->normalized == GL_TRUE,
+                                positionDefaults, position)) {
+                            genericRangeOk = false;
+                            break;
+                        }
+                        genericPositions.insert(genericPositions.end(),
+                                                position, position + 4);
                     }
                 }
                 if (!genericRangeOk) {

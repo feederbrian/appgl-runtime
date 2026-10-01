@@ -39,6 +39,7 @@ std::size_t appglLegacyClientArrayComponentSize(GLenum type) {
             return 1;
         case GL_SHORT:
         case GL_UNSIGNED_SHORT:
+        case GL_HALF_FLOAT:
             return 2;
         case GL_INT:
         case GL_UNSIGNED_INT:
@@ -51,8 +52,26 @@ std::size_t appglLegacyClientArrayComponentSize(GLenum type) {
     }
 }
 
+// The packed vertex types: one 32-bit word holds all four components.
+bool appglLegacyClientArrayTypeIsPacked(GLenum type) {
+    return type == GL_INT_2_10_10_10_REV ||
+           type == GL_UNSIGNED_INT_2_10_10_10_REV;
+}
+
+// Bytes one array element occupies: a packed word, or `componentCount`
+// components of `type`. Zero for a type the reader cannot decode.
+std::size_t appglLegacyClientArrayElementSize(GLenum type,
+                                              GLint componentCount) {
+    if (appglLegacyClientArrayTypeIsPacked(type)) {
+        return sizeof(GLuint);
+    }
+    return static_cast<std::size_t>(std::max<GLint>(componentCount, 0)) *
+        appglLegacyClientArrayComponentSize(type);
+}
+
 bool appglLegacyClientArrayTypeConvertibleToFloat(GLenum type) {
-    return appglLegacyClientArrayComponentSize(type) != 0;
+    return appglLegacyClientArrayTypeIsPacked(type) ||
+        appglLegacyClientArrayComponentSize(type) != 0;
 }
 
 template <typename T>
@@ -108,6 +127,8 @@ float appglLegacyClientArrayComponentAsFloat(const std::uint8_t* ptr,
                       static_cast<double>(value) / 4294967295.0)
                 : static_cast<float>(value);
         }
+        case GL_HALF_FLOAT:
+            return halfToFloat(appglReadUnalignedScalar<std::uint16_t>(ptr));
         case GL_FLOAT:
             return appglReadUnalignedScalar<GLfloat>(ptr);
         case GL_DOUBLE:
@@ -128,7 +149,9 @@ bool appglLegacyClientArrayReadFloatVector(const std::uint8_t* base,
                                            float out[4]) {
     const std::size_t componentSize =
         appglLegacyClientArrayComponentSize(type);
-    if (base == nullptr || componentSize == 0 || componentCount < 1 ||
+    const std::size_t need =
+        appglLegacyClientArrayElementSize(type, componentCount);
+    if (base == nullptr || need == 0 || componentCount < 1 ||
         componentCount > 4) {
         return false;
     }
@@ -138,13 +161,24 @@ bool appglLegacyClientArrayReadFloatVector(const std::uint8_t* base,
         return false;
     }
     const std::size_t offset = static_cast<std::size_t>(sourceIndex) * stride;
-    const std::size_t need =
-        static_cast<std::size_t>(componentCount) * componentSize;
     if (offset > availableBytes || need > availableBytes - offset) {
         return false;
     }
     for (std::size_t component = 0; component < 4; ++component) {
         out[component] = defaults[component];
+    }
+    if (appglLegacyClientArrayTypeIsPacked(type)) {
+        // x is in bits 0-9, y in 10-19, z in 20-29 and w in 30-31. The word
+        // always unpacks to four values; the array takes the first
+        // `componentCount` of them.
+        GLfloat unpacked[4] = {};
+        GLContext::unpackPacked2101010(
+            type, appglReadUnalignedScalar<GLuint>(base + offset),
+            normalizeIntegral, unpacked);
+        for (GLint component = 0; component < componentCount; ++component) {
+            out[component] = unpacked[component];
+        }
+        return true;
     }
     for (GLint component = 0; component < componentCount; ++component) {
         out[component] = appglLegacyClientArrayComponentAsFloat(
@@ -10437,19 +10471,18 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
 
     const std::size_t vertexStride = vertexArray.stride > 0
         ? static_cast<std::size_t>(vertexArray.stride)
-        : static_cast<std::size_t>(vertexArray.size) *
-            appglLegacyClientArrayComponentSize(vertexArray.type);
+        : appglLegacyClientArrayElementSize(vertexArray.type,
+                                            vertexArray.size);
     const std::size_t colorStride = colorArray.stride > 0
         ? static_cast<std::size_t>(colorArray.stride)
-        : static_cast<std::size_t>(colorArray.size) *
-            appglLegacyClientArrayComponentSize(colorArray.type);
+        : appglLegacyClientArrayElementSize(colorArray.type, colorArray.size);
     const std::size_t secondaryColorStride = secondaryColorArray.stride > 0
         ? static_cast<std::size_t>(secondaryColorArray.stride)
-        : 3u * appglLegacyClientArrayComponentSize(secondaryColorArray.type);
+        : appglLegacyClientArrayElementSize(secondaryColorArray.type, 3);
     const std::size_t texCoordStride = texCoordArray.stride > 0
         ? static_cast<std::size_t>(texCoordArray.stride)
-        : static_cast<std::size_t>(texCoordArray.size) *
-            appglLegacyClientArrayComponentSize(texCoordArray.type);
+        : appglLegacyClientArrayElementSize(texCoordArray.type,
+                                            texCoordArray.size);
     auto resolveArraySource = [&](const Impl::LegacyClientArray& array,
                                   const char* label,
                                   const std::uint8_t*& base,
