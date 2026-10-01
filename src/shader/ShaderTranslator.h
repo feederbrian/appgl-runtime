@@ -406,6 +406,13 @@ struct TranslatorOptions {
     // fills fragmentCoordOriginUpperLeft has no source to read there.
     bool fragmentCoordOriginFromModule = false;
 
+    // ARB_gl_spirv: a binary module lays its blocks out with its own Offset,
+    // ArrayStride and MatrixStride decorations, and a stride may be wider
+    // than its element. A uniform block's BUFFER_DATA_SIZE then ends at the
+    // last byte its members use (rounded up to a vec4), not a whole stride
+    // past the last element. Set for binary stages.
+    bool explicitLayoutBlockDataSize = false;
+
     // Phase 3B.5 [metal-tess-TF]: per-patch control-point count to plumb
     // into SPIRV-Cross's TES compilation so the emitted
     //   gl_in = &spvIn[gl_PrimitiveID * N];

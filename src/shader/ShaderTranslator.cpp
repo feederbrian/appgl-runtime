@@ -11230,6 +11230,55 @@ static std::uint32_t appglResourceArrayElementCount(
     return count;
 }
 
+// The bytes a type occupies in a block laid out by explicit Offset,
+// ArrayStride and MatrixStride decorations, up to the last byte it uses: an
+// array ends at its last element (stride x (length - 1) plus that element's
+// own extent), a matrix at its last column (row when row-major), a struct at
+// the furthest end of its members. A stride wider than its element leaves no
+// trailing stride after the last one.
+static std::size_t explicitLayoutExtent(const spirv_cross::Compiler& compiler,
+                                        std::uint32_t typeId, bool rowMajor,
+                                        std::uint32_t matrixStride) {
+    const auto& type = compiler.get_type(typeId);
+    if (!type.array.empty()) {
+        std::uint32_t length = type.array.back();
+        if (!type.array_size_literal.back()) {
+            length = compiler.evaluate_constant_u32(length);
+        }
+        const std::size_t element = explicitLayoutExtent(
+            compiler, type.parent_type, rowMajor, matrixStride);
+        const std::uint32_t stride =
+            compiler.get_decoration(typeId, spv::DecorationArrayStride);
+        return length > 1
+            ? static_cast<std::size_t>(stride) * (length - 1) + element
+            : element;
+    }
+    if (type.basetype == spirv_cross::SPIRType::Struct) {
+        std::size_t end = 0;
+        for (std::uint32_t i = 0; i < type.member_types.size(); ++i) {
+            const bool memberRowMajor = compiler.has_member_decoration(
+                type.self, i, spv::DecorationRowMajor);
+            const std::uint32_t memberMatrixStride =
+                compiler.has_member_decoration(type.self, i, spv::DecorationMatrixStride)
+                    ? compiler.get_member_decoration(type.self, i, spv::DecorationMatrixStride)
+                    : 0u;
+            end = std::max(end,
+                static_cast<std::size_t>(compiler.type_struct_member_offset(type, i)) +
+                    explicitLayoutExtent(compiler, type.member_types[i],
+                                         memberRowMajor, memberMatrixStride));
+        }
+        return end;
+    }
+    const std::size_t component = type.width / 8;
+    if (type.columns > 1 && matrixStride > 0) {
+        const std::uint32_t vectors = rowMajor ? type.vecsize : type.columns;
+        const std::uint32_t perVector = rowMajor ? type.columns : type.vecsize;
+        return static_cast<std::size_t>(matrixStride) * (vectors - 1) +
+               component * perVector;
+    }
+    return component * type.vecsize * type.columns;
+}
+
 std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t wordCount, const BindingMap& bindings, std::string* log) const {
     return spirvToMSL(spirv, wordCount, bindings, log, TranslatorOptions{});
 }
@@ -14010,6 +14059,15 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
             rb.hasInstanceName = (!typeName.empty() && ubo.name != typeName);
             const auto& type = compiler.get_type(ubo.base_type_id);
             rb.byteSize = compiler.get_declared_struct_size(type);
+            if (options.explicitLayoutBlockDataSize) {
+                // A binary module's own strides: the block ends at the last
+                // byte its members use (the vec4 rounding follows below).
+                try {
+                    rb.byteSize = explicitLayoutExtent(
+                        compiler, ubo.base_type_id, false, 0u);
+                } catch (...) {
+                }
+            }
             rb.containsFp64 = spirvTypeUsesFp64(compiler, type);
             // entry.arraySize is 1 for non-arrays AND for 1-element arrays.
             // Distinguish them by checking the SPIR-V variable type directly.

@@ -9400,6 +9400,8 @@ bool GLContext::linkProgram(GLuint program) {
         // source scan that fills fragmentCoordOriginUpperLeft has no
         // source to read.
         options.fragmentCoordOriginFromModule = true;
+        // Its blocks are laid out by its own strides.
+        options.explicitLayoutBlockDataSize = true;
     };
 
     auto spirvEntryPointNameFor = [](const GLShaderObject* stage)
