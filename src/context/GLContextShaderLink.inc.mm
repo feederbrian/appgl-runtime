@@ -3341,28 +3341,79 @@ bool GLContext::linkProgram(GLuint program) {
         }
     }
 
-    // Helper: find the next auto-location that doesn't collide with any
-    // explicitly reserved slot.
-    GLint nextLocation = 0;
-    auto advancePastReserved = [&]() {
-        while (reservedLocations.count(nextLocation)) {
-            ++nextLocation;
+    // GL_MAX_UNIFORM_LOCATIONS bounds the locations a program can assign
+    // (the GL 4.6 state tables call it the number of user-assignable
+    // uniform locations), and a program may use every one of them. The uniforms
+    // the implementation declares in a program's source to carry state the
+    // program never declared -- the compatibility rewrite's fixed-function
+    // state, the draw parameters, the subroutine selectors -- therefore
+    // take their locations after the program's own and are not counted
+    // against the limit. Nothing is indexed by a location (values live in a
+    // map keyed by it) and these uniforms are found again by name, so a
+    // location at or above the limit is as good as any other for them.
+    // A uniform with an explicit location is the program's own by
+    // definition: the implementation never writes that qualifier.
+    auto declaredByImplementation = [](const GLProgramUniformInfo& uniform) {
+        if (uniform.explicitLocation >= 0) {
+            return false;
         }
+        const std::string& name = uniform.name;
+        return name.compare(0, 6, "appgl_") == 0 ||
+               name.compare(0, 11, "_appgl_sub_") == 0 ||
+               name == "_appgl_DrawID" || name == "_appgl_BaseVertex" ||
+               name == "_appgl_BaseInstance";
     };
 
-    for (auto& uniform : programObject->uniforms) {
-        // GL 4.6 §7.6.1: atomic counter uniforms have no uniform
-        // location and cannot be used with any glUniform* function.
-        // CTS `program_interface_query.atomic-counters` asserts
-        // `glGetProgramResourceLocation(GL_UNIFORM, "a")` returns -1.
-        if (uniform.type == GL_UNSIGNED_INT_ATOMIC_COUNTER) {
-            uniform.location = -1;
-        } else if (uniform.explicitLocation >= 0) {
-            uniform.location = uniform.explicitLocation;
-        } else {
-            advancePastReserved();
-            uniform.location = nextLocation;
+    // Helper: take the next generated location. GL 4.6 §7.6: "The
+    // generated locations will never take the location of a uniform with an
+    // explicit location defined in the shader", so an array needs as many
+    // consecutive free locations as it has elements, not only a free first
+    // one.
+    GLint nextLocation = 0;
+    auto takeGeneratedLocation = [&](GLint slots) -> GLint {
+        GLint first = nextLocation;
+        if (!reservedLocations.empty()) {
+            for (GLint s = 0; s < slots; ++s) {
+                if (reservedLocations.count(first + s) != 0) {
+                    first += s + 1;
+                    s = -1;
+                }
+            }
         }
+        nextLocation = first + slots;
+        return first;
+    };
+
+    for (int pass = 0; pass < 2; ++pass) {
+        const bool implementationPass = pass == 1;
+        for (auto& uniform : programObject->uniforms) {
+            if (declaredByImplementation(uniform) != implementationPass) {
+                continue;
+            }
+            // GL 4.6 §7.6.1: atomic counter uniforms have no uniform
+            // location and cannot be used with any glUniform* function.
+            // CTS `program_interface_query.atomic-counters` asserts
+            // `glGetProgramResourceLocation(GL_UNIFORM, "a")` returns -1.
+            if (uniform.type == GL_UNSIGNED_INT_ATOMIC_COUNTER) {
+                uniform.location = -1;
+            } else if (uniform.explicitLocation >= 0) {
+                uniform.location = uniform.explicitLocation;
+            } else {
+                uniform.location = takeGeneratedLocation(
+                    std::max<GLint>(uniform.arraySize, 1));
+            }
+        }
+        if (!implementationPass) {
+            // The implementation's uniforms start past every location the
+            // program's own hold, the explicit ones included.
+            for (const GLint reserved : reservedLocations) {
+                nextLocation = std::max<GLint>(nextLocation, reserved + 1);
+            }
+        }
+    }
+
+    for (auto& uniform : programObject->uniforms) {
+        // The location was assigned above; this pass seeds the value.
         const GLint components = glslComponentCount(uniform.type) * std::max<GLint>(uniform.arraySize, 1);
         const std::size_t componentCount = static_cast<std::size_t>(components);
         GLProgramUniformValue value;
@@ -3502,15 +3553,6 @@ bool GLContext::linkProgram(GLuint program) {
         if (uniform.location >= 0) {
             programObject->uniformValues[uniform.location] = std::move(value);
         }
-        // Only advance the auto-location counter for non-explicit uniforms
-        // that actually took a location. Explicit-location uniforms occupy
-        // their declared slots (already recorded in reservedLocations) and
-        // must not shift the counter, and atomic_uint uniforms never take
-        // a slot at all.
-        if (uniform.explicitLocation < 0 &&
-            uniform.type != GL_UNSIGNED_INT_ATOMIC_COUNTER) {
-            nextLocation += std::max<GLint>(uniform.arraySize, 1);
-        }
     }
 
     // GL 4.6 §7.6.1 uniform location validation: verify that every
@@ -3543,7 +3585,9 @@ bool GLContext::linkProgram(GLuint program) {
             const GLint slots = std::max<GLint>(uniform.arraySize, 1);
             for (GLint s = 0; s < slots; ++s) {
                 const GLint loc = uniform.location + s;
-                if (loc >= maxUnifLoc) {
+                // The limit counts the program's own locations; the
+                // implementation's uniforms sit after them.
+                if (loc >= maxUnifLoc && !declaredByImplementation(uniform)) {
                     programObject->linkLog = "uniform '" + uniform.name
                         + "' location " + std::to_string(loc)
                         + " exceeds GL_MAX_UNIFORM_LOCATIONS="

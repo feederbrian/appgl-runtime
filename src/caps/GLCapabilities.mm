@@ -1263,9 +1263,15 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
         integerLimits_[GL_MAX_TESS_EVALUATION_UNIFORM_COMPONENTS];
     integerLimits_[GL_MAX_COMBINED_UNIFORM_BLOCKS] = std::max<GLint64>(uniformBindings * 6, 84);
 
-    // GL_MAX_UNIFORM_LOCATIONS — the total number of discrete location
-    // slots an explicit-location uniform can occupy. Spec floor is 1024;
-    // AppGL has no hard internal ceiling so we report the floor.
+    // GL_MAX_UNIFORM_LOCATIONS — the number of location slots a program's
+    // own uniforms can occupy. The spec floor is 1024 and we report the
+    // floor; the uniforms the implementation adds to a program are placed
+    // after the program's own at link and do not count against it.
+    // Two things stand in the way of a larger value: the front end stores
+    // a location in 12 bits, so `layout(location = 4095)` does not compile,
+    // and a stage's default-block bytes are handed to Metal inline
+    // (setVertexBytes / setFragmentBytes), where a float array sized by a
+    // limit of 4096 aborts in the driver.
     integerLimits_[GL_MAX_UNIFORM_LOCATIONS] = 1024;
 
     // GL_NUM_COMPRESSED_TEXTURE_FORMATS is served directly from
