@@ -18582,6 +18582,30 @@ struct MetalFrameGraph::Impl {
         }
     }
 
+    // The same record for a fixed-function draw, which binds its textures
+    // directly rather than through a TranslatedDrawInfo. A texture view
+    // shares its parent's storage and uploads are keyed by the parent, so the
+    // parent is recorded with it. Packed depth-stencil textures are left
+    // out: the ordered upload route copies a single plane and cannot carry
+    // them.
+    void noteTextureReadForFixedFunctionDraw(id<MTLTexture> texture) {
+        if (currentCommandBuffer == nil || texture == nil) {
+            return;
+        }
+        if (texture.pixelFormat == MTLPixelFormatDepth32Float_Stencil8 ||
+            texture.pixelFormat == MTLPixelFormatDepth24Unorm_Stencil8) {
+            return;
+        }
+        const void* owner = (__bridge const void*)currentCommandBuffer;
+        if (owner != cbTextureReadSetOwner) {
+            cbTextureReadSet.clear();
+            cbTextureReadSetOwner = owner;
+        }
+        for (id<MTLTexture> t = texture; t != nil; t = t.parentTexture) {
+            cbTextureReadSet.insert((__bridge const void*)t);
+        }
+    }
+
     bool currentCommandBufferMayReadTextureImpl(const void* texture) const {
         if (texture == nullptr) {
             return false;
@@ -23974,6 +23998,13 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                             length:sizeof(textureState)
                            atIndex:0];
 
+        // GL executes commands in order: an in-place upload to a texture
+        // this draw samples has to land after the draw. Record the reads so
+        // such an upload takes the ordered route.
+        noteTextureReadForFixedFunctionDraw(immediateTexture);
+        if (immediateTexture1Usable) {
+            noteTextureReadForFixedFunctionDraw(immediateTexture1);
+        }
         if (immediateTexture != nil) {
             [encoder setFragmentTexture:immediateTexture atIndex:0];
             id<MTLSamplerState> samp = info.metalSamplerState != nullptr
