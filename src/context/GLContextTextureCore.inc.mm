@@ -2623,6 +2623,25 @@ bool GLContext::texSubImage(
         pushError(GL_OUT_OF_MEMORY);
         return false;
     }
+    // Automatic mipmap generation (GL 2.1 section 3.8.8, SGIS_generate_mipmap):
+    // while GENERATE_MIPMAP is TRUE, any change to the texels of the base
+    // level recomputes the levels above it. glTexImage of the base level does
+    // this above; a sub-image write is the same kind of change.
+    if (!writeThroughView &&
+        level == object->params.baseLevel &&
+        object->params.generateMipmap == GL_TRUE &&
+        width > 0 && height > 0 && depth > 0) {
+        const bool cubeReady =
+            bindingTarget != GL_TEXTURE_CUBE_MAP ||
+            object->cubeFacesDefined == 0x3F;
+        if (cubeReady && impl_->generateMipmaps(*object)) {
+            impl_->markGpuResourceWrites({
+                {Impl::GpuResourceAccess::Kind::Texture,
+                 boundTextureName,
+                 kProducerMipmapWrite}
+            });
+        }
+    }
     return true;
 }
 
