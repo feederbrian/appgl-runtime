@@ -12894,6 +12894,10 @@ void APIENTRY glNamedBufferPageCommitmentARB(GLuint buffer, GLintptr offset, GLs
 }
 void APIENTRY glNamedBufferPageCommitmentEXT(GLuint buffer, GLintptr offset, GLsizeiptr size, GLboolean commit) {
     auto* ctx = requireCurrentContext("glNamedBufferPageCommitmentEXT"); if (!ctx) return;
+    // EXT_direct_state_access: a name with no buffer object yet gets one
+    // before the command is applied, so the name is a buffer afterwards even
+    // when the command fails (a new object has no sparse storage).
+    ctx->extEnsureBufferObject(buffer);
     if (!ctx->namedBufferPageCommitment(buffer, offset, size, commit)) return;
     markBufferFunction(FunctionId::glNamedBufferPageCommitmentEXT, "EXT DSA sparse buffer page commitment updated.");
 }

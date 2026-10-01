@@ -5151,6 +5151,52 @@ bool GLContext::setLegacyClientArrayPointer(GLenum array,
         pushError(GL_INVALID_VALUE, label, "stride must be non-negative");
         return false;
     }
+    // Each fixed-function array takes its own set of types (the
+    // compatibility profile's table of array sizes and types, GL 4.6
+    // §10.3, with ARB_half_float_vertex and
+    // ARB_vertex_type_2_10_10_10_rev); any other type is INVALID_ENUM.
+    // GL_FIXED is not among them: ARB_ES2_compatibility adds it to
+    // VertexAttribPointer only.
+    bool typeAccepted = false;
+    switch (type) {
+        case GL_FLOAT:
+        case GL_DOUBLE:
+            typeAccepted = true;
+            break;
+        case GL_HALF_FLOAT:
+            typeAccepted = array != GL_INDEX_ARRAY;
+            break;
+        case GL_SHORT:
+        case GL_INT:
+            typeAccepted = array != GL_FOG_COORD_ARRAY;
+            break;
+        case GL_BYTE:
+            typeAccepted = array == GL_NORMAL_ARRAY ||
+                           array == GL_COLOR_ARRAY ||
+                           array == GL_SECONDARY_COLOR_ARRAY;
+            break;
+        case GL_UNSIGNED_BYTE:
+            typeAccepted = array == GL_COLOR_ARRAY ||
+                           array == GL_SECONDARY_COLOR_ARRAY ||
+                           array == GL_INDEX_ARRAY;
+            break;
+        case GL_UNSIGNED_SHORT:
+        case GL_UNSIGNED_INT:
+            typeAccepted = array == GL_COLOR_ARRAY ||
+                           array == GL_SECONDARY_COLOR_ARRAY;
+            break;
+        case GL_INT_2_10_10_10_REV:
+        case GL_UNSIGNED_INT_2_10_10_10_REV:
+            typeAccepted = array != GL_INDEX_ARRAY &&
+                           array != GL_FOG_COORD_ARRAY;
+            break;
+        default:
+            break;
+    }
+    if (!typeAccepted) {
+        pushError(GL_INVALID_ENUM, label, "type is not accepted by this client array");
+        return false;
+    }
     state->size = size;
     state->type = type;
     state->stride = stride;

@@ -1904,10 +1904,17 @@ static void APIENTRY glEndTransformFeedback(void) {
 static void APIENTRY glTransformFeedbackVaryings(GLuint program, GLsizei count, const GLchar *const*varyings, GLenum bufferMode) {
     auto* ctx = currentContextOrNull();
     if (!ctx) return;
-    // GL 4.6 §11.1.2.1: INVALID_VALUE if program is not a program object.
+    // GL 4.6 §11.1.2.1: INVALID_VALUE if program is neither a program nor a
+    // shader object, INVALID_OPERATION if it names a shader object (the two
+    // share one name space, §7.1). A shader already deleted but still
+    // attached somewhere is no longer a shader object to the application
+    // (glIsShader is FALSE), so its name takes the INVALID_VALUE branch.
     if (!ctx->objects().programs().contains(program)) {
-        ctx->pushError(GL_INVALID_VALUE, "glTransformFeedbackVaryings",
-                       "program is not a valid program object");
+        const bool isShader = ctx->isShader(program);
+        ctx->pushError(isShader ? GL_INVALID_OPERATION : GL_INVALID_VALUE,
+                       "glTransformFeedbackVaryings",
+                       isShader ? "program names a shader object"
+                                : "program is not a shader or program object");
         return;
     }
     // GL 4.6 §11.1.2.1: INVALID_VALUE if bufferMode is SEPARATE_ATTRIBS
@@ -1968,8 +1975,13 @@ static void APIENTRY glGetTransformFeedbackVarying(GLuint program, GLuint index,
     if (!ctx) return;
     auto* prog = ctx->objects().programs().get(program);
     if (!prog) {
-        ctx->pushError(GL_INVALID_VALUE, "glGetTransformFeedbackVarying",
-                       "program is not a valid program object");
+        // Same rule as glTransformFeedbackVaryings: a shader name is
+        // INVALID_OPERATION, any other non-program name INVALID_VALUE.
+        const bool isShader = ctx->isShader(program);
+        ctx->pushError(isShader ? GL_INVALID_OPERATION : GL_INVALID_VALUE,
+                       "glGetTransformFeedbackVarying",
+                       isShader ? "program names a shader object"
+                                : "program is not a shader or program object");
         return;
     }
     // GL 4.6 §11.1.2.1: INVALID_VALUE if index >= TRANSFORM_FEEDBACK_VARYINGS.

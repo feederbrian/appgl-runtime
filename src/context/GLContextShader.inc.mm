@@ -348,8 +348,12 @@ bool GLContext::setUniformScalarVector(GLint location, UniformElementType elemen
     }
     GLProgramUniformValue* slot = ref.slot;
 
+    // The units checked are the elements the write below stores.
     if (sampleOrImageUniformValidationFailed(this, ref.type,
-            element, vectorSize, values, ref.rejectEsImageUnitUpdate)) {
+            element, vectorSize, values,
+            std::min<GLsizei>(std::max<GLsizei>(count, 1),
+                              std::max<GLint>(ref.arraySize - ref.elementIndex, 1)),
+            ref.rejectEsImageUnitUpdate)) {
         return false;
     }
     // GL 4.6 §7.6.1: loading a uniform whose declared type is
@@ -466,6 +470,13 @@ bool GLContext::setUniformMatrix(GLint location, GLint rows, GLint cols, GLsizei
         return false;
     }
     GLProgramUniformValue* slot = ref.slot;
+    // GL 4.6 §7.6.1: a sampler or image uniform is loaded only by
+    // Uniform1i{v}; a matrix command on one is INVALID_OPERATION.
+    if (sampleOrImageUniformValidationFailed(this, ref.type,
+            UniformElementType::Float, rows * cols, values, 0,
+            ref.rejectEsImageUnitUpdate)) {
+        return false;
+    }
     // GL 4.6 §7.6.1: loading a uniform whose declared type is
     // double-precision through a non-double Uniform* command is
     // INVALID_OPERATION. The double setters already validate the reverse
@@ -895,8 +906,12 @@ bool GLContext::setUniformScalarVectorForProgram(GLuint program, GLint location,
     UniformSlotRef ref = resolveUniformSlot(object, *impl_->objects, location);
     if (ref.inactiveExplicitNoop) return true;
     if (ref.slot == nullptr) { pushError(GL_INVALID_OPERATION); return false; }
+    // The units checked are the elements the write below stores.
     if (sampleOrImageUniformValidationFailed(this, ref.type,
-            element, vectorSize, values, ref.rejectEsImageUnitUpdate)) {
+            element, vectorSize, values,
+            std::min<GLsizei>(std::max<GLsizei>(count, 1),
+                              std::max<GLint>(ref.arraySize - ref.elementIndex, 1)),
+            ref.rejectEsImageUnitUpdate)) {
         return false;
     }
     // GL 4.6 §7.6.1: loading a uniform whose declared type is

@@ -49523,11 +49523,13 @@ bool programHasSamplerTypeConflict(const GLProgramObject& program);
 // GL 4.6 §7.6.1 — Sampler / image uniform validation shared by the
 // in-context (glUniform*) and DSA (glProgramUniform*) paths.
 // Returns `true` iff validation failed (caller should bail after
-// pushError). `element` + `vectorSize` + first int slot of `values`
-// are checked against the uniform's declared `utype`.
+// pushError). `element` + `vectorSize` + the `valueCount` int units the
+// command would store from `values` are checked against the uniform's
+// declared `utype`.
 static bool sampleOrImageUniformValidationFailed(
     GLContext* ctx, GLenum utype, GLContext::UniformElementType element,
-    GLint vectorSize, const void* values, bool rejectImageUnitUpdate)
+    GLint vectorSize, const void* values, GLsizei valueCount,
+    bool rejectImageUnitUpdate)
 {
     auto isSamplerOrImage = [](GLenum t) {
         switch (t) {
@@ -49629,11 +49631,6 @@ static bool sampleOrImageUniformValidationFailed(
         ctx->pushError(GL_INVALID_OPERATION);
         return true;
     }
-    const GLint v = *static_cast<const GLint*>(values);
-    if (v < 0) {
-        ctx->pushError(GL_INVALID_VALUE);
-        return true;
-    }
     GLint maxUnit = 0;
     if (isImage) {
         ctx->capabilities().queryInteger(GL_MAX_IMAGE_UNITS, &maxUnit);
@@ -49641,9 +49638,15 @@ static bool sampleOrImageUniformValidationFailed(
         ctx->capabilities().queryInteger(
             GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &maxUnit);
     }
-    if (maxUnit > 0 && v >= maxUnit) {
-        ctx->pushError(GL_INVALID_VALUE);
-        return true;
+    // Every unit the command would store is checked, not only the first:
+    // one out-of-range element of a sampler or image array rejects the
+    // whole command.
+    const GLint* units = static_cast<const GLint*>(values);
+    for (GLsizei i = 0; i < valueCount; ++i) {
+        if (units[i] < 0 || (maxUnit > 0 && units[i] >= maxUnit)) {
+            ctx->pushError(GL_INVALID_VALUE);
+            return true;
+        }
     }
     return false;
 }

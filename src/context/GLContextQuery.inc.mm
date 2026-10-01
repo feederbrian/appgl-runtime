@@ -24,6 +24,9 @@
 #ifndef GL_FIXED_ONLY
 #define GL_FIXED_ONLY 0x891D
 #endif
+#ifndef GL_TEXTURE_BUFFER_FORMAT_ARB
+#define GL_TEXTURE_BUFFER_FORMAT_ARB 0x8C2E
+#endif
 
 #ifndef GL_MATRIX_MODE
 #define GL_MATRIX_MODE 0x0BA0
@@ -989,6 +992,20 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         // per texture through GetTexLevelParameter).
         const GLTextureObject* object = impl_->currentTexture(GL_TEXTURE_BUFFER);
         *data = object != nullptr ? static_cast<GLint>(object->desc.sourceBuffer) : 0;
+        return true;
+    }
+    if (pname == GL_TEXTURE_BUFFER_FORMAT_ARB) {
+        // The internal format of the buffer texture bound to TEXTURE_BUFFER
+        // on the active texture unit (ARB_texture_buffer_object state).
+        // Until TexBuffer names a format it is the initial one: R8, or
+        // LUMINANCE8 where the compatibility profile keeps the extension's
+        // legacy formats.
+        const GLTextureObject* object = impl_->currentTexture(GL_TEXTURE_BUFFER);
+        GLenum format = object != nullptr ? object->desc.internalFormat : 0;
+        if (format == 0) {
+            format = appglAdvertiseCompatProfile() ? GL_LUMINANCE8 : GL_R8;
+        }
+        *data = static_cast<GLint>(format);
         return true;
     }
     if (pname == GL_FRAMEBUFFER_SRGB_CAPABLE_EXT) {
