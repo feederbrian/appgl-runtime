@@ -2375,6 +2375,107 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
 
     object->spirv = std::move(spirv);
     object->compiled = true;
+    // A uniform array whose declared size the source scan could not read (a
+    // constant expression, a macro, another array's length, or an implicit
+    // size) takes the outermost length the compiled module carries for it.
+    {
+        const std::vector<std::uint32_t>& words = object->spirv;
+        auto moduleUniformArrayLength = [&words](const std::string& name) -> GLint {
+            if (words.size() < 5 || name.empty()) return 0;
+            std::unordered_map<std::uint32_t, std::string> names;
+            std::unordered_map<std::uint64_t, std::string> memberNames;
+            std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> arrays;
+            std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> structs;
+            std::unordered_map<std::uint32_t, std::uint32_t> pointers;
+            std::unordered_map<std::uint32_t, std::uint32_t> constants;
+            std::vector<std::pair<std::uint32_t, std::uint32_t>> uniformVariables;
+            auto readString = [&words](std::size_t first, std::size_t end) {
+                std::string text;
+                for (std::size_t w = first; w < end; ++w) {
+                    for (int b = 0; b < 4; ++b) {
+                        const char c = static_cast<char>((words[w] >> (8 * b)) & 0xffu);
+                        if (c == '\0') return text;
+                        text.push_back(c);
+                    }
+                }
+                return text;
+            };
+            for (std::size_t i = 5; i < words.size();) {
+                const std::uint32_t count = words[i] >> 16;
+                const std::uint32_t op = words[i] & 0xffffu;
+                if (count == 0 || i + count > words.size()) break;
+                switch (op) {
+                    case 5:   // OpName
+                        if (count >= 3) names[words[i + 1]] = readString(i + 2, i + count);
+                        break;
+                    case 6:   // OpMemberName
+                        if (count >= 4) {
+                            memberNames[(static_cast<std::uint64_t>(words[i + 1]) << 32) | words[i + 2]] =
+                                readString(i + 3, i + count);
+                        }
+                        break;
+                    case 28:  // OpTypeArray
+                        if (count >= 4) arrays[words[i + 1]] = {words[i + 2], words[i + 3]};
+                        break;
+                    case 30:  // OpTypeStruct
+                        if (count >= 2) {
+                            structs[words[i + 1]].assign(words.begin() + static_cast<std::ptrdiff_t>(i + 2),
+                                                         words.begin() + static_cast<std::ptrdiff_t>(i + count));
+                        }
+                        break;
+                    case 32:  // OpTypePointer
+                        if (count >= 4) pointers[words[i + 1]] = words[i + 3];
+                        break;
+                    case 43:  // OpConstant
+                        if (count >= 4) constants[words[i + 2]] = words[i + 3];
+                        break;
+                    case 59:  // OpVariable: Uniform (2) or UniformConstant (0) storage
+                        if (count >= 4 && (words[i + 3] == 2u || words[i + 3] == 0u)) {
+                            uniformVariables.push_back({words[i + 2], words[i + 1]});
+                        }
+                        break;
+                    default:
+                        break;
+                }
+                i += count;
+            }
+            auto lengthOf = [&](std::uint32_t typeId) -> GLint {
+                const auto array = arrays.find(typeId);
+                if (array == arrays.end()) return 0;
+                const auto length = constants.find(array->second.second);
+                return length != constants.end() && length->second > 0u &&
+                       length->second < 0x7fffffffu
+                    ? static_cast<GLint>(length->second) : 0;
+            };
+            for (const auto& variable : uniformVariables) {
+                const auto pointee = pointers.find(variable.second);
+                if (pointee == pointers.end()) continue;
+                const auto variableName = names.find(variable.first);
+                if (variableName != names.end() && variableName->second == name) {
+                    if (const GLint length = lengthOf(pointee->second)) return length;
+                }
+                const auto members = structs.find(pointee->second);
+                if (members == structs.end()) continue;
+                for (std::uint32_t m = 0; m < members->second.size(); ++m) {
+                    const auto memberName = memberNames.find(
+                        (static_cast<std::uint64_t>(pointee->second) << 32) | m);
+                    if (memberName != memberNames.end() && memberName->second == name) {
+                        if (const GLint length = lengthOf(members->second[m])) return length;
+                    }
+                }
+            }
+            return 0;
+        };
+        for (auto& declaration : object->declaredUniforms) {
+            if (!declaration.isArray || declaration.arraySize > 0) continue;
+            const GLint length = moduleUniformArrayLength(declaration.name);
+            if (length <= 0) continue;
+            declaration.arraySize = length;
+            if (!declaration.arrayDimensions.empty() && declaration.arrayDimensions[0] <= 0) {
+                declaration.arrayDimensions[0] = length;
+            }
+        }
+    }
     // Push a positive compile-stage record. mslPreview is intentionally
     // empty here — MSL transpilation runs at link time, not compile time —
     // but the presence of the record (with success=true and a stable
