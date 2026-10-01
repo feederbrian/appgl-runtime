@@ -705,7 +705,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
     GLProgramObject* emulProgram = impl_->resolvePipelineEmulationProgram(
         glUseProgramName, emulProgramName);
     auto buildCompatLegacyVertexArrayForEmulation =
-        [&](GLVertexArrayObject& out) -> GLVertexArrayObject* {
+        [&](GLVertexArrayObject& out,
+            const GLProgramObject* replayProgram) -> GLVertexArrayObject* {
         if (!appglCompatProfileEnabled()) {
             return nullptr;
         }
@@ -747,6 +748,15 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 static_cast<GLintptr>(attr.pointer);
             out.bindingPoints[0].stride = static_cast<GLsizei>(stride);
             out.bindingPoints[0].divisor = 0;
+        }
+        if (replayProgram != nullptr) {
+            appglDescribeLegacyAttributesForReplay(
+                out, *replayProgram,
+                impl_->legacyColorArray, impl_->immediate.currentColor,
+                impl_->legacySecondaryColorArray,
+                impl_->fixedFunctionCurrentSecondaryColor,
+                impl_->legacyTexCoordArrays[0],
+                impl_->immediate.currentTexcoord);
         }
         return &out;
     };
@@ -798,7 +808,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         if (vaoName == 0) {
             if (GLVertexArrayObject* legacyVao =
                     buildCompatLegacyVertexArrayForEmulation(
-                        legacyClientVao)) {
+                        legacyClientVao, emulProgram)) {
                 vao = legacyVao;
             }
         }
@@ -1001,7 +1011,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         if (vaoName2 == 0) {
             if (GLVertexArrayObject* legacyVao =
                     buildCompatLegacyVertexArrayForEmulation(
-                        legacyClientVao)) {
+                        legacyClientVao, program)) {
                 vao = legacyVao;
             }
         }
@@ -3353,6 +3363,89 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
     // glUseProgramStages without ever calling glUseProgram.
     GLuint programName = impl_->state->currentProgram();
     GLProgramObject* program = impl_->resolveDrawProgram(programName);
+
+    // With no generic array feeding the program, a compatibility context
+    // draws from the fixed-function client arrays (glVertexPointer,
+    // glColorPointer, ...). DrawArraysInstanced draws the elements
+    // first .. first + count - 1 once per instance (GL 4.6 section 10.4), so
+    // it takes the translated client-array route of the instanced indexed
+    // draws with those sequential indices; gl_VertexID keeps the element
+    // index.
+    if (appglCompatProfileEnabled() && impl_->legacyVertexArray.enabled) {
+        const GLProgramObject* legacyProgram = programName != 0
+            ? impl_->objects->programs().get(programName)
+            : nullptr;
+        const bool routeLegacyClientArrayThroughTranslatedProgram = [&]() {
+            if (legacyProgram == nullptr ||
+                !legacyProgram->linked ||
+                !legacyProgram->hasTranslatedPipeline ||
+                legacyProgram->hasTessellation ||
+                legacyProgram->gsPresent) {
+                return false;
+            }
+            // A capturing draw stays on the capture path below.
+            if (isTransformFeedbackActive() &&
+                !isTransformFeedbackPaused() &&
+                !legacyProgram->transformFeedbackVaryingNames.empty()) {
+                return false;
+            }
+            const auto& vertexArray = impl_->legacyVertexArray;
+            if ((vertexArray.pointer == nullptr && vertexArray.bufferName == 0) ||
+                vertexArray.type != GL_FLOAT ||
+                vertexArray.size < 2 || vertexArray.size > 4) {
+                return false;
+            }
+            bool hasPositionInput = false;
+            for (const auto& input :
+                 legacyProgram->vertexReflection.vertexInputs) {
+                const GLuint location = input.location;
+                const GLuint sourceLocation = input.sourceLocation;
+                const bool supportedLocation =
+                    location == 0 || location == 1 || location == 3 ||
+                    location == 4 || location == 8 ||
+                    sourceLocation == 0 || sourceLocation == 1 ||
+                    sourceLocation == 3 || sourceLocation == 4 ||
+                    sourceLocation == 8;
+                if (input.containsFp64 || !supportedLocation) {
+                    return false;
+                }
+                hasPositionInput = hasPositionInput ||
+                    location == 0 || sourceLocation == 0;
+            }
+            if (!hasPositionInput) {
+                return false;
+            }
+            const GLVertexArrayObject* currentVao =
+                impl_->currentVertexArrayOrDefault();
+            if (currentVao != nullptr) {
+                for (const auto& input :
+                     legacyProgram->vertexReflection.vertexInputs) {
+                    if (input.sourceLocation < currentVao->attributes.size() &&
+                        currentVao->attributes[input.sourceLocation].enabled) {
+                        return false;
+                    }
+                }
+            }
+            const auto& raster = impl_->state->rasterState();
+            return raster.polygonModeFront == GL_FILL &&
+                raster.polygonModeBack == GL_FILL;
+        }();
+        if (routeLegacyClientArrayThroughTranslatedProgram) {
+            std::vector<std::uint32_t> sequentialIndices(
+                static_cast<std::size_t>(count));
+            for (GLsizei i = 0; i < count; ++i) {
+                sequentialIndices[static_cast<std::size_t>(i)] =
+                    static_cast<std::uint32_t>(first) +
+                    static_cast<std::uint32_t>(i);
+            }
+            if (impl_->encodeLegacyClientArrayTranslatedProgramDraw(
+                    mode, sequentialIndices.data(), count, GL_UNSIGNED_INT,
+                    "drawArraysInstanced-legacy-client-vertex",
+                    instancecount, baseinstance)) {
+                return true;
+            }
+        }
+    }
 
     // Tessellation hook for instanced drawArrays. The emulator expands the
     // instances itself, stepping gl_InstanceID per patch.

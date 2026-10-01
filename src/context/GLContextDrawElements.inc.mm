@@ -769,6 +769,14 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                             static_cast<GLsizei>(stride);
                         legacyClientVao.bindingPoints[0].divisor = 0;
                     }
+                    appglDescribeLegacyAttributesForReplay(
+                        legacyClientVao, *program,
+                        impl_->legacyColorArray,
+                        impl_->immediate.currentColor,
+                        impl_->legacySecondaryColorArray,
+                        impl_->fixedFunctionCurrentSecondaryColor,
+                        impl_->legacyTexCoordArrays[0],
+                        impl_->immediate.currentTexcoord);
                     tfVao = &legacyClientVao;
                 }
             }

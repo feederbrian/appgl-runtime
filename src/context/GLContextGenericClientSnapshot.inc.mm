@@ -182,3 +182,97 @@ static bool appglBuildGenericClientSnapshot(
     out = std::move(candidate);
     return true;
 }
+
+// A compatibility vertex shader reads gl_Color, gl_SecondaryColor and
+// gl_MultiTexCoord0 through rewritten inputs at fixed generic locations. A
+// vertex array assembled from glVertexPointer alone, for a replay of that
+// shader on the CPU (transform-feedback capture, geometry emulation), would
+// leave those inputs at the generic defaults. Describe one fixed-function
+// attribute in the replay's vertex array: an enabled float client array is
+// fetched per vertex from its own storage, and a disabled array supplies the
+// current value, which every vertex takes when the array is disabled (GL 4.6
+// compatibility profile, sections 10.2 and 10.4). An enabled array of another
+// type keeps the replay's existing input.
+template <typename LegacyArray>
+static void appglDescribeLegacyAttributeForReplay(
+    GLVertexArrayObject& vertexArray,
+    const GLProgramObject& program,
+    std::string_view rewrittenName,
+    const LegacyArray& array,
+    GLint minSize,
+    GLint maxSize,
+    const GLfloat* current)
+{
+    for (const auto& input : program.vertexReflection.vertexInputs) {
+        std::string_view inputName(input.name);
+        if (!inputName.empty() && inputName.front() == '_') {
+            inputName.remove_prefix(1);
+        }
+        const std::size_t location = input.sourceLocation;
+        if (inputName != rewrittenName || location == 0 ||
+            location >= vertexArray.attributes.size()) {
+            continue;
+        }
+        GLVertexAttributeState& attr = vertexArray.attributes[location];
+        if (!array.enabled) {
+            attr.enabled = false;
+            attr.immediateKind = GLVertexAttributeState::ImmediateKind::Float;
+            for (std::size_t c = 0; c < 4; ++c) {
+                attr.immediateDouble[c] = static_cast<GLdouble>(current[c]);
+            }
+            return;
+        }
+        if ((array.pointer == nullptr && array.bufferName == 0) ||
+            array.type != GL_FLOAT || array.size < minSize ||
+            array.size > maxSize) {
+            return;
+        }
+        const std::size_t stride = array.stride > 0
+            ? static_cast<std::size_t>(array.stride)
+            : static_cast<std::size_t>(array.size) * sizeof(GLfloat);
+        attr.enabled = true;
+        attr.size = array.size;
+        attr.type = GL_FLOAT;
+        attr.normalized = GL_FALSE;
+        attr.stride = static_cast<GLsizei>(stride);
+        attr.pointer = reinterpret_cast<std::uintptr_t>(array.pointer);
+        attr.buffer = array.bufferName;
+        attr.divisor = 0;
+        attr.integer = false;
+        attr.longData = false;
+        attr.bindingIndex = static_cast<GLuint>(location);
+        attr.relativeOffset = 0;
+        attr.useSeparatedFormat = false;
+        if (location < vertexArray.bindingPoints.size()) {
+            GLVertexBindingPoint& binding = vertexArray.bindingPoints[location];
+            binding.buffer = array.bufferName;
+            binding.offset = static_cast<GLintptr>(attr.pointer);
+            binding.stride = static_cast<GLsizei>(stride);
+            binding.divisor = 0;
+        }
+        return;
+    }
+}
+
+// The fixed-function attributes a translated draw of the same client arrays
+// supplies besides the position; the texture coordinate is unit 0's.
+template <typename LegacyArray>
+static void appglDescribeLegacyAttributesForReplay(
+    GLVertexArrayObject& vertexArray,
+    const GLProgramObject& program,
+    const LegacyArray& colorArray,
+    const GLfloat* currentColor,
+    const LegacyArray& secondaryColorArray,
+    const GLfloat* currentSecondaryColor,
+    const LegacyArray& texCoordArray,
+    const GLfloat* currentTexCoord)
+{
+    appglDescribeLegacyAttributeForReplay(
+        vertexArray, program, "appgl_Color", colorArray, 3, 4, currentColor);
+    appglDescribeLegacyAttributeForReplay(
+        vertexArray, program, "appgl_SecondaryColor", secondaryColorArray,
+        3, 3, currentSecondaryColor);
+    appglDescribeLegacyAttributeForReplay(
+        vertexArray, program, "appgl_MultiTexCoord0", texCoordArray, 1, 4,
+        currentTexCoord);
+}
