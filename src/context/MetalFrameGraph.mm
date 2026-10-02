@@ -31976,13 +31976,15 @@ private:
         // broken generated shader turns into a 300-500ms Metal compile
         // per draw per frame on the main thread (the e2a876d live
         // regression: ~1 frame per 10 seconds + beachball). Exact-source
-        // match on hash collision; bounded; loud one-time diagnostic.
+        // match on hash collision; bounded by forgetting the failure used
+        // least recently; loud diagnostic once per recorded failure.
         {
             auto failedIt = mslLibraryCompileFailures.find(key.sourceHash);
             if (failedIt != mslLibraryCompileFailures.end()) {
-                for (const auto& failedSource : failedIt->second) {
-                    if (failedSource == msl) {
+                for (auto& failed : failedIt->second) {
+                    if (failed.source == msl) {
                         ++mslLibraryCompileFailureHits;
+                        failed.lastUse = ++mslLibraryCompileFailureClock;
                         return nil;
                     }
                 }
@@ -32044,25 +32046,78 @@ private:
             // Record the failure (bounded; loud once per source). The
             // unconditional stderr line is half the protection — a
             // fast-fail that is silent hides a broken shader.
+            //
+            // A full record makes room by forgetting the failure used least
+            // recently; it never refuses the new one. A record that stopped
+            // accepting entries once full left every later failing source
+            // to be compiled again on each draw that used it, so a process
+            // that had already met that many broken shaders paid a whole
+            // Metal compile per such draw. A forgotten source that is drawn
+            // again is compiled once more and recorded again.
             constexpr std::size_t kMaxFailedSources = 64;
-            if (mslLibraryCompileFailureCount < kMaxFailedSources) {
-                mslLibraryCompileFailures[key.sourceHash].push_back(msl);
-                ++mslLibraryCompileFailureCount;
+            if (mslLibraryCompileFailureCount >= kMaxFailedSources) {
+                forgetLeastRecentMslLibraryCompileFailure();
             }
+            MslLibraryCompileFailure failed;
+            failed.source = msl;
+            failed.lastUse = ++mslLibraryCompileFailureClock;
+            mslLibraryCompileFailures[key.sourceHash].push_back(
+                std::move(failed));
+            ++mslLibraryCompileFailureCount;
+            ++mslLibraryCompileFailureTotal;
             std::fprintf(stderr,
                 "[APPGL] MSL library compile FAILED (negative-cached, "
                 "failures=%llu) — draws using this shader are dropped; "
                 "set APPGL_TRACE_SHADER_BUILD=1 for the compiler error\n",
                 static_cast<unsigned long long>(
-                    mslLibraryCompileFailureCount));
+                    mslLibraryCompileFailureTotal));
             std::fflush(stderr);
         }
         return lib;  // nil on failure; caller handles
     }
-    std::unordered_map<std::uint64_t, std::vector<std::string>>
+    // A source the Metal compiler refused, with the clock value of its last
+    // use (when it was recorded or last found by a lookup).
+    struct MslLibraryCompileFailure {
+        std::string source;
+        std::uint64_t lastUse = 0;
+    };
+    std::unordered_map<std::uint64_t, std::vector<MslLibraryCompileFailure>>
         mslLibraryCompileFailures;
+    std::uint64_t mslLibraryCompileFailureClock = 0;
+    // Failures held in the record (bounded) and failed compiles in total.
     std::uint64_t mslLibraryCompileFailureCount = 0;
+    std::uint64_t mslLibraryCompileFailureTotal = 0;
     std::uint64_t mslLibraryCompileFailureHits = 0;
+
+    // Forgets the recorded failure whose last use is the oldest, to make room
+    // for a new one.
+    void forgetLeastRecentMslLibraryCompileFailure() {
+        auto oldestBucket = mslLibraryCompileFailures.end();
+        std::size_t oldestIndex = 0;
+        std::uint64_t oldestUse = std::numeric_limits<std::uint64_t>::max();
+        for (auto bucket = mslLibraryCompileFailures.begin();
+             bucket != mslLibraryCompileFailures.end(); ++bucket) {
+            for (std::size_t i = 0; i < bucket->second.size(); ++i) {
+                if (bucket->second[i].lastUse < oldestUse) {
+                    oldestUse = bucket->second[i].lastUse;
+                    oldestBucket = bucket;
+                    oldestIndex = i;
+                }
+            }
+        }
+        if (oldestBucket == mslLibraryCompileFailures.end()) {
+            return;
+        }
+        auto& entries = oldestBucket->second;
+        entries.erase(entries.begin() +
+                      static_cast<std::ptrdiff_t>(oldestIndex));
+        if (entries.empty()) {
+            mslLibraryCompileFailures.erase(oldestBucket);
+        }
+        if (mslLibraryCompileFailureCount > 0) {
+            --mslLibraryCompileFailureCount;
+        }
+    }
 
     // Depth/stencil state cache — keyed by packed (depthTestEnabled, depthFunc).
     // The state space is tiny (~16 combinations); after warmup every draw is
