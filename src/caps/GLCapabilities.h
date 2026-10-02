@@ -31,6 +31,11 @@ public:
     bool queryInteger64(GLenum pname, GLint64* out) const;
     bool queryFloat(GLenum pname, GLfloat* out) const;
 
+    // GL_CONTEXT_FLAGS (GL 4.6 section 22.2) is a property of the context
+    // that owns this table. The context stores the mask it was created
+    // with here, so every Get* width reports the same value.
+    void setContextFlags(GLbitfield flags);
+
     // Indexed integer queries (glGetIntegeri_v / glGetInteger64i_v). Only a
     // handful of cap enums have per-index semantics — chiefly the compute
     // work-group count/size/invocations tuples where each of x/y/z is

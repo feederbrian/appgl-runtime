@@ -285,6 +285,10 @@ bool GLCapabilities::queryInteger(GLenum pname, GLint* out) const {
     return false;
 }
 
+void GLCapabilities::setContextFlags(GLbitfield flags) {
+    integerLimits_[GL_CONTEXT_FLAGS] = static_cast<GLint64>(flags);
+}
+
 bool GLCapabilities::queryInteger64(GLenum pname, GLint64* out) const {
     if (out == nullptr) {
         return false;

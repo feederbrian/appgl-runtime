@@ -52,8 +52,10 @@ public:
         Pop,
     };
 
-    explicit GLContext(void* layer);
-    GLContext(GLsizei offscreenWidth, GLsizei offscreenHeight);
+    // contextFlags is the GL_CONTEXT_FLAGS mask the context is created with
+    // (GL 4.6 section 22.2). The creation entries validate it.
+    explicit GLContext(void* layer, GLbitfield contextFlags = 0);
+    GLContext(GLsizei offscreenWidth, GLsizei offscreenHeight, GLbitfield contextFlags = 0);
     ~GLContext();
 
     GLContext(const GLContext&) = delete;
@@ -702,6 +704,12 @@ public:
                    std::source_location loc = std::source_location::current());
     GLenum popError();
     GLenum popErrorForGetError();
+    // The GL_CONTEXT_FLAGS mask the context was created with.
+    GLbitfield contextFlags() const;
+    // True in a forward-compatible context for the state GL 4.6 appendix
+    // E.2.1 lists as deprecated: a full context still answers for it, a
+    // forward-compatible one treats its name as unrecognized.
+    bool isRemovedByForwardCompatibility(GLenum pname) const;
 
     const GLubyte* getString(GLenum name);
     const std::string& rendererString() const;

@@ -12,6 +12,34 @@ typedef struct AppGLContext AppGLContext;
 
 AppGLContext* appglCreateContextForLayer(void* layer);
 AppGLContext* appglCreateOffscreenContext(int width, int height);
+
+/**
+ * Context creation with attributes. `attributes` is NULL or a list of
+ * name, value pairs ended by a name of 0, in the manner of the window-system
+ * context creation calls. The two entries above are these with a NULL list.
+ *
+ * Names:
+ *   GL_CONTEXT_FLAGS  the mask of GL_CONTEXT_FLAG_* bits the context is
+ *                     created with; glGetIntegerv(GL_CONTEXT_FLAGS) reports
+ *                     it. Default 0.
+ *     GL_CONTEXT_FLAG_FORWARD_COMPATIBLE_BIT  no deprecated features: the
+ *         context must be a core profile one, and the features the core
+ *         profile only deprecates are removed too (wide lines, the
+ *         MAX_VARYING_COMPONENTS and compressed-texture-format list
+ *         queries, the LSB_FIRST pixel store state).
+ *     GL_CONTEXT_FLAG_DEBUG_BIT  a debug context: GL_DEBUG_OUTPUT starts
+ *         enabled.
+ *     GL_CONTEXT_FLAG_NO_ERROR_BIT  glGetError reports only GL_NO_ERROR
+ *         and GL_OUT_OF_MEMORY. Not accepted together with the debug bit.
+ *
+ * Returns NULL, creating nothing, when the list holds a name or a flag bit
+ * not listed here, or a request the runtime cannot provide: robust access,
+ * or a forward-compatible context while the process provides the
+ * compatibility profile. The profile and the version are process-wide and
+ * are chosen before the first context exists; they are not attributes.
+ */
+AppGLContext* appglCreateContextForLayerWithAttributes(void* layer, const int* attributes);
+AppGLContext* appglCreateOffscreenContextWithAttributes(int width, int height, const int* attributes);
 void appglDestroyContext(AppGLContext* context);
 void appglMakeCurrent(AppGLContext* context);
 void appglSwapBuffers(AppGLContext* context);

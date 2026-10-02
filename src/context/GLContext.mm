@@ -9794,6 +9794,11 @@ struct GLContext::Impl {
     std::map<std::string, std::string> namedStrings;
     NamedStringResolver namedStringResolver;
     CompatPolicy compatPolicy = appglCurrentCompatPolicy();
+    // GL_CONTEXT_FLAGS (GL 4.6 section 22.2), fixed at creation. Its readers:
+    // the capability table answers the query; the debug bit gives DEBUG_OUTPUT
+    // its initial value; the forward-compatible bit removes the deprecated
+    // features of appendix E.2.1; the no-error bit filters glGetError.
+    GLbitfield contextFlags = 0;
     bool hotpathInvariantEnvCacheEnabled =
         appglHotpathInvariantHoistSubflagEnabled(
             "APPGL_HOTPATH_INVARIANT_HOIST_ENV_CACHE");
@@ -10005,8 +10010,10 @@ struct GLContext::Impl {
          void* rawLayer,
          GLsizei initialWidth,
          GLsizei initialHeight,
-         bool offscreen)
+         bool offscreen,
+         GLbitfield creationFlags)
         : owner(ownerContext) {
+        contextFlags = creationFlags;
         registerProfileContext(this);
         defaultFramebufferMsaaSamples = defaultFramebufferMsaaSamplesFromEnv();
         layer = (__bridge CAMetalLayer*)rawLayer;
@@ -10040,12 +10047,18 @@ struct GLContext::Impl {
                                                        static_cast<std::uint32_t>(
                                                            defaultFramebufferMsaaSamples));
         capabilities = std::make_unique<GLCapabilities>((__bridge void*)device);
+        capabilities->setContextFlags(contextFlags);
         // Must match GL_MAX_VERTEX_ATTRIBS reported via GLCapabilities (32).
         // CTS cull_distance uses 17+ attributes (8 clip + 8 cull + 1 pos),
         // and the default of 16 caused every glVertexAttribPointer call on
         // location 16+ to return GL_INVALID_VALUE.
         objects = std::make_unique<GLObjectStore>(32);
         state = std::make_unique<GLStateTracker>();
+        // GL 4.6 chapter 20: the initial value of DEBUG_OUTPUT is TRUE in a
+        // debug context and FALSE in any other.
+        if ((contextFlags & GL_CONTEXT_FLAG_DEBUG_BIT) != 0) {
+            state->enable(GL_DEBUG_OUTPUT);
+        }
         if (frameGraph != nullptr) {
             frameGraph->resizeDrawable(drawableSurfaceWidth(), drawableSurfaceHeight());
             if (offscreen) {
@@ -39684,20 +39697,21 @@ fragment float4 appgl_bptc_readback_fs(
     std::string shadingLanguageVersion = "4.60";
 };
 
-GLContext::GLContext(void* layer)
+GLContext::GLContext(void* layer, GLbitfield contextFlags)
     : impl_(std::make_unique<Impl>(
           this,
           layer,
           0,
           0,
-          false)) {
+          false,
+          contextFlags)) {
     Runtime::shared().registerContext(this);
     ExtensionContext extensionContext(*this);
     extensions::ExtensionRegistry::initializeAll(extensionContext);
 }
 
-GLContext::GLContext(GLsizei offscreenWidth, GLsizei offscreenHeight)
-    : impl_(std::make_unique<Impl>(this, nullptr, offscreenWidth, offscreenHeight, true)) {
+GLContext::GLContext(GLsizei offscreenWidth, GLsizei offscreenHeight, GLbitfield contextFlags)
+    : impl_(std::make_unique<Impl>(this, nullptr, offscreenWidth, offscreenHeight, true, contextFlags)) {
     Runtime::shared().registerContext(this);
     ExtensionContext extensionContext(*this);
     extensions::ExtensionRegistry::initializeAll(extensionContext);
@@ -40572,6 +40586,11 @@ GLenum GLContext::popError() {
 }
 
 GLenum GLContext::popErrorForGetError() {
+    // GL 4.6 section 2.3.1.1: in a no-error context every GetError returns
+    // NO_ERROR or OUT_OF_MEMORY. The recorded code is consumed either way.
+    if ((impl_->contextFlags & GL_CONTEXT_FLAG_NO_ERROR_BIT) != 0) {
+        return popError() == GL_OUT_OF_MEMORY ? GL_OUT_OF_MEMORY : GL_NO_ERROR;
+    }
     if (impl_->immediate.active) {
         pushError(GL_INVALID_OPERATION, "glGetError",
                   "glGetError called inside glBegin/glEnd");
@@ -40623,6 +40642,30 @@ bool GLContext::claimedVersionStringSeeded() const {
 
 GLfloat GLContext::alphaTestReferenceForDraw() const {
     return impl_->alphaTestReferenceForDraw();
+}
+
+GLbitfield GLContext::contextFlags() const {
+    return impl_->contextFlags;
+}
+
+bool GLContext::isRemovedByForwardCompatibility(GLenum pname) const {
+    if ((impl_->contextFlags & GL_CONTEXT_FLAG_FORWARD_COMPATIBLE_BIT) == 0) {
+        return false;
+    }
+    // GL 4.6 appendix E.2.1, "Deprecated But Still Supported Features": the
+    // global component limit, the compressed texture format list and its
+    // length, and the bitmap bit order of the pixel store. (Wide lines, the
+    // fourth entry of that list, are a value of LineWidth, not a name.)
+    switch (pname) {
+        case GL_MAX_VARYING_COMPONENTS:  // MAX_VARYING_FLOATS is the same name
+        case GL_NUM_COMPRESSED_TEXTURE_FORMATS:
+        case GL_COMPRESSED_TEXTURE_FORMATS:
+        case GL_PACK_LSB_FIRST:
+        case GL_UNPACK_LSB_FIRST:
+            return true;
+        default:
+            return false;
+    }
 }
 
 GLCapabilities& GLContext::capabilities() {

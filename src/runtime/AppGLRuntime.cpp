@@ -7119,7 +7119,7 @@ void APIENTRY glPixelStorei(GLenum pname, GLint param) {
     if (context == nullptr) {
         return;
     }
-    if (!isValidPixelStorePname(pname)) {
+    if (!isValidPixelStorePname(pname) || context->isRemovedByForwardCompatibility(pname)) {
         recordValidationError(context, "glPixelStorei", GL_INVALID_ENUM, "pname is not a supported pixel-store field");
         return;
     }
@@ -7142,7 +7142,7 @@ void APIENTRY glPixelStoref(GLenum pname, GLfloat param) {
         recordValidationError(context, "glPixelStoref", GL_INVALID_VALUE, "pixel-store value must be finite");
         return;
     }
-    if (!isValidPixelStorePname(pname)) {
+    if (!isValidPixelStorePname(pname) || context->isRemovedByForwardCompatibility(pname)) {
         recordValidationError(context, "glPixelStoref", GL_INVALID_ENUM, "pname is not a supported pixel-store field");
         return;
     }
@@ -8292,6 +8292,13 @@ void APIENTRY glLineWidth(GLfloat width) {
     }
     if (!std::isfinite(width) || width <= 0.0f) {
         recordValidationError(context, "glLineWidth", GL_INVALID_VALUE, "width must be positive");
+        return;
+    }
+    // GL 4.6 appendix E.2.1: wide lines are deprecated. A forward-compatible
+    // context removes them, and LineWidth above 1.0 is an INVALID_VALUE error.
+    if (width > 1.0f && (context->contextFlags() & GL_CONTEXT_FLAG_FORWARD_COMPATIBLE_BIT) != 0) {
+        recordValidationError(context, "glLineWidth", GL_INVALID_VALUE,
+                              "wide lines are removed from a forward-compatible context");
         return;
     }
     context->setLineWidth(width);
@@ -13469,18 +13476,81 @@ extern "C" void APIENTRY glAlphaFunc(GLenum func, GLfloat ref) {
         "glAlphaFunc(" + std::to_string(func) + ", " + std::to_string(ref) + ")");
 }
 
-extern "C" AppGLContext* appglCreateContextForLayer(void* layer) {
-    auto* context = new appgl::GLContext(layer);
+namespace {
+
+// Reads the attribute list of a creation entry: name, value pairs ended by a
+// name of 0, or no list at all. Returns false for a request this runtime
+// cannot honour, in which case no context is created: the window-system
+// creation calls this follows either create a context compatible with the
+// request or fail (GL 4.6 appendix E), they never drop part of it.
+bool appglReadContextAttributes(const int* attributes, GLbitfield& contextFlags) {
+    contextFlags = 0;
+    if (attributes == nullptr) {
+        return true;
+    }
+    for (const int* attribute = attributes; attribute[0] != 0; attribute += 2) {
+        switch (attribute[0]) {
+            case GL_CONTEXT_FLAGS:
+                contextFlags = static_cast<GLbitfield>(attribute[1]);
+                break;
+            default:
+                return false;
+        }
+    }
+    // The bits that have a consumer in the context. Robust buffer access
+    // (section 10.3.7) is not among them: nothing bounds vertex fetches.
+    constexpr GLbitfield kHonouredFlags = GL_CONTEXT_FLAG_FORWARD_COMPATIBLE_BIT |
+                                          GL_CONTEXT_FLAG_DEBUG_BIT |
+                                          GL_CONTEXT_FLAG_NO_ERROR_BIT;
+    if ((contextFlags & ~kHonouredFlags) != 0) {
+        return false;
+    }
+    // A context that reports no errors cannot also be asked to log them.
+    if ((contextFlags & GL_CONTEXT_FLAG_NO_ERROR_BIT) != 0 &&
+        (contextFlags & GL_CONTEXT_FLAG_DEBUG_BIT) != 0) {
+        return false;
+    }
+    // Appendix E: a forward-compatible context supports no deprecated
+    // feature, and everything the compatibility profile adds is one. The
+    // profile is a process-wide choice, so the request can only be met
+    // while the process provides the core profile.
+    if ((contextFlags & GL_CONTEXT_FLAG_FORWARD_COMPATIBLE_BIT) != 0 &&
+        appgl::appglAdvertiseCompatProfile()) {
+        return false;
+    }
+    return true;
+}
+
+AppGLContext* appglAdoptCreatedContext(appgl::GLContext* context) {
     appgl::Runtime::shared().noteRenderer(context->rendererString());
     context->setClaimedVersionString(appgl::Runtime::shared().claimedVersionString());
     return reinterpret_cast<AppGLContext*>(context);
 }
 
+}  // namespace
+
+extern "C" AppGLContext* appglCreateContextForLayerWithAttributes(void* layer, const int* attributes) {
+    GLbitfield contextFlags = 0;
+    if (!appglReadContextAttributes(attributes, contextFlags)) {
+        return nullptr;
+    }
+    return appglAdoptCreatedContext(new appgl::GLContext(layer, contextFlags));
+}
+
+extern "C" AppGLContext* appglCreateOffscreenContextWithAttributes(int width, int height, const int* attributes) {
+    GLbitfield contextFlags = 0;
+    if (!appglReadContextAttributes(attributes, contextFlags)) {
+        return nullptr;
+    }
+    return appglAdoptCreatedContext(new appgl::GLContext(width, height, contextFlags));
+}
+
+extern "C" AppGLContext* appglCreateContextForLayer(void* layer) {
+    return appglCreateContextForLayerWithAttributes(layer, nullptr);
+}
+
 extern "C" AppGLContext* appglCreateOffscreenContext(int width, int height) {
-    auto* context = new appgl::GLContext(width, height);
-    appgl::Runtime::shared().noteRenderer(context->rendererString());
-    context->setClaimedVersionString(appgl::Runtime::shared().claimedVersionString());
-    return reinterpret_cast<AppGLContext*>(context);
+    return appglCreateOffscreenContextWithAttributes(width, height, nullptr);
 }
 
 extern "C" void appglDestroyContext(AppGLContext* context) {

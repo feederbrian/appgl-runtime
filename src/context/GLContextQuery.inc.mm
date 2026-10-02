@@ -270,6 +270,10 @@ bool queryIndexedTextureMatrix(const MatrixStateMirror& matrixState,
 }  // namespace
 
 bool GLContext::queryFloatIndexed(GLenum target, GLuint index, GLfloat* data) {
+    if (isRemovedByForwardCompatibility(target)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
     if (data == nullptr) return false;
     if (queryIndexedTextureMatrix(matrixState(), target, index, data)) {
         return true;
@@ -340,6 +344,10 @@ bool GLContext::queryFloatIndexed(GLenum target, GLuint index, GLfloat* data) {
 }
 
 bool GLContext::queryDoubleIndexed(GLenum target, GLuint index, GLdouble* data) {
+    if (isRemovedByForwardCompatibility(target)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
     if (data == nullptr) return false;
     if (queryIndexedTextureMatrix(matrixState(), target, index, data)) {
         return true;
@@ -399,6 +407,10 @@ bool GLContext::queryDoubleIndexed(GLenum target, GLuint index, GLdouble* data) 
 }
 
 bool GLContext::queryBooleanIndexed(GLenum target, GLuint index, GLboolean* data) {
+    if (isRemovedByForwardCompatibility(target)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
     if (data == nullptr) return false;
     if (isExtDsaTextureEnableIndexedTarget(target)) {
         if (static_cast<GLint64>(index) >=
@@ -751,6 +763,10 @@ static void signedColorComponents(GLenum internalFormat, GLint out[4]) {
 }
 
 bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
+    if (isRemovedByForwardCompatibility(pname)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
     if (pname == GL_QUADS_FOLLOW_PROVOKING_VERTEX_CONVENTION) {
         // See queryInteger: exposed only by a context advertising the
         // compatibility profile; quads then follow the convention.
@@ -955,6 +971,10 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
 }
 
 bool GLContext::queryInteger(GLenum pname, GLint* data) {
+    if (isRemovedByForwardCompatibility(pname)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
     if (pname == GL_QUADS_FOLLOW_PROVOKING_VERTEX_CONVENTION) {
         // EXT_provoking_vertex only: the core profile has no such query
         // (GL 3.2 core listed it by mistake; arb_provoking_vertex/
@@ -1561,6 +1581,10 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
 }
 
 bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
+    if (isRemovedByForwardCompatibility(pname)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
     if (pname == GL_QUADS_FOLLOW_PROVOKING_VERTEX_CONVENTION) {
         // EXT_provoking_vertex only: the core profile has no such query
         // (GL 3.2 core listed it by mistake; arb_provoking_vertex/
@@ -1693,6 +1717,10 @@ bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
 }
 
 bool GLContext::queryIntegerIndexed(GLenum pname, GLuint index, GLint* data) {
+    if (isRemovedByForwardCompatibility(pname)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
     // Indexed integer query (glGetIntegeri_v). Phase 8X Landing C 3a. Used
     // primarily for compute work-group count/size tuples where the GL spec
     // defines separate per-dimension values addressed by index 0/1/2.
@@ -1888,6 +1916,10 @@ bool GLContext::queryIntegerIndexed(GLenum pname, GLuint index, GLint* data) {
 }
 
 bool GLContext::queryInteger64Indexed(GLenum pname, GLuint index, GLint64* data) {
+    if (isRemovedByForwardCompatibility(pname)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
     if (data == nullptr) {
         pushError(GL_INVALID_VALUE);
         return false;
@@ -1984,6 +2016,10 @@ bool GLContext::queryFloat(GLenum pname, GLfloat* data) {
 }
 
 bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
+    if (isRemovedByForwardCompatibility(pname)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
     if (pname == GL_QUADS_FOLLOW_PROVOKING_VERTEX_CONVENTION) {
         // EXT_provoking_vertex only: the core profile has no such query
         // (GL 3.2 core listed it by mistake; arb_provoking_vertex/
@@ -2186,6 +2222,10 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
 }
 
 bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
+    if (isRemovedByForwardCompatibility(pname)) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
     if (data == nullptr) {
         pushError(GL_INVALID_VALUE);
         return false;

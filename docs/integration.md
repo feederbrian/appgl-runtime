@@ -104,6 +104,37 @@ The offscreen context backs the default framebuffer with an RGBA8
 MTLTexture at the requested size, with a matching depth-stencil
 attachment. This is the mode used by the headless gauntlet runner.
 
+### Context attributes
+
+```c
+const int attributes[] = {
+    GL_CONTEXT_FLAGS, GL_CONTEXT_FLAG_DEBUG_BIT,
+    0,
+};
+AppGLContext* ctx = appglCreateContextForLayerWithAttributes((void*)metalLayer, attributes);
+if (ctx == NULL) {
+    // The request cannot be met; nothing was created.
+}
+```
+
+`appglCreateContextForLayerWithAttributes()` and
+`appglCreateOffscreenContextWithAttributes()` take a list of name, value
+pairs ended by a name of 0, or `NULL`. The one name is
+`GL_CONTEXT_FLAGS`; its value is the mask `glGetIntegerv(GL_CONTEXT_FLAGS)`
+will report:
+
+| bit | what the context does |
+|---|---|
+| `GL_CONTEXT_FLAG_FORWARD_COMPATIBLE_BIT` | No deprecated features. Needs the core profile. Also removes what the core profile only deprecates: `glLineWidth` above 1.0 is `GL_INVALID_VALUE`; `GL_MAX_VARYING_COMPONENTS`, `GL_NUM_COMPRESSED_TEXTURE_FORMATS`, `GL_COMPRESSED_TEXTURE_FORMATS`, `GL_PACK_LSB_FIRST` and `GL_UNPACK_LSB_FIRST` are `GL_INVALID_ENUM`. |
+| `GL_CONTEXT_FLAG_DEBUG_BIT` | `GL_DEBUG_OUTPUT` starts enabled. |
+| `GL_CONTEXT_FLAG_NO_ERROR_BIT` | `glGetError` returns only `GL_NO_ERROR` or `GL_OUT_OF_MEMORY`. Not together with the debug bit. |
+
+The call returns `NULL` and creates nothing for any other name or bit
+(robust access included), and for a forward-compatible request while the
+process provides the compatibility profile. The profile and the version
+are process-wide, chosen before the first context exists, and are not
+attributes. The two entries without a list create a context with no flags.
+
 ## Running the gauntlet
 
 The headless gauntlet executable is the authoritative parity test
@@ -131,12 +162,14 @@ The public headers expose two layers:
 
 1. The GL surface (`glcorearb.h`) — every GL 3.3–4.6 Core entry
    point, identical to the upstream Khronos header.
-2. The AppGL surface (`AppGL.h`) — nine C entry points for context
+2. The AppGL surface (`AppGL.h`) — the C entry points for context
    lifecycle and diagnostic JSON readback:
 
    ```c
    AppGLContext* appglCreateContextForLayer(void* layer);
    AppGLContext* appglCreateOffscreenContext(int width, int height);
+   AppGLContext* appglCreateContextForLayerWithAttributes(void* layer, const int* attributes);
+   AppGLContext* appglCreateOffscreenContextWithAttributes(int width, int height, const int* attributes);
    void          appglDestroyContext(AppGLContext* context);
    void          appglMakeCurrent(AppGLContext* context);
    void          appglSwapBuffers(AppGLContext* context);
