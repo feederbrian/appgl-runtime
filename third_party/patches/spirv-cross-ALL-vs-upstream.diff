@@ -390,6 +390,534 @@ index 00000000..612cb28f
 +    } while (!atomic_compare_exchange_weak_explicit((device atomic_uint*)&ssbo.counter, &_33, ubo.values[3].x, memory_order_relaxed, memory_order_relaxed) && _33 == ubo.values[2].x);
 +}
 +
+diff --git a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.comp b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.comp
+index de6a2fce..19bc62b3 100644
+--- a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.comp
++++ b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.comp
+@@ -130,57 +130,22 @@ inline vec<bool, N> spvSubgroupShuffle(vec<bool, N> value, ushort lane)
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleXor(T value, ushort mask)
++inline T spvSubgroupShuffleXor(T value, uint mask, uint lane, uint size)
+ {
+-    return simd_shuffle_xor(value, mask);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleXor(bool value, ushort mask)
+-{
+-    return !!simd_shuffle_xor((ushort)value, mask);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleXor(vec<bool, N> value, ushort mask)
+-{
+-    return (vec<bool, N>)simd_shuffle_xor((vec<ushort, N>)value, mask);
++    uint source = lane ^ mask;
++    return spvSubgroupShuffle(value, ushort(source < size ? source : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleUp(T value, ushort delta)
+-{
+-    return simd_shuffle_up(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleUp(bool value, ushort delta)
++inline T spvSubgroupShuffleUp(T value, uint delta, uint lane)
+ {
+-    return !!simd_shuffle_up((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleUp(vec<bool, N> value, ushort delta)
+-{
+-    return (vec<bool, N>)simd_shuffle_up((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta <= lane ? lane - delta : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleDown(T value, ushort delta)
+-{
+-    return simd_shuffle_down(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleDown(bool value, ushort delta)
+-{
+-    return !!simd_shuffle_down((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleDown(vec<bool, N> value, ushort delta)
++inline T spvSubgroupShuffleDown(T value, uint delta, uint lane, uint size)
+ {
+-    return (vec<bool, N>)simd_shuffle_down((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta < size - lane ? lane + delta : lane));
+ }
+ 
+ template<typename T>
+@@ -773,12 +738,12 @@ kernel void main0(device SSBO& _24 [[buffer(0)]], uint gl_NumSubgroups [[simdgro
+     uint msb = spvSubgroupBallotFindMSB(ballot_value, gl_SubgroupSize);
+     uint shuffled = spvSubgroupShuffle(10u, 8u);
+     bool shuffled_bool = spvSubgroupShuffle(true, 9u);
+-    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u);
+-    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u);
+-    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u);
+-    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u);
+-    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u);
+-    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u);
++    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u, gl_SubgroupInvocationID);
++    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u, gl_SubgroupInvocationID);
++    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
+     uint rotated = spvSubgroupRotate(20u, 4u);
+     bool rotated_bool = spvSubgroupRotate(false, 4u);
+     doClusteredRotate(gl_SubgroupInvocationID);
+diff --git a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.fixed-subgroup.comp b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.fixed-subgroup.comp
+index 5d8d90ae..a172b65f 100644
+--- a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.fixed-subgroup.comp
++++ b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.fixed-subgroup.comp
+@@ -130,57 +130,22 @@ inline vec<bool, N> spvSubgroupShuffle(vec<bool, N> value, ushort lane)
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleXor(T value, ushort mask)
++inline T spvSubgroupShuffleXor(T value, uint mask, uint lane, uint size)
+ {
+-    return simd_shuffle_xor(value, mask);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleXor(bool value, ushort mask)
+-{
+-    return !!simd_shuffle_xor((ushort)value, mask);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleXor(vec<bool, N> value, ushort mask)
+-{
+-    return (vec<bool, N>)simd_shuffle_xor((vec<ushort, N>)value, mask);
++    uint source = lane ^ mask;
++    return spvSubgroupShuffle(value, ushort(source < size ? source : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleUp(T value, ushort delta)
+-{
+-    return simd_shuffle_up(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleUp(bool value, ushort delta)
++inline T spvSubgroupShuffleUp(T value, uint delta, uint lane)
+ {
+-    return !!simd_shuffle_up((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleUp(vec<bool, N> value, ushort delta)
+-{
+-    return (vec<bool, N>)simd_shuffle_up((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta <= lane ? lane - delta : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleDown(T value, ushort delta)
+-{
+-    return simd_shuffle_down(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleDown(bool value, ushort delta)
+-{
+-    return !!simd_shuffle_down((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleDown(vec<bool, N> value, ushort delta)
++inline T spvSubgroupShuffleDown(T value, uint delta, uint lane, uint size)
+ {
+-    return (vec<bool, N>)simd_shuffle_down((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta < size - lane ? lane + delta : lane));
+ }
+ 
+ template<typename T>
+@@ -774,12 +739,12 @@ kernel void main0(device SSBO& _24 [[buffer(0)]], uint gl_NumSubgroups [[simdgro
+     uint msb = spvSubgroupBallotFindMSB(ballot_value, gl_SubgroupSize);
+     uint shuffled = spvSubgroupShuffle(10u, 8u);
+     bool shuffled_bool = spvSubgroupShuffle(true, 9u);
+-    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u);
+-    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u);
+-    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u);
+-    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u);
+-    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u);
+-    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u);
++    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u, gl_SubgroupInvocationID);
++    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u, gl_SubgroupInvocationID);
++    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
+     uint rotated = spvSubgroupRotate(20u, 4u);
+     bool rotated_bool = spvSubgroupRotate(false, 4u);
+     doClusteredRotate(gl_SubgroupInvocationID);
+diff --git a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl23.ios.simd.comp b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl23.ios.simd.comp
+index 55e9e250..086d80a1 100644
+--- a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl23.ios.simd.comp
++++ b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl23.ios.simd.comp
+@@ -153,57 +153,22 @@ inline vec<long, N> spvSubgroupShuffle(vec<long, N> value, ushort lane)
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleXor(T value, ushort mask)
++inline T spvSubgroupShuffleXor(T value, uint mask, uint lane, uint size)
+ {
+-    return simd_shuffle_xor(value, mask);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleXor(bool value, ushort mask)
+-{
+-    return !!simd_shuffle_xor((ushort)value, mask);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleXor(vec<bool, N> value, ushort mask)
+-{
+-    return (vec<bool, N>)simd_shuffle_xor((vec<ushort, N>)value, mask);
++    uint source = lane ^ mask;
++    return spvSubgroupShuffle(value, ushort(source < size ? source : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleUp(T value, ushort delta)
+-{
+-    return simd_shuffle_up(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleUp(bool value, ushort delta)
++inline T spvSubgroupShuffleUp(T value, uint delta, uint lane)
+ {
+-    return !!simd_shuffle_up((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleUp(vec<bool, N> value, ushort delta)
+-{
+-    return (vec<bool, N>)simd_shuffle_up((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta <= lane ? lane - delta : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleDown(T value, ushort delta)
+-{
+-    return simd_shuffle_down(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleDown(bool value, ushort delta)
+-{
+-    return !!simd_shuffle_down((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleDown(vec<bool, N> value, ushort delta)
++inline T spvSubgroupShuffleDown(T value, uint delta, uint lane, uint size)
+ {
+-    return (vec<bool, N>)simd_shuffle_down((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta < size - lane ? lane + delta : lane));
+ }
+ 
+ template<typename T>
+@@ -796,12 +761,12 @@ kernel void main0(device SSBO& _24 [[buffer(0)]], uint gl_NumSubgroups [[simdgro
+     uint msb = spvSubgroupBallotFindMSB(ballot_value, gl_SubgroupSize);
+     uint shuffled = spvSubgroupShuffle(10u, 8u);
+     bool shuffled_bool = spvSubgroupShuffle(true, 9u);
+-    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u);
+-    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u);
+-    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u);
+-    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u);
+-    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u);
+-    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u);
++    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u, gl_SubgroupInvocationID);
++    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u, gl_SubgroupInvocationID);
++    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
+     uint rotated = spvSubgroupRotate(20u, 4u);
+     bool rotated_bool = spvSubgroupRotate(false, 4u);
+     doClusteredRotate(gl_SubgroupInvocationID);
+diff --git a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl3.comp b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl3.comp
+index 33f33c63..e27c1b08 100644
+--- a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl3.comp
++++ b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl3.comp
+@@ -158,57 +158,22 @@ inline vec<long, N> spvSubgroupShuffle(vec<long, N> value, ushort lane)
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleXor(T value, ushort mask)
++inline T spvSubgroupShuffleXor(T value, uint mask, uint lane, uint size)
+ {
+-    return simd_shuffle_xor(value, mask);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleXor(bool value, ushort mask)
+-{
+-    return !!simd_shuffle_xor((ushort)value, mask);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleXor(vec<bool, N> value, ushort mask)
+-{
+-    return (vec<bool, N>)simd_shuffle_xor((vec<ushort, N>)value, mask);
++    uint source = lane ^ mask;
++    return spvSubgroupShuffle(value, ushort(source < size ? source : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleUp(T value, ushort delta)
+-{
+-    return simd_shuffle_up(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleUp(bool value, ushort delta)
++inline T spvSubgroupShuffleUp(T value, uint delta, uint lane)
+ {
+-    return !!simd_shuffle_up((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleUp(vec<bool, N> value, ushort delta)
+-{
+-    return (vec<bool, N>)simd_shuffle_up((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta <= lane ? lane - delta : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleDown(T value, ushort delta)
+-{
+-    return simd_shuffle_down(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleDown(bool value, ushort delta)
+-{
+-    return !!simd_shuffle_down((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleDown(vec<bool, N> value, ushort delta)
++inline T spvSubgroupShuffleDown(T value, uint delta, uint lane, uint size)
+ {
+-    return (vec<bool, N>)simd_shuffle_down((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta < size - lane ? lane + delta : lane));
+ }
+ 
+ template<typename T>
+@@ -801,12 +766,12 @@ kernel void main0(device SSBO& _24 [[buffer(0)]], uint gl_NumSubgroups [[simdgro
+     uint msb = spvSubgroupBallotFindMSB(ballot_value, gl_SubgroupSize);
+     uint shuffled = spvSubgroupShuffle(10u, 8u);
+     bool shuffled_bool = spvSubgroupShuffle(true, 9u);
+-    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u);
+-    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u);
+-    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u);
+-    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u);
+-    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u);
+-    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u);
++    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u, gl_SubgroupInvocationID);
++    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u, gl_SubgroupInvocationID);
++    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
+     uint rotated = spvSubgroupRotate(20u, 4u);
+     bool rotated_bool = spvSubgroupRotate(false, 4u);
+     doClusteredRotate(gl_SubgroupInvocationID);
+diff --git a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl32.comp b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl32.comp
+index 21555ab3..4655764c 100644
+--- a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl32.comp
++++ b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl32.comp
+@@ -158,57 +158,22 @@ inline vec<long, N> spvSubgroupShuffle(vec<long, N> value, ushort lane)
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleXor(T value, ushort mask)
++inline T spvSubgroupShuffleXor(T value, uint mask, uint lane, uint size)
+ {
+-    return simd_shuffle_xor(value, mask);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleXor(bool value, ushort mask)
+-{
+-    return !!simd_shuffle_xor((ushort)value, mask);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleXor(vec<bool, N> value, ushort mask)
+-{
+-    return (vec<bool, N>)simd_shuffle_xor((vec<ushort, N>)value, mask);
++    uint source = lane ^ mask;
++    return spvSubgroupShuffle(value, ushort(source < size ? source : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleUp(T value, ushort delta)
+-{
+-    return simd_shuffle_up(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleUp(bool value, ushort delta)
++inline T spvSubgroupShuffleUp(T value, uint delta, uint lane)
+ {
+-    return !!simd_shuffle_up((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleUp(vec<bool, N> value, ushort delta)
+-{
+-    return (vec<bool, N>)simd_shuffle_up((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta <= lane ? lane - delta : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleDown(T value, ushort delta)
+-{
+-    return simd_shuffle_down(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleDown(bool value, ushort delta)
+-{
+-    return !!simd_shuffle_down((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleDown(vec<bool, N> value, ushort delta)
++inline T spvSubgroupShuffleDown(T value, uint delta, uint lane, uint size)
+ {
+-    return (vec<bool, N>)simd_shuffle_down((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta < size - lane ? lane + delta : lane));
+ }
+ 
+ template<typename T>
+@@ -801,12 +766,12 @@ kernel void main0(device SSBO& _24 [[buffer(0)]], uint gl_NumSubgroups [[simdgro
+     uint msb = spvSubgroupBallotFindMSB(ballot_value, gl_SubgroupSize);
+     uint shuffled = spvSubgroupShuffle(10u, 8u);
+     bool shuffled_bool = spvSubgroupShuffle(true, 9u);
+-    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u);
+-    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u);
+-    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u);
+-    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u);
+-    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u);
+-    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u);
++    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u, gl_SubgroupInvocationID);
++    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u, gl_SubgroupInvocationID);
++    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
+     uint rotated = spvSubgroupRotate(20u, 4u);
+     bool rotated_bool = spvSubgroupRotate(false, 4u);
+     doClusteredRotate(gl_SubgroupInvocationID);
+diff --git a/reference/shaders-msl-no-opt/frag/subgroups.nocompat.vk.msl22.frag b/reference/shaders-msl-no-opt/frag/subgroups.nocompat.vk.msl22.frag
+index 148af117..650fc1bb 100644
+--- a/reference/shaders-msl-no-opt/frag/subgroups.nocompat.vk.msl22.frag
++++ b/reference/shaders-msl-no-opt/frag/subgroups.nocompat.vk.msl22.frag
+@@ -158,57 +158,22 @@ inline vec<long, N> spvSubgroupShuffle(vec<long, N> value, ushort lane)
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleXor(T value, ushort mask)
++inline T spvSubgroupShuffleXor(T value, uint mask, uint lane, uint size)
+ {
+-    return simd_shuffle_xor(value, mask);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleXor(bool value, ushort mask)
+-{
+-    return !!simd_shuffle_xor((ushort)value, mask);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleXor(vec<bool, N> value, ushort mask)
+-{
+-    return (vec<bool, N>)simd_shuffle_xor((vec<ushort, N>)value, mask);
++    uint source = lane ^ mask;
++    return spvSubgroupShuffle(value, ushort(source < size ? source : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleUp(T value, ushort delta)
+-{
+-    return simd_shuffle_up(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleUp(bool value, ushort delta)
++inline T spvSubgroupShuffleUp(T value, uint delta, uint lane)
+ {
+-    return !!simd_shuffle_up((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleUp(vec<bool, N> value, ushort delta)
+-{
+-    return (vec<bool, N>)simd_shuffle_up((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta <= lane ? lane - delta : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleDown(T value, ushort delta)
+-{
+-    return simd_shuffle_down(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleDown(bool value, ushort delta)
+-{
+-    return !!simd_shuffle_down((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleDown(vec<bool, N> value, ushort delta)
++inline T spvSubgroupShuffleDown(T value, uint delta, uint lane, uint size)
+ {
+-    return (vec<bool, N>)simd_shuffle_down((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta < size - lane ? lane + delta : lane));
+ }
+ 
+ template<uint N, uint offset>
+@@ -766,12 +731,12 @@ fragment main0_out main0(uint gl_SubgroupSize [[threads_per_simdgroup]], uint gl
+     uint msb = spvSubgroupBallotFindMSB(ballot_value, gl_SubgroupSize);
+     uint shuffled = spvSubgroupShuffle(10u, 8u);
+     bool shuffled_bool = spvSubgroupShuffle(true, 9u);
+-    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u);
+-    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u);
+-    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u);
+-    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u);
+-    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u);
+-    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u);
++    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u, gl_SubgroupInvocationID);
++    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u, gl_SubgroupInvocationID);
++    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
+     bool has_all = simd_all(true);
+     bool has_any = simd_any(true);
+     bool has_equal = spvSubgroupAllEqual(0);
 diff --git a/reference/shaders-msl/comp/image-atomic-1d-array.comp b/reference/shaders-msl/comp/image-atomic-1d-array.comp
 new file mode 100644
 index 00000000..d18aa7c1
@@ -1050,7 +1578,7 @@ index 349fb8d3..03be4853 100644
  	std::string bitcast_glsl(const SPIRType &result_type, uint32_t arg);
  	virtual std::string bitcast_glsl_op(const SPIRType &result_type, const SPIRType &argument_type);
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 5f68dd06..6263f8db 100644
+index 5f68dd06..cce8c1a3 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
 @@ -26,6 +26,8 @@
@@ -1062,7 +1590,44 @@ index 5f68dd06..6263f8db 100644
  #include <numeric>
  
  using namespace SPIRV_CROSS_SPV_HEADER_NAMESPACE;
-@@ -58,7 +60,81 @@ CompilerMSL::CompilerMSL(ParsedIR &&ir_)
+@@ -36,6 +38,36 @@ static const uint32_t k_unknown_location = ~0u;
+ static const uint32_t k_unknown_component = ~0u;
+ static const char *force_inline = "static inline __attribute__((always_inline))";
+ 
++// Whether the relative shuffles compute the lane they read from the
++// caller's lane index. The entry point must be able to declare that
++// index (the execution models and language versions builtin_qualifier()
++// accepts BuiltInSubgroupLocalInvocationId in), and SIMD-group functions
++// must be in use: quad-group mode keeps the group-wide quad shuffles.
++static bool msl_relative_shuffles_use_lane_index(ExecutionModel model, const CompilerMSL::Options &options)
++{
++	if (options.emulate_subgroups || options.use_quadgroup_operation())
++		return false;
++
++	switch (model)
++	{
++	case ExecutionModelFragment:
++		return options.supports_msl_version(2, 2);
++
++	case ExecutionModelKernel:
++	case ExecutionModelGLCompute:
++	case ExecutionModelTaskEXT:
++	case ExecutionModelMeshEXT:
++	case ExecutionModelTessellationControl:
++		return options.supports_msl_version(2);
++
++	case ExecutionModelVertex:
++		return options.vertex_for_tessellation && options.supports_msl_version(2);
++
++	default:
++		return false;
++	}
++}
++
+ CompilerMSL::CompilerMSL(std::vector<uint32_t> spirv_)
+     : CompilerGLSL(std::move(spirv_))
+ {
+@@ -58,7 +90,81 @@ CompilerMSL::CompilerMSL(ParsedIR &&ir_)
  
  void CompilerMSL::add_msl_shader_input(const MSLShaderInterfaceVariable &si)
  {
@@ -1145,7 +1710,7 @@ index 5f68dd06..6263f8db 100644
  	if (si.builtin != BuiltInMax && !inputs_by_builtin.count(si.builtin))
  		inputs_by_builtin[si.builtin] = si;
  }
-@@ -70,6 +146,149 @@ void CompilerMSL::add_msl_shader_output(const MSLShaderInterfaceVariable &so)
+@@ -70,6 +176,149 @@ void CompilerMSL::add_msl_shader_output(const MSLShaderInterfaceVariable &so)
  		outputs_by_builtin[so.builtin] = so;
  }
  
@@ -1295,7 +1860,7 @@ index 5f68dd06..6263f8db 100644
  void CompilerMSL::add_msl_resource_binding(const MSLResourceBinding &binding)
  {
  	StageSetBinding tuple = { binding.stage, binding.desc_set, binding.binding };
-@@ -195,12 +414,43 @@ bool CompilerMSL::is_var_runtime_size_array(const SPIRVariable &var) const
+@@ -195,12 +444,43 @@ bool CompilerMSL::is_var_runtime_size_array(const SPIRVariable &var) const
  	return is_runtime_size_array(type) && get_resource_array_size(type, var.self) == 0;
  }
  
@@ -1339,7 +1904,7 @@ index 5f68dd06..6263f8db 100644
  
  	if (id == 0)
  		return array_size;
-@@ -247,6 +497,11 @@ bool CompilerMSL::builtin_translates_to_nonarray(BuiltIn builtin) const
+@@ -247,6 +527,11 @@ bool CompilerMSL::builtin_translates_to_nonarray(BuiltIn builtin) const
  	return (builtin == BuiltInSampleMask);
  }
  
@@ -1351,7 +1916,7 @@ index 5f68dd06..6263f8db 100644
  void CompilerMSL::build_implicit_builtins()
  {
  	bool need_sample_pos = active_input_builtins.get(BuiltInSamplePosition);
-@@ -266,7 +521,12 @@ void CompilerMSL::build_implicit_builtins()
+@@ -266,7 +551,12 @@ void CompilerMSL::build_implicit_builtins()
  	bool need_dispatch_base =
  	    msl_options.dispatch_base && get_execution_model() == ExecutionModelGLCompute &&
  	    (active_input_builtins.get(BuiltInWorkgroupId) || active_input_builtins.get(BuiltInGlobalInvocationId));
@@ -1365,7 +1930,7 @@ index 5f68dd06..6263f8db 100644
  	bool need_vertex_base_params =
  	    need_grid_params &&
  	    (active_input_builtins.get(BuiltInVertexId) || active_input_builtins.get(BuiltInVertexIndex) ||
-@@ -1616,8 +1876,12 @@ void CompilerMSL::emit_entry_point_declarations()
+@@ -1616,8 +1906,12 @@ void CompilerMSL::emit_entry_point_declarations()
  		}
  		else if (!type.array.empty() && type.basetype == SPIRType::Struct)
  		{
@@ -1380,7 +1945,7 @@ index 5f68dd06..6263f8db 100644
  			          to_restrict(var.self, true), name, "[] =");
  			begin_scope();
  			uint32_t array_size = get_resource_array_size(type, var.self);
-@@ -1667,7 +1931,12 @@ void CompilerMSL::emit_entry_point_declarations()
+@@ -1667,7 +1961,12 @@ void CompilerMSL::emit_entry_point_declarations()
  	}
  
  	// Holds SetMeshOutputsEXT information. Threadgroup since first thread wins.
@@ -1394,7 +1959,7 @@ index 5f68dd06..6263f8db 100644
  		statement("threadgroup uint2 spvMeshSizes;");
  }
  
-@@ -1699,6 +1968,7 @@ string CompilerMSL::compile()
+@@ -1699,6 +1998,7 @@ string CompilerMSL::compile()
  	backend.use_typed_initializer_list = true;
  	backend.native_row_major_matrix = false;
  	backend.unsized_array_supported = false;
@@ -1402,7 +1967,7 @@ index 5f68dd06..6263f8db 100644
  	backend.can_declare_arrays_inline = false;
  	backend.allow_truncated_access_chain = true;
  	backend.comparison_image_samples_scalar = true;
-@@ -1742,6 +2012,50 @@ string CompilerMSL::compile()
+@@ -1742,6 +2042,50 @@ string CompilerMSL::compile()
  
  	build_function_control_flow_graphs_and_analyze();
  	update_active_builtins();
@@ -1453,7 +2018,7 @@ index 5f68dd06..6263f8db 100644
  	analyze_image_and_sampler_usage();
  	analyze_sampled_image_usage();
  	analyze_interlocked_resource_usage();
-@@ -1789,6 +2103,12 @@ string CompilerMSL::compile()
+@@ -1789,6 +2133,12 @@ string CompilerMSL::compile()
  	if (builtin_frag_depth_id)
  		add_active_interface_variable(builtin_frag_depth_id);
  
@@ -1466,7 +2031,7 @@ index 5f68dd06..6263f8db 100644
  	// Create structs to hold input, output and uniform variables.
  	// Do output first to ensure out. is declared at top of entry function.
  	qual_pos_var_name = "";
-@@ -1796,6 +2116,34 @@ string CompilerMSL::compile()
+@@ -1796,6 +2146,34 @@ string CompilerMSL::compile()
  	if (is_mesh_shader())
  	{
  		fixup_implicit_builtin_block_names(get_execution_model());
@@ -1501,7 +2066,29 @@ index 5f68dd06..6263f8db 100644
  	}
  	else
  	{
-@@ -2812,6 +3160,106 @@ bool CompilerMSL::add_component_variable_to_interface_block(StorageClass storage
+@@ -2273,6 +2651,21 @@ void CompilerMSL::extract_global_variables_from_function(uint32_t func_id, std::
+ 				break;
+ 			}
+ 
++			case OpGroupNonUniformShuffleXor:
++			case OpGroupNonUniformShuffleUp:
++			case OpGroupNonUniformShuffleDown:
++			{
++				// The relative shuffles read the caller's lane index, and Xor and
++				// Down also the sub-group size (emit_subgroup_op).
++				if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options))
++				{
++					added_arg_ids.insert(builtin_subgroup_invocation_id_id);
++					if (op != OpGroupNonUniformShuffleUp)
++						added_arg_ids.insert(builtin_subgroup_size_id);
++				}
++				break;
++			}
++
+ 			case OpGroupNonUniformFAdd:
+ 			case OpGroupNonUniformFMul:
+ 			case OpGroupNonUniformFMin:
+@@ -2812,6 +3205,106 @@ bool CompilerMSL::add_component_variable_to_interface_block(StorageClass storage
  		return false;
  }
  
@@ -1608,7 +2195,7 @@ index 5f68dd06..6263f8db 100644
  void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, const string &ib_var_ref,
                                                          SPIRType &ib_type, SPIRVariable &var, InterfaceBlockMeta &meta)
  {
-@@ -2843,6 +3291,11 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
+@@ -2843,6 +3336,11 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
  	if (add_component_variable_to_interface_block(storage, ib_var_ref, var, type, meta))
  		return;
  
@@ -1620,7 +2207,7 @@ index 5f68dd06..6263f8db 100644
  	bool pad_fragment_output = has_decoration(var.self, DecorationLocation) &&
  	                           msl_options.pad_fragment_output_components &&
  	                           get_entry_point().model == ExecutionModelFragment && storage == StorageClassOutput;
-@@ -2881,7 +3334,24 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
+@@ -2881,7 +3379,24 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
  			qual_var_name += ".interpolate_at_center()";
  	}
  
@@ -1646,7 +2233,7 @@ index 5f68dd06..6263f8db 100644
  	{
  		entry_func.add_local_variable(var.self);
  		vars_needing_early_declaration.push_back(var.self);
-@@ -2906,7 +3376,7 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
+@@ -2906,7 +3421,7 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
  
  	if (var.storage == StorageClassOutput && var.initializer != ID(0))
  	{
@@ -1655,7 +2242,7 @@ index 5f68dd06..6263f8db 100644
  		{
  			entry_func.fixup_hooks_in.push_back(
  			    [=, &var]() { statement(to_name(var.self), " = ", to_expression(var.initializer), ";"); });
-@@ -3004,6 +3474,9 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
+@@ -3004,6 +3519,9 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
  			set_member_decoration(ib_type.self, ib_mbr_idx, DecorationSample);
  	}
  
@@ -1665,7 +2252,7 @@ index 5f68dd06..6263f8db 100644
  	set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
  }
  
-@@ -3014,6 +3487,10 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+@@ -3014,6 +3532,10 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
  	auto &entry_func = get<SPIRFunction>(ir.default_entry_point);
  	auto &var_type = meta.strip_array ? get_variable_element_type(var) : get_variable_data_type(var);
  	uint32_t elem_cnt = 0;
@@ -1676,7 +2263,7 @@ index 5f68dd06..6263f8db 100644
  
  	if (add_component_variable_to_interface_block(storage, ib_var_ref, var, var_type, meta))
  		return;
-@@ -3021,16 +3498,29 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+@@ -3021,16 +3543,29 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
  	if (is_matrix(var_type))
  	{
  		if (is_array(var_type))
@@ -1713,7 +2300,7 @@ index 5f68dd06..6263f8db 100644
  	}
  
  	bool is_builtin = is_builtin_variable(var);
-@@ -3045,6 +3535,48 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+@@ -3045,6 +3580,48 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
  		usable_type = &get<SPIRType>(usable_type->parent_type);
  	while (is_array(*usable_type) || is_matrix(*usable_type))
  		usable_type = &get<SPIRType>(usable_type->parent_type);
@@ -1762,7 +2349,7 @@ index 5f68dd06..6263f8db 100644
  
  	// If a builtin, force it to have the proper name.
  	if (is_builtin)
-@@ -3113,7 +3645,7 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+@@ -3113,7 +3690,7 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
  		// There is no qualified alias since we need to flatten the internal array on return.
  		if (get_decoration_bitset(var.self).get(DecorationLocation))
  		{
@@ -1771,7 +2358,7 @@ index 5f68dd06..6263f8db 100644
  			uint32_t comp = get_decoration(var.self, DecorationComponent);
  			if (storage == StorageClassInput)
  			{
-@@ -3168,49 +3700,59 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+@@ -3168,49 +3745,59 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
  		}
  
  		set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
@@ -1866,7 +2453,7 @@ index 5f68dd06..6263f8db 100644
  
  			default:
  				break;
-@@ -3259,22 +3801,39 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3259,22 +3846,39 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  	auto &mbr_type = get<SPIRType>(mbr_type_id);
  
  	bool mbr_is_indexable = false;
@@ -1914,7 +2501,7 @@ index 5f68dd06..6263f8db 100644
  	}
  
  	auto *usable_type = &mbr_type;
-@@ -3282,6 +3841,32 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3282,6 +3886,32 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  		usable_type = &get<SPIRType>(usable_type->parent_type);
  	while (is_array(*usable_type) || is_matrix(*usable_type))
  		usable_type = &get<SPIRType>(usable_type->parent_type);
@@ -1947,7 +2534,7 @@ index 5f68dd06..6263f8db 100644
  
  	bool flatten_from_ib_var = false;
  	string flatten_from_ib_mbr_name;
-@@ -3310,7 +3895,7 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3310,7 +3940,7 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  		for (uint32_t i = 0; i < elem_cnt; i++)
  		{
  			string mbr_name = append_member_name(mbr_name_qual, var_type, mbr_idx) + (mbr_is_indexable ? join("_", i) : "");
@@ -1956,7 +2543,7 @@ index 5f68dd06..6263f8db 100644
  			uint32_t sub_mbr_cnt = uint32_t(mbr_type.member_types.size());
  			for (uint32_t sub_mbr_idx = 0; sub_mbr_idx < sub_mbr_cnt; sub_mbr_idx++)
  			{
-@@ -3345,12 +3930,15 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3345,12 +3975,15 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  		bool has_var_loc_decor = has_decoration(var.self, DecorationLocation);
  		uint32_t orig_vecsize = UINT32_MAX;
  
@@ -1977,7 +2564,7 @@ index 5f68dd06..6263f8db 100644
  				ir_location = get_accumulated_member_location(var, mbr_idx, meta.strip_array);
  			else if (is_builtin)
  			{
-@@ -3366,8 +3954,8 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3366,8 +3999,8 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  		// the nested structures will have consecutive location values. At this point,
  		// we've recursively tunnelled into structs, arrays, and matrices, and are
  		// down to a single location for each member now.
@@ -1988,7 +2575,7 @@ index 5f68dd06..6263f8db 100644
  
  		if (storage == StorageClassInput && (has_member_loc_decor || has_var_loc_decor))
  		{
-@@ -3396,7 +3984,7 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3396,7 +4029,7 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  		{
  			set_member_decoration(ib_type.self, ib_mbr_idx, DecorationLocation, location);
  			mark_location_as_used_by_shader(location, *usable_type, storage);
@@ -1997,7 +2584,7 @@ index 5f68dd06..6263f8db 100644
  		}
  		else if (is_builtin && (builtin == BuiltInClipDistance || builtin == BuiltInCullDistance))
  		{
-@@ -3423,11 +4011,13 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3423,11 +4056,13 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  
  		set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
  		set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceMemberIndex, var_mbr_idx);
@@ -2012,7 +2599,7 @@ index 5f68dd06..6263f8db 100644
  			switch (storage)
  			{
  			case StorageClassInput:
-@@ -3445,7 +4035,10 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3445,7 +4080,10 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  					}
  					if (orig_vecsize != UINT32_MAX)
  						swizzle = vector_swizzle(orig_vecsize, 0);
@@ -2024,7 +2611,7 @@ index 5f68dd06..6263f8db 100644
  				});
  				break;
  
-@@ -3453,6 +4046,8 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3453,6 +4091,8 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  				entry_func.fixup_hooks_out.push_back([=]() {
  					if (flatten_from_ib_var)
  						statement(ib_var_ref, ".", mbr_name, " = ", ib_var_ref, ".", flatten_from_ib_mbr_name, "[", i, "];");
@@ -2033,7 +2620,7 @@ index 5f68dd06..6263f8db 100644
  					else
  						statement(ib_var_ref, ".", mbr_name, " = ", var_chain, ";");
  				});
-@@ -3491,6 +4086,10 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
+@@ -3491,6 +4131,10 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
  	uint32_t ib_mbr_idx = uint32_t(ib_type.member_types.size());
  	mbr_type_id = ensure_correct_builtin_type(mbr_type_id, builtin);
  	var_type.member_types[mbr_idx] = mbr_type_id;
@@ -2044,7 +2631,7 @@ index 5f68dd06..6263f8db 100644
  	if (storage == StorageClassInput && pull_model_inputs.count(var.self))
  		ib_type.member_types.push_back(build_msl_interpolant_type(mbr_type_id, is_noperspective));
  	else
-@@ -3537,7 +4136,9 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
+@@ -3537,7 +4181,9 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
  	// the nested structures will have consecutive location values. At this point,
  	// we've recursively tunnelled into structs, arrays, and matrices, and are
  	// down to a single location for each member now.
@@ -2055,7 +2642,7 @@ index 5f68dd06..6263f8db 100644
  		location = ir_location;
  
  	if (storage == StorageClassInput && (has_member_loc_decor || has_var_loc_decor))
-@@ -3581,14 +4182,20 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
+@@ -3581,14 +4227,20 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
  				// Insert swizzle for widened interface block vector from interface matching
  				if (orig_vecsize != UINT32_MAX)
  					swizzle = vector_swizzle(orig_vecsize, 0);
@@ -2078,7 +2665,7 @@ index 5f68dd06..6263f8db 100644
  			});
  			break;
  
-@@ -3661,6 +4268,9 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
+@@ -3661,6 +4313,9 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
  			set_member_decoration(ib_type.self, ib_mbr_idx, DecorationSample);
  	}
  
@@ -2088,7 +2675,7 @@ index 5f68dd06..6263f8db 100644
  	set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
  	set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceMemberIndex, var_mbr_idx);
  }
-@@ -3759,11 +4369,36 @@ void CompilerMSL::add_tess_level_input(const std::string &base_ref, const std::s
+@@ -3759,11 +4414,36 @@ void CompilerMSL::add_tess_level_input(const std::string &base_ref, const std::s
  	vars_needing_early_declaration.push_back(var.self);
  	bool triangles = is_tessellating_triangles();
  
@@ -2125,7 +2712,7 @@ index 5f68dd06..6263f8db 100644
  			    statement(var_name, "[0] = ", base_ref, ".", mbr_name, "[0];");
  			    statement(var_name, "[1] = ", base_ref, ".", mbr_name, "[1];");
  			    statement(var_name, "[2] = ", base_ref, ".", mbr_name, "[2];");
-@@ -3774,6 +4409,14 @@ void CompilerMSL::add_tess_level_input(const std::string &base_ref, const std::s
+@@ -3774,6 +4454,14 @@ void CompilerMSL::add_tess_level_input(const std::string &base_ref, const std::s
  	else
  	{
  		entry_func.fixup_hooks_in.push_back([=]() {
@@ -2140,7 +2727,7 @@ index 5f68dd06..6263f8db 100644
  			if (triangles)
  			{
  				if (msl_options.raw_buffer_tese_input)
-@@ -3788,6 +4431,7 @@ void CompilerMSL::add_tess_level_input(const std::string &base_ref, const std::s
+@@ -3788,6 +4476,7 @@ void CompilerMSL::add_tess_level_input(const std::string &base_ref, const std::s
  			}
  		});
  	}
@@ -2148,7 +2735,7 @@ index 5f68dd06..6263f8db 100644
  }
  
  bool CompilerMSL::variable_storage_requires_stage_io(StorageClass storage) const
-@@ -3960,6 +4604,8 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
+@@ -3960,6 +4649,8 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
  			uint32_t location = UINT32_MAX;
  			uint32_t var_mbr_idx = 0;
  			uint32_t elem_cnt = 1;
@@ -2157,7 +2744,7 @@ index 5f68dd06..6263f8db 100644
  			if (is_matrix(var_type))
  			{
  				if (is_array(var_type))
-@@ -3969,10 +4615,13 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
+@@ -3969,10 +4660,13 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
  			}
  			else if (is_array(var_type))
  			{
@@ -2175,7 +2762,7 @@ index 5f68dd06..6263f8db 100644
  			}
  
  			for (uint32_t elem_idx = 0; elem_idx < elem_cnt; elem_idx++)
-@@ -3984,6 +4633,34 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
+@@ -3984,6 +4678,34 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
  					is_builtin = is_member_builtin(var_type, mbr_idx, &builtin);
  					auto &mbr_type = get<SPIRType>(var_type.member_types[mbr_idx]);
  
@@ -2210,7 +2797,7 @@ index 5f68dd06..6263f8db 100644
  					if (storage == StorageClassOutput && is_stage_output_block_member_masked(var, mbr_idx, meta.strip_array))
  					{
  						location = UINT32_MAX; // Skip this member and resolve location again on next var member
-@@ -4019,13 +4696,14 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
+@@ -4019,13 +4741,14 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
  							set_decoration(var_id, DecorationBuiltIn, builtin);
  						}
  					}
@@ -2226,7 +2813,7 @@ index 5f68dd06..6263f8db 100644
  						// Clip/CullDistance always need to be declared as user attributes.
  						if (builtin == BuiltInClipDistance || builtin == BuiltInCullDistance)
  							is_builtin = false;
-@@ -4036,7 +4714,22 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
+@@ -4036,7 +4759,22 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
  						if (elem_cnt > 1)
  						{
  							mbr_name_qual += join("_", elem_idx);
@@ -2250,7 +2837,7 @@ index 5f68dd06..6263f8db 100644
  						}
  
  						if ((!is_builtin || attribute_load_store) && storage_is_stage_io && is_composite_type)
-@@ -4202,6 +4895,15 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
+@@ -4202,6 +4940,15 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
  	// Accumulate the variables that should appear in the interface struct.
  	SmallVector<SPIRVariable *> vars;
  	bool incl_builtins = storage == StorageClassOutput || is_tessellation_shader();
@@ -2266,7 +2853,7 @@ index 5f68dd06..6263f8db 100644
  	bool has_seen_barycentric = false;
  
  	InterfaceBlockMeta meta;
-@@ -4240,6 +4942,8 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
+@@ -4240,6 +4987,8 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
  		bool builtin_is_stage_in_out = builtin_is_gl_in_out ||
  		                               bi_type == BuiltInLayer || bi_type == BuiltInViewportIndex ||
  		                               bi_type == BuiltInBaryCoordKHR || bi_type == BuiltInBaryCoordNoPerspKHR ||
@@ -2275,7 +2862,7 @@ index 5f68dd06..6263f8db 100644
  		                               bi_type == BuiltInFragDepth ||
  		                               bi_type == BuiltInFragStencilRefEXT || bi_type == BuiltInSampleMask;
  
-@@ -4272,6 +4976,8 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
+@@ -4272,6 +5021,8 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
  		// ClipDistance is never hidden, we need to emulate it when used as an input.
  		if (bi_type == BuiltInClipDistance || bi_type == BuiltInCullDistance)
  			hidden = false;
@@ -2284,7 +2871,7 @@ index 5f68dd06..6263f8db 100644
  
  		// It's not enough to simply avoid marking fragment outputs if the pipeline won't
  		// accept them. We can't put them in the struct at all, or otherwise the compiler
-@@ -4434,9 +5140,33 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
+@@ -4434,9 +5185,33 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
  				entry_func.fixup_hooks_in.push_back(
  				    [=]()
  				    {
@@ -2321,7 +2908,7 @@ index 5f68dd06..6263f8db 100644
  				    });
  			}
  			break;
-@@ -4489,11 +5219,28 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
+@@ -4489,11 +5264,28 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
  						// We zero-base the InstanceID & VertexID variables for HLSL emulation elsewhere, so don't do it twice
  						if (get_execution_model() == ExecutionModelVertex && msl_options.vertex_for_tessellation)
  						{
@@ -2351,7 +2938,7 @@ index 5f68dd06..6263f8db 100644
  						else if (msl_options.enable_base_index_zero)
  						{
  							statement("device ", to_name(ir.default_entry_point), "_", ib_var_ref, "& ", ib_var_ref,
-@@ -4571,6 +5318,19 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
+@@ -4571,6 +5363,19 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
  	{
  		bool strip_array = (is_tesc_shader() || (is_tese_shader() && storage == StorageClassInput)) && !patch;
  
@@ -2371,7 +2958,7 @@ index 5f68dd06..6263f8db 100644
  		// Fixing up flattened stores in TESC is impossible since the memory is group shared either via
  		// device (not masked) or threadgroup (masked) storage classes and it's race condition city.
  		meta.strip_array = strip_array;
-@@ -4584,6 +5344,12 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
+@@ -4584,6 +5389,12 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
  	{
  		// For tessellation inputs, add all outputs from the previous stage to ensure
  		// the struct containing them is the correct size and layout.
@@ -2384,7 +2971,7 @@ index 5f68dd06..6263f8db 100644
  		for (auto &input : inputs_by_location)
  		{
  			if (location_inputs_in_use.count(input.first.location) != 0)
-@@ -4748,8 +5514,32 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
+@@ -4748,8 +5559,32 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
  			set_member_decoration(ib_type.self, ib_mbr_idx, DecorationSample);
  	}
  
@@ -2419,7 +3006,7 @@ index 5f68dd06..6263f8db 100644
  	member_sorter.sort();
  
  	// The member indices were saved to the original variables, but after the members
-@@ -4876,45 +5666,453 @@ uint32_t CompilerMSL::add_meshlet_block(bool per_primitive)
+@@ -4876,22 +5711,430 @@ uint32_t CompilerMSL::add_meshlet_block(bool per_primitive)
  	return next_id;
  }
  
@@ -2448,7 +3035,9 @@ index 5f68dd06..6263f8db 100644
  {
 -	auto &type = get<SPIRType>(type_id);
 -	auto &pointee_type = get_pointee_type(type);
--
++	if (!stage_in_var_id)
++		return;
+ 
 -	if ((builtin == BuiltInSampleMask && is_array(pointee_type)) ||
 -	    ((builtin == BuiltInLayer || builtin == BuiltInViewportIndex || builtin == BuiltInFragStencilRefEXT) &&
 -	     pointee_type.basetype != SPIRType::UInt))
@@ -2457,26 +3046,8 @@ index 5f68dd06..6263f8db 100644
 -		uint32_t base_type_id = next_id++;
 -		auto &base_type = set<SPIRType>(base_type_id, OpTypeInt);
 -		base_type.basetype = SPIRType::UInt;
--		base_type.width = 32;
--
--		if (!is_pointer(type))
--			return base_type_id;
-+	if (!stage_in_var_id)
-+		return;
- 
--		uint32_t ptr_type_id = next_id++;
--		auto &ptr_type = set<SPIRType>(ptr_type_id, base_type);
--		ptr_type.op = OpTypePointer;
--		ptr_type.pointer = true;
--		ptr_type.pointer_depth++;
--		ptr_type.storage = type.storage;
--		ptr_type.parent_type = base_type_id;
--		return ptr_type_id;
--	}
 +	auto &ib_type = get_stage_in_struct_type();
- 
--	return type_id;
--}
++
 +	auto has_member_with_builtin = [&](BuiltIn b) {
 +		for (uint32_t i = 0; i < uint32_t(ib_type.member_types.size()); ++i)
 +		{
@@ -2486,12 +3057,7 @@ index 5f68dd06..6263f8db 100644
 +		}
 +		return false;
 +	};
- 
--// Ensure that the type is compatible with the shader input.
--// If it is, simply return the given type ID.
--// Otherwise, create a new type, and return its ID.
--uint32_t CompilerMSL::ensure_correct_input_type(uint32_t type_id, uint32_t location, uint32_t component, uint32_t num_components, bool strip_array)
--{
++
 +	// Find the GS's input gl_PerVertex block in IR — it's a Block-decorated
 +	// struct that's the element type of an Input-storage-class array
 +	// variable (gl_in). Iterate Input variables, peel pointer + array,
@@ -2882,33 +3448,10 @@ index 5f68dd06..6263f8db 100644
 +		uint32_t base_type_id = next_id++;
 +		auto &base_type = set<SPIRType>(base_type_id, OpTypeInt);
 +		base_type.basetype = SPIRType::UInt;
-+		base_type.width = 32;
-+
-+		if (!is_pointer(type))
-+			return base_type_id;
-+
-+		uint32_t ptr_type_id = next_id++;
-+		auto &ptr_type = set<SPIRType>(ptr_type_id, base_type);
-+		ptr_type.op = OpTypePointer;
-+		ptr_type.pointer = true;
-+		ptr_type.pointer_depth++;
-+		ptr_type.storage = type.storage;
-+		ptr_type.parent_type = base_type_id;
-+		return ptr_type_id;
-+	}
-+
-+	return type_id;
-+}
-+
-+// Ensure that the type is compatible with the shader input.
-+// If it is, simply return the given type ID.
-+// Otherwise, create a new type, and return its ID.
-+uint32_t CompilerMSL::ensure_correct_input_type(uint32_t type_id, uint32_t location, uint32_t component, uint32_t num_components, bool strip_array)
-+{
- 	auto &type = get<SPIRType>(type_id);
+ 		base_type.width = 32;
  
- 	uint32_t max_array_dimensions = strip_array ? 1 : 0;
-@@ -5265,15 +6463,23 @@ void CompilerMSL::ensure_member_packing_rules_msl(SPIRType &ib_type, uint32_t in
+ 		if (!is_pointer(type))
+@@ -5265,15 +6508,23 @@ void CompilerMSL::ensure_member_packing_rules_msl(SPIRType &ib_type, uint32_t in
  		uint32_t mbr_width_in_bytes = is_buff_ptr ? 8 : (mbr_type.width / 8);
  		uint32_t elems_per_stride = array_stride / mbr_width_in_bytes;
  
@@ -2935,7 +3478,7 @@ index 5f68dd06..6263f8db 100644
  			else
  				SPIRV_CROSS_THROW("Unexpected type in std140 wide array resolve.");
  		}
-@@ -5307,16 +6513,24 @@ void CompilerMSL::ensure_member_packing_rules_msl(SPIRType &ib_type, uint32_t in
+@@ -5307,16 +6558,24 @@ void CompilerMSL::ensure_member_packing_rules_msl(SPIRType &ib_type, uint32_t in
  
  		uint32_t elems_per_stride = matrix_stride / (mbr_type.width / 8);
  
@@ -2964,7 +3507,7 @@ index 5f68dd06..6263f8db 100644
  		}
  
  		bool row_major = has_member_decoration(ib_type.self, index, DecorationRowMajor);
-@@ -5765,6 +6979,1517 @@ string CompilerMSL::unpack_expression_type(string expr_str, const SPIRType &type
+@@ -5765,6 +7024,1517 @@ string CompilerMSL::unpack_expression_type(string expr_str, const SPIRType &type
  	}
  }
  
@@ -4482,7 +5025,7 @@ index 5f68dd06..6263f8db 100644
  // Emits the file header info
  void CompilerMSL::emit_header()
  {
-@@ -5820,6 +8545,9 @@ void CompilerMSL::emit_header()
+@@ -5820,6 +8590,9 @@ void CompilerMSL::emit_header()
  	statement("using namespace metal;");
  	statement("");
  
@@ -4492,7 +5035,7 @@ index 5f68dd06..6263f8db 100644
  	for (auto &td : typedef_lines)
  		statement(td);
  
-@@ -6065,11 +8793,15 @@ void CompilerMSL::emit_custom_functions()
+@@ -6065,11 +8838,15 @@ void CompilerMSL::emit_custom_functions()
  	}
  
  	if (spv_function_implementations.count(SPVFuncImplGatherSwizzle) ||
@@ -4509,7 +5052,23 @@ index 5f68dd06..6263f8db 100644
  	if (spv_function_implementations.count(SPVFuncImplGatherCompareSwizzle) ||
  	    spv_function_implementations.count(SPVFuncImplGatherCompareConstOffsets))
  	{
-@@ -6159,6 +8891,25 @@ void CompilerMSL::emit_custom_functions()
+@@ -6083,6 +8860,15 @@ void CompilerMSL::emit_custom_functions()
+ 		spv_function_implementations.insert(SPVFuncImplGetSwizzle);
+ 	}
+ 
++	// The relative shuffles read the lane they compute through spvSubgroupShuffle.
++	if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options) &&
++	    (spv_function_implementations.count(SPVFuncImplSubgroupShuffleXor) ||
++	     spv_function_implementations.count(SPVFuncImplSubgroupShuffleUp) ||
++	     spv_function_implementations.count(SPVFuncImplSubgroupShuffleDown)))
++	{
++		spv_function_implementations.insert(SPVFuncImplSubgroupShuffle);
++	}
++
+ 	for (const auto &spv_func : spv_function_implementations)
+ 	{
+ 		switch (spv_func)
+@@ -6159,6 +8945,25 @@ void CompilerMSL::emit_custom_functions()
  			statement("");
  			break;
  
@@ -4535,7 +5094,7 @@ index 5f68dd06..6263f8db 100644
  		case SPVFuncImplSSign:
  			statement("// Implementation of the GLSL sign() function for integer types");
  			statement("template<typename T, typename E = typename enable_if<is_integral<T>::value>::type>");
-@@ -6329,7 +9080,7 @@ void CompilerMSL::emit_custom_functions()
+@@ -6329,7 +9134,7 @@ void CompilerMSL::emit_custom_functions()
  			break;
  		}
  
@@ -4544,7 +5103,7 @@ index 5f68dd06..6263f8db 100644
  		case SPVFuncImplImage2DAtomicCoords:
  		{
  			if (msl_options.supports_msl_version(1, 2))
-@@ -6347,10 +9098,13 @@ void CompilerMSL::emit_custom_functions()
+@@ -6347,10 +9152,13 @@ void CompilerMSL::emit_custom_functions()
  				statement("constant uint spvLinearTextureAlignment = ", msl_options.r32ui_linear_texture_alignment,
  				          ";");
  			}
@@ -4561,16 +5120,25 @@ index 5f68dd06..6263f8db 100644
  			statement("");
  			break;
  		}
-@@ -6848,6 +9602,60 @@ void CompilerMSL::emit_custom_functions()
+@@ -6848,20 +9656,74 @@ void CompilerMSL::emit_custom_functions()
  			}
  			break;
  
+-		case SPVFuncImplSubgroupBroadcast:
+-			// Metal doesn't allow broadcasting boolean values directly, but we can work around that by broadcasting
+-			// them as integers.
+-			statement("template<typename T>");
+-			statement("inline T spvSubgroupBroadcast(T value, ushort lane)");
 +		case SPVFuncImplGatherRect:
 +			statement("// Wrapper function that gathers from GL rectangle textures using unnormalized pixel coordinates.");
 +			statement("template<typename Tex>");
 +			statement("inline spvGatherReturn<Tex, float2> spvGatherRect(Tex t, "
 +			          "float2 coord, int2 offset, component c) METAL_CONST_ARG(c)");
-+			begin_scope();
+ 			begin_scope();
+-			if (msl_options.use_quadgroup_operation())
+-				statement("return quad_broadcast(value, lane);");
+-			else
+-				statement("return simd_broadcast(value, lane);");
 +			statement("int2 base = int2(floor(coord - 0.5)) + offset;");
 +			statement("int2 max_coord = int2(int(t.get_width()), int(t.get_height())) - int2(1);");
 +			statement("auto p00 = t.read(uint2(clamp(base + int2(0, 0), int2(0), max_coord)));");
@@ -4590,8 +5158,10 @@ index 5f68dd06..6263f8db 100644
 +			statement("case component::w:");
 +			statement("    return spvGatherReturn<Tex, float2>(p01.w, p11.w, p10.w, p00.w);");
 +			end_scope();
-+			end_scope();
-+			statement("");
+ 			end_scope();
+ 			statement("");
+-			statement("template<>");
+-			statement("inline bool spvSubgroupBroadcast(bool value, ushort lane)");
 +			break;
 +
 +		case SPVFuncImplGatherRectCompare:
@@ -4619,10 +5189,89 @@ index 5f68dd06..6263f8db 100644
 +			statement("");
 +			break;
 +
- 		case SPVFuncImplSubgroupBroadcast:
- 			// Metal doesn't allow broadcasting boolean values directly, but we can work around that by broadcasting
- 			// them as integers.
-@@ -8235,6 +11043,15 @@ void CompilerMSL::emit_custom_functions()
++		case SPVFuncImplSubgroupBroadcast:
++			// Metal doesn't allow broadcasting boolean values directly, but we can work around that by broadcasting
++			// them as integers.
++			statement("template<typename T>");
++			statement("inline T spvSubgroupBroadcast(T value, ushort lane)");
++			begin_scope();
++			if (msl_options.use_quadgroup_operation())
++				statement("return quad_broadcast(value, lane);");
++			else
++				statement("return simd_broadcast(value, lane);");
++			end_scope();
++			statement("");
++			statement("template<>");
++			statement("inline bool spvSubgroupBroadcast(bool value, ushort lane)");
+ 			begin_scope();
+ 			if (msl_options.use_quadgroup_operation())
+ 				statement("return !!quad_broadcast((ushort)value, lane);");
+@@ -7132,6 +9994,22 @@ void CompilerMSL::emit_custom_functions()
+ 			break;
+ 
+ 		case SPVFuncImplSubgroupShuffleXor:
++			if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options))
++			{
++				// Metal's simd_shuffle_xor() takes one mask for the whole SIMD-group,
++				// while SPIR-V lets every invocation pass its own. Read the lane the
++				// caller's mask names through the shuffle that takes a lane index per
++				// invocation. A lane outside the group, where the result is
++				// undefined, reads the caller's own value.
++				statement("template<typename T>");
++				statement("inline T spvSubgroupShuffleXor(T value, uint mask, uint lane, uint size)");
++				begin_scope();
++				statement("uint source = lane ^ mask;");
++				statement("return spvSubgroupShuffle(value, ushort(source < size ? source : lane));");
++				end_scope();
++				statement("");
++				break;
++			}
+ 			statement("template<typename T>");
+ 			statement("inline T spvSubgroupShuffleXor(T value, ushort mask)");
+ 			begin_scope();
+@@ -7162,6 +10040,20 @@ void CompilerMSL::emit_custom_functions()
+ 			break;
+ 
+ 		case SPVFuncImplSubgroupShuffleUp:
++			if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options))
++			{
++				// As for ShuffleXor, the delta may differ between invocations. Read
++				// lane (caller - delta) through the shuffle that takes a lane index
++				// per invocation; a delta larger than the caller's lane, where the
++				// result is undefined, reads the caller's own value.
++				statement("template<typename T>");
++				statement("inline T spvSubgroupShuffleUp(T value, uint delta, uint lane)");
++				begin_scope();
++				statement("return spvSubgroupShuffle(value, ushort(delta <= lane ? lane - delta : lane));");
++				end_scope();
++				statement("");
++				break;
++			}
+ 			statement("template<typename T>");
+ 			statement("inline T spvSubgroupShuffleUp(T value, ushort delta)");
+ 			begin_scope();
+@@ -7192,6 +10084,20 @@ void CompilerMSL::emit_custom_functions()
+ 			break;
+ 
+ 		case SPVFuncImplSubgroupShuffleDown:
++			if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options))
++			{
++				// As for ShuffleXor, the delta may differ between invocations. Read
++				// lane (caller + delta) through the shuffle that takes a lane index
++				// per invocation; a lane at or past the end of the group, where the
++				// result is undefined, reads the caller's own value.
++				statement("template<typename T>");
++				statement("inline T spvSubgroupShuffleDown(T value, uint delta, uint lane, uint size)");
++				begin_scope();
++				statement("return spvSubgroupShuffle(value, ushort(delta < size - lane ? lane + delta : lane));");
++				end_scope();
++				statement("");
++				break;
++			}
+ 			statement("template<typename T>");
+ 			statement("inline T spvSubgroupShuffleDown(T value, ushort delta)");
+ 			begin_scope();
+@@ -8235,6 +11141,15 @@ void CompilerMSL::emit_custom_functions()
  			statement("");
  			break;
  
@@ -4638,7 +5287,7 @@ index 5f68dd06..6263f8db 100644
  		case SPVFuncImplPaddedArrayElement:
  			// .data is used in access chain.
  			statement("template <typename T, int stride>");
-@@ -8419,21 +11236,48 @@ void CompilerMSL::emit_resources()
+@@ -8419,21 +11334,48 @@ void CompilerMSL::emit_resources()
  	emit_interface_block(stage_in_var_id);
  	emit_interface_block(patch_stage_in_var_id);
  
@@ -4695,7 +5344,7 @@ index 5f68dd06..6263f8db 100644
  		statement("");
  	}
  }
-@@ -9510,10 +12354,30 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9510,10 +12452,30 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  			}
  			else
  			{
@@ -4730,7 +5379,7 @@ index 5f68dd06..6263f8db 100644
  			}
  		}
  		break;
-@@ -9526,7 +12390,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9526,7 +12488,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  
  	case OpLogicalEqual:
  	case OpFOrdEqual:
@@ -4742,7 +5391,7 @@ index 5f68dd06..6263f8db 100644
  		break;
  
  	case OpINotEqual:
-@@ -9535,11 +12402,25 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9535,11 +12500,25 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  
  	case OpLogicalNotEqual:
  	case OpFOrdNotEqual:
@@ -4773,7 +5422,7 @@ index 5f68dd06..6263f8db 100644
  		break;
  
  	case OpUGreaterThan:
-@@ -9551,7 +12432,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9551,7 +12530,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  
  	case OpFOrdGreaterThan:
@@ -4785,7 +5434,7 @@ index 5f68dd06..6263f8db 100644
  		break;
  
  	case OpUGreaterThanEqual:
-@@ -9563,7 +12447,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9563,7 +12545,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  
  	case OpFOrdGreaterThanEqual:
@@ -4797,7 +5446,7 @@ index 5f68dd06..6263f8db 100644
  		break;
  
  	case OpULessThan:
-@@ -9575,7 +12462,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9575,7 +12560,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  
  	case OpFOrdLessThan:
@@ -4809,7 +5458,7 @@ index 5f68dd06..6263f8db 100644
  		break;
  
  	case OpULessThanEqual:
-@@ -9587,33 +12477,54 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9587,33 +12575,54 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  
  	case OpFOrdLessThanEqual:
@@ -4871,7 +5520,7 @@ index 5f68dd06..6263f8db 100644
  		break;
  
  	// Pointer math
-@@ -9629,6 +12540,90 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9629,6 +12638,90 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		MSL_PTR_BOP(-);
  		break;
  
@@ -4962,7 +5611,7 @@ index 5f68dd06..6263f8db 100644
  	// Derivatives
  	case OpDPdx:
  	case OpDPdxFine:
-@@ -9693,28 +12688,59 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9693,28 +12786,59 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  
  	case OpFMul:
@@ -5026,7 +5675,7 @@ index 5f68dd06..6263f8db 100644
  		break;
  
  	// Atomics
-@@ -9830,8 +12856,14 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9830,8 +12954,14 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  	// Reads == Fetches in Metal
  	case OpImageRead:
  	{
@@ -5042,7 +5691,7 @@ index 5f68dd06..6263f8db 100644
  		auto &type = expression_type(img_id);
  		auto *p_var = maybe_get_backing_variable(img_id);
  		if (type.image.dim != DimSubpassData)
-@@ -9852,11 +12884,187 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9852,11 +12982,187 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  			statement("spvImageFence(", to_expression(img_id), ");");
  		}
  
@@ -5231,7 +5880,7 @@ index 5f68dd06..6263f8db 100644
  	case OpImageTexelPointer:
  	{
  		// When using the pointer, we need to know which variable it is actually loaded from.
-@@ -9867,11 +13075,76 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9867,11 +13173,76 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  			uint32_t id = ops[1];
  
  			std::string coord = to_expression(ops[3]);
@@ -5310,7 +5959,7 @@ index 5f68dd06..6263f8db 100644
  
  			auto &e = set<SPIRExpression>(id, join(to_expression(ops[2]), "_atomic[", coord, "]"), result_type, true);
  			e.loaded_from = var ? var->self : ID(0);
-@@ -9955,9 +13228,75 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9955,9 +13326,75 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		string expr;
  		if (needs_frag_discard_checks())
  			expr = join("(", builtin_to_glsl(BuiltInHelperInvocation, StorageClassInput), " ? ((void)0) : ");
@@ -5389,7 +6038,7 @@ index 5f68dd06..6263f8db 100644
  		if (needs_frag_discard_checks())
  			expr += ")";
  		statement(expr, ";");
-@@ -9995,9 +13334,17 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9995,9 +13432,17 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		}
  
  		string expr = type_to_glsl(rslt_type) + "(";
@@ -5410,7 +6059,7 @@ index 5f68dd06..6263f8db 100644
  			expr += ", " + img_exp + ".get_height(" + lod + ")";
  
  		if (img_dim == Dim3D)
-@@ -10085,6 +13432,32 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10085,6 +13530,32 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		MSL_ImgQry(samples);
  		break;
  
@@ -5443,7 +6092,7 @@ index 5f68dd06..6263f8db 100644
  	case OpImage:
  	{
  		uint32_t result_type = ops[0];
-@@ -10143,6 +13516,63 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10143,6 +13614,63 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		if (is_out_of_bounds_tessellation_level(ops[0]))
  			break;
  
@@ -5507,7 +6156,7 @@ index 5f68dd06..6263f8db 100644
  		if (needs_frag_discard_checks() &&
  		    (type.storage == StorageClassStorageBuffer || type.storage == StorageClassUniform))
  		{
-@@ -10166,6 +13596,93 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10166,6 +13694,93 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		if (has_decoration(ops[0], DecorationBuiltIn) && get_decoration(ops[0], DecorationBuiltIn) == BuiltInPointSize)
  			writes_to_point_size = true;
  
@@ -5601,7 +6250,7 @@ index 5f68dd06..6263f8db 100644
  		break;
  	}
  
-@@ -10210,6 +13727,12 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10210,6 +13825,12 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  	case OpVectorTimesMatrix:
  	case OpMatrixTimesVector:
  	{
@@ -5614,7 +6263,7 @@ index 5f68dd06..6263f8db 100644
  		if (!msl_options.invariant_float_math && !has_legacy_nocontract(ops[0], ops[1]))
  		{
  			CompilerGLSL::emit_instruction(instruction);
-@@ -10252,6 +13775,12 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10252,6 +13873,12 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  
  	case OpMatrixTimesMatrix:
  	{
@@ -5627,7 +6276,7 @@ index 5f68dd06..6263f8db 100644
  		if (!msl_options.invariant_float_math && !has_legacy_nocontract(ops[0], ops[1]))
  		{
  			CompilerGLSL::emit_instruction(instruction);
-@@ -10389,24 +13918,31 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10389,24 +14016,31 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  
  	case OpIMul32x16INTEL:
@@ -5671,7 +6320,7 @@ index 5f68dd06..6263f8db 100644
  		inherit_expression_dependencies(id, a);
  		inherit_expression_dependencies(id, b);
  		break;
-@@ -10704,6 +14240,50 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10704,6 +14338,50 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  	}
  
@@ -5722,7 +6371,7 @@ index 5f68dd06..6263f8db 100644
  	case OpAssumeTrueKHR:
  	{
  		auto condition = ops[0];
-@@ -10969,8 +14549,448 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10969,8 +14647,448 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  
  void CompilerMSL::emit_texture_op(const Instruction &i, bool sparse)
  {
@@ -6172,7 +6821,7 @@ index 5f68dd06..6263f8db 100644
  
  	if (msl_options.use_framebuffer_fetch_subpasses)
  	{
-@@ -11385,6 +15405,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11385,6 +15503,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  
  	bool is_atomic_compare_exchange_strong = op1_is_pointer && op1;
  
@@ -6185,7 +6834,7 @@ index 5f68dd06..6263f8db 100644
  	bool check_discard = opcode != OpAtomicLoad && needs_frag_discard_checks() &&
  	                     ptr_type.storage != StorageClassWorkgroup;
  
-@@ -11533,7 +15559,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11533,7 +15657,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  		exp += ", &";
  		exp += to_name(vec4_temporary_id ? vec4_temporary_id : result_id);
  		exp += ", ";
@@ -6199,7 +6848,7 @@ index 5f68dd06..6263f8db 100644
  
  		if (!use_native_image_atomic)
  		{
-@@ -11557,6 +15588,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11557,6 +15686,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  				emit_uninitialized_temporary_expression(vec4_temporary_id + 1, vec4_temporary_id);
  		}
  
@@ -6212,7 +6861,7 @@ index 5f68dd06..6263f8db 100644
  		statement("do");
  		begin_scope();
  
-@@ -11566,10 +15603,17 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11566,10 +15701,17 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  		else
  			scalar_expression = to_expression(result_id);
  
@@ -6232,7 +6881,7 @@ index 5f68dd06..6263f8db 100644
  
  		// Vulkan: (section 9.29: ...  and values returned by atomic instructions in helper invocations are undefined)
  		if (check_discard)
-@@ -11591,11 +15635,30 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11591,11 +15733,30 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  			if (op1_is_literal)
  				exp += to_string(op1);
  			else
@@ -6265,7 +6914,7 @@ index 5f68dd06..6263f8db 100644
  
  		if (!use_native_image_atomic)
  		{
-@@ -11624,8 +15687,13 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11624,8 +15785,13 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  		if (expected_type != type.basetype)
  			exp = bitcast_expression(type, expected_type, exp);
  
@@ -6279,7 +6928,7 @@ index 5f68dd06..6263f8db 100644
  		else
  			statement(exp, ";");
  	}
-@@ -11633,6 +15701,19 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11633,6 +15799,19 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  	flush_all_atomic_capable_variables();
  }
  
@@ -6299,13 +6948,10 @@ index 5f68dd06..6263f8db 100644
  // Metal only supports relaxed memory order for now
  const char *CompilerMSL::get_memory_order(uint32_t)
  {
-@@ -11652,7 +15733,77 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -11654,6 +15833,76 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  
- 	op = get_remapped_glsl_op(op);
+ 	auto &restype = get<SPIRType>(result_type);
  
--	auto &restype = get<SPIRType>(result_type);
-+	auto &restype = get<SPIRType>(result_type);
-+
 +	if (msl_options.appgl_fp64_emulation)
 +	{
 +		if (op == GLSLstd450PackDouble2x32 && appgl_fp64_emulation_enabled_for_type(restype))
@@ -6375,10 +7021,11 @@ index 5f68dd06..6263f8db 100644
 +			}
 +		}
 +	}
- 
++
  	// Only precise:: preserves NaN in trancendentals (supposedly, cannot find documentation for this).
  	const auto drop_nan_inf = FPFastMathModeNotInfMask | FPFastMathModeNotNaNMask;
-@@ -11730,6 +15881,10 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+ 	bool preserve_nan = (get_fp_fast_math_flags_for_op(result_type, id) & drop_nan_inf) != drop_nan_inf;
+@@ -11730,6 +15979,10 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  		else
  			emit_unary_func_op(result_type, id, args[0], "precise::tanh");
  		break;
@@ -6389,7 +7036,7 @@ index 5f68dd06..6263f8db 100644
  	case GLSLstd450Atan2:
  		if (restype.basetype == SPIRType::Half)
  		{
-@@ -11947,11 +16102,19 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -11947,11 +16200,19 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  				component = join(".", index_to_swizzle(c->scalar()));
  		}
  		// Like Direct3D, Metal puts the (0, 0) at the upper-left corner, not the center as SPIR-V and GLSL do.
@@ -6412,7 +7059,7 @@ index 5f68dd06..6263f8db 100644
  		        should_forward(args[0]) && should_forward(args[1]));
  		break;
  	}
-@@ -12290,6 +16453,23 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
+@@ -12290,6 +16551,23 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
  		is_dynamic_img_sampler = has_extended_decoration(var->self, SPIRVCrossDecorationDynamicImageSampler);
  	}
  
@@ -6436,7 +7083,7 @@ index 5f68dd06..6263f8db 100644
  	// Special-case gather. We have to alter the component being looked up in the swizzle case.
  	if (msl_options.swizzle_texture_samples && args.base.is_gather && !is_dynamic_img_sampler &&
  	    (!constexpr_sampler || !constexpr_sampler->ycbcr_conversion_enable))
-@@ -12420,13 +16600,17 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
+@@ -12420,13 +16698,17 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
  	{
  		fname = to_expression(combined ? combined->image : img) + ".";
  
@@ -6458,7 +7105,7 @@ index 5f68dd06..6263f8db 100644
  
  		if (args.has_dref)
  			fname += "_compare";
-@@ -12470,18 +16654,31 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12470,18 +16752,31 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  
  	string farg_str;
  	bool forward = true;
@@ -6492,7 +7139,7 @@ index 5f68dd06..6263f8db 100644
  		         msl_options.swizzle_texture_samples && args.base.is_gather)
  		{
  			auto *combined = maybe_get<SPIRCombinedImageSampler>(img);
-@@ -12489,18 +16686,18 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12489,18 +16784,18 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  		}
  
  		// Gathers with constant offsets call a special function, so include the texture.
@@ -6514,7 +7161,7 @@ index 5f68dd06..6263f8db 100644
  		    msl_options.swizzle_texture_samples && args.base.is_gather)
  		{
  			// Add the swizzle constant from the swizzle buffer.
-@@ -12509,14 +16706,14 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12509,14 +16804,14 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  		}
  
  		// Const offsets gather puts the const offsets before the other args.
@@ -6531,7 +7178,7 @@ index 5f68dd06..6263f8db 100644
  		{
  			forward = forward && should_forward(args.component);
  			farg_str += ", " + to_component_argument(args.component);
-@@ -12604,6 +16801,21 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12604,6 +16899,21 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  		alt_coord_component = 2;
  		break;
  
@@ -6553,7 +7200,7 @@ index 5f68dd06..6263f8db 100644
  	case Dim3D:
  		if (coord_type.vecsize > 3)
  			tex_coords = enclose_expression(tex_coords) + ".xyz";
-@@ -12761,8 +16973,16 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12761,8 +17071,16 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  			// We will detect a compile-time constant 0 value for gradient and promote that to level(0) on MSL.
  			bool constant_zero_x = !grad_x || expression_is_constant_null(grad_x);
  			bool constant_zero_y = !grad_y || expression_is_constant_null(grad_y);
@@ -6572,7 +7219,7 @@ index 5f68dd06..6263f8db 100644
  			{
  				lod = 0;
  				grad_x = 0;
-@@ -12794,20 +17014,35 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12794,20 +17112,35 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  
  	// LOD Options
  	// Metal does not support LOD for 1D textures.
@@ -6610,7 +7257,7 @@ index 5f68dd06..6263f8db 100644
  		else if (msl_options.sample_dref_lod_array_as_grad && args.dref && imgtype.image.arrayed)
  		{
  			if (msl_options.is_macos() && !msl_options.supports_msl_version(2, 3))
-@@ -12880,7 +17115,10 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12880,7 +17213,10 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  	}
  
  	// Metal does not support LOD for 1D textures.
@@ -6622,7 +7269,7 @@ index 5f68dd06..6263f8db 100644
  	{
  		forward = forward && should_forward(grad_x);
  		forward = forward && should_forward(grad_y);
-@@ -12950,6 +17188,7 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12950,6 +17286,7 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  			break;
  
  		case Dim2D:
@@ -6630,7 +7277,7 @@ index 5f68dd06..6263f8db 100644
  			if (offset_type->vecsize > 2)
  				offset_expr = enclose_expression(offset_expr) + ".xy";
  
-@@ -12971,10 +17210,10 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12971,10 +17308,10 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  	if (args.component && !args.has_array_offsets)
  	{
  		// If 2D has gather component, ensure it also has an offset arg
@@ -6643,7 +7290,7 @@ index 5f68dd06..6263f8db 100644
  		{
  			forward = forward && should_forward(args.component);
  
-@@ -13596,6 +17835,11 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -13596,6 +17933,11 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
  
  	SPIRType row_major_physical_type { OpTypeMatrix };
  	const SPIRType *declared_type = &physical_type;
@@ -6655,7 +7302,7 @@ index 5f68dd06..6263f8db 100644
  
  	// If a struct is being declared with physical layout,
  	// do not use array<T> wrappers.
-@@ -13695,9 +17939,14 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -13695,9 +18037,14 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
  		BuiltIn builtin = BuiltInMax;
  		if (is_member_builtin(type, index, &builtin))
  		{
@@ -6672,7 +7319,7 @@ index 5f68dd06..6263f8db 100644
  				is_using_builtin_array = false;
  				return "";
  			}
-@@ -13705,7 +17954,8 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -13705,7 +18052,8 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
  			SPIRType metallic_type = *declared_type;
  			if (builtin == BuiltInCullPrimitiveEXT)
  				metallic_type.basetype = SPIRType::Boolean;
@@ -6682,7 +7329,7 @@ index 5f68dd06..6263f8db 100644
  				metallic_type.basetype = SPIRType::UInt;
  
  			is_using_builtin_array = true;
-@@ -13750,13 +18000,22 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -13750,13 +18098,22 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
  		orig_type.columns = 1;
  		decl_type = type_to_glsl(orig_type, orig_id, true);
  
@@ -6706,7 +7353,7 @@ index 5f68dd06..6263f8db 100644
  
  	if (physical_type.basetype == SPIRType::Struct &&
  	    has_decoration(physical_type.self, DecorationArrayStride) &&
-@@ -13803,8 +18062,20 @@ void CompilerMSL::emit_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -13803,8 +18160,20 @@ void CompilerMSL::emit_struct_member(const SPIRType &type, uint32_t member_type_
  	{
  		if (!has_active_builtin(builtin, StorageClassOutput) && !has_active_builtin(builtin, StorageClassInput))
  		{
@@ -6729,7 +7376,7 @@ index 5f68dd06..6263f8db 100644
  		}
  	}
  
-@@ -13868,7 +18139,13 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
+@@ -13868,7 +18237,13 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
  			return string(" [[attribute(") + convert_to_string(locn) + ")]]";
  	}
  
@@ -6744,7 +7391,7 @@ index 5f68dd06..6263f8db 100644
  	                                 (execution.model == ExecutionModelVertex && !msl_options.vertex_for_tessellation);
  
  	// Vertex, mesh and tessellation evaluation function outputs
-@@ -13927,6 +18204,19 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
+@@ -13927,6 +18302,19 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
  		return "";
  	}
  
@@ -6764,7 +7411,7 @@ index 5f68dd06..6263f8db 100644
  	// Tessellation control function inputs
  	if (is_tesc_shader() && type.storage == StorageClassInput)
  	{
-@@ -14032,6 +18322,7 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
+@@ -14032,6 +18420,7 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
  			case BuiltInLayer:
  			case BuiltInBaryCoordKHR:
  			case BuiltInBaryCoordNoPerspKHR:
@@ -6772,7 +7419,7 @@ index 5f68dd06..6263f8db 100644
  				quals = builtin_qualifier(builtin);
  				break;
  
-@@ -14327,6 +18618,12 @@ bool CompilerMSL::entry_point_returns_stage_output() const
+@@ -14327,6 +18716,12 @@ bool CompilerMSL::entry_point_returns_stage_output() const
  {
  	if (get_execution_model() == ExecutionModelVertex && msl_options.vertex_for_tessellation)
  		return false;
@@ -6785,7 +7432,7 @@ index 5f68dd06..6263f8db 100644
  	bool ep_should_return_output = !get_is_rasterization_disabled();
  	return stage_out_var_id && ep_should_return_output;
  }
-@@ -14362,9 +18659,24 @@ string CompilerMSL::func_type_decl(SPIRType &type)
+@@ -14362,9 +18757,24 @@ string CompilerMSL::func_type_decl(SPIRType &type)
  	case ExecutionModelTessellationEvaluation:
  		if (!msl_options.supports_msl_version(1, 2))
  			SPIRV_CROSS_THROW("Tessellation requires Metal 1.2.");
@@ -6812,7 +7459,7 @@ index 5f68dd06..6263f8db 100644
  			entry_type = join("[[ patch(", is_tessellating_triangles() ? "triangle" : "quad", ") ]] vertex");
  		else
  			entry_type = join("[[ patch(", is_tessellating_triangles() ? "triangle" : "quad", ", ",
-@@ -14389,6 +18701,20 @@ string CompilerMSL::func_type_decl(SPIRType &type)
+@@ -14389,6 +18799,20 @@ string CompilerMSL::func_type_decl(SPIRType &type)
  	case ExecutionModelTaskEXT:
  		entry_type = "[[object]]";
  		break;
@@ -6833,7 +7480,7 @@ index 5f68dd06..6263f8db 100644
  	default:
  		entry_type = "unknown";
  		break;
-@@ -14409,7 +18735,17 @@ bool CompilerMSL::is_tese_shader() const
+@@ -14409,7 +18833,17 @@ bool CompilerMSL::is_tese_shader() const
  
  bool CompilerMSL::is_mesh_shader() const
  {
@@ -6852,7 +7499,7 @@ index 5f68dd06..6263f8db 100644
  }
  
  bool CompilerMSL::uses_explicit_early_fragment_test()
-@@ -14624,7 +18960,9 @@ string CompilerMSL::entry_point_arg_stage_in()
+@@ -14624,7 +19058,9 @@ string CompilerMSL::entry_point_arg_stage_in()
  	string decl;
  
  	if ((is_tesc_shader() && msl_options.multi_patch_workgroup) ||
@@ -6863,7 +7510,7 @@ index 5f68dd06..6263f8db 100644
  		return decl;
  
  	// Stage-in structure
-@@ -14650,6 +18988,24 @@ string CompilerMSL::entry_point_arg_stage_in()
+@@ -14650,6 +19086,24 @@ string CompilerMSL::entry_point_arg_stage_in()
  // and false for builtins that should be passed or calculated some other way.
  bool CompilerMSL::is_direct_input_builtin(BuiltIn bi_type)
  {
@@ -6888,7 +7535,7 @@ index 5f68dd06..6263f8db 100644
  	switch (bi_type)
  	{
  	// Vertex function in
-@@ -14679,6 +19035,7 @@ bool CompilerMSL::is_direct_input_builtin(BuiltIn bi_type)
+@@ -14679,6 +19133,7 @@ bool CompilerMSL::is_direct_input_builtin(BuiltIn bi_type)
  	case BuiltInHelperInvocation:
  	case BuiltInBaryCoordKHR:
  	case BuiltInBaryCoordNoPerspKHR:
@@ -6896,7 +7543,7 @@ index 5f68dd06..6263f8db 100644
  		return false;
  	case BuiltInViewIndex:
  		return get_execution_model() == ExecutionModelFragment && msl_options.multiview &&
-@@ -14798,7 +19155,14 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14798,7 +19253,14 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  			if (!ep_args.empty())
  				ep_args += ", ";
  
@@ -6912,7 +7559,7 @@ index 5f68dd06..6263f8db 100644
  		}
  	});
  
-@@ -14832,10 +19196,32 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14832,10 +19294,32 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  		{
  			if (!ep_args.empty())
  				ep_args += ", ";
@@ -6946,7 +7593,7 @@ index 5f68dd06..6263f8db 100644
  		if (is_tesc_shader())
  		{
  			if (!ep_args.empty())
-@@ -14852,6 +19238,25 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14852,6 +19336,25 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  			    join("device uint* spvIndirectParams [[buffer(", msl_options.indirect_params_buffer_index, ")]]");
  		}
  
@@ -6972,7 +7619,7 @@ index 5f68dd06..6263f8db 100644
  		if (get_execution_model() == ExecutionModelVertex && msl_options.vertex_for_tessellation &&
  		    (active_input_builtins.get(BuiltInVertexIndex) || active_input_builtins.get(BuiltInVertexId)) &&
  		    msl_options.vertex_index_type != Options::IndexType::None)
-@@ -14893,6 +19298,20 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14893,6 +19396,20 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  			ep_args += join("device ", get_tess_factor_struct_name(), "* ", tess_factor_buffer_var_name, " [[buffer(",
  			                convert_to_string(msl_options.shader_tess_factor_buffer_index), ")]]");
  
@@ -6993,7 +7640,7 @@ index 5f68dd06..6263f8db 100644
  			// Initializer for tess factors must be handled specially since it's never declared as a normal variable.
  			uint32_t outer_factor_initializer_id = 0;
  			uint32_t inner_factor_initializer_id = 0;
-@@ -14983,6 +19402,21 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14983,6 +19500,21 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  				ep_args += ", ";
  			ep_args += join("const device ", get_tess_factor_struct_name(), "* ", tess_factor_buffer_var_name,
  			                " [[buffer(", convert_to_string(msl_options.shader_tess_factor_buffer_index), ")]]");
@@ -7015,7 +7662,7 @@ index 5f68dd06..6263f8db 100644
  		}
  
  		if (stage_in_var_id)
-@@ -14996,6 +19430,26 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14996,6 +19528,26 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  
  	if (is_mesh_shader())
  	{
@@ -7042,7 +7689,7 @@ index 5f68dd06..6263f8db 100644
  		if (!ep_args.empty())
  			ep_args += ", ";
  		ep_args += join("spvMesh_t spvMesh");
-@@ -15300,9 +19754,8 @@ void CompilerMSL::entry_point_args_discrete_descriptors(string &ep_args)
+@@ -15300,9 +19852,8 @@ void CompilerMSL::entry_point_args_discrete_descriptors(string &ep_args)
  
  			if (!type.array.empty())
  			{
@@ -7054,7 +7701,7 @@ index 5f68dd06..6263f8db 100644
  				is_using_builtin_array = true;
  				uint32_t array_size = get_resource_array_size(type, var_id);
  				for (uint32_t i = 0; i < array_size; ++i)
-@@ -15437,14 +19890,370 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+@@ -15437,14 +19988,370 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
  			          " >= ", to_expression(builtin_stage_input_size_id), "))");
  			statement("    return;");
  		});
@@ -7429,7 +8076,7 @@ index 5f68dd06..6263f8db 100644
  	}
  
  	// Look for sampled images and buffer. Add hooks to set up the swizzle constants or array lengths.
-@@ -15565,6 +20374,21 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+@@ -15565,6 +20472,21 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
  			case BuiltInPrimitiveId:
  				// This is natively supported by fragment and tessellation evaluation shaders.
  				// In tessellation control shaders, this is direct-mapped without multi-patch workgroups.
@@ -7451,7 +8098,7 @@ index 5f68dd06..6263f8db 100644
  				if (!is_tesc_shader() || !msl_options.multi_patch_workgroup)
  					break;
  
-@@ -15579,10 +20403,33 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+@@ -15579,10 +20501,33 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
  				{
  					if (msl_options.raw_buffer_tese_input)
  					{
@@ -7487,7 +8134,7 @@ index 5f68dd06..6263f8db 100644
  						    });
  					}
  					else
-@@ -15603,6 +20450,27 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+@@ -15603,6 +20548,27 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
  				}
  				break;
  			case BuiltInTessCoord:
@@ -7515,7 +8162,7 @@ index 5f68dd06..6263f8db 100644
  				if (get_entry_point().flags.get(ExecutionModeQuads))
  				{
  					// The entry point will only have a float2 TessCoord variable.
-@@ -16687,6 +21555,61 @@ const std::unordered_set<std::string> &CompilerMSL::get_reserved_keyword_set()
+@@ -16687,6 +21653,61 @@ const std::unordered_set<std::string> &CompilerMSL::get_reserved_keyword_set()
  		"thread",
  		"threadgroup",
  		"signed",
@@ -7577,7 +8224,7 @@ index 5f68dd06..6263f8db 100644
  	};
  
  	return keywords;
-@@ -16949,6 +21872,7 @@ string CompilerMSL::to_qualifiers_glsl(uint32_t id)
+@@ -16949,6 +21970,7 @@ string CompilerMSL::to_qualifiers_glsl(uint32_t id)
  string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
  {
  	string type_name;
@@ -7585,7 +8232,7 @@ index 5f68dd06..6263f8db 100644
  
  	// Pointer?
  	if (is_pointer(type) || type_is_array_of_pointers(type))
-@@ -17154,7 +22078,13 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
+@@ -17154,7 +22176,13 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
  		type_name = "float";
  		break;
  	case SPIRType::Double:
@@ -7600,7 +8247,7 @@ index 5f68dd06..6263f8db 100644
  		break;
  	case SPIRType::BFloat16:
  		if (!msl_options.supports_msl_version(3, 1))
-@@ -17179,7 +22109,7 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
+@@ -17179,7 +22207,7 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
  	}
  
  	// Matrix?
@@ -7609,7 +8256,7 @@ index 5f68dd06..6263f8db 100644
  	{
  		auto *var = maybe_get_backing_variable(id);
  		if (var && var->basevariable)
-@@ -17200,7 +22130,7 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
+@@ -17200,7 +22228,7 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
  	}
  
  	// Vector or Matrix?
@@ -7618,7 +8265,7 @@ index 5f68dd06..6263f8db 100644
  		type_name += to_string(type.vecsize);
  
  	if (type.array.empty() || using_builtin_array())
-@@ -17274,6 +22204,33 @@ string CompilerMSL::constant_op_expression(const SPIRConstantOp &cop)
+@@ -17274,6 +22302,33 @@ string CompilerMSL::constant_op_expression(const SPIRConstantOp &cop)
  	}
  }
  
@@ -7652,7 +8299,7 @@ index 5f68dd06..6263f8db 100644
  bool CompilerMSL::variable_decl_is_remapped_storage(const SPIRVariable &variable, StorageClass storage) const
  {
  	if (variable.storage == storage)
-@@ -17338,12 +22295,15 @@ std::string CompilerMSL::sampler_type(const SPIRType &type, uint32_t id, bool me
+@@ -17338,12 +22393,15 @@ std::string CompilerMSL::sampler_type(const SPIRType &type, uint32_t id, bool me
  		if (!msl_options.supports_msl_version(2))
  			SPIRV_CROSS_THROW("MSL 2.0 or greater is required for arrays of samplers.");
  
@@ -7671,7 +8318,7 @@ index 5f68dd06..6263f8db 100644
  		uint32_t array_size = get_resource_array_size(type, id);
  
  		if (array_size == 0)
-@@ -17393,12 +22353,15 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -17393,12 +22451,15 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  				SPIRV_CROSS_THROW("MSL 2.0 or greater is required for arrays of textures.");
  		}
  
@@ -7690,7 +8337,7 @@ index 5f68dd06..6263f8db 100644
  		uint32_t array_size = get_resource_array_size(type, id);
  
  		if (array_size == 0)
-@@ -17433,6 +22396,7 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -17433,6 +22494,7 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  		{
  		case Dim1D:
  		case Dim2D:
@@ -7698,7 +8345,7 @@ index 5f68dd06..6263f8db 100644
  			if (img_type.dim == Dim1D && !msl_options.texture_1D_as_2D)
  			{
  				// Use a native Metal 1D texture
-@@ -17508,10 +22472,22 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -17508,10 +22570,22 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  			{
  				if (!msl_options.supports_msl_version(2, 1))
  					SPIRV_CROSS_THROW("Multisampled array textures are supported from 2.1.");
@@ -7723,7 +8370,7 @@ index 5f68dd06..6263f8db 100644
  			else if (img_type.arrayed || subpass_array)
  				img_type_name += "texture2d_array";
  			else
-@@ -17527,6 +22503,18 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -17527,6 +22601,18 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  			else
  				img_type_name += (img_type.arrayed ? "texture2d_array" : "texturecube");
  			break;
@@ -7742,7 +8389,7 @@ index 5f68dd06..6263f8db 100644
  		default:
  			img_type_name += "unknown_texture_type";
  			break;
-@@ -17573,6 +22561,25 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -17573,6 +22659,25 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  
  				img_type_name += "write";
  			}
@@ -7768,7 +8415,42 @@ index 5f68dd06..6263f8db 100644
  			else
  			{
  				has_access_qualifier = false;
-@@ -18222,6 +23229,17 @@ string CompilerMSL::builtin_to_glsl(BuiltIn builtin, StorageClass storage)
+@@ -17779,16 +22884,31 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+ 		emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffle");
+ 		break;
+ 
++	// Where the entry point has the lane index, the relative shuffles pass it
++	// (and the sub-group size) so that the helper computes the lane each
++	// invocation reads; see the helpers.
+ 	case OpGroupNonUniformShuffleXor:
+-		emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffleXor");
++		if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options))
++			emit_quaternary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], builtin_subgroup_invocation_id_id,
++			                        builtin_subgroup_size_id, "spvSubgroupShuffleXor");
++		else
++			emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffleXor");
+ 		break;
+ 
+ 	case OpGroupNonUniformShuffleUp:
+-		emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffleUp");
++		if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options))
++			emit_trinary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], builtin_subgroup_invocation_id_id,
++			                     "spvSubgroupShuffleUp");
++		else
++			emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffleUp");
+ 		break;
+ 
+ 	case OpGroupNonUniformShuffleDown:
+-		emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffleDown");
++		if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options))
++			emit_quaternary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], builtin_subgroup_invocation_id_id,
++			                        builtin_subgroup_size_id, "spvSubgroupShuffleDown");
++		else
++			emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffleDown");
+ 		break;
+ 
+ 	case OpGroupNonUniformRotateKHR:
+@@ -18222,6 +23342,17 @@ string CompilerMSL::builtin_to_glsl(BuiltIn builtin, StorageClass storage)
  			return stage_in_var_name + "." + CompilerGLSL::builtin_to_glsl(builtin, storage);
  		break;
  
@@ -7786,7 +8468,7 @@ index 5f68dd06..6263f8db 100644
  	case BuiltInTessLevelOuter:
  		if (is_tesc_shader() && storage != StorageClassInput && current_function &&
  		    (current_function->self == ir.default_entry_point))
-@@ -18479,6 +23497,22 @@ string CompilerMSL::builtin_qualifier(BuiltIn builtin)
+@@ -18479,6 +23610,22 @@ string CompilerMSL::builtin_qualifier(BuiltIn builtin)
  	case BuiltInCullPrimitiveEXT:
  		return "primitive_culled";
  
@@ -7809,7 +8491,7 @@ index 5f68dd06..6263f8db 100644
  	default:
  		return "unsupported-built-in";
  	}
-@@ -18603,6 +23637,13 @@ string CompilerMSL::builtin_type_decl(BuiltIn builtin, uint32_t id)
+@@ -18603,6 +23750,13 @@ string CompilerMSL::builtin_type_decl(BuiltIn builtin, uint32_t id)
  	case BuiltInPrimitiveTriangleIndicesEXT:
  		return "uint3";
  
@@ -7823,7 +8505,7 @@ index 5f68dd06..6263f8db 100644
  	default:
  		return "unsupported-built-in-type";
  	}
-@@ -18727,8 +23768,13 @@ uint32_t CompilerMSL::get_declared_type_matrix_stride_msl(TypeID type_id, const
+@@ -18727,8 +23881,13 @@ uint32_t CompilerMSL::get_declared_type_matrix_stride_msl(TypeID type_id, const
  	// Otherwise, MatrixStride == alignment, which is the size of the underlying vector type.
  	if (packed)
  		return (type.width / 8) * ((row_major && type.columns > 1) ? type.columns : type.vecsize);
@@ -7839,7 +8521,7 @@ index 5f68dd06..6263f8db 100644
  }
  
  uint32_t CompilerMSL::get_declared_struct_member_matrix_stride_msl(const SPIRType &type, uint32_t index) const
-@@ -18898,7 +23944,16 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
+@@ -18898,7 +24057,16 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
  		SPIRV_CROSS_THROW("Querying alignment of opaque object.");
  
  	case SPIRType::Double:
@@ -7857,7 +8539,7 @@ index 5f68dd06..6263f8db 100644
  
  	case SPIRType::Struct:
  	{
-@@ -18927,6 +23982,9 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
+@@ -18927,6 +24095,9 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
  		{
  			// This is the general rule for MSL. Size == alignment.
  			uint32_t vecsize = (row_major && type.columns > 1) ? type.columns : type.vecsize;
@@ -7867,7 +8549,7 @@ index 5f68dd06..6263f8db 100644
  			return (type.width / 8) * (vecsize == 3 ? 4 : vecsize);
  		}
  	}
-@@ -18961,6 +24019,138 @@ void CompilerMSL::analyze_sampled_image_usage()
+@@ -18961,6 +24132,138 @@ void CompilerMSL::analyze_sampled_image_usage()
  	}
  }
  
@@ -8006,7 +8688,7 @@ index 5f68dd06..6263f8db 100644
  void CompilerMSL::analyze_workgroup_variables()
  {
  	ir.for_each_typed_id<SPIRVariable>([&](uint32_t, SPIRVariable &var) {
-@@ -19075,7 +24265,7 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -19075,7 +24378,7 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  		check_resource_write(args[0]);
  		break;
  
@@ -8015,7 +8697,7 @@ index 5f68dd06..6263f8db 100644
  	case OpAtomicExchange:
  	case OpAtomicCompareExchange:
  	case OpAtomicCompareExchangeWeak:
-@@ -19100,13 +24290,17 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -19100,13 +24403,17 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  			self.atomic_image_vars_emulated.insert(it->second);
  		}
  		else
@@ -8033,7 +8715,30 @@ index 5f68dd06..6263f8db 100644
  		auto it = image_pointers_emulated.find(args[0]);
  		if (it != image_pointers_emulated.end())
  		{
-@@ -19384,8 +24578,12 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
+@@ -19156,6 +24463,22 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+ 		}
+ 		break;
+ 
++	case OpGroupNonUniformShuffleXor:
++	case OpGroupNonUniformShuffleDown:
++		// The source lane is computed from the caller's lane index and checked
++		// against the sub-group size (emit_subgroup_op).
++		if (msl_relative_shuffles_use_lane_index(self.get_execution_model(), self.msl_options))
++		{
++			needs_subgroup_invocation_id = true;
++			needs_subgroup_size = true;
++		}
++		break;
++
++	case OpGroupNonUniformShuffleUp:
++		if (msl_relative_shuffles_use_lane_index(self.get_execution_model(), self.msl_options))
++			needs_subgroup_invocation_id = true;
++		break;
++
+ 	case OpGroupNonUniformFAdd:
+ 	case OpGroupNonUniformFMul:
+ 	case OpGroupNonUniformFMin:
+@@ -19384,8 +24707,12 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
  		if (it != image_pointers_emulated.end())
  		{
  			uint32_t tid = get<SPIRVariable>(it->second).basetype;
@@ -8048,7 +8753,7 @@ index 5f68dd06..6263f8db 100644
  		}
  		break;
  	}
-@@ -19421,6 +24619,8 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
+@@ -19421,6 +24748,8 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
  				return SPVFuncImplFindUMsb;
  			case GLSLstd450SSign:
  				return SPVFuncImplSSign;
@@ -8057,7 +8762,7 @@ index 5f68dd06..6263f8db 100644
  			case GLSLstd450Reflect:
  			{
  				auto &type = get<SPIRType>(args[0]);
-@@ -19608,6 +24808,48 @@ bool CompilerMSL::MemberSorter::operator()(uint32_t mbr_idx1, uint32_t mbr_idx2)
+@@ -19608,6 +24937,48 @@ bool CompilerMSL::MemberSorter::operator()(uint32_t mbr_idx1, uint32_t mbr_idx2)
  		else
  			return mbr_meta1.location < mbr_meta2.location;
  	}

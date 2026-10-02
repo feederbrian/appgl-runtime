@@ -1,0 +1,780 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 1 Oct 2026 19:08:52 -0700
+Subject: [PATCH 51/51] MSL: read the lane each invocation names in relative
+ shuffles
+
+OpGroupNonUniformShuffleXor, ShuffleUp and ShuffleDown take a mask or
+delta per invocation, and GLSL's subgroupShuffleXor, subgroupShuffleUp
+and subgroupShuffleDown are defined the same way. They were emitted as
+Metal's simd_shuffle_xor, simd_shuffle_up and simd_shuffle_down
+(quad_shuffle_* in quad-group mode). The Metal Shading Language
+Specification requires the mask or delta of those functions to be
+the same for all threads in a SIMD-group: invocations that passed
+different values read the wrong lanes, while a value shared by the
+group read the right ones.
+
+Where the entry point can declare the caller's lane index (fragment
+functions from MSL 2.2; kernel, compute, task, mesh, tessellation
+control and vertex-for-tessellation functions from MSL 2.0) and
+SIMD-group functions are in use, each helper now computes the lane it
+reads (lane ^ mask, lane - delta or lane + delta) and reads it through
+spvSubgroupShuffle, the shuffle that takes a lane index per invocation
+and already carries the bool, bool-vector and 64-bit integer forms. A
+source lane outside the group, where the result is undefined, reads
+the caller's own value, so the index passed to simd_shuffle stays
+valid. gl_SubgroupInvocationID and, for Xor and Down, gl_SubgroupSize
+become implicit built-ins and are passed to functions that contain
+these operations.
+
+64-bit integer values now go through the split forms of
+spvSubgroupShuffle; the previous helpers did not compile for them.
+Functions without a lane index (plain vertex, tessellation evaluation)
+and quad-group mode keep the previous emission. The reference outputs
+of the sub-group test shaders that use SIMD-group functions follow the
+new emission.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ .../comp/subgroups.nocompat.vk.msl21.comp     |  61 ++------
+ ...oups.nocompat.vk.msl21.fixed-subgroup.comp |  61 ++------
+ .../subgroups.nocompat.vk.msl23.ios.simd.comp |  61 ++------
+ .../comp/subgroups.nocompat.vk.msl3.comp      |  61 ++------
+ .../comp/subgroups.nocompat.vk.msl32.comp     |  61 ++------
+ .../frag/subgroups.nocompat.vk.msl22.frag     |  61 ++------
+ spirv_msl.cpp                                 | 135 +++++++++++++++++-
+ 7 files changed, 210 insertions(+), 291 deletions(-)
+
+diff --git a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.comp b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.comp
+index de6a2fce..19bc62b3 100644
+--- a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.comp
++++ b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.comp
+@@ -130,57 +130,22 @@ inline vec<bool, N> spvSubgroupShuffle(vec<bool, N> value, ushort lane)
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleXor(T value, ushort mask)
++inline T spvSubgroupShuffleXor(T value, uint mask, uint lane, uint size)
+ {
+-    return simd_shuffle_xor(value, mask);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleXor(bool value, ushort mask)
+-{
+-    return !!simd_shuffle_xor((ushort)value, mask);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleXor(vec<bool, N> value, ushort mask)
+-{
+-    return (vec<bool, N>)simd_shuffle_xor((vec<ushort, N>)value, mask);
++    uint source = lane ^ mask;
++    return spvSubgroupShuffle(value, ushort(source < size ? source : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleUp(T value, ushort delta)
+-{
+-    return simd_shuffle_up(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleUp(bool value, ushort delta)
++inline T spvSubgroupShuffleUp(T value, uint delta, uint lane)
+ {
+-    return !!simd_shuffle_up((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleUp(vec<bool, N> value, ushort delta)
+-{
+-    return (vec<bool, N>)simd_shuffle_up((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta <= lane ? lane - delta : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleDown(T value, ushort delta)
+-{
+-    return simd_shuffle_down(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleDown(bool value, ushort delta)
+-{
+-    return !!simd_shuffle_down((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleDown(vec<bool, N> value, ushort delta)
++inline T spvSubgroupShuffleDown(T value, uint delta, uint lane, uint size)
+ {
+-    return (vec<bool, N>)simd_shuffle_down((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta < size - lane ? lane + delta : lane));
+ }
+ 
+ template<typename T>
+@@ -773,12 +738,12 @@ kernel void main0(device SSBO& _24 [[buffer(0)]], uint gl_NumSubgroups [[simdgro
+     uint msb = spvSubgroupBallotFindMSB(ballot_value, gl_SubgroupSize);
+     uint shuffled = spvSubgroupShuffle(10u, 8u);
+     bool shuffled_bool = spvSubgroupShuffle(true, 9u);
+-    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u);
+-    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u);
+-    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u);
+-    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u);
+-    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u);
+-    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u);
++    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u, gl_SubgroupInvocationID);
++    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u, gl_SubgroupInvocationID);
++    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
+     uint rotated = spvSubgroupRotate(20u, 4u);
+     bool rotated_bool = spvSubgroupRotate(false, 4u);
+     doClusteredRotate(gl_SubgroupInvocationID);
+diff --git a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.fixed-subgroup.comp b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.fixed-subgroup.comp
+index 5d8d90ae..a172b65f 100644
+--- a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.fixed-subgroup.comp
++++ b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl21.fixed-subgroup.comp
+@@ -130,57 +130,22 @@ inline vec<bool, N> spvSubgroupShuffle(vec<bool, N> value, ushort lane)
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleXor(T value, ushort mask)
++inline T spvSubgroupShuffleXor(T value, uint mask, uint lane, uint size)
+ {
+-    return simd_shuffle_xor(value, mask);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleXor(bool value, ushort mask)
+-{
+-    return !!simd_shuffle_xor((ushort)value, mask);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleXor(vec<bool, N> value, ushort mask)
+-{
+-    return (vec<bool, N>)simd_shuffle_xor((vec<ushort, N>)value, mask);
++    uint source = lane ^ mask;
++    return spvSubgroupShuffle(value, ushort(source < size ? source : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleUp(T value, ushort delta)
+-{
+-    return simd_shuffle_up(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleUp(bool value, ushort delta)
++inline T spvSubgroupShuffleUp(T value, uint delta, uint lane)
+ {
+-    return !!simd_shuffle_up((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleUp(vec<bool, N> value, ushort delta)
+-{
+-    return (vec<bool, N>)simd_shuffle_up((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta <= lane ? lane - delta : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleDown(T value, ushort delta)
+-{
+-    return simd_shuffle_down(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleDown(bool value, ushort delta)
+-{
+-    return !!simd_shuffle_down((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleDown(vec<bool, N> value, ushort delta)
++inline T spvSubgroupShuffleDown(T value, uint delta, uint lane, uint size)
+ {
+-    return (vec<bool, N>)simd_shuffle_down((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta < size - lane ? lane + delta : lane));
+ }
+ 
+ template<typename T>
+@@ -774,12 +739,12 @@ kernel void main0(device SSBO& _24 [[buffer(0)]], uint gl_NumSubgroups [[simdgro
+     uint msb = spvSubgroupBallotFindMSB(ballot_value, gl_SubgroupSize);
+     uint shuffled = spvSubgroupShuffle(10u, 8u);
+     bool shuffled_bool = spvSubgroupShuffle(true, 9u);
+-    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u);
+-    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u);
+-    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u);
+-    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u);
+-    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u);
+-    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u);
++    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u, gl_SubgroupInvocationID);
++    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u, gl_SubgroupInvocationID);
++    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
+     uint rotated = spvSubgroupRotate(20u, 4u);
+     bool rotated_bool = spvSubgroupRotate(false, 4u);
+     doClusteredRotate(gl_SubgroupInvocationID);
+diff --git a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl23.ios.simd.comp b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl23.ios.simd.comp
+index 55e9e250..086d80a1 100644
+--- a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl23.ios.simd.comp
++++ b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl23.ios.simd.comp
+@@ -153,57 +153,22 @@ inline vec<long, N> spvSubgroupShuffle(vec<long, N> value, ushort lane)
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleXor(T value, ushort mask)
++inline T spvSubgroupShuffleXor(T value, uint mask, uint lane, uint size)
+ {
+-    return simd_shuffle_xor(value, mask);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleXor(bool value, ushort mask)
+-{
+-    return !!simd_shuffle_xor((ushort)value, mask);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleXor(vec<bool, N> value, ushort mask)
+-{
+-    return (vec<bool, N>)simd_shuffle_xor((vec<ushort, N>)value, mask);
++    uint source = lane ^ mask;
++    return spvSubgroupShuffle(value, ushort(source < size ? source : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleUp(T value, ushort delta)
+-{
+-    return simd_shuffle_up(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleUp(bool value, ushort delta)
++inline T spvSubgroupShuffleUp(T value, uint delta, uint lane)
+ {
+-    return !!simd_shuffle_up((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleUp(vec<bool, N> value, ushort delta)
+-{
+-    return (vec<bool, N>)simd_shuffle_up((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta <= lane ? lane - delta : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleDown(T value, ushort delta)
+-{
+-    return simd_shuffle_down(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleDown(bool value, ushort delta)
+-{
+-    return !!simd_shuffle_down((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleDown(vec<bool, N> value, ushort delta)
++inline T spvSubgroupShuffleDown(T value, uint delta, uint lane, uint size)
+ {
+-    return (vec<bool, N>)simd_shuffle_down((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta < size - lane ? lane + delta : lane));
+ }
+ 
+ template<typename T>
+@@ -796,12 +761,12 @@ kernel void main0(device SSBO& _24 [[buffer(0)]], uint gl_NumSubgroups [[simdgro
+     uint msb = spvSubgroupBallotFindMSB(ballot_value, gl_SubgroupSize);
+     uint shuffled = spvSubgroupShuffle(10u, 8u);
+     bool shuffled_bool = spvSubgroupShuffle(true, 9u);
+-    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u);
+-    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u);
+-    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u);
+-    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u);
+-    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u);
+-    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u);
++    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u, gl_SubgroupInvocationID);
++    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u, gl_SubgroupInvocationID);
++    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
+     uint rotated = spvSubgroupRotate(20u, 4u);
+     bool rotated_bool = spvSubgroupRotate(false, 4u);
+     doClusteredRotate(gl_SubgroupInvocationID);
+diff --git a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl3.comp b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl3.comp
+index 33f33c63..e27c1b08 100644
+--- a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl3.comp
++++ b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl3.comp
+@@ -158,57 +158,22 @@ inline vec<long, N> spvSubgroupShuffle(vec<long, N> value, ushort lane)
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleXor(T value, ushort mask)
++inline T spvSubgroupShuffleXor(T value, uint mask, uint lane, uint size)
+ {
+-    return simd_shuffle_xor(value, mask);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleXor(bool value, ushort mask)
+-{
+-    return !!simd_shuffle_xor((ushort)value, mask);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleXor(vec<bool, N> value, ushort mask)
+-{
+-    return (vec<bool, N>)simd_shuffle_xor((vec<ushort, N>)value, mask);
++    uint source = lane ^ mask;
++    return spvSubgroupShuffle(value, ushort(source < size ? source : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleUp(T value, ushort delta)
+-{
+-    return simd_shuffle_up(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleUp(bool value, ushort delta)
++inline T spvSubgroupShuffleUp(T value, uint delta, uint lane)
+ {
+-    return !!simd_shuffle_up((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleUp(vec<bool, N> value, ushort delta)
+-{
+-    return (vec<bool, N>)simd_shuffle_up((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta <= lane ? lane - delta : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleDown(T value, ushort delta)
+-{
+-    return simd_shuffle_down(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleDown(bool value, ushort delta)
+-{
+-    return !!simd_shuffle_down((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleDown(vec<bool, N> value, ushort delta)
++inline T spvSubgroupShuffleDown(T value, uint delta, uint lane, uint size)
+ {
+-    return (vec<bool, N>)simd_shuffle_down((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta < size - lane ? lane + delta : lane));
+ }
+ 
+ template<typename T>
+@@ -801,12 +766,12 @@ kernel void main0(device SSBO& _24 [[buffer(0)]], uint gl_NumSubgroups [[simdgro
+     uint msb = spvSubgroupBallotFindMSB(ballot_value, gl_SubgroupSize);
+     uint shuffled = spvSubgroupShuffle(10u, 8u);
+     bool shuffled_bool = spvSubgroupShuffle(true, 9u);
+-    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u);
+-    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u);
+-    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u);
+-    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u);
+-    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u);
+-    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u);
++    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u, gl_SubgroupInvocationID);
++    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u, gl_SubgroupInvocationID);
++    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
+     uint rotated = spvSubgroupRotate(20u, 4u);
+     bool rotated_bool = spvSubgroupRotate(false, 4u);
+     doClusteredRotate(gl_SubgroupInvocationID);
+diff --git a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl32.comp b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl32.comp
+index 21555ab3..4655764c 100644
+--- a/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl32.comp
++++ b/reference/shaders-msl-no-opt/comp/subgroups.nocompat.vk.msl32.comp
+@@ -158,57 +158,22 @@ inline vec<long, N> spvSubgroupShuffle(vec<long, N> value, ushort lane)
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleXor(T value, ushort mask)
++inline T spvSubgroupShuffleXor(T value, uint mask, uint lane, uint size)
+ {
+-    return simd_shuffle_xor(value, mask);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleXor(bool value, ushort mask)
+-{
+-    return !!simd_shuffle_xor((ushort)value, mask);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleXor(vec<bool, N> value, ushort mask)
+-{
+-    return (vec<bool, N>)simd_shuffle_xor((vec<ushort, N>)value, mask);
++    uint source = lane ^ mask;
++    return spvSubgroupShuffle(value, ushort(source < size ? source : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleUp(T value, ushort delta)
+-{
+-    return simd_shuffle_up(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleUp(bool value, ushort delta)
++inline T spvSubgroupShuffleUp(T value, uint delta, uint lane)
+ {
+-    return !!simd_shuffle_up((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleUp(vec<bool, N> value, ushort delta)
+-{
+-    return (vec<bool, N>)simd_shuffle_up((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta <= lane ? lane - delta : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleDown(T value, ushort delta)
+-{
+-    return simd_shuffle_down(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleDown(bool value, ushort delta)
+-{
+-    return !!simd_shuffle_down((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleDown(vec<bool, N> value, ushort delta)
++inline T spvSubgroupShuffleDown(T value, uint delta, uint lane, uint size)
+ {
+-    return (vec<bool, N>)simd_shuffle_down((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta < size - lane ? lane + delta : lane));
+ }
+ 
+ template<typename T>
+@@ -801,12 +766,12 @@ kernel void main0(device SSBO& _24 [[buffer(0)]], uint gl_NumSubgroups [[simdgro
+     uint msb = spvSubgroupBallotFindMSB(ballot_value, gl_SubgroupSize);
+     uint shuffled = spvSubgroupShuffle(10u, 8u);
+     bool shuffled_bool = spvSubgroupShuffle(true, 9u);
+-    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u);
+-    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u);
+-    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u);
+-    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u);
+-    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u);
+-    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u);
++    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u, gl_SubgroupInvocationID);
++    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u, gl_SubgroupInvocationID);
++    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
+     uint rotated = spvSubgroupRotate(20u, 4u);
+     bool rotated_bool = spvSubgroupRotate(false, 4u);
+     doClusteredRotate(gl_SubgroupInvocationID);
+diff --git a/reference/shaders-msl-no-opt/frag/subgroups.nocompat.vk.msl22.frag b/reference/shaders-msl-no-opt/frag/subgroups.nocompat.vk.msl22.frag
+index 148af117..650fc1bb 100644
+--- a/reference/shaders-msl-no-opt/frag/subgroups.nocompat.vk.msl22.frag
++++ b/reference/shaders-msl-no-opt/frag/subgroups.nocompat.vk.msl22.frag
+@@ -158,57 +158,22 @@ inline vec<long, N> spvSubgroupShuffle(vec<long, N> value, ushort lane)
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleXor(T value, ushort mask)
++inline T spvSubgroupShuffleXor(T value, uint mask, uint lane, uint size)
+ {
+-    return simd_shuffle_xor(value, mask);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleXor(bool value, ushort mask)
+-{
+-    return !!simd_shuffle_xor((ushort)value, mask);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleXor(vec<bool, N> value, ushort mask)
+-{
+-    return (vec<bool, N>)simd_shuffle_xor((vec<ushort, N>)value, mask);
++    uint source = lane ^ mask;
++    return spvSubgroupShuffle(value, ushort(source < size ? source : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleUp(T value, ushort delta)
+-{
+-    return simd_shuffle_up(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleUp(bool value, ushort delta)
++inline T spvSubgroupShuffleUp(T value, uint delta, uint lane)
+ {
+-    return !!simd_shuffle_up((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleUp(vec<bool, N> value, ushort delta)
+-{
+-    return (vec<bool, N>)simd_shuffle_up((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta <= lane ? lane - delta : lane));
+ }
+ 
+ template<typename T>
+-inline T spvSubgroupShuffleDown(T value, ushort delta)
+-{
+-    return simd_shuffle_down(value, delta);
+-}
+-
+-template<>
+-inline bool spvSubgroupShuffleDown(bool value, ushort delta)
+-{
+-    return !!simd_shuffle_down((ushort)value, delta);
+-}
+-
+-template<uint N>
+-inline vec<bool, N> spvSubgroupShuffleDown(vec<bool, N> value, ushort delta)
++inline T spvSubgroupShuffleDown(T value, uint delta, uint lane, uint size)
+ {
+-    return (vec<bool, N>)simd_shuffle_down((vec<ushort, N>)value, delta);
++    return spvSubgroupShuffle(value, ushort(delta < size - lane ? lane + delta : lane));
+ }
+ 
+ template<uint N, uint offset>
+@@ -766,12 +731,12 @@ fragment main0_out main0(uint gl_SubgroupSize [[threads_per_simdgroup]], uint gl
+     uint msb = spvSubgroupBallotFindMSB(ballot_value, gl_SubgroupSize);
+     uint shuffled = spvSubgroupShuffle(10u, 8u);
+     bool shuffled_bool = spvSubgroupShuffle(true, 9u);
+-    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u);
+-    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u);
+-    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u);
+-    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u);
+-    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u);
+-    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u);
++    uint shuffled_xor = spvSubgroupShuffleXor(30u, 8u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_xor_bool = spvSubgroupShuffleXor(false, 9u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    uint shuffled_up = spvSubgroupShuffleUp(20u, 4u, gl_SubgroupInvocationID);
++    bool shuffled_up_bool = spvSubgroupShuffleUp(true, 4u, gl_SubgroupInvocationID);
++    uint shuffled_down = spvSubgroupShuffleDown(20u, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
++    bool shuffled_down_bool = spvSubgroupShuffleDown(false, 4u, gl_SubgroupInvocationID, gl_SubgroupSize);
+     bool has_all = simd_all(true);
+     bool has_any = simd_any(true);
+     bool has_equal = spvSubgroupAllEqual(0);
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 6263f8db..cce8c1a3 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -38,6 +38,36 @@ static const uint32_t k_unknown_location = ~0u;
+ static const uint32_t k_unknown_component = ~0u;
+ static const char *force_inline = "static inline __attribute__((always_inline))";
+ 
++// Whether the relative shuffles compute the lane they read from the
++// caller's lane index. The entry point must be able to declare that
++// index (the execution models and language versions builtin_qualifier()
++// accepts BuiltInSubgroupLocalInvocationId in), and SIMD-group functions
++// must be in use: quad-group mode keeps the group-wide quad shuffles.
++static bool msl_relative_shuffles_use_lane_index(ExecutionModel model, const CompilerMSL::Options &options)
++{
++	if (options.emulate_subgroups || options.use_quadgroup_operation())
++		return false;
++
++	switch (model)
++	{
++	case ExecutionModelFragment:
++		return options.supports_msl_version(2, 2);
++
++	case ExecutionModelKernel:
++	case ExecutionModelGLCompute:
++	case ExecutionModelTaskEXT:
++	case ExecutionModelMeshEXT:
++	case ExecutionModelTessellationControl:
++		return options.supports_msl_version(2);
++
++	case ExecutionModelVertex:
++		return options.vertex_for_tessellation && options.supports_msl_version(2);
++
++	default:
++		return false;
++	}
++}
++
+ CompilerMSL::CompilerMSL(std::vector<uint32_t> spirv_)
+     : CompilerGLSL(std::move(spirv_))
+ {
+@@ -2621,6 +2651,21 @@ void CompilerMSL::extract_global_variables_from_function(uint32_t func_id, std::
+ 				break;
+ 			}
+ 
++			case OpGroupNonUniformShuffleXor:
++			case OpGroupNonUniformShuffleUp:
++			case OpGroupNonUniformShuffleDown:
++			{
++				// The relative shuffles read the caller's lane index, and Xor and
++				// Down also the sub-group size (emit_subgroup_op).
++				if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options))
++				{
++					added_arg_ids.insert(builtin_subgroup_invocation_id_id);
++					if (op != OpGroupNonUniformShuffleUp)
++						added_arg_ids.insert(builtin_subgroup_size_id);
++				}
++				break;
++			}
++
+ 			case OpGroupNonUniformFAdd:
+ 			case OpGroupNonUniformFMul:
+ 			case OpGroupNonUniformFMin:
+@@ -8815,6 +8860,15 @@ void CompilerMSL::emit_custom_functions()
+ 		spv_function_implementations.insert(SPVFuncImplGetSwizzle);
+ 	}
+ 
++	// The relative shuffles read the lane they compute through spvSubgroupShuffle.
++	if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options) &&
++	    (spv_function_implementations.count(SPVFuncImplSubgroupShuffleXor) ||
++	     spv_function_implementations.count(SPVFuncImplSubgroupShuffleUp) ||
++	     spv_function_implementations.count(SPVFuncImplSubgroupShuffleDown)))
++	{
++		spv_function_implementations.insert(SPVFuncImplSubgroupShuffle);
++	}
++
+ 	for (const auto &spv_func : spv_function_implementations)
+ 	{
+ 		switch (spv_func)
+@@ -9940,6 +9994,22 @@ void CompilerMSL::emit_custom_functions()
+ 			break;
+ 
+ 		case SPVFuncImplSubgroupShuffleXor:
++			if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options))
++			{
++				// Metal's simd_shuffle_xor() takes one mask for the whole SIMD-group,
++				// while SPIR-V lets every invocation pass its own. Read the lane the
++				// caller's mask names through the shuffle that takes a lane index per
++				// invocation. A lane outside the group, where the result is
++				// undefined, reads the caller's own value.
++				statement("template<typename T>");
++				statement("inline T spvSubgroupShuffleXor(T value, uint mask, uint lane, uint size)");
++				begin_scope();
++				statement("uint source = lane ^ mask;");
++				statement("return spvSubgroupShuffle(value, ushort(source < size ? source : lane));");
++				end_scope();
++				statement("");
++				break;
++			}
+ 			statement("template<typename T>");
+ 			statement("inline T spvSubgroupShuffleXor(T value, ushort mask)");
+ 			begin_scope();
+@@ -9970,6 +10040,20 @@ void CompilerMSL::emit_custom_functions()
+ 			break;
+ 
+ 		case SPVFuncImplSubgroupShuffleUp:
++			if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options))
++			{
++				// As for ShuffleXor, the delta may differ between invocations. Read
++				// lane (caller - delta) through the shuffle that takes a lane index
++				// per invocation; a delta larger than the caller's lane, where the
++				// result is undefined, reads the caller's own value.
++				statement("template<typename T>");
++				statement("inline T spvSubgroupShuffleUp(T value, uint delta, uint lane)");
++				begin_scope();
++				statement("return spvSubgroupShuffle(value, ushort(delta <= lane ? lane - delta : lane));");
++				end_scope();
++				statement("");
++				break;
++			}
+ 			statement("template<typename T>");
+ 			statement("inline T spvSubgroupShuffleUp(T value, ushort delta)");
+ 			begin_scope();
+@@ -10000,6 +10084,20 @@ void CompilerMSL::emit_custom_functions()
+ 			break;
+ 
+ 		case SPVFuncImplSubgroupShuffleDown:
++			if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options))
++			{
++				// As for ShuffleXor, the delta may differ between invocations. Read
++				// lane (caller + delta) through the shuffle that takes a lane index
++				// per invocation; a lane at or past the end of the group, where the
++				// result is undefined, reads the caller's own value.
++				statement("template<typename T>");
++				statement("inline T spvSubgroupShuffleDown(T value, uint delta, uint lane, uint size)");
++				begin_scope();
++				statement("return spvSubgroupShuffle(value, ushort(delta < size - lane ? lane + delta : lane));");
++				end_scope();
++				statement("");
++				break;
++			}
+ 			statement("template<typename T>");
+ 			statement("inline T spvSubgroupShuffleDown(T value, ushort delta)");
+ 			begin_scope();
+@@ -22786,16 +22884,31 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+ 		emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffle");
+ 		break;
+ 
++	// Where the entry point has the lane index, the relative shuffles pass it
++	// (and the sub-group size) so that the helper computes the lane each
++	// invocation reads; see the helpers.
+ 	case OpGroupNonUniformShuffleXor:
+-		emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffleXor");
++		if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options))
++			emit_quaternary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], builtin_subgroup_invocation_id_id,
++			                        builtin_subgroup_size_id, "spvSubgroupShuffleXor");
++		else
++			emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffleXor");
+ 		break;
+ 
+ 	case OpGroupNonUniformShuffleUp:
+-		emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffleUp");
++		if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options))
++			emit_trinary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], builtin_subgroup_invocation_id_id,
++			                     "spvSubgroupShuffleUp");
++		else
++			emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffleUp");
+ 		break;
+ 
+ 	case OpGroupNonUniformShuffleDown:
+-		emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffleDown");
++		if (msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options))
++			emit_quaternary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], builtin_subgroup_invocation_id_id,
++			                        builtin_subgroup_size_id, "spvSubgroupShuffleDown");
++		else
++			emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffleDown");
+ 		break;
+ 
+ 	case OpGroupNonUniformRotateKHR:
+@@ -24350,6 +24463,22 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+ 		}
+ 		break;
+ 
++	case OpGroupNonUniformShuffleXor:
++	case OpGroupNonUniformShuffleDown:
++		// The source lane is computed from the caller's lane index and checked
++		// against the sub-group size (emit_subgroup_op).
++		if (msl_relative_shuffles_use_lane_index(self.get_execution_model(), self.msl_options))
++		{
++			needs_subgroup_invocation_id = true;
++			needs_subgroup_size = true;
++		}
++		break;
++
++	case OpGroupNonUniformShuffleUp:
++		if (msl_relative_shuffles_use_lane_index(self.get_execution_model(), self.msl_options))
++			needs_subgroup_invocation_id = true;
++		break;
++
+ 	case OpGroupNonUniformFAdd:
+ 	case OpGroupNonUniformFMul:
+ 	case OpGroupNonUniformFMin:
+-- 
+2.50.1 (Apple Git-155)
+
