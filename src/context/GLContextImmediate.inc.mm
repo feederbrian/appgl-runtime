@@ -5813,6 +5813,12 @@ void GLContext::immediateVertex(float x, float y, float z, float w) {
     v.texcoord[1] = impl_->immediate.currentTexcoord[1];
     v.texcoord[2] = impl_->immediate.currentTexcoord[2];
     v.texcoord[3] = impl_->immediate.currentTexcoord[3];
+    // Texture unit 1 has its own current coordinates (glMultiTexCoord).
+    const auto& unit1Texcoord = impl_->fixedFunctionCurrentTexcoords[1];
+    v.texcoord1[0] = unit1Texcoord[0];
+    v.texcoord1[1] = unit1Texcoord[1];
+    v.texcoord1[2] = unit1Texcoord[2];
+    v.texcoord1[3] = unit1Texcoord[3];
     impl_->immediate.vertices.push_back(v);
     if (impl_->immediate.captureGenericAttribSnapshots) {
         impl_->immediate.genericAttribSnapshots.push_back(
@@ -5922,19 +5928,18 @@ void GLContext::immediateTexCoord(unsigned int unit, float s, float t, float r, 
     if (unit < Impl::kCompatRasterTextureUnits) {
         impl_->fixedFunctionCurrentTexcoords[unit] = {s, t, r, q};
     }
-    // The immediate-mode vertex tuple still carries one interpolated
-    // texcoord stream. Keep the per-unit current-coordinate mirror for
-    // raster-position and query/state paths, while unit 0 remains the
-    // coordinate stream captured into the Metal immediate vertex. The
-    // frame-graph path may sample a compat unit-1 texture using that same
-    // stream; this is intentionally the GL 1.3 floor, not full arbitrary
-    // multi-texcoord emulation.
-    if (unit != 0) {
+    // Every texture unit has its own current coordinates. The per-unit
+    // mirror above serves the raster position and state queries for all
+    // units; the fixed-function vertex carries the coordinate sets of
+    // units 0 and 1, the two units the fragment stage applies. Unit 0's
+    // is latched from `currentTexcoord`, unit 1's from the mirror.
+    if (unit > 1) {
         return;
     }
     if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
         Impl::DisplayListCommand command;
         command.kind = Impl::DisplayListCommand::Kind::TexCoord;
+        command.first = static_cast<GLint>(unit);
         command.values[0] = s;
         command.values[1] = t;
         command.values[2] = r;
@@ -5943,6 +5948,9 @@ void GLContext::immediateTexCoord(unsigned int unit, float s, float t, float r, 
         if (!impl_->displayLists.compileAndExecute) {
             return;
         }
+    }
+    if (unit != 0) {
+        return;
     }
     impl_->immediate.currentTexcoord[0] = s;
     impl_->immediate.currentTexcoord[1] = t;
@@ -6828,26 +6836,34 @@ void GLContext::endImmediate() {
             }
             return (index == 0 ? rx : ry) / m + 0.5f;
         };
-        const auto applyTexGenCoord = [&](GLenum cap, std::size_t index) {
-            if (!impl_->state->isEnabled(cap) || index >= 2) {
+        // Texture coordinate generation is per-unit state: a unit's own
+        // enables and planes produce that unit's coordinate set.
+        const auto applyTexGenCoord = [&](GLuint unit,
+                                          GLenum cap,
+                                          std::size_t index) {
+            if (!impl_->state->isTextureEnableIndexed(cap, unit) ||
+                index >= 2) {
                 return;
             }
-            const auto& coord = impl_->texGen[index];
+            const auto& coord = impl_->texGenUnits[unit][index];
+            float* texcoord = unit == 1u ? v.texcoord1 : v.texcoord;
             if (coord.mode == GL_SPHERE_MAP) {
-                v.texcoord[index] = sphereMapCoord(index);
+                texcoord[index] = sphereMapCoord(index);
                 return;
             }
             const float* plane = coord.mode == GL_OBJECT_LINEAR
                 ? coord.objectPlane
                 : coord.eyePlane;
-            v.texcoord[index] =
+            texcoord[index] =
                 plane[0] * v.position[0] +
                 plane[1] * v.position[1] +
                 plane[2] * v.position[2] +
                 plane[3] * v.position[3];
         };
-        applyTexGenCoord(GL_TEXTURE_GEN_S, 0);
-        applyTexGenCoord(GL_TEXTURE_GEN_T, 1);
+        for (GLuint unit = 0; unit < 2u; ++unit) {
+            applyTexGenCoord(unit, GL_TEXTURE_GEN_S, 0);
+            applyTexGenCoord(unit, GL_TEXTURE_GEN_T, 1);
+        }
 
         if (impl_->state->isEnabled(GL_LIGHTING)) {
             const bool useBackMaterial = impl_->lighting.twoSide && !frontFacing;
@@ -7786,16 +7802,23 @@ void GLContext::endImmediate() {
             impl_->state->isTextureEnableIndexed(GL_TEXTURE_RECTANGLE, 1) &&
             !impl_->state->isTextureEnableIndexed(GL_TEXTURE_CUBE_MAP, 1) &&
             !impl_->state->isTextureEnableIndexed(GL_TEXTURE_3D, 1);
-        if (impl_->fixedFunctionTextureUnitEnabled(1) &&
-            !(unit1RectEnabled && textureRectEnabled)) {
-            return false;
-        }
         const bool projectiveTexcoord =
             drawVerts != nullptr &&
             std::any_of(drawVerts, drawVerts + drawCount,
                         [](const Impl::ImmediateModeVertex& v) {
                             return std::fabs(v.texcoord[3] - 1.0f) > 0.00001f;
                         });
+        const bool projectiveTexcoord1 =
+            drawVerts != nullptr &&
+            std::any_of(drawVerts, drawVerts + drawCount,
+                        [](const Impl::ImmediateModeVertex& v) {
+                            return std::fabs(v.texcoord1[3] - 1.0f) > 0.00001f;
+                        });
+        if (impl_->fixedFunctionTextureUnitEnabled(1) &&
+            !(unit1RectEnabled && textureRectEnabled &&
+              !projectiveTexcoord1)) {
+            return false;
+        }
         const bool blendEnabled = impl_->state->isEnabled(GL_BLEND);
         auto effectiveSamplerParams = [&](GLuint unit,
                                           const GLTextureObject& texture)
@@ -7989,6 +8012,16 @@ void GLContext::endImmediate() {
             return std::array<float, 2>{
                 v.texcoord[0] * invQ,
                 v.texcoord[1] * invQ
+            };
+        };
+        // Texture unit 1's coordinate set.
+        const auto projectedST1 = [](const Impl::ImmediateModeVertex& v) {
+            const float invQ = v.texcoord1[3] != 0.0f
+                ? 1.0f / v.texcoord1[3]
+                : 1.0f;
+            return std::array<float, 2>{
+                v.texcoord1[0] * invQ,
+                v.texcoord1[1] * invQ
             };
         };
         if (texture2D) {
@@ -8222,9 +8255,12 @@ void GLContext::endImmediate() {
             }
         };
         // `primary` is the fragment's colour before any texture unit, as
-        // floats in [0, 1]; `incoming` is the same colour in bytes.
+        // floats in [0, 1]; `incoming` is the same colour in bytes. (s, t)
+        // is texture unit 0's coordinate, (s1, t1) unit 1's.
         auto sampleTexture = [&](float s,
                                  float t,
+                                 float s1,
+                                 float t1,
                                  const GLfloat primary[4],
                                  const std::uint8_t incoming[4],
                                  std::uint8_t out[4]) {
@@ -8240,11 +8276,11 @@ void GLContext::endImmediate() {
                         continue;
                     }
                     const GLsizei tx = std::clamp<GLsizei>(
-                        static_cast<GLsizei>(std::floor(s)),
+                        static_cast<GLsizei>(std::floor(unit == 1u ? s1 : s)),
                         0,
                         sampled.width - 1);
                     const GLsizei ty = std::clamp<GLsizei>(
-                        static_cast<GLsizei>(std::floor(t)),
+                        static_cast<GLsizei>(std::floor(unit == 1u ? t1 : t)),
                         0,
                         sampled.height - 1);
                     const std::size_t texOffset =
@@ -8401,13 +8437,18 @@ void GLContext::endImmediate() {
             const auto stc = projectedST(c);
             const float s = sta[0] * wa + stb[0] * wb + stc[0] * wc;
             const float t = sta[1] * wa + stb[1] * wb + stc[1] * wc;
+            const auto st1a = projectedST1(a);
+            const auto st1b = projectedST1(b);
+            const auto st1c = projectedST1(c);
+            const float s1 = st1a[0] * wa + st1b[0] * wb + st1c[0] * wc;
+            const float t1 = st1a[1] * wa + st1b[1] * wb + st1c[1] * wc;
             const GLfloat primary[4] = {
                 std::clamp(color[0], 0.0f, 1.0f),
                 std::clamp(color[1], 0.0f, 1.0f),
                 std::clamp(color[2], 0.0f, 1.0f),
                 std::clamp(color[3], 0.0f, 1.0f),
             };
-            sampleTexture(s, t, primary, incoming, out);
+            sampleTexture(s, t, s1, t1, primary, incoming, out);
         };
         auto writeBlendedPixel = [&](std::uint8_t* target,
                                      std::size_t offset,
@@ -8715,7 +8756,7 @@ void GLContext::endImmediate() {
                 (target == GL_TEXTURE_2D || target == GL_TEXTURE_3D) &&
                 isColorFormat(tex->desc.internalFormat) &&
                 impl_->fixedFunctionTextureSampleYFlip(
-                    *tex, sampleVertices, sampleVertexCount, sampleMvp);
+                    unit, *tex, sampleVertices, sampleVertexCount, sampleMvp);
             return impl_->resolveSwizzledTexture(*tex);
         }
         targetOut = 0;
@@ -9312,7 +9353,7 @@ void GLContext::callListCompat(GLuint list) {
                                         command.values[2]);
                 break;
             case Impl::DisplayListCommand::Kind::TexCoord:
-                immediateTexCoord(0,
+                immediateTexCoord(static_cast<unsigned int>(command.first),
                                   command.values[0],
                                   command.values[1],
                                   command.values[2],
@@ -10567,6 +10608,17 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         texCoordArrayHasSource &&
         appglLegacyClientArrayTypeConvertibleToFloat(texCoordArray.type) &&
         texCoordArray.size >= 1 && texCoordArray.size <= 4;
+    // Texture unit 1 has its own coordinate set: its own array when that
+    // is enabled, its current coordinates otherwise. The array is read only
+    // while unit 1 has texturing enabled, so an unused unit's pointer is
+    // never dereferenced.
+    const auto& texCoordArray1 = impl_->legacyTexCoordArrays[1];
+    const bool texCoordArray1Usable =
+        impl_->fixedFunctionTextureUnitEnabled(1) &&
+        texCoordArray1.enabled &&
+        (texCoordArray1.pointer != nullptr || texCoordArray1.bufferName != 0) &&
+        appglLegacyClientArrayTypeConvertibleToFloat(texCoordArray1.type) &&
+        texCoordArray1.size >= 1 && texCoordArray1.size <= 4;
     bool synthesizeFacingColors = false;
     if (!colorArrayUsable) {
         const GLuint programName = impl_->state->currentProgram();
@@ -10748,7 +10800,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 (target == GL_TEXTURE_2D || target == GL_TEXTURE_3D) &&
                 isColorFormat(tex->desc.internalFormat) &&
                 impl_->fixedFunctionTextureSampleYFlip(
-                    *tex, sampleVertices, sampleVertexCount, sampleMvp);
+                    unit, *tex, sampleVertices, sampleVertexCount, sampleMvp);
             return impl_->resolveSwizzledTexture(*tex);
         }
         targetOut = 0;
@@ -10771,6 +10823,10 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         ? static_cast<std::size_t>(texCoordArray.stride)
         : appglLegacyClientArrayElementSize(texCoordArray.type,
                                             texCoordArray.size);
+    const std::size_t texCoordStride1 = texCoordArray1.stride > 0
+        ? static_cast<std::size_t>(texCoordArray1.stride)
+        : appglLegacyClientArrayElementSize(texCoordArray1.type,
+                                            texCoordArray1.size);
     auto resolveArraySource = [&](const Impl::LegacyClientArray& array,
                                   const char* label,
                                   const std::uint8_t*& base,
@@ -10822,6 +10878,12 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     std::size_t texCoordAvailableBytes = 0;
     if (texCoordArrayUsable &&
         !resolveArraySource(texCoordArray, "glTexCoordPointer", texCoordBase, texCoordAvailableBytes)) {
+        return false;
+    }
+    const std::uint8_t* texCoordBase1 = nullptr;
+    std::size_t texCoordAvailableBytes1 = 0;
+    if (texCoordArray1Usable &&
+        !resolveArraySource(texCoordArray1, "glTexCoordPointer", texCoordBase1, texCoordAvailableBytes1)) {
         return false;
     }
 
@@ -10938,6 +11000,21 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 return false;
             }
         }
+        const auto& currentTexcoord1 = impl_->fixedFunctionCurrentTexcoords[1];
+        float texcoord1[4] = {
+            currentTexcoord1[0],
+            currentTexcoord1[1],
+            currentTexcoord1[2],
+            currentTexcoord1[3],
+        };
+        if (texCoordArray1Usable) {
+            if (!appglLegacyClientArrayReadFloatVector(
+                    texCoordBase1, texCoordAvailableBytes1, srcIndex,
+                    texCoordStride1, texCoordArray1.size, texCoordArray1.type,
+                    /*normalizeIntegral=*/false, texcoord1, texcoord1)) {
+                return false;
+            }
+        }
         Impl::ImmediateModeVertex v{};
         v.position[0] = position[0];
         v.position[1] = position[1];
@@ -10958,6 +11035,10 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         v.texcoord[1] = texcoord[1];
         v.texcoord[2] = texcoord[2];
         v.texcoord[3] = texcoord[3];
+        v.texcoord1[0] = texcoord1[0];
+        v.texcoord1[1] = texcoord1[1];
+        v.texcoord1[2] = texcoord1[2];
+        v.texcoord1[3] = texcoord1[3];
         source.push_back(v);
         std::uint8_t edgeFlag = 1u;
         if (edgeFlagArrayUsable) {
@@ -11414,22 +11495,30 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         impl_->state->isEnabled(GL_TEXTURE_GEN_T);
     if (needsCompatClientArrayState) {
         auto applyCompatClientArrayState = [&](Impl::ImmediateModeVertex& v) {
-            const auto applyTexGenCoord = [&](GLenum cap, std::size_t index) {
-                if (!impl_->state->isEnabled(cap) || index >= 2) {
+            // Texture coordinate generation is per-unit state: a unit's
+            // own enables and planes produce that unit's coordinate set.
+            const auto applyTexGenCoord = [&](GLuint unit,
+                                              GLenum cap,
+                                              std::size_t index) {
+                if (!impl_->state->isTextureEnableIndexed(cap, unit) ||
+                    index >= 2) {
                     return;
                 }
-                const auto& coord = impl_->texGen[index];
+                const auto& coord = impl_->texGenUnits[unit][index];
+                float* texcoord = unit == 1u ? v.texcoord1 : v.texcoord;
                 const float* plane = coord.mode == GL_OBJECT_LINEAR
                     ? coord.objectPlane
                     : coord.eyePlane;
-                v.texcoord[index] =
+                texcoord[index] =
                     plane[0] * v.position[0] +
                     plane[1] * v.position[1] +
                     plane[2] * v.position[2] +
                     plane[3] * v.position[3];
             };
-            applyTexGenCoord(GL_TEXTURE_GEN_S, 0);
-            applyTexGenCoord(GL_TEXTURE_GEN_T, 1);
+            for (GLuint unit = 0; unit < 2u; ++unit) {
+                applyTexGenCoord(unit, GL_TEXTURE_GEN_S, 0);
+                applyTexGenCoord(unit, GL_TEXTURE_GEN_T, 1);
+            }
             if (impl_->state->isEnabled(GL_LIGHTING)) {
                 auto material = impl_->material.front;
                 if (impl_->state->isEnabled(GL_COLOR_MATERIAL)) {

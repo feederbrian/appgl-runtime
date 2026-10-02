@@ -38647,15 +38647,21 @@ fragment float4 appgl_bptc_readback_fs(
     //
     // The capture buffer reuses this struct across calls (we only
     // `clear()` the vector on `beginImmediate`) so per-batch allocations
-    // stay amortized. The 48-byte vertex matches the vertex descriptor
-    // set up in `MetalFrameGraph::ensureImmediateModePipeline`.
+    // stay amortized. The 64-byte vertex matches the vertex descriptor
+    // set up in `MetalFrameGraph::ensureImmediateModePipelines`.
+    //
+    // Every texture unit has its own coordinate set: `texcoord` is unit
+    // 0's and `texcoord1` unit 1's, the two units the fixed-function
+    // fragment stage applies. The first 48 bytes are the layout shader
+    // draws read (position, colour, unit-0 coordinates).
     struct ImmediateModeVertex {
         float position[4];
         float color[4];
         float texcoord[4];
+        float texcoord1[4] = {0.0f, 0.0f, 0.0f, 1.0f};
     };
-    static_assert(sizeof(ImmediateModeVertex) == 48,
-                  "ImmediateModeVertex must be 48 bytes to match the vertex descriptor in MetalFrameGraph::ensureImmediateModePipeline");
+    static_assert(sizeof(ImmediateModeVertex) == 64,
+                  "ImmediateModeVertex must be 64 bytes to match the vertex descriptor in MetalFrameGraph::ensureImmediateModePipelines");
 
     const GLTextureObject* samplingStorageTexture(
         const GLTextureObject& sampled) const
@@ -38705,14 +38711,17 @@ fragment float4 appgl_bptc_readback_fs(
         return params;
     }
 
+    // `unit` is the texture unit that samples `texture`: its sampler and
+    // its coordinate set decide the levels the draw reads.
     TextureSampleMipRange fixedFunctionSampleMipRange(
+        GLuint unit,
         const GLTextureObject& texture,
         const ImmediateModeVertex* vertices,
         std::size_t vertexCount,
         const Matrix4& mvp) const
     {
         const GLTextureParameters samplerParams =
-            effectiveFixedFunctionTextureParams(0, texture);
+            effectiveFixedFunctionTextureParams(unit, texture);
         TextureSampleMipRange range =
             effectiveTextureSampleMipRange(texture, samplerParams);
         if (!range.valid ||
@@ -38768,10 +38777,12 @@ fragment float4 appgl_bptc_readback_fs(
             const float windowY = static_cast<float>(viewport.y) +
                 (clip[1] * invW + 1.0f) * 0.5f *
                 static_cast<float>(viewport.height);
-            const float invQ = vertex.texcoord[3] != 0.0f
-                ? 1.0f / vertex.texcoord[3] : 1.0f;
-            const float s = vertex.texcoord[0] * invQ;
-            const float t = vertex.texcoord[1] * invQ;
+            const float* texcoord =
+                unit == 1u ? vertex.texcoord1 : vertex.texcoord;
+            const float invQ = texcoord[3] != 0.0f
+                ? 1.0f / texcoord[3] : 1.0f;
+            const float s = texcoord[0] * invQ;
+            const float t = texcoord[1] * invQ;
             minX = std::min(minX, windowX);
             minY = std::min(minY, windowY);
             maxX = std::max(maxX, windowX);
@@ -38819,13 +38830,15 @@ fragment float4 appgl_bptc_readback_fs(
     }
 
     bool fixedFunctionTextureSampleYFlip(
+        GLuint unit,
         const GLTextureObject& texture,
         const ImmediateModeVertex* vertices,
         std::size_t vertexCount,
         const Matrix4& mvp) const
     {
         const TextureSampleMipRange range =
-            fixedFunctionSampleMipRange(texture, vertices, vertexCount, mvp);
+            fixedFunctionSampleMipRange(
+                unit, texture, vertices, vertexCount, mvp);
         const GLTextureObject* storage = samplingStorageTexture(texture);
         return range.valid && storage != nullptr &&
             textureSampleMipRangeFramebufferYFlipped(
@@ -38864,7 +38877,7 @@ fragment float4 appgl_bptc_readback_fs(
         // per-vertex latch vector below is.
         //
         // The bits live in a PARALLEL vector rather than in
-        // ImmediateModeVertex because that struct is pinned at 48 bytes by
+        // ImmediateModeVertex because that struct is pinned at 64 bytes by
         // a static_assert against the Metal vertex descriptor.
         bool currentEdgeFlag = true;
         std::vector<std::uint8_t> edgeFlags;
@@ -55815,9 +55828,10 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
         return false;
     }
 
-    // Keep the fixed immediate-mode tuple's 48-byte ABI untouched. Indexed
-    // translated client-array draws use this compatible prefix plus an
-    // appended conventional secondary-color attribute at location 4.
+    // Keep the 48-byte prefix of the immediate-mode tuple (position,
+    // colour, unit-0 coordinates) untouched. Indexed translated
+    // client-array draws use this compatible prefix plus an appended
+    // conventional secondary-color attribute at location 4.
     struct LegacyTranslatedClientVertex {
         float position[4];
         float color[4];
@@ -55826,7 +55840,7 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
     };
     static_assert(
         offsetof(LegacyTranslatedClientVertex, secondaryColor) ==
-            sizeof(ImmediateModeVertex));
+            offsetof(ImmediateModeVertex, texcoord1));
 
     auto indexAt = [&](GLsizei i) -> GLuint {
         return indexType == GL_UNSIGNED_SHORT

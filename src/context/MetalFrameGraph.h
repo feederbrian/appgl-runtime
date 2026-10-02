@@ -923,12 +923,14 @@ struct TranslatedDrawInfo {
 // draw captured between `glBegin` and `glEnd`.
 //
 // The vertex layout is fixed: `{float position[4], float color[4],
-// float texcoord[4]}` = 48 bytes. `vertices` points at a contiguous
-// array of that tuple type (owned by the caller — `GLContext::endImmediate`
-// passes its capture vector directly, and the frame graph copies the
-// bytes into the triple-buffered ring before returning). `vertexStride`
-// is always `sizeof(float) * 12` but is carried explicitly so the Metal
-// vertex descriptor can be built from the struct without magic numbers.
+// float texcoord[4], float texcoord1[4]}` = 64 bytes, the last two being
+// the coordinate sets of texture units 0 and 1. `vertices` points at a
+// contiguous array of that tuple type (owned by the caller —
+// `GLContext::endImmediate` passes its capture vector directly, and the
+// frame graph copies the bytes into the triple-buffered ring before
+// returning). `vertexStride` is always `sizeof(float) * 16` but is carried
+// explicitly so the Metal vertex descriptor can be built from the struct
+// without magic numbers.
 //
 // `mvp` is the projection * modelview matrix snapshot at glEnd time;
 // it's pushed as a vertex-stage constant because no shader program is

@@ -20553,15 +20553,18 @@ fragment float4 appgl_msaa_color_resolve_copy_fs(
 using namespace metal;
 
 struct AppGLImmediateIn {
-    float4 position [[attribute(0)]];
-    float4 color    [[attribute(1)]];
-    float4 texcoord [[attribute(2)]];
+    float4 position  [[attribute(0)]];
+    float4 color     [[attribute(1)]];
+    float4 texcoord  [[attribute(2)]];
+    float4 texcoord1 [[attribute(3)]];
 };
 
+// `texcoord` is texture unit 0's coordinate set, `texcoord1` unit 1's.
 struct AppGLImmediateOut {
     float4 position [[position]];
     float4 color;
     float4 texcoord;
+    float4 texcoord1;
 };
 
 // One texture slot: the texture a GL texture unit applies, with that unit's
@@ -20958,6 +20961,13 @@ static float4 appgl_immediate_apply_stages(float4 primary,
     return color;
 }
 
+// The coordinate set a texture slot samples with: that of the GL texture
+// unit the slot serves.
+static float4 appgl_immediate_stage_texcoord(AppGLImmediateOut in,
+                                             AppGLImmediateStage stage) {
+    return stage.unit == 1u ? in.texcoord1 : in.texcoord;
+}
+
 static float2 appgl_immediate_projected_st(float4 texcoord) {
     const float invQ = texcoord.w != 0.0f ? 1.0f / texcoord.w : 1.0f;
     return texcoord.xy * invQ;
@@ -21056,6 +21066,7 @@ vertex AppGLImmediateOut appgl_immediate_vs(
     }
     out.color    = in.color;
     out.texcoord = in.texcoord;
+    out.texcoord1 = in.texcoord1;
     return out;
 }
 
@@ -21098,11 +21109,11 @@ fragment float4 appgl_immediate_textured_fs(
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const AppGLImmediateStage stage1 = textureState.stage[1];
     const float4 sample = appgl_immediate_sample_2d_texture(
-        in.texcoord, tex, samp, stage0);
+        appgl_immediate_stage_texcoord(in, stage0), tex, samp, stage0);
     float4 sample1 = float4(0.0f);
     if (stage1.enabled != 0u) {
         sample1 = appgl_immediate_sample_2d_texture(
-            in.texcoord, tex1, samp1, stage1);
+            appgl_immediate_stage_texcoord(in, stage1), tex1, samp1, stage1);
     }
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
@@ -21121,11 +21132,11 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_mrt2_fs(
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const AppGLImmediateStage stage1 = textureState.stage[1];
     const float4 sample = appgl_immediate_sample_2d_texture(
-        in.texcoord, tex, samp, stage0);
+        appgl_immediate_stage_texcoord(in, stage0), tex, samp, stage0);
     float4 sample1 = float4(0.0f);
     if (stage1.enabled != 0u) {
         sample1 = appgl_immediate_sample_2d_texture(
-            in.texcoord, tex1, samp1, stage1);
+            appgl_immediate_stage_texcoord(in, stage1), tex1, samp1, stage1);
     }
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
@@ -21140,7 +21151,8 @@ fragment float4 appgl_immediate_textured_1d_fs(
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
-    const float2 st = appgl_immediate_projected_st(in.texcoord);
+    const float2 st = appgl_immediate_projected_st(
+        appgl_immediate_stage_texcoord(in, stage0));
     const float4 sample = appgl_immediate_apply_border(
         tex.sample(samp, st.x),
         float2(st.x, 0.5f),
@@ -21159,7 +21171,8 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_1d_mrt2_fs(
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
-    const float2 st = appgl_immediate_projected_st(in.texcoord);
+    const float2 st = appgl_immediate_projected_st(
+        appgl_immediate_stage_texcoord(in, stage0));
     const float4 sample = appgl_immediate_apply_border(
         tex.sample(samp, st.x),
         float2(st.x, 0.5f),
@@ -21178,7 +21191,8 @@ fragment float4 appgl_immediate_textured_3d_fs(
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
-    float3 coord = appgl_immediate_projected_str(in.texcoord);
+    float3 coord = appgl_immediate_projected_str(
+        appgl_immediate_stage_texcoord(in, stage0));
     if (stage0.sampleYFlip != 0u) {
         coord.y = 1.0f - coord.y;
     }
@@ -21200,7 +21214,8 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_3d_mrt2_fs(
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
-    float3 coord = appgl_immediate_projected_str(in.texcoord);
+    float3 coord = appgl_immediate_projected_str(
+        appgl_immediate_stage_texcoord(in, stage0));
     if (stage0.sampleYFlip != 0u) {
         coord.y = 1.0f - coord.y;
     }
@@ -21221,7 +21236,8 @@ fragment float4 appgl_immediate_textured_cube_fs(
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
-    const float3 coord = appgl_immediate_projected_str(in.texcoord);
+    const float3 coord = appgl_immediate_projected_str(
+        appgl_immediate_stage_texcoord(in, textureState.stage[0]));
     const float4 sample = tex.sample(samp, coord);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
@@ -21236,7 +21252,8 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
-    const float3 coord = appgl_immediate_projected_str(in.texcoord);
+    const float3 coord = appgl_immediate_projected_str(
+        appgl_immediate_stage_texcoord(in, textureState.stage[0]));
     const float4 sample = tex.sample(samp, coord);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
@@ -21356,7 +21373,11 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
         vertexDescriptor.attributes[2].format = MTLVertexFormatFloat4;
         vertexDescriptor.attributes[2].offset = sizeof(float) * 8;
         vertexDescriptor.attributes[2].bufferIndex = 0;
-        vertexDescriptor.layouts[0].stride = sizeof(float) * 12; // 48 bytes
+        // attribute 3: texture unit 1's texcoord (float4) at offset 48
+        vertexDescriptor.attributes[3].format = MTLVertexFormatFloat4;
+        vertexDescriptor.attributes[3].offset = sizeof(float) * 12;
+        vertexDescriptor.attributes[3].bufferIndex = 0;
+        vertexDescriptor.layouts[0].stride = sizeof(float) * 16; // 64 bytes
         vertexDescriptor.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
         vertexDescriptor.layouts[0].stepRate = 1;
 
