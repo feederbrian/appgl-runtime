@@ -61193,9 +61193,29 @@ bool GLContext::getnTexImage(GLenum target, GLint level, GLenum format, GLenum t
     return getTextureImage(texName, level, format, type, bufSize, pixels, target);
 }
 
+// GL 4.6 §8.11.4: GetnCompressedTexImage is GetCompressedTexImage with the
+// size of the caller's buffer. bufSize negative is INVALID_VALUE; a buffer
+// too small for the image is INVALID_OPERATION and nothing is written. The
+// texture is the one bound to `target`; a cube map face target names the
+// texture bound to TEXTURE_CUBE_MAP.
 bool GLContext::getnCompressedTexImage(GLenum target, GLint lod, GLsizei bufSize, void* pixels) {
-    (void)target; (void)lod; (void)bufSize; (void)pixels;
-    return true;
+    if (bufSize < 0) { pushError(GL_INVALID_VALUE); return false; }
+    GLenum bindTarget = target;
+    switch (target) {
+        case GL_TEXTURE_CUBE_MAP_POSITIVE_X:
+        case GL_TEXTURE_CUBE_MAP_NEGATIVE_X:
+        case GL_TEXTURE_CUBE_MAP_POSITIVE_Y:
+        case GL_TEXTURE_CUBE_MAP_NEGATIVE_Y:
+        case GL_TEXTURE_CUBE_MAP_POSITIVE_Z:
+        case GL_TEXTURE_CUBE_MAP_NEGATIVE_Z:
+            bindTarget = GL_TEXTURE_CUBE_MAP;
+            break;
+        default:
+            break;
+    }
+    const GLuint texName = impl_->state->boundTexture(bindTarget);
+    if (texName == 0) { pushError(GL_INVALID_OPERATION); return false; }
+    return getCompressedTextureImage(texName, lod, bufSize, pixels);
 }
 
 #define APPGL_GLCONTEXT_COMPUTE_REGION_TEXTURE_BARRIERS
