@@ -6122,11 +6122,14 @@ bool GLContext::getCompressedTextureImage(GLuint texture, GLint level, GLsizei b
                 static_cast<std::size_t>(w), static_cast<std::size_t>(h),
                 blocksX * blockBytes, blocksY, slices).extentBytes;
             auto [packDest, packOk] = impl_->resolvePackPBO(pixels, requiredBytes, 1);
-            (void)packDest;
             if (!packOk) {
                 pushError(GL_INVALID_OPERATION);
                 return false;
             }
+            // With a pixel pack buffer bound, pixels is an offset into it
+            // (§8.11.4). From here on it is the address that offset names in
+            // the buffer's storage, so the copies below land in the buffer.
+            pixels = packDest;
         }
     }
     // GL 4.6 §8.11.4: bufSize must be large enough. Reuse the same
@@ -6293,6 +6296,19 @@ bool GLContext::getCompressedTextureSubImage(GLuint texture, GLint level, GLint 
     if (bufSize < 0 || static_cast<NSUInteger>(bufSize) < requiredBytes) {
         pushError(GL_INVALID_OPERATION);
         return false;
+    }
+    // With a pixel pack buffer bound, pixels is an offset into that buffer
+    // (§8.11.4) and the bytes go into its storage. A buffer too small to hold
+    // them from that offset is INVALID_OPERATION, the error §8.11.4 names for
+    // GetCompressedTexImage, and so is one that is mapped without
+    // MAP_PERSISTENT_BIT (§6.3.2).
+    if (impl_->state->boundBuffer(GL_PIXEL_PACK_BUFFER) != 0) {
+        auto [packDest, packOk] = impl_->resolvePackPBO(pixels, requiredBytes, 1);
+        if (!packOk) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        pixels = packDest;
     }
     if (pixels == nullptr || requiredBytes == 0) {
         return true;
