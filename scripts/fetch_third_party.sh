@@ -61,7 +61,7 @@ GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="24bbf4c4d9b7ed8f907e74e2e375eca5c36a3f4b"
+GLSLANG_FORK_PIN="5884e51233abae1fc9805e5340acd483a5a458ae"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -127,6 +127,7 @@ GLSLANG_PATCHES=(
     "glslang-0038-Lay-explicitly-packed-blocks-out-again-after-link-ti.patch"
     "glslang-0039-Register-GL_AMD_texture_texture4-and-declare-texture.patch"
     "glslang-0040-Declare-ballot-built-ins-from-GLSL-1.50-relax-the-su.patch"
+    "glslang-0041-Reject-stage-inputs-and-outputs-whose-locations-pass.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at
@@ -137,8 +138,8 @@ GLSLANG_EXPECT=(
     "glslang/MachineIndependent/Constant.cpp        942bbf00cbf438c67b50fb7e097a7813f1d7761be3f39a2b92f4e2cb5cbf7991"
     "glslang/MachineIndependent/Initialize.cpp      4e227650fff30e6cb26c8960ffa6c863f351cec7fa2a5418e9f701b961d072e3"
     "glslang/MachineIndependent/Intermediate.cpp    1bfa4f441082d8fbfdf52676eb556af45304ef7cc522507acc08438468703d2d"
-    "glslang/MachineIndependent/ParseHelper.cpp     fc3ff81a2766a420f21172c78f03643c8c785835abc8758882f9c52a138b2bc2"
-    "glslang/MachineIndependent/ParseHelper.h       2bdda85e1f8c1c6ba2c66b99b51d6090a6070bb56205e37b93d451cdf94c6901"
+    "glslang/MachineIndependent/ParseHelper.cpp     a242f70af1dcf25a2f5cac4cfa0f5c145f1fe35cee8663f04bed17bdae80c2a8"
+    "glslang/MachineIndependent/ParseHelper.h       3d7f39ff665bf59ac40b77e8961d7d8849b54aed102b2afab0ae9f7afc27063b"
     "glslang/MachineIndependent/ShaderLang.cpp      b33b432f83f5f3335668897e30fd0cf11f859b7006caed37d58eeed7ec6a6c6a"
     "glslang/MachineIndependent/Versions.cpp        0ef71f8c47c9f63075d0b559f5970720b50f9369582541ca3b8b6242b1331297"
     "glslang/MachineIndependent/Versions.h          5998218a4cfa2b048636efa23a9332ab92f0e26a0dd466aa13f7b7a2c06717ee"
