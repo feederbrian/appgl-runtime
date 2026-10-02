@@ -2835,9 +2835,19 @@ bool GLContext::linkProgram(GLuint program) {
     programObject->spirvResourcesNameless =
         linkedFromSpirvBinary &&
         programUsesNamelessSpirvBinaries(*programObject, *impl_->objects);
-    programObject->ovrMultiviewNumViews = vertexShader != nullptr
-        ? parseOVRMultiviewNumViews(vertexShader->source)
-        : 0;
+    // A program's view count is the one its vertex shaders declare. Several
+    // vertex shaders may be attached and only some of them need to carry the
+    // declaration (those that do must agree, which the interface checks
+    // further down enforce), so every vertex shader is read.
+    programObject->ovrMultiviewNumViews = 0;
+    for (const GLShaderObject* vertexUnit : vertexShaderObjects) {
+        const GLsizei unitViews =
+            parseOVRMultiviewNumViews(vertexUnit->source);
+        if (unitViews > 0) {
+            programObject->ovrMultiviewNumViews = unitViews;
+            break;
+        }
+    }
 
     if (geometryShader != nullptr && !linkedFromSpirvBinary) {
         GLint maxVertexStreams = 4;
