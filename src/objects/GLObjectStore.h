@@ -944,10 +944,15 @@ struct GLProgramUniformInfo {
     std::string name;
     GLenum type = 0;
     GLint arraySize = 1;
-    // Driver-control uniforms remain part of the executable's internal
-    // uniform storage, but are not part of the GL-visible uniform interface.
-    // This is provenance metadata, not a name-prefix rule: compatibility
-    // matrix uniforms are intentionally public on this implementation.
+    // A uniform the implementation declared in the program's source: the
+    // compatibility rewrite's fixed-function state, the draw parameters,
+    // the subroutine selectors. It stays in the executable's uniform
+    // storage, where the draw path writes it, and is not part of the
+    // GL-visible uniform interface: no query lists it under this name, no
+    // lookup finds it and its location is not one of the program's. Built-in
+    // uniform state the program reads is listed under its GL name instead.
+    // Set at link from where the declaration came from, not from the name
+    // alone: a name the application's own source spells is the program's.
     bool implementationInternal = false;
     // True iff the GLSL source used array syntax (see
     // GLShaderDeclaration::isArray). Propagated so

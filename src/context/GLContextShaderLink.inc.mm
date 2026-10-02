@@ -238,6 +238,158 @@ void scanDefaultBlockUniformUsage(
     }
 }
 
+// ─── Uniforms the implementation declares in a program's source ───
+//
+// Several rewrites declare uniforms of their own in the text a program is
+// compiled from. The compatibility rewrite declares one `appgl_*` uniform
+// for each piece of built-in uniform state a shader reads (matrices,
+// lights, materials, fog, ...) and for state it needs itself (the enabled
+// clip planes, the two-sided colour and colour clamp selectors); the
+// draw-parameter rewrite declares `_appgl_DrawID`, `_appgl_BaseVertex` and
+// `_appgl_BaseInstance`; the subroutine rewrite declares one
+// `_appgl_sub_<name>` selector per subroutine uniform. None of them is a
+// uniform the program declared, so none belongs to the program's UNIFORM
+// interface (GL 4.6 section 7.3.1) under such a name.
+//
+// The shading language reserves the `gl_` prefix and nothing else, so a
+// program may declare a uniform with one of these names itself. A name is
+// therefore the implementation's only while the application's own source
+// does not spell it; linkProgram collects the spelled ones.
+bool isImplementationUniformName(const std::string& name) {
+    return name.compare(0, 6, "appgl_") == 0 ||
+           name.compare(0, 11, "_appgl_sub_") == 0 ||
+           name == "_appgl_DrawID" || name == "_appgl_BaseVertex" ||
+           name == "_appgl_BaseInstance";
+}
+
+bool isGlslIdentifierChar(char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
+}
+
+// True when `code`, a source with its comments masked, spells `identifier`
+// as a whole identifier.
+bool codeSpellsIdentifier(const std::string& code,
+                          const std::string& identifier) {
+    std::size_t pos = 0;
+    while ((pos = code.find(identifier, pos)) != std::string::npos) {
+        const std::size_t end = pos + identifier.size();
+        if ((pos == 0 || !isGlslIdentifierChar(code[pos - 1])) &&
+            (end >= code.size() || !isGlslIdentifierChar(code[end]))) {
+            return true;
+        }
+        pos = end;
+    }
+    return false;
+}
+
+// Adds every identifier of `code`, a source with its comments masked, that
+// isImplementationUniformName() accepts.
+void collectImplementationNamesSpelled(
+    const std::string& code,
+    std::unordered_set<std::string>& names) {
+    std::size_t pos = 0;
+    while ((pos = code.find("appgl_", pos)) != std::string::npos) {
+        std::size_t begin = pos;
+        while (begin > 0 && isGlslIdentifierChar(code[begin - 1])) {
+            --begin;
+        }
+        std::size_t end = pos;
+        while (end < code.size() && isGlslIdentifierChar(code[end])) {
+            ++end;
+        }
+        std::string identifier = code.substr(begin, end - begin);
+        if (isImplementationUniformName(identifier)) {
+            names.insert(std::move(identifier));
+        }
+        pos = end;
+    }
+}
+
+// The names GL gives the built-in uniform state an implementation uniform
+// stands for; empty when the uniform carries state of the implementation's
+// own. A program that reads built-in uniform state has that state as an
+// active uniform under its GL name (GL 2.1 section 2.15.3: "The returned
+// uniform name can be the name of built-in uniform state as well") and
+// without a location (GL 4.6 section 7.3.1.1: built-in uniforms have an
+// effective location of -1).
+//
+// `applicationCode` is the application's source, comments masked. The
+// members of the built-in structures are declared one uniform per member,
+// and the arrays of structures one array per member; `elementMember`
+// reports that case, where the name returned is the member of element 0.
+std::vector<std::string> builtInUniformNamesFor(
+    const GLProgramUniformInfo& uniform,
+    const std::vector<std::string>& applicationCode,
+    bool& elementMember) {
+    elementMember = false;
+    if (uniform.name.compare(0, 6, "appgl_") != 0) {
+        return {};
+    }
+    const std::string state = uniform.name.substr(6);
+    static const char* const kMatrices[] = {
+        "ModelViewMatrix", "ProjectionMatrix", "ModelViewProjectionMatrix",
+        "ModelViewMatrixInverse", "ProjectionMatrixInverse",
+        "ModelViewProjectionMatrixInverse"};
+    for (const char* matrix : kMatrices) {
+        if (state != matrix) {
+            continue;
+        }
+        // The transposed matrices have no uniform of their own: a shader
+        // that reads one reads the matrix above through transpose(). Each
+        // spelling the program uses is built-in state it reads.
+        std::vector<std::string> names;
+        for (const char* suffix : {"", "Transpose"}) {
+            const std::string spelled = "gl_" + state + suffix;
+            for (const std::string& code : applicationCode) {
+                if (codeSpellsIdentifier(code, spelled)) {
+                    names.push_back(spelled);
+                    break;
+                }
+            }
+        }
+        if (names.empty()) {
+            // Read through ftransform(), or under a name the preprocessor
+            // assembled.
+            names.push_back("gl_" + state);
+        }
+        return names;
+    }
+    static const char* const kPlain[] = {
+        "NormalMatrix", "NormalScale", "TextureMatrix",
+        "TextureMatrixInverse", "TextureMatrixTranspose",
+        "TextureMatrixInverseTranspose", "TextureEnvColor",
+        "EyePlaneS", "EyePlaneT", "EyePlaneR", "EyePlaneQ",
+        "ObjectPlaneS", "ObjectPlaneT", "ObjectPlaneR", "ObjectPlaneQ"};
+    for (const char* plain : kPlain) {
+        if (state == plain) {
+            return {"gl_" + state};
+        }
+    }
+    if (state == "LegacyClipPlanes") {
+        return {"gl_ClipPlane"};
+    }
+    static const char* const kStructures[] = {
+        "DepthRange", "Point", "Fog", "LightModel", "LightSource",
+        "FrontMaterial", "BackMaterial",
+        "FrontLightModelProduct", "BackLightModelProduct",
+        "FrontLightProduct", "BackLightProduct"};
+    for (const char* structure : kStructures) {
+        const std::size_t length = std::strlen(structure);
+        if (state.size() <= length ||
+            state.compare(0, length, structure) != 0 ||
+            std::isupper(static_cast<unsigned char>(state[length])) == 0) {
+            continue;
+        }
+        std::string member = state.substr(length);
+        member[0] = static_cast<char>(
+            std::tolower(static_cast<unsigned char>(member[0])));
+        elementMember = uniform.isArray;
+        return {std::string("gl_") + structure +
+                (uniform.isArray ? "[0]." : ".") + member};
+    }
+    return {};
+}
+
 // ── ARB_gl_spirv: default-block structs holding opaque members ───────
 // GL treats every member of a uniform struct as a uniform of its own: the
 // member path names it ("s.tex", "s.green_offset") and the struct's location
@@ -3352,16 +3504,29 @@ bool GLContext::linkProgram(GLuint program) {
     // map keyed by it) and these uniforms are found again by name, so a
     // location at or above the limit is as good as any other for them.
     // A uniform with an explicit location is the program's own by
-    // definition: the implementation never writes that qualifier.
-    auto declaredByImplementation = [](const GLProgramUniformInfo& uniform) {
-        if (uniform.explicitLocation >= 0) {
-            return false;
+    // definition: the implementation never writes that qualifier. So is a
+    // uniform whose name the application's own source spells, and so is
+    // every uniform of a program linked from SPIR-V binaries, which no
+    // source rewrite touches.
+    std::vector<std::string> applicationCode;
+    std::unordered_set<std::string> namesSpelledByApplication;
+    for (GLuint shaderId : programObject->attachedShaders) {
+        const GLShaderObject* attached =
+            impl_->objects->shaders().get(shaderId);
+        if (attached == nullptr || attached->source.empty()) {
+            continue;
         }
-        const std::string& name = uniform.name;
-        return name.compare(0, 6, "appgl_") == 0 ||
-               name.compare(0, 11, "_appgl_sub_") == 0 ||
-               name == "_appgl_DrawID" || name == "_appgl_BaseVertex" ||
-               name == "_appgl_BaseInstance";
+        applicationCode.push_back(appgl::maskGlslComments(attached->source));
+        collectImplementationNamesSpelled(applicationCode.back(),
+                                          namesSpelledByApplication);
+    }
+    auto namedByImplementation = [&](const std::string& name) {
+        return !linkedFromSpirvBinary && isImplementationUniformName(name) &&
+               namesSpelledByApplication.count(name) == 0;
+    };
+    auto declaredByImplementation = [&](const GLProgramUniformInfo& uniform) {
+        return uniform.explicitLocation < 0 &&
+               namedByImplementation(uniform.name);
     };
 
     // Helper: take the next generated location. GL 4.6 §7.6: "The
@@ -3389,6 +3554,13 @@ bool GLContext::linkProgram(GLuint program) {
         for (auto& uniform : programObject->uniforms) {
             if (declaredByImplementation(uniform) != implementationPass) {
                 continue;
+            }
+            // A uniform the implementation declared is not the program's:
+            // no query lists it under this name and no location the
+            // application passes reaches it. The draw path keeps writing
+            // it through the locations cached by name below.
+            if (implementationPass) {
+                uniform.implementationInternal = true;
             }
             // GL 4.6 §7.6.1: atomic counter uniforms have no uniform
             // location and cannot be used with any glUniform* function.
@@ -7151,11 +7323,6 @@ bool GLContext::linkProgram(GLuint program) {
         if (!everyStageModuleReadable) {
             return declaredSize;
         }
-        // Compat-synthesized public uniforms (`appgl_*`) are written by the
-        // runtime, not by the application's shader body; they stay active.
-        if (u.name.compare(0, 6, "appgl_") == 0) {
-            return declaredSize;
-        }
         if (defaultBlockUsage.declared.count(u.name) == 0) {
             return declaredSize;
         }
@@ -7189,6 +7356,37 @@ bool GLContext::linkProgram(GLuint program) {
 
     for (const auto& u : programObject->uniforms) {
         if (u.implementationInternal) {
+            // Not a resource of the program. One that stands for built-in
+            // uniform state the program reads is listed as that state:
+            // under the GL name, without a location, and only while the
+            // linked code reads it (the clip-plane array is declared for
+            // every GLSL 1.30 vertex shader and read only by a shader
+            // that uses gl_ClipPlane).
+            bool elementMember = false;
+            const std::vector<std::string> builtInNames =
+                builtInUniformNamesFor(u, applicationCode, elementMember);
+            if (builtInNames.empty()) {
+                continue;
+            }
+            bool builtInActive = true;
+            const GLint builtInExtent =
+                resolveDefaultBlockExtent(u, builtInActive);
+            if (!builtInActive) {
+                continue;
+            }
+            const bool listedAsArray = u.isArray && !elementMember;
+            for (const std::string& builtInName : builtInNames) {
+                GLProgramResourceEntry builtIn;
+                builtIn.name =
+                    listedAsArray ? (builtInName + "[0]") : builtInName;
+                builtIn.type = u.type;
+                builtIn.location = -1;
+                builtIn.arraySize =
+                    listedAsArray ? std::max<GLint>(builtInExtent, 1) : 1;
+                builtIn.isArray = listedAsArray;
+                builtIn.referencedBy = computeStageMask(u.name);
+                programObject->resourceUniforms.push_back(std::move(builtIn));
+            }
             continue;
         }
         bool uniformActive = true;
@@ -13154,8 +13352,11 @@ bool GLContext::linkProgram(GLuint program) {
                 // resourceUniforms (which also stores canonical).
                 const std::string canonicalName = member.isArray
                     ? (member.name + "[0]") : member.name;
+                // A uniform the implementation declared in a stage it
+                // synthesized (the fixed-function vertex stage of a
+                // fragment-only program) surfaces here first.
                 const bool hideFromPublicUniformResources =
-                    member.name.compare(0, 6, "appgl_") == 0;
+                    namedByImplementation(topName);
                 if (spirvEntry != nullptr && spirvEntry->location >= 0 &&
                     spirvUniformNameAtLocation.count(spirvEntry->location)) {
                     // Same location from another stage: one uniform.
@@ -13204,6 +13405,7 @@ bool GLContext::linkProgram(GLuint program) {
                     ? static_cast<GLint>(member.arraySize) : 1;
                 info.isArray = member.isArray;
                 info.implementationInternal =
+                    hideFromPublicUniformResources ||
                     (synthesizesVertexProgramTwoSideUniform &&
                      member.name ==
                          SynthesizedUniformNames::kVertexProgramTwoSide) ||
@@ -13768,6 +13970,7 @@ bool GLContext::linkProgram(GLuint program) {
                     info.type = GL_UNSIGNED_INT;
                     info.arraySize = 1;
                     info.isArray = false;
+                    info.implementationInternal = true;
                     info.explicitLocation = -1;
                     info.explicitBinding = -1;
                     info.location = supplementNextLoc;
