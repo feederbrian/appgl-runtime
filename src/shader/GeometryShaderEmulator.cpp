@@ -4117,6 +4117,40 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
             if (vsAttribs_ != nullptr) {
                 auto locIt = inputLocationByVarId.find(varId);
                 if (locIt != inputLocationByVarId.end()) {
+                    // GL 4.6 section 11.1.1 (table 11.1): an attribute
+                    // variable declared with `layout(component = C)` takes
+                    // its value from components C onward of its generic
+                    // attribute, so `layout(location = 1, component = 2)
+                    // in vec2 v` reads the z and w components of attribute
+                    // 1. The shading language counts a double-precision
+                    // value as two components, so `component = 2` on a
+                    // double names the attribute's second value. A variable
+                    // without the qualifier starts at the first component.
+                    int firstLane = 0;
+                    auto componentIt = module_.decorations.find(varId);
+                    if (componentIt != module_.decorations.end() &&
+                        componentIt->second.hasComponent) {
+                        firstLane = static_cast<int>(componentIt->second.component);
+                        std::uint32_t scalarType = tIt->second.pointeeType;
+                        for (int hop = 0; hop < 4; ++hop) {
+                            auto scalarIt = module_.types.find(scalarType);
+                            if (scalarIt == module_.types.end()) {
+                                break;
+                            }
+                            const TypeInfo::Kind kind = scalarIt->second.kind;
+                            if (kind == TypeInfo::Kind::Array ||
+                                kind == TypeInfo::Kind::Vec2 ||
+                                kind == TypeInfo::Kind::Vec3 ||
+                                kind == TypeInfo::Kind::Vec4) {
+                                scalarType = scalarIt->second.componentType;
+                                continue;
+                            }
+                            if (scalarIt->second.elementScalarWidth == 8) {
+                                firstLane /= 2;
+                            }
+                            break;
+                        }
+                    }
                     // Sprint 17 Day 7+ Bank-Group-H Path B Phase 3 day 5 —
                     // detect arrays-of-floats input variables spanning
                     // multiple locations (GL 4.6 §4.4.1: each array
@@ -4230,20 +4264,20 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                                 const std::uint32_t dstBase = e * elementWidth;
                                 if (v.isFloatKind()) {
                                     for (int k = 0;
-                                         k < n &&
+                                         firstLane + k < n &&
                                          k < static_cast<int>(elementWidth) &&
                                          dstBase + static_cast<std::uint32_t>(k) < width;
                                          ++k) {
-                                        storage[dstBase + k] = v.f[k];
+                                        storage[dstBase + k] = v.f[firstLane + k];
                                     }
                                 } else {
                                     for (int k = 0;
-                                         k < n &&
+                                         firstLane + k < n &&
                                          k < static_cast<int>(elementWidth) &&
                                          dstBase + static_cast<std::uint32_t>(k) < width;
                                          ++k) {
                                         std::memcpy(&storage[dstBase + k],
-                                                    &v.i[k], 4);
+                                                    &v.i[firstLane + k], 4);
                                     }
                                 }
                             }
@@ -4256,12 +4290,12 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                             const Value& v = aIt->second;
                             const int n = v.componentCount();
                             if (v.isFloatKind()) {
-                                for (int k = 0; k < n && static_cast<std::uint32_t>(k) < width; ++k) {
-                                    storage[k] = v.f[k];
+                                for (int k = 0; firstLane + k < n && static_cast<std::uint32_t>(k) < width; ++k) {
+                                    storage[k] = v.f[firstLane + k];
                                 }
                             } else {
-                                for (int k = 0; k < n && static_cast<std::uint32_t>(k) < width; ++k) {
-                                    std::memcpy(&storage[k], &v.i[k], 4);
+                                for (int k = 0; firstLane + k < n && static_cast<std::uint32_t>(k) < width; ++k) {
+                                    std::memcpy(&storage[k], &v.i[firstLane + k], 4);
                                 }
                             }
                         }

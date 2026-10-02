@@ -329,10 +329,230 @@ GLenum imageFormatEnumForKeyword(const std::string& kw) {
     return (it != table.end()) ? it->second : 0;
 }
 
+// The tokens of each global `const` initialiser read so far, keyed by the
+// constant's name (recorded by reflectGLSL).
+using ConstantInitializers = std::unordered_map<std::string, std::vector<std::string>>;
+
+// GLSL 4.40 and GL_ARB_enhanced_layouts let the value of an integer layout
+// qualifier be any integral constant expression: after
+// `const uint last = 31u;` a shader may declare
+// `layout(location = last, component = 2) in float x;` or use
+// `location = last - 3`. The compiler evaluates the expression, so the scan
+// must read the same number, or the program interface reports a location or
+// component the shader does not use. This parser evaluates integer literals
+// in any base with an optional `u` suffix, the names of global constants
+// declared earlier, `int(...)` and `uint(...)`, parentheses, unary + and -,
+// and the binary * / % + - operators with their GLSL precedence. Any other
+// form (a built-in constant, a function call, an array element, `.length()`)
+// is left unevaluated.
+class LayoutValueParser {
+public:
+    LayoutValueParser(const std::string& text, const ConstantInitializers* constants, int depth)
+        : text_(text), constants_(constants), depth_(depth) {}
+
+    bool parse(std::int64_t& value) {
+        if (!parseAdditive(value)) {
+            return false;
+        }
+        skipSpace();
+        return pos_ == text_.size();
+    }
+
+private:
+    // A constant may be defined through others; the depth bound stops a
+    // chain that refers back to itself. The nesting bound limits recursion
+    // through parentheses and unary operators.
+    static constexpr int kMaxConstantDepth = 8;
+    static constexpr int kMaxNesting = 64;
+
+    // GLSL integers are 32 bits wide; a larger intermediate value is not one
+    // the compiler produced, so the parse gives up instead.
+    static bool inRange(std::int64_t value) {
+        return value >= -0xffffffffLL && value <= 0xffffffffLL;
+    }
+
+    void skipSpace() {
+        while (pos_ < text_.size() && std::isspace(static_cast<unsigned char>(text_[pos_]))) {
+            ++pos_;
+        }
+    }
+
+    bool next(char c) {
+        skipSpace();
+        return pos_ < text_.size() && text_[pos_] == c;
+    }
+
+    bool parseAdditive(std::int64_t& value) {
+        if (!parseMultiplicative(value)) {
+            return false;
+        }
+        while (next('+') || next('-')) {
+            const char op = text_[pos_++];
+            std::int64_t rhs = 0;
+            if (!parseMultiplicative(rhs)) {
+                return false;
+            }
+            value = (op == '+') ? value + rhs : value - rhs;
+            if (!inRange(value)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool parseMultiplicative(std::int64_t& value) {
+        if (!parseUnary(value)) {
+            return false;
+        }
+        while (next('*') || next('/') || next('%')) {
+            const char op = text_[pos_++];
+            std::int64_t rhs = 0;
+            if (!parseUnary(rhs)) {
+                return false;
+            }
+            if (op == '*') {
+                value *= rhs;
+            } else if (rhs == 0) {
+                return false;
+            } else {
+                value = (op == '/') ? value / rhs : value % rhs;
+            }
+            if (!inRange(value)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    bool parseUnary(std::int64_t& value) {
+        if (++nesting_ > kMaxNesting) {
+            return false;
+        }
+        bool ok = false;
+        if (next('+') || next('-')) {
+            const char op = text_[pos_++];
+            ok = parseUnary(value);
+            if (ok && op == '-') {
+                value = -value;
+            }
+        } else {
+            ok = parsePrimary(value);
+        }
+        --nesting_;
+        return ok;
+    }
+
+    bool parseParenthesized(std::int64_t& value) {
+        ++pos_;  // the opening parenthesis
+        if (!parseAdditive(value) || !next(')')) {
+            return false;
+        }
+        ++pos_;
+        return true;
+    }
+
+    bool parsePrimary(std::int64_t& value) {
+        if (next('(')) {
+            return parseParenthesized(value);
+        }
+        const std::size_t start = pos_;
+        while (pos_ < text_.size() &&
+               (std::isalnum(static_cast<unsigned char>(text_[pos_])) || text_[pos_] == '_')) {
+            ++pos_;
+        }
+        if (pos_ == start) {
+            return false;
+        }
+        std::string word = text_.substr(start, pos_ - start);
+        if (std::isdigit(static_cast<unsigned char>(word[0]))) {
+            if (word.back() == 'u' || word.back() == 'U') {
+                word.pop_back();
+            }
+            char* end = nullptr;
+            value = std::strtoll(word.c_str(), &end, 0);
+            return end != word.c_str() && *end == '\0' && inRange(value);
+        }
+        // `int(e)` and `uint(e)` convert between the integer types, which
+        // leaves any value a layout qualifier can hold unchanged.
+        if ((word == "int" || word == "uint") && next('(')) {
+            return parseParenthesized(value);
+        }
+        // An element or member of a constant, or a function call, is not read.
+        if (next('[') || next('.') || next('(') || constants_ == nullptr ||
+            depth_ >= kMaxConstantDepth) {
+            return false;
+        }
+        const auto found = constants_->find(word);
+        if (found == constants_->end()) {
+            return false;
+        }
+        std::string initializer;
+        for (const std::string& token : found->second) {
+            initializer += token;
+            initializer += ' ';
+        }
+        LayoutValueParser nested(initializer, constants_, depth_ + 1);
+        return nested.parse(value);
+    }
+
+    const std::string& text_;
+    const ConstantInitializers* constants_ = nullptr;
+    int depth_ = 0;
+    int nesting_ = 0;
+    std::size_t pos_ = 0;
+};
+
+// Reads the value of `name = value` in a layout qualifier; the value runs
+// from `begin` to the comma or closing parenthesis that ends it. A single
+// integer literal is read as before. Any other value is evaluated as an
+// integral constant expression; one the scan cannot evaluate keeps the
+// reading of its first token as a literal.
+GLint readLayoutQualifierValue(const std::vector<std::string>& tokens,
+                               std::size_t begin,
+                               const ConstantInitializers* constants) {
+    const char* first = tokens[begin].c_str();
+    char* firstEnd = nullptr;
+    const GLint literal = static_cast<GLint>(std::strtol(first, &firstEnd, 0));
+    std::size_t end = begin;
+    for (std::size_t depth = 0; end < tokens.size(); ++end) {
+        if (tokens[end] == "(") {
+            ++depth;
+        } else if (tokens[end] == ")") {
+            if (depth == 0) {
+                break;
+            }
+            --depth;
+        } else if (tokens[end] == "," && depth == 0) {
+            break;
+        }
+    }
+    const bool singleLiteral =
+        end == begin + 1 && firstEnd != first &&
+        (*firstEnd == '\0' ||
+         ((*firstEnd == 'u' || *firstEnd == 'U') && firstEnd[1] == '\0'));
+    if (singleLiteral) {
+        return literal;
+    }
+    std::string text;
+    for (std::size_t i = begin; i < end; ++i) {
+        text += tokens[i];
+        text += ' ';
+    }
+    std::int64_t value = 0;
+    LayoutValueParser parser(text, constants, 0);
+    if (parser.parse(value) && value >= INT32_MIN && value <= INT32_MAX) {
+        return static_cast<GLint>(value);
+    }
+    return literal;
+}
+
 // Parse `layout(location = N, binding = M)` and similar.  Returns the
 // explicit location and binding if found, otherwise -1 for each.  The
-// tokens vector is mutated to drop the layout block.
-LayoutQualifiers extractLayoutQualifiers(std::vector<std::string>& tokens) {
+// tokens vector is mutated to drop the layout block. `constants` holds the
+// global constants declared before the statement, which a value written as
+// a constant expression may name.
+LayoutQualifiers extractLayoutQualifiers(std::vector<std::string>& tokens,
+                                         const ConstantInitializers* constants = nullptr) {
     LayoutQualifiers result;
     if (tokens.empty() || tokens.front() != "layout") {
         return result;
@@ -359,17 +579,17 @@ LayoutQualifiers extractLayoutQualifiers(std::vector<std::string>& tokens) {
             // 10 was failing KHR-GL46.explicit_uniform_location.uniform-loc-nondecimal
             // which declares `layout(location = 0xa)` and `layout(location = 010)`.
             if (tokens[i] == "location") {
-                result.location = static_cast<GLint>(std::strtol(tokens[i + 2].c_str(), nullptr, 0));
+                result.location = readLayoutQualifierValue(tokens, i + 2, constants);
             } else if (tokens[i] == "binding") {
-                result.binding = static_cast<GLint>(std::strtol(tokens[i + 2].c_str(), nullptr, 0));
+                result.binding = readLayoutQualifierValue(tokens, i + 2, constants);
             } else if (tokens[i] == "index") {
-                result.index = static_cast<GLint>(std::strtol(tokens[i + 2].c_str(), nullptr, 0));
+                result.index = readLayoutQualifierValue(tokens, i + 2, constants);
             } else if (tokens[i] == "offset") {
-                result.offset = static_cast<GLint>(std::strtol(tokens[i + 2].c_str(), nullptr, 0));
+                result.offset = readLayoutQualifierValue(tokens, i + 2, constants);
             } else if (tokens[i] == "stream") {
-                result.stream = static_cast<GLint>(std::strtol(tokens[i + 2].c_str(), nullptr, 0));
+                result.stream = readLayoutQualifierValue(tokens, i + 2, constants);
             } else if (tokens[i] == "component") {
-                result.component = static_cast<GLint>(std::strtol(tokens[i + 2].c_str(), nullptr, 0));
+                result.component = readLayoutQualifierValue(tokens, i + 2, constants);
             }
         } else {
             // Bare token (no `= value`) — check for image format
@@ -1488,7 +1708,7 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
         // grows without bound for a single malformed shader.
         while (!tokens.empty() && tokens.front() == "layout") {
             const std::size_t before = tokens.size();
-            LayoutQualifiers one = extractLayoutQualifiers(tokens);
+            LayoutQualifiers one = extractLayoutQualifiers(tokens, &constInitializers);
             mergeLayout(layoutQ, one);
             if (tokens.size() >= before) break;
         }
@@ -1567,7 +1787,7 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
         // block becomes leading; consume it before looking for `uniform`.
         while (!tokens.empty() && tokens.front() == "layout") {
             const std::size_t before = tokens.size();
-            LayoutQualifiers one = extractLayoutQualifiers(tokens);
+            LayoutQualifiers one = extractLayoutQualifiers(tokens, &constInitializers);
             mergeLayout(layoutQ, one);
             if (tokens.size() >= before) break;
             dropAuxQualifiers();
@@ -1588,7 +1808,7 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
         // Same size-decrease guard as the leading-layout loop above.
         while (!tokens.empty() && tokens.front() == "layout") {
             const std::size_t before = tokens.size();
-            LayoutQualifiers one = extractLayoutQualifiers(tokens);
+            LayoutQualifiers one = extractLayoutQualifiers(tokens, &constInitializers);
             mergeLayout(layoutQ, one);
             if (tokens.size() >= before) break;
         }
