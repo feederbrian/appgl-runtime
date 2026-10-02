@@ -26309,7 +26309,12 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                     : "(nil description)");
             return result;
         }
+        // The libraries, functions, constant values, descriptor and
+        // pipeline state below are created with new or alloc, so this
+        // function owns them; each is released when the probe returns.
+        ScopedOwnedObjCObject tesLibRelease(tesLib);
         MTLFunctionConstantValues* emptyConstants = [[MTLFunctionConstantValues alloc] init];
+        ScopedOwnedObjCObject emptyConstantsRelease(emptyConstants);
         NSError* tesFnErr = nil;
         id<MTLFunction> tesFn = [tesLib newFunctionWithName:@"main0"
                                               constantValues:emptyConstants
@@ -26321,6 +26326,7 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                     : "(nil description)");
             return result;
         }
+        ScopedOwnedObjCObject tesFnRelease(tesFn);
 
         NSError* fsLibErr = nil;
         MTLCompileOptions* fsOptions = appglMslCompileOptions(fsMSL);
@@ -26335,6 +26341,7 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                     : "(nil description)");
             return result;
         }
+        ScopedOwnedObjCObject fsLibRelease(fsLib);
         NSError* fsFnErr = nil;
         id<MTLFunction> fsFn = [fsLib newFunctionWithName:@"main0"
                                             constantValues:emptyConstants
@@ -26346,11 +26353,13 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                     : "(nil description)");
             return result;
         }
+        ScopedOwnedObjCObject fsFnRelease(fsFn);
 
         // Stage 3 — tess-enabled render pipeline descriptor. The format
         // is BGRA8Unorm for the probe; Phase 2's real draw path rebuilds
         // per FBO color format inside the encoder.
         MTLRenderPipelineDescriptor* desc = [[MTLRenderPipelineDescriptor alloc] init];
+        ScopedOwnedObjCObject descRelease(desc);
         desc.vertexFunction = tesFn;
         desc.fragmentFunction = fsFn;
         desc.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
@@ -26392,8 +26401,9 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             return result;
         }
         result.renderOk = true;
-        (void)renderPSO;   // released at autorelease-pool drain; Phase 2
-                           // rebuilds the render PSO per FBO format.
+        // The probe only checks that the pipeline builds; the draw path
+        // builds its own pipeline for the framebuffer's format.
+        releaseOwnedObjCObject(renderPSO);
         return result;
     }
 
@@ -34323,14 +34333,27 @@ std::uint32_t MetalFrameGraph::defaultFramebufferSampleCount() const {
     return impl_->defaultFramebufferSampleCount();
 }
 
+// Building a library or a pipeline state creates autoreleased objects:
+// the NSString copy of the whole MSL source, the NSError of a failed
+// build, and whatever the Metal calls autorelease. A thread that never
+// drains an autorelease pool of its own (a command-line program, or a
+// render thread created without one) would keep all of them, one set
+// per pipeline built, for as long as the thread lives. Each build entry
+// point drains a pool of its own instead. What it returns is owned by
+// the caller (+1) or copied into a std::string before the pool ends, so
+// nothing it returns is released early.
 void* MetalFrameGraph::buildComputePipelineState(const std::string& msl, std::string* outError,
                                                   void** outFunction,
                                                   void* stageInputOutputDescriptor) {
-    return impl_->buildComputePipelineState(msl, outError, outFunction, stageInputOutputDescriptor);
+    @autoreleasepool {
+        return impl_->buildComputePipelineState(msl, outError, outFunction, stageInputOutputDescriptor);
+    }
 }
 
 void* MetalFrameGraph::compileMSLFunction(const std::string& msl, std::string* outError) {
-    return impl_->compileMSLFunction(msl, outError);
+    @autoreleasepool {
+        return impl_->compileMSLFunction(msl, outError);
+    }
 }
 
 // Sprint 15 Q3-Option-B Phase 3a [metal-tf-vs]: dispatch a VS-as-
@@ -34366,9 +34389,12 @@ MetalFrameGraph::TessPipelineProbeResult MetalFrameGraph::probeTessellationPipel
     const std::string& vsComputeMSL,
     const std::string& tesComputeMSL)
 {
-    return impl_->probeTessellationPipeline(tcsMSL, tesMSL, fsMSL,
-                                             genMode, genSpacing, genVertexOrder,
-                                             vsComputeMSL, tesComputeMSL);
+    // Drains its own autorelease pool, as buildComputePipelineState does.
+    @autoreleasepool {
+        return impl_->probeTessellationPipeline(tcsMSL, tesMSL, fsMSL,
+                                                 genMode, genSpacing, genVertexOrder,
+                                                 vsComputeMSL, tesComputeMSL);
+    }
 }
 
 bool MetalFrameGraph::encodeMetalTessellationDraw(MetalTessDrawInfo& info) {
