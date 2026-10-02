@@ -966,6 +966,8 @@ struct ImmediateDrawInfo {
     std::array<GLenum, 3> textureSourceAlpha = {GL_TEXTURE, GL_PREVIOUS, GL_CONSTANT};
     std::array<GLenum, 3> textureOperandRGB = {GL_SRC_COLOR, GL_SRC_COLOR, GL_SRC_ALPHA};
     std::array<GLenum, 3> textureOperandAlpha = {GL_SRC_ALPHA, GL_SRC_ALPHA, GL_SRC_ALPHA};
+    GLfloat textureRGBScale = 1.0f;
+    GLfloat textureAlphaScale = 1.0f;
     GLint textureWrapS = GL_REPEAT;
     GLint textureWrapT = GL_REPEAT;
     GLint textureMinFilter = GL_NEAREST_MIPMAP_LINEAR;
@@ -986,6 +988,8 @@ struct ImmediateDrawInfo {
     std::array<GLenum, 3> textureSourceAlpha1 = {GL_TEXTURE, GL_PREVIOUS, GL_CONSTANT};
     std::array<GLenum, 3> textureOperandRGB1 = {GL_SRC_COLOR, GL_SRC_COLOR, GL_SRC_ALPHA};
     std::array<GLenum, 3> textureOperandAlpha1 = {GL_SRC_ALPHA, GL_SRC_ALPHA, GL_SRC_ALPHA};
+    GLfloat textureRGBScale1 = 1.0f;
+    GLfloat textureAlphaScale1 = 1.0f;
     GLint textureWrapS1 = GL_REPEAT;
     GLint textureWrapT1 = GL_REPEAT;
     GLint textureMinFilter1 = GL_NEAREST_MIPMAP_LINEAR;

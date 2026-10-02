@@ -1414,6 +1414,19 @@ void GLContext::setTexEnvFloatCompat(GLenum target, GLenum pname, const GLfloat*
             env.color[3] = params[3];
             syncActiveEnv();
             return;
+        case GL_RGB_SCALE:
+        case GL_ALPHA_SCALE:
+            // The combiner scale factors are three-valued state: 1.0, 2.0
+            // or 4.0. Any other value is rejected with INVALID_VALUE, as
+            // the texture_env_combine extension specifies.
+            if (params[0] != 1.0f && params[0] != 2.0f && params[0] != 4.0f) {
+                pushError(GL_INVALID_VALUE, "glTexEnv",
+                          "texture combine scale must be 1, 2 or 4");
+                return;
+            }
+            (pname == GL_RGB_SCALE ? env.rgbScale : env.alphaScale) = params[0];
+            syncActiveEnv();
+            return;
         default:
             pushError(GL_INVALID_ENUM, "glTexEnv", "pname is invalid");
             return;
@@ -1467,6 +1480,8 @@ bool GLContext::getTexEnvFloatCompat(GLenum target, GLenum pname, GLfloat* param
         case GL_OPERAND0_ALPHA: params[0] = static_cast<GLfloat>(env.operandAlpha[0]); return true;
         case GL_OPERAND1_ALPHA: params[0] = static_cast<GLfloat>(env.operandAlpha[1]); return true;
         case GL_OPERAND2_ALPHA: params[0] = static_cast<GLfloat>(env.operandAlpha[2]); return true;
+        case GL_RGB_SCALE: params[0] = env.rgbScale; return true;
+        case GL_ALPHA_SCALE: params[0] = env.alphaScale; return true;
         case GL_TEXTURE_ENV_COLOR:
             params[0] = env.color[0];
             params[1] = env.color[1];
@@ -8646,6 +8661,8 @@ void GLContext::endImmediate() {
             info.textureSourceAlpha = env.sourceAlpha;
             info.textureOperandRGB = env.operandRGB;
             info.textureOperandAlpha = env.operandAlpha;
+            info.textureRGBScale = env.rgbScale;
+            info.textureAlphaScale = env.alphaScale;
         }
         if (fixedFunctionTextureParamsValid1) {
             info.textureBaseClass1 =
@@ -8670,6 +8687,8 @@ void GLContext::endImmediate() {
                 info.textureSourceAlpha1 = env1.sourceAlpha;
                 info.textureOperandRGB1 = env1.operandRGB;
                 info.textureOperandAlpha1 = env1.operandAlpha;
+                info.textureRGBScale1 = env1.rgbScale;
+                info.textureAlphaScale1 = env1.alphaScale;
             }
         }
     }
@@ -11541,6 +11560,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 info.textureSourceAlpha = env.sourceAlpha;
                 info.textureOperandRGB = env.operandRGB;
                 info.textureOperandAlpha = env.operandAlpha;
+                info.textureRGBScale = env.rgbScale;
+                info.textureAlphaScale = env.alphaScale;
             }
             if (fixedFunctionTextureParamsValid1) {
                 info.textureBaseClass1 =
@@ -11565,6 +11586,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                     info.textureSourceAlpha1 = env1.sourceAlpha;
                     info.textureOperandRGB1 = env1.operandRGB;
                     info.textureOperandAlpha1 = env1.operandAlpha;
+                    info.textureRGBScale1 = env1.rgbScale;
+                    info.textureAlphaScale1 = env1.alphaScale;
                 }
             }
         }

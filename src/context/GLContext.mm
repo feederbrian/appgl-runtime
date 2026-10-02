@@ -375,6 +375,9 @@
 #ifndef GL_COMBINE_ALPHA
 #define GL_COMBINE_ALPHA 0x8572
 #endif
+#ifndef GL_RGB_SCALE
+#define GL_RGB_SCALE 0x8573
+#endif
 #ifndef GL_SOURCE0_RGB
 #define GL_SOURCE0_RGB 0x8580
 #endif
@@ -39198,6 +39201,8 @@ fragment float4 appgl_bptc_readback_fs(
         std::array<GLenum, 3> operandRGB = {GL_SRC_COLOR, GL_SRC_COLOR, GL_SRC_ALPHA};
         std::array<GLenum, 3> operandAlpha = {GL_SRC_ALPHA, GL_SRC_ALPHA, GL_SRC_ALPHA};
         float color[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        float rgbScale = 1.0f;
+        float alphaScale = 1.0f;
         float lodBias = 0.0f;
         GLboolean coordReplace = GL_FALSE;
     };

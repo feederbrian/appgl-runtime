@@ -20584,8 +20584,8 @@ struct AppGLImmediateStage {
     float4 envColor;
     uint combineRGB;
     uint combineAlpha;
-    uint _stagePad1;
-    uint _stagePad2;
+    float rgbScale;
+    float alphaScale;
     uint sourceRGB0;
     uint sourceRGB1;
     uint sourceRGB2;
@@ -20717,13 +20717,20 @@ static float3 appgl_immediate_apply_combine_rgb(uint combine,
     constexpr uint kReplace = 0x1E01u;
     constexpr uint kModulate = 0x2100u;
     constexpr uint kAdd = 0x0104u;
+    constexpr uint kAddSigned = 0x8574u;
     constexpr uint kSubtract = 0x84E7u;
     constexpr uint kInterpolate = 0x8575u;
+    constexpr uint kDot3RGB = 0x86AEu;
+    constexpr uint kDot3RGBA = 0x86AFu;
     switch (combine) {
         case kModulate: return arg0 * arg1;
         case kAdd: return arg0 + arg1;
+        case kAddSigned: return arg0 + arg1 - 0.5f;
         case kSubtract: return arg0 - arg1;
         case kInterpolate: return arg0 * arg2 + arg1 * (1.0f - arg2);
+        case kDot3RGB:
+        case kDot3RGBA:
+            return float3(4.0f * dot(arg0 - 0.5f, arg1 - 0.5f));
         case kReplace:
         default:
             return arg0;
@@ -20737,11 +20744,13 @@ static float appgl_immediate_apply_combine_alpha(uint combine,
     constexpr uint kReplace = 0x1E01u;
     constexpr uint kModulate = 0x2100u;
     constexpr uint kAdd = 0x0104u;
+    constexpr uint kAddSigned = 0x8574u;
     constexpr uint kSubtract = 0x84E7u;
     constexpr uint kInterpolate = 0x8575u;
     switch (combine) {
         case kModulate: return arg0 * arg1;
         case kAdd: return arg0 + arg1;
+        case kAddSigned: return arg0 + arg1 - 0.5f;
         case kSubtract: return arg0 - arg1;
         case kInterpolate: return arg0 * arg2 + arg1 * (1.0f - arg2);
         case kReplace:
@@ -20807,12 +20816,21 @@ static float4 appgl_immediate_finish_sample(float4 color,
             stage.operandAlpha1, alphaSrc1);
         const float alpha2 = appgl_immediate_combine_alpha_operand(
             stage.operandAlpha2, alphaSrc2);
-        return clamp(float4(appgl_immediate_apply_combine_rgb(
-                                stage.combineRGB, rgb0, rgb1, rgb2),
-                            appgl_immediate_apply_combine_alpha(
-                                stage.combineAlpha, alpha0, alpha1, alpha2)),
-                     0.0f,
-                     1.0f);
+        float4 combined = float4(appgl_immediate_apply_combine_rgb(
+                                     stage.combineRGB, rgb0, rgb1, rgb2),
+                                 appgl_immediate_apply_combine_alpha(
+                                     stage.combineAlpha, alpha0, alpha1, alpha2));
+        // DOT3_RGBA places the dot product in all four components; the
+        // alpha combiner's result is ignored.
+        constexpr uint kCombineDot3RGBA = 0x86AFu;
+        if (stage.combineRGB == kCombineDot3RGBA) {
+            combined.a = combined.r;
+        }
+        // The RGB and alpha results are multiplied by RGB_SCALE and
+        // ALPHA_SCALE, then clamped.
+        combined.rgb *= stage.rgbScale;
+        combined.a *= stage.alphaScale;
+        return clamp(combined, 0.0f, 1.0f);
     }
     if (stage.envMode == kEnvReplace) {
         if (stage.baseClass == kBaseAlpha) {
@@ -23951,8 +23969,8 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             float envColor[4];
             std::uint32_t combineRGB;
             std::uint32_t combineAlpha;
-            std::uint32_t stagePad1;
-            std::uint32_t stagePad2;
+            float rgbScale;
+            float alphaScale;
             std::uint32_t sourceRGB[3];
             std::uint32_t sourceAlpha[3];
             std::uint32_t operandRGB[3];
@@ -23993,6 +24011,8 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                             const std::array<GLfloat, 4>& envColor,
                             GLenum combineRGB,
                             GLenum combineAlpha,
+                            GLfloat rgbScale,
+                            GLfloat alphaScale,
                             const std::array<GLenum, 3>& sourceRGB,
                             const std::array<GLenum, 3>& sourceAlpha,
                             const std::array<GLenum, 3>& operandRGB,
@@ -24031,6 +24051,8 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             stage.combineAlpha = legacyTextureState
                 ? static_cast<std::uint32_t>(combineAlpha)
                 : 0u;
+            stage.rgbScale = rgbScale;
+            stage.alphaScale = alphaScale;
             for (std::size_t i = 0; i < 3; ++i) {
                 stage.sourceRGB[i] = legacyTextureState
                     ? static_cast<std::uint32_t>(sourceRGB[i])
@@ -24064,6 +24086,8 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                   info.textureEnvColor,
                   info.textureCombineRGB,
                   info.textureCombineAlpha,
+                  info.textureRGBScale,
+                  info.textureAlphaScale,
                   info.textureSourceRGB,
                   info.textureSourceAlpha,
                   info.textureOperandRGB,
@@ -24085,6 +24109,8 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                   info.textureEnvColor1,
                   info.textureCombineRGB1,
                   info.textureCombineAlpha1,
+                  info.textureRGBScale1,
+                  info.textureAlphaScale1,
                   info.textureSourceRGB1,
                   info.textureSourceAlpha1,
                   info.textureOperandRGB1,
