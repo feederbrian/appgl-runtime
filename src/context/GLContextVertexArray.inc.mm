@@ -335,7 +335,7 @@ bool GLContext::vertexAttribIPointer(GLuint index, GLint size, GLenum type, GLsi
 }
 
 bool GLContext::vertexAttribDivisor(GLuint index, GLuint divisor) {
-    GLVertexArrayObject* vertexArray = impl_->currentVertexArray();
+    GLVertexArrayObject* vertexArray = impl_->boundVertexArrayOrCompatDefault();
     if (vertexArray == nullptr || index >= vertexArray->attributes.size()) {
         pushError(index >= static_cast<GLuint>(impl_->objects->maxVertexAttribs()) ? GL_INVALID_VALUE : GL_INVALID_OPERATION);
         return false;
@@ -378,7 +378,7 @@ bool GLContext::bindVertexBuffer(GLuint bindingindex, GLuint buffer, GLintptr of
             return false;
         }
     }
-    GLVertexArrayObject* vertexArray = impl_->currentVertexArray();
+    GLVertexArrayObject* vertexArray = impl_->boundVertexArrayOrCompatDefault();
     if (vertexArray == nullptr) {
         pushError(GL_INVALID_OPERATION);
         return false;
@@ -492,7 +492,7 @@ bool GLContext::vertexAttribFormat(GLuint attribindex, GLint size, GLenum type, 
             return false;
         }
     }
-    GLVertexArrayObject* vertexArray = impl_->currentVertexArray();
+    GLVertexArrayObject* vertexArray = impl_->boundVertexArrayOrCompatDefault();
     if (vertexArray == nullptr || attribindex >= vertexArray->attributes.size()) {
         pushError(attribindex >= static_cast<GLuint>(impl_->objects->maxVertexAttribs()) ? GL_INVALID_VALUE : GL_INVALID_OPERATION);
         return false;
@@ -543,7 +543,7 @@ bool GLContext::vertexAttribIFormat(GLuint attribindex, GLint size, GLenum type,
             return false;
         }
     }
-    GLVertexArrayObject* vertexArray = impl_->currentVertexArray();
+    GLVertexArrayObject* vertexArray = impl_->boundVertexArrayOrCompatDefault();
     if (vertexArray == nullptr || attribindex >= vertexArray->attributes.size()) {
         pushError(attribindex >= static_cast<GLuint>(impl_->objects->maxVertexAttribs()) ? GL_INVALID_VALUE : GL_INVALID_OPERATION);
         return false;
@@ -583,7 +583,7 @@ bool GLContext::vertexAttribLFormat(GLuint attribindex, GLint size, GLenum type,
             return false;
         }
     }
-    GLVertexArrayObject* vertexArray = impl_->currentVertexArray();
+    GLVertexArrayObject* vertexArray = impl_->boundVertexArrayOrCompatDefault();
     if (vertexArray == nullptr || attribindex >= vertexArray->attributes.size()) {
         pushError(attribindex >= static_cast<GLuint>(impl_->objects->maxVertexAttribs()) ? GL_INVALID_VALUE : GL_INVALID_OPERATION);
         return false;
@@ -602,7 +602,7 @@ bool GLContext::vertexAttribLFormat(GLuint attribindex, GLint size, GLenum type,
 }
 
 bool GLContext::vertexAttribBinding(GLuint attribindex, GLuint bindingindex) {
-    GLVertexArrayObject* vertexArray = impl_->currentVertexArray();
+    GLVertexArrayObject* vertexArray = impl_->boundVertexArrayOrCompatDefault();
     if (vertexArray == nullptr) {
         pushError(GL_INVALID_OPERATION);
         return false;
@@ -630,7 +630,7 @@ bool GLContext::vertexAttribBinding(GLuint attribindex, GLuint bindingindex) {
 }
 
 bool GLContext::vertexBindingDivisor(GLuint bindingindex, GLuint divisor) {
-    GLVertexArrayObject* vertexArray = impl_->currentVertexArray();
+    GLVertexArrayObject* vertexArray = impl_->boundVertexArrayOrCompatDefault();
     if (vertexArray == nullptr) {
         pushError(GL_INVALID_OPERATION);
         return false;
@@ -834,7 +834,7 @@ bool GLContext::vertexAttribLPointer(GLuint index, GLint size, GLenum type, GLsi
         pushError(GL_INVALID_ENUM);
         return false;
     }
-    GLVertexArrayObject* vertexArray = impl_->currentVertexArray();
+    GLVertexArrayObject* vertexArray = impl_->boundVertexArrayOrCompatDefault();
     if (vertexArray == nullptr || index >= vertexArray->attributes.size()) {
         pushError(index >= static_cast<GLuint>(impl_->objects->maxVertexAttribs()) ? GL_INVALID_VALUE : GL_INVALID_OPERATION);
         return false;
