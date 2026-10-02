@@ -5027,6 +5027,94 @@ bool GLContext::linkProgram(GLuint program) {
                 }
             }
         }
+        // GL 4.6 s11.1.2.1: the outputs named by TransformFeedbackVaryings
+        // take binding points and offsets in list order, as if each were
+        // declared with xfb_buffer and xfb_offset. The first is at binding
+        // point 0, offset 0. With INTERLEAVED_ATTRIBS each next one follows
+        // the previous one at the same binding point, gl_NextBuffer moves on
+        // to the next binding point at offset 0 and gl_SkipComponentsN
+        // advances the offset by N four-byte components without capturing
+        // anything; with SEPARATE_ATTRIBS each one takes the next binding
+        // point at offset 0. A binding point's stride ends at its last
+        // entry, skipped components included. A double-precision component
+        // takes eight bytes and any other component four; ARB_gpu_shader_int64
+        // counts a 64-bit integer component as eight as well.
+        // s7.3.1.1: the TRANSFORM_FEEDBACK_BUFFER interface lists each
+        // binding point that receives at least one output (here in binding
+        // order); the special names keep an OFFSET and a
+        // TRANSFORM_FEEDBACK_BUFFER_INDEX of -1.
+        {
+            auto componentBytes = [](GLenum type) -> GLint {
+                switch (type) {
+                    case GL_DOUBLE: case GL_DOUBLE_VEC2: case GL_DOUBLE_VEC3:
+                    case GL_DOUBLE_VEC4: case GL_DOUBLE_MAT2: case GL_DOUBLE_MAT3:
+                    case GL_DOUBLE_MAT4: case GL_DOUBLE_MAT2x3:
+                    case GL_DOUBLE_MAT2x4: case GL_DOUBLE_MAT3x2:
+                    case GL_DOUBLE_MAT3x4: case GL_DOUBLE_MAT4x2:
+                    case GL_DOUBLE_MAT4x3:
+                    case GL_INT64_ARB: case GL_INT64_VEC2_ARB:
+                    case GL_INT64_VEC3_ARB: case GL_INT64_VEC4_ARB:
+                    case GL_UNSIGNED_INT64_ARB: case GL_UNSIGNED_INT64_VEC2_ARB:
+                    case GL_UNSIGNED_INT64_VEC3_ARB:
+                    case GL_UNSIGNED_INT64_VEC4_ARB:
+                        return 8;
+                    default:
+                        return 4;
+                }
+            };
+            auto& varyings = programObject->resourceTransformFeedbackVaryings;
+            auto& buffers = programObject->resourceTransformFeedbackBuffers;
+            buffers.clear();
+            std::vector<GLint> bindingOf(varyings.size(), -1);
+            std::vector<GLint> strideOf;   // per binding point, in bytes
+            GLint binding = 0;
+            GLint offset = 0;
+            for (std::size_t i = 0; i < varyings.size(); ++i) {
+                GLProgramResourceEntry& entry = varyings[i];
+                if (entry.name == "gl_NextBuffer") {
+                    ++binding;
+                    offset = 0;
+                    continue;
+                }
+                const bool skip = isSpecialName(entry.name);
+                if (!skip) {
+                    entry.offset = offset;
+                    bindingOf[i] = binding;
+                }
+                offset += skip
+                    ? entry.arraySize * 4
+                    : static_cast<GLint>(glTypeComponents(entry.type)) *
+                          std::max<GLint>(entry.arraySize, 1) *
+                          componentBytes(entry.type);
+                if (strideOf.size() <= static_cast<std::size_t>(binding)) {
+                    strideOf.resize(static_cast<std::size_t>(binding) + 1, 0);
+                }
+                strideOf[static_cast<std::size_t>(binding)] = offset;
+                if (bufMode == GL_SEPARATE_ATTRIBS) {
+                    ++binding;
+                    offset = 0;
+                }
+            }
+            std::vector<GLint> bufferIndexOf(strideOf.size(), -1);
+            for (std::size_t i = 0; i < varyings.size(); ++i) {
+                if (bindingOf[i] < 0) {
+                    continue;
+                }
+                const std::size_t b = static_cast<std::size_t>(bindingOf[i]);
+                if (bufferIndexOf[b] < 0) {
+                    bufferIndexOf[b] = static_cast<GLint>(buffers.size());
+                    GLProgramResourceEntry bufferEntry;
+                    bufferEntry.type = GL_NONE;
+                    bufferEntry.binding = bindingOf[i];
+                    bufferEntry.tfBufferStride = strideOf[b];
+                    buffers.push_back(std::move(bufferEntry));
+                }
+                buffers[static_cast<std::size_t>(bufferIndexOf[b])]
+                    .activeVariables.push_back(static_cast<GLint>(i));
+                varyings[i].tfBufferIndex = bufferIndexOf[b];
+                varyings[i].tfBufferStride = strideOf[b];
+            }
+        }
     } else {
         // No TF varyings — clear any stale resolved data from a previous link.
         programObject->resourceTransformFeedbackVaryings.clear();
