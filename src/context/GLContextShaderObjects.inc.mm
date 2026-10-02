@@ -2299,15 +2299,16 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
     object->compileLog = std::move(compileLog);
     if (spirv.empty()) {
         // The entry-point acceptances keep their whole-log match (unchanged).
-        // Location overlap and location-alias type mismatch are link-time
-        // errors in GL (the front end raises them per shader); deferring them
-        // makes the link re-compile the stage and refuse there, which is what
-        // separable and enhanced-layouts sources expect. They defer only when
-        // every error the front end raised is one of them: a compile with a
-        // real error beside an overlap still refuses here.
-        const bool onlyLocationOverlapErrors = [&]() {
+        // Location overlap, location-alias type mismatch and a location range
+        // past the stage's limit are link-time errors in GL (the front end
+        // raises them per shader); deferring them makes the link re-compile
+        // the stage and refuse there, which is what separable and
+        // enhanced-layouts sources expect. They defer only when every error
+        // the front end raised is one of them: a compile with a real error
+        // beside one of them still refuses here.
+        const bool onlyLinkTimeLocationErrors = [&]() {
             const std::string& log = object->compileLog;
-            bool sawOverlap = false;
+            bool sawLocationError = false;
             for (size_t pos = 0; pos < log.size();) {
                 size_t end = log.find('\n', pos);
                 if (end == std::string::npos) end = log.size();
@@ -2316,18 +2317,19 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
                 if (line.find("ERROR") == std::string::npos) continue;
                 if (line.find("compilation errors") != std::string::npos) continue;
                 if (line.find("overlapping use of location") == std::string::npos &&
-                    line.find("the aliases sharing the location") == std::string::npos) {
+                    line.find("the aliases sharing the location") == std::string::npos &&
+                    line.find("exceeds the stage's location limit") == std::string::npos) {
                     return false;
                 }
-                sawOverlap = true;
+                sawLocationError = true;
             }
-            return sawOverlap;
+            return sawLocationError;
         }();
         const bool sameStageLinkOnlyDiagnostic =
             object->compileLog.find("Missing entry point") != std::string::npos ||
             object->compileLog.find("Each stage requires one entry point") != std::string::npos ||
             object->compileLog.find("No function definition") != std::string::npos ||
-            onlyLocationOverlapErrors;
+            onlyLinkTimeLocationErrors;
         const bool graphicSameStageLinkOnlyFailure =
             sameStageLinkOnlyDiagnostic &&
             (object->stage == GL_VERTEX_SHADER ||
