@@ -662,6 +662,120 @@ void appglImmediateApplyTextureEnv(GLenum envMode,
     }
 }
 
+// The texture source colour (Cs, As) of a sampled 8-bit texel for its base
+// internal format (GL 4.6 compatibility table 16.1).
+void appglImmediateTextureSourceColor(std::uint32_t textureBaseClass,
+                                      const std::uint8_t sampled[4],
+                                      GLfloat out[4]) {
+    const GLfloat r = static_cast<GLfloat>(sampled[0]) / 255.0f;
+    const GLfloat g = static_cast<GLfloat>(sampled[1]) / 255.0f;
+    const GLfloat b = static_cast<GLfloat>(sampled[2]) / 255.0f;
+    const GLfloat a = static_cast<GLfloat>(sampled[3]) / 255.0f;
+    switch (textureBaseClass) {
+        case kAppGLImmediateTextureBaseAlpha:
+            out[0] = 0.0f; out[1] = 0.0f; out[2] = 0.0f; out[3] = a;
+            return;
+        case kAppGLImmediateTextureBaseLuminance:
+            out[0] = r; out[1] = r; out[2] = r; out[3] = 1.0f;
+            return;
+        case kAppGLImmediateTextureBaseLuminanceAlpha:
+            out[0] = r; out[1] = r; out[2] = r; out[3] = a;
+            return;
+        case kAppGLImmediateTextureBaseIntensity:
+            out[0] = r; out[1] = r; out[2] = r; out[3] = r;
+            return;
+        case kAppGLImmediateTextureBaseRGB:
+            out[0] = r; out[1] = g; out[2] = b; out[3] = 1.0f;
+            return;
+        case kAppGLImmediateTextureBaseRGBA:
+        default:
+            out[0] = r; out[1] = g; out[2] = b; out[3] = a;
+            return;
+    }
+}
+
+// The COMBINE texture function of one texture unit (GL 4.6 compatibility
+// section 16.1, tables 16.4 to 16.6), evaluated in floating point. `env` is
+// the unit's texture environment. `primary` is the fragment's colour before
+// any unit and `previous` the result of the unit before this one.
+// `unitSource` holds the texture source colours of GL units 0 and 1, zero
+// for a unit with no texture to apply; `unit` selects this unit's own.
+template <typename Env>
+void appglImmediateApplyTextureCombine(const Env& env,
+                                       std::size_t unit,
+                                       const GLfloat primary[4],
+                                       const GLfloat previous[4],
+                                       const GLfloat unitSource[2][4],
+                                       GLfloat out[4]) {
+    static const GLfloat kZero[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    const auto source = [&](GLenum name) -> const GLfloat* {
+        switch (name) {
+            case GL_TEXTURE: return unit < 2u ? unitSource[unit] : kZero;
+            case GL_TEXTURE0: return unitSource[0];
+            case GL_TEXTURE1: return unitSource[1];
+            case GL_CONSTANT: return env.color;
+            case GL_PRIMARY_COLOR: return primary;
+            case GL_PREVIOUS: return previous;
+            default: return kZero;
+        }
+    };
+    GLfloat arg[3][4] = {};
+    for (std::size_t n = 0; n < 3; ++n) {
+        const GLfloat* rgb = source(env.sourceRGB[n]);
+        const GLfloat* alpha = source(env.sourceAlpha[n]);
+        for (std::size_t c = 0; c < 3; ++c) {
+            switch (env.operandRGB[n]) {
+                case GL_ONE_MINUS_SRC_COLOR: arg[n][c] = 1.0f - rgb[c]; break;
+                case GL_SRC_ALPHA: arg[n][c] = rgb[3]; break;
+                case GL_ONE_MINUS_SRC_ALPHA: arg[n][c] = 1.0f - rgb[3]; break;
+                case GL_SRC_COLOR:
+                default: arg[n][c] = rgb[c]; break;
+            }
+        }
+        arg[n][3] = env.operandAlpha[n] == GL_ONE_MINUS_SRC_ALPHA
+            ? 1.0f - alpha[3]
+            : alpha[3];
+    }
+    const auto combine = [&](GLenum function, std::size_t c) -> GLfloat {
+        switch (function) {
+            case GL_MODULATE: return arg[0][c] * arg[1][c];
+            case GL_ADD: return arg[0][c] + arg[1][c];
+            case GL_ADD_SIGNED: return arg[0][c] + arg[1][c] - 0.5f;
+            case GL_SUBTRACT: return arg[0][c] - arg[1][c];
+            case GL_INTERPOLATE:
+                return arg[0][c] * arg[2][c] + arg[1][c] * (1.0f - arg[2][c]);
+            case GL_REPLACE:
+            default:
+                return arg[0][c];
+        }
+    };
+    GLfloat result[4] = {};
+    const bool dot3 =
+        env.combineRGB == GL_DOT3_RGB || env.combineRGB == GL_DOT3_RGBA;
+    if (dot3) {
+        const GLfloat dot = 4.0f *
+            ((arg[0][0] - 0.5f) * (arg[1][0] - 0.5f) +
+             (arg[0][1] - 0.5f) * (arg[1][1] - 0.5f) +
+             (arg[0][2] - 0.5f) * (arg[1][2] - 0.5f));
+        result[0] = dot;
+        result[1] = dot;
+        result[2] = dot;
+    } else {
+        for (std::size_t c = 0; c < 3; ++c) {
+            result[c] = combine(env.combineRGB, c);
+        }
+    }
+    // DOT3_RGBA places the dot product in alpha too; the alpha combiner's
+    // result is ignored.
+    result[3] = env.combineRGB == GL_DOT3_RGBA
+        ? result[0]
+        : combine(env.combineAlpha, 3u);
+    for (std::size_t c = 0; c < 3; ++c) {
+        out[c] = std::clamp(result[c] * env.rgbScale, 0.0f, 1.0f);
+    }
+    out[3] = std::clamp(result[3] * env.alphaScale, 0.0f, 1.0f);
+}
+
 GLsizei appglImmediateWrappedTexel(float coord,
                                    GLsizei extent,
                                    GLint wrapMode,
@@ -2644,6 +2758,27 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         };
         // The sampled texture is unit 0's, so is the environment.
         const auto& env = impl_->texEnvUnits[0];
+        const std::uint32_t textureBaseClass =
+            appglImmediateTextureBaseClass(image.desc.internalFormat,
+                                           &texture->params);
+        if (env.mode == GL_COMBINE && textureBaseClass != 0u) {
+            const GLfloat primary[4] = {
+                static_cast<GLfloat>(rgba[0]) / 255.0f,
+                static_cast<GLfloat>(rgba[1]) / 255.0f,
+                static_cast<GLfloat>(rgba[2]) / 255.0f,
+                static_cast<GLfloat>(rgba[3]) / 255.0f,
+            };
+            GLfloat unitSource[2][4] = {};
+            appglImmediateTextureSourceColor(
+                textureBaseClass, texel, unitSource[0]);
+            GLfloat combined[4] = {};
+            appglImmediateApplyTextureCombine(
+                env, 0u, primary, primary, unitSource, combined);
+            for (std::size_t c = 0; c < 4; ++c) {
+                rgba[c] = normalizedByte(combined[c]);
+            }
+            return;
+        }
         const std::uint8_t envColor[4] = {
             appglImmediateFloatToByte(env.color[0]),
             appglImmediateFloatToByte(env.color[1]),
@@ -2653,8 +2788,7 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         std::uint8_t out[4] = {};
         appglImmediateApplyTextureEnv(
             env.mode,
-            appglImmediateTextureBaseClass(image.desc.internalFormat,
-                                           &texture->params),
+            textureBaseClass,
             rgba,
             texel,
             envColor,
@@ -8087,28 +8221,24 @@ void GLContext::endImmediate() {
                 rgba[c] = normalizedByte(std::clamp(out[c], 0.0f, 1.0f));
             }
         };
+        // `primary` is the fragment's colour before any texture unit, as
+        // floats in [0, 1]; `incoming` is the same colour in bytes.
         auto sampleTexture = [&](float s,
                                  float t,
+                                 const GLfloat primary[4],
                                  const std::uint8_t incoming[4],
                                  std::uint8_t out[4]) {
             std::memcpy(out, incoming, 4u);
             if (textureRect) {
-                std::uint8_t accum[4] = {
-                    incoming[0], incoming[1], incoming[2], incoming[3]
-                };
+                // Sample every unit before applying any: a combiner source
+                // may name another unit's texture (TEXTUREn).
+                std::uint8_t unitTexel[2][4] = {};
+                GLfloat unitSource[2][4] = {};
                 for (std::size_t unit = 0; unit < rectTextureCount; ++unit) {
                     const RectSampledTexture& sampled = rectTextures[unit];
                     if (sampled.image == nullptr) {
                         continue;
                     }
-                    // Each unit applies its own texture environment.
-                    const auto& env = impl_->texEnvUnits[unit];
-                    const std::uint8_t envColor[4] = {
-                        appglImmediateFloatToByte(env.color[0]),
-                        appglImmediateFloatToByte(env.color[1]),
-                        appglImmediateFloatToByte(env.color[2]),
-                        appglImmediateFloatToByte(env.color[3]),
-                    };
                     const GLsizei tx = std::clamp<GLsizei>(
                         static_cast<GLsizei>(std::floor(s)),
                         0,
@@ -8127,21 +8257,54 @@ void GLContext::endImmediate() {
                         sampled.image->rgba8[texOffset + 2],
                         sampled.image->rgba8[texOffset + 3],
                     };
-                    const std::uint8_t texel[4] = {
-                        appglImmediateSwizzleComponent(storageTexel, sampled.swizzle[0]),
-                        appglImmediateSwizzleComponent(storageTexel, sampled.swizzle[1]),
-                        appglImmediateSwizzleComponent(storageTexel, sampled.swizzle[2]),
-                        appglImmediateSwizzleComponent(storageTexel, sampled.swizzle[3]),
+                    for (std::size_t c = 0; c < 4; ++c) {
+                        unitTexel[unit][c] = appglImmediateSwizzleComponent(
+                            storageTexel, sampled.swizzle[c]);
+                    }
+                    appglImmediateTextureSourceColor(
+                        sampled.baseClass, unitTexel[unit], unitSource[unit]);
+                }
+                std::uint8_t accum[4] = {
+                    incoming[0], incoming[1], incoming[2], incoming[3]
+                };
+                GLfloat previous[4] = {
+                    primary[0], primary[1], primary[2], primary[3]
+                };
+                for (std::size_t unit = 0; unit < rectTextureCount; ++unit) {
+                    const RectSampledTexture& sampled = rectTextures[unit];
+                    if (sampled.image == nullptr) {
+                        continue;
+                    }
+                    // Each unit applies its own texture environment.
+                    const auto& env = impl_->texEnvUnits[unit];
+                    if (env.mode == GL_COMBINE) {
+                        GLfloat combined[4] = {};
+                        appglImmediateApplyTextureCombine(
+                            env, unit, primary, previous, unitSource, combined);
+                        for (std::size_t c = 0; c < 4; ++c) {
+                            previous[c] = combined[c];
+                            accum[c] = normalizedByte(combined[c]);
+                        }
+                        continue;
+                    }
+                    const std::uint8_t envColor[4] = {
+                        appglImmediateFloatToByte(env.color[0]),
+                        appglImmediateFloatToByte(env.color[1]),
+                        appglImmediateFloatToByte(env.color[2]),
+                        appglImmediateFloatToByte(env.color[3]),
                     };
                     std::uint8_t next[4] = {};
                     appglImmediateApplyTextureEnv(
                         env.mode,
                         sampled.baseClass,
                         accum,
-                        texel,
+                        unitTexel[unit],
                         envColor,
                         next);
-                    std::memcpy(accum, next, 4u);
+                    for (std::size_t c = 0; c < 4; ++c) {
+                        accum[c] = next[c];
+                        previous[c] = static_cast<GLfloat>(next[c]) / 255.0f;
+                    }
                 }
                 std::memcpy(out, accum, 4u);
                 return;
@@ -8170,8 +8333,22 @@ void GLContext::endImmediate() {
                 appglImmediateSwizzleComponent(storageTexel, sampledSwizzle[2]),
                 appglImmediateSwizzleComponent(storageTexel, sampledSwizzle[3]),
             };
-            // The sampled texture is unit 0's, so is the environment.
+            // The sampled texture is unit 0's, so is the environment. As in
+            // the fragment stage, COMBINE applies only to a texture with a
+            // fixed-function base format.
             const auto& env = impl_->texEnvUnits[0];
+            if (env.mode == GL_COMBINE && sampledTextureBaseClass != 0u) {
+                GLfloat unitSource[2][4] = {};
+                appglImmediateTextureSourceColor(
+                    sampledTextureBaseClass, texel, unitSource[0]);
+                GLfloat combined[4] = {};
+                appglImmediateApplyTextureCombine(
+                    env, 0u, primary, primary, unitSource, combined);
+                for (std::size_t c = 0; c < 4; ++c) {
+                    out[c] = normalizedByte(combined[c]);
+                }
+                return;
+            }
             const std::uint8_t envColor[4] = {
                 appglImmediateFloatToByte(env.color[0]),
                 appglImmediateFloatToByte(env.color[1]),
@@ -8224,7 +8401,13 @@ void GLContext::endImmediate() {
             const auto stc = projectedST(c);
             const float s = sta[0] * wa + stb[0] * wb + stc[0] * wc;
             const float t = sta[1] * wa + stb[1] * wb + stc[1] * wc;
-            sampleTexture(s, t, incoming, out);
+            const GLfloat primary[4] = {
+                std::clamp(color[0], 0.0f, 1.0f),
+                std::clamp(color[1], 0.0f, 1.0f),
+                std::clamp(color[2], 0.0f, 1.0f),
+                std::clamp(color[3], 0.0f, 1.0f),
+            };
+            sampleTexture(s, t, primary, incoming, out);
         };
         auto writeBlendedPixel = [&](std::uint8_t* target,
                                      std::size_t offset,
