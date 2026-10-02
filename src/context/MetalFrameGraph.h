@@ -971,6 +971,26 @@ struct ImmediateDrawInfo {
     GLint textureMinFilter = GL_NEAREST_MIPMAP_LINEAR;
     GLint textureMagFilter = GL_LINEAR;
     std::array<GLfloat, 4> textureBorderColor = {0.0f, 0.0f, 0.0f, 0.0f};
+    // The GL texture unit each texture slot serves: slot 0 holds the lowest
+    // unit with a texture to apply, slot 1 the next one. Every unit has its
+    // own texture environment and its texture its own sampling state
+    // (GL 4.6 compatibility section 16.2); the un-suffixed fields above
+    // describe slot 0's unit, the fields below slot 1's.
+    GLuint textureUnit = 0;
+    GLuint textureUnit1 = 1;
+    GLenum textureEnvMode1 = 0;
+    std::array<GLfloat, 4> textureEnvColor1 = {0.0f, 0.0f, 0.0f, 0.0f};
+    GLenum textureCombineRGB1 = GL_MODULATE;
+    GLenum textureCombineAlpha1 = GL_MODULATE;
+    std::array<GLenum, 3> textureSourceRGB1 = {GL_TEXTURE, GL_PREVIOUS, GL_CONSTANT};
+    std::array<GLenum, 3> textureSourceAlpha1 = {GL_TEXTURE, GL_PREVIOUS, GL_CONSTANT};
+    std::array<GLenum, 3> textureOperandRGB1 = {GL_SRC_COLOR, GL_SRC_COLOR, GL_SRC_ALPHA};
+    std::array<GLenum, 3> textureOperandAlpha1 = {GL_SRC_ALPHA, GL_SRC_ALPHA, GL_SRC_ALPHA};
+    GLint textureWrapS1 = GL_REPEAT;
+    GLint textureWrapT1 = GL_REPEAT;
+    GLint textureMinFilter1 = GL_NEAREST_MIPMAP_LINEAR;
+    GLint textureMagFilter1 = GL_LINEAR;
+    std::array<GLfloat, 4> textureBorderColor1 = {0.0f, 0.0f, 0.0f, 0.0f};
     GLenum fragmentShadingRate = GL_SHADING_RATE_1X1_PIXELS_EXT;
     void* fboColorTexture = nullptr;        // id<MTLTexture> or nullptr
     void* fboDepthStencilTexture = nullptr; // id<MTLTexture> or nullptr

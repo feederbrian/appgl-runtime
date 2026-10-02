@@ -2627,15 +2627,17 @@ bool GLContext::drawPixelsCompat(GLsizei width,
             image.rgba8[texOffset + 2],
             image.rgba8[texOffset + 3],
         };
+        // The sampled texture is unit 0's, so is the environment.
+        const auto& env = impl_->texEnvUnits[0];
         const std::uint8_t envColor[4] = {
-            appglImmediateFloatToByte(impl_->texEnv.color[0]),
-            appglImmediateFloatToByte(impl_->texEnv.color[1]),
-            appglImmediateFloatToByte(impl_->texEnv.color[2]),
-            appglImmediateFloatToByte(impl_->texEnv.color[3]),
+            appglImmediateFloatToByte(env.color[0]),
+            appglImmediateFloatToByte(env.color[1]),
+            appglImmediateFloatToByte(env.color[2]),
+            appglImmediateFloatToByte(env.color[3]),
         };
         std::uint8_t out[4] = {};
         appglImmediateApplyTextureEnv(
-            impl_->texEnv.mode,
+            env.mode,
             appglImmediateTextureBaseClass(image.desc.internalFormat,
                                            &texture->params),
             rgba,
@@ -8079,17 +8081,19 @@ void GLContext::endImmediate() {
                 std::uint8_t accum[4] = {
                     incoming[0], incoming[1], incoming[2], incoming[3]
                 };
-                const std::uint8_t envColor[4] = {
-                    appglImmediateFloatToByte(impl_->texEnv.color[0]),
-                    appglImmediateFloatToByte(impl_->texEnv.color[1]),
-                    appglImmediateFloatToByte(impl_->texEnv.color[2]),
-                    appglImmediateFloatToByte(impl_->texEnv.color[3]),
-                };
                 for (std::size_t unit = 0; unit < rectTextureCount; ++unit) {
                     const RectSampledTexture& sampled = rectTextures[unit];
                     if (sampled.image == nullptr) {
                         continue;
                     }
+                    // Each unit applies its own texture environment.
+                    const auto& env = impl_->texEnvUnits[unit];
+                    const std::uint8_t envColor[4] = {
+                        appglImmediateFloatToByte(env.color[0]),
+                        appglImmediateFloatToByte(env.color[1]),
+                        appglImmediateFloatToByte(env.color[2]),
+                        appglImmediateFloatToByte(env.color[3]),
+                    };
                     const GLsizei tx = std::clamp<GLsizei>(
                         static_cast<GLsizei>(std::floor(s)),
                         0,
@@ -8116,7 +8120,7 @@ void GLContext::endImmediate() {
                     };
                     std::uint8_t next[4] = {};
                     appglImmediateApplyTextureEnv(
-                        impl_->texEnv.mode,
+                        env.mode,
                         sampled.baseClass,
                         accum,
                         texel,
@@ -8151,14 +8155,16 @@ void GLContext::endImmediate() {
                 appglImmediateSwizzleComponent(storageTexel, sampledSwizzle[2]),
                 appglImmediateSwizzleComponent(storageTexel, sampledSwizzle[3]),
             };
+            // The sampled texture is unit 0's, so is the environment.
+            const auto& env = impl_->texEnvUnits[0];
             const std::uint8_t envColor[4] = {
-                appglImmediateFloatToByte(impl_->texEnv.color[0]),
-                appglImmediateFloatToByte(impl_->texEnv.color[1]),
-                appglImmediateFloatToByte(impl_->texEnv.color[2]),
-                appglImmediateFloatToByte(impl_->texEnv.color[3]),
+                appglImmediateFloatToByte(env.color[0]),
+                appglImmediateFloatToByte(env.color[1]),
+                appglImmediateFloatToByte(env.color[2]),
+                appglImmediateFloatToByte(env.color[3]),
             };
             appglImmediateApplyTextureEnv(
-                impl_->texEnv.mode,
+                env.mode,
                 sampledTextureBaseClass,
                 incoming,
                 texel,
@@ -8588,6 +8594,7 @@ void GLContext::endImmediate() {
         fixedFunctionTextureParamsValid1 = false;
         fixedFunctionTextureSampleYFlip = fixedFunctionTextureSampleYFlip1;
         fixedFunctionTextureSampleYFlip1 = false;
+        info.textureUnit = 1;
     }
     info.metalSamplerState = fixedFunctionSamplerState;
     info.metalSamplerState1 = fixedFunctionSamplerState1;
@@ -8604,28 +8611,41 @@ void GLContext::endImmediate() {
             fixedFunctionTextureInternalFormat,
             fixedFunctionTextureParams);
     }
+    if (fixedFunctionTextureParamsValid1) {
+        info.textureWrapS1 = fixedFunctionTextureParams1.wrapS;
+        info.textureWrapT1 = fixedFunctionTextureParams1.wrapT;
+        info.textureMinFilter1 = fixedFunctionTextureParams1.minFilter;
+        info.textureMagFilter1 = fixedFunctionTextureParams1.magFilter;
+        info.textureBorderColor1 = appglImmediateResolvedBorderColor(
+            fixedFunctionTextureInternalFormat1,
+            fixedFunctionTextureParams1);
+    }
     if (appglCompatProfileEnabled()) {
+        // Each texture unit is paired with its own texture environment
+        // (GL 4.6 compatibility section 16.2): a slot takes the environment
+        // of the unit it serves, not the active unit's.
         const std::uint32_t textureBaseClass =
             appglImmediateTextureBaseClass(
                 fixedFunctionTextureInternalFormat,
                 fixedFunctionTextureParamsValid ? &fixedFunctionTextureParams : nullptr);
         if (textureBaseClass != 0u) {
-            info.textureEnvMode = impl_->texEnv.mode;
+            const auto& env = impl_->texEnvUnits[info.textureUnit];
+            info.textureEnvMode = env.mode;
             info.textureBaseClass = textureBaseClass;
             info.textureSampleIsDepth =
                 appglImmediateTextureFormatIsDepth(fixedFunctionTextureInternalFormat);
             info.textureEnvColor = {
-                impl_->texEnv.color[0],
-                impl_->texEnv.color[1],
-                impl_->texEnv.color[2],
-                impl_->texEnv.color[3],
+                env.color[0],
+                env.color[1],
+                env.color[2],
+                env.color[3],
             };
-            info.textureCombineRGB = impl_->texEnv.combineRGB;
-            info.textureCombineAlpha = impl_->texEnv.combineAlpha;
-            info.textureSourceRGB = impl_->texEnv.sourceRGB;
-            info.textureSourceAlpha = impl_->texEnv.sourceAlpha;
-            info.textureOperandRGB = impl_->texEnv.operandRGB;
-            info.textureOperandAlpha = impl_->texEnv.operandAlpha;
+            info.textureCombineRGB = env.combineRGB;
+            info.textureCombineAlpha = env.combineAlpha;
+            info.textureSourceRGB = env.sourceRGB;
+            info.textureSourceAlpha = env.sourceAlpha;
+            info.textureOperandRGB = env.operandRGB;
+            info.textureOperandAlpha = env.operandAlpha;
         }
         if (fixedFunctionTextureParamsValid1) {
             info.textureBaseClass1 =
@@ -8635,6 +8655,22 @@ void GLContext::endImmediate() {
             info.textureSampleIsDepth1 =
                 appglImmediateTextureFormatIsDepth(
                     fixedFunctionTextureInternalFormat1);
+            if (info.textureBaseClass1 != 0u) {
+                const auto& env1 = impl_->texEnvUnits[info.textureUnit1];
+                info.textureEnvMode1 = env1.mode;
+                info.textureEnvColor1 = {
+                    env1.color[0],
+                    env1.color[1],
+                    env1.color[2],
+                    env1.color[3],
+                };
+                info.textureCombineRGB1 = env1.combineRGB;
+                info.textureCombineAlpha1 = env1.combineAlpha;
+                info.textureSourceRGB1 = env1.sourceRGB;
+                info.textureSourceAlpha1 = env1.sourceAlpha;
+                info.textureOperandRGB1 = env1.operandRGB;
+                info.textureOperandAlpha1 = env1.operandAlpha;
+            }
         }
     }
     info.fragmentShadingRate = GL_SHADING_RATE_1X1_PIXELS_EXT;
@@ -11453,6 +11489,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             fixedFunctionTextureParamsValid1 = false;
             fixedFunctionTextureSampleYFlip = fixedFunctionTextureSampleYFlip1;
             fixedFunctionTextureSampleYFlip1 = false;
+            info.textureUnit = 1;
         }
         info.metalSamplerState = fixedFunctionSamplerState;
         info.metalSamplerState1 = fixedFunctionSamplerState1;
@@ -11469,28 +11506,41 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 fixedFunctionTextureInternalFormat,
                 fixedFunctionTextureParams);
         }
+        if (fixedFunctionTextureParamsValid1) {
+            info.textureWrapS1 = fixedFunctionTextureParams1.wrapS;
+            info.textureWrapT1 = fixedFunctionTextureParams1.wrapT;
+            info.textureMinFilter1 = fixedFunctionTextureParams1.minFilter;
+            info.textureMagFilter1 = fixedFunctionTextureParams1.magFilter;
+            info.textureBorderColor1 = appglImmediateResolvedBorderColor(
+                fixedFunctionTextureInternalFormat1,
+                fixedFunctionTextureParams1);
+        }
         if (appglCompatProfileEnabled()) {
+            // Each texture unit is paired with its own texture environment
+            // (GL 4.6 compatibility section 16.2): a slot takes the environment
+            // of the unit it serves, not the active unit's.
             const std::uint32_t textureBaseClass =
                 appglImmediateTextureBaseClass(
                     fixedFunctionTextureInternalFormat,
                     fixedFunctionTextureParamsValid ? &fixedFunctionTextureParams : nullptr);
             if (textureBaseClass != 0u) {
-                info.textureEnvMode = impl_->texEnv.mode;
+                const auto& env = impl_->texEnvUnits[info.textureUnit];
+                info.textureEnvMode = env.mode;
                 info.textureBaseClass = textureBaseClass;
                 info.textureSampleIsDepth =
                     appglImmediateTextureFormatIsDepth(fixedFunctionTextureInternalFormat);
                 info.textureEnvColor = {
-                    impl_->texEnv.color[0],
-                    impl_->texEnv.color[1],
-                    impl_->texEnv.color[2],
-                    impl_->texEnv.color[3],
+                    env.color[0],
+                    env.color[1],
+                    env.color[2],
+                    env.color[3],
                 };
-                info.textureCombineRGB = impl_->texEnv.combineRGB;
-                info.textureCombineAlpha = impl_->texEnv.combineAlpha;
-                info.textureSourceRGB = impl_->texEnv.sourceRGB;
-                info.textureSourceAlpha = impl_->texEnv.sourceAlpha;
-                info.textureOperandRGB = impl_->texEnv.operandRGB;
-                info.textureOperandAlpha = impl_->texEnv.operandAlpha;
+                info.textureCombineRGB = env.combineRGB;
+                info.textureCombineAlpha = env.combineAlpha;
+                info.textureSourceRGB = env.sourceRGB;
+                info.textureSourceAlpha = env.sourceAlpha;
+                info.textureOperandRGB = env.operandRGB;
+                info.textureOperandAlpha = env.operandAlpha;
             }
             if (fixedFunctionTextureParamsValid1) {
                 info.textureBaseClass1 =
@@ -11500,6 +11550,22 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 info.textureSampleIsDepth1 =
                     appglImmediateTextureFormatIsDepth(
                         fixedFunctionTextureInternalFormat1);
+                if (info.textureBaseClass1 != 0u) {
+                    const auto& env1 = impl_->texEnvUnits[info.textureUnit1];
+                    info.textureEnvMode1 = env1.mode;
+                    info.textureEnvColor1 = {
+                        env1.color[0],
+                        env1.color[1],
+                        env1.color[2],
+                        env1.color[3],
+                    };
+                    info.textureCombineRGB1 = env1.combineRGB;
+                    info.textureCombineAlpha1 = env1.combineAlpha;
+                    info.textureSourceRGB1 = env1.sourceRGB;
+                    info.textureSourceAlpha1 = env1.sourceAlpha;
+                    info.textureOperandRGB1 = env1.operandRGB;
+                    info.textureOperandAlpha1 = env1.operandAlpha;
+                }
             }
         }
         info.fragmentShadingRate = GL_SHADING_RATE_1X1_PIXELS_EXT;

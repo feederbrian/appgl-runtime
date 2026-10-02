@@ -20564,7 +20564,12 @@ struct AppGLImmediateOut {
     float4 texcoord;
 };
 
-struct AppGLImmediateTextureState {
+// One texture slot: the texture a GL texture unit applies, with that unit's
+// texture environment and the sampling state the shader needs. `unit` is the
+// GL texture unit the slot serves.
+struct AppGLImmediateStage {
+    uint enabled;
+    uint unit;
     uint envMode;
     uint baseClass;
     uint target;
@@ -20572,11 +20577,15 @@ struct AppGLImmediateTextureState {
     uint wrapT;
     uint minFilter;
     uint magFilter;
-    uint textureSampleYFlip;
+    uint sampleYFlip;
+    uint sampleIsDepth;
+    uint _stagePad0;
     float4 borderColor;
     float4 envColor;
     uint combineRGB;
     uint combineAlpha;
+    uint _stagePad1;
+    uint _stagePad2;
     uint sourceRGB0;
     uint sourceRGB1;
     uint sourceRGB2;
@@ -20589,20 +20598,14 @@ struct AppGLImmediateTextureState {
     uint operandAlpha0;
     uint operandAlpha1;
     uint operandAlpha2;
-    uint textureSampleIsDepth;
-    uint _combinePad1;
+};
+
+struct AppGLImmediateTextureState {
+    AppGLImmediateStage stage[2];
     uint alphaTestEnabled;
     uint alphaTestFunc;
     float alphaTestRef;
     uint _alphaPad;
-    uint texture1Enabled;
-    uint target1;
-    uint textureSampleYFlip1;
-    uint baseClass1;
-    uint textureSampleIsDepth1;
-    uint _texture1Pad0;
-    uint _texture1Pad1;
-    uint _texture1Pad2;
 };
 
 static bool appgl_immediate_alpha_test_pass(float alpha,
@@ -20638,21 +20641,33 @@ static void appgl_immediate_alpha_test(float alpha,
     }
 }
 
+// A combiner argument source. PRIMARY_COLOR is the fragment's colour before
+// any texture unit, PREVIOUS the result of the unit before this one (the
+// primary colour for the first unit), TEXTURE this unit's texture and
+// TEXTUREn the texture of unit n. A TEXTUREn that names a unit with no
+// texture to apply is undefined in GL; it reads zero here.
 static float4 appgl_immediate_combine_source(uint source,
-                                             float4 color,
+                                             float4 primary,
+                                             float4 previous,
                                              float4 sample,
-                                             constant AppGLImmediateTextureState& textureState) {
+                                             float4 unitSample0,
+                                             float4 unitSample1,
+                                             AppGLImmediateStage stage) {
     constexpr uint kTexture = 0x1702u;
+    constexpr uint kTexture0 = 0x84C0u;
+    constexpr uint kTexture1 = 0x84C1u;
     constexpr uint kConstant = 0x8576u;
     constexpr uint kPrimaryColor = 0x8577u;
     constexpr uint kPrevious = 0x8578u;
     switch (source) {
         case kTexture: return sample;
-        case kConstant: return textureState.envColor;
-        case kPrimaryColor:
-        case kPrevious:
+        case kTexture0: return unitSample0;
+        case kTexture1: return unitSample1;
+        case kConstant: return stage.envColor;
+        case kPrimaryColor: return primary;
+        case kPrevious: return previous;
         default:
-            return color;
+            return float4(0.0f);
     }
 }
 
@@ -20678,15 +20693,15 @@ static float appgl_immediate_combine_alpha_operand(uint operand, float4 source) 
 
 static float4 appgl_immediate_expand_combine_sample(
     float4 sample,
-    constant AppGLImmediateTextureState& textureState) {
-    if (textureState.textureSampleIsDepth == 0u) {
+    AppGLImmediateStage stage) {
+    if (stage.sampleIsDepth == 0u) {
         return sample;
     }
     constexpr uint kBaseAlpha = 1u;
     constexpr uint kBaseLuminance = 2u;
     constexpr uint kBaseIntensity = 4u;
     constexpr uint kBaseRGB = 5u;
-    switch (textureState.baseClass) {
+    switch (stage.baseClass) {
         case kBaseAlpha: return float4(0.0f, 0.0f, 0.0f, sample.a);
         case kBaseLuminance: return float4(sample.r, sample.r, sample.r, 1.0f);
         case kBaseIntensity: return float4(sample.r);
@@ -20735,9 +20750,16 @@ static float appgl_immediate_apply_combine_alpha(uint combine,
     }
 }
 
+// One texture unit's texture function (GL 4.6 compatibility section 16.1).
+// `color` is the result of the previous unit and `primary` the fragment's
+// colour before any unit; `unitSample0` and `unitSample1` are the texture
+// source colours of GL units 0 and 1 for TEXTUREn combiner sources.
 static float4 appgl_immediate_finish_sample(float4 color,
+                                            float4 primary,
                                             float4 sample,
-                                            constant AppGLImmediateTextureState& textureState) {
+                                            float4 unitSample0,
+                                            float4 unitSample1,
+                                            AppGLImmediateStage stage) {
     constexpr uint kEnvAdd = 0x0104u;
     constexpr uint kEnvReplace = 0x1E01u;
     constexpr uint kEnvModulate = 0x2100u;
@@ -20752,125 +20774,170 @@ static float4 appgl_immediate_finish_sample(float4 color,
     constexpr uint kBaseRGBA = 6u;
     const float lum = sample.r;
     const float texAlpha = sample.a;
-    if (textureState.envMode == kEnvCombine) {
+    if (stage.envMode == kEnvCombine) {
         const float4 combineSample =
-            appgl_immediate_expand_combine_sample(sample, textureState);
+            appgl_immediate_expand_combine_sample(sample, stage);
         const float4 rgbSrc0 = appgl_immediate_combine_source(
-            textureState.sourceRGB0, color, combineSample, textureState);
+            stage.sourceRGB0, primary, color, combineSample,
+            unitSample0, unitSample1, stage);
         const float4 rgbSrc1 = appgl_immediate_combine_source(
-            textureState.sourceRGB1, color, combineSample, textureState);
+            stage.sourceRGB1, primary, color, combineSample,
+            unitSample0, unitSample1, stage);
         const float4 rgbSrc2 = appgl_immediate_combine_source(
-            textureState.sourceRGB2, color, combineSample, textureState);
+            stage.sourceRGB2, primary, color, combineSample,
+            unitSample0, unitSample1, stage);
         const float3 rgb0 = appgl_immediate_combine_rgb_operand(
-            textureState.operandRGB0, rgbSrc0);
+            stage.operandRGB0, rgbSrc0);
         const float3 rgb1 = appgl_immediate_combine_rgb_operand(
-            textureState.operandRGB1, rgbSrc1);
+            stage.operandRGB1, rgbSrc1);
         const float3 rgb2 = appgl_immediate_combine_rgb_operand(
-            textureState.operandRGB2, rgbSrc2);
+            stage.operandRGB2, rgbSrc2);
         const float4 alphaSrc0 = appgl_immediate_combine_source(
-            textureState.sourceAlpha0, color, combineSample, textureState);
+            stage.sourceAlpha0, primary, color, combineSample,
+            unitSample0, unitSample1, stage);
         const float4 alphaSrc1 = appgl_immediate_combine_source(
-            textureState.sourceAlpha1, color, combineSample, textureState);
+            stage.sourceAlpha1, primary, color, combineSample,
+            unitSample0, unitSample1, stage);
         const float4 alphaSrc2 = appgl_immediate_combine_source(
-            textureState.sourceAlpha2, color, combineSample, textureState);
+            stage.sourceAlpha2, primary, color, combineSample,
+            unitSample0, unitSample1, stage);
         const float alpha0 = appgl_immediate_combine_alpha_operand(
-            textureState.operandAlpha0, alphaSrc0);
+            stage.operandAlpha0, alphaSrc0);
         const float alpha1 = appgl_immediate_combine_alpha_operand(
-            textureState.operandAlpha1, alphaSrc1);
+            stage.operandAlpha1, alphaSrc1);
         const float alpha2 = appgl_immediate_combine_alpha_operand(
-            textureState.operandAlpha2, alphaSrc2);
+            stage.operandAlpha2, alphaSrc2);
         return clamp(float4(appgl_immediate_apply_combine_rgb(
-                                textureState.combineRGB, rgb0, rgb1, rgb2),
+                                stage.combineRGB, rgb0, rgb1, rgb2),
                             appgl_immediate_apply_combine_alpha(
-                                textureState.combineAlpha, alpha0, alpha1, alpha2)),
+                                stage.combineAlpha, alpha0, alpha1, alpha2)),
                      0.0f,
                      1.0f);
     }
-    if (textureState.envMode == kEnvReplace) {
-        if (textureState.baseClass == kBaseAlpha) {
+    if (stage.envMode == kEnvReplace) {
+        if (stage.baseClass == kBaseAlpha) {
             return float4(color.rgb, texAlpha);
         }
-        if (textureState.baseClass == kBaseLuminance) {
+        if (stage.baseClass == kBaseLuminance) {
             return float4(lum, lum, lum, color.a);
         }
-        if (textureState.baseClass == kBaseLuminanceAlpha) {
+        if (stage.baseClass == kBaseLuminanceAlpha) {
             return float4(lum, lum, lum, texAlpha);
         }
-        if (textureState.baseClass == kBaseIntensity) {
+        if (stage.baseClass == kBaseIntensity) {
             return float4(lum, lum, lum, lum);
         }
-        if (textureState.baseClass == kBaseRGB) {
+        if (stage.baseClass == kBaseRGB) {
             return float4(sample.rgb, color.a);
         }
         return sample;
     }
-    if (textureState.envMode == kEnvDecal) {
-        if (textureState.baseClass == kBaseRGB) {
+    if (stage.envMode == kEnvDecal) {
+        if (stage.baseClass == kBaseRGB) {
             return float4(sample.rgb, color.a);
         }
-        if (textureState.baseClass == kBaseRGBA) {
+        if (stage.baseClass == kBaseRGBA) {
             return float4(mix(color.rgb, sample.rgb, texAlpha), color.a);
         }
         return color;
     }
-    if (textureState.envMode == kEnvBlend) {
-        if (textureState.baseClass == kBaseAlpha) {
+    if (stage.envMode == kEnvBlend) {
+        if (stage.baseClass == kBaseAlpha) {
             return float4(color.rgb, color.a * texAlpha);
         }
-        if (textureState.baseClass == kBaseLuminance) {
-            return float4(mix(color.rgb, textureState.envColor.rgb, lum), color.a);
+        if (stage.baseClass == kBaseLuminance) {
+            return float4(mix(color.rgb, stage.envColor.rgb, lum), color.a);
         }
-        if (textureState.baseClass == kBaseLuminanceAlpha) {
-            return float4(mix(color.rgb, textureState.envColor.rgb, lum),
+        if (stage.baseClass == kBaseLuminanceAlpha) {
+            return float4(mix(color.rgb, stage.envColor.rgb, lum),
                           color.a * texAlpha);
         }
-        if (textureState.baseClass == kBaseIntensity) {
-            return mix(color, textureState.envColor, lum);
+        if (stage.baseClass == kBaseIntensity) {
+            return mix(color, stage.envColor, lum);
         }
-        if (textureState.baseClass == kBaseRGB) {
-            return float4(mix(color.rgb, textureState.envColor.rgb, sample.rgb),
+        if (stage.baseClass == kBaseRGB) {
+            return float4(mix(color.rgb, stage.envColor.rgb, sample.rgb),
                           color.a);
         }
-        return float4(mix(color.rgb, textureState.envColor.rgb, sample.rgb),
+        return float4(mix(color.rgb, stage.envColor.rgb, sample.rgb),
                       color.a * texAlpha);
     }
-    if (textureState.envMode == kEnvAdd) {
-        if (textureState.baseClass == kBaseAlpha) {
+    if (stage.envMode == kEnvAdd) {
+        if (stage.baseClass == kBaseAlpha) {
             return float4(color.rgb, color.a * texAlpha);
         }
-        if (textureState.baseClass == kBaseLuminance) {
+        if (stage.baseClass == kBaseLuminance) {
             return float4(min(color.rgb + float3(lum), float3(1.0f)), color.a);
         }
-        if (textureState.baseClass == kBaseLuminanceAlpha) {
+        if (stage.baseClass == kBaseLuminanceAlpha) {
             return float4(min(color.rgb + float3(lum), float3(1.0f)),
                           color.a * texAlpha);
         }
-        if (textureState.baseClass == kBaseIntensity) {
+        if (stage.baseClass == kBaseIntensity) {
             return min(color + float4(lum), float4(1.0f));
         }
-        if (textureState.baseClass == kBaseRGB) {
+        if (stage.baseClass == kBaseRGB) {
             return float4(min(color.rgb + sample.rgb, float3(1.0f)), color.a);
         }
         return float4(min(color.rgb + sample.rgb, float3(1.0f)),
                       color.a * texAlpha);
     }
     (void)kEnvModulate;
-    if (textureState.baseClass == kBaseLuminance) {
+    if (stage.baseClass == kBaseLuminance) {
         return float4(color.rgb * lum, color.a);
     }
-    if (textureState.baseClass == kBaseLuminanceAlpha) {
+    if (stage.baseClass == kBaseLuminanceAlpha) {
         return float4(color.rgb * lum, color.a * texAlpha);
     }
-    if (textureState.baseClass == kBaseIntensity) {
+    if (stage.baseClass == kBaseIntensity) {
         return color * lum;
     }
-    if (textureState.baseClass == kBaseAlpha) {
+    if (stage.baseClass == kBaseAlpha) {
         return float4(color.rgb, color.a * texAlpha);
     }
-    if (textureState.baseClass == kBaseRGB) {
+    if (stage.baseClass == kBaseRGB) {
         return float4(color.rgb * sample.rgb, color.a);
     }
     return float4(color.rgb * sample.rgb, color.a * texAlpha);
+}
+
+// Applies the draw's texture slots in order. Each enabled slot runs its
+// unit's texture function on the result of the one before it.
+static float4 appgl_immediate_apply_stages(float4 primary,
+                                           float4 sample0,
+                                           float4 sample1,
+                                           AppGLImmediateStage stage0,
+                                           AppGLImmediateStage stage1) {
+    float4 unitSample0 = float4(0.0f);
+    float4 unitSample1 = float4(0.0f);
+    if (stage0.enabled != 0u) {
+        const float4 source0 =
+            appgl_immediate_expand_combine_sample(sample0, stage0);
+        if (stage0.unit == 0u) {
+            unitSample0 = source0;
+        } else if (stage0.unit == 1u) {
+            unitSample1 = source0;
+        }
+    }
+    if (stage1.enabled != 0u) {
+        const float4 source1 =
+            appgl_immediate_expand_combine_sample(sample1, stage1);
+        if (stage1.unit == 0u) {
+            unitSample0 = source1;
+        } else if (stage1.unit == 1u) {
+            unitSample1 = source1;
+        }
+    }
+    float4 color = primary;
+    if (stage0.enabled != 0u) {
+        color = appgl_immediate_finish_sample(
+            color, primary, sample0, unitSample0, unitSample1, stage0);
+    }
+    if (stage1.enabled != 0u) {
+        color = appgl_immediate_finish_sample(
+            color, primary, sample1, unitSample0, unitSample1, stage1);
+    }
+    return color;
 }
 
 static float2 appgl_immediate_projected_st(float4 texcoord) {
@@ -20890,46 +20957,45 @@ static bool appgl_immediate_coord_oob(float coord) {
 static float4 appgl_immediate_apply_border(float4 sample,
                                            float2 coord,
                                            bool useT,
-                                           constant AppGLImmediateTextureState& textureState) {
+                                           AppGLImmediateStage stage) {
     constexpr uint kWrapClamp = 0x2900u;
     constexpr uint kWrapClampToBorder = 0x812Du;
     constexpr uint kFilterLinear = 0x2601u;
     const bool outS = appgl_immediate_coord_oob(coord.x);
     const bool outT = useT && appgl_immediate_coord_oob(coord.y);
-    if ((textureState.wrapS == kWrapClampToBorder && outS) ||
-        (textureState.wrapT == kWrapClampToBorder && outT)) {
-        return textureState.borderColor;
+    if ((stage.wrapS == kWrapClampToBorder && outS) ||
+        (stage.wrapT == kWrapClampToBorder && outT)) {
+        return stage.borderColor;
     }
     const bool linear =
-        textureState.minFilter == kFilterLinear ||
-        textureState.magFilter == kFilterLinear;
+        stage.minFilter == kFilterLinear ||
+        stage.magFilter == kFilterLinear;
     if (!linear) {
         return sample;
     }
     uint clampAxes = 0u;
-    if (textureState.wrapS == kWrapClamp && outS) {
+    if (stage.wrapS == kWrapClamp && outS) {
         clampAxes += 1u;
     }
-    if (textureState.wrapT == kWrapClamp && outT) {
+    if (stage.wrapT == kWrapClamp && outT) {
         clampAxes += 1u;
     }
     if (clampAxes == 0u) {
         return sample;
     }
     const float borderFactor = 1.0f - (clampAxes == 1u ? 0.5f : 0.25f);
-    return mix(sample, textureState.borderColor, borderFactor);
+    return mix(sample, stage.borderColor, borderFactor);
 }
 
 static float4 appgl_immediate_sample_2d_texture(
-    AppGLImmediateOut in,
+    float4 texcoord,
     texture2d<float> tex,
     sampler samp,
-    constant AppGLImmediateTextureState& textureState,
-    uint target,
-    uint sampleYFlip) {
+    AppGLImmediateStage stage) {
     constexpr uint kTargetTexture1D = 0x0DE0u;
     constexpr uint kTargetTextureRectangle = 0x84F5u;
-    const float2 st = appgl_immediate_projected_st(in.texcoord);
+    const uint target = stage.target;
+    const float2 st = appgl_immediate_projected_st(texcoord);
     if (target == kTargetTextureRectangle) {
         const uint width = tex.get_width();
         const uint height = tex.get_height();
@@ -20944,14 +21010,14 @@ static float4 appgl_immediate_sample_2d_texture(
     float2 coord = target == kTargetTexture1D
         ? float2(st.x, 0.5f)
         : st;
-    if (sampleYFlip != 0u && target != kTargetTexture1D) {
+    if (stage.sampleYFlip != 0u && target != kTargetTexture1D) {
         coord.y = 1.0f - coord.y;
     }
     return appgl_immediate_apply_border(
         tex.sample(samp, coord),
         coord,
         target != kTargetTexture1D,
-        textureState);
+        stage);
 }
 
 vertex AppGLImmediateOut appgl_immediate_vs(
@@ -21011,16 +21077,17 @@ fragment float4 appgl_immediate_textured_fs(
     sampler samp1 [[sampler(1)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
+    const AppGLImmediateStage stage0 = textureState.stage[0];
+    const AppGLImmediateStage stage1 = textureState.stage[1];
     const float4 sample = appgl_immediate_sample_2d_texture(
-        in, tex, samp, textureState, textureState.target,
-        textureState.textureSampleYFlip);
-    float4 color = appgl_immediate_finish_sample(in.color, sample, textureState);
-    if (textureState.texture1Enabled != 0u) {
-        const float4 sample1 = appgl_immediate_sample_2d_texture(
-            in, tex1, samp1, textureState, textureState.target1,
-            textureState.textureSampleYFlip1);
-        color = appgl_immediate_finish_sample(color, sample1, textureState);
+        in.texcoord, tex, samp, stage0);
+    float4 sample1 = float4(0.0f);
+    if (stage1.enabled != 0u) {
+        sample1 = appgl_immediate_sample_2d_texture(
+            in.texcoord, tex1, samp1, stage1);
     }
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, sample1, stage0, stage1);
     appgl_immediate_alpha_test(color.a, textureState);
     return color;
 }
@@ -21033,16 +21100,17 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_mrt2_fs(
     sampler samp1 [[sampler(1)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
+    const AppGLImmediateStage stage0 = textureState.stage[0];
+    const AppGLImmediateStage stage1 = textureState.stage[1];
     const float4 sample = appgl_immediate_sample_2d_texture(
-        in, tex, samp, textureState, textureState.target,
-        textureState.textureSampleYFlip);
-    float4 color = appgl_immediate_finish_sample(in.color, sample, textureState);
-    if (textureState.texture1Enabled != 0u) {
-        const float4 sample1 = appgl_immediate_sample_2d_texture(
-            in, tex1, samp1, textureState, textureState.target1,
-            textureState.textureSampleYFlip1);
-        color = appgl_immediate_finish_sample(color, sample1, textureState);
+        in.texcoord, tex, samp, stage0);
+    float4 sample1 = float4(0.0f);
+    if (stage1.enabled != 0u) {
+        sample1 = appgl_immediate_sample_2d_texture(
+            in.texcoord, tex1, samp1, stage1);
     }
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, sample1, stage0, stage1);
     appgl_immediate_alpha_test(color.a, textureState);
     return appgl_immediate_mrt2_color(color);
 }
@@ -21053,13 +21121,15 @@ fragment float4 appgl_immediate_textured_1d_fs(
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
+    const AppGLImmediateStage stage0 = textureState.stage[0];
     const float2 st = appgl_immediate_projected_st(in.texcoord);
     const float4 sample = appgl_immediate_apply_border(
         tex.sample(samp, st.x),
         float2(st.x, 0.5f),
         false,
-        textureState);
-    const float4 color = appgl_immediate_finish_sample(in.color, sample, textureState);
+        stage0);
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
     appgl_immediate_alpha_test(color.a, textureState);
     return color;
 }
@@ -21070,13 +21140,15 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_1d_mrt2_fs(
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
+    const AppGLImmediateStage stage0 = textureState.stage[0];
     const float2 st = appgl_immediate_projected_st(in.texcoord);
     const float4 sample = appgl_immediate_apply_border(
         tex.sample(samp, st.x),
         float2(st.x, 0.5f),
         false,
-        textureState);
-    const float4 color = appgl_immediate_finish_sample(in.color, sample, textureState);
+        stage0);
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
     appgl_immediate_alpha_test(color.a, textureState);
     return appgl_immediate_mrt2_color(color);
 }
@@ -21087,16 +21159,18 @@ fragment float4 appgl_immediate_textured_3d_fs(
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
+    const AppGLImmediateStage stage0 = textureState.stage[0];
     float3 coord = appgl_immediate_projected_str(in.texcoord);
-    if (textureState.textureSampleYFlip != 0u) {
+    if (stage0.sampleYFlip != 0u) {
         coord.y = 1.0f - coord.y;
     }
     const float4 sample = appgl_immediate_apply_border(
         tex.sample(samp, coord),
         coord.xy,
         true,
-        textureState);
-    const float4 color = appgl_immediate_finish_sample(in.color, sample, textureState);
+        stage0);
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
     appgl_immediate_alpha_test(color.a, textureState);
     return color;
 }
@@ -21107,16 +21181,18 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_3d_mrt2_fs(
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
+    const AppGLImmediateStage stage0 = textureState.stage[0];
     float3 coord = appgl_immediate_projected_str(in.texcoord);
-    if (textureState.textureSampleYFlip != 0u) {
+    if (stage0.sampleYFlip != 0u) {
         coord.y = 1.0f - coord.y;
     }
     const float4 sample = appgl_immediate_apply_border(
         tex.sample(samp, coord),
         coord.xy,
         true,
-        textureState);
-    const float4 color = appgl_immediate_finish_sample(in.color, sample, textureState);
+        stage0);
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
     appgl_immediate_alpha_test(color.a, textureState);
     return appgl_immediate_mrt2_color(color);
 }
@@ -21129,7 +21205,9 @@ fragment float4 appgl_immediate_textured_cube_fs(
 ) {
     const float3 coord = appgl_immediate_projected_str(in.texcoord);
     const float4 sample = tex.sample(samp, coord);
-    const float4 color = appgl_immediate_finish_sample(in.color, sample, textureState);
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, float4(0.0f),
+        textureState.stage[0], textureState.stage[1]);
     appgl_immediate_alpha_test(color.a, textureState);
     return color;
 }
@@ -21142,7 +21220,9 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
 ) {
     const float3 coord = appgl_immediate_projected_str(in.texcoord);
     const float4 sample = tex.sample(samp, coord);
-    const float4 color = appgl_immediate_finish_sample(in.color, sample, textureState);
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, float4(0.0f),
+        textureState.stage[0], textureState.stage[1]);
     appgl_immediate_alpha_test(color.a, textureState);
     return appgl_immediate_mrt2_color(color);
 }
@@ -23852,7 +23932,11 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                          length:sizeof(clipOrigin)
                         atIndex:3];
 
-        struct ImmediateTextureState {
+        // The fragment stage's state block: two texture slots and the alpha
+        // test, laid out as AppGLImmediateTextureState in the shader source.
+        struct ImmediateStageState {
+            std::uint32_t enabled;
+            std::uint32_t unit;
             std::uint32_t envMode;
             std::uint32_t baseClass;
             std::uint32_t target;
@@ -23860,140 +23944,155 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             std::uint32_t wrapT;
             std::uint32_t minFilter;
             std::uint32_t magFilter;
-            std::uint32_t textureSampleYFlip;
+            std::uint32_t sampleYFlip;
+            std::uint32_t sampleIsDepth;
+            std::uint32_t stagePad0;
             float borderColor[4];
             float envColor[4];
             std::uint32_t combineRGB;
             std::uint32_t combineAlpha;
-            std::uint32_t sourceRGB0;
-            std::uint32_t sourceRGB1;
-            std::uint32_t sourceRGB2;
-            std::uint32_t sourceAlpha0;
-            std::uint32_t sourceAlpha1;
-            std::uint32_t sourceAlpha2;
-            std::uint32_t operandRGB0;
-            std::uint32_t operandRGB1;
-            std::uint32_t operandRGB2;
-            std::uint32_t operandAlpha0;
-            std::uint32_t operandAlpha1;
-            std::uint32_t operandAlpha2;
-            std::uint32_t textureSampleIsDepth;
-            std::uint32_t combinePad1;
+            std::uint32_t stagePad1;
+            std::uint32_t stagePad2;
+            std::uint32_t sourceRGB[3];
+            std::uint32_t sourceAlpha[3];
+            std::uint32_t operandRGB[3];
+            std::uint32_t operandAlpha[3];
+        };
+        struct ImmediateTextureState {
+            ImmediateStageState stage[2];
             std::uint32_t alphaTestEnabled;
             std::uint32_t alphaTestFunc;
             float alphaTestRef;
             std::uint32_t alphaPad;
-            std::uint32_t texture1Enabled;
-            std::uint32_t target1;
-            std::uint32_t textureSampleYFlip1;
-            std::uint32_t baseClass1;
-            std::uint32_t textureSampleIsDepth1;
-            std::uint32_t texture1Pad0;
-            std::uint32_t texture1Pad1;
-            std::uint32_t texture1Pad2;
         };
-        const bool compatLegacyTextureState =
-            appglCompatProfileEnabled() && info.textureBaseClass != 0u;
+        static_assert(sizeof(ImmediateStageState) == 144,
+                      "ImmediateStageState must match AppGLImmediateStage");
+        static_assert(sizeof(ImmediateTextureState) == 304,
+                      "ImmediateTextureState must match AppGLImmediateTextureState");
         const bool compatAlphaTestState =
             appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
             info.alphaTestEnabled &&
             info.alphaTestFunc != GL_ALWAYS;
-        const ImmediateTextureState textureState = {
-            compatLegacyTextureState
-                ? static_cast<std::uint32_t>(info.textureEnvMode)
-                : 0u,
-            compatLegacyTextureState ? info.textureBaseClass : 0u,
-            info.textureTarget == GL_TEXTURE_1D
-                ? static_cast<std::uint32_t>(GL_TEXTURE_1D)
-                : (info.textureTarget == GL_TEXTURE_3D
-                    ? static_cast<std::uint32_t>(GL_TEXTURE_3D)
-                    : (info.textureTarget == GL_TEXTURE_CUBE_MAP
-                        ? static_cast<std::uint32_t>(GL_TEXTURE_CUBE_MAP)
-                        : (info.textureTarget == GL_TEXTURE_RECTANGLE
-                            ? static_cast<std::uint32_t>(GL_TEXTURE_RECTANGLE)
-                            : 0u))),
-            static_cast<std::uint32_t>(info.textureWrapS),
-            static_cast<std::uint32_t>(info.textureWrapT),
-            static_cast<std::uint32_t>(info.textureMinFilter),
-            static_cast<std::uint32_t>(info.textureMagFilter),
-            info.textureSampleYFlip ? 1u : 0u,
-            {
-                info.textureBorderColor[0],
-                info.textureBorderColor[1],
-                info.textureBorderColor[2],
-                info.textureBorderColor[3],
-            },
-            {
-                info.textureEnvColor[0],
-                info.textureEnvColor[1],
-                info.textureEnvColor[2],
-                info.textureEnvColor[3],
-            },
-            compatLegacyTextureState
-                ? static_cast<std::uint32_t>(info.textureCombineRGB)
-                : 0u,
-            compatLegacyTextureState
-                ? static_cast<std::uint32_t>(info.textureCombineAlpha)
-                : 0u,
-            compatLegacyTextureState
-                ? static_cast<std::uint32_t>(info.textureSourceRGB[0])
-                : 0u,
-            compatLegacyTextureState
-                ? static_cast<std::uint32_t>(info.textureSourceRGB[1])
-                : 0u,
-            compatLegacyTextureState
-                ? static_cast<std::uint32_t>(info.textureSourceRGB[2])
-                : 0u,
-            compatLegacyTextureState
-                ? static_cast<std::uint32_t>(info.textureSourceAlpha[0])
-                : 0u,
-            compatLegacyTextureState
-                ? static_cast<std::uint32_t>(info.textureSourceAlpha[1])
-                : 0u,
-            compatLegacyTextureState
-                ? static_cast<std::uint32_t>(info.textureSourceAlpha[2])
-                : 0u,
-            compatLegacyTextureState
-                ? static_cast<std::uint32_t>(info.textureOperandRGB[0])
-                : 0u,
-            compatLegacyTextureState
-                ? static_cast<std::uint32_t>(info.textureOperandRGB[1])
-                : 0u,
-            compatLegacyTextureState
-                ? static_cast<std::uint32_t>(info.textureOperandRGB[2])
-                : 0u,
-            compatLegacyTextureState
-                ? static_cast<std::uint32_t>(info.textureOperandAlpha[0])
-                : 0u,
-            compatLegacyTextureState
-                ? static_cast<std::uint32_t>(info.textureOperandAlpha[1])
-                : 0u,
-            compatLegacyTextureState
-                ? static_cast<std::uint32_t>(info.textureOperandAlpha[2])
-                : 0u,
-            compatLegacyTextureState && info.textureSampleIsDepth ? 1u : 0u,
-            0u,
-            compatAlphaTestState ? 1u : 0u,
-            static_cast<std::uint32_t>(info.alphaTestFunc),
-            info.alphaTestRef,
-            0u,
-            immediateTexture1Usable ? 1u : 0u,
-            info.textureTarget1 == GL_TEXTURE_1D
-                ? static_cast<std::uint32_t>(GL_TEXTURE_1D)
-                : (info.textureTarget1 == GL_TEXTURE_3D
-                    ? static_cast<std::uint32_t>(GL_TEXTURE_3D)
-                    : (info.textureTarget1 == GL_TEXTURE_CUBE_MAP
-                        ? static_cast<std::uint32_t>(GL_TEXTURE_CUBE_MAP)
-                        : (info.textureTarget1 == GL_TEXTURE_RECTANGLE
-                            ? static_cast<std::uint32_t>(GL_TEXTURE_RECTANGLE)
-                            : 0u))),
-            info.textureSampleYFlip1 ? 1u : 0u,
-            info.textureBaseClass1,
-            info.textureSampleIsDepth1 ? 1u : 0u,
-            0u,
-            0u,
-            0u,
+        // The texture environment applies only where the compatibility
+        // profile is on and the texture has a fixed-function base format;
+        // otherwise the slot runs the default MODULATE on an RGBA sample.
+        auto fillStage = [](ImmediateStageState& stage,
+                            bool enabled,
+                            GLuint unit,
+                            bool legacyTextureState,
+                            GLenum envMode,
+                            std::uint32_t baseClass,
+                            GLenum target,
+                            GLint wrapS,
+                            GLint wrapT,
+                            GLint minFilter,
+                            GLint magFilter,
+                            bool sampleYFlip,
+                            bool sampleIsDepth,
+                            const std::array<GLfloat, 4>& borderColor,
+                            const std::array<GLfloat, 4>& envColor,
+                            GLenum combineRGB,
+                            GLenum combineAlpha,
+                            const std::array<GLenum, 3>& sourceRGB,
+                            const std::array<GLenum, 3>& sourceAlpha,
+                            const std::array<GLenum, 3>& operandRGB,
+                            const std::array<GLenum, 3>& operandAlpha) {
+            stage.enabled = enabled ? 1u : 0u;
+            stage.unit = unit;
+            stage.envMode = legacyTextureState
+                ? static_cast<std::uint32_t>(envMode)
+                : 0u;
+            stage.baseClass = legacyTextureState ? baseClass : 0u;
+            switch (target) {
+                case GL_TEXTURE_1D:
+                case GL_TEXTURE_3D:
+                case GL_TEXTURE_CUBE_MAP:
+                case GL_TEXTURE_RECTANGLE:
+                    stage.target = static_cast<std::uint32_t>(target);
+                    break;
+                default:
+                    stage.target = 0u;
+                    break;
+            }
+            stage.wrapS = static_cast<std::uint32_t>(wrapS);
+            stage.wrapT = static_cast<std::uint32_t>(wrapT);
+            stage.minFilter = static_cast<std::uint32_t>(minFilter);
+            stage.magFilter = static_cast<std::uint32_t>(magFilter);
+            stage.sampleYFlip = sampleYFlip ? 1u : 0u;
+            stage.sampleIsDepth =
+                legacyTextureState && sampleIsDepth ? 1u : 0u;
+            for (std::size_t c = 0; c < 4; ++c) {
+                stage.borderColor[c] = borderColor[c];
+                stage.envColor[c] = envColor[c];
+            }
+            stage.combineRGB = legacyTextureState
+                ? static_cast<std::uint32_t>(combineRGB)
+                : 0u;
+            stage.combineAlpha = legacyTextureState
+                ? static_cast<std::uint32_t>(combineAlpha)
+                : 0u;
+            for (std::size_t i = 0; i < 3; ++i) {
+                stage.sourceRGB[i] = legacyTextureState
+                    ? static_cast<std::uint32_t>(sourceRGB[i])
+                    : 0u;
+                stage.sourceAlpha[i] = legacyTextureState
+                    ? static_cast<std::uint32_t>(sourceAlpha[i])
+                    : 0u;
+                stage.operandRGB[i] = legacyTextureState
+                    ? static_cast<std::uint32_t>(operandRGB[i])
+                    : 0u;
+                stage.operandAlpha[i] = legacyTextureState
+                    ? static_cast<std::uint32_t>(operandAlpha[i])
+                    : 0u;
+            }
         };
+        ImmediateTextureState textureState = {};
+        fillStage(textureState.stage[0],
+                  immediateTexture != nil,
+                  info.textureUnit,
+                  appglCompatProfileEnabled() && info.textureBaseClass != 0u,
+                  info.textureEnvMode,
+                  info.textureBaseClass,
+                  info.textureTarget,
+                  info.textureWrapS,
+                  info.textureWrapT,
+                  info.textureMinFilter,
+                  info.textureMagFilter,
+                  info.textureSampleYFlip,
+                  info.textureSampleIsDepth,
+                  info.textureBorderColor,
+                  info.textureEnvColor,
+                  info.textureCombineRGB,
+                  info.textureCombineAlpha,
+                  info.textureSourceRGB,
+                  info.textureSourceAlpha,
+                  info.textureOperandRGB,
+                  info.textureOperandAlpha);
+        fillStage(textureState.stage[1],
+                  immediateTexture1Usable,
+                  info.textureUnit1,
+                  appglCompatProfileEnabled() && info.textureBaseClass1 != 0u,
+                  info.textureEnvMode1,
+                  info.textureBaseClass1,
+                  info.textureTarget1,
+                  info.textureWrapS1,
+                  info.textureWrapT1,
+                  info.textureMinFilter1,
+                  info.textureMagFilter1,
+                  info.textureSampleYFlip1,
+                  info.textureSampleIsDepth1,
+                  info.textureBorderColor1,
+                  info.textureEnvColor1,
+                  info.textureCombineRGB1,
+                  info.textureCombineAlpha1,
+                  info.textureSourceRGB1,
+                  info.textureSourceAlpha1,
+                  info.textureOperandRGB1,
+                  info.textureOperandAlpha1);
+        textureState.alphaTestEnabled = compatAlphaTestState ? 1u : 0u;
+        textureState.alphaTestFunc =
+            static_cast<std::uint32_t>(info.alphaTestFunc);
+        textureState.alphaTestRef = info.alphaTestRef;
         [encoder setFragmentBytes:&textureState
                             length:sizeof(textureState)
                            atIndex:0];
