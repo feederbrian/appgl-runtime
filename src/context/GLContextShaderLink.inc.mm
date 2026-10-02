@@ -767,6 +767,294 @@ bool splitSpirvOpaqueStructUniforms(std::vector<std::uint32_t>& spirv) {
     return true;
 }
 
+// ── ARB_gl_spirv: draw-parameter built-ins of a binary module ────────
+// GL 4.6 section 11.1.3.9: gl_BaseVertex is the baseVertex argument of the
+// drawing command and zero when the command has none; gl_DrawID is the
+// index of the draw within a MultiDraw* command and zero otherwise.
+// Appendix C (table C.1) admits the SPIR-V decorations BaseVertex and
+// DrawIndex for the two. Metal supplies neither value: its base-vertex
+// input is the first vertex of a non-indexed draw (GL's `first`, where GL
+// wants zero) and, for an indexed draw, whatever base the encoder kept
+// after expanding or re-basing the indices, and it has no draw index at
+// all. GLSL sources therefore read both from uniforms the draw path writes
+// before every draw. Give a binary module the same supply: an input
+// variable carrying one of the two decorations becomes a bare default-block
+// uniform of the name the draw path looks up, and the repack below lays it
+// out beside the module's own uniforms. BaseInstance stays on Metal's
+// base-instance input, which is the GL value.
+
+// The uniform that stands in for a built-in input; nullptr for every
+// built-in other than the two.
+const char* spirvDrawParameterUniformName(std::uint32_t builtIn) {
+    constexpr std::uint32_t kBuiltInBaseVertex = 4424;
+    constexpr std::uint32_t kBuiltInDrawIndex = 4426;
+    switch (builtIn) {
+        case kBuiltInBaseVertex: return "_appgl_BaseVertex";
+        case kBuiltInDrawIndex: return "_appgl_DrawID";
+        default: return nullptr;
+    }
+}
+
+bool isSpirvDrawParameterUniformName(const std::string& name) {
+    return name == "_appgl_BaseVertex" || name == "_appgl_DrawID";
+}
+
+// Scope: one scalar 32-bit integer variable per built-in, read only
+// through OpLoad; a variable of any other shape is left as it is. Returns
+// true when the module changed.
+bool lowerSpirvDrawParameterBuiltIns(std::vector<std::uint32_t>& spirv) {
+    constexpr std::uint32_t kMagic = 0x07230203u;
+    if (spirv.size() < 5 || spirv[0] != kMagic) return false;
+
+    constexpr std::uint16_t kOpName = 5;
+    constexpr std::uint16_t kOpExtInst = 12;
+    constexpr std::uint16_t kOpEntryPoint = 15;
+    constexpr std::uint16_t kOpTypeInt = 21;
+    constexpr std::uint16_t kOpTypePointer = 32;
+    constexpr std::uint16_t kOpFunction = 54;
+    constexpr std::uint16_t kOpFunctionCall = 57;
+    constexpr std::uint16_t kOpVariable = 59;
+    constexpr std::uint16_t kOpImageTexelPointer = 60;
+    constexpr std::uint16_t kOpStore = 62;
+    constexpr std::uint16_t kOpCopyMemory = 63;
+    constexpr std::uint16_t kOpCopyMemorySized = 64;
+    constexpr std::uint16_t kOpAccessChain = 65;
+    constexpr std::uint16_t kOpInBoundsAccessChain = 66;
+    constexpr std::uint16_t kOpPtrAccessChain = 67;
+    constexpr std::uint16_t kOpInBoundsPtrAccessChain = 70;
+    constexpr std::uint16_t kOpDecorate = 71;
+    constexpr std::uint16_t kOpGroupMemberDecorate = 75;
+    constexpr std::uint16_t kOpCopyObject = 83;
+    constexpr std::uint16_t kOpSelect = 169;
+    constexpr std::uint16_t kOpPhi = 245;
+    constexpr std::uint16_t kOpReturnValue = 254;
+    constexpr std::uint32_t kStorageUniformConstant = 0;
+    constexpr std::uint32_t kStorageInput = 1;
+    constexpr std::uint32_t kDecorationBuiltIn = 11;
+
+    struct Lowered {
+        std::uint32_t builtIn = 0;
+        std::uint32_t pointee = 0;        // the variable's integer type
+        std::uint32_t pointerType = 0;    // UniformConstant pointer to it
+        bool declarePointerType = false;  // emitted right before the variable
+        bool named = false;               // the module carries an OpName for it
+    };
+    std::unordered_set<std::uint32_t> int32Types;
+    std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>>
+        pointerTypes;                                             // id -> (storage, pointee)
+    std::unordered_map<std::uint32_t, std::uint32_t> uniformPointerFor;  // pointee -> pointer type
+    std::unordered_map<std::uint32_t, std::uint32_t> builtInOf;   // decorated id -> BuiltIn
+    std::unordered_set<std::uint32_t> namedIds;
+    std::map<std::uint32_t, Lowered> lowered;                     // variable -> its uniform
+    std::vector<std::uint32_t> declarationOrder;
+    const std::uint32_t version = spirv[1];
+
+    // Declarations. Names and annotations precede the types and variables
+    // they refer to, so a variable's built-in is known when the variable is
+    // reached, and so is every UniformConstant pointer type it could reuse.
+    std::size_t pc = 5;
+    while (pc < spirv.size()) {
+        const std::uint16_t opcode = static_cast<std::uint16_t>(spirv[pc] & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(spirv[pc] >> 16);
+        if (wc == 0 || pc + wc > spirv.size()) return false;
+        if (opcode == kOpFunction) break;
+        switch (opcode) {
+            case kOpName:
+                if (wc >= 3) namedIds.insert(spirv[pc + 1]);
+                break;
+            case kOpDecorate:
+                if (wc >= 4 && spirv[pc + 2] == kDecorationBuiltIn &&
+                    spirvDrawParameterUniformName(spirv[pc + 3]) != nullptr) {
+                    builtInOf[spirv[pc + 1]] = spirv[pc + 3];
+                }
+                break;
+            case kOpTypeInt:
+                if (wc >= 4 && spirv[pc + 2] == 32) int32Types.insert(spirv[pc + 1]);
+                break;
+            case kOpTypePointer:
+                if (wc >= 4) {
+                    pointerTypes[spirv[pc + 1]] = {spirv[pc + 2], spirv[pc + 3]};
+                    if (spirv[pc + 2] == kStorageUniformConstant)
+                        uniformPointerFor.emplace(spirv[pc + 3], spirv[pc + 1]);
+                }
+                break;
+            case kOpVariable: {
+                // Four words: an input carries no initializer to move.
+                auto bIt = wc == 4 ? builtInOf.find(spirv[pc + 2]) : builtInOf.end();
+                if (bIt == builtInOf.end() || spirv[pc + 3] != kStorageInput) break;
+                auto pIt = pointerTypes.find(spirv[pc + 1]);
+                if (pIt == pointerTypes.end() || pIt->second.first != kStorageInput ||
+                    int32Types.count(pIt->second.second) == 0) {
+                    break;
+                }
+                Lowered entry;
+                entry.builtIn = bIt->second;
+                entry.pointee = pIt->second.second;
+                auto uIt = uniformPointerFor.find(entry.pointee);
+                if (uIt != uniformPointerFor.end()) entry.pointerType = uIt->second;
+                entry.named = namedIds.count(spirv[pc + 2]) != 0;
+                lowered.emplace(spirv[pc + 2], entry);
+                declarationOrder.push_back(spirv[pc + 2]);
+                break;
+            }
+            default:
+                break;
+        }
+        pc += wc;
+    }
+    // One variable per built-in: two would repack into two block members of
+    // one name.
+    {
+        std::map<std::uint32_t, int> variablesPerBuiltIn;
+        for (const auto& [var, entry] : lowered) ++variablesPerBuiltIn[entry.builtIn];
+        for (auto it = lowered.begin(); it != lowered.end();) {
+            it = variablesPerBuiltIn[it->second.builtIn] > 1 ? lowered.erase(it) : std::next(it);
+        }
+    }
+    if (lowered.empty()) return false;
+
+    // Function bodies. Every use must be the pointer operand of an OpLoad;
+    // a pointer to the variable can appear only in these other positions.
+    while (pc < spirv.size()) {
+        const std::uint16_t opcode = static_cast<std::uint16_t>(spirv[pc] & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(spirv[pc] >> 16);
+        if (wc == 0 || pc + wc > spirv.size()) return false;
+        auto refuse = [&](std::size_t from, std::size_t to, std::size_t step) {
+            for (std::size_t w = pc + from; w < pc + to && w < pc + wc; w += step)
+                lowered.erase(spirv[w]);
+        };
+        if (opcode == kOpAccessChain || opcode == kOpInBoundsAccessChain ||
+            opcode == kOpPtrAccessChain || opcode == kOpInBoundsPtrAccessChain ||
+            opcode == kOpCopyObject || opcode == kOpImageTexelPointer) {
+            refuse(3, 4, 1);
+        } else if (opcode == kOpStore || opcode == kOpCopyMemory || opcode == kOpCopyMemorySized) {
+            refuse(1, 3, 1);
+        } else if (opcode == kOpFunctionCall) {
+            refuse(4, wc, 1);
+        } else if (opcode == kOpExtInst) {
+            refuse(5, wc, 1);
+        } else if (opcode == kOpPhi) {
+            refuse(3, wc, 2);
+        } else if (opcode == kOpSelect) {
+            refuse(4, 6, 1);
+        } else if (opcode == kOpReturnValue) {
+            refuse(1, 2, 1);
+        }
+        pc += wc;
+    }
+    if (lowered.empty()) return false;
+
+    // A UniformConstant pointer type the module does not declare before the
+    // variable is declared here, once per integer type.
+    std::uint32_t nextId = spirv[3];
+    std::unordered_map<std::uint32_t, std::uint32_t> newPointerFor;  // pointee -> pointer type
+    for (std::uint32_t var : declarationOrder) {
+        auto it = lowered.find(var);
+        if (it == lowered.end() || it->second.pointerType != 0) continue;
+        auto nIt = newPointerFor.find(it->second.pointee);
+        if (nIt == newPointerFor.end()) {
+            nIt = newPointerFor.emplace(it->second.pointee, nextId++).first;
+            it->second.declarePointerType = true;
+        }
+        it->second.pointerType = nIt->second;
+    }
+
+    std::vector<std::uint32_t> out;
+    out.reserve(spirv.size() + 16 * lowered.size());
+    out.insert(out.end(), spirv.begin(), spirv.begin() + 5);
+    auto emitVec = [&](std::uint16_t opcode, const std::vector<std::uint32_t>& words) {
+        out.push_back(static_cast<std::uint32_t>((words.size() + 1) << 16) | opcode);
+        for (std::uint32_t w : words) out.push_back(w);
+    };
+    auto nameWords = [](std::uint32_t id, const char* name) {
+        std::vector<std::uint32_t> words{id};
+        std::uint32_t word = 0;
+        int b = 0;
+        for (const char* c = name; *c != '\0'; ++c) {
+            word |= static_cast<std::uint32_t>(static_cast<unsigned char>(*c)) << (8 * b);
+            if (++b == 4) {
+                words.push_back(word);
+                word = 0;
+                b = 0;
+            }
+        }
+        words.push_back(word);  // includes the terminator
+        return words;
+    };
+    bool namesEmitted = false;
+    for (std::size_t at = 5; at < spirv.size();) {
+        const std::uint16_t opcode = static_cast<std::uint16_t>(spirv[at] & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(spirv[at] >> 16);
+        // A variable the module left unnamed is named at the end of the
+        // debug section, right before the annotations (each lowered variable
+        // has at least one: its BuiltIn decoration).
+        if (!namesEmitted && opcode >= kOpDecorate && opcode <= kOpGroupMemberDecorate) {
+            namesEmitted = true;
+            for (const auto& [var, entry] : lowered) {
+                if (!entry.named)
+                    emitVec(kOpName, nameWords(var, spirvDrawParameterUniformName(entry.builtIn)));
+            }
+        }
+        if (opcode == kOpEntryPoint && version < 0x00010400u && wc >= 4) {
+            // Before SPIR-V 1.4 the interface lists Input and Output
+            // variables only.
+            std::vector<std::uint32_t> words{spirv[at + 1], spirv[at + 2]};
+            std::size_t w = at + 3;
+            while (w < at + wc) {  // the name literal, through its terminator
+                const std::uint32_t word = spirv[w];
+                words.push_back(word);
+                ++w;
+                bool terminated = false;
+                for (int b = 0; b < 4; ++b) {
+                    if (((word >> (8 * b)) & 0xFFu) == 0) {
+                        terminated = true;
+                        break;
+                    }
+                }
+                if (terminated) break;
+            }
+            for (; w < at + wc; ++w) {
+                if (lowered.count(spirv[w]) == 0) words.push_back(spirv[w]);
+            }
+            emitVec(kOpEntryPoint, words);
+            at += wc;
+            continue;
+        }
+        if (opcode == kOpName && wc >= 3) {
+            auto it = lowered.find(spirv[at + 1]);
+            if (it != lowered.end()) {
+                emitVec(kOpName,
+                        nameWords(it->first, spirvDrawParameterUniformName(it->second.builtIn)));
+                at += wc;
+                continue;
+            }
+        }
+        if (opcode == kOpDecorate && wc >= 4 && spirv[at + 2] == kDecorationBuiltIn &&
+            lowered.count(spirv[at + 1]) != 0) {
+            at += wc;  // a uniform carries no built-in
+            continue;
+        }
+        if (opcode == kOpVariable && wc >= 4) {
+            auto it = lowered.find(spirv[at + 2]);
+            if (it != lowered.end()) {
+                if (it->second.declarePointerType) {
+                    emitVec(kOpTypePointer,
+                            {it->second.pointerType, kStorageUniformConstant, it->second.pointee});
+                }
+                emitVec(kOpVariable, {it->second.pointerType, it->first, kStorageUniformConstant});
+                at += wc;
+                continue;
+            }
+        }
+        out.insert(out.end(), spirv.begin() + static_cast<std::ptrdiff_t>(at),
+                   spirv.begin() + static_cast<std::ptrdiff_t>(at + wc));
+        at += wc;
+    }
+    out[3] = nextId;
+    spirv = std::move(out);
+    return true;
+}
+
 // ── ARB_gl_spirv default-block repack ────────────────────────────────
 // User SPIR-V declares default-block uniforms as bare UniformConstant
 // globals carrying Location decorations — a shape nothing downstream
@@ -9532,6 +9820,10 @@ bool GLContext::linkProgram(GLuint program) {
             // uniform per member first; its plain members then repack.
             const bool splitOpaqueStructs =
                 splitSpirvOpaqueStructUniforms(repackedSpirv);
+            // A draw parameter the module reads through a built-in input
+            // becomes a uniform first; it then repacks with the others.
+            const bool loweredDrawParameters =
+                lowerSpirvDrawParameterBuiltIns(repackedSpirv);
             std::string repackDiag;
             std::vector<SpirvRepackedUniform> repacked;
             if (repackSpirvPlainUniformsIntoDefaultBlock(
@@ -9542,7 +9834,7 @@ bool GLContext::linkProgram(GLuint program) {
             } else if (!repackDiag.empty()) {
                 noteTranslationFailure(stageName, repackDiag);
                 return false;
-            } else if (splitOpaqueStructs) {
+            } else if (splitOpaqueStructs || loweredDrawParameters) {
                 spirvData = repackedSpirv.data();
                 spirvWords = repackedSpirv.size();
             }
@@ -13433,6 +13725,15 @@ bool GLContext::linkProgram(GLuint program) {
                     }
                     ++spirvMemberIndex;
                 }
+                // The uniforms standing in for a binary module's
+                // draw-parameter built-ins are the implementation's: they
+                // are registered once every stage has been walked, after
+                // the locations the program's own uniforms hold, and they
+                // stay out of the uniform interface.
+                if (spirvSide != nullptr &&
+                    isSpirvDrawParameterUniformName(member.name)) {
+                    continue;
+                }
                 // SPIR-V modules have no GLSL source to scan; each stage's
                 // repacked _DefaultUniforms holds exactly the uniforms that
                 // stage declared, so membership IS the reference signal.
@@ -14112,6 +14413,49 @@ bool GLContext::linkProgram(GLuint program) {
         processSubroutineDispatchUniforms(programObject->tessControlReflection);
         processSubroutineDispatchUniforms(programObject->tessEvalAsComputeReflection);
         processSubroutineDispatchUniforms(programObject->computeReflection);
+
+        // The uniforms standing in for a binary vertex module's BaseVertex
+        // and DrawIndex inputs (lowerSpirvDrawParameterBuiltIns). Every
+        // uniform of the program's own is registered by now, so these take
+        // the locations after the last one any of them covers, explicit or
+        // generated, array elements included, and can never share a
+        // location or a value cell with one; the draw path finds them by
+        // name and writes them before each draw. They are not part of the
+        // uniform interface: nothing is added to resourceUniforms.
+        if (linkedFromSpirvBinary) {
+            for (const auto& u : programObject->uniforms) {
+                if (u.location < 0) continue;
+                supplementNextLoc = std::max<GLint>(
+                    supplementNextLoc, u.location + std::max<GLint>(u.arraySize, 1));
+            }
+            for (const auto& block : programObject->vertexReflection.uniformBlocks) {
+                if (block.name != "_DefaultUniforms") continue;
+                for (const auto& member : block.members) {
+                    if (!isSpirvDrawParameterUniformName(member.name)) continue;
+                    const bool registered = std::any_of(
+                        programObject->uniforms.begin(), programObject->uniforms.end(),
+                        [&](const GLProgramUniformInfo& u) { return u.name == member.name; });
+                    if (registered) continue;
+                    GLProgramUniformInfo info;
+                    info.name = member.name;
+                    info.type = member.type;
+                    info.arraySize = 1;
+                    info.isArray = false;
+                    info.implementationInternal = true;
+                    info.explicitLocation = -1;
+                    info.explicitBinding = -1;
+                    info.location = supplementNextLoc;
+                    supplementNextLoc += 1;
+                    GLProgramUniformValue value;
+                    value.type = info.type;
+                    value.arraySize = 1;
+                    value.ints.assign(1, 0);
+                    programObject->uniformValues[info.location] = std::move(value);
+                    programObject->uniforms.push_back(std::move(info));
+                }
+                break;
+            }
+        }
     }
 
     // Reflection supplementing can add synthesized default-block uniforms
