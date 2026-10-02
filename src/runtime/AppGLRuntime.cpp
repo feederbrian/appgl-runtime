@@ -6980,8 +6980,8 @@ void APIENTRY glTexStorage1D(GLenum target, GLsizei levels, GLenum internalforma
     if (context == nullptr) {
         return;
     }
-    if (target != GL_TEXTURE_1D) {
-        recordValidationError(context, "glTexStorage1D", GL_INVALID_ENUM, "target must be GL_TEXTURE_1D");
+    if (target != GL_TEXTURE_1D && !isCompatProxyTexImage1DTarget(target)) {
+        recordValidationError(context, "glTexStorage1D", GL_INVALID_ENUM, "target must be GL_TEXTURE_1D or GL_PROXY_TEXTURE_1D");
         return;
     }
     if (!isValidStorageInternalFormat(context, internalformat)) {
@@ -7000,9 +7000,10 @@ void APIENTRY glTexStorage2D(GLenum target, GLsizei levels, GLenum internalforma
         return;
     }
     if (target != GL_TEXTURE_2D && target != GL_TEXTURE_CUBE_MAP &&
-        target != GL_TEXTURE_1D_ARRAY && target != GL_TEXTURE_RECTANGLE) {
+        target != GL_TEXTURE_1D_ARRAY && target != GL_TEXTURE_RECTANGLE &&
+        !isCompatProxyTexImage2DTarget(target)) {
         recordValidationError(context, "glTexStorage2D", GL_INVALID_ENUM,
-                              "target must be GL_TEXTURE_2D, GL_TEXTURE_CUBE_MAP, GL_TEXTURE_1D_ARRAY, or GL_TEXTURE_RECTANGLE");
+                              "target must be GL_TEXTURE_2D, GL_TEXTURE_CUBE_MAP, GL_TEXTURE_1D_ARRAY, GL_TEXTURE_RECTANGLE, or one of their proxy targets");
         return;
     }
     if (!isValidStorageInternalFormat(context, internalformat)) {
@@ -7021,9 +7022,10 @@ void APIENTRY glTexStorage3D(GLenum target, GLsizei levels, GLenum internalforma
         return;
     }
     if (target != GL_TEXTURE_3D && target != GL_TEXTURE_2D_ARRAY &&
-        target != GL_TEXTURE_CUBE_MAP_ARRAY) {
+        target != GL_TEXTURE_CUBE_MAP_ARRAY &&
+        !isCompatProxyTexImage3DTarget(target)) {
         recordValidationError(context, "glTexStorage3D", GL_INVALID_ENUM,
-                              "target must be GL_TEXTURE_3D, GL_TEXTURE_2D_ARRAY, or GL_TEXTURE_CUBE_MAP_ARRAY");
+                              "target must be GL_TEXTURE_3D, GL_TEXTURE_2D_ARRAY, GL_TEXTURE_CUBE_MAP_ARRAY, or one of their proxy targets");
         return;
     }
     if (!isValidStorageInternalFormat(context, internalformat)) {
@@ -7041,8 +7043,8 @@ void APIENTRY glTexStorage2DMultisample(GLenum target, GLsizei samples, GLenum i
     if (context == nullptr) {
         return;
     }
-    if (target != GL_TEXTURE_2D_MULTISAMPLE) {
-        recordValidationError(context, "glTexStorage2DMultisample", GL_INVALID_ENUM, "target must be GL_TEXTURE_2D_MULTISAMPLE");
+    if (target != GL_TEXTURE_2D_MULTISAMPLE && target != GL_PROXY_TEXTURE_2D_MULTISAMPLE) {
+        recordValidationError(context, "glTexStorage2DMultisample", GL_INVALID_ENUM, "target must be GL_TEXTURE_2D_MULTISAMPLE or GL_PROXY_TEXTURE_2D_MULTISAMPLE");
         return;
     }
     if (!isValidStorageInternalFormat(context, internalformat)) {
@@ -7060,8 +7062,8 @@ void APIENTRY glTexStorage3DMultisample(GLenum target, GLsizei samples, GLenum i
     if (context == nullptr) {
         return;
     }
-    if (target != GL_TEXTURE_2D_MULTISAMPLE_ARRAY) {
-        recordValidationError(context, "glTexStorage3DMultisample", GL_INVALID_ENUM, "target must be GL_TEXTURE_2D_MULTISAMPLE_ARRAY");
+    if (target != GL_TEXTURE_2D_MULTISAMPLE_ARRAY && target != GL_PROXY_TEXTURE_2D_MULTISAMPLE_ARRAY) {
+        recordValidationError(context, "glTexStorage3DMultisample", GL_INVALID_ENUM, "target must be GL_TEXTURE_2D_MULTISAMPLE_ARRAY or GL_PROXY_TEXTURE_2D_MULTISAMPLE_ARRAY");
         return;
     }
     if (!isValidStorageInternalFormat(context, internalformat)) {

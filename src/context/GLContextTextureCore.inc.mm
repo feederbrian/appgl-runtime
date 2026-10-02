@@ -3056,6 +3056,86 @@ bool GLContext::texStorage(
         return appglIsTextureStorageSizedInternalFormat(format);
     };
 
+    // GL 4.6 §8.19: TexStorage1D, 2D and 3D also take the proxy targets. The
+    // command is defined as one TexImage call per level, so that is what
+    // runs: each level records the dimensions asked for, or zeros when the
+    // image would not be supported (§8.22). A proxy has no storage, is not
+    // bound and never becomes immutable. The errors §8.19 lists for the
+    // arguments are raised, and a call that raises one leaves the proxy as
+    // it was; a size the implementation cannot hold is not an error.
+    if (target == GL_PROXY_TEXTURE_2D ||
+        (appglCompatProfileEnabled() &&
+         appglIsCompatProxyTextureTarget(target))) {
+        if (levels < 1 || width < 1 || height < 1 || depth < 1) {
+            pushError(GL_INVALID_VALUE);
+            return false;
+        }
+        if (!appglIsTextureStorageSizedInternalFormat(internalformat) ||
+            !isSupportedInternalTextureFormat(*impl_->capabilities,
+                                              internalformat)) {
+            pushError(GL_INVALID_ENUM);
+            return false;
+        }
+        // Rows of a one-dimensional array and slices of the array targets
+        // are layers: they do not shrink along the chain and do not count
+        // toward its length.
+        const bool rowsAreLayers = target == GL_PROXY_TEXTURE_1D_ARRAY;
+        const bool singleRow = target == GL_PROXY_TEXTURE_1D;
+        const bool volume = target == GL_PROXY_TEXTURE_3D;
+        const GLsizei fullChain = static_cast<GLsizei>(
+            mipLevelCountForDimensions(
+                static_cast<std::size_t>(width),
+                (rowsAreLayers || singleRow)
+                    ? 1u
+                    : static_cast<std::size_t>(height),
+                volume ? static_cast<std::size_t>(depth) : 1u));
+        if (levels > fullChain) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        GLTextureObject* proxy = impl_->compatDefaultTexture(target);
+        if (proxy == nullptr) {
+            return true;
+        }
+        const GLTextureObject before = *proxy;
+        // Levels the command does not specify return to their initial state.
+        proxy->levels.clear();
+        GLsizei levelWidth = width;
+        GLsizei levelHeight = height;
+        GLsizei levelDepth = depth;
+        for (GLsizei level = 0; level < levels; ++level) {
+            if (!texImage(target, level, static_cast<GLint>(internalformat),
+                          levelWidth, levelHeight, levelDepth, 0,
+                          GL_RGBA, GL_UNSIGNED_BYTE, nullptr)) {
+                *proxy = before;
+                return false;
+            }
+            levelWidth = std::max<GLsizei>(1, levelWidth / 2);
+            if (!rowsAreLayers && !singleRow) {
+                levelHeight = std::max<GLsizei>(1, levelHeight / 2);
+            }
+            if (volume) {
+                levelDepth = std::max<GLsizei>(1, levelDepth / 2);
+            }
+        }
+        // The levels are stored together: a chain that as a whole needs more
+        // memory than the system allows is not supported at any level.
+        if (!impl_->textureStorageFitsMemory(target, internalformat, width,
+                                             height, depth, levels, 1)) {
+            for (auto& [level, image] : proxy->levels) {
+                (void)level;
+                image.desc.width = 0;
+                image.desc.height = 0;
+                image.desc.depth = 0;
+                image.desc.layers = 0;
+            }
+            proxy->desc.width = 0;
+            proxy->desc.height = 0;
+            proxy->desc.depth = 0;
+            proxy->desc.layers = 0;
+        }
+        return true;
+    }
     if (!isTextureTarget(target)) {
         pushError(GL_INVALID_ENUM);
         return false;
