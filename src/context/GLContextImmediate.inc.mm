@@ -2587,10 +2587,12 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         return 0;
     };
     auto sampleCurrentTexture2D = [&](std::uint8_t rgba[4]) {
-        if (!impl_->state->isEnabled(GL_TEXTURE_2D)) {
+        // Texturing is enabled per texture unit; this path applies unit 0's
+        // two-dimensional texture.
+        if (!impl_->state->isTextureEnableIndexed(GL_TEXTURE_2D, 0)) {
             return;
         }
-        GLTextureObject* texture = impl_->currentTexture(GL_TEXTURE_2D);
+        GLTextureObject* texture = impl_->textureBoundToUnit(0, GL_TEXTURE_2D);
         if (texture == nullptr) {
             return;
         }
@@ -6124,6 +6126,7 @@ void GLContext::endImmediate() {
         !impl_->state->isEnabled(GL_COLOR_LOGIC_OP) &&
         !impl_->state->isEnabled(GL_DEPTH_TEST) &&
         !impl_->state->isEnabled(GL_STENCIL_TEST) &&
+        !impl_->fixedFunctionTextureUnitEnabled(1) &&
         (!impl_->state->isEnabled(GL_TEXTURE_2D) ||
          impl_->state->boundTextureOnUnit(0, GL_TEXTURE_2D) == 0) &&
         (!impl_->state->isEnabled(GL_TEXTURE_3D) ||
@@ -6900,6 +6903,7 @@ void GLContext::endImmediate() {
         !impl_->state->isEnabled(GL_BLEND) &&
         !impl_->state->isEnabled(GL_DEPTH_TEST) &&
         !impl_->state->isEnabled(GL_STENCIL_TEST) &&
+        !impl_->fixedFunctionTextureUnitEnabled(1) &&
         (!impl_->state->isEnabled(GL_TEXTURE_2D) ||
          impl_->state->boundTextureOnUnit(0, GL_TEXTURE_2D) == 0) &&
         (!impl_->state->isEnabled(GL_TEXTURE_3D) ||
@@ -7615,11 +7619,26 @@ void GLContext::endImmediate() {
         if (!filledPrimitiveMode) {
             return false;
         }
-        const bool texture1D = impl_->state->isEnabled(GL_TEXTURE_1D);
-        const bool texture3D = impl_->state->isEnabled(GL_TEXTURE_3D);
-        const bool texture2DEnabled = impl_->state->isEnabled(GL_TEXTURE_2D);
+        // Texturing is enabled per texture unit. This mirror models unit 0,
+        // and a rectangle texture on unit 1 over a rectangle texture on
+        // unit 0; with any other texture on unit 1 only the GPU draw holds
+        // the right result.
+        const bool texture1D =
+            impl_->state->isTextureEnableIndexed(GL_TEXTURE_1D, 0);
+        const bool texture3D =
+            impl_->state->isTextureEnableIndexed(GL_TEXTURE_3D, 0);
+        const bool texture2DEnabled =
+            impl_->state->isTextureEnableIndexed(GL_TEXTURE_2D, 0);
         const bool textureRectEnabled =
-            impl_->state->isEnabled(GL_TEXTURE_RECTANGLE);
+            impl_->state->isTextureEnableIndexed(GL_TEXTURE_RECTANGLE, 0);
+        const bool unit1RectEnabled =
+            impl_->state->isTextureEnableIndexed(GL_TEXTURE_RECTANGLE, 1) &&
+            !impl_->state->isTextureEnableIndexed(GL_TEXTURE_CUBE_MAP, 1) &&
+            !impl_->state->isTextureEnableIndexed(GL_TEXTURE_3D, 1);
+        if (impl_->fixedFunctionTextureUnitEnabled(1) &&
+            !(unit1RectEnabled && textureRectEnabled)) {
+            return false;
+        }
         const bool projectiveTexcoord =
             drawVerts != nullptr &&
             std::any_of(drawVerts, drawVerts + drawCount,
@@ -7647,7 +7666,8 @@ void GLContext::endImmediate() {
             if (texture1D || projectiveTexcoord) {
                 return false;
             }
-            GLTextureObject* texture = impl_->currentTexture(GL_TEXTURE_2D);
+            GLTextureObject* texture =
+                impl_->textureBoundToUnit(0, GL_TEXTURE_2D);
             if (texture == nullptr) {
                 return false;
             }
@@ -7779,7 +7799,7 @@ void GLContext::endImmediate() {
         if (x0 >= x1 || y0 >= y1) {
             return false;
         }
-        const bool texture2D = impl_->state->isEnabled(GL_TEXTURE_2D);
+        const bool texture2D = texture2DEnabled;
         const bool textureRect = textureRectEnabled;
         if (texture2D || textureRect) {
             const std::uint64_t area =
@@ -7821,7 +7841,8 @@ void GLContext::endImmediate() {
             };
         };
         if (texture2D) {
-            GLTextureObject* texture = impl_->currentTexture(GL_TEXTURE_2D);
+            GLTextureObject* texture =
+                impl_->textureBoundToUnit(0, GL_TEXTURE_2D);
             if (texture == nullptr) {
                 return false;
             }
@@ -7957,7 +7978,10 @@ void GLContext::endImmediate() {
                 return false;
             }
             rectTextureCount = 1;
-            if (loadRectTexture(1, rectTextures[1])) {
+            if (unit1RectEnabled) {
+                if (!loadRectTexture(1, rectTextures[1])) {
+                    return false;
+                }
                 rectTextureCount = 2;
             }
         }
@@ -8450,13 +8474,16 @@ void GLContext::endImmediate() {
         for (GLenum target : {GL_TEXTURE_CUBE_MAP, GL_TEXTURE_3D,
                               GL_TEXTURE_RECTANGLE, GL_TEXTURE_2D,
                               GL_TEXTURE_1D}) {
-            if (!impl_->state->isEnabled(target)) {
+            // Texturing is enabled per texture unit (GL 4.6 compatibility
+            // section 16.2), and name 0 is the default texture of the
+            // target on every unit.
+            if (!impl_->state->isTextureEnableIndexed(target, unit)) {
                 continue;
             }
             const GLuint texName = impl_->state->boundTextureOnUnit(unit, target);
             GLTextureObject* tex = texName != 0
                 ? impl_->objects->textures().get(texName)
-                : (unit == 0 ? impl_->currentTexture(target) : nullptr);
+                : impl_->compatDefaultTexture(target);
             if (tex == nullptr || tex->metalTexture == nullptr) {
                 continue;
             }
@@ -8542,6 +8569,26 @@ void GLContext::endImmediate() {
         fixedFunctionTextureTarget1, fixedFunctionTextureParams1,
         fixedFunctionTextureParamsValid1, fixedFunctionTextureSampleYFlip1,
         drawVerts, drawCount, drawMvp);
+    // Texture units are enabled and applied independently (GL 4.6
+    // compatibility section 16.2): a unit with no texture to apply passes
+    // the fragment on unaltered. When that is unit 0, unit 1's texture
+    // takes the draw's first texture slot.
+    if (info.metalTexture == nullptr && info.metalTexture1 != nullptr) {
+        info.metalTexture = info.metalTexture1;
+        info.metalTexture1 = nullptr;
+        fixedFunctionSamplerState = fixedFunctionSamplerState1;
+        fixedFunctionSamplerState1 = nullptr;
+        fixedFunctionTextureInternalFormat =
+            fixedFunctionTextureInternalFormat1;
+        fixedFunctionTextureInternalFormat1 = 0;
+        fixedFunctionTextureTarget = fixedFunctionTextureTarget1;
+        fixedFunctionTextureTarget1 = 0;
+        fixedFunctionTextureParams = fixedFunctionTextureParams1;
+        fixedFunctionTextureParamsValid = true;
+        fixedFunctionTextureParamsValid1 = false;
+        fixedFunctionTextureSampleYFlip = fixedFunctionTextureSampleYFlip1;
+        fixedFunctionTextureSampleYFlip1 = false;
+    }
     info.metalSamplerState = fixedFunctionSamplerState;
     info.metalSamplerState1 = fixedFunctionSamplerState1;
     info.textureTarget = fixedFunctionTextureTarget;
@@ -10426,13 +10473,16 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         for (GLenum target : {GL_TEXTURE_CUBE_MAP, GL_TEXTURE_3D,
                               GL_TEXTURE_RECTANGLE, GL_TEXTURE_2D,
                               GL_TEXTURE_1D}) {
-            if (!impl_->state->isEnabled(target)) {
+            // Texturing is enabled per texture unit (GL 4.6 compatibility
+            // section 16.2), and name 0 is the default texture of the
+            // target on every unit.
+            if (!impl_->state->isTextureEnableIndexed(target, unit)) {
                 continue;
             }
             const GLuint texName = impl_->state->boundTextureOnUnit(unit, target);
             GLTextureObject* tex = texName != 0
                 ? impl_->objects->textures().get(texName)
-                : (unit == 0 ? impl_->currentTexture(target) : nullptr);
+                : impl_->compatDefaultTexture(target);
             if (tex == nullptr || tex->metalTexture == nullptr) {
                 continue;
             }
@@ -11384,6 +11434,26 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             fixedFunctionTextureTarget1, fixedFunctionTextureParams1,
             fixedFunctionTextureParamsValid1, fixedFunctionTextureSampleYFlip1,
             batchVerts, batchCount, encodeMvp);
+        // Texture units are enabled and applied independently (GL 4.6
+        // compatibility section 16.2): a unit with no texture to apply passes
+        // the fragment on unaltered. When that is unit 0, unit 1's texture
+        // takes the draw's first texture slot.
+        if (info.metalTexture == nullptr && info.metalTexture1 != nullptr) {
+            info.metalTexture = info.metalTexture1;
+            info.metalTexture1 = nullptr;
+            fixedFunctionSamplerState = fixedFunctionSamplerState1;
+            fixedFunctionSamplerState1 = nullptr;
+            fixedFunctionTextureInternalFormat =
+                fixedFunctionTextureInternalFormat1;
+            fixedFunctionTextureInternalFormat1 = 0;
+            fixedFunctionTextureTarget = fixedFunctionTextureTarget1;
+            fixedFunctionTextureTarget1 = 0;
+            fixedFunctionTextureParams = fixedFunctionTextureParams1;
+            fixedFunctionTextureParamsValid = true;
+            fixedFunctionTextureParamsValid1 = false;
+            fixedFunctionTextureSampleYFlip = fixedFunctionTextureSampleYFlip1;
+            fixedFunctionTextureSampleYFlip1 = false;
+        }
         info.metalSamplerState = fixedFunctionSamplerState;
         info.metalSamplerState1 = fixedFunctionSamplerState1;
         info.textureTarget = fixedFunctionTextureTarget;

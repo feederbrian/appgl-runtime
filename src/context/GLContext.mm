@@ -12080,6 +12080,31 @@ struct GLContext::Impl {
         return &object;
     }
 
+    // The texture object bound to `target` on texture unit `unit`. Name 0
+    // is the default texture of that target, which every unit shares.
+    GLTextureObject* textureBoundToUnit(GLuint unit, GLenum target) {
+        const GLuint name = state->boundTextureOnUnit(
+            unit, normalizeTextureBindingTarget(target));
+        if (name == 0) {
+            return compatDefaultTexture(target);
+        }
+        return objects->textures().get(name);
+    }
+
+    // True when a fixed-function texture target is enabled on `unit`.
+    // Texturing is enabled per texture unit (GL 4.6 compatibility
+    // section 16.2), so this is not the any-unit answer of isEnabled().
+    bool fixedFunctionTextureUnitEnabled(GLuint unit) const {
+        for (GLenum target : {GL_TEXTURE_CUBE_MAP, GL_TEXTURE_3D,
+                              GL_TEXTURE_RECTANGLE, GL_TEXTURE_2D,
+                              GL_TEXTURE_1D}) {
+            if (state->isTextureEnableIndexed(target, unit)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     static std::uint16_t byteSwap16(std::uint16_t v) {
         return static_cast<std::uint16_t>((v << 8) | (v >> 8));
     }
