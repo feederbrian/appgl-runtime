@@ -5991,6 +5991,88 @@ bool GLContext::getTextureSubImage(GLuint texture, GLint level, GLint xoffset, G
     }
 }
 
+// Where a compressed readback lands in the caller's memory. GL 4.6 §8.11.4:
+// PACK_SKIP_PIXELS and PACK_ROW_LENGTH apply to a compressed image once
+// PACK_COMPRESSED_BLOCK_SIZE and PACK_COMPRESSED_BLOCK_WIDTH are both
+// non-zero, PACK_SKIP_ROWS and PACK_IMAGE_HEIGHT once
+// PACK_COMPRESSED_BLOCK_HEIGHT is non-zero as well, and PACK_SKIP_IMAGES once
+// PACK_COMPRESSED_BLOCK_DEPTH is too. With the block parameters at their
+// default of zero all five are ignored. The arithmetic is the one §8.7 gives
+// for unpacking: a group is one block of PACK_COMPRESSED_BLOCK_SIZE bytes, a
+// row holds ceil(row length / block width) groups, and the skips count whole
+// blocks, rows of blocks and images. PACK_ALIGNMENT does not apply.
+struct CompressedPackLayout {
+    std::size_t skipBytes = 0;    // from `pixels` to the first block written
+    std::size_t rowStride = 0;    // from one row of blocks to the next
+    std::size_t imageStride = 0;  // from one image (layer, face) to the next
+    std::size_t extentBytes = 0;  // from `pixels` to the end of the last row
+    bool tight = true;            // contiguous from `pixels`: one plain copy
+};
+
+// `width` and `height` are the region in texels, `rowBytes` the bytes in one
+// row of its blocks, `rows` its rows of blocks and `images` its layers or
+// faces. The strides come from the pack parameters, the amount copied per
+// row from the texture's own format.
+static CompressedPackLayout compressedPackLayout(const GLPixelStoreState& store,
+                                                 std::size_t width, std::size_t height,
+                                                 std::size_t rowBytes, std::size_t rows,
+                                                 std::size_t images) {
+    const auto setting = [](GLint value) {
+        return static_cast<std::size_t>(std::max<GLint>(value, 0));
+    };
+    const std::size_t blockBytes = setting(store.packCompressedBlockSize);
+    const std::size_t blockW = setting(store.packCompressedBlockWidth);
+    const std::size_t blockH = setting(store.packCompressedBlockHeight);
+    const std::size_t blockD = setting(store.packCompressedBlockDepth);
+    CompressedPackLayout layout;
+    layout.rowStride = rowBytes;
+    std::size_t rowsPerImage = rows;
+    if (blockBytes != 0 && blockW != 0) {
+        const std::size_t rowLength = setting(store.packRowLength);
+        layout.rowStride =
+            ((rowLength != 0 ? rowLength : width) + blockW - 1) / blockW * blockBytes;
+        layout.skipBytes = setting(store.packSkipPixels) / blockW * blockBytes;
+        if (blockH != 0) {
+            const std::size_t imageHeight = setting(store.packImageHeight);
+            rowsPerImage =
+                ((imageHeight != 0 ? imageHeight : height) + blockH - 1) / blockH;
+            layout.skipBytes += setting(store.packSkipRows) / blockH * layout.rowStride;
+            if (blockD != 0) {
+                layout.skipBytes += setting(store.packSkipImages) / blockD *
+                                    layout.rowStride * rowsPerImage;
+            }
+        }
+    }
+    layout.imageStride = layout.rowStride * rowsPerImage;
+    layout.tight = layout.skipBytes == 0 && layout.rowStride == rowBytes &&
+                   layout.imageStride == rowBytes * rows;
+    if (rowBytes != 0 && rows != 0 && images != 0) {
+        layout.extentBytes = layout.skipBytes + (images - 1) * layout.imageStride +
+                             (rows - 1) * layout.rowStride + rowBytes;
+    }
+    return layout;
+}
+
+// Copies `images` x `rows` contiguous rows of `rowBytes` bytes from `source`
+// to where the layout places them behind `pixels`.
+static void placeCompressedRows(void* pixels, const CompressedPackLayout& layout,
+                                const std::uint8_t* source, std::size_t rowBytes,
+                                std::size_t rows, std::size_t images) {
+    auto* destination = static_cast<std::uint8_t*>(pixels);
+    if (layout.tight) {
+        std::memcpy(destination, source, rowBytes * rows * images);
+        return;
+    }
+    for (std::size_t image = 0; image < images; ++image) {
+        for (std::size_t row = 0; row < rows; ++row) {
+            std::memcpy(destination + layout.skipBytes + image * layout.imageStride +
+                            row * layout.rowStride,
+                        source + (image * rows + row) * rowBytes,
+                        rowBytes);
+        }
+    }
+}
+
 bool GLContext::getCompressedTextureImage(GLuint texture, GLint level, GLsizei bufSize, void* pixels) {
     auto* obj = impl_->objects->textures().get(texture);
     if (!obj) { pushError(GL_INVALID_OPERATION); return false; }
@@ -6034,7 +6116,11 @@ bool GLContext::getCompressedTextureImage(GLuint texture, GLint level, GLsizei b
             const std::size_t blocksX = ceilDivBlocks(static_cast<NSUInteger>(w), blockW);
             const std::size_t blocksY = ceilDivBlocks(static_cast<NSUInteger>(h), blockH);
             const std::size_t slices = std::max<GLsizei>(obj->desc.depth, 1);
-            const std::size_t requiredBytes = blocksX * blocksY * slices * blockBytes;
+            // The buffer has to hold the image as the pack state places it.
+            const std::size_t requiredBytes = compressedPackLayout(
+                impl_->state->pixelStore(),
+                static_cast<std::size_t>(w), static_cast<std::size_t>(h),
+                blocksX * blockBytes, blocksY, slices).extentBytes;
             auto [packDest, packOk] = impl_->resolvePackPBO(pixels, requiredBytes, 1);
             (void)packDest;
             if (!packOk) {
@@ -6070,13 +6156,19 @@ bool GLContext::getCompressedTextureImage(GLuint texture, GLint level, GLsizei b
             const NSUInteger blocksX = ceilDivBlocks(w, blockW);
             const NSUInteger blocksY = ceilDivBlocks(h, blockH);
             const NSUInteger required = blocksX * blocksY * d * blockBytes;
+            // The image is placed by the pack state, and bufSize has to
+            // reach the end of the last row placed that way. In the default
+            // pack state that is `required` and one contiguous copy.
+            const CompressedPackLayout packLayout = compressedPackLayout(
+                impl_->state->pixelStore(), w, h, blocksX * blockBytes, blocksY, d);
             if (bufSize >= 0 &&
-                static_cast<NSUInteger>(bufSize) < required) {
+                static_cast<NSUInteger>(bufSize) < packLayout.extentBytes) {
                 pushError(GL_INVALID_OPERATION);
                 return false;
             }
             if (image.compressedData.size() >= required) {
-                std::memcpy(pixels, image.compressedData.data(), required);
+                placeCompressedRows(pixels, packLayout, image.compressedData.data(),
+                                    blocksX * blockBytes, blocksY, d);
                 return true;
             }
         }
@@ -6115,14 +6207,23 @@ bool GLContext::getCompressedTextureImage(GLuint texture, GLint level, GLsizei b
                 ? metalTex.arrayLength
                 : 1u;
             const NSUInteger required = bytesPerImage * slices;
+            const CompressedPackLayout packLayout = compressedPackLayout(
+                impl_->state->pixelStore(), w, h, bytesPerRow, blocksY, slices);
             if (bufSize >= 0 &&
-                static_cast<NSUInteger>(bufSize) < required) {
+                static_cast<NSUInteger>(bufSize) < packLayout.extentBytes) {
                 pushError(GL_INVALID_OPERATION);
                 return false;
             }
+            // The rows are read contiguously. When the pack state spreads
+            // them out they are read into a scratch image and placed after.
+            std::vector<std::uint8_t> packScratch;
+            if (!packLayout.tight) {
+                packScratch.resize(required);
+            }
+            auto* out = packLayout.tight ? static_cast<std::uint8_t*>(pixels)
+                                         : packScratch.data();
             MTLRegion region = MTLRegionMake2D(0, 0, w, h);
             if (metalTex.textureType == MTLTextureType2DArray) {
-                auto* out = static_cast<std::uint8_t*>(pixels);
                 for (NSUInteger slice = 0; slice < slices; ++slice) {
                     [metalTex getBytes:out + slice * bytesPerImage
                            bytesPerRow:bytesPerRow
@@ -6132,10 +6233,14 @@ bool GLContext::getCompressedTextureImage(GLuint texture, GLint level, GLsizei b
                                  slice:slice];
                 }
             } else {
-                [metalTex getBytes:pixels
+                [metalTex getBytes:out
                        bytesPerRow:bytesPerRow
                         fromRegion:region
                        mipmapLevel:lvl];
+            }
+            if (!packLayout.tight) {
+                placeCompressedRows(pixels, packLayout, packScratch.data(),
+                                    bytesPerRow, blocksY, slices);
             }
         }
     }
@@ -6174,7 +6279,17 @@ bool GLContext::getCompressedTextureSubImage(GLuint texture, GLint level, GLint 
     const NSUInteger outSlices = static_cast<NSUInteger>(std::max<GLsizei>(depth, 1));
     const NSUInteger outRowBytes = outBlocksX * blockBytes;
     const NSUInteger outImageBytes = outRowBytes * outBlocksY;
-    const NSUInteger requiredBytes = outImageBytes * outSlices;
+    const NSUInteger tightBytes = outImageBytes * outSlices;
+    // GL 4.6 §8.11.4: "The texel at (xoffset, yoffset, zoffset) will be
+    // stored at the location indicated by pixels and the current pixel
+    // packing parameters." Cube map faces and array layers follow one
+    // another at the image stride, and bufSize has to reach the end of the
+    // last row placed that way. In the default pack state that is tightBytes.
+    const CompressedPackLayout packLayout = compressedPackLayout(
+        impl_->state->pixelStore(),
+        static_cast<std::size_t>(width), static_cast<std::size_t>(height),
+        outRowBytes, outBlocksY, outSlices);
+    const NSUInteger requiredBytes = packLayout.extentBytes;
     if (bufSize < 0 || static_cast<NSUInteger>(bufSize) < requiredBytes) {
         pushError(GL_INVALID_OPERATION);
         return false;
@@ -6182,7 +6297,14 @@ bool GLContext::getCompressedTextureSubImage(GLuint texture, GLint level, GLint 
     if (pixels == nullptr || requiredBytes == 0) {
         return true;
     }
-    auto* out = static_cast<std::uint8_t*>(pixels);
+    // The rows are gathered contiguously. When the pack state spreads them
+    // out they are gathered in a scratch image first and placed afterwards.
+    std::vector<std::uint8_t> packScratch;
+    if (!packLayout.tight) {
+        packScratch.resize(tightBytes);
+    }
+    auto* out = packLayout.tight ? static_cast<std::uint8_t*>(pixels)
+                                 : packScratch.data();
     auto copyCompressedShadow =
         [&](const GLTextureImageLevel& image, NSUInteger srcSlice,
             NSUInteger dstSlice) -> bool {
@@ -6250,6 +6372,10 @@ bool GLContext::getCompressedTextureSubImage(GLuint texture, GLint level, GLint 
         }
     }
     if (copiedFromShadow) {
+        if (!packLayout.tight) {
+            placeCompressedRows(pixels, packLayout, packScratch.data(),
+                                outRowBytes, outBlocksY, outSlices);
+        }
         return true;
     }
     if (obj->metalTexture != nullptr) {
@@ -6287,6 +6413,10 @@ bool GLContext::getCompressedTextureSubImage(GLuint texture, GLint level, GLint 
                         fromRegion:region
                        mipmapLevel:mipLevel];
             }
+        }
+        if (!packLayout.tight) {
+            placeCompressedRows(pixels, packLayout, packScratch.data(),
+                                outRowBytes, outBlocksY, outSlices);
         }
     }
     return true;
