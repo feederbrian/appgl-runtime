@@ -61,7 +61,7 @@ GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="5884e51233abae1fc9805e5340acd483a5a458ae"
+GLSLANG_FORK_PIN="5cfc1cd4960a9ad262bf3ea41a8ef816f5cbe790"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -128,6 +128,7 @@ GLSLANG_PATCHES=(
     "glslang-0039-Register-GL_AMD_texture_texture4-and-declare-texture.patch"
     "glslang-0040-Declare-ballot-built-ins-from-GLSL-1.50-relax-the-su.patch"
     "glslang-0041-Reject-stage-inputs-and-outputs-whose-locations-pass.patch"
+    "glslang-0042-Refuse-offset-and-align-on-blocks-left-at-the-initia.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at
@@ -138,7 +139,7 @@ GLSLANG_EXPECT=(
     "glslang/MachineIndependent/Constant.cpp        942bbf00cbf438c67b50fb7e097a7813f1d7761be3f39a2b92f4e2cb5cbf7991"
     "glslang/MachineIndependent/Initialize.cpp      4e227650fff30e6cb26c8960ffa6c863f351cec7fa2a5418e9f701b961d072e3"
     "glslang/MachineIndependent/Intermediate.cpp    1bfa4f441082d8fbfdf52676eb556af45304ef7cc522507acc08438468703d2d"
-    "glslang/MachineIndependent/ParseHelper.cpp     a242f70af1dcf25a2f5cac4cfa0f5c145f1fe35cee8663f04bed17bdae80c2a8"
+    "glslang/MachineIndependent/ParseHelper.cpp     108b7c26b6431459a73da325b768227199427b5056be60031f1491684bb9f7fc"
     "glslang/MachineIndependent/ParseHelper.h       3d7f39ff665bf59ac40b77e8961d7d8849b54aed102b2afab0ae9f7afc27063b"
     "glslang/MachineIndependent/ShaderLang.cpp      b33b432f83f5f3335668897e30fd0cf11f859b7006caed37d58eeed7ec6a6c6a"
     "glslang/MachineIndependent/Versions.cpp        0ef71f8c47c9f63075d0b559f5970720b50f9369582541ca3b8b6242b1331297"
