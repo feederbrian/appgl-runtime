@@ -9592,6 +9592,20 @@ bool GLContext::linkProgram(GLuint program) {
                 }
             }
         }
+        if (std::strcmp(stageName, "vertex") == 0) {
+            // OVR_multiview: a draw into a multiview framebuffer goes to
+            // every view, whether or not a shader reads gl_ViewID_OVR. The
+            // vertex function places each view in its layer, so a program
+            // that declares more than one view asks for that form even when
+            // its vertex shader never reads the view index. A program with a
+            // tessellation or geometry stage is left as it is: the extension
+            // makes drawing it into a multiview framebuffer an error.
+            options.vertexBroadcastsToViews =
+                programObject->ovrMultiviewNumViews > 1 &&
+                (linkedStages & (GL_TESS_CONTROL_SHADER_BIT |
+                                 GL_TESS_EVALUATION_SHADER_BIT |
+                                 GL_GEOMETRY_SHADER_BIT)) == 0;
+        }
         if (std::strcmp(stageName, "fragment") == 0) {
             options.fragmentCoordOriginUpperLeft =
                 sourceDeclaresFragCoordOriginUpperLeft(sourceText);

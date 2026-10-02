@@ -11600,6 +11600,24 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             mslOpts.argument_buffers_tier =
                 spirv_cross::CompilerMSL::Options::ArgumentBuffersTier::Tier2;
         }
+        // OVR_multiview broadcasts a draw into every view of a multiview
+        // framebuffer, whether or not a shader reads gl_ViewID_OVR. The
+        // vertex function is what places a view in its layer (it takes the
+        // view from the instance index of a draw amplified by the view count
+        // and writes the layer), so the vertex stage of a program that
+        // declares more than one view takes the multiview form even when it
+        // never reads the view index. Not with argument buffers: the first
+        // argument buffer and the view mask share one Metal buffer slot.
+        // False for a stage that reads the view index: it has the form
+        // already.
+        const bool vertexBroadcastsToViews =
+            isVertex && options.vertexBroadcastsToViews &&
+            !options.forceVertexForTessellation && !forceArgBuf &&
+            !mslOpts.multiview;
+        if (vertexBroadcastsToViews) {
+            mslOpts.multiview = true;
+            mslOpts.multiview_layered_rendering = true;
+        }
         compiler.set_msl_options(mslOpts);
 
         // Phase 7 [metal-tess-TF]: cross-stage wiring (Track 2 scaffold).
@@ -12805,6 +12823,22 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         const std::unordered_set<std::string> textureBufferResourceNames =
             collectTextureBufferResourceNames(compiler, resources);
         std::string msl = compiler.compile();
+        if (vertexBroadcastsToViews) {
+            // The view mask has a fixed buffer slot. A stage whose own
+            // buffers reach that slot would declare it twice and the
+            // function would not compile, so such a stage keeps the
+            // single-view form it had.
+            const std::string viewMaskSlot = "[[buffer(" +
+                std::to_string(mslOpts.view_mask_buffer_index) + ")]]";
+            const std::size_t first = msl.find(viewMaskSlot);
+            if (first != std::string::npos &&
+                msl.find(viewMaskSlot, first + viewMaskSlot.size()) !=
+                    std::string::npos) {
+                TranslatorOptions singleView = options;
+                singleView.vertexBroadcastsToViews = false;
+                return spirvToMSL(spirv, wordCount, bindings, log, singleView);
+            }
+        }
 
         if (!useArgBuf) {
             // Metal direct bindings expose 16 sampler-state slots. Texture

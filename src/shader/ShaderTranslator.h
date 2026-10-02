@@ -555,6 +555,14 @@ struct TranslatorOptions {
     // boundary makes the pipeline disagree with itself. Set at link time from
     // linkedStageBits.
     bool fp64VaryingsReachFragmentDirectly = false;
+    // OVR_multiview: a draw into a multiview framebuffer is broadcast into
+    // every view, whether or not a shader reads gl_ViewID_OVR. The translated
+    // vertex function takes the view from the instance index of a draw
+    // amplified by the view count and writes the layer. Set for the vertex
+    // stage of a program that declares more than one view, so that a vertex
+    // shader that never reads the view index is given that code too. Only a
+    // vertex stage translated as a vertex function reads it.
+    bool vertexBroadcastsToViews = false;
     GLenum clipDepthMode = GL_NEGATIVE_ONE_TO_ONE;
     std::string spirvEntryPointName;
     std::unordered_map<std::uint32_t, std::uint32_t> specializationConstants;
