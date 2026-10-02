@@ -6751,8 +6751,23 @@ void GLContext::endImmediate() {
         }
     }
     std::vector<Impl::ImmediateModeVertex> fixedFunctionVertices;
+    // User clip planes are tested below against eye coordinates, which only
+    // fixed-function vertex processing produces. With a vertex shader active
+    // they are not computed (GL 4.6 compatibility profile, section 13.7; GL
+    // 2.1, section 2.12): the planes test gl_ClipVertex, or gl_Position when
+    // the shader writes neither clip output (GLSL 1.30, section 7.1), and the
+    // program carries that test to the rasterizer as clip distances. A shader
+    // need not relate its position to modelview * vertex, so testing here
+    // would cull against planes in a space the primitive is not in.
+    const bool vertexShaderActive =
+        immediateProgram != nullptr &&
+        immediateProgram->linked &&
+        (immediateProgram->linkedStageBits & GL_VERTEX_SHADER_BIT) != 0;
     const Matrix4 compatClipModelView = impl_->matrixState.modelView();
     auto compatClipRejects = [&](const Impl::ImmediateModeVertex& v) {
+        if (vertexShaderActive) {
+            return false;
+        }
         double eyePosition[4] = {};
         for (std::size_t row = 0; row < 4; ++row) {
             for (std::size_t col = 0; col < 4; ++col) {
@@ -6997,7 +7012,10 @@ void GLContext::endImmediate() {
         }
         return v;
     };
-    const bool anyCompatClipPlaneEnabled = [&]() {
+    // Under a vertex shader an enabled plane is no reason to rebuild the
+    // vertices here: the rebuild also drops the per-vertex generic
+    // attribute values the shader reads.
+    const bool anyCompatClipPlaneEnabled = !vertexShaderActive && [&]() {
         for (GLenum plane = GL_CLIP_PLANE0; plane <= GL_CLIP_PLANE7; ++plane) {
             if (impl_->state->isEnabled(plane)) {
                 return true;
