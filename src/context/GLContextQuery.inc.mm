@@ -1752,7 +1752,7 @@ bool GLContext::queryIntegerIndexed(GLenum pname, GLuint index, GLint* data) {
         case GL_VERTEX_BINDING_DIVISOR:
         case GL_VERTEX_BINDING_BUFFER:
         case GL_VERTEX_BINDING_OFFSET: {
-            GLVertexArrayObject* vao = impl_->currentVertexArray();
+            GLVertexArrayObject* vao = impl_->boundVertexArrayOrCompatDefault();
             if (vao == nullptr || index >= vao->bindingPoints.size()) {
                 pushError(GL_INVALID_VALUE);
                 return false;
@@ -1933,7 +1933,7 @@ bool GLContext::queryInteger64Indexed(GLenum pname, GLuint index, GLint64* data)
         case GL_VERTEX_BINDING_DIVISOR:
         case GL_VERTEX_BINDING_BUFFER:
         case GL_VERTEX_BINDING_OFFSET: {
-            GLVertexArrayObject* vao = impl_->currentVertexArray();
+            GLVertexArrayObject* vao = impl_->boundVertexArrayOrCompatDefault();
             if (vao == nullptr || index >= vao->bindingPoints.size()) {
                 pushError(GL_INVALID_VALUE);
                 return false;

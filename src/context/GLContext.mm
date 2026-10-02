@@ -26040,6 +26040,20 @@ struct GLContext::Impl {
         return &defaultVertexArray;
     }
 
+    // The vertex array object that vertex-array state commands and queries
+    // address. The compatibility profile reserves name zero for the default
+    // vertex array object, which holds the same state as a named one (GL 4.6
+    // compatibility profile, section 10.3.1), so with zero bound they
+    // address that object. In the core profile zero means that no vertex
+    // array object is bound: the result is null and the caller raises its
+    // error.
+    GLVertexArrayObject* boundVertexArrayOrCompatDefault() {
+        if (state->boundVertexArray() == 0 && appglCompatProfileEnabled()) {
+            return currentVertexArrayOrDefault();
+        }
+        return currentVertexArray();
+    }
+
     void deleteBufferReferencesFromVertexArrays(GLuint buffer) {
         auto clearVaoBufferReferences = [&](GLVertexArrayObject& vertexArray) {
             bool dirty = false;

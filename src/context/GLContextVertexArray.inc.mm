@@ -669,7 +669,7 @@ bool GLContext::getVertexAttribInteger(GLuint index, GLenum pname, GLint* params
         pushError(GL_INVALID_VALUE);
         return false;
     }
-    GLVertexArrayObject* vertexArray = impl_->currentVertexArray();
+    GLVertexArrayObject* vertexArray = impl_->boundVertexArrayOrCompatDefault();
     if (vertexArray == nullptr || index >= vertexArray->attributes.size()) {
         pushError(index >= static_cast<GLuint>(impl_->objects->maxVertexAttribs()) ? GL_INVALID_VALUE : GL_INVALID_OPERATION);
         return false;
@@ -803,7 +803,7 @@ bool GLContext::getVertexAttribPointer(GLuint index, GLenum pname, void** pointe
         pushError(GL_INVALID_ENUM);
         return false;
     }
-    GLVertexArrayObject* vertexArray = impl_->currentVertexArray();
+    GLVertexArrayObject* vertexArray = impl_->boundVertexArrayOrCompatDefault();
     if (vertexArray == nullptr || index >= vertexArray->attributes.size()) {
         pushError(index >= static_cast<GLuint>(impl_->objects->maxVertexAttribs()) ? GL_INVALID_VALUE : GL_INVALID_OPERATION);
         return false;
