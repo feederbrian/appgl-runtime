@@ -534,6 +534,15 @@ bool GLContext::texImage(
             }
         }
 
+        // GL 4.6 §8.22: a proxy reports whether the image would be supported.
+        // An image inside the size limits that needs more memory than the
+        // system allows is not, so it zeroes the proxy like an oversize one.
+        if (fitsLimits &&
+            !impl_->textureStorageFitsMemory(
+                target, storageInternalFormatEnum, width, height, depth, 1, 1)) {
+            fitsLimits = false;
+        }
+
         GLTextureImageLevel image;
         image.desc.target = target;
         image.desc.internalFormat = storageInternalFormatEnum;
@@ -626,6 +635,14 @@ bool GLContext::texImage(
     }
     if (object->desc.immutable) {
         pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    // An image the system cannot hold is refused before any of it is
+    // allocated (GL 4.6 §2.3.1, OUT_OF_MEMORY); the texture keeps the images
+    // it had. A cube face is judged as part of its whole cube map.
+    if (!impl_->textureStorageFitsMemory(
+            target, storageInternalFormatEnum, width, height, depth, 1, 1)) {
+        pushError(GL_OUT_OF_MEMORY);
         return false;
     }
     if (impl_->frameGraph != nullptr) {
@@ -3192,6 +3209,16 @@ bool GLContext::texStorage(
         return false;
     }
 
+    // Immutable storage the system cannot hold is refused before any level
+    // is created (GL 4.6 §2.3.1, OUT_OF_MEMORY): the texture stays mutable
+    // and keeps the images it had.
+    if (!impl_->textureStorageFitsMemory(target, internalformat, width,
+                                         height, depth, levels, 1,
+                                         allocateSparse)) {
+        pushError(GL_OUT_OF_MEMORY);
+        return false;
+    }
+
     object->desc.target = target;
     object->desc.internalFormat = internalformat;
     object->desc.requestedInternalFormat = internalformat;
@@ -3405,6 +3432,14 @@ bool GLContext::texStorageMultisample(
         clampedSamples = 4;
     }
 
+    // GL 4.6 §8.22: a multisample proxy that needs more memory than the
+    // system allows is not supported; it reads back as zeros, without an
+    // error.
+    if (proxyTarget && fitsProxyLimits &&
+        !impl_->textureStorageFitsMemory(target, internalformat, width,
+                                         height, depth, 1, clampedSamples)) {
+        fitsProxyLimits = false;
+    }
     if (proxyTarget) {
         GLTextureImageLevel image;
         image.desc.target = target;
@@ -3495,6 +3530,16 @@ bool GLContext::texStorageMultisample(
                                                             height,
                                                             depth,
                                                             clampedSamples)) {
+        return false;
+    }
+
+    // Multisample storage the system cannot hold is refused before it is
+    // allocated (GL 4.6 §2.3.1, OUT_OF_MEMORY); the texture is left as it
+    // was.
+    if (!impl_->textureStorageFitsMemory(target, internalformat, width,
+                                         height, depth, 1, clampedSamples,
+                                         allocateSparse)) {
+        pushError(GL_OUT_OF_MEMORY);
         return false;
     }
 

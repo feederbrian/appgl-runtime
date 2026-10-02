@@ -7474,6 +7474,47 @@ static std::uint64_t metalDeviceRecommendedWorkingSetBytes(id<MTLDevice> device)
     return 0;
 }
 
+// How much memory one texture may take. Every figure is one the system
+// reports about itself; no fraction is chosen here. The working-set size the
+// Metal device recommends bounds what the GPU can reach, the device's largest
+// buffer length bounds a single Metal allocation, and physical memory bounds
+// the copies kept on the CPU. A device that shares memory with the CPU draws
+// both from one pool, so there the Metal texture and the CPU copies are
+// counted together. APPGL_TEXTURE_MEMORY_LIMIT_MB (mebibytes) lowers the
+// limits for a process that wants large textures refused earlier; it cannot
+// raise them. A field of zero means the system did not report that figure.
+struct TextureMemoryLimits {
+    std::uint64_t deviceBytes = 0;
+    std::uint64_t resourceBytes = 0;
+    std::uint64_t hostBytes = 0;
+    bool unifiedMemory = true;
+};
+
+static TextureMemoryLimits textureMemoryLimitsForDevice(id<MTLDevice> device) {
+    TextureMemoryLimits limits;
+    limits.hostBytes = static_cast<std::uint64_t>(
+        [[NSProcessInfo processInfo] physicalMemory]);
+    limits.deviceBytes = metalDeviceRecommendedWorkingSetBytes(device);
+    if (device != nil) {
+        limits.resourceBytes =
+            static_cast<std::uint64_t>(device.maxBufferLength);
+        limits.unifiedMemory = device.hasUnifiedMemory == YES;
+    }
+    static const std::uint64_t ceilingMb = envUInt64OrDefault(
+        "APPGL_TEXTURE_MEMORY_LIMIT_MB", nullptr, 0);
+    if (ceilingMb != 0 &&
+        ceilingMb <= (std::numeric_limits<std::uint64_t>::max() >> 20)) {
+        const std::uint64_t ceiling = ceilingMb << 20;
+        if (limits.deviceBytes == 0 || limits.deviceBytes > ceiling) {
+            limits.deviceBytes = ceiling;
+        }
+        if (limits.hostBytes == 0 || limits.hostBytes > ceiling) {
+            limits.hostBytes = ceiling;
+        }
+    }
+    return limits;
+}
+
 static MTLSize sparsePageSizeForFormat(id<MTLDevice> device, GLenum target, GLenum internalformat) {
     if (device == nil || !isSparseTextureAllocationTarget(target)) {
         return MTLSizeMake(0, 0, 0);
@@ -12237,6 +12278,170 @@ struct GLContext::Impl {
             case MTLPixelFormatStencil8:      return {1, 1, 1, NativeFormatInfo::UInt};
             default: return {0, 0, 0, NativeFormatInfo::UNorm};
         }
+    }
+
+    // What storing one texture costs, counted the way this runtime allocates
+    // it: the Metal texture; the RGBA8 copy every level keeps on the CPU; and,
+    // for a format Metal does not store as RGBA8, a second CPU copy in the
+    // texture's own layout. A cube map keeps its CPU copies per face and once
+    // more for the level, seven images where Metal holds six. A multisample
+    // texture keeps one RGBA8 pixel per texel on the CPU and every sample in
+    // Metal. A sparse texture commits its Metal pages later, so only its CPU
+    // copies count. A proxy target or a cube face costs what its texture
+    // costs. Sums saturate instead of wrapping.
+    struct TextureStorageFootprint {
+        std::uint64_t metalBytes = 0;
+        std::uint64_t cpuBytes = 0;
+    };
+
+    static TextureStorageFootprint textureStorageFootprint(
+        GLenum target,
+        GLenum internalFormat,
+        GLsizei width,
+        GLsizei height,
+        GLsizei depth,
+        GLsizei levels,
+        GLsizei samples,
+        bool sparse) {
+        auto mul = [](std::uint64_t a, std::uint64_t b) -> std::uint64_t {
+            const std::uint64_t most = std::numeric_limits<std::uint64_t>::max();
+            return (a != 0 && b > most / a) ? most : a * b;
+        };
+        auto add = [](std::uint64_t a, std::uint64_t b) -> std::uint64_t {
+            const std::uint64_t most = std::numeric_limits<std::uint64_t>::max();
+            return b > most - a ? most : a + b;
+        };
+        GLenum kind = target;
+        switch (target) {
+            case GL_PROXY_TEXTURE_1D: kind = GL_TEXTURE_1D; break;
+            case GL_PROXY_TEXTURE_1D_ARRAY: kind = GL_TEXTURE_1D_ARRAY; break;
+            case GL_PROXY_TEXTURE_2D: kind = GL_TEXTURE_2D; break;
+            case GL_PROXY_TEXTURE_RECTANGLE: kind = GL_TEXTURE_RECTANGLE; break;
+            case GL_PROXY_TEXTURE_3D: kind = GL_TEXTURE_3D; break;
+            case GL_PROXY_TEXTURE_2D_ARRAY: kind = GL_TEXTURE_2D_ARRAY; break;
+            case GL_PROXY_TEXTURE_CUBE_MAP_ARRAY: kind = GL_TEXTURE_CUBE_MAP_ARRAY; break;
+            case GL_PROXY_TEXTURE_2D_MULTISAMPLE: kind = GL_TEXTURE_2D_MULTISAMPLE; break;
+            case GL_PROXY_TEXTURE_2D_MULTISAMPLE_ARRAY:
+                kind = GL_TEXTURE_2D_MULTISAMPLE_ARRAY;
+                break;
+            case GL_PROXY_TEXTURE_CUBE_MAP:
+            case GL_TEXTURE_CUBE_MAP_POSITIVE_X:
+            case GL_TEXTURE_CUBE_MAP_NEGATIVE_X:
+            case GL_TEXTURE_CUBE_MAP_POSITIVE_Y:
+            case GL_TEXTURE_CUBE_MAP_NEGATIVE_Y:
+            case GL_TEXTURE_CUBE_MAP_POSITIVE_Z:
+            case GL_TEXTURE_CUBE_MAP_NEGATIVE_Z:
+                kind = GL_TEXTURE_CUBE_MAP;
+                break;
+            default:
+                break;
+        }
+        const MTLPixelFormat metalFormat = metalRenderbufferFormat(internalFormat);
+        std::uint64_t nativeBytesPerTexel = 0;
+        if (metalFormat != MTLPixelFormatInvalid &&
+            metalFormat != MTLPixelFormatRGBA8Unorm) {
+            nativeBytesPerTexel = static_cast<std::uint64_t>(
+                std::max(nativeFormatInfo(metalFormat).bytesPerPixel, 0));
+        }
+        const std::uint64_t metalBytesPerTexel =
+            nativeBytesPerTexel > 0 ? nativeBytesPerTexel : 4u;
+        const std::uint64_t w = static_cast<std::uint64_t>(std::max<GLsizei>(width, 0));
+        const std::uint64_t h = static_cast<std::uint64_t>(std::max<GLsizei>(height, 0));
+        const std::uint64_t d = static_cast<std::uint64_t>(std::max<GLsizei>(depth, 0));
+
+        TextureStorageFootprint footprint;
+        if (kind == GL_TEXTURE_2D_MULTISAMPLE ||
+            kind == GL_TEXTURE_2D_MULTISAMPLE_ARRAY) {
+            const std::uint64_t layers =
+                kind == GL_TEXTURE_2D_MULTISAMPLE_ARRAY ? d : 1u;
+            const std::uint64_t pixels = mul(mul(w, h), layers);
+            const std::uint64_t sampleCount =
+                static_cast<std::uint64_t>(std::max<GLsizei>(samples, 1));
+            footprint.metalBytes =
+                sparse ? 0u : mul(mul(pixels, sampleCount), metalBytesPerTexel);
+            footprint.cpuBytes = mul(pixels, 4u);
+            return footprint;
+        }
+
+        const bool cube = kind == GL_TEXTURE_CUBE_MAP;
+        auto levelTexels = [&](GLsizei level) -> std::uint64_t {
+            auto mip = [level](std::uint64_t v) -> std::uint64_t {
+                if (v == 0) {
+                    return 0;
+                }
+                const std::uint64_t shifted = level >= 63 ? 0u : (v >> level);
+                return shifted > 0 ? shifted : 1u;
+            };
+            switch (kind) {
+                case GL_TEXTURE_1D:
+                    return mip(w);
+                case GL_TEXTURE_1D_ARRAY:
+                    return mul(mip(w), h);
+                case GL_TEXTURE_3D:
+                    return mul(mul(mip(w), mip(h)), mip(d));
+                case GL_TEXTURE_2D_ARRAY:
+                case GL_TEXTURE_CUBE_MAP_ARRAY:
+                    return mul(mul(mip(w), mip(h)), d);
+                default:
+                    return mul(mip(w), mip(h));
+            }
+        };
+        // Past the level where every shrinking dimension has reached one
+        // texel the levels are all the same size.
+        constexpr GLsizei kDistinctLevels = 32;
+        const GLsizei levelCount = std::max<GLsizei>(levels, 1);
+        std::uint64_t texels = 0;
+        for (GLsizei level = 0; level < std::min(levelCount, kDistinctLevels); ++level) {
+            texels = add(texels, levelTexels(level));
+        }
+        if (levelCount > kDistinctLevels) {
+            texels = add(texels,
+                         mul(static_cast<std::uint64_t>(levelCount - kDistinctLevels),
+                             levelTexels(kDistinctLevels)));
+        }
+        footprint.metalBytes = sparse
+            ? 0u
+            : mul(mul(texels, cube ? 6u : 1u), metalBytesPerTexel);
+        footprint.cpuBytes =
+            mul(mul(texels, cube ? 7u : 1u), add(4u, nativeBytesPerTexel));
+        return footprint;
+    }
+
+    // Whether a texture of this shape can be stored within what the system
+    // allows (textureMemoryLimitsForDevice). Asked before anything is
+    // allocated: a proxy target answers "not supported" from it (GL 4.6
+    // §8.22: no error, zero dimensions) and real storage raises
+    // GL_OUT_OF_MEMORY with the texture left as it was (§2.3.1).
+    bool textureStorageFitsMemory(GLenum target,
+                                  GLenum internalFormat,
+                                  GLsizei width,
+                                  GLsizei height,
+                                  GLsizei depth,
+                                  GLsizei levels,
+                                  GLsizei samples,
+                                  bool sparse = false) {
+        const TextureStorageFootprint need = textureStorageFootprint(
+            target, internalFormat, width, height, depth, levels, samples, sparse);
+        const TextureMemoryLimits limits = textureMemoryLimitsForDevice(device);
+        if (limits.resourceBytes != 0 && need.metalBytes > limits.resourceBytes) {
+            return false;
+        }
+        if (limits.unifiedMemory) {
+            std::uint64_t pool = limits.hostBytes;
+            if (limits.deviceBytes != 0 &&
+                (pool == 0 || limits.deviceBytes < pool)) {
+                pool = limits.deviceBytes;
+            }
+            const std::uint64_t most = std::numeric_limits<std::uint64_t>::max();
+            const std::uint64_t total = need.cpuBytes > most - need.metalBytes
+                ? most
+                : need.metalBytes + need.cpuBytes;
+            return pool == 0 || total <= pool;
+        }
+        if (limits.deviceBytes != 0 && need.metalBytes > limits.deviceBytes) {
+            return false;
+        }
+        return limits.hostBytes == 0 || need.cpuBytes <= limits.hostBytes;
     }
 
     // Read a single source component as a double. The `asInteger` flag
