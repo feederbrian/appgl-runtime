@@ -8747,7 +8747,12 @@ void GLContext::endImmediate() {
             GLTextureObject* tex = texName != 0
                 ? impl_->objects->textures().get(texName)
                 : impl_->compatDefaultTexture(target);
-            if (tex == nullptr || tex->metalTexture == nullptr) {
+            // The enabled texture is applied when it is complete (GL 4.6
+            // compatibility sections 8.17.2 and 16.2), also when a copy
+            // into it released its Metal texture: the Metal texture is
+            // rebuilt from the CPU copies before the lookup.
+            if (tex == nullptr ||
+                !impl_->rebuildReleasedTextureStorage(*tex, texName)) {
                 continue;
             }
             const GLTextureParameters effectiveParams =
@@ -10791,7 +10796,12 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             GLTextureObject* tex = texName != 0
                 ? impl_->objects->textures().get(texName)
                 : impl_->compatDefaultTexture(target);
-            if (tex == nullptr || tex->metalTexture == nullptr) {
+            // The enabled texture is applied when it is complete (GL 4.6
+            // compatibility sections 8.17.2 and 16.2), also when a copy
+            // into it released its Metal texture: the Metal texture is
+            // rebuilt from the CPU copies before the lookup.
+            if (tex == nullptr ||
+                !impl_->rebuildReleasedTextureStorage(*tex, texName)) {
                 continue;
             }
             const GLTextureParameters effectiveParams =

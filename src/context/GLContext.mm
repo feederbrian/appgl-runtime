@@ -36731,6 +36731,36 @@ fragment float4 appgl_bptc_readback_fs(
         return false;
     }
 
+    // A texture's Metal texture can be absent while its CPU copies hold
+    // every texel: glCopyImageSubData writes the destination's CPU copies
+    // and releases its Metal texture until the next use, and the residency
+    // pass may release a texture it can rebuild. Commands take effect in
+    // the order they are issued (GL 4.6 section 2.1), so a use that needs
+    // the Metal texture rebuilds it from the CPU copies first. Views are
+    // materialized by their own path; multisample and buffer textures are
+    // not rebuilt from CPU copies. Returns whether the Metal texture exists.
+    bool rebuildReleasedTextureStorage(GLTextureObject& texture,
+                                       GLuint textureName) {
+        if (texture.viewSourceTexture != 0) {
+            return texture.metalTexture != nullptr;
+        }
+        (void)restoreR5PrimaryTextureIfNeeded(texture, textureName);
+        const GLenum target =
+            texture.target != 0 ? texture.target : texture.desc.target;
+        if (texture.metalTexture == nullptr &&
+            !texture.r5PrimaryTextureEvicted &&
+            !texture.levels.empty() &&
+            target != GL_TEXTURE_BUFFER &&
+            target != GL_TEXTURE_2D_MULTISAMPLE &&
+            target != GL_TEXTURE_2D_MULTISAMPLE_ARRAY) {
+            if (frameGraph != nullptr) {
+                frameGraph->flushParallelEncodeBoundary();
+            }
+            (void)replaceMetalTexture(texture, textureName);
+        }
+        return texture.metalTexture != nullptr;
+    }
+
     void noteR5TextureViewRebuilt(GLTextureObject& texture) noexcept {
         if (!texture.r5TextureViewEvicted) {
             return;
