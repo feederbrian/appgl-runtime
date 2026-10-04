@@ -5590,6 +5590,36 @@ static bool isSignedIntegerColorFormat(MTLPixelFormat fmt) {
     return isIntegerColorFormat(fmt) && !isUnsignedIntegerColorFormat(fmt);
 }
 
+// The pixel format of a stand-in texture for colour attachment 0, used when
+// the draw has no texture for that colour (its draw buffer is NONE, or the
+// framebuffer has no colour attachment there). A fragment colour whose draw
+// buffer is NONE is written to no buffer (GL 4.6 section 17.4.1) and the
+// fragment is still drawn; Metal refuses a pipeline whose fragment
+// function writes an integer value to a normalized or floating-point
+// attachment. So the
+// stand-in is an integer format when the program's output at location 0 is
+// an integer type, and `fallback` otherwise.
+static MTLPixelFormat translatedDrawStandInColorFormat(
+    const TranslatedDrawInfo& info, MTLPixelFormat fallback) {
+    const std::uint32_t count = std::min<std::uint32_t>(
+        info.fragmentOutputLocationCount,
+        static_cast<std::uint32_t>(info.fragmentOutputLocations.size()));
+    for (std::uint32_t i = 0; i < count; ++i) {
+        const auto& output = info.fragmentOutputLocations[i];
+        if (output.location != 0 || output.locationIndex != 0) {
+            continue;
+        }
+        if (shaderVertexInputTypeIsUnsignedInteger(output.type)) {
+            return MTLPixelFormatRGBA8Uint;
+        }
+        if (shaderVertexInputTypeIsSignedInteger(output.type)) {
+            return MTLPixelFormatRGBA8Sint;
+        }
+        return fallback;
+    }
+    return fallback;
+}
+
 static std::string stripBracketZeroSuffix(std::string name) {
     if (name.size() >= 3 &&
         name.compare(name.size() - 3, 3, "[0]") == 0) {
@@ -9598,7 +9628,8 @@ struct MetalFrameGraph::Impl {
                 static_cast<NSUInteger>(std::max<std::uint32_t>(info.fboDefaultLayers, 1u));
             @autoreleasepool {
                 MTLTextureDescriptor* dummyDesc =
-                    [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                    [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:translatedDrawStandInColorFormat(
+                                                                                 info, MTLPixelFormatRGBA8Unorm)
                                                                         width:fboWidth
                                                                        height:fboHeight
                                                                     mipmapped:NO];
@@ -9616,7 +9647,8 @@ struct MetalFrameGraph::Impl {
         if (isFBODraw && fboColorTex == nil && fboDepthStencilTex != nil) {
             @autoreleasepool {
                 MTLTextureDescriptor* dummyDesc =
-                    [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                    [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:translatedDrawStandInColorFormat(
+                                                                                 info, MTLPixelFormatRGBA8Unorm)
                                                                         width:fboDepthStencilTex.width
                                                                        height:fboDepthStencilTex.height
                                                                     mipmapped:NO];
@@ -9637,7 +9669,8 @@ struct MetalFrameGraph::Impl {
             if (seedTex != nil) {
                 @autoreleasepool {
                     MTLTextureDescriptor* dummyDesc =
-                        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:seedTex.pixelFormat
+                        [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:translatedDrawStandInColorFormat(
+                                                                                     info, seedTex.pixelFormat)
                                                                             width:seedTex.width
                                                                            height:seedTex.height
                                                                         mipmapped:NO];
