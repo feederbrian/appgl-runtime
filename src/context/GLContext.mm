@@ -3251,17 +3251,17 @@ static void refreshProgramMslArgumentBufferMetadata(GLProgramObject& program) {
         mslUsesArgumentBuffer(program.gsPassThroughFragmentMSL);
 }
 
-static void assignTranslatedDrawProgramMsl(TranslatedDrawInfo& tdi,
-                                           const GLProgramObject& program) {
-    tdi.vertexMSL = &program.vertexMSL;
-    tdi.fragmentMSL = &program.fragmentMSL;
-    tdi.fragmentHasFlatInputs = program.fragmentMslHasFlatInputs;
+// GL 4.6 core section 15.2.3: each active user-defined fragment output is
+// written to the fragment colour it was bound to at link -- by a layout
+// qualifier, by glBindFragDataLocation or by the linker -- and section 17.4.1
+// sends that colour to the draw buffer of the same number. The frame graph
+// moves each colour output of the Metal fragment function to the location the
+// program's output table lists for its name; an output with a second blend
+// index, or past the eighth colour, is left where it is.
+static void assignTranslatedDrawFragmentOutputLocations(
+    TranslatedDrawInfo& tdi,
+    const std::vector<GLProgramResourceEntry>& fragmentOutputs) {
     tdi.fragmentOutputLocationCount = 0;
-    // A pipeline's fragment outputs come from its fragment program; a
-    // vertex program's declared outputs are not colour attachments.
-    const auto& fragmentOutputs = program.pipelineFragmentOutputsValid
-        ? program.pipelineFragmentOutputs
-        : program.resourceOutputs;
     for (const auto& output : fragmentOutputs) {
         if ((output.referencedBy & 0x02u) == 0) {
             continue;
@@ -3282,6 +3282,19 @@ static void assignTranslatedDrawProgramMsl(TranslatedDrawInfo& tdi,
         entry.location = output.location;
         entry.locationIndex = output.locationIndex;
     }
+}
+
+static void assignTranslatedDrawProgramMsl(TranslatedDrawInfo& tdi,
+                                           const GLProgramObject& program) {
+    tdi.vertexMSL = &program.vertexMSL;
+    tdi.fragmentMSL = &program.fragmentMSL;
+    tdi.fragmentHasFlatInputs = program.fragmentMslHasFlatInputs;
+    // A pipeline's fragment outputs come from its fragment program; a
+    // vertex program's declared outputs are not colour attachments.
+    assignTranslatedDrawFragmentOutputLocations(
+        tdi, program.pipelineFragmentOutputsValid
+                 ? program.pipelineFragmentOutputs
+                 : program.resourceOutputs);
     // S25 state_resolve memo: the program's monotonic serial (absolute realloc
     // guard for the MSL-FNV memo identity); 0 → memo fail-safe.
     tdi.programObjectSerial = program.objectSerial;
@@ -56949,6 +56962,28 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
     // metadata of its own. The pass-through fragment MSL is a rewrite of the
     // program's, so the flat inputs are the program's either way.
     tdi.fragmentHasFlatInputs = program.fragmentMslHasFlatInputs;
+    // The replay draws with the fragment stage's own code, so its colour
+    // outputs go to the draw buffers of their linked locations, as on the
+    // direct route. With no current program the fragment stage is that of
+    // the bound program pipeline, whose fragment code the replay carries.
+    {
+        const std::vector<GLProgramResourceEntry>* fragmentOutputs =
+            &program.resourceOutputs;
+        if (state->currentProgram() == 0) {
+            const GLuint pipelineName = state->currentProgramPipeline();
+            const GLProgramPipelineObject* pipeline = pipelineName != 0
+                ? objects->programPipelines().get(pipelineName)
+                : nullptr;
+            const GLProgramObject* fragmentProgram =
+                (pipeline != nullptr && pipeline->fragmentProgram != 0)
+                    ? objects->programs().get(pipeline->fragmentProgram)
+                    : nullptr;
+            if (fragmentProgram != nullptr) {
+                fragmentOutputs = &fragmentProgram->resourceOutputs;
+            }
+        }
+        assignTranslatedDrawFragmentOutputLocations(tdi, *fragmentOutputs);
+    }
     // The emulated-geometry replay keeps the program's own interpolation:
     // glShadeModel(GL_FLAT) is not applied here (residual, recorded).
     tdi.shadeModelFlatColors = false;
