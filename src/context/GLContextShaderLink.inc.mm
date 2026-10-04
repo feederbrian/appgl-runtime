@@ -6902,14 +6902,22 @@ bool GLContext::linkProgram(GLuint program) {
     // create a GS that overshoots by one, and assert link failure.
     // Keep this as a general cap check so lifting GS atomic support
     // does not silently accept shaders above the published limits.
+    //
+    // Every element of an atomic_uint array is a counter of its own (the
+    // array is stored element by element, each at its own offset), so an
+    // array of arrays counts the product of its dimensions against these
+    // limits. The declaration scan keeps only the outermost dimension in
+    // arraySize and the whole shape in arrayDimensions.
+    auto atomicCounterElements = [&arrayElementCount](const GLShaderDeclaration& decl) -> std::size_t {
+        const GLint outermost = decl.arraySize > 0 ? decl.arraySize : 1;
+        return static_cast<std::size_t>(arrayElementCount(decl.arrayDimensions, outermost));
+    };
     if (geometryShader != nullptr) {
         std::size_t gsAtomicCounters = 0;
         std::unordered_set<GLint> gsAtomicBindings;
         for (const auto& decl : geometryShader->declaredUniforms) {
             if (decl.type != GL_UNSIGNED_INT_ATOMIC_COUNTER) continue;
-            const std::size_t cnt = (decl.arraySize > 0)
-                ? static_cast<std::size_t>(decl.arraySize) : 1;
-            gsAtomicCounters += cnt;
+            gsAtomicCounters += atomicCounterElements(decl);
             if (decl.explicitBinding >= 0) {
                 gsAtomicBindings.insert(decl.explicitBinding);
             }
@@ -6959,8 +6967,7 @@ bool GLContext::linkProgram(GLuint program) {
             std::unordered_set<GLint> stageBindings;
             for (const auto& decl : sc.shader->declaredUniforms) {
                 if (decl.type != GL_UNSIGNED_INT_ATOMIC_COUNTER) continue;
-                stageCounters += (decl.arraySize > 0)
-                    ? static_cast<std::size_t>(decl.arraySize) : 1;
+                stageCounters += atomicCounterElements(decl);
                 if (decl.explicitBinding >= 0) {
                     stageBindings.insert(decl.explicitBinding);
                 }
@@ -7014,8 +7021,7 @@ bool GLContext::linkProgram(GLuint program) {
             std::unordered_set<GLint> stageBindings;
             for (const auto& decl : stage->declaredUniforms) {
                 if (decl.type != GL_UNSIGNED_INT_ATOMIC_COUNTER) continue;
-                combinedCounters += (decl.arraySize > 0)
-                    ? static_cast<std::size_t>(decl.arraySize) : 1;
+                combinedCounters += atomicCounterElements(decl);
                 if (decl.explicitBinding >= 0) {
                     stageBindings.insert(decl.explicitBinding);
                 }
