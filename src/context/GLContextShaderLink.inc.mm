@@ -8249,6 +8249,35 @@ bool GLContext::linkProgram(GLuint program) {
                     /*isArray=*/true, /*arraySize=*/1);
             }
         }
+        // GL 4.6 core section 7.3.1.1: an input or output of a structure type
+        // is listed member by member, and so are the members of an input or
+        // output block that carries a location qualifier; the declaration
+        // scan records them with their resource names and the locations GLSL
+        // gives them (-1 when none was given). In a separable program they
+        // are resources of its first or last stage like its plain inputs and
+        // outputs.
+        auto aggregateInterfaceEntry = [](const GLShaderDeclaration& leaf,
+                                          GLbitfield stageBit) {
+            GLProgramResourceEntry entry;
+            entry.name = leaf.name;
+            entry.type = leaf.type;
+            entry.arraySize = leaf.arraySize;
+            entry.isArray = leaf.isArray;
+            entry.location = leaf.explicitLocation;
+            entry.locationComponent = std::max<GLint>(leaf.explicitComponent, 0);
+            entry.referencedBy = stageBit;
+            entry.isPerPatch = leaf.perPatch;
+            return entry;
+        };
+        // A block listed that way is not read again by the text scans of
+        // input and output blocks below.
+        auto scanListedBlock = [](const std::vector<GLShaderDeclaration>& leaves,
+                                  const std::string& blockName) {
+            return std::any_of(leaves.begin(), leaves.end(),
+                               [&](const GLShaderDeclaration& leaf) {
+                                   return leaf.interfaceBlockName == blockName;
+                               });
+        };
         // Separable FS: its `in` varyings become the program's
         // GL_PROGRAM_INPUT. For regular linked programs the FS
         // inputs are cross-stage varyings (consumed by linker, not
@@ -8275,6 +8304,10 @@ bool GLContext::linkProgram(GLuint program) {
                 const GLint consumed = std::max<GLint>(1, input.arraySize);
                 nextInputLoc = entry.location + consumed;
                 programObject->resourceInputs.push_back(std::move(entry));
+            }
+            for (const auto& input : fsShader->declaredAggregateInputs) {
+                programObject->resourceInputs.push_back(
+                    aggregateInterfaceEntry(input, 0x02 /*fragment*/));
             }
         }
         // Separable GS / TCS / TES: their `in` interface blocks
@@ -8331,6 +8364,9 @@ bool GLContext::linkProgram(GLuint program) {
                     const GLint consumed = std::max<GLint>(1, input.arraySize);
                     nextInputLoc = entry.location + consumed;
                     pushInputIfMissing(std::move(entry));
+                }
+                for (const auto& input : firstNonVsStage->declaredAggregateInputs) {
+                    pushInputIfMissing(aggregateInterfaceEntry(input, stageBit));
                 }
                 // Per-stage built-in inputs exposed on separable
                 // programs. GL 4.6 §7.3.1.1 treats these as
@@ -8422,6 +8458,10 @@ bool GLContext::linkProgram(GLuint program) {
                         ++q;
                     }
                     if (depth != 0) { sp = p + 1; continue; }
+                    if (scanListedBlock(firstNonVsStage->declaredAggregateInputs, blockName)) {
+                        sp = q;
+                        continue;
+                    }
                     const std::string body = src.substr(bodyStart, q - 1 - bodyStart);
                     std::size_t stmtStart = 0;
                     while (stmtStart < body.size()) {
@@ -8626,6 +8666,12 @@ bool GLContext::linkProgram(GLuint program) {
                     nextVaryingLoc = entry.location + consumed;
                     programObject->resourceOutputs.push_back(std::move(entry));
                 }
+                for (const auto& output : lastVsStage->declaredAggregateOutputs) {
+                    GLProgramResourceEntry entry = aggregateInterfaceEntry(output, stageBit);
+                    // LOCATION_INDEX belongs to fragment outputs only.
+                    entry.locationIndex = -1;
+                    programObject->resourceOutputs.push_back(std::move(entry));
+                }
                 // Output interface blocks — the scanner can't see
                 // them through its brace-depth bug, so do a focused
                 // source-text scan for `out BlockName { members } inst;`.
@@ -8674,6 +8720,10 @@ bool GLContext::linkProgram(GLuint program) {
                         ++q;
                     }
                     if (depth != 0) { scanPos = p + 1; continue; }
+                    if (scanListedBlock(lastVsStage->declaredAggregateOutputs, blockName)) {
+                        scanPos = q;
+                        continue;
+                    }
                     // Detect instance name after the closing `}`. If
                     // `} inst;` or `} inst[N];` → members use block-type-
                     // name prefix. If `} ;` (no instance) → bare member

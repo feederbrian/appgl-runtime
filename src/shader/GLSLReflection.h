@@ -29,6 +29,13 @@ struct GLSLReflectionResult {
     std::vector<GLShaderDeclaration> structUniformLeafDefaults;
     std::vector<GLShaderDeclaration> inputs;
     std::vector<GLShaderDeclaration> outputs;
+    // Inputs and outputs declared with a structure type, and the members of
+    // input and output blocks that carry a location qualifier: one entry per
+    // resource the program interface lists for them (GL 4.6 core section
+    // 7.3.1.1), with the location GLSL gives it (-1 when none was given).
+    // A block with no location qualifier is not listed here.
+    std::vector<GLShaderDeclaration> aggregateInputs;
+    std::vector<GLShaderDeclaration> aggregateOutputs;
     std::string log;
     bool ok = true;
 };

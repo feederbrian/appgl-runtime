@@ -867,6 +867,11 @@ struct GLShaderDeclaration {
     bool centroid = false;
     bool sample = false;
     GLint stream = 0;
+    // On an entry the declaration scan lists for a member of an input or
+    // output block, the block's name (empty on every other entry); and
+    // whether the input or output is a per-patch (`patch`) one.
+    std::string interfaceBlockName;
+    bool perPatch = false;
     // The GLSL version the source declared (110 when it declared none),
     // taken from the original text before any promotion and raised to
     // 420 when GL_ARB_shading_language_420pack is enabled; the invariant
@@ -936,6 +941,11 @@ struct GLShaderObject {
     // Defaults of the leaves of struct-typed uniforms with initializers,
     // named the way reflection names them; consumed at link.
     std::vector<GLShaderDeclaration> declaredStructLeafDefaults;
+    // Inputs and outputs of a structure type and the members of input and
+    // output blocks that carry a location, one entry per program-interface
+    // resource; consumed at link.
+    std::vector<GLShaderDeclaration> declaredAggregateInputs;
+    std::vector<GLShaderDeclaration> declaredAggregateOutputs;
     std::uint32_t advancedBlendSupportMask = 0;
     bool advancedBlendSupportAll = false;
 };

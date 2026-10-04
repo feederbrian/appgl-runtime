@@ -1420,6 +1420,403 @@ bool parseDeclTail(std::vector<std::string>& tokens, GLShaderDeclaration& out) {
     return true;
 }
 
+// Inputs and outputs of a structure type, and the members of input and output
+// blocks that carry a location. GL 4.6 core section 7.3.1.1 lists a structure
+// as one resource per member, "name.member", an array of structures or of
+// arrays as one set of resources per element, "name[i]...", and an array of a
+// basic type as one resource, "name[0]"; a member of a block is listed under
+// the block's name, "Block.member", when the block has an instance name, under
+// its own name when it has none, and without an instance index for an array
+// of blocks. Locations follow GLSL 4.60 section 4.4.1: the members of a
+// structure take consecutive locations from the one the variable is given; the
+// members of a block take consecutive locations from the block's, and a member
+// with its own location qualifier starts a new run.
+constexpr int kMaxInterfaceDepth = 16;
+constexpr std::size_t kMaxInterfaceLeaves = 1024;
+constexpr GLint kMaxInterfaceLocations = 0xffff;
+
+// The locations one element of a basic type takes as an input or output of a
+// stage other than a vertex shader input: one for a scalar or vector, two for a
+// three- or four-component vector of 64-bit components (the front end counts
+// 64-bit integer vectors as it counts double ones), and for an n-column matrix
+// as many as an n-element array of its column vectors.
+GLint interfaceLocationsOfType(GLenum type) {
+    GLint columns = 0;
+    GLint rows = 0;
+    if (matrixShape(type, columns, rows)) {
+        const bool doubleColumns =
+            type == GL_DOUBLE_MAT2 || type == GL_DOUBLE_MAT3 || type == GL_DOUBLE_MAT4 ||
+            type == GL_DOUBLE_MAT2x3 || type == GL_DOUBLE_MAT2x4 || type == GL_DOUBLE_MAT3x2 ||
+            type == GL_DOUBLE_MAT3x4 || type == GL_DOUBLE_MAT4x2 || type == GL_DOUBLE_MAT4x3;
+        return columns * ((doubleColumns && rows > 2) ? 2 : 1);
+    }
+    switch (type) {
+        case GL_DOUBLE_VEC3:
+        case GL_DOUBLE_VEC4:
+        case GL_INT64_VEC3_ARB:
+        case GL_INT64_VEC4_ARB:
+        case GL_UNSIGNED_INT64_VEC3_ARB:
+        case GL_UNSIGNED_INT64_VEC4_ARB:
+            return 2;
+        default:
+            return 1;
+    }
+}
+
+// The length an array dimension `[ ... ]` (tokens open..close) gives, read as
+// an integral constant expression; 0 for an unsized dimension or one the scan
+// cannot evaluate.
+GLint interfaceArrayLength(const std::vector<std::string>& tokens, std::size_t open,
+                           std::size_t close, const ConstantInitializers* constants) {
+    std::string text;
+    for (std::size_t i = open + 1; i < close; ++i) {
+        text += tokens[i];
+        text += ' ';
+    }
+    std::int64_t value = 0;
+    LayoutValueParser parser(text, constants, 0);
+    if (text.empty() || !parser.parse(value) || value <= 0 || value > kMaxInterfaceLocations) {
+        return 0;
+    }
+    return static_cast<GLint>(value);
+}
+
+struct InterfaceDeclarator {
+    std::string name;
+    std::vector<GLint> dims;  // outermost first; 0 = unsized
+};
+
+// `name [N]... (, name [N]...)*` from tokens[begin]; `typeDims`, an array size
+// written on the type, follow each declarator's own dimensions.
+std::vector<InterfaceDeclarator> parseInterfaceDeclarators(
+    const std::vector<std::string>& tokens, std::size_t begin,
+    const std::vector<GLint>& typeDims, const ConstantInitializers* constants) {
+    std::vector<InterfaceDeclarator> declarators;
+    std::size_t i = begin;
+    while (i < tokens.size()) {
+        const std::string& word = tokens[i];
+        if (!(std::isalpha(static_cast<unsigned char>(word[0])) || word[0] == '_')) {
+            break;
+        }
+        InterfaceDeclarator declarator;
+        declarator.name = word;
+        ++i;
+        while (i < tokens.size() && tokens[i] == "[") {
+            std::size_t close = i;
+            if (!findMatchingToken(tokens, i, "[", "]", tokens.size(), close)) {
+                return declarators;
+            }
+            declarator.dims.push_back(interfaceArrayLength(tokens, i, close, constants));
+            i = close + 1;
+        }
+        declarator.dims.insert(declarator.dims.end(), typeDims.begin(), typeDims.end());
+        declarators.push_back(std::move(declarator));
+        if (i < tokens.size() && tokens[i] == ",") {
+            ++i;
+            continue;
+        }
+        break;
+    }
+    return declarators;
+}
+
+// The array sizes written on a type (`vec4[2] v`), from tokens[next].
+std::vector<GLint> parseInterfaceTypeDims(const std::vector<std::string>& tokens,
+                                          std::size_t& next,
+                                          const ConstantInitializers* constants) {
+    std::vector<GLint> dims;
+    while (next < tokens.size() && tokens[next] == "[") {
+        std::size_t close = next;
+        if (!findMatchingToken(tokens, next, "[", "]", tokens.size(), close)) {
+            break;
+        }
+        dims.push_back(interfaceArrayLength(tokens, next, close, constants));
+        next = close + 1;
+    }
+    return dims;
+}
+
+struct InterfaceQualifiers {
+    std::string storage;  // "in" or "out"; empty when neither was read
+    GLint location = -1;
+    GLint component = -1;
+    bool patch = false;
+};
+
+// Takes the layout, storage, auxiliary, interpolation and precision
+// qualifiers off the front of `tokens`, stopping at the first other token.
+InterfaceQualifiers takeInterfaceQualifiers(std::vector<std::string>& tokens,
+                                            const ConstantInitializers* constants) {
+    InterfaceQualifiers qualifiers;
+    while (!tokens.empty()) {
+        const std::string front = tokens.front();
+        if (front == "layout") {
+            const std::size_t before = tokens.size();
+            const LayoutQualifiers layout = extractLayoutQualifiers(tokens, constants);
+            if (layout.location >= 0) qualifiers.location = layout.location;
+            if (layout.component >= 0) qualifiers.component = layout.component;
+            if (tokens.size() >= before) break;
+            continue;
+        }
+        if (front == "in" || front == "out") {
+            qualifiers.storage = front;
+        } else if (front == "patch") {
+            qualifiers.patch = true;
+        } else if (!(front == "flat" || front == "smooth" || front == "noperspective" ||
+                     front == "centroid" || front == "sample" || front == "invariant" ||
+                     front == "precise" || front == "highp" || front == "mediump" ||
+                     front == "lowp")) {
+            break;
+        }
+        tokens.erase(tokens.begin());
+    }
+    return qualifiers;
+}
+
+// The structures of the shader, each member with all of its dimensions.
+struct InterfaceStructMember {
+    std::string typeToken;
+    InterfaceDeclarator declarator;
+};
+using InterfaceStructTable =
+    std::unordered_map<std::string, std::vector<InterfaceStructMember>>;
+
+std::vector<InterfaceStructMember> parseInterfaceStructBody(
+    const std::string& body, const ConstantInitializers* constants) {
+    std::vector<InterfaceStructMember> members;
+    std::size_t start = 0;
+    while (start < body.size()) {
+        std::size_t semi = body.find(';', start);
+        if (semi == std::string::npos) {
+            semi = body.size();
+        }
+        std::vector<std::string> tokens =
+            tokenize(std::string_view(body).substr(start, semi - start));
+        start = semi + 1;
+        takeInterfaceQualifiers(tokens, constants);
+        if (tokens.empty()) {
+            continue;
+        }
+        std::size_t next = 1;
+        const std::vector<GLint> typeDims = parseInterfaceTypeDims(tokens, next, constants);
+        for (InterfaceDeclarator& declarator :
+             parseInterfaceDeclarators(tokens, next, typeDims, constants)) {
+            members.push_back({tokens[0], std::move(declarator)});
+        }
+    }
+    return members;
+}
+
+// True when every type a value of `typeToken` is built from is one the scan
+// reads; a declaration with any other type is not listed, since the names and
+// locations of what follows it would not be known either.
+bool interfaceTypeKnown(const InterfaceStructTable& structs, const std::string& typeToken,
+                        int depth) {
+    if (lookupType(typeToken) != nullptr) {
+        return true;
+    }
+    const auto structIt = structs.find(typeToken);
+    if (structIt == structs.end() || structIt->second.empty() || depth > kMaxInterfaceDepth) {
+        return false;
+    }
+    for (const auto& member : structIt->second) {
+        if (!interfaceTypeKnown(structs, member.typeToken, depth + 1)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The locations a value of `typeToken` with the array dimensions dims[first..]
+// takes. An unsized dimension counts as one element.
+GLint interfaceLocationsOf(const InterfaceStructTable& structs, const std::string& typeToken,
+                           const std::vector<GLint>& dims, std::size_t first, int depth) {
+    std::int64_t elements = 1;
+    for (std::size_t d = first; d < dims.size(); ++d) {
+        elements = std::min<std::int64_t>(elements * std::max<GLint>(dims[d], 1),
+                                          kMaxInterfaceLocations);
+    }
+    std::int64_t perElement = 0;
+    const auto structIt = structs.find(typeToken);
+    if (structIt == structs.end()) {
+        const TypeEntry* basic = lookupType(typeToken);
+        perElement = basic != nullptr ? interfaceLocationsOfType(basic->type) : 0;
+    } else if (depth <= kMaxInterfaceDepth) {
+        for (const auto& member : structIt->second) {
+            perElement = std::min<std::int64_t>(
+                perElement + interfaceLocationsOf(structs, member.typeToken,
+                                                  member.declarator.dims, 0, depth + 1),
+                kMaxInterfaceLocations);
+        }
+    }
+    return static_cast<GLint>(std::min<std::int64_t>(elements * perElement, kMaxInterfaceLocations));
+}
+
+// Appends the resources of a value of `typeToken` with the array dimensions
+// dims[first..], named `name`, whose first location is `location` (-1: none).
+// `model` carries what every resource of the declaration shares.
+void appendInterfaceLeaves(const InterfaceStructTable& structs, const std::string& typeToken,
+                           const std::vector<GLint>& dims, std::size_t first,
+                           const std::string& name, GLint location,
+                           const GLShaderDeclaration& model, int depth,
+                           std::vector<GLShaderDeclaration>& leaves) {
+    if (depth > kMaxInterfaceDepth || leaves.size() >= kMaxInterfaceLeaves) {
+        return;
+    }
+    const auto structIt = structs.find(typeToken);
+    const TypeEntry* basic = structIt == structs.end() ? lookupType(typeToken) : nullptr;
+    if (structIt == structs.end() && basic == nullptr) {
+        return;
+    }
+    const std::size_t remaining = dims.size() > first ? dims.size() - first : 0;
+    if (basic != nullptr && remaining <= 1) {
+        GLShaderDeclaration leaf = model;
+        leaf.name = remaining == 1 ? name + "[0]" : name;
+        leaf.type = basic->type;
+        leaf.isArray = remaining == 1;
+        leaf.arraySize = remaining == 1 ? std::max<GLint>(dims[first], 1) : 1;
+        leaf.arrayDimensions.clear();
+        if (remaining == 1) {
+            leaf.arrayDimensions.push_back(dims[first]);
+        }
+        leaf.explicitLocation = location;
+        leaves.push_back(std::move(leaf));
+        return;
+    }
+    if (remaining > 0) {
+        const GLint stride = interfaceLocationsOf(structs, typeToken, dims, first + 1, depth);
+        const GLint length = std::min<GLint>(std::max<GLint>(dims[first], 1),
+                                             static_cast<GLint>(kMaxInterfaceLeaves));
+        for (GLint i = 0; i < length && leaves.size() < kMaxInterfaceLeaves; ++i) {
+            appendInterfaceLeaves(structs, typeToken, dims, first + 1,
+                                  name + "[" + std::to_string(i) + "]",
+                                  location >= 0 ? location + i * stride : -1, model,
+                                  depth + 1, leaves);
+        }
+        return;
+    }
+    GLint memberLocation = location;
+    for (const auto& member : structIt->second) {
+        appendInterfaceLeaves(structs, member.typeToken, member.declarator.dims, 0,
+                              name + "." + member.declarator.name, memberLocation, model,
+                              depth + 1, leaves);
+        if (memberLocation >= 0) {
+            memberLocation += interfaceLocationsOf(structs, member.typeToken,
+                                                   member.declarator.dims, 0, depth + 1);
+        }
+    }
+}
+
+// An input or output declared with a structure type: one set of resources per
+// declarator; a location qualifier names the first declarator. The outermost
+// dimension of a per-vertex input (tessellation and geometry stages) or of a
+// tessellation control output indexes vertices, which all use the declared
+// locations; it is listed with each element of a declared size, and with its
+// first element when the size is implicit.
+void appendInterfaceStructVariables(const InterfaceStructTable& structs, GLenum stage,
+                                    const InterfaceQualifiers& qualifiers,
+                                    const std::string& structName,
+                                    const std::vector<InterfaceDeclarator>& declarators,
+                                    std::vector<GLShaderDeclaration>& leaves) {
+    if (!interfaceTypeKnown(structs, structName, 0)) {
+        return;
+    }
+    const bool input = qualifiers.storage == "in";
+    const bool perVertex = !qualifiers.patch &&
+        (input ? (stage == GL_TESS_CONTROL_SHADER || stage == GL_TESS_EVALUATION_SHADER ||
+                  stage == GL_GEOMETRY_SHADER)
+               : stage == GL_TESS_CONTROL_SHADER);
+    GLShaderDeclaration model;
+    model.perPatch = qualifiers.patch;
+    GLint location = qualifiers.location;
+    for (const InterfaceDeclarator& declarator : declarators) {
+        if (perVertex && !declarator.dims.empty()) {
+            const GLint vertices = std::min<GLint>(std::max<GLint>(declarator.dims[0], 1),
+                                                   static_cast<GLint>(kMaxInterfaceLeaves));
+            for (GLint v = 0; v < vertices && leaves.size() < kMaxInterfaceLeaves; ++v) {
+                appendInterfaceLeaves(structs, structName, declarator.dims, 1,
+                                      declarator.name + "[" + std::to_string(v) + "]",
+                                      location, model, 0, leaves);
+            }
+        } else {
+            appendInterfaceLeaves(structs, structName, declarator.dims, 0, declarator.name,
+                                  location, model, 0, leaves);
+        }
+        location = -1;
+    }
+}
+
+// The members of an input or output block that carries a location qualifier,
+// on the block or on its members. A member's location is its own qualifier's,
+// else the one after the previous member's locations, else the block's.
+void appendInterfaceBlock(const InterfaceStructTable& structs,
+                          const InterfaceQualifiers& qualifiers,
+                          const std::string& blockName, const std::string& body,
+                          bool hasInstance, const ConstantInitializers* constants,
+                          std::vector<GLShaderDeclaration>& leaves) {
+    struct Member {
+        std::string typeToken;
+        InterfaceDeclarator declarator;
+        GLint location = -1;
+        GLint component = -1;
+    };
+    std::vector<Member> members;
+    std::size_t start = 0;
+    while (start < body.size()) {
+        std::size_t semi = body.find(';', start);
+        if (semi == std::string::npos) {
+            semi = body.size();
+        }
+        std::vector<std::string> tokens =
+            tokenize(std::string_view(body).substr(start, semi - start));
+        start = semi + 1;
+        const InterfaceQualifiers memberQualifiers = takeInterfaceQualifiers(tokens, constants);
+        if (tokens.empty()) {
+            continue;
+        }
+        if (!interfaceTypeKnown(structs, tokens[0], 0)) {
+            return;
+        }
+        std::size_t next = 1;
+        const std::vector<GLint> typeDims = parseInterfaceTypeDims(tokens, next, constants);
+        bool first = true;
+        for (InterfaceDeclarator& declarator :
+             parseInterfaceDeclarators(tokens, next, typeDims, constants)) {
+            Member member;
+            member.typeToken = tokens[0];
+            member.declarator = std::move(declarator);
+            // A location or component qualifier names the first declarator;
+            // the ones after it follow it as members declared on their own.
+            member.location = first ? memberQualifiers.location : -1;
+            member.component = first ? memberQualifiers.component : -1;
+            first = false;
+            members.push_back(std::move(member));
+        }
+    }
+    const bool located = qualifiers.location >= 0 ||
+        std::any_of(members.begin(), members.end(),
+                    [](const Member& member) { return member.location >= 0; });
+    if (!located) {
+        return;
+    }
+    GLint next = qualifiers.location;
+    for (const Member& member : members) {
+        const GLint location = member.location >= 0 ? member.location : next;
+        GLShaderDeclaration model;
+        model.interfaceBlockName = blockName;
+        model.perPatch = qualifiers.patch;
+        model.explicitComponent = member.component;
+        appendInterfaceLeaves(structs, member.typeToken, member.declarator.dims, 0,
+                              (hasInstance ? blockName + "." : std::string()) +
+                                  member.declarator.name,
+                              location, model, 0, leaves);
+        next = location >= 0
+            ? location + interfaceLocationsOf(structs, member.typeToken,
+                                              member.declarator.dims, 0, 0)
+            : -1;
+    }
+}
+
 }  // namespace
 
 GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
@@ -1565,6 +1962,9 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
     std::size_t braceDepth = 0;
     std::size_t initializerBraceDepth = 0;
     StructTable structDefs;
+    // The same structures, read with every dimension of their members, for
+    // the inputs and outputs declared with them.
+    InterfaceStructTable interfaceStructs;
     std::string capturingStructName;   // set while inside a global `struct Name { ... }` body
     std::string capturedStructBody;
     std::size_t parenDepth = 0;
@@ -1732,6 +2132,7 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
         bool sawInvariant = false;
         bool sawCentroid = false;
         bool sawSample = false;
+        bool sawPatch = false;
         auto dropAuxQualifiers = [&]() {
             while (!tokens.empty() && (tokens.front() == "flat" || tokens.front() == "smooth" ||
                                        tokens.front() == "centroid" || tokens.front() == "noperspective" ||
@@ -1748,6 +2149,8 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
                     sawCentroid = true;
                 } else if (tokens.front() == "sample") {
                     sawSample = true;
+                } else if (tokens.front() == "patch") {
+                    sawPatch = true;
                 }
                 tokens.erase(tokens.begin());
             }
@@ -1839,6 +2242,23 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
                         for (auto& leaf : leaves) result.structUniformLeafDefaults.push_back(std::move(leaf));
                     }
                 }
+            }
+            // `in S name;` / `out S name[N];`: an input or output of a
+            // structure type is listed member by member.
+            if ((keyword == "in" || keyword == "out") && !tokens.empty() &&
+                interfaceStructs.count(tokens[0]) != 0) {
+                InterfaceQualifiers qualifiers;
+                qualifiers.storage = keyword;
+                qualifiers.location = layoutQ.location;
+                qualifiers.component = layoutQ.component;
+                qualifiers.patch = sawPatch;
+                std::size_t next = 1;
+                const std::vector<GLint> typeDims =
+                    parseInterfaceTypeDims(tokens, next, &constInitializers);
+                appendInterfaceStructVariables(
+                    interfaceStructs, stage, qualifiers, tokens[0],
+                    parseInterfaceDeclarators(tokens, next, typeDims, &constInitializers),
+                    keyword == "in" ? result.aggregateInputs : result.aggregateOutputs);
             }
             return;
         }
@@ -1986,6 +2406,36 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
         }
     };
 
+    // An input or output block, or an input or output whose structure type is
+    // defined in the same declaration, is read when the declaration ends: at
+    // the ';' after the closing brace, past the instance name or declarators.
+    struct PendingInterface {
+        bool active = false;
+        bool isBlock = false;
+        InterfaceQualifiers qualifiers;
+        std::string name;  // the block's name, or the structure's
+        std::string body;  // the block's members
+    } pendingInterface;
+    auto completePendingInterface = [&](const std::string& tail) {
+        const std::vector<std::string> tailTokens = tokenize(tail);
+        std::vector<GLShaderDeclaration>& leaves =
+            pendingInterface.qualifiers.storage == "in" ? result.aggregateInputs
+                                                        : result.aggregateOutputs;
+        if (pendingInterface.isBlock) {
+            const bool hasInstance = !tailTokens.empty() &&
+                (std::isalpha(static_cast<unsigned char>(tailTokens[0][0])) ||
+                 tailTokens[0][0] == '_');
+            appendInterfaceBlock(interfaceStructs, pendingInterface.qualifiers,
+                                 pendingInterface.name, pendingInterface.body, hasInstance,
+                                 &constInitializers, leaves);
+        } else {
+            appendInterfaceStructVariables(
+                interfaceStructs, stage, pendingInterface.qualifiers, pendingInterface.name,
+                parseInterfaceDeclarators(tailTokens, 0, {}, &constInitializers), leaves);
+        }
+        pendingInterface = PendingInterface{};
+    };
+
     for (char c : cleaned) {
         if (initializerBraceDepth > 0) {
             statement.push_back(c);
@@ -2011,6 +2461,21 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
                         break;
                     }
                 }
+                pendingInterface = PendingInterface{};
+                std::vector<std::string> declared = head;
+                const InterfaceQualifiers qualifiers =
+                    takeInterfaceQualifiers(declared, &constInitializers);
+                if (!qualifiers.storage.empty()) {
+                    if (declared.size() == 2 && declared[0] == "struct") {
+                        pendingInterface.active = true;
+                        pendingInterface.name = declared[1];
+                    } else if (declared.size() == 1) {
+                        pendingInterface.active = true;
+                        pendingInterface.isBlock = true;
+                        pendingInterface.name = declared[0];
+                    }
+                    pendingInterface.qualifiers = qualifiers;
+                }
             }
             ++braceDepth;
             statement.clear();
@@ -2022,6 +2487,8 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
             }
             if (braceDepth == 0 && !capturingStructName.empty()) {
                 structDefs[capturingStructName] = parseStructBody(capturedStructBody);
+                interfaceStructs[capturingStructName] =
+                    parseInterfaceStructBody(capturedStructBody, &constInitializers);
                 capturingStructName.clear();
             }
             statement.clear();
@@ -2029,6 +2496,9 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
         }
         if (braceDepth > 0) {
             if (!capturingStructName.empty()) capturedStructBody.push_back(c);
+            if (pendingInterface.active && pendingInterface.isBlock) {
+                pendingInterface.body.push_back(c);
+            }
             continue;
         }
         if (c == '(') {
@@ -2039,6 +2509,9 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
             }
         }
         if (c == ';' && parenDepth == 0) {
+            if (pendingInterface.active) {
+                completePendingInterface(statement);
+            }
             processStatement(statement);
             statement.clear();
             continue;
