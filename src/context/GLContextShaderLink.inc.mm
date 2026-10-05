@@ -2543,6 +2543,8 @@ bool GLContext::linkProgram(GLuint program) {
     GLShaderObject* geometryShader = nullptr;
     GLShaderObject* tessControlShader = nullptr;
     GLShaderObject* tessEvalShader = nullptr;
+    GLShaderObject* taskStageShader = nullptr;
+    GLShaderObject* meshStageShader = nullptr;
     int shaderCount = 0;
     int computeShaderCount = 0;
     std::vector<GLShaderObject*> attachedShaderObjects;
@@ -2632,6 +2634,14 @@ bool GLContext::linkProgram(GLuint program) {
                 tessEvalShaderObjects.push_back(shaderObject);
                 programObject->linkedStageBits |= GL_TESS_EVALUATION_SHADER_BIT;
                 break;
+            case GL_TASK_SHADER_EXT:
+                taskStageShader = shaderObject;
+                programObject->linkedStageBits |= GL_TASK_SHADER_BIT_EXT;
+                break;
+            case GL_MESH_SHADER_EXT:
+                meshStageShader = shaderObject;
+                programObject->linkedStageBits |= GL_MESH_SHADER_BIT_EXT;
+                break;
             default: break;
         }
         appendDeclarationsAsUniforms(programObject->uniforms, shaderObject->declaredUniforms);
@@ -2679,6 +2689,38 @@ bool GLContext::linkProgram(GLuint program) {
                     break;
             }
         }
+    }
+
+    // GL_EXT_mesh_shader, section 7.3: a program cannot mix task or mesh
+    // stages with vertex, tessellation or geometry stages, and a task stage
+    // without a mesh stage links only into a separable program. A compute
+    // stage links only alone (GL 4.6, section 7.3). The translation of task
+    // and mesh stages to Metal object and mesh functions is not part of the
+    // link yet, so every other program that holds a task or mesh stage is
+    // refused too, with that reason. Task and mesh shaders exist only while
+    // the stages are available (createShader).
+    if (taskStageShader != nullptr || meshStageShader != nullptr) {
+        if (vertexShader != nullptr || tessControlShader != nullptr ||
+            tessEvalShader != nullptr || geometryShader != nullptr) {
+            programObject->linkLog =
+                "a program cannot combine task or mesh shaders with vertex, "
+                "tessellation or geometry shaders";
+        } else if (taskStageShader != nullptr && meshStageShader == nullptr &&
+                   !programObject->separable) {
+            programObject->linkLog =
+                "a task shader needs a mesh shader unless the program is separable";
+        } else if (computeShader != nullptr) {
+            programObject->linkLog =
+                "a program cannot combine a compute shader with other shader stages";
+        } else {
+            programObject->linkLog =
+                "programs with task or mesh shaders are not linked yet";
+        }
+        Runtime::shared().recordShaderTranslation({
+            programTag, "link", "", "", "", programObject->linkLog, "", false
+        });
+        restorePriorExecutableForFailedRelink();
+        return false;
     }
 
     // ARB_geometry_shader4 program parameters are link requests. Compile an

@@ -2,7 +2,15 @@
 // It contains the GLContext shader-object method body split out for navigation only.
 
 GLuint GLContext::createShader(GLenum stage) {
-    if (!isValidShaderStage(stage)) {
+    // GL_EXT_mesh_shader's task and mesh types are accepted only while those
+    // stages are available (the device has Metal object and mesh functions
+    // and the stages were requested at launch); otherwise they stay unknown
+    // types.
+    const bool meshPipelineStage =
+        (stage == GL_TASK_SHADER_EXT || stage == GL_MESH_SHADER_EXT) &&
+        impl_->capabilities != nullptr &&
+        impl_->capabilities->meshShaderStagesAvailable();
+    if (!isValidShaderStage(stage) && !meshPipelineStage) {
         pushError(GL_INVALID_ENUM);
         return 0;
     }

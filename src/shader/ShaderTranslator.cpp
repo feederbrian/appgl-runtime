@@ -8365,6 +8365,8 @@ EShLanguage glStageToEsh(GLenum stage) {
         case GL_TESS_CONTROL_SHADER:    return EShLangTessControl;
         case GL_TESS_EVALUATION_SHADER: return EShLangTessEvaluation;
         case GL_COMPUTE_SHADER:         return EShLangCompute;
+        case GL_TASK_SHADER_EXT:        return EShLangTask;
+        case GL_MESH_SHADER_EXT:        return EShLangMesh;
         default:                        return EShLangVertex;
     }
 }
@@ -8377,6 +8379,8 @@ spv::ExecutionModel glStageToSpvModel(GLenum stage) {
         case GL_TESS_CONTROL_SHADER:    return spv::ExecutionModelTessellationControl;
         case GL_TESS_EVALUATION_SHADER: return spv::ExecutionModelTessellationEvaluation;
         case GL_COMPUTE_SHADER:         return spv::ExecutionModelGLCompute;
+        case GL_TASK_SHADER_EXT:        return spv::ExecutionModelTaskEXT;
+        case GL_MESH_SHADER_EXT:        return spv::ExecutionModelMeshEXT;
         default:                        return spv::ExecutionModelVertex;
     }
 }
@@ -8682,6 +8686,18 @@ static TBuiltInResource makeAppGLBuiltInResources() {
     r.maxCullDistances = 8;
     r.maxCombinedClipAndCullDistances = 8;
     r.maxTransformFeedbackInterleavedComponents = 128;
+    // GL_EXT_mesh_shader: max_vertices, max_primitives and the local size of
+    // task and mesh shaders are checked against these, in lockstep with the
+    // GL limits GLCapabilities.mm reports (MAX_MESH_OUTPUT_VERTICES_EXT,
+    // MAX_MESH_OUTPUT_PRIMITIVES_EXT, MAX_{TASK,MESH}_WORK_GROUP_SIZE_EXT).
+    r.maxMeshOutputVerticesEXT = 256;
+    r.maxMeshOutputPrimitivesEXT = 256;
+    r.maxMeshWorkGroupSizeX_EXT = 128;
+    r.maxMeshWorkGroupSizeY_EXT = 128;
+    r.maxMeshWorkGroupSizeZ_EXT = 128;
+    r.maxTaskWorkGroupSizeX_EXT = 128;
+    r.maxTaskWorkGroupSizeY_EXT = 128;
+    r.maxTaskWorkGroupSizeZ_EXT = 128;
     return r;
 }
 
@@ -10438,6 +10454,13 @@ const AppGLExtensionSets& appglExtensionSets() {
                 exempt.insert(gate.extensionName);
             }
         }
+        // While the task and mesh stages are requested at launch their
+        // shaders, and the fragment shaders that read per-primitive inputs,
+        // enable GL_EXT_mesh_shader before the name is advertised; the two
+        // shader types are created only under the same switch.
+        if (extensions::meshShaderStagesRequested()) {
+            exempt.insert("GL_EXT_mesh_shader");
+        }
         for (const std::string& name : known) {
             if (advertised.count(name) == 0 && exempt.count(name) == 0) {
                 s.unadvertised.push_back(name);
@@ -10709,7 +10732,16 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source
     // global uniform block (UBO) that SPIRV-Cross maps to a Metal buffer.
     shader.setEnvInput(glslang::EShSourceGlsl, eshStage, glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
     shader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
-    shader.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
+    // GL_EXT_mesh_shader's task and mesh stages compile to SPIR-V 1.4: the
+    // front end requires it for them, and the SPIR-V-to-MSL translator takes
+    // such a stage's interface from the 1.4 entry point (from a 1.0 module it
+    // gives a task stage an output structure that Metal refuses for an object
+    // function). Every other stage stays at SPIR-V 1.0.
+    const bool meshPipelineStage =
+        eshStage == EShLangTask || eshStage == EShLangMesh;
+    shader.setEnvTarget(glslang::EShTargetSpv,
+                        meshPipelineStage ? glslang::EShTargetSpv_1_4
+                                          : glslang::EShTargetSpv_1_0);
     shader.setEnvInputVulkanRulesRelaxed();
     shader.setAutoMapLocations(true);
     shader.setAutoMapBindings(true);
