@@ -574,9 +574,11 @@ bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint
                 texObj->desc.sourceBuffer != 0) {
                 (void)impl_->refreshBufferTextureView(*texObj);
             }
-            if (texObj != nullptr && texObj->viewSourceTexture == 0) {
-                (void)impl_->restoreR5PrimaryTextureIfNeeded(*texObj,
-                                                             texName);
+            // A texture or view whose Metal texture a copy released is
+            // rebuilt from its CPU copies before it is bound (GL 4.6
+            // sections 2.1 and 18.3.2).
+            if (texObj != nullptr) {
+                (void)impl_->rebuildReleasedTextureStorage(*texObj, texName);
             }
             if (texObj == nullptr || texObj->metalTexture == nullptr) {
                 if (traceCompSamp) std::fprintf(stderr, " SKIP=null_metalTexture\n");
@@ -1309,9 +1311,11 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
                 texObj->desc.sourceBuffer != 0) {
                 (void)impl_->refreshBufferTextureView(*texObj);
             }
-            if (texObj != nullptr && texObj->viewSourceTexture == 0) {
-                (void)impl_->restoreR5PrimaryTextureIfNeeded(*texObj,
-                                                             texName);
+            // A texture or view whose Metal texture a copy released is
+            // rebuilt from its CPU copies before it is bound (GL 4.6
+            // sections 2.1 and 18.3.2).
+            if (texObj != nullptr) {
+                (void)impl_->rebuildReleasedTextureStorage(*texObj, texName);
             }
             if (texObj == nullptr || texObj->metalTexture == nullptr) continue;
             computeReads.push_back({Impl::GpuResourceAccess::Kind::Texture,

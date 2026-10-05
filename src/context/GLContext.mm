@@ -21087,8 +21087,12 @@ struct GLContext::Impl {
                     }
                     continue;  // malformed object store
                 }
+                // A texture whose Metal texture a copy released is rebuilt
+                // from its CPU copies before it is bound, so the draw samples
+                // the copied texels (GL 4.6 sections 2.1 and 18.3.2). Views
+                // were made again above.
                 if (texObject->viewSourceTexture == 0) {
-                    (void)restoreR5PrimaryTextureIfNeeded(*texObject, texName);
+                    (void)rebuildReleasedTextureStorage(*texObject, texName);
                 }
                 bool textureStorageReady =
                     texObject->instantiated && texObject->metalTexture != nullptr;
@@ -22803,6 +22807,10 @@ struct GLContext::Impl {
                      texName,
                      kProducerAll},
                 });
+                // The texels are read back from the Metal texture; one that a
+                // copy released is rebuilt from its CPU copies first (GL 4.6
+                // sections 2.1 and 18.3.2).
+                (void)rebuildReleasedTextureStorage(*texObject, texName);
                 if (texObject->metalTexture == nullptr) continue;
                 id<MTLTexture> mtlTex =
                     (__bridge id<MTLTexture>)texObject->metalTexture;
