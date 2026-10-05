@@ -9874,6 +9874,12 @@ struct GLContext::Impl {
             releaseRetainedMetalObject(entry.second);
         }
         incompleteSampledColorTextures.clear();
+        // An image unit keeps the texture view (and sidecar texture) it was
+        // given until its binding changes or its texture is deleted; a view
+        // shares its texture's storage. Release them with the context.
+        for (auto& binding : imageBindings) {
+            binding.invalidateMetalView();
+        }
         if (objects == nullptr) {
             return;
         }
