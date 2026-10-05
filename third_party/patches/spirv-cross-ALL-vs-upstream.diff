@@ -1641,7 +1641,7 @@ index 349fb8d3..a36592e5 100644
  	std::string bitcast_glsl(const SPIRType &result_type, uint32_t arg);
  	virtual std::string bitcast_glsl_op(const SPIRType &result_type, const SPIRType &argument_type);
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 5f68dd06..69836b2d 100644
+index 5f68dd06..3e924f6f 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
 @@ -26,6 +26,8 @@
@@ -9519,7 +9519,7 @@ index 5f68dd06..69836b2d 100644
  			else
  			{
  				has_access_qualifier = false;
-@@ -17595,6 +23671,132 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -17595,6 +23671,140 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  	return img_type_name;
  }
  
@@ -9541,6 +9541,12 @@ index 5f68dd06..69836b2d 100644
 +// SIMD-group function, which the compiler cannot derive from the condition, so
 +// the answer holds whether or not the branch becomes straight-line code.
 +// Nested branches narrow the set of the enclosing side.
++//
++// A reduction of a floating-point operand, and a sum or product scan of one,
++// inside such a branch is restricted to the set of its side as well, for
++// another reason: Metal's compiler can answer it with the value of an
++// identical call before the branch (see
++// emit_appgl_subgroup_branch_float_arithmetic). It asks for the lane index.
 +//
 +// Only the entry point is analysed, where the lane index and the group size
 +// can be declared. Not narrowed: invocations that left through a return, a
@@ -9565,15 +9571,17 @@ index 5f68dd06..69836b2d 100644
 +	{
 +		if (!cfg.is_reachable(block_id))
 +			continue;
-+		bool found = false, elect = false, first_lane = false;
++		bool found = false, elect = false, first_lane = false, float_arithmetic = false;
 +		for (auto &op_instr : get<SPIRBlock>(block_id).ops)
 +		{
 +			auto op = static_cast<Op>(op_instr.op);
-+			if (!msl_subgroup_op_reads_active_set(op))
++			bool reduces_float = subgroup_float_arithmetic_on_metal_function(op_instr);
++			if (!msl_subgroup_op_reads_active_set(op) && !reduces_float)
 +				continue;
 +			found = true;
 +			elect = elect || op == OpGroupNonUniformElect;
 +			first_lane = first_lane || op == OpGroupNonUniformBroadcastFirst || op == OpSubgroupFirstInvocationKHR;
++			float_arithmetic = float_arithmetic || reduces_float;
 +		}
 +		if (!found)
 +			continue;
@@ -9606,7 +9614,7 @@ index 5f68dd06..69836b2d 100644
 +			}
 +			child_id = header_id;
 +		}
-+		needs_lane = needs_lane || (inside && elect);
++		needs_lane = needs_lane || (inside && (elect || float_arithmetic));
 +		needs_size = needs_size || (inside && (elect || first_lane));
 +	}
 +
@@ -9652,7 +9660,7 @@ index 5f68dd06..69836b2d 100644
  void CompilerMSL::emit_subgroup_op(const Instruction &i)
  {
  	const uint32_t *ops = stream(i);
-@@ -17612,6 +23814,216 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+@@ -17612,6 +23822,216 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
  		return;
  	}
  
@@ -9869,7 +9877,7 @@ index 5f68dd06..69836b2d 100644
  	// Metal 2.0 is required. iOS only supports quad ops on 11.0 (2.0), with
  	// full support in 13.0 (2.2). macOS only supports broadcast and shuffle on
  	// 10.13 (2.0), with full support in 10.14 (2.1).
-@@ -17713,11 +24125,31 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+@@ -17713,11 +24133,39 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
  	if (scope != ScopeSubgroup)
  		SPIRV_CROSS_THROW("Only subgroup scope is supported.");
  
@@ -9882,6 +9890,14 @@ index 5f68dd06..69836b2d 100644
 +
 +	// [appgl-local] Arithmetic on emulated doubles (emit_appgl_subgroup_arithmetic_df64).
 +	if (emit_appgl_subgroup_arithmetic_df64(result_type, id, op, ops, op_idx))
++	{
++		register_control_dependent_expression(id);
++		return;
++	}
++
++	// [appgl-local] Float reductions and sum and product scans inside a branch
++	// (emit_appgl_subgroup_branch_float_arithmetic).
++	if (emit_appgl_subgroup_branch_float_arithmetic(result_type, id, op, ops, op_idx))
 +	{
 +		register_control_dependent_expression(id);
 +		return;
@@ -9901,7 +9917,7 @@ index 5f68dd06..69836b2d 100644
  		else
  			emit_op(result_type, id, "simd_is_first()", false);
  		break;
-@@ -17729,12 +24161,33 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+@@ -17729,12 +24177,33 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
  
  	case OpGroupNonUniformBroadcastFirst:
  	case OpSubgroupFirstInvocationKHR:
@@ -9937,7 +9953,7 @@ index 5f68dd06..69836b2d 100644
  		break;
  
  	case OpGroupNonUniformInverseBallot:
-@@ -17779,16 +24232,31 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+@@ -17779,16 +24248,31 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
  		emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffle");
  		break;
  
@@ -9972,7 +9988,7 @@ index 5f68dd06..69836b2d 100644
  		break;
  
  	case OpGroupNonUniformRotateKHR:
-@@ -18020,6 +24488,140 @@ void CompilerMSL::emit_subgroup_cluster_op_cast(uint32_t result_type, uint32_t r
+@@ -18020,6 +24504,248 @@ void CompilerMSL::emit_subgroup_cluster_op_cast(uint32_t result_type, uint32_t r
  	inherit_expression_dependencies(result_id, op0);
  }
  
@@ -10110,10 +10126,118 @@ index 5f68dd06..69836b2d 100644
 +	return true;
 +}
 +
++// [appgl-local] Whether emit_subgroup_op lowers this instruction to one of
++// Metal's SIMD-group reductions or prefix scans on a floating-point operand:
++// the reduction of a float add, mul, min or max, and the inclusive and
++// exclusive scans of a float add or mul. The scans of the minimum and the
++// maximum and every operation on emulated doubles use the walking helpers.
++bool CompilerMSL::subgroup_float_arithmetic_on_metal_function(const Instruction &i)
++{
++	auto op = static_cast<Op>(i.op);
++	if (op != OpGroupNonUniformFAdd && op != OpGroupNonUniformFMul && op != OpGroupNonUniformFMin &&
++	    op != OpGroupNonUniformFMax)
++		return false;
++	if (i.length < 5)
++		return false;
++	const uint32_t *ops = stream(i);
++	auto operation = static_cast<GroupOperation>(ops[3]);
++	bool sum_or_product = op == OpGroupNonUniformFAdd || op == OpGroupNonUniformFMul;
++	if (operation != GroupOperationReduce &&
++	    !(sum_or_product && (operation == GroupOperationInclusiveScan || operation == GroupOperationExclusiveScan)))
++		return false;
++	auto &type = get<SPIRType>(ops[0]);
++	return (type.basetype == SPIRType::Float || type.basetype == SPIRType::Half) && type.columns == 1;
++}
++
++// [appgl-local] Inside a branch analyze_subgroup_branch_masks() chose, a
++// reduction of a floating-point operand, and a sum or product scan of one,
++// combine the operand of the invocations in the side's set and the
++// operation's identity for the other lanes. Metal's compiler can answer a
++// float SIMD-group reduction inside a branch with the value of an identical
++// call that dominates the branch, computed for every thread of the group (a
++// float sum inside the branch came back equal to the sum before it; integer
++// reductions are evaluated again). An operand that depends on the side's
++// set, a ballot taken before the branch, matches no call outside it, and the
++// lanes outside the set add only the identity: a reduction gives the result
++// over the side's invocations, and a scan gives each of them the prefix over
++// the side's invocations, whether or not the branch becomes straight-line
++// code. The identities are 0 for the sum, 1 for the product, the largest
++// finite value for the minimum and the lowest finite value for the maximum:
++// finite, because fast math, the default, lets the compiler assume that no
++// operand is infinite and drop an infinite one. Returns false, having
++// emitted nothing, outside such a branch and for every other operation.
++bool CompilerMSL::emit_appgl_subgroup_branch_float_arithmetic(uint32_t result_type, uint32_t result_id, Op op,
++                                                             const uint32_t *ops, uint32_t op_idx)
++{
++	if (subgroup_branch_masks.empty() || !builtin_subgroup_invocation_id_id)
++		return false;
++
++	auto operation = static_cast<GroupOperation>(ops[op_idx]);
++	const char *func = nullptr;
++	switch (op)
++	{
++	case OpGroupNonUniformFAdd:
++		if (operation == GroupOperationReduce)
++			func = "simd_sum";
++		else if (operation == GroupOperationInclusiveScan)
++			func = "simd_prefix_inclusive_sum";
++		else if (operation == GroupOperationExclusiveScan)
++			func = "simd_prefix_exclusive_sum";
++		break;
++	case OpGroupNonUniformFMul:
++		if (operation == GroupOperationReduce)
++			func = "simd_product";
++		else if (operation == GroupOperationInclusiveScan)
++			func = "simd_prefix_inclusive_product";
++		else if (operation == GroupOperationExclusiveScan)
++			func = "simd_prefix_exclusive_product";
++		break;
++	case OpGroupNonUniformFMin:
++		if (operation == GroupOperationReduce)
++			func = "simd_min";
++		break;
++	case OpGroupNonUniformFMax:
++		if (operation == GroupOperationReduce)
++			func = "simd_max";
++		break;
++	default:
++		break;
++	}
++	if (!func)
++		return false;
++	auto &type = get<SPIRType>(result_type);
++	if ((type.basetype != SPIRType::Float && type.basetype != SPIRType::Half) || type.columns != 1)
++		return false;
++
++	string identity;
++	if (op == OpGroupNonUniformFAdd)
++		identity = "0";
++	else if (op == OpGroupNonUniformFMul)
++		identity = "1";
++	else
++	{
++		SPIRType scalar_type = type;
++		scalar_type.vecsize = 1;
++		identity = join("numeric_limits<", type_to_glsl(scalar_type),
++		                op == OpGroupNonUniformFMin ? ">::max()" : ">::lowest()");
++	}
++
++	add_spv_func_and_recompile(SPVFuncImplSubgroupBallotBitExtract);
++	uint32_t value = ops[op_idx + 1];
++	bool forward = should_forward(value);
++	emit_op(result_type, result_id,
++	        join(func, "(spvSubgroupBallotBitExtract(", subgroup_branch_masks.back(), ", ",
++	             to_expression(builtin_subgroup_invocation_id_id), ") ? ", to_enclosed_unpacked_expression(value),
++	             " : ", type_to_glsl(type), "(", identity, "))"),
++	        forward);
++	inherit_expression_dependencies(result_id, value);
++	return true;
++}
++
  // Note: Metal forbids bitcasting to/from 'bool' using as_type. This function is used widely
  // for generating casts in the backend. To avoid generating illegal MSL when the canonical
  // function constant type (from deduplicated SpecId) is Boolean, fall back to value-cast in
-@@ -18222,6 +24824,17 @@ string CompilerMSL::builtin_to_glsl(BuiltIn builtin, StorageClass storage)
+@@ -18222,6 +24948,17 @@ string CompilerMSL::builtin_to_glsl(BuiltIn builtin, StorageClass storage)
  			return stage_in_var_name + "." + CompilerGLSL::builtin_to_glsl(builtin, storage);
  		break;
  
@@ -10131,7 +10255,7 @@ index 5f68dd06..69836b2d 100644
  	case BuiltInTessLevelOuter:
  		if (is_tesc_shader() && storage != StorageClassInput && current_function &&
  		    (current_function->self == ir.default_entry_point))
-@@ -18479,6 +25092,22 @@ string CompilerMSL::builtin_qualifier(BuiltIn builtin)
+@@ -18479,6 +25216,22 @@ string CompilerMSL::builtin_qualifier(BuiltIn builtin)
  	case BuiltInCullPrimitiveEXT:
  		return "primitive_culled";
  
@@ -10154,7 +10278,7 @@ index 5f68dd06..69836b2d 100644
  	default:
  		return "unsupported-built-in";
  	}
-@@ -18603,6 +25232,13 @@ string CompilerMSL::builtin_type_decl(BuiltIn builtin, uint32_t id)
+@@ -18603,6 +25356,13 @@ string CompilerMSL::builtin_type_decl(BuiltIn builtin, uint32_t id)
  	case BuiltInPrimitiveTriangleIndicesEXT:
  		return "uint3";
  
@@ -10168,7 +10292,7 @@ index 5f68dd06..69836b2d 100644
  	default:
  		return "unsupported-built-in-type";
  	}
-@@ -18727,8 +25363,13 @@ uint32_t CompilerMSL::get_declared_type_matrix_stride_msl(TypeID type_id, const
+@@ -18727,8 +25487,13 @@ uint32_t CompilerMSL::get_declared_type_matrix_stride_msl(TypeID type_id, const
  	// Otherwise, MatrixStride == alignment, which is the size of the underlying vector type.
  	if (packed)
  		return (type.width / 8) * ((row_major && type.columns > 1) ? type.columns : type.vecsize);
@@ -10184,7 +10308,7 @@ index 5f68dd06..69836b2d 100644
  }
  
  uint32_t CompilerMSL::get_declared_struct_member_matrix_stride_msl(const SPIRType &type, uint32_t index) const
-@@ -18898,7 +25539,16 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
+@@ -18898,7 +25663,16 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
  		SPIRV_CROSS_THROW("Querying alignment of opaque object.");
  
  	case SPIRType::Double:
@@ -10202,7 +10326,7 @@ index 5f68dd06..69836b2d 100644
  
  	case SPIRType::Struct:
  	{
-@@ -18927,6 +25577,9 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
+@@ -18927,6 +25701,9 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
  		{
  			// This is the general rule for MSL. Size == alignment.
  			uint32_t vecsize = (row_major && type.columns > 1) ? type.columns : type.vecsize;
@@ -10212,7 +10336,7 @@ index 5f68dd06..69836b2d 100644
  			return (type.width / 8) * (vecsize == 3 ? 4 : vecsize);
  		}
  	}
-@@ -18961,6 +25614,138 @@ void CompilerMSL::analyze_sampled_image_usage()
+@@ -18961,6 +25738,138 @@ void CompilerMSL::analyze_sampled_image_usage()
  	}
  }
  
@@ -10351,7 +10475,7 @@ index 5f68dd06..69836b2d 100644
  void CompilerMSL::analyze_workgroup_variables()
  {
  	ir.for_each_typed_id<SPIRVariable>([&](uint32_t, SPIRVariable &var) {
-@@ -19075,7 +25860,7 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -19075,7 +25984,7 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  		check_resource_write(args[0]);
  		break;
  
@@ -10360,7 +10484,7 @@ index 5f68dd06..69836b2d 100644
  	case OpAtomicExchange:
  	case OpAtomicCompareExchange:
  	case OpAtomicCompareExchangeWeak:
-@@ -19100,13 +25885,17 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -19100,13 +26009,17 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  			self.atomic_image_vars_emulated.insert(it->second);
  		}
  		else
@@ -10378,7 +10502,7 @@ index 5f68dd06..69836b2d 100644
  		auto it = image_pointers_emulated.find(args[0]);
  		if (it != image_pointers_emulated.end())
  		{
-@@ -19156,6 +25945,22 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -19156,6 +26069,22 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  		}
  		break;
  
@@ -10401,7 +10525,7 @@ index 5f68dd06..69836b2d 100644
  	case OpGroupNonUniformFAdd:
  	case OpGroupNonUniformFMul:
  	case OpGroupNonUniformFMin:
-@@ -19329,6 +26134,33 @@ void CompilerMSL::OpCodePreprocessor::check_resource_write(uint32_t var_id)
+@@ -19329,6 +26258,33 @@ void CompilerMSL::OpCodePreprocessor::check_resource_write(uint32_t var_id)
  // Returns an enumeration of a SPIR-V function that needs to be output for certain Op codes.
  CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op opcode, const uint32_t *args, uint32_t length)
  {
@@ -10435,7 +10559,7 @@ index 5f68dd06..69836b2d 100644
  	switch (opcode)
  	{
  	case OpSMod:
-@@ -19384,8 +26216,12 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
+@@ -19384,8 +26340,12 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
  		if (it != image_pointers_emulated.end())
  		{
  			uint32_t tid = get<SPIRVariable>(it->second).basetype;
@@ -10450,7 +10574,7 @@ index 5f68dd06..69836b2d 100644
  		}
  		break;
  	}
-@@ -19421,6 +26257,8 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
+@@ -19421,6 +26381,8 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
  				return SPVFuncImplFindUMsb;
  			case GLSLstd450SSign:
  				return SPVFuncImplSSign;
@@ -10459,7 +10583,7 @@ index 5f68dd06..69836b2d 100644
  			case GLSLstd450Reflect:
  			{
  				auto &type = get<SPIRType>(args[0]);
-@@ -19608,6 +26446,48 @@ bool CompilerMSL::MemberSorter::operator()(uint32_t mbr_idx1, uint32_t mbr_idx2)
+@@ -19608,6 +26570,48 @@ bool CompilerMSL::MemberSorter::operator()(uint32_t mbr_idx1, uint32_t mbr_idx2)
  		else
  			return mbr_meta1.location < mbr_meta2.location;
  	}
@@ -10509,7 +10633,7 @@ index 5f68dd06..69836b2d 100644
  		return mbr_meta1.offset < mbr_meta2.offset;
  }
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index de8608f6..3bf739d5 100644
+index de8608f6..860c8ea9 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
 @@ -82,6 +82,48 @@ struct MSLShaderInterfaceVariable
@@ -10952,7 +11076,7 @@ index de8608f6..3bf739d5 100644
  	};
  
  	// If the underlying resource has been used for comparison then duplicate loads of that resource must be too
-@@ -918,14 +1299,23 @@ protected:
+@@ -918,14 +1299,26 @@ protected:
  	void emit_spv_amd_shader_trinary_minmax_op(uint32_t result_type, uint32_t result_id, uint32_t op,
  	                                           const uint32_t *args, uint32_t count) override;
  	void emit_header() override;
@@ -10973,10 +11097,13 @@ index de8608f6..3bf739d5 100644
 +	                              uint32_t op_idx, SPIRType::BaseType int_type, SPIRType::BaseType uint_type);
 +	bool emit_appgl_subgroup_arithmetic_df64(uint32_t result_type, uint32_t result_id, Op op, const uint32_t *ops,
 +	                                         uint32_t op_idx);
++	bool subgroup_float_arithmetic_on_metal_function(const Instruction &i);
++	bool emit_appgl_subgroup_branch_float_arithmetic(uint32_t result_type, uint32_t result_id, Op op,
++	                                                 const uint32_t *ops, uint32_t op_idx);
  	std::string to_texture_op(const Instruction &i, bool sparse, bool *forward,
  	                          SmallVector<uint32_t> &inherited_expressions) override;
  	void emit_fixup() override;
-@@ -943,7 +1333,10 @@ protected:
+@@ -943,7 +1336,10 @@ protected:
  
  	// Allow Metal to use the array<T> template to make arrays a value type
  	std::string type_to_array_glsl(const SPIRType &type, uint32_t variable_id) override;
@@ -10987,7 +11114,7 @@ index de8608f6..3bf739d5 100644
  
  	bool variable_decl_is_remapped_storage(const SPIRVariable &variable, StorageClass storage) const override;
  
-@@ -963,9 +1356,21 @@ protected:
+@@ -963,9 +1359,21 @@ protected:
  	std::string unpack_expression_type(std::string expr_str, const SPIRType &type, uint32_t physical_type_id,
  	                                   bool is_packed, bool row_major) override;
  
@@ -11009,7 +11136,7 @@ index de8608f6..3bf739d5 100644
  	std::string bitcast_glsl_op(const SPIRType &result_type, const SPIRType &argument_type) override;
  	bool emit_complex_bitcast(uint32_t result_id, uint32_t id, uint32_t op0) override;
  	bool skip_argument(uint32_t id) const override;
-@@ -1008,6 +1413,58 @@ protected:
+@@ -1008,6 +1416,58 @@ protected:
  	uint32_t add_interface_block_pointer(uint32_t ib_var_id, StorageClass storage);
  	uint32_t add_meshlet_block(bool per_primitive);
  
@@ -11068,7 +11195,7 @@ index de8608f6..3bf739d5 100644
  	struct InterfaceBlockMeta
  	{
  		struct LocationMeta
-@@ -1074,6 +1531,14 @@ protected:
+@@ -1074,6 +1534,14 @@ protected:
  	void fix_up_shader_inputs_outputs();
  
  	bool entry_point_is_vertex() const;
@@ -11083,7 +11210,7 @@ index de8608f6..3bf739d5 100644
  	bool entry_point_returns_stage_output() const;
  	bool entry_point_requires_const_device_buffers() const;
  	std::string func_type_decl(SPIRType &type);
-@@ -1230,6 +1695,28 @@ protected:
+@@ -1230,6 +1698,28 @@ protected:
  	std::set<SPVFuncImpl> spv_function_implementations;
  	// Must be ordered to ensure declarations are in a specific order.
  	std::map<LocationComponentPair, MSLShaderInterfaceVariable> inputs_by_location;
@@ -11112,7 +11239,7 @@ index de8608f6..3bf739d5 100644
  	std::unordered_map<uint32_t, MSLShaderInterfaceVariable> inputs_by_builtin;
  	std::map<LocationComponentPair, MSLShaderInterfaceVariable> outputs_by_location;
  	std::unordered_map<uint32_t, MSLShaderInterfaceVariable> outputs_by_builtin;
-@@ -1237,6 +1724,16 @@ protected:
+@@ -1237,6 +1727,16 @@ protected:
  	std::unordered_set<uint32_t> location_inputs_in_use_fallback;
  	std::unordered_set<uint32_t> location_outputs_in_use;
  	std::unordered_set<uint32_t> location_outputs_in_use_fallback;
@@ -11129,7 +11256,7 @@ index de8608f6..3bf739d5 100644
  	std::unordered_map<uint32_t, uint32_t> fragment_output_components;
  	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_input_location;
  	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_output_location;
-@@ -1291,6 +1788,9 @@ protected:
+@@ -1291,6 +1791,9 @@ protected:
  	bool needs_local_invocation_index = false;
  	bool needs_subgroup_invocation_id = false;
  	bool needs_subgroup_size = false;
@@ -11139,7 +11266,7 @@ index de8608f6..3bf739d5 100644
  	bool needs_sample_id = false;
  	bool needs_helper_invocation = false;
  	bool needs_workgroup_zero_init = false;
-@@ -1350,6 +1850,15 @@ protected:
+@@ -1350,6 +1853,15 @@ protected:
  	                                             const SPIRVariable &base_var);
  
  	void analyze_argument_buffers();
@@ -11155,7 +11282,7 @@ index de8608f6..3bf739d5 100644
  	bool descriptor_set_is_argument_buffer(uint32_t desc_set) const;
  	const MSLResourceBinding &get_argument_buffer_resource(uint32_t desc_set, uint32_t arg_idx) const;
  	void add_argument_buffer_padding_buffer_type(SPIRType &struct_type, uint32_t &mbr_idx, uint32_t &arg_buff_index, MSLResourceBinding &rez_bind);
-@@ -1436,7 +1945,15 @@ protected:
+@@ -1436,7 +1948,15 @@ protected:
  		enum SortAspect
  		{
  			LocationThenBuiltInType,
@@ -11172,7 +11299,7 @@ index de8608f6..3bf739d5 100644
  		};
  
  		void sort();
-@@ -1446,6 +1963,11 @@ protected:
+@@ -1446,6 +1966,11 @@ protected:
  		SPIRType &type;
  		Meta &meta;
  		SortAspect sort_aspect;
