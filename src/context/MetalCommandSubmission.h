@@ -201,6 +201,8 @@ private:
         std::atomic<std::uint64_t> totalCompleted{0};
         std::atomic<std::uint64_t> submittedCommandBuffers{0};
         std::atomic<std::uint64_t> completedCommandBuffers{0};
+        // Command buffers that completed with MTLCommandBufferStatusError.
+        std::atomic<std::uint64_t> erroredCommandBuffers{0};
         std::array<std::atomic<std::uint64_t>,
                    static_cast<std::size_t>(AppGLCommandReason::Count)>
             allocatedByReason;
@@ -425,6 +427,29 @@ private:
         const std::uint64_t completed = state->completedCommandBuffers.fetch_add(1) + 1;
         if (static_cast<std::size_t>(reason) < state->completedByReason.size()) {
             state->completedByReason[static_cast<std::size_t>(reason)].fetch_add(1);
+        }
+        // A command buffer that ends in error did not run all of its work:
+        // the GPU was reset because work on it faulted or stopped making
+        // progress, this process's or another's. Every later read of what
+        // the lost work would have written returns the older contents, and
+        // nothing in the command stream tells the application (the context
+        // reports no reset, and the waits treat the buffer as done). Say so
+        // on stderr, so that a run can tell lost work from a wrong result.
+        if (status == MTLCommandBufferStatusError) {
+            const std::uint64_t errored =
+                state->erroredCommandBuffers.fetch_add(1) + 1;
+            if (errored <= 8 || errored % 256 == 0) {
+                const auto& errorRecord = appGLCommandReasonRecord(reason);
+                std::fprintf(stderr,
+                             "[APPGL command-buffer-error] reason=%s label=%s count=%llu domain=%s code=%ld error=%s\n",
+                             errorRecord.name,
+                             label != nil ? label.UTF8String : "(none)",
+                             static_cast<unsigned long long>(errored),
+                             error != nil ? error.domain.UTF8String : "(none)",
+                             error != nil ? static_cast<long>(error.code) : 0L,
+                             error != nil ? error.localizedDescription.UTF8String : "(none)");
+                std::fflush(stderr);
+            }
         }
         if (state->profileEnabled) {
             const auto& record = appGLCommandReasonRecord(reason);
