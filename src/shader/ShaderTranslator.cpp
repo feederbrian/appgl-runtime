@@ -10977,6 +10977,335 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
         fragmentSource, version, log);
 }
 
+namespace {
+
+// GLSL 4.60 sections 4.4.1 and 4.4.2: the linker assigns a location to each
+// input and output declared without one, beside the ones the shader placed
+// ("A program will fail to link if explicit location assignments leave the
+// linker unable to find space for other variables without explicit
+// assignments"). GL 4.6 section 7.4.1: an output and the next stage's input
+// that both lack a location qualifier match by name.
+//
+// The front end's automatic numbering, run by mapIO, gives the variables
+// without a location the values 0, 1, 2, ... of one counter per stage and
+// direction, in declaration order, and does not look at the placed ones. An
+// unplaced variable could therefore take the location of a placed one, and
+// Metal refuses a function with two stage inputs, two stage outputs or two
+// vertex attributes at one location, which drops every draw that uses it.
+// The helpers below give those variables their locations before mapIO runs;
+// mapIO leaves a variable that has a location alone.
+
+// One user input or output of a stage, as the front end lists it.
+struct StageInterfaceVariable {
+    std::string name;
+    long long order = 0;    // symbol id: the order of declaration
+    int size = 1;           // locations it takes
+    bool located = false;   // a location qualifier on the variable itself
+    int location = -1;      // that location
+    bool placed = false;    // located, or a block whose members carry one
+    std::vector<std::pair<int, int>> spans;  // placed: (first, count)
+};
+
+// The user inputs (or outputs) of one stage: not built in, not a block of
+// built-ins, not decorated through GL_EXT_spirv_intrinsics.
+class StageInterfaceCollector final : public glslang::TIntermTraverser {
+public:
+    StageInterfaceCollector(glslang::TStorageQualifier storage,
+                            EShLanguage stage)
+        : glslang::TIntermTraverser(true, false, false, false, true),
+          storage_(storage), stage_(stage) {}
+
+    void visitSymbol(glslang::TIntermSymbol* symbol) override {
+        const glslang::TType& type = symbol->getType();
+        const glslang::TQualifier& qualifier = type.getQualifier();
+        if (qualifier.storage != storage_ || type.isBuiltIn() ||
+            qualifier.hasSpirvDecorate()) {
+            return;
+        }
+        if (type.isStruct() &&
+            (type.getStruct()->empty() ||
+             (*type.getStruct())[0].type->isBuiltIn())) {
+            return;
+        }
+        const std::string name(symbol->getName().c_str());
+        if (name.compare(0, 3, "gl_") == 0) {
+            return;
+        }
+        const auto known = index_.find(name);
+        if (known != index_.end()) {
+            StageInterfaceVariable& seen = variables[known->second];
+            seen.order = std::min(seen.order, symbol->getId());
+            return;
+        }
+        StageInterfaceVariable variable;
+        variable.name = name;
+        variable.order = symbol->getId();
+        variable.size = std::max(
+            1, glslang::TIntermediate::computeTypeLocationSize(type, stage_));
+        variable.located = qualifier.hasLocation();
+        variable.placed = variable.located;
+        if (variable.located) {
+            variable.location = static_cast<int>(qualifier.layoutLocation);
+        }
+        if (type.getBasicType() == glslang::EbtBlock && !type.isArray()) {
+            // A block's members take consecutive locations from the
+            // block's own location; a member with a location of its own
+            // starts a new run (GLSL 4.60 section 4.4.1). A block without
+            // a location whose members carry one is placed as well.
+            int next = variable.location;
+            for (const glslang::TTypeLoc& member : *type.getStruct()) {
+                const glslang::TQualifier& memberQualifier =
+                    member.type->getQualifier();
+                if (memberQualifier.hasLocation()) {
+                    next = static_cast<int>(memberQualifier.layoutLocation);
+                    variable.placed = true;
+                }
+                const int memberSize = std::max(
+                    1, glslang::TIntermediate::computeTypeLocationSize(
+                           *member.type, stage_));
+                if (next >= 0) {
+                    variable.spans.emplace_back(next, memberSize);
+                    next += memberSize;
+                }
+            }
+        } else if (variable.located) {
+            variable.spans.emplace_back(variable.location, variable.size);
+        }
+        index_.emplace(name, variables.size());
+        variables.push_back(std::move(variable));
+    }
+
+    std::vector<StageInterfaceVariable> variables;
+
+private:
+    glslang::TStorageQualifier storage_;
+    EShLanguage stage_;
+    std::unordered_map<std::string, std::size_t> index_;
+};
+
+// Writes the table's location into every node of each listed variable of
+// one storage class. A node that already has a location is left.
+class StageInterfaceLocationWriter final : public glslang::TIntermTraverser {
+public:
+    StageInterfaceLocationWriter(
+        glslang::TStorageQualifier storage,
+        const std::unordered_map<std::string, int>& locations)
+        : glslang::TIntermTraverser(true, false, false, false, true),
+          storage_(storage), locations_(locations) {}
+
+    void visitSymbol(glslang::TIntermSymbol* symbol) override {
+        glslang::TQualifier& qualifier =
+            symbol->getWritableType().getQualifier();
+        if (qualifier.storage != storage_ || qualifier.hasLocation()) {
+            return;
+        }
+        const auto found =
+            locations_.find(std::string(symbol->getName().c_str()));
+        if (found != locations_.end()) {
+            qualifier.layoutLocation =
+                static_cast<unsigned int>(found->second);
+        }
+    }
+
+private:
+    glslang::TStorageQualifier storage_;
+    const std::unordered_map<std::string, int>& locations_;
+};
+
+// The lowest first location at or above `from` whose `count` locations are
+// all free in `taken`.
+int firstFreeLocations(const std::set<int>& taken, int from, int count) {
+    int first = std::max(0, from);
+    for (;;) {
+        int clear = 0;
+        while (clear < count && taken.count(first + clear) == 0) {
+            ++clear;
+        }
+        if (clear == count) {
+            return first;
+        }
+        first += clear + 1;
+    }
+}
+
+void takeLocations(std::set<int>& taken, int first, int count) {
+    for (int k = 0; k < count; ++k) {
+        taken.insert(first + k);
+    }
+}
+
+bool locationsFitQualifier(const std::unordered_map<std::string, int>& locations,
+                           const std::vector<StageInterfaceVariable>& variables) {
+    for (const StageInterfaceVariable& variable : variables) {
+        const auto found = locations.find(variable.name);
+        if (found != locations.end() &&
+            (found->second < 0 ||
+             found->second + variable.size >
+                 static_cast<int>(glslang::TQualifier::layoutLocationEnd))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// One interface of the program: the outputs of the stage that feeds the
+// fragment stage, and the fragment inputs. The front end numbers every
+// variable without a location qualifier from a counter per side, in
+// declaration order; after mapIO a fragment input takes the location of
+// the output of its name (the re-pinning below).
+//
+// Here, in declaration order, an output without a location takes its
+// counter value moved up past every location a placed output occupies or
+// one already given out; when a fragment input without a location has its
+// name, the location must be free among the fragment inputs as well, and
+// the input takes it. A fragment input of another name takes its counter
+// value moved up the same way among the fragment inputs. A block whose
+// members carry the locations keeps its counter value, which its members
+// override. A fragment input named like a located output takes that
+// output's location, as the re-pinning gives it.
+//
+// When every location equals the one the front end and the re-pinning give,
+// nothing is written, so a program without such an overlap translates
+// exactly as before.
+void assignUnplacedStageInterfaceLocations(glslang::TIntermediate* producer,
+                                           EShLanguage producerStage,
+                                           glslang::TIntermediate* fragment) {
+    if (producer == nullptr || fragment == nullptr ||
+        producer->getTreeRoot() == nullptr ||
+        fragment->getTreeRoot() == nullptr) {
+        return;
+    }
+    StageInterfaceCollector outputs(glslang::EvqVaryingOut, producerStage);
+    StageInterfaceCollector inputs(glslang::EvqVaryingIn, EShLangFragment);
+    producer->getTreeRoot()->traverse(&outputs);
+    fragment->getTreeRoot()->traverse(&inputs);
+    const auto byOrder = [](const StageInterfaceVariable& a,
+                            const StageInterfaceVariable& b) {
+        return a.order < b.order;
+    };
+    std::sort(outputs.variables.begin(), outputs.variables.end(), byOrder);
+    std::sort(inputs.variables.begin(), inputs.variables.end(), byOrder);
+
+    std::set<int> outputTaken;
+    std::set<int> inputTaken;
+    std::unordered_map<std::string, const StageInterfaceVariable*> outputByName;
+    std::unordered_map<std::string, const StageInterfaceVariable*>
+        unplacedInputByName;
+    for (const StageInterfaceVariable& output : outputs.variables) {
+        outputByName.emplace(output.name, &output);
+        for (const auto& span : output.spans) {
+            takeLocations(outputTaken, span.first, span.second);
+        }
+    }
+    for (const StageInterfaceVariable& input : inputs.variables) {
+        if (!input.placed) {
+            unplacedInputByName.emplace(input.name, &input);
+        }
+        for (const auto& span : input.spans) {
+            takeLocations(inputTaken, span.first, span.second);
+        }
+    }
+
+    std::unordered_map<std::string, int> outputLocations;
+    std::unordered_map<std::string, int> inputLocations;
+    std::unordered_map<std::string, int> frontEndOutputLocations;
+    bool differs = false;
+    int counter = 0;
+    int next = 0;
+    for (const StageInterfaceVariable& output : outputs.variables) {
+        if (output.located) {
+            continue;
+        }
+        const int frontEnd = counter;
+        counter += output.size;
+        frontEndOutputLocations.emplace(output.name, frontEnd);
+        if (output.placed) {
+            outputLocations.emplace(output.name, frontEnd);
+            continue;
+        }
+        const auto twin = unplacedInputByName.find(output.name);
+        int first = std::max(frontEnd, next);
+        for (;;) {
+            first = firstFreeLocations(outputTaken, first, output.size);
+            if (twin == unplacedInputByName.end()) {
+                break;
+            }
+            const int inputFirst =
+                firstFreeLocations(inputTaken, first, twin->second->size);
+            if (inputFirst == first) {
+                break;
+            }
+            first = inputFirst;
+        }
+        takeLocations(outputTaken, first, output.size);
+        outputLocations.emplace(output.name, first);
+        if (twin != unplacedInputByName.end()) {
+            takeLocations(inputTaken, first, twin->second->size);
+            inputLocations.emplace(output.name, first);
+        }
+        differs = differs || first != frontEnd;
+        next = first + output.size;
+    }
+    counter = 0;
+    next = 0;
+    for (const StageInterfaceVariable& input : inputs.variables) {
+        if (input.located) {
+            continue;
+        }
+        const int frontEnd = counter;
+        counter += input.size;
+        const auto output = outputByName.find(input.name);
+        if (output != outputByName.end()) {
+            const StageInterfaceVariable& source = *output->second;
+            const auto given = outputLocations.find(input.name);
+            const auto frontEndGiven = frontEndOutputLocations.find(input.name);
+            if (!input.placed && !source.placed &&
+                given != outputLocations.end() &&
+                frontEndGiven != frontEndOutputLocations.end()) {
+                // Took its output's location above; the front end gave it
+                // the output's counter value.
+                differs = differs || given->second != frontEndGiven->second;
+                continue;
+            }
+            if (!source.located &&
+                frontEndGiven == frontEndOutputLocations.end()) {
+                return;
+            }
+            const int sourceLocation = source.located
+                ? source.location
+                : frontEndGiven->second;
+            if (!input.placed) {
+                takeLocations(inputTaken, sourceLocation, input.size);
+            }
+            inputLocations.emplace(input.name, sourceLocation);
+            continue;
+        }
+        if (input.placed) {
+            inputLocations.emplace(input.name, frontEnd);
+            continue;
+        }
+        const int first = firstFreeLocations(
+            inputTaken, std::max(frontEnd, next), input.size);
+        takeLocations(inputTaken, first, input.size);
+        inputLocations.emplace(input.name, first);
+        differs = differs || first != frontEnd;
+        next = first + input.size;
+    }
+    if (!differs ||
+        !locationsFitQualifier(outputLocations, outputs.variables) ||
+        !locationsFitQualifier(inputLocations, inputs.variables)) {
+        return;
+    }
+    StageInterfaceLocationWriter outputWriter(glslang::EvqVaryingOut,
+                                              outputLocations);
+    StageInterfaceLocationWriter inputWriter(glslang::EvqVaryingIn,
+                                             inputLocations);
+    producer->getTreeRoot()->traverse(&outputWriter);
+    fragment->getTreeRoot()->traverse(&inputWriter);
+}
+
+}  // namespace
+
 LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     const std::vector<std::string>& producerSources, GLenum producerStage,
     std::string_view fragmentSource, int version, std::string* log,
@@ -11115,13 +11444,15 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
         return result;
     }
 
-    // Run cross-stage IO mapping so glslang's default GLSL IO resolver
-    // assigns `DecorationLocation` values to final-producer outputs and
-    // fragment inputs that share a name. The resolver walks the pipeline
-    // in-order, sees both stages because we attached them to the same
-    // TProgram above, and produces a coherent location table — which is
-    // exactly what the linked Metal interface requires.
-    //
+    // The producing stage's outputs and the fragment inputs declared
+    // without a location take theirs first, so that none of them shares a
+    // location with a placed variable of its interface. The cross-stage IO
+    // mapping then numbers the inputs and outputs that still have none,
+    // each stage on its own, and assigns the resource bindings.
+    assignUnplacedStageInterfaceLocations(
+        program.getIntermediate(producerLanguage), producerLanguage,
+        program.getIntermediate(EShLangFragment));
+
     // Without this pass, varyings in the SPIR-V come out either
     // unlocated or with per-stage-independent locations, and SPIRV-Cross
     // emits the mangled `m_NN_<name>` member form without `[[user(locN)]]`
