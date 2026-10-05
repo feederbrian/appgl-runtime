@@ -525,8 +525,26 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         // its internal tess buffers plus sampled textures. Storage-image,
         // SSBO and atomic-counter side effects must route through the CPU
         // tess domain, where those GL objects are bound and observable.
+        //
+        // Sub-groups: the CPU route interprets the vertex, control and
+        // evaluation stages one invocation at a time, each a sub-group whose
+        // only active invocation is invocation 0 (ShaderInterpreter.h), as
+        // the geometry stage is. The Metal route runs those stages as compute
+        // kernels, where a sub-group is a SIMD-group of several invocations.
+        // So a draw whose stages use sub-group operations takes the CPU route
+        // when that route can run the program.
+        const bool tessStagesUseSubgroups =
+            (tessProgram->tessellationEmulated || tessProgram->tessellationInterpreted) &&
+            (appgl::interp::spirvDeclaresSubgroupCapability(
+                 tessProgram->vertexSpirv.data(), tessProgram->vertexSpirv.size()) ||
+             appgl::interp::spirvDeclaresSubgroupCapability(
+                 tessProgram->tessControlSpirv.data(), tessProgram->tessControlSpirv.size()) ||
+             appgl::interp::spirvDeclaresSubgroupCapability(
+                 tessProgram->tessEvalSpirv.data(), tessProgram->tessEvalSpirv.size()));
         if (rejectMetalTessSideEffects) {
             APPGL_LOG(SHADER, @"drawArrays metal-tess skipped for storage-image/SSBO/atomic side effects");
+        } else if (tessStagesUseSubgroups) {
+            APPGL_LOG(SHADER, @"drawArrays metal-tess skipped for sub-group operations");
         } else {
             if (impl_->tryMetalTessellationDraw(
                     *tessProgram, tessProgramName, mode, count,

@@ -955,7 +955,13 @@ TessBodyInterpretabilityCheck classifyTessEvalInterpretable(
     // Upper bound on body size so a pathological shader can't hang
     // the draw path. The CE test template body is ~40-80 opcodes; we
     // pick a generous ceiling (4096) that still guards against
-    // mischievous shaders.
+    // mischievous shaders. A body that uses sub-group operations gets
+    // four times as much: such code is commonly unrolled over the
+    // invocations or cluster sizes of a sub-group, which makes it long
+    // and mostly straight-line.
+    const std::size_t bodyOpcodeLimit =
+        appgl::interp::spirvDeclaresSubgroupCapability(module.words.data(), module.words.size())
+            ? 16384 : 4096;
     std::size_t i = module.funcBodyStart;
     const std::size_t end = module.funcBodyEnd;
     std::size_t opcodeCount = 0;
@@ -964,8 +970,8 @@ TessBodyInterpretabilityCheck classifyTessEvalInterpretable(
         const std::uint16_t wc = static_cast<std::uint16_t>(inst >> 16);
         if (wc == 0 || i + wc > end) break;
         ++opcodeCount;
-        if (opcodeCount > 4096) {
-            out.diagnostic = "body opcode count > 4096";
+        if (opcodeCount > bodyOpcodeLimit) {
+            out.diagnostic = "body opcode count > " + std::to_string(bodyOpcodeLimit);
             return out;
         }
         i += wc;
@@ -1091,7 +1097,10 @@ TessBodyInterpretabilityCheck classifyTessControlInterpretable(
         // or member-Location-decorated array.
     }
 
-    // Same 4096-opcode body-size guard as the TES classifier.
+    // The same body-size guard as the TES classifier.
+    const std::size_t bodyOpcodeLimit =
+        appgl::interp::spirvDeclaresSubgroupCapability(module.words.data(), module.words.size())
+            ? 16384 : 4096;
     std::size_t i = module.funcBodyStart;
     const std::size_t end = module.funcBodyEnd;
     std::size_t opcodeCount = 0;
@@ -1100,8 +1109,8 @@ TessBodyInterpretabilityCheck classifyTessControlInterpretable(
         const std::uint16_t wc = static_cast<std::uint16_t>(inst >> 16);
         if (wc == 0 || i + wc > end) break;
         ++opcodeCount;
-        if (opcodeCount > 4096) {
-            out.diagnostic = "body opcode count > 4096";
+        if (opcodeCount > bodyOpcodeLimit) {
+            out.diagnostic = "body opcode count > " + std::to_string(bodyOpcodeLimit);
             return out;
         }
         i += wc;

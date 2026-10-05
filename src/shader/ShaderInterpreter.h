@@ -308,9 +308,36 @@ static_assert(kInterpreterSubgroupSize >= 1 && kInterpreterSubgroupSize <= 32,
               "the interpreted masks fill word 0 only");
 
 // The sub-group built-in inputs the interpreter seeds: SubgroupSize (36),
-// SubgroupLocalInvocationId (41) and the Eq/Ge/Gt/Le/Lt masks (4416-4420).
+// NumSubgroups (38), SubgroupId (40), SubgroupLocalInvocationId (41) and the
+// Eq/Ge/Gt/Le/Lt masks (4416-4420).
 inline bool isInterpreterSubgroupBuiltIn(std::uint32_t builtIn) {
-    return builtIn == 36 || builtIn == 41 || (builtIn >= 4416 && builtIn <= 4420);
+    return builtIn == 36 || builtIn == 38 || builtIn == 40 || builtIn == 41 ||
+           (builtIn >= 4416 && builtIn <= 4420);
+}
+
+// True when a SPIR-V module declares a sub-group capability: GroupNonUniform
+// and its Vote, Arithmetic, Ballot, Shuffle, ShuffleRelative, Clustered and
+// Quad forms (61-68, GL_KHR_shader_subgroup), SubgroupBallotKHR (4423,
+// GL_ARB_shader_ballot) or SubgroupVoteKHR (4431, GL_ARB_shader_group_vote).
+// A module declares its capabilities first, so the scan stops at the first
+// other instruction.
+inline bool spirvDeclaresSubgroupCapability(const std::uint32_t* words,
+                                            std::size_t count) {
+    if (words == nullptr || count < 5) return false;
+    std::size_t i = 5;
+    while (i < count) {
+        const std::uint32_t wordCount = words[i] >> 16;
+        if ((words[i] & 0xFFFFu) != 17u || wordCount < 2 || i + wordCount > count) {
+            return false;  // not OpCapability: the capability section has ended
+        }
+        const std::uint32_t capability = words[i + 1];
+        if ((capability >= 61 && capability <= 68) ||
+            capability == 4423 || capability == 4431) {
+            return true;
+        }
+        i += wordCount;
+    }
+    return false;
 }
 
 }  // namespace appgl::interp

@@ -3473,6 +3473,8 @@ bool seedSubgroupBuiltIn(std::uint32_t builtIn, std::vector<float>& storage) {
     std::uint32_t words[4] = {0u, 0u, 0u, 0u};
     switch (builtIn) {
         case 36:   words[0] = kInterpreterSubgroupSize; break;  // SubgroupSize
+        case 38:   words[0] = 1u; break;                        // NumSubgroups
+        case 40:   words[0] = 0u; break;                        // SubgroupId
         case 41:   words[0] = 0u; break;                        // SubgroupLocalInvocationId
         case 4416: words[0] = 1u; break;                        // SubgroupEqMask
         case 4417: words[0] = groupMask; break;                 // SubgroupGeMask
@@ -10567,6 +10569,262 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 pc += wc;
                 break;
             }
+            // The SPIR-V 1.3 sub-group operations (GL_KHR_shader_subgroup) on
+            // the same sub-group: invocation 0 of kInterpreterSubgroupSize,
+            // the only active invocation. A reduction, an inclusive scan or a
+            // clustered reduction over that one invocation is its own value,
+            // and an exclusive scan is the operation's identity. A broadcast,
+            // shuffle or quad operation reads this invocation or an inactive
+            // one, whose value is undefined, and gives this invocation's own
+            // value. A vote or a ballot sees this invocation alone. A ballot
+            // is the uvec4 bitfield SPIR-V declares; bit counts and the
+            // lowest and highest set bit take only the bits of invocations in
+            // the sub-group, the bits below kInterpreterSubgroupSize.
+            case spv::OpGroupNonUniformElect:
+            case spv::OpGroupNonUniformAll:
+            case spv::OpGroupNonUniformAny:
+            case spv::OpGroupNonUniformAllEqual:
+            case spv::OpGroupNonUniformBroadcast:
+            case spv::OpGroupNonUniformBroadcastFirst:
+            case spv::OpGroupNonUniformBallot:
+            case spv::OpGroupNonUniformInverseBallot:
+            case spv::OpGroupNonUniformBallotBitExtract:
+            case spv::OpGroupNonUniformBallotBitCount:
+            case spv::OpGroupNonUniformBallotFindLSB:
+            case spv::OpGroupNonUniformBallotFindMSB:
+            case spv::OpGroupNonUniformShuffle:
+            case spv::OpGroupNonUniformShuffleXor:
+            case spv::OpGroupNonUniformShuffleUp:
+            case spv::OpGroupNonUniformShuffleDown:
+            case spv::OpGroupNonUniformIAdd:
+            case spv::OpGroupNonUniformFAdd:
+            case spv::OpGroupNonUniformIMul:
+            case spv::OpGroupNonUniformFMul:
+            case spv::OpGroupNonUniformSMin:
+            case spv::OpGroupNonUniformUMin:
+            case spv::OpGroupNonUniformFMin:
+            case spv::OpGroupNonUniformSMax:
+            case spv::OpGroupNonUniformUMax:
+            case spv::OpGroupNonUniformFMax:
+            case spv::OpGroupNonUniformBitwiseAnd:
+            case spv::OpGroupNonUniformBitwiseOr:
+            case spv::OpGroupNonUniformBitwiseXor:
+            case spv::OpGroupNonUniformLogicalAnd:
+            case spv::OpGroupNonUniformLogicalOr:
+            case spv::OpGroupNonUniformLogicalXor:
+            case spv::OpGroupNonUniformQuadBroadcast:
+            case spv::OpGroupNonUniformQuadSwap: {
+                // w[0] result type, w[1] result, w[2] execution scope; then
+                // the group operation (bit count, arithmetic and logical
+                // operations) and the operand, then a second operand (an
+                // invocation, index, delta, mask, direction or cluster size).
+                const bool takesGroupOperation =
+                    opcode == spv::OpGroupNonUniformBallotBitCount ||
+                    (opcode >= spv::OpGroupNonUniformIAdd &&
+                     opcode <= spv::OpGroupNonUniformLogicalXor);
+                const std::uint16_t minWords =
+                    opcode == spv::OpGroupNonUniformElect ? 4
+                    : ((takesGroupOperation || opcode == spv::OpGroupNonUniformBallotBitExtract) ? 6 : 5);
+                if (wc < minWords) { bail("sub-group operation: short instruction"); break; }
+                Value scope;
+                if (!tryGetValue(w[2], scope) ||
+                    static_cast<std::uint32_t>(scope.i[0]) != spv::ScopeSubgroup) {
+                    bail("sub-group operation: the execution scope is not the sub-group");
+                    break;
+                }
+                if (opcode == spv::OpGroupNonUniformElect) {
+                    std::array<bool, 4> lanes{};
+                    lanes[0] = true;
+                    valueStore_[w[1]] = makeBoolResult(w[0], lanes, 1);
+                    pc += wc;
+                    break;
+                }
+                const std::uint32_t groupOperation = takesGroupOperation ? w[3] : 0u;
+                Value a;
+                if (!tryGetValue(takesGroupOperation ? w[4] : w[3], a)) {
+                    bail("sub-group operation: unknown operand");
+                    break;
+                }
+                const std::uint32_t inGroup = kInterpreterSubgroupSize >= 32
+                    ? 0xFFFFFFFFu
+                    : ((1u << kInterpreterSubgroupSize) - 1u);
+                // The identity of an arithmetic or logical operation, as a
+                // value of the result type (false when the type or the
+                // operation has none here).
+                auto identityOf = [&](std::uint32_t op, std::uint32_t typeId, Value& out) -> bool {
+                    auto tIt = module_.types.find(typeId);
+                    if (tIt == module_.types.end()) return false;
+                    int count = 1;
+                    std::uint32_t scalarTypeId = typeId;
+                    if (tIt->second.kind == TypeInfo::Kind::Vec2 ||
+                        tIt->second.kind == TypeInfo::Kind::Vec3 ||
+                        tIt->second.kind == TypeInfo::Kind::Vec4) {
+                        count = static_cast<int>(std::min<std::uint32_t>(tIt->second.count, 4));
+                        scalarTypeId = tIt->second.componentType;
+                    }
+                    auto sIt = module_.types.find(scalarTypeId);
+                    if (sIt == module_.types.end()) return false;
+                    const TypeInfo& scalar = sIt->second;
+                    const bool is64 = scalar.elementScalarWidth >= 8;
+                    if (scalar.kind == TypeInfo::Kind::Bool) {
+                        bool x = false;
+                        switch (op) {
+                            case spv::OpGroupNonUniformLogicalAnd: x = true; break;
+                            case spv::OpGroupNonUniformLogicalOr:
+                            case spv::OpGroupNonUniformLogicalXor: x = false; break;
+                            default: return false;
+                        }
+                        std::array<bool, 4> lanes{};
+                        for (int k = 0; k < count; ++k) lanes[static_cast<std::size_t>(k)] = x;
+                        out = makeBoolResult(typeId, lanes, count);
+                        return true;
+                    }
+                    if (scalar.kind == TypeInfo::Kind::Float) {
+                        double x = 0.0;
+                        switch (op) {
+                            case spv::OpGroupNonUniformFAdd: x = 0.0; break;
+                            case spv::OpGroupNonUniformFMul: x = 1.0; break;
+                            case spv::OpGroupNonUniformFMin: x = HUGE_VAL; break;
+                            case spv::OpGroupNonUniformFMax: x = -HUGE_VAL; break;
+                            default: return false;
+                        }
+                        Value v;
+                        v.kind = floatKindForWidth(count);
+                        for (int k = 0; k < count; ++k) {
+                            v.f[static_cast<std::size_t>(k)] = static_cast<float>(x);
+                            v.d[static_cast<std::size_t>(k)] = x;
+                        }
+                        v.hasDouble = is64;
+                        out = v;
+                        return true;
+                    }
+                    if (scalar.kind == TypeInfo::Kind::Int || scalar.kind == TypeInfo::Kind::UInt) {
+                        std::int64_t x = 0;
+                        switch (op) {
+                            case spv::OpGroupNonUniformIAdd:
+                            case spv::OpGroupNonUniformUMax:
+                            case spv::OpGroupNonUniformBitwiseOr:
+                            case spv::OpGroupNonUniformBitwiseXor: x = 0; break;
+                            case spv::OpGroupNonUniformIMul: x = 1; break;
+                            case spv::OpGroupNonUniformUMin:
+                            case spv::OpGroupNonUniformBitwiseAnd: x = -1; break;  // every bit set
+                            case spv::OpGroupNonUniformSMin: x = is64 ? INT64_MAX : INT32_MAX; break;
+                            case spv::OpGroupNonUniformSMax: x = is64 ? INT64_MIN : INT32_MIN; break;
+                            default: return false;
+                        }
+                        static constexpr Value::Kind kSigned[4] = {
+                            Value::Kind::Int, Value::Kind::Int2, Value::Kind::Int3, Value::Kind::Int4};
+                        static constexpr Value::Kind kUnsigned[4] = {
+                            Value::Kind::UInt, Value::Kind::UInt2, Value::Kind::UInt3, Value::Kind::UInt4};
+                        Value v;
+                        v.kind = (scalar.kind == TypeInfo::Kind::Int ? kSigned : kUnsigned)[count - 1];
+                        for (int k = 0; k < count; ++k) {
+                            if (is64) {
+                                v.setWide(k, x);
+                            } else {
+                                v.i[static_cast<std::size_t>(k)] = static_cast<std::int32_t>(x);
+                            }
+                        }
+                        out = v;
+                        return true;
+                    }
+                    return false;
+                };
+                Value r;
+                const char* problem = nullptr;
+                switch (opcode) {
+                    case spv::OpGroupNonUniformAll:
+                    case spv::OpGroupNonUniformAny: {
+                        std::array<bool, 4> lanes{};
+                        lanes[0] = truthy(a, 0);
+                        r = makeBoolResult(w[0], lanes, 1);
+                        break;
+                    }
+                    case spv::OpGroupNonUniformAllEqual: {
+                        std::array<bool, 4> lanes{};
+                        lanes[0] = true;
+                        r = makeBoolResult(w[0], lanes, 1);
+                        break;
+                    }
+                    case spv::OpGroupNonUniformBallot:
+                        r.kind = Value::Kind::UInt4;
+                        r.i[0] = truthy(a, 0) ? 1 : 0;
+                        break;
+                    case spv::OpGroupNonUniformInverseBallot: {
+                        std::array<bool, 4> lanes{};
+                        lanes[0] = (static_cast<std::uint32_t>(a.i[0]) & 1u) != 0u;
+                        r = makeBoolResult(w[0], lanes, 1);
+                        break;
+                    }
+                    case spv::OpGroupNonUniformBallotBitExtract: {
+                        Value index;
+                        if (!tryGetValue(w[4], index)) { problem = "unknown bit index"; break; }
+                        const std::uint32_t bit = static_cast<std::uint32_t>(index.i[0]);
+                        std::array<bool, 4> lanes{};
+                        lanes[0] = bit < 128u &&
+                            ((static_cast<std::uint32_t>(a.i[bit / 32u]) >> (bit % 32u)) & 1u) != 0u;
+                        r = makeBoolResult(w[0], lanes, 1);
+                        break;
+                    }
+                    case spv::OpGroupNonUniformBallotBitCount: {
+                        const std::uint32_t bits = static_cast<std::uint32_t>(a.i[0]) & inGroup;
+                        std::uint32_t counted = 0u;
+                        if (groupOperation == spv::GroupOperationReduce) {
+                            counted = bits;
+                        } else if (groupOperation == spv::GroupOperationInclusiveScan) {
+                            counted = bits & 1u;  // invocations 0 .. this one
+                        } else if (groupOperation != spv::GroupOperationExclusiveScan) {
+                            problem = "unsupported group operation of a bit count";
+                            break;
+                        }
+                        r = Value::makeUInt(static_cast<std::uint32_t>(__builtin_popcount(counted)));
+                        break;
+                    }
+                    case spv::OpGroupNonUniformBallotFindLSB:
+                    case spv::OpGroupNonUniformBallotFindMSB: {
+                        // Undefined when no bit is set; ~0, as findLSB(0).
+                        const std::uint32_t bits = static_cast<std::uint32_t>(a.i[0]) & inGroup;
+                        std::uint32_t found = 0xFFFFFFFFu;
+                        if (bits != 0u) {
+                            found = opcode == spv::OpGroupNonUniformBallotFindLSB
+                                ? static_cast<std::uint32_t>(__builtin_ctz(bits))
+                                : 31u - static_cast<std::uint32_t>(__builtin_clz(bits));
+                        }
+                        r = Value::makeUInt(found);
+                        break;
+                    }
+                    case spv::OpGroupNonUniformBroadcast:
+                    case spv::OpGroupNonUniformBroadcastFirst:
+                    case spv::OpGroupNonUniformShuffle:
+                    case spv::OpGroupNonUniformShuffleXor:
+                    case spv::OpGroupNonUniformShuffleUp:
+                    case spv::OpGroupNonUniformShuffleDown:
+                    case spv::OpGroupNonUniformQuadBroadcast:
+                    case spv::OpGroupNonUniformQuadSwap:
+                        r = a;
+                        break;
+                    default:  // the arithmetic and logical operations
+                        if (groupOperation == spv::GroupOperationReduce ||
+                            groupOperation == spv::GroupOperationInclusiveScan ||
+                            groupOperation == spv::GroupOperationClusteredReduce) {
+                            r = a;
+                        } else if (groupOperation == spv::GroupOperationExclusiveScan) {
+                            if (!identityOf(opcode, w[0], r)) {
+                                problem = "no identity for the exclusive scan's type";
+                            }
+                        } else {
+                            problem = "unsupported group operation";
+                        }
+                        break;
+                }
+                if (problem != nullptr) {
+                    bail(std::string("sub-group operation ") + std::to_string(opcode) + ": " + problem);
+                    break;
+                }
+                valueStore_[w[1]] = r;
+                pc += wc;
+                break;
+            }
             case spv::OpBitcast: {
                 // Reinterpret bits. Source can be int/uint/float; target
                 // is int/uint/float. Read from the operand's native slot
@@ -11518,6 +11776,40 @@ bool isSupportedGsOpcode(std::uint32_t op) {
         case spv::OpSubgroupAllKHR:
         case spv::OpSubgroupAnyKHR:
         case spv::OpSubgroupAllEqualKHR:
+        case spv::OpGroupNonUniformElect:
+        case spv::OpGroupNonUniformAll:
+        case spv::OpGroupNonUniformAny:
+        case spv::OpGroupNonUniformAllEqual:
+        case spv::OpGroupNonUniformBroadcast:
+        case spv::OpGroupNonUniformBroadcastFirst:
+        case spv::OpGroupNonUniformBallot:
+        case spv::OpGroupNonUniformInverseBallot:
+        case spv::OpGroupNonUniformBallotBitExtract:
+        case spv::OpGroupNonUniformBallotBitCount:
+        case spv::OpGroupNonUniformBallotFindLSB:
+        case spv::OpGroupNonUniformBallotFindMSB:
+        case spv::OpGroupNonUniformShuffle:
+        case spv::OpGroupNonUniformShuffleXor:
+        case spv::OpGroupNonUniformShuffleUp:
+        case spv::OpGroupNonUniformShuffleDown:
+        case spv::OpGroupNonUniformIAdd:
+        case spv::OpGroupNonUniformFAdd:
+        case spv::OpGroupNonUniformIMul:
+        case spv::OpGroupNonUniformFMul:
+        case spv::OpGroupNonUniformSMin:
+        case spv::OpGroupNonUniformUMin:
+        case spv::OpGroupNonUniformFMin:
+        case spv::OpGroupNonUniformSMax:
+        case spv::OpGroupNonUniformUMax:
+        case spv::OpGroupNonUniformFMax:
+        case spv::OpGroupNonUniformBitwiseAnd:
+        case spv::OpGroupNonUniformBitwiseOr:
+        case spv::OpGroupNonUniformBitwiseXor:
+        case spv::OpGroupNonUniformLogicalAnd:
+        case spv::OpGroupNonUniformLogicalOr:
+        case spv::OpGroupNonUniformLogicalXor:
+        case spv::OpGroupNonUniformQuadBroadcast:
+        case spv::OpGroupNonUniformQuadSwap:
         // ─ GS-specific ─
         case spv::OpEmitVertex:
         case spv::OpEndPrimitive:
