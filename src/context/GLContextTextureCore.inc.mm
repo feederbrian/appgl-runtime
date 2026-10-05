@@ -1327,8 +1327,11 @@ bool GLContext::copyTexImage2DImpl(
         if (depthAttachment->kind == GLFramebufferAttachment::Kind::Texture) {
             GLTextureObject* srcObject =
                 impl_->objects->textures().get(depthAttachment->object);
-            if (srcObject != nullptr && srcObject->viewSourceTexture == 0) {
-                (void)impl_->restoreR5PrimaryTextureIfNeeded(
+            // A depth-stencil texture whose Metal texture a copy released is
+            // rebuilt from its CPU copies before the blit reads it (GL 4.6
+            // sections 2.1 and 18.3.2).
+            if (srcObject != nullptr) {
+                (void)impl_->rebuildReleasedTextureStorage(
                     *srcObject, depthAttachment->object);
             }
             if (srcObject == nullptr || srcObject->metalTexture == nullptr) {

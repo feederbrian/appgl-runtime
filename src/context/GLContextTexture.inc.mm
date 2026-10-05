@@ -1570,6 +1570,13 @@ bool GLContext::blitReadFBOToTextureSubImage(
     GLint x, GLint y, GLsizei width, GLsizei height,
     GLenum srcReadBuffer) {
     auto* dstObj = impl_->objects->textures().get(dstTextureName);
+    // A destination, or a read attachment below, whose Metal texture a
+    // copy released is rebuilt from its CPU copies before the blit, so the
+    // blit writes and reads the texels the copy wrote (GL 4.6 sections 2.1
+    // and 18.3.2).
+    if (dstObj != nullptr) {
+        (void)impl_->rebuildReleasedTextureStorage(*dstObj, dstTextureName);
+    }
     if (!dstObj || dstObj->metalTexture == nullptr) return false;
     // Get source FBO + attachment.
     const GLuint readFbName = impl_->state->boundReadFramebuffer();
@@ -1590,6 +1597,10 @@ bool GLContext::blitReadFBOToTextureSubImage(
     NSUInteger srcZ = 0;
     if (srcAttach->kind == GLFramebufferAttachment::Kind::Texture) {
         auto* srcGl = impl_->objects->textures().get(srcAttach->object);
+        if (srcGl != nullptr) {
+            (void)impl_->rebuildReleasedTextureStorage(*srcGl,
+                                                       srcAttach->object);
+        }
         if (!srcGl || srcGl->metalTexture == nullptr) return false;
         srcTex = (__bridge id<MTLTexture>)srcGl->metalTexture;
         srcMipLevel = static_cast<NSUInteger>(std::max<GLint>(srcAttach->level, 0));
