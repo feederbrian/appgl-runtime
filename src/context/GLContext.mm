@@ -45424,11 +45424,15 @@ bool GLContext::Impl::writeGsXfbAndCheckDiscard(
                 LayoutSource src;
                 src.recordOffset = recordBase + cap.scalarOffset;
                 src.count = cap.scalarCount;
+                // Each captured component is stored at its own size, a
+                // double component in eight bytes (GL 4.6 section 13.3.2:
+                // aggregates are written member by member). The capture
+                // carries the size of its own component type; one record
+                // entry can hold a whole structure whose members mix
+                // single- and double-precision components, so the entry's
+                // size does not describe every capture taken from it.
                 src.scalarBytes =
-                    (k < ed.varyingScalarByteSize.size() &&
-                     k < ed.varyingBaseType.size() &&
-                     ed.varyingBaseType[k] == 0 &&
-                     ed.varyingScalarByteSize[k] == sizeof(double))
+                    (cap.baseType == 0 && cap.scalarBytes == sizeof(double))
                         ? sizeof(double) : sizeof(float);
                 src.dstOffset = cap.offset;
                 sl.srcList.push_back(src);
