@@ -1722,6 +1722,10 @@ private:
                             std::uint32_t& raw);
     bool storeImageScalarRaw(const ImageTexelPointer& ptr,
                              std::uint32_t raw);
+    std::size_t storedTexelBytes(const SampledImageHandle& handle,
+                                 const SampledTextureSlot& slot,
+                                 const std::int32_t coord[3],
+                                 std::uint8_t (&out)[16]) const;
     bool executeAtomicLoad(std::uint32_t resultTypeId, std::uint32_t resultId,
                            std::uint32_t ptrId);
     bool executeAtomicStore(std::uint32_t ptrId, std::uint32_t valueId);
@@ -3279,6 +3283,72 @@ bool Interpreter::storeImageScalarRaw(const ImageTexelPointer& ptr,
             pw.value[0], pw.internalFormat);
     }
     return true;
+}
+
+// The texel the latest store to this image and coordinate wrote during the
+// draw, as the bytes it puts in the texture; 0 when there is none to read.
+// Within one invocation the order and visibility of its own writes are well
+// defined (GLSL 4.60 section 8.17), so a load after a store to the same texel
+// returns the store. The interpreter collects stores and applies them to the
+// textures when the draw's interpreted stages are done, so until then the
+// texel a load sees is the latest store to it: this invocation's own, else
+// one an invocation that ran before it in the draw made (their relative order
+// is undefined, GL 4.6 section 7.13.1). Formats whose channels are 32-bit
+// words reach the texture word for word, so the stored words are the texel;
+// for the other formats the caller keeps the texel the draw began with.
+std::size_t Interpreter::storedTexelBytes(const SampledImageHandle& handle,
+                                          const SampledTextureSlot& slot,
+                                          const std::int32_t coord[3],
+                                          std::uint8_t (&out)[16]) const
+{
+    if (slot.width == 0 || slot.data.empty()) return 0;
+    std::size_t words = 0;
+    switch (slot.internalFormat) {
+        case 0x8236: case 0x8235: case 0x822E:  // R32UI, R32I, R32F
+            words = 1;
+            break;
+        case 0x823C: case 0x823B: case 0x8230:  // RG32UI, RG32I, RG32F
+            words = 2;
+            break;
+        case 0x8D70: case 0x8D82: case 0x8814:  // RGBA32UI, RGBA32I, RGBA32F
+            words = 4;
+            break;
+        default:
+            return 0;
+    }
+    auto matches = [&](const PendingImageWrite& pw) -> bool {
+        const bool sameImage =
+            (slot.imageUnit != kInvalidImageUnit &&
+             pw.imageUnit != kInvalidImageUnit)
+                ? (pw.imageUnit == slot.imageUnit)
+                : (pw.arrayVarId == handle.arrayVarId &&
+                   pw.elementIdx == handle.elementIdx);
+        return sameImage &&
+               pw.internalFormat == slot.internalFormat &&
+               pw.coord[0] == coord[0] &&
+               pw.coord[1] == coord[1] &&
+               pw.coord[2] == coord[2];
+    };
+    const PendingImageWrite* latest = nullptr;
+    for (auto it = pendingImageWrites_.rbegin();
+         it != pendingImageWrites_.rend(); ++it) {
+        if (matches(*it)) {
+            latest = &*it;
+            break;
+        }
+    }
+    if (latest == nullptr && priorImageWrites_ != nullptr) {
+        for (auto it = priorImageWrites_->rbegin();
+             it != priorImageWrites_->rend(); ++it) {
+            if (matches(*it)) {
+                latest = &*it;
+                break;
+            }
+        }
+    }
+    if (latest == nullptr) return 0;
+    std::memcpy(out, latest->value, words * sizeof(std::uint32_t));
+    return words * sizeof(std::uint32_t);
 }
 
 Value Interpreter::atomicResultValue(std::uint32_t resultTypeId,
@@ -8838,6 +8908,8 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 // emulator pattern).
                 Value coord;
                 std::uint32_t u = 0, v = 0, layer = 0;
+                std::int32_t readCoord[3] = {0, 0, 0};
+                bool readCoordInRange = false;
                 if (tryGetValue(w[3], coord)) {
                     auto pickI = [&](int idx) -> std::int32_t {
                         if (idx >= coord.componentCount()) return 0;
@@ -8871,6 +8943,13 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                         static_cast<std::uint32_t>(il) < addressableLayers) {
                         layer = static_cast<std::uint32_t>(il);
                     }
+                    readCoord[0] = iu;
+                    readCoord[1] = iv;
+                    readCoord[2] = il;
+                    readCoordInRange =
+                        iu == static_cast<std::int32_t>(u) &&
+                        iv == static_cast<std::int32_t>(v) &&
+                        il == static_cast<std::int32_t>(layer);
                 }
                 if (std::getenv("APPGL_TRACE_GS_EMUL_TEX")) {
                     std::fprintf(stderr,
@@ -8896,11 +8975,26 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                     static_cast<std::size_t>(layer) * bpi +
                     static_cast<std::size_t>(v) * bpr +
                     static_cast<std::size_t>(u) * bytesPerTexel;
-                if (off < slot.data.size()) {
+                // A load returns what a store made before it in this draw
+                // wrote (storedTexelBytes); otherwise the texel as the
+                // texture held it when the draw began.
+                std::uint8_t storedTexel[16] = {};
+                const std::size_t storedBytes = readCoordInRange
+                    ? storedTexelBytes(h, slot, readCoord, storedTexel) : 0;
+                const std::uint8_t* texelSrc = nullptr;
+                std::size_t texelAvail = 0;
+                if (storedBytes != 0) {
+                    texelSrc = storedTexel;
+                    texelAvail = storedBytes;
+                } else if (off < slot.data.size()) {
+                    texelSrc = slot.data.data() + off;
+                    texelAvail = slot.data.size() - off;
+                }
+                if (texelSrc != nullptr) {
                     std::uint32_t raw = 0;
-                    const std::uint8_t* p = slot.data.data() + off;
+                    const std::uint8_t* p = texelSrc;
                     auto have = [&](std::size_t bytes) -> bool {
-                        return off + bytes <= slot.data.size();
+                        return bytes <= texelAvail;
                     };
                     if (have(4)) {
                         std::memcpy(&raw, p, 4);
@@ -9547,6 +9641,18 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                     }
                 }
                 pendingImageWrites_.push_back(pw);
+                {
+                    // An atomic on this texel later in the invocation reads
+                    // this store, not a value an earlier atomic cached.
+                    ImageTexelKey written;
+                    written.imageUnit = pw.imageUnit;
+                    written.arrayVarId = pw.arrayVarId;
+                    written.elementIdx = pw.elementIdx;
+                    written.coord[0] = pw.coord[0];
+                    written.coord[1] = pw.coord[1];
+                    written.coord[2] = pw.coord[2];
+                    imageAtomicRawOverrides_.erase(written);
+                }
                 if (std::getenv("APPGL_TRACE_GS_EMUL_TEX")) {
                     std::fprintf(stderr,
                         "[GS-img] write: var=%u elem=%u coord=(%d,%d,%d) "
