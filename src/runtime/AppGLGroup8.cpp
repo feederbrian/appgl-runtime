@@ -2588,6 +2588,57 @@ extern "C" void APIENTRY glBindVertexArrayAPPLE(GLuint array) {
     ::glBindVertexArray(array);
 }
 
+// GL_ARB_framebuffer_no_attachments' EXT_direct_state_access forms. They
+// operate like FramebufferParameteri and GetFramebufferParameteriv on the
+// framebuffer object named by `framebuffer`, with the extension's own rule
+// for the name: "The error INVALID_VALUE is generated if <framebuffer> is not
+// a name returned by GenFramebuffers. If a framebuffer object named
+// <framebuffer> does not yet exist, it will be created." The core
+// NamedFramebufferParameteri raises INVALID_OPERATION for a name that is not
+// an existing framebuffer object, which is why these are not generated alias
+// forwarders. A reserved name is created as a first BindFramebuffer would
+// create it; zero keeps the core reading (the default framebuffer).
+static bool extDirectStateAccessFramebufferName(GLContext* context,
+                                                GLuint framebuffer,
+                                                const char* command) {
+    if (framebuffer == 0) {
+        return true;
+    }
+    GLFramebufferObject* object =
+        context->objects().framebuffers().get(framebuffer);
+    if (object == nullptr) {
+        context->pushError(GL_INVALID_VALUE, command,
+                           "framebuffer is not a name returned by GenFramebuffers");
+        return false;
+    }
+    object->instantiated = true;
+    return true;
+}
+
+extern "C" void APIENTRY glNamedFramebufferParameteriEXT(GLuint framebuffer,
+                                                         GLenum pname,
+                                                         GLint param) {
+    auto* context = currentContextOrNull();
+    if (context == nullptr) return;
+    if (!extDirectStateAccessFramebufferName(
+            context, framebuffer, "glNamedFramebufferParameteriEXT")) {
+        return;
+    }
+    ::glNamedFramebufferParameteri(framebuffer, pname, param);
+}
+
+extern "C" void APIENTRY glGetNamedFramebufferParameterivEXT(GLuint framebuffer,
+                                                             GLenum pname,
+                                                             GLint* params) {
+    auto* context = currentContextOrNull();
+    if (context == nullptr) return;
+    if (!extDirectStateAccessFramebufferName(
+            context, framebuffer, "glGetNamedFramebufferParameterivEXT")) {
+        return;
+    }
+    ::glGetNamedFramebufferParameteriv(framebuffer, pname, params);
+}
+
 // GL_NV_copy_image: the core image copy under NV_copy_image's format rule.
 // The source and destination internal formats must be identical;
 // ARB_copy_image, which promoted the command, relaxed that to formats of

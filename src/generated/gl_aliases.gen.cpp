@@ -844,10 +844,6 @@ extern "C" void APIENTRY glGetNamedFramebufferAttachmentParameterivEXT(GLuint fr
     ::glGetNamedFramebufferAttachmentParameteriv(framebuffer, attachment, pname, params);
 }
 
-extern "C" void APIENTRY glGetNamedFramebufferParameterivEXT(GLuint framebuffer, GLenum pname, GLint *param) {
-    ::glGetNamedFramebufferParameteriv(framebuffer, pname, param);
-}
-
 extern "C" void APIENTRY glGetNamedRenderbufferParameterivEXT(GLuint renderbuffer, GLenum pname, GLint *params) {
     ::glGetNamedRenderbufferParameteriv(renderbuffer, pname, params);
 }
@@ -1298,10 +1294,6 @@ extern "C" void APIENTRY glNamedBufferSubDataEXT(GLuint buffer, GLintptr offset,
 
 extern "C" void APIENTRY glNamedCopyBufferSubDataEXT(GLuint readBuffer, GLuint writeBuffer, GLintptr readOffset, GLintptr writeOffset, GLsizeiptr size) {
     ::glCopyNamedBufferSubData(readBuffer, writeBuffer, readOffset, writeOffset, size);
-}
-
-extern "C" void APIENTRY glNamedFramebufferParameteriEXT(GLuint framebuffer, GLenum pname, GLint param) {
-    ::glNamedFramebufferParameteri(framebuffer, pname, param);
 }
 
 extern "C" void APIENTRY glNamedFramebufferRenderbufferEXT(GLuint framebuffer, GLenum attachment, GLenum renderbuffertarget, GLuint renderbuffer) {

@@ -74,9 +74,7 @@ EXTRA_ALIASES = [
     ("glFramebufferReadBufferEXT", "glNamedFramebufferReadBuffer"),
     ("glGetFramebufferParameterivEXT", "glGetNamedFramebufferParameteriv"),
     ("glGetNamedFramebufferAttachmentParameterivEXT", "glGetNamedFramebufferAttachmentParameteriv"),
-    ("glGetNamedFramebufferParameterivEXT", "glGetNamedFramebufferParameteriv"),
     ("glGetNamedRenderbufferParameterivEXT", "glGetNamedRenderbufferParameteriv"),
-    ("glNamedFramebufferParameteriEXT", "glNamedFramebufferParameteri"),
     ("glNamedFramebufferRenderbufferEXT", "glNamedFramebufferRenderbuffer"),
     ("glNamedFramebufferTextureEXT", "glNamedFramebufferTexture"),
     ("glNamedFramebufferTextureLayerEXT", "glNamedFramebufferTextureLayer"),
@@ -194,6 +192,15 @@ MANUAL_EXTENSION_COMMANDS = [
      "GLenum type, GLuint object, GLsizei length, const GLchar *label"),
     ("glGetObjectLabelEXT", "void",
      "GLenum type, GLuint object, GLsizei bufSize, GLsizei *length, GLchar *label"),
+    # GL_ARB_framebuffer_no_attachments' EXT_direct_state_access forms,
+    # hand-written in src/runtime/AppGLGroup8.cpp. NOT plain aliases of the
+    # core named commands: a name GenFramebuffers did not return is
+    # INVALID_VALUE (core: INVALID_OPERATION), and a name it returned that
+    # was never bound is created on first use.
+    ("glNamedFramebufferParameteriEXT", "void",
+     "GLuint framebuffer, GLenum pname, GLint param"),
+    ("glGetNamedFramebufferParameterivEXT", "void",
+     "GLuint framebuffer, GLenum pname, GLint *params"),
     # GL_EXT_direct_state_access named texture and multitexture
     # compatibility entry points. These need target-aware named-texture
     # binding, per-texture-unit fixed-function state, and display-list
