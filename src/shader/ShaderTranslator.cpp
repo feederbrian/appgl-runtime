@@ -12396,15 +12396,75 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             // would seed on top of an explicitly-located array or matrix.
             std::uint32_t nextLoc = 0;
             bool anyExplicit = false;
+            // A block one of whose members has its own location qualifier is
+            // placed by its members (GLSL 4.60 section 4.4.1: the member's
+            // qualifier overrides the block's and the following members
+            // continue from it). The front end then gives every member a
+            // Location and drops the block's own, so the variable carries no
+            // Location of its own while its members occupy theirs. Reports the
+            // first location past those members; false when no member has one.
+            auto memberPlacedEnd = [&compiler](const auto& v,
+                                               std::uint32_t& end) -> bool {
+                const spirv_cross::SPIRType& block =
+                    compiler.get_type(v.base_type_id);
+                if (block.basetype != spirv_cross::SPIRType::Struct) {
+                    return false;
+                }
+                bool placed = false;
+                std::uint32_t last = 0;
+                const std::uint32_t memberCount =
+                    static_cast<std::uint32_t>(block.member_types.size());
+                for (std::uint32_t m = 0; m < memberCount; ++m) {
+                    if (!compiler.has_member_decoration(
+                            v.base_type_id, m, spv::DecorationLocation)) {
+                        continue;
+                    }
+                    const std::uint32_t memberEnd =
+                        compiler.get_member_decoration(
+                            v.base_type_id, m, spv::DecorationLocation) +
+                        LocationSpan::of(
+                            compiler, compiler.get_type(block.member_types[m]));
+                    if (!placed || memberEnd > last) {
+                        last = memberEnd;
+                    }
+                    placed = true;
+                }
+                if (!placed) {
+                    return false;
+                }
+                // The further elements of an array of such blocks follow the
+                // first one.
+                const spirv_cross::SPIRType& type = compiler.get_type(v.type_id);
+                std::uint32_t elements = 1u;
+                for (std::size_t d = 0; d < type.array.size(); ++d) {
+                    const bool literal = d < type.array_size_literal.size()
+                        ? type.array_size_literal[d]
+                        : true;
+                    if (literal && type.array[d] > 0) {
+                        elements *= static_cast<std::uint32_t>(type.array[d]);
+                    }
+                }
+                end = last + (elements - 1u) * LocationSpan::of(compiler, block);
+                return true;
+            };
             for (auto& v : vars) {
+                std::uint32_t end = 0;
+                bool placed = false;
                 if (compiler.has_decoration(v.id, spv::DecorationLocation)) {
                     auto loc = compiler.get_decoration(v.id, spv::DecorationLocation);
-                    const std::uint32_t end =
-                        loc + LocationSpan::of(compiler, compiler.get_type(v.type_id));
-                    if (!anyExplicit || end > nextLoc) {
-                        nextLoc = end;
-                        anyExplicit = true;
+                    end = loc + LocationSpan::of(compiler, compiler.get_type(v.type_id));
+                    placed = true;
+                }
+                std::uint32_t membersEnd = 0;
+                if (memberPlacedEnd(v, membersEnd)) {
+                    if (!placed || membersEnd > end) {
+                        end = membersEnd;
                     }
+                    placed = true;
+                }
+                if (placed && (!anyExplicit || end > nextLoc)) {
+                    nextLoc = end;
+                    anyExplicit = true;
                 }
             }
             // Collect vars that still need a Location, sorted by the
@@ -12419,6 +12479,13 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             std::vector<Pending> pending;
             for (auto& v : vars) {
                 if (compiler.has_decoration(v.id, spv::DecorationLocation)) {
+                    continue;
+                }
+                // Placed by its members (above): the backend takes each
+                // member's own location, and a location given to the block
+                // would only push the variables numbered after it.
+                std::uint32_t membersEnd = 0;
+                if (memberPlacedEnd(v, membersEnd)) {
                     continue;
                 }
                 Pending p;
