@@ -642,7 +642,11 @@ bool runVsForVertex(
     // buffer map set". Default nullptr keeps every other caller as before.
     const TesSsboMap* ssboMap = nullptr,
     // F58-c-3: Locations of outVaryingNames (blank names resolve by location).
-    const std::vector<std::uint32_t>* outVaryingLocations = nullptr);
+    const std::vector<std::uint32_t>* outVaryingLocations = nullptr,
+    // The draw's base instance. An instanced attribute array transfers
+    // element floor(instanceID / divisor) + baseInstance, while the shader
+    // reads instanceID as gl_InstanceID (GL 4.6 section 10.4).
+    GLuint baseInstance = 0);
 
 // Run a single TES invocation on CPU for the vertex whose tess-space
 // barycentric / parametric coord is `tessCoord`. Exposed so the tess-

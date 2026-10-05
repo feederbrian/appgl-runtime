@@ -13677,9 +13677,16 @@ std::vector<VsAttribFetchSource> buildVsAttribFetchSources(
     return sources;
 }
 
+// `instanceIdx` is the instance the vertex shader reads as gl_InstanceID,
+// counted from zero within the draw, and `baseInstance` the draw's base
+// instance. GL 4.6 section 10.4 (DrawArraysOneInstance,
+// DrawElementsOneInstance): an instanced array transfers element
+// floor(instance / divisor) + baseinstance, while gl_InstanceID reads the
+// instance alone.
 Value readVertexAttribFromSource(const VsAttribFetchSource& src,
                                  std::size_t vertexIdx,
-                                 std::int32_t instanceIdx)
+                                 std::int32_t instanceIdx,
+                                 GLuint baseInstance)
 {
     if (!src.enabled) return src.immediate;
 
@@ -13687,7 +13694,8 @@ Value readVertexAttribFromSource(const VsAttribFetchSource& src,
     if (src.data == nullptr || src.attrBytes == 0) return v;
     const std::size_t fetchIdx = src.divisor > 0
         ? (static_cast<std::size_t>(std::max<std::int32_t>(instanceIdx, 0)) /
-           static_cast<std::size_t>(src.divisor))
+           static_cast<std::size_t>(src.divisor) +
+           static_cast<std::size_t>(baseInstance))
         : vertexIdx;
     const std::size_t byteOffset = src.baseOffset + src.stride * fetchIdx;
     if (byteOffset > src.dataSize || src.attrBytes > src.dataSize - byteOffset) {
@@ -14501,9 +14509,6 @@ EmulatedDraw emulateVsOnlyDrawForTf(
             const std::size_t vertexOrdinal = ordinal - instanceOrdinal * countSize;
             const std::int32_t glInstanceID =
                 static_cast<std::int32_t>(instanceOrdinal);
-            const std::int32_t attribInstanceID =
-                static_cast<std::int32_t>(
-                    instanceOrdinal + static_cast<std::size_t>(baseInstance));
             // Sprint 7 #9 (CKPT65) — drawElements indexes via
             // elementIndices[vi]; drawArrays uses sequential first+vi.
             const std::size_t vboSlot = (elementIndices != nullptr)
@@ -14516,7 +14521,8 @@ EmulatedDraw emulateVsOnlyDrawForTf(
             outVertex.position[3] = 1.0f;
             vsAttribs.clear();
             for (const auto& src : vsAttribSources) {
-                Value v = readVertexAttribFromSource(src, vboSlot, attribInstanceID);
+                Value v = readVertexAttribFromSource(src, vboSlot, glInstanceID,
+                                                     baseInstance);
                 if (v.kind != Value::Kind::Invalid) {
                     vsAttribs[src.location] = v;
                 }
@@ -14743,7 +14749,6 @@ bool emulateVsCullPrepass(
         std::string vsDiag;
         for (GLsizei instanceIdx = 0; instanceIdx < effectiveInstances; ++instanceIdx) {
             const std::int32_t glInstanceID = instanceIdx;
-            (void)baseInstance;
             for (GLsizei vi = 0; vi < count; ++vi) {
                 const std::size_t vboSlot = (elementIndices != nullptr)
                     ? static_cast<std::size_t>(elementIndices[vi])
@@ -14760,7 +14765,9 @@ bool emulateVsCullPrepass(
                         program.vertexSpirv.size(),
                         program, vao, objects, vboSlot, glInstanceID,
                         emptyNames, emptyWidths, outV, &vsDiag,
-                        nullptr, nullptr, nullptr)) {
+                        nullptr, nullptr, nullptr,
+                        /*pendingImageWrites=*/nullptr, /*ssboMap=*/nullptr,
+                        /*outVaryingLocations=*/nullptr, baseInstance)) {
                     if (diagnostic) *diagnostic =
                         "emulateVsCullPrepass: VS-pre-pass: " + vsDiag;
                     return false;
@@ -15389,9 +15396,8 @@ EmulatedDraw emulateGeometryDraw(
         ? 1 : std::max<GLsizei>(1, instanceCount);
     for (GLsizei instanceIdx = 0; instanceIdx < effectiveInstances; ++instanceIdx) {
         const std::int32_t glInstanceID = static_cast<std::int32_t>(instanceIdx);
-        const std::int32_t shaderInstanceID = glInstanceID +
-            static_cast<std::int32_t>(baseInstance);
-        // gl_InstanceID = instanceIdx per spec; baseInstance affects VBO fetch.
+        // gl_InstanceID = instanceIdx per spec; baseInstance offsets the
+        // element an instanced array transfers (readVertexAttribFromSource).
 
         // Per-instance VS pre-pass. Results live in a local vector
         // and flow into the per-primitive GS run for THIS instance.
@@ -15449,7 +15455,7 @@ EmulatedDraw emulateGeometryDraw(
                 vsAttribs.clear();
                 for (const auto& src : vsAttribSources) {
                     Value v = readVertexAttribFromSource(
-                        src, vboSlot, shaderInstanceID);
+                        src, vboSlot, glInstanceID, baseInstance);
                     if (v.kind != Value::Kind::Invalid) {
                         vsAttribs[src.location] = v;
                     }
@@ -17118,7 +17124,8 @@ bool runVsForVertex(
     const Interpreter::UniformBufferMap* uniformBuffers,
     std::vector<PendingImageWrite>* pendingImageWrites,
     const TesSsboMap* ssboMap,
-    const std::vector<std::uint32_t>* outVaryingLocations)
+    const std::vector<std::uint32_t>* outVaryingLocations,
+    GLuint baseInstance)
 {
     if (vsSpirv == nullptr || vsWordCount < 5) {
         if (diagnostic) *diagnostic = "runVsForVertex: empty SPIR-V";
@@ -17155,7 +17162,7 @@ bool runVsForVertex(
         buildVsAttribFetchSources(vao, mutableObjects);
     for (const auto& src : vsAttribSources) {
         // Disabled attributes still feed the VS from current generic state.
-        Value v = readVertexAttribFromSource(src, vboSlot, instanceID);
+        Value v = readVertexAttribFromSource(src, vboSlot, instanceID, baseInstance);
         if (v.kind != Value::Kind::Invalid) {
             vsAttribs[src.location] = v;
         }

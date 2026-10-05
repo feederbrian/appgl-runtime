@@ -2785,8 +2785,11 @@ EmulatedDraw emulateTessellationDraw(
         for (std::size_t p = 0; p < numPatches; ++p) {
             const std::size_t localPatch = localPatchIndex(p);
             const std::size_t patchBase = localPatch * static_cast<std::size_t>(patchVertices);
+            // gl_InstanceID counts the draw's instances from zero; the base
+            // instance only offsets the element an instanced array transfers
+            // (GL 4.6 section 10.4).
             const std::int32_t instanceID =
-                static_cast<std::int32_t>(baseInstance + patchInstanceIndex(p));
+                static_cast<std::int32_t>(patchInstanceIndex(p));
             for (GLint pv = 0; pv < patchVertices; ++pv) {
                 // Phase 3f-16: pick the VBO slot based on the draw
                 // entry. drawArrays: (first + patchBase + pv).
@@ -2810,7 +2813,8 @@ EmulatedDraw emulateTessellationDraw(
                     patchInputs[p][static_cast<std::size_t>(pv)], &vsDiag,
                     vsSampledTextures, vsStorageImages, tessUboMapPtr,
                     &d.pendingImageWrites, vsAtomicCounterMapPtr,
-                    /*outVaryingLocations=*/&crossStageVsToTcsLocations);
+                    /*outVaryingLocations=*/&crossStageVsToTcsLocations,
+                    baseInstance);
                 if (!vsOk) {
                     ++vsFailures;
                     auto& pos = patchInputs[p][static_cast<std::size_t>(pv)].position;
