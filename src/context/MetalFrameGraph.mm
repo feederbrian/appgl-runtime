@@ -26198,9 +26198,8 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         // Cross's default `shader_output_buffer_index`).
         [enc setBuffer:outBuf offset:0 atIndex:28];
         if (uniformBytes != nullptr && uniformLength > 0) {
-            [enc setBytes:uniformBytes
-                   length:uniformLength
-                  atIndex:16];
+            setComputeBytesOrCopy(enc, lease, uniformBytes,
+                                  static_cast<NSUInteger>(uniformLength), 16);
         }
         // Sprint 16 Day 1 (CKPT209) — Phase 3b Component E:
         // SPIRV-Cross's vertex_for_tessellation MSL emit declares
@@ -27025,9 +27024,10 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             if (info.tessVertexAsComputeUniformData != nullptr &&
                 info.tessVertexAsComputeUniformSize > 0 &&
                 !vsUniformUsesArgBuf) {
-                [vsEnc setBytes:info.tessVertexAsComputeUniformData
-                         length:info.tessVertexAsComputeUniformSize
-                        atIndex:16];
+                setComputeBytesOrCopy(vsEnc, vsLease,
+                                      info.tessVertexAsComputeUniformData,
+                                      info.tessVertexAsComputeUniformSize,
+                                      16);
             }
             bindComputeTextures(vsEnc, info.tessVertexAsComputeTextures);
             // T4I [metal-tess-TF]: bind VAO vertex buffers for VS
@@ -27136,9 +27136,9 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         if (info.tessControlUniformData != nullptr &&
             info.tessControlUniformSize > 0 &&
             !tcsUniformUsesArgBuf) {
-            [cenc setBytes:info.tessControlUniformData
-                    length:info.tessControlUniformSize
-                   atIndex:16];
+            setComputeBytesOrCopy(cenc, computeLease,
+                                  info.tessControlUniformData,
+                                  info.tessControlUniformSize, 16);
         }
         bindComputeTextures(cenc, info.tessControlTextures);
         if (isPhase3) {
@@ -27812,9 +27812,10 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                     [tesEnc setComputePipelineState:tesComputePSO];
                     if (info.tessEvalAsComputeUniformData != nullptr &&
                         info.tessEvalAsComputeUniformSize > 0) {
-                        [tesEnc setBytes:info.tessEvalAsComputeUniformData
-                                  length:info.tessEvalAsComputeUniformSize
-                                 atIndex:16];
+                        setComputeBytesOrCopy(
+                            tesEnc, tesLease,
+                            info.tessEvalAsComputeUniformData,
+                            info.tessEvalAsComputeUniformSize, 16);
                     }
                     bindComputeTextures(tesEnc, info.tessEvalTextures);
                     // TES-compute output buffer (spvOut at buffer 28).
@@ -28361,9 +28362,9 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         }
         if (info.fragmentUniformData != nullptr &&
             info.fragmentUniformSize > 0) {
-            [enc setFragmentBytes:info.fragmentUniformData
-                            length:info.fragmentUniformSize
-                           atIndex:16];
+            setFragmentBytesOrCopy(enc, currentCommandBufferLease,
+                                   info.fragmentUniformData,
+                                   info.fragmentUniformSize, 16);
         }
 
         // Depth/stencil state. Sprint 7 Phase 1 #11 (CKPT57) widened
@@ -28423,9 +28424,9 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         bindFragmentTextures(enc, info.fragmentTextures);
         if (info.tessEvalRenderUniformData != nullptr &&
             info.tessEvalRenderUniformSize > 0) {
-            [enc setVertexBytes:info.tessEvalRenderUniformData
-                         length:info.tessEvalRenderUniformSize
-                        atIndex:16];
+            setVertexBytesOrCopy(enc, currentCommandBufferLease,
+                                 info.tessEvalRenderUniformData,
+                                 info.tessEvalRenderUniformSize, 16);
         }
         [enc setTessellationFactorBuffer:hwFactorBuf offset:0 instanceStride:0];
         if (isPhase3) {
@@ -28614,9 +28615,9 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                 [vsEnc setComputePipelineState:vsPSO];
                 [vsEnc setBuffer:vsOutBuf offset:0 atIndex:28];
                 if (info.vsUniformData != nullptr && info.vsUniformSize > 0) {
-                    [vsEnc setBytes:info.vsUniformData
-                             length:info.vsUniformSize
-                            atIndex:16];
+                    setComputeBytesOrCopy(vsEnc, vsLease,
+                                          info.vsUniformData,
+                                          info.vsUniformSize, 16);
                 }
                 for (const auto& binding : info.vertexComputeBufferBindings) {
                     if (binding.metalBuffer == nullptr) {
@@ -28845,14 +28846,12 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         [renc setRenderPipelineState:meshPSO];
         [renc setMeshBuffer:vsOutBuf offset:0 atIndex:22];
         if (info.meshUniformData != nullptr && info.meshUniformSize > 0) {
-            [renc setMeshBytes:info.meshUniformData
-                        length:info.meshUniformSize
-                       atIndex:16];
+            setMeshBytesOrCopy(renc, renderLease, info.meshUniformData,
+                               info.meshUniformSize, 16);
         }
         if (info.fsUniformData != nullptr && info.fsUniformSize > 0) {
-            [renc setFragmentBytes:info.fsUniformData
-                            length:info.fsUniformSize
-                           atIndex:16];
+            setFragmentBytesOrCopy(renc, renderLease, info.fsUniformData,
+                                   info.fsUniformSize, 16);
         }
         if (info.fragmentNeedsFragCoordParams) {
             id<MTLTexture> colorTex =
@@ -29404,9 +29403,9 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             // convention used by drawArrays/drawElements). Lets compute
             // shaders see bare `uniform vec4 u0;` updates via glUniform4fv.
             if (info.computeUniformData != nullptr && info.computeUniformSize > 0) {
-                [enc setBytes:info.computeUniformData
-                       length:info.computeUniformSize
-                      atIndex:16];
+                setComputeBytesOrCopy(enc, computeLease,
+                                      info.computeUniformData,
+                                      info.computeUniformSize, 16);
             }
             for (const auto& bb : info.buffers) {
                 id<MTLBuffer> buf = (__bridge id<MTLBuffer>)bb.metalBuffer;
@@ -33452,6 +33451,84 @@ private:
                                                      options:MTLResourceStorageModeShared];
         currentCommandBufferLease.adoptRetainedObject(fallback);
         return { fallback, 0 };
+    }
+
+    // Uniform data above kMetalInlineBytesLimit on an encoder other than
+    // the serial draw encoder: a buffer holding the bytes, which the command
+    // buffer of `lease` keeps until it completes. The length is rounded up
+    // to 256 bytes with the tail zeroed. Nil when the data fits inline or
+    // no copy could be made; the caller then passes the bytes inline as
+    // before.
+    id<MTLBuffer> copyAboveInlineLimit(const void* data,
+                                       NSUInteger length,
+                                       MetalCommandBufferLease& lease) {
+        if (data == nullptr || length <= kMetalInlineBytesLimit ||
+            device == nil || !lease) {
+            return nil;
+        }
+        const NSUInteger capacity = (length + 255u) & ~NSUInteger(255u);
+        id<MTLBuffer> copy =
+            [device newBufferWithLength:capacity
+                                options:MTLResourceStorageModeShared];
+        if (copy == nil) {
+            return nil;
+        }
+        auto* contents = static_cast<std::uint8_t*>([copy contents]);
+        std::memcpy(contents, data, static_cast<std::size_t>(length));
+        if (capacity > length) {
+            std::memset(contents + length, 0,
+                        static_cast<std::size_t>(capacity - length));
+        }
+        lease.adoptRetainedObject(copy);
+        return copy;
+    }
+
+    void setComputeBytesOrCopy(id<MTLComputeCommandEncoder> encoder,
+                               MetalCommandBufferLease& lease,
+                               const void* data,
+                               NSUInteger length,
+                               NSUInteger index) {
+        if (id<MTLBuffer> copy = copyAboveInlineLimit(data, length, lease)) {
+            [encoder setBuffer:copy offset:0 atIndex:index];
+            return;
+        }
+        [encoder setBytes:data length:length atIndex:index];
+    }
+
+    void setVertexBytesOrCopy(id<MTLRenderCommandEncoder> encoder,
+                              MetalCommandBufferLease& lease,
+                              const void* data,
+                              NSUInteger length,
+                              NSUInteger index) {
+        if (id<MTLBuffer> copy = copyAboveInlineLimit(data, length, lease)) {
+            [encoder setVertexBuffer:copy offset:0 atIndex:index];
+            return;
+        }
+        [encoder setVertexBytes:data length:length atIndex:index];
+    }
+
+    void setFragmentBytesOrCopy(id<MTLRenderCommandEncoder> encoder,
+                                MetalCommandBufferLease& lease,
+                                const void* data,
+                                NSUInteger length,
+                                NSUInteger index) {
+        if (id<MTLBuffer> copy = copyAboveInlineLimit(data, length, lease)) {
+            [encoder setFragmentBuffer:copy offset:0 atIndex:index];
+            return;
+        }
+        [encoder setFragmentBytes:data length:length atIndex:index];
+    }
+
+    void setMeshBytesOrCopy(id<MTLRenderCommandEncoder> encoder,
+                            MetalCommandBufferLease& lease,
+                            const void* data,
+                            NSUInteger length,
+                            NSUInteger index) {
+        if (id<MTLBuffer> copy = copyAboveInlineLimit(data, length, lease)) {
+            [encoder setMeshBuffer:copy offset:0 atIndex:index];
+            return;
+        }
+        [encoder setMeshBytes:data length:length atIndex:index];
     }
 
     // OPT-8: Acquire the current ring buffer slot, blocking if all slots
