@@ -3042,6 +3042,19 @@ static void APIENTRY glGetActiveUniformBlockiv(GLuint program, GLuint uniformBlo
         case GL_UNIFORM_BLOCK_REFERENCED_BY_COMPUTE_SHADER:
             *params = (block.referencedBy & 0x20) ? GL_TRUE : GL_FALSE;
             break;
+        // GL_EXT_mesh_shader: 0x40 task, 0x80 mesh, while those stages are
+        // available.
+        case GL_UNIFORM_BLOCK_REFERENCED_BY_TASK_SHADER_EXT:
+        case GL_UNIFORM_BLOCK_REFERENCED_BY_MESH_SHADER_EXT:
+            if (!context->capabilities().meshShaderStagesAvailable()) {
+                context->pushError(GL_INVALID_ENUM);
+                break;
+            }
+            *params = (block.referencedBy &
+                       (pname == GL_UNIFORM_BLOCK_REFERENCED_BY_TASK_SHADER_EXT
+                            ? 0x40u : 0x80u))
+                ? GL_TRUE : GL_FALSE;
+            break;
         default:
             context->pushError(GL_INVALID_ENUM);
             break;

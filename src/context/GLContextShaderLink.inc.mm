@@ -2545,6 +2545,8 @@ bool GLContext::linkProgram(GLuint program) {
     GLShaderObject* tessEvalShader = nullptr;
     GLShaderObject* taskStageShader = nullptr;
     GLShaderObject* meshStageShader = nullptr;
+    std::vector<GLShaderObject*> taskShaderObjects;
+    std::vector<GLShaderObject*> meshShaderObjects;
     int shaderCount = 0;
     int computeShaderCount = 0;
     std::vector<GLShaderObject*> attachedShaderObjects;
@@ -2636,10 +2638,12 @@ bool GLContext::linkProgram(GLuint program) {
                 break;
             case GL_TASK_SHADER_EXT:
                 taskStageShader = shaderObject;
+                taskShaderObjects.push_back(shaderObject);
                 programObject->linkedStageBits |= GL_TASK_SHADER_BIT_EXT;
                 break;
             case GL_MESH_SHADER_EXT:
                 meshStageShader = shaderObject;
+                meshShaderObjects.push_back(shaderObject);
                 programObject->linkedStageBits |= GL_MESH_SHADER_BIT_EXT;
                 break;
             default: break;
@@ -2694,33 +2698,89 @@ bool GLContext::linkProgram(GLuint program) {
     // GL_EXT_mesh_shader, section 7.3: a program cannot mix task or mesh
     // stages with vertex, tessellation or geometry stages, and a task stage
     // without a mesh stage links only into a separable program. A compute
-    // stage links only alone (GL 4.6, section 7.3). The translation of task
-    // and mesh stages to Metal object and mesh functions is not part of the
-    // link yet, so every other program that holds a task or mesh stage is
-    // refused too, with that reason. Task and mesh shaders exist only while
-    // the stages are available (createShader).
+    // stage links only alone (GL 4.6, section 7.3). Task and mesh shaders
+    // exist only while the stages are available (createShader).
+    //
+    // What the link of these programs does not take yet is refused here as
+    // well, each with its reason, so that no program links that the
+    // mesh-tasks draw path cannot draw: a separable program (program
+    // pipelines do not take the task and mesh stages yet), a task or mesh
+    // shader loaded from a SPIR-V binary, and image uniforms, atomic counters
+    // or subroutines in any stage of such a program (the draw path binds none
+    // of them for it yet). Every other such program links below
+    // (ProgramKind::MeshPipeline).
     if (taskStageShader != nullptr || meshStageShader != nullptr) {
+        std::string meshLinkRefusal;
         if (vertexShader != nullptr || tessControlShader != nullptr ||
             tessEvalShader != nullptr || geometryShader != nullptr) {
-            programObject->linkLog =
+            meshLinkRefusal =
                 "a program cannot combine task or mesh shaders with vertex, "
                 "tessellation or geometry shaders";
         } else if (taskStageShader != nullptr && meshStageShader == nullptr &&
                    !programObject->separable) {
-            programObject->linkLog =
+            meshLinkRefusal =
                 "a task shader needs a mesh shader unless the program is separable";
         } else if (computeShader != nullptr) {
-            programObject->linkLog =
+            meshLinkRefusal =
                 "a program cannot combine a compute shader with other shader stages";
+        } else if (programObject->separable) {
+            meshLinkRefusal =
+                "separable programs with task or mesh shaders are not linked yet: "
+                "program pipelines do not take these stages yet";
         } else {
-            programObject->linkLog =
-                "programs with task or mesh shaders are not linked yet";
+            auto declaresSubroutine = [](const std::string& source) {
+                const std::string clean = stripGlslCommentsForAppglValidation(source);
+                std::size_t at = 0;
+                while ((at = clean.find("subroutine", at)) != std::string::npos) {
+                    if (tokenAt(clean, at, "subroutine")) {
+                        return true;
+                    }
+                    at += 10;
+                }
+                return false;
+            };
+            for (const GLShaderObject* unit : attachedShaderObjects) {
+                if (unit == nullptr) {
+                    continue;
+                }
+                const char* unitStage =
+                    unit->stage == GL_TASK_SHADER_EXT ? "task"
+                    : unit->stage == GL_MESH_SHADER_EXT ? "mesh" : "fragment";
+                if (unit->isSpirvBinary && unit->stage != GL_FRAGMENT_SHADER) {
+                    meshLinkRefusal = std::string(unitStage) +
+                        " shaders loaded from SPIR-V binaries are not linked yet";
+                    break;
+                }
+                for (const auto& decl : unit->declaredUniforms) {
+                    if (isImageUniformType(decl.type)) {
+                        meshLinkRefusal = std::string("image uniforms in the ") + unitStage +
+                            " stage of a program with a mesh shader are not linked yet";
+                    } else if (decl.type == GL_UNSIGNED_INT_ATOMIC_COUNTER) {
+                        meshLinkRefusal = std::string("atomic counters in the ") + unitStage +
+                            " stage of a program with a mesh shader are not linked yet";
+                    }
+                    if (!meshLinkRefusal.empty()) {
+                        break;
+                    }
+                }
+                if (meshLinkRefusal.empty() && !unit->isSpirvBinary &&
+                    declaresSubroutine(unit->source)) {
+                    meshLinkRefusal = std::string("subroutines in the ") + unitStage +
+                        " stage of a program with a mesh shader are not linked yet";
+                }
+                if (!meshLinkRefusal.empty()) {
+                    break;
+                }
+            }
         }
-        Runtime::shared().recordShaderTranslation({
-            programTag, "link", "", "", "", programObject->linkLog, "", false
-        });
-        restorePriorExecutableForFailedRelink();
-        return false;
+        if (!meshLinkRefusal.empty()) {
+            programObject->linkLog = std::move(meshLinkRefusal);
+            Runtime::shared().recordShaderTranslation({
+                programTag, "link", "", "", "", programObject->linkLog, "", false
+            });
+            restorePriorExecutableForFailedRelink();
+            return false;
+        }
     }
 
     // ARB_geometry_shader4 program parameters are link requests. Compile an
@@ -3577,6 +3637,11 @@ bool GLContext::linkProgram(GLuint program) {
         // stage code is surfaced via the pipeline object when the
         // caller issues a draw.
         Separable,
+        // GL_EXT_mesh_shader: a mesh shader with an optional task shader and
+        // an optional fragment shader. Its stages become Metal object, mesh
+        // and fragment functions, compiled at link; only the mesh-tasks draw
+        // commands draw it.
+        MeshPipeline,
     };
     // Set hasTessellation early — any attached TCS or TES counts, even
     // when the ProgramKind path doesn't specifically handle tess (e.g.
@@ -3674,7 +3739,11 @@ bool GLContext::linkProgram(GLuint program) {
         }
     }
     ProgramKind kind = ProgramKind::Unknown;
-    if (computeShader != nullptr && shaderCount == computeShaderCount) {
+    if (meshStageShader != nullptr) {
+        // Only the combinations the mesh shader rules above let through get
+        // here: a mesh shader with an optional task and fragment shader.
+        kind = ProgramKind::MeshPipeline;
+    } else if (computeShader != nullptr && shaderCount == computeShaderCount) {
         kind = ProgramKind::Compute;
     } else if (vertexShader != nullptr && fragmentShader != nullptr &&
                tessControlShader == nullptr && tessEvalShader == nullptr &&
@@ -7666,6 +7735,10 @@ bool GLContext::linkProgram(GLuint program) {
             case GL_TESS_CONTROL_SHADER:    return kBitTessCtrl;
             case GL_TESS_EVALUATION_SHADER: return kBitTessEval;
             case GL_COMPUTE_SHADER:         return kBitCompute;
+            // GL_EXT_mesh_shader: REFERENCED_BY_TASK_SHADER_EXT and
+            // REFERENCED_BY_MESH_SHADER_EXT.
+            case GL_TASK_SHADER_EXT:        return 0x40;
+            case GL_MESH_SHADER_EXT:        return 0x80;
             default:                        return 0;
         }
     };
@@ -9037,6 +9110,8 @@ bool GLContext::linkProgram(GLuint program) {
     programObject->metalGSMeshFunction = nullptr;
     releaseRetainedMetalObject(programObject->metalGSFragmentFunction);
     programObject->metalGSFragmentFunction = nullptr;
+    releaseMeshPipelineMetalObjects(programObject->meshPipeline);
+    programObject->meshPipeline = GLProgramObject::MeshPipelineExecutable{};
     programObject->geometryEmulated = false;
     programObject->geometryEmulatedTransformFeedbackOnly = false;
     programObject->geometrySpirv.clear();
@@ -9538,7 +9613,11 @@ bool GLContext::linkProgram(GLuint program) {
         !linkSameStageSourceObjects(geometryShaderObjects, GL_GEOMETRY_SHADER,
                                     geometryShader, "geometry") ||
         !linkSameStageSourceObjects(fragmentShaderObjects, GL_FRAGMENT_SHADER,
-                                    fragmentShader, "fragment")) {
+                                    fragmentShader, "fragment") ||
+        !linkSameStageSourceObjects(taskShaderObjects, GL_TASK_SHADER_EXT,
+                                    taskStageShader, "task") ||
+        !linkSameStageSourceObjects(meshShaderObjects, GL_MESH_SHADER_EXT,
+                                    meshStageShader, "mesh")) {
         return false;
     }
 
@@ -10428,10 +10507,296 @@ bool GLContext::linkProgram(GLuint program) {
         return linked;
     };
 
+    // GL_EXT_mesh_shader (ProgramKind::MeshPipeline): translate and compile
+    // the stages of a program linked from a mesh shader, an optional task
+    // shader and an optional fragment shader.
+    //  - The mesh shader is first linked with the fragment shader through the
+    //    front end, so that outputs and inputs without a location qualifier
+    //    take matching locations (GL 4.6, section 7.4.1). A mismatch the
+    //    front end reports as one the specification makes a link error fails
+    //    the link; any other failure of that link leaves each stage its own
+    //    module, as for vertex and fragment shaders.
+    //  - The object (task) and mesh functions take the compute stage's buffer
+    //    slots (makeMeshStageBindingMap); the fragment function the graphics
+    //    ones, as in every other program.
+    //  - The extension's limits on the invocations of a local work group and
+    //    on the payload and shared memory of a work group are checked with
+    //    the sizes the Metal layout gives the variables.
+    //  - A mesh function that reads the work group count takes 16 bytes of
+    //    the payload's storage on this GPU family, and Metal builds such a
+    //    pipeline without a word and then reads the payload wrong. A program
+    //    whose payload does not leave those 16 bytes free under Metal's
+    //    payload limit of 16,384 bytes is refused here instead.
+    //  - The three Metal functions are compiled now: a function Metal refuses
+    //    fails the link with the compiler's message. The render pipeline is
+    //    made at the first draw, when the framebuffer's formats are known.
+    auto linkMeshPipelineStages = [&]() -> bool {
+        auto& mesh = programObject->meshPipeline;
+        auto refuse = [&](const std::string& reason) -> bool {
+            releaseMeshPipelineMetalObjects(mesh);
+            mesh = GLProgramObject::MeshPipelineExecutable{};
+            programObject->fragmentMSL.clear();
+            programObject->fragmentReflection = ShaderReflection{};
+            programObject->linkLog = reason;
+            programObject->linked = false;
+            Runtime::shared().recordShaderTranslation({
+                programTag + "-mesh-pipeline", "mesh",
+                quickHash(meshStageShader != nullptr ? meshStageShader->source
+                                                     : std::string()),
+                linkVertexHash, linkFragmentHash, reason, "", false
+            });
+            return false;
+        };
+        if (meshStageShader == nullptr) {
+            return refuse("a program with a task shader needs a mesh shader");
+        }
+        if (impl_->frameGraph == nullptr) {
+            return refuse("no Metal device to compile the program's mesh pipeline functions");
+        }
+
+        // The modules: the mesh and fragment pair, or each stage's own.
+        const std::uint32_t* meshSpirvData = meshStageShader->spirv.data();
+        std::size_t meshSpirvWords = meshStageShader->spirv.size();
+        const std::uint32_t* fragmentSpirvData =
+            fragmentShader != nullptr ? fragmentShader->spirv.data() : nullptr;
+        std::size_t fragmentSpirvWords =
+            fragmentShader != nullptr ? fragmentShader->spirv.size() : 0;
+        LinkedStagePairSpirv pairedModules;
+        if (fragmentShader != nullptr && fragmentShaderObjects.size() == 1) {
+            auto linkSource = [](const GLShaderObject* unit, GLenum stage) {
+                const CompatShaderRewriteResult rewrite =
+                    rewriteCompatShader(unit->source, stage);
+                std::string source = rewrite.didRewrite ? rewrite.source : unit->source;
+                source = rewriteShaderDrawParametersForSpirv(source, stage);
+                return rewriteUnsizedUniformArrayInitializersForSpirv(source);
+            };
+            std::vector<std::string> meshSources;
+            meshSources.reserve(meshShaderObjects.size());
+            int declaredMeshSourceVersion = 0;
+            for (const GLShaderObject* unit : meshShaderObjects) {
+                const int declared = glslDeclaredSourceVersion(unit->source);
+                declaredMeshSourceVersion = declaredMeshSourceVersion == 0
+                    ? declared : std::min(declaredMeshSourceVersion, declared);
+                meshSources.push_back(linkSource(unit, GL_MESH_SHADER_EXT));
+            }
+            const std::string fragmentSource =
+                linkSource(fragmentShader, GL_FRAGMENT_SHADER);
+            std::string pairLog;
+            pairedModules = translator.compileGLSLStagePair(
+                meshSources, GL_MESH_SHADER_EXT, fragmentSource, 330, &pairLog,
+                declaredMeshSourceVersion);
+            if (!pairedModules.linkSucceeded && !pairedModules.linkLog.empty() &&
+                crossStageLinkLogIsSpecMismatch(pairedModules.linkLog)) {
+                return refuse(pairedModules.linkLog);
+            }
+            if (pairedModules.linkSucceeded && !pairedModules.producerSpirv.empty() &&
+                !pairedModules.fragmentSpirv.empty()) {
+                meshSpirvData = pairedModules.producerSpirv.data();
+                meshSpirvWords = pairedModules.producerSpirv.size();
+                fragmentSpirvData = pairedModules.fragmentSpirv.data();
+                fragmentSpirvWords = pairedModules.fragmentSpirv.size();
+            }
+        }
+        if (fragmentShader != nullptr &&
+            spirvNeedsArgumentBuffers(fragmentSpirvData, fragmentSpirvWords)) {
+            return refuse("a fragment shader with more storage blocks than the direct "
+                          "buffer slots hold is not linked yet in a program with a mesh shader");
+        }
+
+        // The translation.
+        std::string taskMSL;
+        std::string meshMSL;
+        std::string fragmentMSL;
+        ShaderReflection taskReflection;
+        ShaderReflection meshReflection;
+        ShaderReflection fragmentReflection;
+        const BindingMap graphicsBindings = bindings;
+        bindings = makeMeshStageBindingMap();
+        bool translated = true;
+        if (taskStageShader != nullptr) {
+            translated = translateStage("task", taskStageShader->spirv.data(),
+                                        taskStageShader->spirv.size(),
+                                        taskStageShader->source, taskMSL,
+                                        taskReflection);
+        }
+        if (translated) {
+            translated = translateStage("mesh", meshSpirvData, meshSpirvWords,
+                                        meshStageShader->source, meshMSL,
+                                        meshReflection);
+        }
+        bindings = graphicsBindings;
+        if (translated && fragmentShader != nullptr) {
+            translated = translateStage("fragment", fragmentSpirvData,
+                                        fragmentSpirvWords, fragmentShader->source,
+                                        fragmentMSL, fragmentReflection);
+        }
+        if (!translated) {
+            std::string reasons;
+            for (const std::string& failure : stageTranslationFailures) {
+                if (!reasons.empty()) {
+                    reasons += "; ";
+                }
+                reasons += failure;
+            }
+            return refuse("a stage did not translate to the Metal shading language: " +
+                          reasons);
+        }
+
+        // What the modules declare, against the limits.
+        const MeshStageModes meshModes =
+            extractMeshStageModes(meshSpirvData, meshSpirvWords);
+        MeshStageModes taskModes;
+        if (taskStageShader != nullptr) {
+            taskModes = extractMeshStageModes(taskStageShader->spirv.data(),
+                                              taskStageShader->spirv.size());
+        }
+        auto limitOf = [&](GLenum pname, GLint minimum) -> std::uint64_t {
+            GLint value = 0;
+            if (impl_->capabilities != nullptr &&
+                impl_->capabilities->queryInteger(pname, &value) && value > 0) {
+                return static_cast<std::uint64_t>(value);
+            }
+            return static_cast<std::uint64_t>(minimum);
+        };
+        auto invocationsOf = [](const MeshStageModes& modes) -> std::uint64_t {
+            return std::uint64_t{modes.localSizeX} * modes.localSizeY * modes.localSizeZ;
+        };
+        auto overLimit = [&](const char* what, std::uint64_t value, const char* limitName,
+                             std::uint64_t limit) -> std::string {
+            if (value <= limit) {
+                return std::string();
+            }
+            return std::string(what) + " is " + std::to_string(value) + "; " +
+                   limitName + " is " + std::to_string(limit);
+        };
+        std::string overLimitReason;
+        if (taskStageShader != nullptr) {
+            overLimitReason = overLimit(
+                "the task shader's local work group size in invocations",
+                invocationsOf(taskModes), "MAX_TASK_WORK_GROUP_INVOCATIONS_EXT",
+                limitOf(GL_MAX_TASK_WORK_GROUP_INVOCATIONS_EXT, 128));
+            if (overLimitReason.empty()) {
+                overLimitReason = overLimit(
+                    "the task payload in bytes", taskModes.payloadBytes,
+                    "MAX_TASK_PAYLOAD_SIZE_EXT",
+                    limitOf(GL_MAX_TASK_PAYLOAD_SIZE_EXT, 16384));
+            }
+            if (overLimitReason.empty()) {
+                overLimitReason = overLimit(
+                    "the task shader's shared memory in bytes", taskModes.sharedBytes,
+                    "MAX_TASK_SHARED_MEMORY_SIZE_EXT",
+                    limitOf(GL_MAX_TASK_SHARED_MEMORY_SIZE_EXT, 32768));
+            }
+            if (overLimitReason.empty()) {
+                overLimitReason = overLimit(
+                    "the task payload and shared memory in bytes",
+                    taskModes.payloadBytes + taskModes.sharedBytes,
+                    "MAX_TASK_PAYLOAD_AND_SHARED_MEMORY_SIZE_EXT",
+                    limitOf(GL_MAX_TASK_PAYLOAD_AND_SHARED_MEMORY_SIZE_EXT, 32768));
+            }
+        }
+        if (overLimitReason.empty()) {
+            overLimitReason = overLimit(
+                "the mesh shader's local work group size in invocations",
+                invocationsOf(meshModes), "MAX_MESH_WORK_GROUP_INVOCATIONS_EXT",
+                limitOf(GL_MAX_MESH_WORK_GROUP_INVOCATIONS_EXT, 128));
+        }
+        if (overLimitReason.empty()) {
+            overLimitReason = overLimit(
+                "the mesh shader's shared memory in bytes", meshModes.sharedBytes,
+                "MAX_MESH_SHARED_MEMORY_SIZE_EXT",
+                limitOf(GL_MAX_MESH_SHARED_MEMORY_SIZE_EXT, 28672));
+        }
+        if (overLimitReason.empty()) {
+            overLimitReason = overLimit(
+                "the mesh shader's payload and shared memory in bytes",
+                meshModes.payloadBytes + meshModes.sharedBytes,
+                "MAX_MESH_PAYLOAD_AND_SHARED_MEMORY_SIZE_EXT",
+                limitOf(GL_MAX_MESH_PAYLOAD_AND_SHARED_MEMORY_SIZE_EXT, 28672));
+        }
+        if (!overLimitReason.empty()) {
+            return refuse(overLimitReason);
+        }
+        constexpr std::uint64_t kMetalPayloadBytes = 16384;
+        constexpr std::uint64_t kWorkGroupCountPayloadBytes = 16;
+        const bool meshReadsWorkGroupCount =
+            meshMSL.find("[[threadgroups_per_grid]]") != std::string::npos ||
+            meshMSL.find("[[threads_per_grid]]") != std::string::npos;
+        const std::uint64_t payloadStorage =
+            std::max(taskModes.payloadBytes, meshModes.payloadBytes);
+        if (taskStageShader != nullptr && meshReadsWorkGroupCount &&
+            (!taskModes.sizesKnown || !meshModes.sizesKnown ||
+             payloadStorage + kWorkGroupCountPayloadBytes > kMetalPayloadBytes)) {
+            return refuse(
+                "the mesh shader reads gl_NumWorkGroups next to a task payload of " +
+                (taskModes.sizesKnown && meshModes.sizesKnown
+                     ? std::to_string(payloadStorage) + " bytes"
+                     : std::string("a size not known at link")) +
+                ": on this GPU family the work group count takes 16 of the 16,384 bytes "
+                "of payload storage, so such a payload cannot be larger than 16,368 bytes");
+        }
+
+        // The Metal functions. Each is kept as soon as it is made, so that a
+        // refusal releases the ones made before it.
+        auto compileFunction = [&](const char* stage, const std::string& msl,
+                                   void*& function) -> bool {
+            std::string error;
+            function = impl_->frameGraph->compileMSLFunction(msl, &error);
+            if (function != nullptr) {
+                return true;
+            }
+            return refuse(std::string("the ") + stage +
+                          " stage's Metal function did not compile: " + error);
+        };
+        if (taskStageShader != nullptr &&
+            !compileFunction("task", taskMSL, mesh.taskFunction)) {
+            return false;
+        }
+        if (!compileFunction("mesh", meshMSL, mesh.meshFunction)) {
+            return false;
+        }
+        if (fragmentShader != nullptr &&
+            !compileFunction("fragment", fragmentMSL, mesh.fragmentFunction)) {
+            return false;
+        }
+
+        mesh.kind = taskStageShader != nullptr
+            ? GLProgramObject::MeshPipelineExecutable::Kind::TaskMesh
+            : GLProgramObject::MeshPipelineExecutable::Kind::Mesh;
+        mesh.hasFragmentStage = fragmentShader != nullptr;
+        mesh.taskMSL = std::move(taskMSL);
+        mesh.meshMSL = std::move(meshMSL);
+        mesh.taskReflection = std::move(taskReflection);
+        mesh.meshReflection = std::move(meshReflection);
+        if (taskStageShader != nullptr) {
+            mesh.taskLocalSize = {taskModes.localSizeX, taskModes.localSizeY,
+                                  taskModes.localSizeZ};
+        }
+        mesh.meshLocalSize = {meshModes.localSizeX, meshModes.localSizeY,
+                              meshModes.localSizeZ};
+        mesh.maxVertices = meshModes.maxVertices;
+        mesh.maxPrimitives = meshModes.maxPrimitives;
+        mesh.outputType = meshModes.outputType;
+        mesh.taskPayloadBytes = static_cast<std::uint32_t>(taskModes.payloadBytes);
+        mesh.meshPayloadBytes = static_cast<std::uint32_t>(meshModes.payloadBytes);
+        mesh.taskSharedBytes = static_cast<std::uint32_t>(taskModes.sharedBytes);
+        mesh.meshSharedBytes = static_cast<std::uint32_t>(meshModes.sharedBytes);
+        mesh.meshReadsWorkGroupCount = meshReadsWorkGroupCount;
+        programObject->fragmentMSL = std::move(fragmentMSL);
+        programObject->fragmentReflection = std::move(fragmentReflection);
+        return true;
+    };
+
     std::string fragmentOnlySyntheticVertexSourceForReflection;
     std::string vertexOnlySyntheticFragmentSourceForReflection;
     bool rasterTranslationOk = false;
     switch (kind) {
+        case ProgramKind::MeshPipeline: {
+            if (!linkMeshPipelineStages()) {
+                return false;
+            }
+            break;
+        }
         case ProgramKind::VertexFragment: {
             // Run the cross-stage link first. On success, both stages
             // share the linked TProgram's coordinated SPIR-V; on failure,
@@ -14195,6 +14560,14 @@ bool GLContext::linkProgram(GLuint program) {
         supplementFromReflection(programObject->tessControlReflection, 0x08, tcsSrc2);
         supplementFromReflection(programObject->tessEvalAsComputeReflection, 0x10, tesSrc2);
         supplementFromReflection(programObject->computeReflection, 0x20, csSrc2);
+        if (programObject->isMeshPipelineProgram()) {
+            supplementFromReflection(programObject->meshPipeline.taskReflection, 0x40,
+                                     taskStageShader != nullptr
+                                         ? taskStageShader->source : kEmptySrc);
+            supplementFromReflection(programObject->meshPipeline.meshReflection, 0x80,
+                                     meshStageShader != nullptr
+                                         ? meshStageShader->source : kEmptySrc);
+        }
 
         auto supplementOpaqueUniforms = [&](const ShaderReflection& refl,
                                             GLbitfield stageBit) {
@@ -14430,6 +14803,10 @@ bool GLContext::linkProgram(GLuint program) {
         supplementOpaqueUniforms(programObject->tessControlReflection, 0x08);
         supplementOpaqueUniforms(programObject->tessEvalAsComputeReflection, 0x10);
         supplementOpaqueUniforms(programObject->computeReflection, 0x20);
+        if (programObject->isMeshPipelineProgram()) {
+            supplementOpaqueUniforms(programObject->meshPipeline.taskReflection, 0x40);
+            supplementOpaqueUniforms(programObject->meshPipeline.meshReflection, 0x80);
+        }
 
         // ── Sprint 17 Day 7+ Bank-Group-C: synthetic dispatch uniforms ──
         //
@@ -15132,6 +15509,13 @@ bool GLContext::linkProgram(GLuint program) {
         // `glGetUniformBlockIndex("InputBuffer[0]")` + expects
         // `GL_UNIFORM_BLOCK_REFERENCED_BY_COMPUTE_SHADER = TRUE`.
         mergeBlocks(programObject->computeReflection.uniformBlocks, 0x20, csSrc);   // compute
+        // GL_EXT_mesh_shader: the task and mesh stages' uniform blocks.
+        if (programObject->isMeshPipelineProgram()) {
+            mergeBlocks(programObject->meshPipeline.taskReflection.uniformBlocks, 0x40,
+                        taskStageShader != nullptr ? taskStageShader->source : emptySource);
+            mergeBlocks(programObject->meshPipeline.meshReflection.uniformBlocks, 0x80,
+                        meshStageShader != nullptr ? meshStageShader->source : emptySource);
+        }
 
         // Build resourceStorageBlocks from each stage's SSBO reflection so
         // glShaderStorageBlockBinding can look up a block by index and
@@ -15407,6 +15791,15 @@ bool GLContext::linkProgram(GLuint program) {
         const std::string& ssboTesSrc = tessEvalShader ? tessEvalShader->source : ssboEmptySrc;
         mergeStorageBlocks(programObject->tessControlReflection.storageBuffers, 0x08, ssboTcsSrc);
         mergeStorageBlocks(programObject->tessEvalAsComputeReflection.storageBuffers, 0x10, ssboTesSrc);
+        // GL_EXT_mesh_shader: the task and mesh stages' storage blocks.
+        if (programObject->isMeshPipelineProgram()) {
+            mergeStorageBlocks(programObject->meshPipeline.taskReflection.storageBuffers, 0x40,
+                               taskStageShader != nullptr ? taskStageShader->source
+                                                          : ssboEmptySrc);
+            mergeStorageBlocks(programObject->meshPipeline.meshReflection.storageBuffers, 0x80,
+                               meshStageShader != nullptr ? meshStageShader->source
+                                                          : ssboEmptySrc);
+        }
 
         // GS reflection: the geometry shader is CPU-emulated — we
         // don't yet run SPIRV-Cross on it to produce a MSL
@@ -15555,6 +15948,16 @@ bool GLContext::linkProgram(GLuint program) {
     addParsedBlockArrayResources(fallbackTcsSrc, 0x08, true);
     addParsedBlockArrayResources(fallbackTesSrc, 0x10, true);
     addParsedBlockArrayResources(fallbackCsSrc, 0x20, true);
+    if (programObject->isMeshPipelineProgram()) {
+        const std::string& fallbackTaskSrc =
+            taskStageShader != nullptr ? taskStageShader->source : fallbackEmptySource;
+        const std::string& fallbackMeshSrc =
+            meshStageShader != nullptr ? meshStageShader->source : fallbackEmptySource;
+        addParsedBlockArrayResources(fallbackTaskSrc, 0x40, false);
+        addParsedBlockArrayResources(fallbackMeshSrc, 0x80, false);
+        addParsedBlockArrayResources(fallbackTaskSrc, 0x40, true);
+        addParsedBlockArrayResources(fallbackMeshSrc, 0x80, true);
+    }
 
     // The link-local module carries these execution modes already, but publish
     // from the resolved plan at the final commit point so no partial ARB

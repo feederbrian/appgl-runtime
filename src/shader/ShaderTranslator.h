@@ -70,6 +70,15 @@ inline BindingMap makeComputeBindingMap() {
     return m;
 }
 
+// GL_EXT_mesh_shader: the object (task) and mesh functions of a mesh pipeline
+// have no vertex inputs either, so they take the compute stage's buffer
+// slots: storage blocks from slot 0, the default uniform block at 16 and the
+// uniform blocks after it. The fragment function of a mesh pipeline keeps the
+// graphics map, as in every other program.
+inline BindingMap makeMeshStageBindingMap() {
+    return makeComputeBindingMap();
+}
+
 // F74: Metal accepts [[attribute(N)]] for N in 0..30 while GL advertises 32
 // vertex attributes. finalizeVertexAttributeBudget() gives an input its own
 // Metal attribute index when its (lowered) location cannot be used directly,
@@ -325,6 +334,32 @@ TessellationModes extractTessellationModes(const std::uint32_t* spirv, std::size
 // glslang always emits the decoration for compute, but defensive floor
 // keeps dispatchThreadgroups from getting a zero size).
 ComputeExecutionModes extractComputeModes(const std::uint32_t* spirv, std::size_t wordCount);
+
+// GL_EXT_mesh_shader: what a task or mesh module declares. The local work
+// group size and the mesh outputs come from its execution modes. The payload
+// and shared sizes are the bytes its taskPayloadSharedEXT and shared
+// variables take by the Metal shading language's layout rules (the sizes and
+// alignments of its scalar, vector and matrix tables: a three-component
+// vector takes four components, a matrix its columns; an array is its
+// element's size rounded up to the element's alignment, times its length; a
+// structure aligns each member and rounds its size up to its widest member's
+// alignment), which is how the translated variables are laid out.
+struct MeshStageModes {
+    std::uint32_t localSizeX = 1;
+    std::uint32_t localSizeY = 1;
+    std::uint32_t localSizeZ = 1;
+    std::uint32_t maxVertices = 0;    // OutputVertices (mesh)
+    std::uint32_t maxPrimitives = 0;  // OutputPrimitivesEXT (mesh)
+    GLenum outputType = GL_POINTS;    // OutputPoints, OutputLinesEXT or OutputTrianglesEXT (mesh)
+    std::uint64_t payloadBytes = 0;   // TaskPayloadWorkgroupEXT variables
+    std::uint64_t sharedBytes = 0;    // Workgroup variables
+    // False when a payload or shared variable has a type the rules above do
+    // not size (a runtime-sized array, a length set by a specialization
+    // constant, an opaque or pointer type): the byte counts are then lower
+    // bounds.
+    bool sizesKnown = true;
+};
+MeshStageModes extractMeshStageModes(const std::uint32_t* spirv, std::size_t wordCount);
 
 // Per-call overrides for `spirvToMSL`. Default-constructed options reproduce
 // the env-driven behaviour that predated Phase 1 of the Metal tess pipeline;

@@ -1331,6 +1331,20 @@ bool GLContext::getActiveAtomicCounterBufferiv(GLuint program, GLuint bufferInde
         case GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_COMPUTE_SHADER:
             *params = (entry.referencedBy & 0x20) ? GL_TRUE : GL_FALSE;
             return true;
+        // GL_EXT_mesh_shader: 0x40 task, 0x80 mesh, while those stages are
+        // available.
+        case GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_TASK_SHADER_EXT:
+        case GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_MESH_SHADER_EXT:
+            if (impl_->capabilities == nullptr ||
+                !impl_->capabilities->meshShaderStagesAvailable()) {
+                pushError(GL_INVALID_ENUM);
+                return false;
+            }
+            *params = (entry.referencedBy &
+                       (pname == GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_TASK_SHADER_EXT
+                            ? 0x40u : 0x80u))
+                ? GL_TRUE : GL_FALSE;
+            return true;
         default:
             pushError(GL_INVALID_ENUM);
             return false;
@@ -1557,7 +1571,13 @@ bool GLContext::getProgramResourceiv(GLuint program, GLenum programInterface, GL
     // getProgramResourceiv. Anything outside this set yields
     // GL_INVALID_ENUM. CTS `program_interface_query.invalid-enum`
     // passes `GL_TEXTURE_1D` as a prop and expects the error.
-    auto isValidProp = [](GLenum p) {
+    // GL_EXT_mesh_shader adds REFERENCED_BY_TASK_SHADER_EXT and
+    // REFERENCED_BY_MESH_SHADER_EXT; they are names while those stages are
+    // available.
+    const bool meshStageProperties =
+        impl_->capabilities != nullptr &&
+        impl_->capabilities->meshShaderStagesAvailable();
+    auto isValidProp = [meshStageProperties](GLenum p) {
         switch (p) {
             case GL_ACTIVE_VARIABLES:
             case GL_BUFFER_BINDING:
@@ -1589,6 +1609,9 @@ bool GLContext::getProgramResourceiv(GLuint program, GLenum programInterface, GL
             case GL_TRANSFORM_FEEDBACK_BUFFER_STRIDE:
             case GL_TYPE:
                 return true;
+            case GL_REFERENCED_BY_TASK_SHADER_EXT:
+            case GL_REFERENCED_BY_MESH_SHADER_EXT:
+                return meshStageProperties;
             default:
                 return false;
         }

@@ -10838,8 +10838,12 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSLStageProgram(
                             glslang::EShTargetVulkan_1_0);
         shader->setEnvClient(glslang::EShClientVulkan,
                              glslang::EShTargetVulkan_1_0);
+        // GL_EXT_mesh_shader: several task or mesh units of one stage link
+        // at SPIR-V 1.4, the version their own compile uses.
         shader->setEnvTarget(glslang::EShTargetSpv,
-                             glslang::EShTargetSpv_1_0);
+                             eshStage == EShLangTask || eshStage == EShLangMesh
+                                 ? glslang::EShTargetSpv_1_4
+                                 : glslang::EShTargetSpv_1_0);
         shader->setEnvInputVulkanRulesRelaxed();
         if (sourceVersion != 0) {
             shader->setSourceVersion(sourceVersion);
@@ -11072,8 +11076,18 @@ public:
         StageInterfaceVariable variable;
         variable.name = name;
         variable.order = symbol->getId();
-        variable.size = std::max(
-            1, glslang::TIntermediate::computeTypeLocationSize(type, stage_));
+        // GL_EXT_mesh_shader: a mesh shader's outputs are arrays of one entry
+        // per vertex or per primitive, and each takes the locations of one
+        // entry.
+        if (stage_ == EShLangMesh && qualifier.isArrayedIo(stage_) &&
+            type.isArray()) {
+            const glslang::TType entry(type, 0);
+            variable.size = std::max(
+                1, glslang::TIntermediate::computeTypeLocationSize(entry, stage_));
+        } else {
+            variable.size = std::max(
+                1, glslang::TIntermediate::computeTypeLocationSize(type, stage_));
+        }
         variable.located = qualifier.hasLocation();
         variable.placed = variable.located;
         if (variable.located) {
@@ -11405,9 +11419,12 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     ensureGlslangInit();
 
     const EShLanguage producerLanguage = glStageToEsh(producerStage);
+    // GL_EXT_mesh_shader: the mesh shader is the last stage before the
+    // fragment stage of a mesh pipeline and pairs with it the same way.
     if (producerLanguage != EShLangVertex &&
         producerLanguage != EShLangTessEvaluation &&
-        producerLanguage != EShLangGeometry) {
+        producerLanguage != EShLangGeometry &&
+        producerLanguage != EShLangMesh) {
         if (log != nullptr) {
             *log = "producer stage must be vertex, tess-evaluation, or geometry";
         }
@@ -11460,8 +11477,13 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
                              glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
         producerShader->setEnvClient(
             glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
+        // GL_EXT_mesh_shader: a mesh shader compiles to SPIR-V 1.4 here as in
+        // its own compile (the front end requires that version for the
+        // stage); the fragment shader of the pair stays at SPIR-V 1.0.
         producerShader->setEnvTarget(
-            glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
+            glslang::EShTargetSpv, producerLanguage == EShLangMesh
+                                       ? glslang::EShTargetSpv_1_4
+                                       : glslang::EShTargetSpv_1_0);
         producerShader->setEnvInputVulkanRulesRelaxed();
         if (sourceVersion != 0) {
             producerShader->setSourceVersion(sourceVersion);
@@ -11979,6 +12001,11 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             mslOpts.set_msl_version(2, 4);
         } else {
             mslOpts.set_msl_version(2, 3);
+        }
+        // GL_EXT_mesh_shader: object and mesh functions are Metal 3 functions.
+        if (execModel == spv::ExecutionModelTaskEXT ||
+            execModel == spv::ExecutionModelMeshEXT) {
+            mslOpts.set_msl_version(3, 0);
         }
         mslOpts.enable_decoration_binding = true;
         // Pad fragment outputs to vec4 so Metal doesn't reject pipelines
@@ -13351,8 +13378,13 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         }
         (void)rewriteVectorImageAtomicBufferSubscripts(msl);
         (void)rewriteTexelBufferImageAtomicReads(msl);
+        // Object and mesh functions take the compute stage's buffer slots
+        // (makeMeshStageBindingMap), so their texel buffer sizes go where a
+        // kernel's do.
         const std::uint32_t textureBufferSizeSlot =
-            execModel == spv::ExecutionModelGLCompute
+            (execModel == spv::ExecutionModelGLCompute ||
+             execModel == spv::ExecutionModelTaskEXT ||
+             execModel == spv::ExecutionModelMeshEXT)
                 ? kTextureBufferSizesComputeBufferSlot
                 : kTextureBufferSizesGraphicsBufferSlot;
         (void)injectTextureBufferSizeSidecar(
@@ -15754,6 +15786,162 @@ ComputeExecutionModes extractComputeModes(const std::uint32_t* spirv, std::size_
     return modes;
 }
 
+namespace {
+
+// The size and alignment of a type by the layout rules MeshStageModes states.
+// False for a type those rules do not size.
+bool meshStageMslLayoutOfType(const spirv_cross::Compiler& compiler,
+                              const spirv_cross::SPIRType& type,
+                              std::uint64_t& size, std::uint64_t& alignment) {
+    if (type.pointer) {
+        return false;
+    }
+    if (!type.array.empty()) {
+        const bool literal = type.array_size_literal.empty() ||
+                             type.array_size_literal.back();
+        const std::uint32_t length = type.array.back();
+        if (!literal || length == 0) {
+            return false;
+        }
+        spirv_cross::SPIRType element = type;
+        element.array.pop_back();
+        if (!element.array_size_literal.empty()) {
+            element.array_size_literal.pop_back();
+        }
+        std::uint64_t elementSize = 0;
+        std::uint64_t elementAlignment = 1;
+        if (!meshStageMslLayoutOfType(compiler, element, elementSize, elementAlignment)) {
+            return false;
+        }
+        const std::uint64_t stride =
+            (elementSize + elementAlignment - 1) / elementAlignment * elementAlignment;
+        size = stride * length;
+        alignment = elementAlignment;
+        return true;
+    }
+    if (type.basetype == spirv_cross::SPIRType::Struct) {
+        std::uint64_t offset = 0;
+        std::uint64_t widest = 1;
+        for (const auto memberTypeId : type.member_types) {
+            std::uint64_t memberSize = 0;
+            std::uint64_t memberAlignment = 1;
+            if (!meshStageMslLayoutOfType(compiler, compiler.get_type(memberTypeId),
+                                          memberSize, memberAlignment)) {
+                return false;
+            }
+            offset = (offset + memberAlignment - 1) / memberAlignment * memberAlignment;
+            offset += memberSize;
+            widest = std::max(widest, memberAlignment);
+        }
+        size = (offset + widest - 1) / widest * widest;
+        alignment = widest;
+        return true;
+    }
+    std::uint64_t scalar = 0;
+    switch (type.basetype) {
+        case spirv_cross::SPIRType::Boolean:
+        case spirv_cross::SPIRType::SByte:
+        case spirv_cross::SPIRType::UByte:
+            scalar = 1;
+            break;
+        case spirv_cross::SPIRType::Short:
+        case spirv_cross::SPIRType::UShort:
+        case spirv_cross::SPIRType::Half:
+            scalar = 2;
+            break;
+        case spirv_cross::SPIRType::Int:
+        case spirv_cross::SPIRType::UInt:
+        case spirv_cross::SPIRType::Float:
+            scalar = 4;
+            break;
+        case spirv_cross::SPIRType::Int64:
+        case spirv_cross::SPIRType::UInt64:
+        case spirv_cross::SPIRType::Double:
+            scalar = 8;
+            break;
+        default:
+            return false;
+    }
+    const std::uint64_t components =
+        type.vecsize == 3 ? 4u : std::max<std::uint32_t>(type.vecsize, 1u);
+    const std::uint64_t column = scalar * components;
+    size = column * std::max<std::uint32_t>(type.columns, 1u);
+    alignment = column;
+    return true;
+}
+
+}  // namespace
+
+MeshStageModes extractMeshStageModes(const std::uint32_t* spirv, std::size_t wordCount) {
+    MeshStageModes modes;
+    if (!spirv || wordCount < 5) return modes;
+    try {
+        spirv_cross::Compiler compiler(spirv, wordCount);
+        const auto& bitset = compiler.get_execution_mode_bitset();
+        if (bitset.get(spv::ExecutionModeLocalSize)) {
+            modes.localSizeX = std::max<std::uint32_t>(1,
+                compiler.get_execution_mode_argument(spv::ExecutionModeLocalSize, 0));
+            modes.localSizeY = std::max<std::uint32_t>(1,
+                compiler.get_execution_mode_argument(spv::ExecutionModeLocalSize, 1));
+            modes.localSizeZ = std::max<std::uint32_t>(1,
+                compiler.get_execution_mode_argument(spv::ExecutionModeLocalSize, 2));
+        }
+        if (bitset.get(spv::ExecutionModeOutputVertices)) {
+            modes.maxVertices =
+                compiler.get_execution_mode_argument(spv::ExecutionModeOutputVertices);
+        }
+        if (bitset.get(spv::ExecutionModeOutputPrimitivesEXT)) {
+            modes.maxPrimitives =
+                compiler.get_execution_mode_argument(spv::ExecutionModeOutputPrimitivesEXT);
+        }
+        if (bitset.get(spv::ExecutionModeOutputTrianglesEXT)) {
+            modes.outputType = GL_TRIANGLES;
+        } else if (bitset.get(spv::ExecutionModeOutputLinesEXT)) {
+            modes.outputType = GL_LINES;
+        } else {
+            modes.outputType = GL_POINTS;
+        }
+        // The payload and shared variables are module-scope variables, so
+        // every one of them precedes the module's first function.
+        std::size_t at = 5;
+        while (at < wordCount) {
+            const std::uint32_t length = spirv[at] >> 16;
+            const std::uint32_t opcode = spirv[at] & 0xffffu;
+            if (length == 0 || at + length > wordCount ||
+                opcode == static_cast<std::uint32_t>(spv::OpFunction)) {
+                break;
+            }
+            if (opcode == static_cast<std::uint32_t>(spv::OpVariable) && length >= 4) {
+                const std::uint32_t storage = spirv[at + 3];
+                const bool payload = storage ==
+                    static_cast<std::uint32_t>(spv::StorageClassTaskPayloadWorkgroupEXT);
+                const bool shared = storage ==
+                    static_cast<std::uint32_t>(spv::StorageClassWorkgroup);
+                if (payload || shared) {
+                    const auto& pointerType =
+                        compiler.get_type(spirv_cross::TypeID(spirv[at + 1]));
+                    const auto& valueType = pointerType.pointer
+                        ? compiler.get_type(pointerType.parent_type)
+                        : pointerType;
+                    std::uint64_t size = 0;
+                    std::uint64_t alignment = 1;
+                    if (!meshStageMslLayoutOfType(compiler, valueType, size, alignment)) {
+                        modes.sizesKnown = false;
+                    } else if (payload) {
+                        modes.payloadBytes += size;
+                    } else {
+                        modes.sharedBytes += size;
+                    }
+                }
+            }
+            at += length;
+        }
+    } catch (...) {
+        modes.sizesKnown = false;
+    }
+    return modes;
+}
+
 TessellationModes extractTessellationModes(const std::uint32_t* spirv, std::size_t wordCount) {
     TessellationModes modes;
     if (!spirv || wordCount < 5) return modes;
@@ -16110,6 +16298,10 @@ TessellationModes extractTessellationModes(const std::uint32_t*, std::size_t) {
 }
 
 ComputeExecutionModes extractComputeModes(const std::uint32_t*, std::size_t) {
+    return {};
+}
+
+MeshStageModes extractMeshStageModes(const std::uint32_t*, std::size_t) {
     return {};
 }
 

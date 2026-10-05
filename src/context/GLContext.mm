@@ -6398,6 +6398,22 @@ void releaseRetainedMetalObject(void* object) {
 #endif
 }
 
+// GL_EXT_mesh_shader: release the Metal objects of a program's mesh-pipeline
+// executable, its three functions and the render pipeline states the draw
+// path made for it. The executable's other fields stay as they are.
+void releaseMeshPipelineMetalObjects(GLProgramObject::MeshPipelineExecutable& mesh) {
+    releaseRetainedMetalObject(mesh.taskFunction);
+    mesh.taskFunction = nullptr;
+    releaseRetainedMetalObject(mesh.meshFunction);
+    mesh.meshFunction = nullptr;
+    releaseRetainedMetalObject(mesh.fragmentFunction);
+    mesh.fragmentFunction = nullptr;
+    for (auto& entry : mesh.pipelineStateCache) {
+        releaseRetainedMetalObject(entry.second);
+    }
+    mesh.pipelineStateCache.clear();
+}
+
 void releaseOwnedMetalObject(id object) {
 #if __has_feature(objc_arc)
     (void)object;
@@ -11979,6 +11995,7 @@ struct GLContext::Impl {
         object.metalGSMeshFunction = nullptr;
         releaseRetainedMetalObject(object.metalGSFragmentFunction);
         object.metalGSFragmentFunction = nullptr;
+        releaseMeshPipelineMetalObjects(object.meshPipeline);
     }
 
     void releaseProgramPipelineResources(GLProgramPipelineObject& pipeline) {
@@ -46578,7 +46595,13 @@ std::size_t shaderPreambleInsertOffset(const std::string& source) {
 }
 
 std::string rewriteShaderDrawParametersForSpirv(const std::string& in, GLenum stage) {
-    if (stage != GL_VERTEX_SHADER) {
+    // GL_EXT_mesh_shader: task and mesh shaders read gl_DrawID too, and it
+    // becomes the same uniform there, set for each draw. They have no
+    // gl_BaseVertex, gl_BaseInstance or gl_InstanceID, so only gl_DrawID is
+    // rewritten in those stages and the others stay errors of the front end.
+    const bool meshPipelineStage =
+        stage == GL_TASK_SHADER_EXT || stage == GL_MESH_SHADER_EXT;
+    if (stage != GL_VERTEX_SHADER && !meshPipelineStage) {
         return in;
     }
     std::string out = in;
@@ -46586,15 +46609,15 @@ std::string rewriteShaderDrawParametersForSpirv(const std::string& in, GLenum st
         replaceShaderDrawIDToken(out, "gl_DrawIDARB", "_appgl_DrawID");
     const bool changedDrawIDCore =
         replaceShaderDrawIDToken(out, "gl_DrawID", "_appgl_DrawID");
-    const bool changedBaseVertexArb =
+    const bool changedBaseVertexArb = !meshPipelineStage &&
         replaceShaderDrawIDToken(out, "gl_BaseVertexARB", "_appgl_BaseVertex");
-    const bool changedBaseVertexCore =
+    const bool changedBaseVertexCore = !meshPipelineStage &&
         replaceShaderDrawIDToken(out, "gl_BaseVertex", "_appgl_BaseVertex");
-    const bool changedBaseInstanceArb =
+    const bool changedBaseInstanceArb = !meshPipelineStage &&
         replaceShaderDrawIDToken(out, "gl_BaseInstanceARB", "_appgl_BaseInstance");
-    const bool changedBaseInstanceCore =
+    const bool changedBaseInstanceCore = !meshPipelineStage &&
         replaceShaderDrawIDToken(out, "gl_BaseInstance", "_appgl_BaseInstance");
-    const bool changedInstanceIDArb =
+    const bool changedInstanceIDArb = !meshPipelineStage &&
         replaceShaderDrawIDToken(out, "gl_InstanceIDARB", "gl_InstanceID");
     const bool usesDrawID = changedDrawIDArb || changedDrawIDCore;
     const bool usesBaseVertex = changedBaseVertexArb || changedBaseVertexCore;
@@ -59496,6 +59519,10 @@ GLint getResourceProperty(const GLProgramResourceEntry& entry, GLenum prop) {
         case GL_REFERENCED_BY_TESS_CONTROL_SHADER: return (entry.referencedBy & 0x08) ? GL_TRUE : GL_FALSE;
         case GL_REFERENCED_BY_TESS_EVALUATION_SHADER: return (entry.referencedBy & 0x10) ? GL_TRUE : GL_FALSE;
         case GL_REFERENCED_BY_COMPUTE_SHADER:  return (entry.referencedBy & 0x20) ? GL_TRUE : GL_FALSE;
+        // GL_EXT_mesh_shader: 0x40 task, 0x80 mesh. getProgramResourceiv
+        // takes the two properties only while those stages are available.
+        case GL_REFERENCED_BY_TASK_SHADER_EXT: return (entry.referencedBy & 0x40) ? GL_TRUE : GL_FALSE;
+        case GL_REFERENCED_BY_MESH_SHADER_EXT: return (entry.referencedBy & 0x80) ? GL_TRUE : GL_FALSE;
         case GL_BUFFER_BINDING:
             // Block-resource bindings are mutable after link:
             // glUniformBlockBinding/glShaderStorageBlockBinding update

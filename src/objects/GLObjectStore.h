@@ -2193,6 +2193,70 @@ struct GLProgramObject {
     std::vector<UniformLayoutEntry> vsTfAsComputeUniformLayout;
     bool uniformLayoutComputed = false;
 
+    // GL_EXT_mesh_shader: the executable of a program linked from a mesh
+    // shader, an optional task shader and an optional fragment shader. Its
+    // fragment stage is the program's fragmentMSL / fragmentReflection, as in
+    // every other program; the object (task) and mesh stages live here. Filled
+    // by linkProgram and read by the mesh-tasks draw path; kind None for every
+    // other program. releaseMeshPipelineMetalObjects (GLContext.mm) releases
+    // its Metal objects at relink and when the program is deleted.
+    struct MeshPipelineExecutable {
+        enum class Kind : std::uint8_t {
+            None = 0,
+            Mesh,      // a mesh shader, with or without a fragment shader
+            TaskMesh,  // task and mesh shaders, with or without a fragment shader
+        };
+        Kind kind = Kind::None;
+        bool hasFragmentStage = false;
+        // The object (task) and mesh functions in the Metal shading language,
+        // entry point main0 in each; empty for an absent stage.
+        std::string taskMSL;
+        std::string meshMSL;
+        // Each stage's reflection, with the Metal buffer, texture and sampler
+        // slot of every resource it uses (makeMeshStageBindingMap).
+        ShaderReflection taskReflection;
+        ShaderReflection meshReflection;
+        // Local work group size of each stage in threads; zero for an absent
+        // task stage.
+        std::array<std::uint32_t, 3> taskLocalSize{0, 0, 0};
+        std::array<std::uint32_t, 3> meshLocalSize{0, 0, 0};
+        // The mesh stage's max_vertices, max_primitives and output primitive
+        // type (GL_POINTS, GL_LINES or GL_TRIANGLES).
+        std::uint32_t maxVertices = 0;
+        std::uint32_t maxPrimitives = 0;
+        GLenum outputType = GL_POINTS;
+        // Bytes, by the Metal layout, of the task payload each stage declares
+        // (zero when it declares none) and of each stage's shared variables.
+        std::uint32_t taskPayloadBytes = 0;
+        std::uint32_t meshPayloadBytes = 0;
+        std::uint32_t taskSharedBytes = 0;
+        std::uint32_t meshSharedBytes = 0;
+        // The mesh function takes the work group count as a parameter.
+        bool meshReadsWorkGroupCount = false;
+        // Retained id<MTLFunction> (+1) of each stage, compiled at link from
+        // taskMSL, meshMSL and the program's fragmentMSL; nullptr for an
+        // absent stage.
+        void* taskFunction = nullptr;
+        void* meshFunction = nullptr;
+        void* fragmentFunction = nullptr;
+        // Draw-time state of the mesh-tasks draw path: the default uniform
+        // block layouts of the two stages, their packed bytes and the uniform
+        // generation they were packed at, and the retained (+1) render
+        // pipeline states it made, under keys of its own.
+        std::vector<UniformLayoutEntry> taskUniformLayout;
+        std::vector<UniformLayoutEntry> meshUniformLayout;
+        bool uniformLayoutsComputed = false;
+        std::vector<std::uint8_t> cachedTaskUniformBuffer;
+        std::vector<std::uint8_t> cachedMeshUniformBuffer;
+        std::uint64_t packedUniformGeneration = 0;
+        std::unordered_map<std::uint64_t, void*> pipelineStateCache;
+    };
+    MeshPipelineExecutable meshPipeline;
+
+    bool isMeshPipelineProgram() const {
+        return meshPipeline.kind != MeshPipelineExecutable::Kind::None;
+    }
+
     // ADV-8: dirty-generation API for packed default-uniform buffers.
     // `glUniform*` / `glProgramUniform*` call markUniformsDirty(), while
     // translated draws reuse the cached packed vertex/fragment byte buffers

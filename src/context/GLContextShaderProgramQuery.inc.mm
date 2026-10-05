@@ -479,6 +479,52 @@ bool GLContext::getProgramiv(GLuint program, GLenum pname, GLint* params) {
         case GL_ACTIVE_ATOMIC_COUNTER_BUFFERS:
             *params = static_cast<GLint>(object->resourceAtomicCounterBuffers.size());
             return true;
+        // GL_EXT_mesh_shader, section 7.14: INVALID_OPERATION when the program
+        // has not been linked successfully, or does not contain objects to
+        // form a task shader (TASK_WORK_GROUP_SIZE_EXT) or a mesh shader (the
+        // other four). The five are names while those stages are available.
+        case GL_TASK_WORK_GROUP_SIZE_EXT:
+        case GL_MESH_WORK_GROUP_SIZE_EXT:
+        case GL_MESH_VERTICES_OUT_EXT:
+        case GL_MESH_PRIMITIVES_OUT_EXT:
+        case GL_MESH_OUTPUT_TYPE_EXT: {
+            if (impl_->capabilities == nullptr ||
+                !impl_->capabilities->meshShaderStagesAvailable()) {
+                pushError(GL_INVALID_ENUM);
+                return false;
+            }
+            const GLbitfield stageBit = pname == GL_TASK_WORK_GROUP_SIZE_EXT
+                ? static_cast<GLbitfield>(GL_TASK_SHADER_BIT_EXT)
+                : static_cast<GLbitfield>(GL_MESH_SHADER_BIT_EXT);
+            if (!object->linked || (object->linkedStageBits & stageBit) == 0 ||
+                !object->isMeshPipelineProgram()) {
+                pushError(GL_INVALID_OPERATION);
+                return false;
+            }
+            const auto& mesh = object->meshPipeline;
+            switch (pname) {
+                case GL_TASK_WORK_GROUP_SIZE_EXT:
+                    for (std::size_t i = 0; i < 3; ++i) {
+                        params[i] = static_cast<GLint>(mesh.taskLocalSize[i]);
+                    }
+                    break;
+                case GL_MESH_WORK_GROUP_SIZE_EXT:
+                    for (std::size_t i = 0; i < 3; ++i) {
+                        params[i] = static_cast<GLint>(mesh.meshLocalSize[i]);
+                    }
+                    break;
+                case GL_MESH_VERTICES_OUT_EXT:
+                    *params = static_cast<GLint>(mesh.maxVertices);
+                    break;
+                case GL_MESH_PRIMITIVES_OUT_EXT:
+                    *params = static_cast<GLint>(mesh.maxPrimitives);
+                    break;
+                default:
+                    *params = static_cast<GLint>(mesh.outputType);
+                    break;
+            }
+            return true;
+        }
         default:
             pushError(GL_INVALID_ENUM);
             return false;
