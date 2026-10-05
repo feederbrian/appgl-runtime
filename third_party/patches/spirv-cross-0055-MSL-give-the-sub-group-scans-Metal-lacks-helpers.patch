@@ -1,0 +1,370 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 5 Oct 2026 00:53:39 -0700
+Subject: [PATCH 55/56] MSL: give the sub-group scans Metal lacks helpers
+
+GLSL defines inclusive and exclusive scans of min, max, and, or and
+xor on integers, floats and booleans. Metal has SIMD-group reductions
+for all of them but prefix scans only for the sum and the product, so
+emit_subgroup_op threw for these scans and the stage did not
+translate.
+
+emit_subgroup_op now first offers each instruction to
+emit_appgl_subgroup_scan, which turns exactly these scans into helper
+calls and emits nothing for any other operation. Metal's reductions,
+its sum and product scans, the clustered reduction, 64-bit types,
+quad-group mode and iOS keep their lowering, so every module without
+such a scan is emitted as before.
+
+spvSubgroupInclusiveMin and its siblings count the active invocations
+(simd_sum) and the caller's rank among them
+(simd_prefix_exclusive_sum), then walk the lanes of the vote mask in
+order. Each active lane's value is read with the shuffle that takes a
+lane index per invocation and combined, from the operation's
+identity, while its rank is below the caller's (or not above it, for
+an inclusive scan). An inactive lane is never read, and the walk ends
+once every active invocation was seen, so the vote bits above the
+SIMD-group width are never read. The boolean scans use Metal's prefix
+sums of the 0 and 1 values: and is no false value counted, or a true
+value counted, xor an odd count of true values.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 276 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ spirv_msl.hpp |   5 +
+ 2 files changed, 281 insertions(+)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 0d7fb3f9..a7b08440 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -9299,6 +9299,177 @@ static const char *const appgl_df64_quad_swap[] = {
+ 	"",
+ };
+ 
++// [appgl-local] Sub-group scans Metal has no SIMD-group function for. GLSL
++// defines inclusive and exclusive scans of min, max, and, or and xor; Metal
++// provides only the sum and product scans. An invocation's scan combines,
++// in invocation order and from the operation's identity, the values of the
++// active invocations before it (and its own value when inclusive). The
++// helper counts the active invocations (simd_sum) and its rank among them
++// (simd_prefix_exclusive_sum), then walks the lanes of the vote mask in
++// order, reading each lane's value with the shuffle that takes a lane index
++// per invocation. An inactive lane is never read (the first active lane is
++// read in its place and the value dropped), and the walk stops once every
++// active invocation was seen, so the vote bits above the SIMD-group width
++// are never read. Booleans, cast to 0 and 1 as for the logical reductions,
++// use Metal's prefix sums instead: and = no false value counted, or = a
++// true value counted, xor = an odd count of true values.
++static const char *const appgl_subgroup_scan_lanes[] = {
++	"template<typename T>",
++	"struct spvSubgroupScanMinOp",
++	"{",
++	"    static T identity() { return numeric_limits<T>::has_infinity ? numeric_limits<T>::infinity() : numeric_limits<T>::max(); }",
++	"    static T combine(T a, T b) { return min(a, b); }",
++	"};",
++	"",
++	"template<typename T>",
++	"struct spvSubgroupScanMaxOp",
++	"{",
++	"    static T identity() { return numeric_limits<T>::has_infinity ? -numeric_limits<T>::infinity() : numeric_limits<T>::lowest(); }",
++	"    static T combine(T a, T b) { return max(a, b); }",
++	"};",
++	"",
++	"template<typename T>",
++	"struct spvSubgroupScanAndOp",
++	"{",
++	"    static T identity() { return ~T(0); }",
++	"    static T combine(T a, T b) { return a & b; }",
++	"};",
++	"",
++	"template<typename T>",
++	"struct spvSubgroupScanOrOp",
++	"{",
++	"    static T identity() { return T(0); }",
++	"    static T combine(T a, T b) { return a | b; }",
++	"};",
++	"",
++	"template<typename T>",
++	"struct spvSubgroupScanXorOp",
++	"{",
++	"    static T identity() { return T(0); }",
++	"    static T combine(T a, T b) { return a ^ b; }",
++	"};",
++	"",
++	"template<typename Op, typename T>",
++	"inline T spvSubgroupScan(T value, bool inclusive)",
++	"{",
++	"    uint2 active = as_type<uint2>((simd_vote::vote_t)simd_active_threads_mask());",
++	"    uint count = simd_sum(1u);",
++	"    uint limit = simd_prefix_exclusive_sum(1u) + (inclusive ? 1u : 0u);",
++	"    ushort first = ushort(active.x != 0u ? ctz(active.x) : 32u + ctz(active.y));",
++	"    T result = Op::identity();",
++	"    uint seen = 0u;",
++	"    for (uint lane = 0u; lane < 64u && seen < count; lane++)",
++	"    {",
++	"        bool on = extract_bits(lane < 32u ? active.x : active.y, lane % 32u, 1u) != 0u;",
++	"        T other = simd_shuffle(value, on ? ushort(lane) : first);",
++	"        if (on && seen < limit)",
++	"            result = Op::combine(result, other);",
++	"        seen += on ? 1u : 0u;",
++	"    }",
++	"    return result;",
++	"}",
++	"",
++	"template<typename T>",
++	"inline T spvSubgroupInclusiveMin(T value)",
++	"{",
++	"    return spvSubgroupScan<spvSubgroupScanMinOp<T>>(value, true);",
++	"}",
++	"",
++	"template<typename T>",
++	"inline T spvSubgroupExclusiveMin(T value)",
++	"{",
++	"    return spvSubgroupScan<spvSubgroupScanMinOp<T>>(value, false);",
++	"}",
++	"",
++	"template<typename T>",
++	"inline T spvSubgroupInclusiveMax(T value)",
++	"{",
++	"    return spvSubgroupScan<spvSubgroupScanMaxOp<T>>(value, true);",
++	"}",
++	"",
++	"template<typename T>",
++	"inline T spvSubgroupExclusiveMax(T value)",
++	"{",
++	"    return spvSubgroupScan<spvSubgroupScanMaxOp<T>>(value, false);",
++	"}",
++	"",
++	"template<typename T>",
++	"inline T spvSubgroupInclusiveAnd(T value)",
++	"{",
++	"    return spvSubgroupScan<spvSubgroupScanAndOp<T>>(value, true);",
++	"}",
++	"",
++	"template<typename T>",
++	"inline T spvSubgroupExclusiveAnd(T value)",
++	"{",
++	"    return spvSubgroupScan<spvSubgroupScanAndOp<T>>(value, false);",
++	"}",
++	"",
++	"template<typename T>",
++	"inline T spvSubgroupInclusiveOr(T value)",
++	"{",
++	"    return spvSubgroupScan<spvSubgroupScanOrOp<T>>(value, true);",
++	"}",
++	"",
++	"template<typename T>",
++	"inline T spvSubgroupExclusiveOr(T value)",
++	"{",
++	"    return spvSubgroupScan<spvSubgroupScanOrOp<T>>(value, false);",
++	"}",
++	"",
++	"template<typename T>",
++	"inline T spvSubgroupInclusiveXor(T value)",
++	"{",
++	"    return spvSubgroupScan<spvSubgroupScanXorOp<T>>(value, true);",
++	"}",
++	"",
++	"template<typename T>",
++	"inline T spvSubgroupExclusiveXor(T value)",
++	"{",
++	"    return spvSubgroupScan<spvSubgroupScanXorOp<T>>(value, false);",
++	"}",
++	"",
++};
++
++static const char *const appgl_subgroup_scan_logical[] = {
++	"template<typename T>",
++	"inline T spvSubgroupInclusiveLogicalAnd(T value)",
++	"{",
++	"    return select(T(0), T(1), simd_prefix_inclusive_sum(T(T(1) - value)) == T(0));",
++	"}",
++	"",
++	"template<typename T>",
++	"inline T spvSubgroupExclusiveLogicalAnd(T value)",
++	"{",
++	"    return select(T(0), T(1), simd_prefix_exclusive_sum(T(T(1) - value)) == T(0));",
++	"}",
++	"",
++	"template<typename T>",
++	"inline T spvSubgroupInclusiveLogicalOr(T value)",
++	"{",
++	"    return select(T(0), T(1), simd_prefix_inclusive_sum(value) != T(0));",
++	"}",
++	"",
++	"template<typename T>",
++	"inline T spvSubgroupExclusiveLogicalOr(T value)",
++	"{",
++	"    return select(T(0), T(1), simd_prefix_exclusive_sum(value) != T(0));",
++	"}",
++	"",
++	"template<typename T>",
++	"inline T spvSubgroupInclusiveLogicalXor(T value)",
++	"{",
++	"    return T(simd_prefix_inclusive_sum(value) & T(1));",
++	"}",
++	"",
++	"template<typename T>",
++	"inline T spvSubgroupExclusiveLogicalXor(T value)",
++	"{",
++	"    return T(simd_prefix_exclusive_sum(value) & T(1));",
++	"}",
++	"",
++};
++
+ // Emits any needed custom function bodies.
+ // Metal helper functions must be static force-inline, i.e. static inline __attribute__((always_inline))
+ // otherwise they will cause problems when linked together in a single Metallib.
+@@ -10818,6 +10989,17 @@ void CompilerMSL::emit_custom_functions()
+ #undef BINOP
+ #undef BINFUNC
+ 
++		// [appgl-local] See appgl_subgroup_scan_lanes.
++		case SPVFuncImplSubgroupScanLanes:
++			for (auto *line : appgl_subgroup_scan_lanes)
++				statement(line);
++			break;
++
++		case SPVFuncImplSubgroupScanLogical:
++			for (auto *line : appgl_subgroup_scan_logical)
++				statement(line);
++			break;
++
+ 		case SPVFuncImplQuadBroadcast:
+ 			statement("template<typename T>");
+ 			statement("inline T spvQuadBroadcast(T value, uint lane)");
+@@ -23512,6 +23694,13 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+ 	if (scope != ScopeSubgroup)
+ 		SPIRV_CROSS_THROW("Only subgroup scope is supported.");
+ 
++	// [appgl-local] Scans without a Metal function (emit_appgl_subgroup_scan).
++	if (emit_appgl_subgroup_scan(result_type, id, op, ops, op_idx, int_type, uint_type))
++	{
++		register_control_dependent_expression(id);
++		return;
++	}
++
+ 	switch (op)
+ 	{
+ 	// Inside a branch analyze_subgroup_branch_masks() chose, an elect, a broadcast
+@@ -23861,6 +24050,93 @@ void CompilerMSL::emit_subgroup_cluster_op_cast(uint32_t result_type, uint32_t r
+ 	inherit_expression_dependencies(result_id, op0);
+ }
+ 
++// [appgl-local] The inclusive and exclusive scans Metal has no SIMD-group
++// function for become calls of the helpers of appgl_subgroup_scan_lanes and
++// appgl_subgroup_scan_logical. Returns false, having emitted nothing, for
++// every other group operation, which keeps its lowering in emit_subgroup_op:
++// Metal's reductions and its sum and product scans, the clustered
++// reduction, and the 64-bit types.
++bool CompilerMSL::emit_appgl_subgroup_scan(uint32_t result_type, uint32_t result_id, Op op, const uint32_t *ops,
++                                           uint32_t op_idx, SPIRType::BaseType int_type, SPIRType::BaseType uint_type)
++{
++	if (!msl_options.is_macos() || msl_options.use_quadgroup_operation())
++		return false;
++
++	const char *name = nullptr;
++	SPIRType::BaseType cast_type = SPIRType::Unknown;
++	SPVFuncImpl helpers = SPVFuncImplSubgroupScanLanes;
++	switch (op)
++	{
++	case OpGroupNonUniformFMin:
++		name = "Min";
++		break;
++	case OpGroupNonUniformFMax:
++		name = "Max";
++		break;
++	case OpGroupNonUniformSMin:
++		name = "Min";
++		cast_type = int_type;
++		break;
++	case OpGroupNonUniformSMax:
++		name = "Max";
++		cast_type = int_type;
++		break;
++	case OpGroupNonUniformUMin:
++		name = "Min";
++		cast_type = uint_type;
++		break;
++	case OpGroupNonUniformUMax:
++		name = "Max";
++		cast_type = uint_type;
++		break;
++	case OpGroupNonUniformBitwiseAnd:
++		name = "And";
++		break;
++	case OpGroupNonUniformBitwiseOr:
++		name = "Or";
++		break;
++	case OpGroupNonUniformBitwiseXor:
++		name = "Xor";
++		break;
++	case OpGroupNonUniformLogicalAnd:
++		name = "LogicalAnd";
++		cast_type = SPIRType::UShort;
++		helpers = SPVFuncImplSubgroupScanLogical;
++		break;
++	case OpGroupNonUniformLogicalOr:
++		name = "LogicalOr";
++		cast_type = SPIRType::UShort;
++		helpers = SPVFuncImplSubgroupScanLogical;
++		break;
++	case OpGroupNonUniformLogicalXor:
++		name = "LogicalXor";
++		cast_type = SPIRType::UShort;
++		helpers = SPVFuncImplSubgroupScanLogical;
++		break;
++	default:
++		return false;
++	}
++
++	auto operation = static_cast<GroupOperation>(ops[op_idx]);
++	const char *kind = nullptr;
++	if (operation == GroupOperationInclusiveScan)
++		kind = "Inclusive";
++	else if (operation == GroupOperationExclusiveScan)
++		kind = "Exclusive";
++	else
++		return false;
++	if (get<SPIRType>(result_type).width > 32)
++		return false;
++
++	add_spv_func_and_recompile(helpers);
++	string helper = join("spvSubgroup", kind, name);
++	if (cast_type != SPIRType::Unknown)
++		emit_unary_func_op_cast(result_type, result_id, ops[op_idx + 1], helper.c_str(), cast_type, cast_type);
++	else
++		emit_unary_func_op(result_type, result_id, ops[op_idx + 1], helper.c_str());
++	return true;
++}
++
+ // Note: Metal forbids bitcasting to/from 'bool' using as_type. This function is used widely
+ // for generating casts in the backend. To avoid generating illegal MSL when the canonical
+ // function constant type (from deduplicated SpecId) is Boolean, fall back to value-cast in
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index 2f464537..4330209b 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1268,6 +1268,9 @@ protected:
+ 		SPVFuncImplMulExtended,
+ 		SPVFuncImplSetMeshOutputsEXT,
+ 		SPVFuncImplAssume,
++		// [appgl-local] Sub-group scans Metal has no function for.
++		SPVFuncImplSubgroupScanLanes,
++		SPVFuncImplSubgroupScanLogical,
+ 	};
+ 
+ 	// If the underlying resource has been used for comparison then duplicate loads of that resource must be too
+@@ -1295,6 +1298,8 @@ protected:
+ 	void emit_subgroup_cluster_op_cast(uint32_t result_type, uint32_t result_id, uint32_t cluster_size, uint32_t op0,
+ 	                                   const char *op, SPIRType::BaseType input_type,
+ 	                                   SPIRType::BaseType expected_result_type);
++	bool emit_appgl_subgroup_scan(uint32_t result_type, uint32_t result_id, Op op, const uint32_t *ops,
++	                              uint32_t op_idx, SPIRType::BaseType int_type, SPIRType::BaseType uint_type);
+ 	std::string to_texture_op(const Instruction &i, bool sparse, bool *forward,
+ 	                          SmallVector<uint32_t> &inherited_expressions) override;
+ 	void emit_fixup() override;
+-- 
+2.50.1 (Apple Git-155)
+
