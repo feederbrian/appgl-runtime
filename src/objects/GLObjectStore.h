@@ -1588,6 +1588,12 @@ struct GLProgramObject {
     // varying count is small (CTS rarely exceeds 4).
     struct TessVaryingSlot {
         std::string name;
+        // The output this slot carries: its OpVariable and, for one member
+        // of a structure or block with several members, the member index
+        // (~0u for a whole variable). A capture layout declared in the
+        // shader finds its record entry by this pair.
+        std::uint32_t varId = 0;
+        std::uint32_t memberIndex = ~0u;
         GLuint location = 0;
         GLuint numComponents = 1;
         std::uint8_t baseType = 0;   // 0=float, 1=int, 2=uint

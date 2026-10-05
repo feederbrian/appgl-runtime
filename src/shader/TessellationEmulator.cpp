@@ -551,6 +551,8 @@ void walkTessInterface(
             for (auto memberType : leafIt->second.memberTypes) {
                 TessEvalVarying sub;
                 sub.id = varId;
+                sub.memberIndex =
+                    leafIt->second.memberTypes.size() > 1 ? memberIdx : ~0u;
                 sub.typeId = memberType;
                 sub.isPerVertex = isPerVertex;
                 sub.scalarCount = module.scalarWidth(memberType);
@@ -2127,6 +2129,8 @@ bool detectTessellationEmulatable(GLProgramObject& program) {
                     if (ov.name.empty() && !ov.hasLocation) continue;
                     GLProgramObject::TessVaryingSlot slot;
                     slot.name = ov.name;
+                    slot.varId = ov.id;
+                    slot.memberIndex = ov.memberIndex;
                     slot.numComponents = ov.scalarCount;
                     slot.baseType = ov.baseType;
                     slot.scalarByteSize = ov.scalarByteSize;
@@ -2379,6 +2383,10 @@ EmulatedDraw emulateTessellationDraw(
     std::size_t varyingFloats = 0;
     for (const auto& v : program.tessVaryings) {
         d.varyingNames.push_back(v.name);
+        // The entry's identity: a capture layout declared in the shader
+        // finds this output by it, whatever location each side gave an
+        // output that declares none.
+        d.varyingIdentities.push_back({v.varId, v.memberIndex});
         d.varyingWidths.push_back(static_cast<std::uint32_t>(v.numComponents));
         d.varyingLocations.push_back(v.location);
         d.varyingInterp.push_back(v.interp);

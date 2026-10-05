@@ -152,6 +152,11 @@ bool scanTessControlConstantLevels(
 //     otherwise)
 struct TessEvalVarying {
     std::uint32_t id = 0;         // SPIR-V result id of the OpVariable
+    // Member index when this entry is one member of a structure or block
+    // output with several members; ~0u for a whole variable (a structure
+    // with a single member is one entry as well). With `id` it names the
+    // output the way a capture layout declared in the shader addresses it.
+    std::uint32_t memberIndex = ~0u;
     std::uint32_t location = 0;   // layout(location=N) — only valid when hasLocation
     bool hasLocation = false;
     bool isBuiltIn = false;
