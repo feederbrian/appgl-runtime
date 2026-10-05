@@ -8900,6 +8900,7 @@ bool GLContext::linkProgram(GLuint program) {
     }
     programObject->metalTessVertexPSOCache.clear();
     programObject->metalTessVertexNeedsDescriptor = false;
+    programObject->tessEvalFragmentNumbersDisagree = false;
     // Phase 3B [metal-tess-TF] groundwork: release the retained TES-as-
     // compute PSO (populated once the SPIRV-Cross fork patch lands).
     releaseRetainedMetalObject(programObject->metalTessEvalComputePipelineState);
@@ -12614,6 +12615,14 @@ bool GLContext::linkProgram(GLuint program) {
                 }
             }
             programObject->tessControlReflection = tcRefl;
+            // The evaluation function above is translated on its own and the
+            // fragment function from the link with the vertex stage; record
+            // whether they number an unqualified varying differently.
+            programObject->tessEvalFragmentNumbersDisagree =
+                !programObject->spirvInterfaceByLocation &&
+                tessEvalOutputsDisagreeWithFragmentInputs(
+                    programObject->tessEvalMSL, programObject->fragmentMSL,
+                    teRefl.stageOutputs);
             // Metal tess Phase 3: compile VS as a compute kernel with
             // `vertex_for_tessellation + capture_output_to_buffer` so
             // the TCS compute dispatch can consume its outputs via

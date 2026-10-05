@@ -50068,6 +50068,10 @@ static bool programFragmentMslUsesFragCoordParams(
 static void rewriteMslOutputLocationsForFragmentInputs(
     std::string& vertexMSL,
     const std::string& fragmentMSL);
+static bool tessEvalOutputsDisagreeWithFragmentInputs(
+    const std::string& tessEvalMSL,
+    const std::string& fragmentMSL,
+    const std::vector<ShaderReflection::StageOutput>& tessEvalOutputs);
 
 namespace {
 bool programHasSamplerTypeConflict(const GLProgramObject& program);
@@ -54133,6 +54137,50 @@ static void rewriteMslOutputLocationsForFragmentInputs(
     }
 }
 
+// GL 4.6 section 7.4.1: an output and the next stage's input that both lack
+// a location qualifier match by name. The Metal tessellation route draws with
+// one render pipeline whose vertex function is the evaluation stage
+// translated on its own (its unqualified outputs numbered in name order past
+// the placed ones) and whose fragment function comes from the link of the
+// vertex and fragment stages (its unqualified inputs numbered in declaration
+// order), and Metal pairs the two by the number in [[user(locnN)]] alone.
+// True when an evaluation output declared without a location (the variable,
+// or a member the translation splits it into: an array element, a matrix
+// column, a block member) and the fragment input of the same name carry
+// different numbers.
+static bool tessEvalOutputsDisagreeWithFragmentInputs(
+    const std::string& tessEvalMSL,
+    const std::string& fragmentMSL,
+    const std::vector<ShaderReflection::StageOutput>& tessEvalOutputs) {
+    const auto outputs =
+        collectMslUserLocationSlotsByName(tessEvalMSL, "main0_out");
+    const auto inputs =
+        collectMslUserLocationSlotsByName(fragmentMSL, "main0_in");
+    if (outputs.empty() || inputs.empty()) {
+        return false;
+    }
+    for (const auto& output : tessEvalOutputs) {
+        if (output.location >= 0 || output.name.empty()) {
+            continue;
+        }
+        for (const auto& member : outputs) {
+            const std::string& name = member.first;
+            const bool ofOutput = name == output.name ||
+                (name.size() > output.name.size() &&
+                 name.compare(0, output.name.size(), output.name) == 0 &&
+                 name[output.name.size()] == '_');
+            if (!ofOutput) {
+                continue;
+            }
+            const auto input = inputs.find(name);
+            if (input != inputs.end() && input->second != member.second) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
                                                 GLuint programName,
                                                 GLenum mode,
@@ -54160,6 +54208,14 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
         return false;
     }
     if (program.tessControlOutputVertices <= 0) return false;
+    // An output declared without a location and the fragment input of its
+    // name carry different numbers in the two functions this route links by
+    // number. The emulated route pairs them by name (GL 4.6 section 7.4.1);
+    // the draw takes it when it can run the program.
+    if (program.tessEvalFragmentNumbersDisagree &&
+        (program.tessellationEmulated || program.tessellationInterpreted)) {
+        return false;
+    }
     if (transformFeedbackActive &&
         (program.gsPresent || !program.geometrySpirv.empty())) {
         return false;

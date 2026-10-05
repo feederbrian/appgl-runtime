@@ -1882,6 +1882,12 @@ struct GLProgramObject {
         Phase3 = 2,
     };
     MetalTessTier metalTessTier = MetalTessTier::None;
+    // Set at link: the evaluation function and the fragment function of the
+    // Metal tessellation route give an output declared without a location
+    // and the fragment input of its name different numbers. Metal pairs the
+    // two functions by number; GL 4.6 section 7.4.1 pairs such variables by
+    // name.
+    bool tessEvalFragmentNumbersDisagree = false;
 
     // Sprint 3 [metal-mesh-GS]: which GS execution path the link
     // probe has cleared this program for. Set at link time after
