@@ -1594,6 +1594,8 @@ struct GLProgramObject {
         std::uint8_t scalarByteSize = 4;
         std::uint8_t interp = 0;     // 0=smooth, 1=flat, 2=noperspective, 3=centroid
         std::vector<std::uint32_t> stageSlotWidths;
+        // `layout(component = C)` of the output, 0 when absent.
+        std::uint32_t component = 0;
         std::int8_t mapping[4] = {-1, -1, -1, -1};
         float scale[4] = {1.0f, 1.0f, 1.0f, 1.0f};
         float offset[4] = {0.0f, 0.0f, 0.0f, 0.0f};

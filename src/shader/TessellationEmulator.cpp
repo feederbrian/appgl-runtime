@@ -146,6 +146,36 @@ void appendTessStageSlotWidthsForType(
     }
 }
 
+// True when an interface element is plain data: a scalar, a vector or a
+// matrix, or an array of them. Such an element travels between the
+// interpreted stages as one flat record, whatever number of locations it
+// spans.
+bool tessInterfaceElementIsPlainData(const SpirvModule& module,
+                                     std::uint32_t typeId)
+{
+    for (int depth = 0; depth < 8; ++depth) {
+        auto it = module.types.find(typeId);
+        if (it == module.types.end()) return false;
+        switch (it->second.kind) {
+            case TypeInfo::Kind::Bool:
+            case TypeInfo::Kind::Int:
+            case TypeInfo::Kind::UInt:
+            case TypeInfo::Kind::Float:
+            case TypeInfo::Kind::Vec2:
+            case TypeInfo::Kind::Vec3:
+            case TypeInfo::Kind::Vec4:
+            case TypeInfo::Kind::Matrix:
+                return module.scalarWidth(typeId) != 0;
+            case TypeInfo::Kind::Array:
+                typeId = it->second.componentType;
+                continue;
+            default:
+                return false;
+        }
+    }
+    return false;
+}
+
 bool spirvContainsOpcode(const std::vector<std::uint32_t>& words,
                          std::uint32_t targetOpcode)
 {
@@ -446,12 +476,15 @@ bool scanTessControlConstantLevels(
 // The two callback hooks let the caller react to per-varying
 // classification without exposing the interface layout (TCS cares
 // about TessLevelOuter/Inner writes, TES cares about Position writes
-// + TessCoord reads).
+// + TessCoord reads). `outputsArePerVertex` is true for the control
+// stage, whose non-patch outputs are arrayed by vertex, and false for
+// the evaluation stage, whose outputs are not.
 template <typename OnOutput, typename OnInput>
 void walkTessInterface(
     const SpirvModule& module,
     std::vector<TessEvalVarying>* outputs,
     std::vector<TessEvalVarying>* inputs,
+    bool outputsArePerVertex,
     OnOutput&& onOutput,
     OnInput&& onInput)
 {
@@ -465,10 +498,25 @@ void walkTessInterface(
         std::uint32_t pointee = ptrTypeIt->second.pointeeType;
         bool isPerVertex = false;
 
+        // GL 4.6 section 7.4.1: the inputs of both tessellation stages and
+        // the control stage's per-vertex outputs are declared as arrays with
+        // one element per vertex, and that dimension is not part of the
+        // varying. The evaluation stage's outputs and `patch` variables are
+        // not arrayed by vertex: an array declared there (`out vec4 v[4]`)
+        // is the varying itself and keeps its dimension. An array of
+        // structures there keeps the earlier handling (its members are
+        // listed, flagged per vertex, and not carried).
+        auto varDecoIt = module.decorations.find(varId);
+        const bool isPatchVariable =
+            varDecoIt != module.decorations.end() && varDecoIt->second.isPatch;
+        const bool arrayedByVertex =
+            !isPatchVariable && (!asOutput || outputsArePerVertex);
         auto pointeeIt = module.types.find(pointee);
         if (pointeeIt != module.types.end() &&
             (pointeeIt->second.kind == TypeInfo::Kind::Array ||
-             pointeeIt->second.kind == TypeInfo::Kind::RuntimeArray)) {
+             pointeeIt->second.kind == TypeInfo::Kind::RuntimeArray) &&
+            (arrayedByVertex ||
+             !tessInterfaceElementIsPlainData(module, pointee))) {
             isPerVertex = true;
             pointee = pointeeIt->second.componentType;
         }
@@ -488,6 +536,9 @@ void walkTessInterface(
             if (decoIt->second.hasBuiltIn) {
                 ev.isBuiltIn = true;
                 ev.builtIn = decoIt->second.builtIn;
+            }
+            if (decoIt->second.hasComponent) {
+                ev.component = decoIt->second.component;
             }
             ev.interp = interpolationFromDecorations(decoIt->second);
         }
@@ -524,6 +575,9 @@ void walkTessInterface(
                         if (perIt->second.hasLocation) {
                             sub.hasLocation = true;
                             sub.location = perIt->second.location;
+                        }
+                        if (perIt->second.hasComponent) {
+                            sub.component = perIt->second.component;
                         }
                         const std::uint8_t memberInterp =
                             interpolationFromDecorations(perIt->second);
@@ -587,6 +641,7 @@ TessEvalInterface scanTessEvalInterface(
 
     walkTessInterface(
         module, &iface.outputs, &iface.inputs,
+        /*outputsArePerVertex=*/false,
         [&](const TessEvalVarying& o) {
             if (o.isBuiltIn && o.builtIn == spv::BuiltInPosition) {
                 iface.writesPosition = true;
@@ -627,6 +682,7 @@ TessControlInterface scanTessControlInterface(
 
     walkTessInterface(
         module, &iface.outputs, &iface.inputs,
+        /*outputsArePerVertex=*/true,
         [&](const TessEvalVarying& o) {
             if (o.isBuiltIn) {
                 if (o.builtIn == spv::BuiltInTessLevelOuter) iface.writesTessLevelOuter = true;
@@ -832,7 +888,15 @@ TessBodyInterpretabilityCheck classifyTessEvalInterpretable(
         const bool isVectorArray =
             eKind == K::Vec2 || eKind == K::Vec3 || eKind == K::Vec4;
         const bool isMatrixArray = eKind == K::Matrix;
-        if (isScalarArray || isVectorArray || isMatrixArray) {
+        // A per-vertex input whose element is itself an array of plain data
+        // (`in vec4 v[][4]`) also takes one flat record per vertex: GL 4.6
+        // section 7.4.1 treats the vertex dimension as not part of the
+        // variable's type, so the element is the varying.
+        const bool isArrayOfPlainData =
+            eKind == K::Array &&
+            tessInterfaceElementIsPlainData(module, pIt->second.componentType) &&
+            module.scalarWidth(pIt->second.componentType) != 0;
+        if (isScalarArray || isVectorArray || isMatrixArray || isArrayOfPlainData) {
             // 4th accepted shape — proceed to next Input variable
             // without further struct-decoration checks. Component 6
             // (Day 24+) handles the per-vertex seeding from
@@ -979,6 +1043,14 @@ TessBodyInterpretabilityCheck classifyTessControlInterpretable(
             return out;
         }
         if (eIt->second.kind != appgl::interp::TypeInfo::Kind::Struct) {
+            // A per-vertex input of scalars, vectors or matrices, or an array
+            // of them, takes one flat record per vertex however many
+            // locations it spans (a mat2x3 two, a vec4[4] four); only its
+            // element, not the vertex dimension, is the varying (GL 4.6
+            // section 7.4.1).
+            if (tessInterfaceElementIsPlainData(module, pIt->second.componentType)) {
+                continue;
+            }
             const std::uint32_t elemWidth = module.scalarWidth(pIt->second.componentType);
             if (elemWidth >= 1 && elemWidth <= 4) {
                 continue;
@@ -2060,6 +2132,7 @@ bool detectTessellationEmulatable(GLProgramObject& program) {
                     slot.scalarByteSize = ov.scalarByteSize;
                     slot.interp = ov.interp;
                     slot.stageSlotWidths = ov.stageSlotWidths;
+                    slot.component = ov.component;
                     const GLuint slotLocationCount = static_cast<GLuint>(
                         std::max<std::size_t>(1, slot.stageSlotWidths.size()));
                     if (ov.hasLocation) {
@@ -2320,14 +2393,22 @@ EmulatedDraw emulateTessellationDraw(
                 remaining -= w;
             }
         }
+        // Every raster slot carries the varying's component, so varyings
+        // that share a location with different components stay distinct
+        // fragment inputs (GL 4.6 section 7.4.1 matches an output to an
+        // input by location and component), and the varying's slot count
+        // lets the replay move an array's or a matrix's slots together.
         for (std::size_t slot = 0; slot < stageWidths.size(); ++slot) {
             d.varyingStageSlotWidths.push_back(stageWidths[slot]);
             d.varyingStageSlotLocations.push_back(
                 v.location + static_cast<GLuint>(slot));
+            d.varyingStageSlotComponents.push_back(v.component);
             d.varyingStageSlotInterp.push_back(v.interp);
             d.varyingStageSlotBaseType.push_back(v.baseType);
             d.varyingStageSlotScalarByteSize.push_back(v.scalarByteSize);
         }
+        d.varyingSlotCounts.push_back(
+            static_cast<std::uint32_t>(stageWidths.size()));
         varyingFloats += v.numComponents;
     }
     const bool useInterpreter =

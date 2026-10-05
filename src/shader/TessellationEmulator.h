@@ -164,11 +164,15 @@ struct TessEvalVarying {
     std::vector<std::uint32_t> stageSlotWidths;
     std::string name;
     bool isArray = false;
+    // `layout(component = C)` of the varying: the first component it
+    // occupies in its location, 0 when the qualifier is absent.
+    std::uint32_t component = 0;
     // Per-vertex inputs arrive through gl_in[N].<member>. isPerVertex
-    // is true for such members; scalarCount reflects one element's
-    // width (not the whole gl_in[] array) because the emulator
-    // replays the TES per (patch, domain-coord) and fills gl_in[]
-    // per patch.
+    // is true for the variables arrayed by vertex (inputs of both
+    // tessellation stages and the control stage's per-vertex outputs);
+    // scalarCount reflects one element's width (not the whole gl_in[]
+    // array) because the emulator replays the TES per (patch,
+    // domain-coord) and fills gl_in[] per patch.
     bool isPerVertex = false;
 };
 
