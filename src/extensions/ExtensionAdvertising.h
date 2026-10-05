@@ -22,9 +22,10 @@ using ExtensionAdvertisingSnapshot =
 // GL_KHR_shader_subgroup: each supported operation family, the bit it sets in
 // GL_SUBGROUP_SUPPORTED_FEATURES_KHR and the shading-language extension that
 // carries it into shaders. The translated fragment and compute stages lower
-// these to Metal SIMD-group functions. The arithmetic family is absent: the
-// MSL translator has no inclusive or exclusive scan for min, max and the
-// bitwise operations.
+// these to Metal SIMD-group functions; the scans Metal has no function for
+// (min, max and the bitwise and logical operations) and the arithmetic on
+// emulated doubles are translator helpers that combine the active
+// invocations' values in invocation order.
 struct SubgroupFeature {
     unsigned int bit;
     const char* shadingLanguageExtension;
@@ -32,6 +33,7 @@ struct SubgroupFeature {
 inline constexpr SubgroupFeature kSubgroupFeatures[] = {
     {0x01u, "GL_KHR_shader_subgroup_basic"},
     {0x02u, "GL_KHR_shader_subgroup_vote"},
+    {0x04u, "GL_KHR_shader_subgroup_arithmetic"},
     {0x08u, "GL_KHR_shader_subgroup_ballot"},
     {0x10u, "GL_KHR_shader_subgroup_shuffle"},
     {0x20u, "GL_KHR_shader_subgroup_shuffle_relative"},
