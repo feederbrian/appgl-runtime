@@ -122,7 +122,15 @@ GLuint GLObjectStore::reserveSharedShaderProgramName() {
     return id;
 }
 
+// The labels of deleted buffers, textures, samplers, renderbuffers,
+// framebuffers and vertex arrays are kept for debugging only; nothing
+// reads them. Keep the most recent ones: without a bound the list holds
+// one label for every object a context deletes over its whole life.
 void GLObjectStore::deferDelete(std::string label) {
+    constexpr std::size_t kKeptLabels = 64;
+    if (deferredDeletes_.size() >= kKeptLabels) {
+        deferredDeletes_.erase(deferredDeletes_.begin());
+    }
     deferredDeletes_.push_back(std::move(label));
 }
 
