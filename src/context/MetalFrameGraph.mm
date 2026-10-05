@@ -2950,6 +2950,15 @@ static constexpr std::size_t kLeanDirectMaxUBOBindings = 8;
 static constexpr std::size_t kLeanDirectMaxInlineUniformBytes = 256;
 static constexpr std::size_t kLeanDirectMaxInlineUboBytes = 512;
 
+// Metal documents 4 KB as the most that setBytes and its vertex, fragment
+// and mesh forms may pass inline (the Metal feature set tables, "Maximum
+// length of inlined buffer contents using setBytes", every GPU family);
+// larger data has to come from a buffer. A shader argument at
+// [[buffer(n)]] reads whatever was set last at that index, inline bytes or
+// a buffer, so data above the limit is copied into a buffer bound at the
+// same index, and data at or below it stays inline.
+static constexpr NSUInteger kMetalInlineBytesLimit = 4096;
+
 // S25 W2 §9.1: FNV-1a hash of a CPU-readable vertex-buffer prefix (256B from
 // offset). Returns false if the buffer isn't CPU-readable (Private storage) or
 // the offset is out of range. Used to detect record→encode content mutation of
@@ -12544,7 +12553,13 @@ struct MetalFrameGraph::Impl {
                 ArgEncoderSetupFloorProfileSample::UniformBytesClass::
                     DefaultUniform);
             if (!vertexUsesArgBuf &&
-                info.vertexUniformData != nullptr && info.vertexUniformSize > 0) {
+                info.vertexUniformData != nullptr && info.vertexUniformSize > 0 &&
+                !bindVertexDataAboveInlineLimit(
+                    encodeSubtimeSamplePtr,
+                    info,
+                    info.vertexUniformData,
+                    info.vertexUniformSize,
+                    16)) {
                 bindDefaultUniformVertexBytesIfNeeded(
                     encodeSubtimeSamplePtr,
                     info,
@@ -12554,7 +12569,13 @@ struct MetalFrameGraph::Impl {
                     EncodeMarshalClass::SetBytes);
             }
             if (!fragmentUsesArgBuf &&
-                info.fragmentUniformData != nullptr && info.fragmentUniformSize > 0) {
+                info.fragmentUniformData != nullptr && info.fragmentUniformSize > 0 &&
+                !bindFragmentDataAboveInlineLimit(
+                    encodeSubtimeSamplePtr,
+                    info,
+                    info.fragmentUniformData,
+                    info.fragmentUniformSize,
+                    16)) {
                 bindDefaultUniformFragmentBytesIfNeeded(
                     encodeSubtimeSamplePtr,
                     info,
@@ -12973,8 +12994,15 @@ struct MetalFrameGraph::Impl {
                             static_cast<std::uint64_t>(ubo.size));
                     }
                 } else if (ubo.data != nullptr) {
-                    // Small UBO (≤4KB): inline bytes.
-                    if (ubo.isVertex && !vertexUsesArgBuf) {
+                    // A block whose buffer has no Metal storage: inline
+                    // bytes up to the inline limit, a copy above it.
+                    if (ubo.isVertex && !vertexUsesArgBuf &&
+                        !bindVertexDataAboveInlineLimit(
+                            encodeSubtimeSamplePtr,
+                            info,
+                            ubo.data,
+                            static_cast<NSUInteger>(ubo.size),
+                            slot)) {
                         bindVertexBytesIfNeeded(
                             encodeSubtimeSamplePtr,
                             ubo.data,
@@ -12982,7 +13010,13 @@ struct MetalFrameGraph::Impl {
                             slot,
                             EncodeMarshalClass::SetBytes);
                     }
-                    if (ubo.isFragment && !fragmentUsesArgBuf) {
+                    if (ubo.isFragment && !fragmentUsesArgBuf &&
+                        !bindFragmentDataAboveInlineLimit(
+                            encodeSubtimeSamplePtr,
+                            info,
+                            ubo.data,
+                            static_cast<NSUInteger>(ubo.size),
+                            slot)) {
                         bindFragmentBytesIfNeeded(
                             encodeSubtimeSamplePtr,
                             ubo.data,
@@ -33132,6 +33166,74 @@ private:
             defaultUniformGenerationFragmentBindCache, info, data, length);
         updateDefaultUniformGenerationActiveBinding(
             defaultUniformGenerationFragmentActiveBinding, info, data, length);
+    }
+
+    // Uniform data above kMetalInlineBytesLimit on the serial draw encoder:
+    // the bytes are copied into the ring of per-command-buffer buffers,
+    // whose regions are not rewritten before the command buffer holding
+    // this encoder completes. False when the data fits inline or no copy
+    // could be made; the caller then passes the bytes inline as before.
+    bool copyToRingAboveInlineLimit(TranslatedDrawInfo& info,
+                                    const void* data,
+                                    NSUInteger length,
+                                    NSUInteger slot,
+                                    id<MTLBuffer>& buffer,
+                                    NSUInteger& offset) {
+        if (data == nullptr || length <= kMetalInlineBytesLimit) {
+            return false;
+        }
+        acquireRingSlot();
+        const auto alloc =
+            ringSuballocate(data, static_cast<std::size_t>(length));
+        if (alloc.buffer == nil) {
+            return false;
+        }
+        info.submissionGroup.addTransient(
+            AppGLSubmissionTransientKind::UniformRingBytes,
+            AppGLSubmissionOrderingMechanism::CpuBeforeEncodeSameCommandBuffer,
+            AppGLCommandReason::TranslatedDraw,
+            static_cast<std::uint32_t>(slot),
+            static_cast<std::size_t>(length));
+        buffer = alloc.buffer;
+        offset = static_cast<NSUInteger>(alloc.offset);
+        return true;
+    }
+
+    // Binds the copy at `slot` of the vertex stage; binding a buffer there
+    // also clears the slot's default-uniform bind cache.
+    bool bindVertexDataAboveInlineLimit(EncodeSubtimeProfileSample* sample,
+                                        TranslatedDrawInfo& info,
+                                        const void* data,
+                                        NSUInteger length,
+                                        NSUInteger slot) {
+        id<MTLBuffer> buffer = nil;
+        NSUInteger offset = 0;
+        if (!copyToRingAboveInlineLimit(info, data, length, slot,
+                                        buffer, offset)) {
+            return false;
+        }
+        bindVertexBufferIfNeeded(sample, buffer, offset, slot,
+                                 EncodeMarshalClass::UboBuffer,
+                                 static_cast<std::uint64_t>(length));
+        return true;
+    }
+
+    // The fragment-stage twin of bindVertexDataAboveInlineLimit.
+    bool bindFragmentDataAboveInlineLimit(EncodeSubtimeProfileSample* sample,
+                                          TranslatedDrawInfo& info,
+                                          const void* data,
+                                          NSUInteger length,
+                                          NSUInteger slot) {
+        id<MTLBuffer> buffer = nil;
+        NSUInteger offset = 0;
+        if (!copyToRingAboveInlineLimit(info, data, length, slot,
+                                        buffer, offset)) {
+            return false;
+        }
+        bindFragmentBufferIfNeeded(sample, buffer, offset, slot,
+                                   EncodeMarshalClass::UboBuffer,
+                                   static_cast<std::uint64_t>(length));
+        return true;
     }
 
     void bindVertexTextureIfNeeded(EncodeSubtimeProfileSample* sample,
