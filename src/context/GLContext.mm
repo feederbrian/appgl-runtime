@@ -9883,6 +9883,13 @@ struct GLContext::Impl {
         objects->textures().forEach([&](GLuint, GLTextureObject& texture) {
             releaseTextureStorage(texture);
         });
+        // The texture objects named zero, one for each target, can be given
+        // storage like any texture. They are never shared (GL 4.6 chapter 5
+        // shares texture objects except those named zero), so they go with
+        // this context.
+        for (auto& entry : compatDefaultTextures) {
+            releaseTextureStorage(entry.second);
+        }
         objects->renderbuffers().forEach([&](GLuint, GLRenderbufferObject& renderbuffer) {
             releaseRenderbufferStorage(renderbuffer);
         });
