@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 19 Sep 2026 06:13:58 -0700
-Subject: [PATCH 41/53] MSL: convert df64 to int and uint without a float32
+Subject: [PATCH 41/54] MSL: convert df64 to int and uint without a float32
  collapse
 
 OpConvertFToS and OpConvertFToU from an fp64-emulated source emitted
