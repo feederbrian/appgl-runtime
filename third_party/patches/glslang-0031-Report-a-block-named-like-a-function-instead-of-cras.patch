@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 28 Sep 2026 01:25:52 -0700
-Subject: [PATCH 31/43] Report a block named like a function instead of
+Subject: [PATCH 31/45] Report a block named like a function instead of
  crashing
 
 Declaring an interface block reserves its name as a variable so the
