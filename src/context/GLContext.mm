@@ -6412,6 +6412,7 @@ void releaseMeshPipelineMetalObjects(GLProgramObject::MeshPipelineExecutable& me
         releaseRetainedMetalObject(entry.second);
     }
     mesh.pipelineStateCache.clear();
+    mesh.pipelineStateKeys.clear();
 }
 
 void releaseOwnedMetalObject(id object) {

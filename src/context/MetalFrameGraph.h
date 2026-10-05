@@ -1993,6 +1993,70 @@ public:
     };
     bool encodeMetalMeshGSDraw(MetalMeshGSDrawInfo& info);
 
+    // GL_EXT_mesh_shader: one draw of a program linked from a mesh shader,
+    // an optional task shader and an optional fragment shader, as a Metal
+    // object + mesh + fragment render pipeline. The draw is encoded into the
+    // frame's current command buffer in a render pass of its own: the pass
+    // loads and stores every attachment, the work before and after it keeps
+    // its order, and nothing waits for the GPU. GLContext fills the info;
+    // the encoder never takes ownership of what it borrows.
+    struct MetalMeshTasksDrawInfo {
+        // What one stage binds. Slots are those the stage's Metal function
+        // declares: the compute binding map for the object and mesh
+        // functions, the graphics map for the fragment function.
+        struct StageResources {
+            const std::string* msl = nullptr;
+            // The stage's default uniform block, bound at slot 16 when the
+            // function declares it.
+            const void* uniformData = nullptr;
+            std::size_t uniformSize = 0;
+            std::vector<TranslatedDrawInfo::TextureBinding> textures;
+            std::vector<TranslatedDrawInfo::UBOBinding> uniformBlocks;
+            std::vector<TranslatedDrawInfo::SSBOBinding> storageBlocks;
+            // Sample counts of multisample textures read through sidecars,
+            // and the slot the function reads them from.
+            std::vector<std::uint32_t> multisampleSampleCounts;
+            bool usesMultisampleSampleCounts = false;
+            std::uint32_t multisampleSampleCountSlot = 30;
+        };
+        GLuint program = 0;
+        // Retained by the program (borrowed): the object function is null
+        // without a task stage, the fragment function without a fragment
+        // stage.
+        void* objectFunction = nullptr;
+        void* meshFunction = nullptr;
+        void* fragmentFunction = nullptr;
+        StageResources object;
+        StageResources mesh;
+        StageResources fragment;
+        // Threads per work group of each stage (the object one is ignored
+        // without a task stage) and the work groups of the draw's first
+        // stage: the task stage when there is one, else the mesh stage.
+        std::array<std::uint32_t, 3> objectThreads{0, 0, 0};
+        std::array<std::uint32_t, 3> meshThreads{0, 0, 0};
+        std::array<std::uint32_t, 3> groups{1, 1, 1};
+        // Bytes of the payload the object function hands to the mesh
+        // function (zero when the stages declare none).
+        std::uint32_t payloadBytes = 0;
+        // GL_POINTS, GL_LINES or GL_TRIANGLES: the mesh stage's output.
+        GLenum outputType = GL_TRIANGLES;
+        // GL_DEPTH_CLAMP.
+        bool depthClampEnabled = false;
+        // The draw's fixed-function state, framebuffer targets and fragment
+        // output locations, captured as for a translated draw (its vertex
+        // fields are unused).
+        const TranslatedDrawInfo* state = nullptr;
+        // The program's render pipeline states for this route (retained,
+        // +1) and the key each was made from, under the same hash.
+        std::unordered_map<std::uint64_t, void*>* pipelineStateCache = nullptr;
+        std::unordered_map<std::uint64_t, std::string>* pipelineStateKeys = nullptr;
+        // When the draw is refused: a reason token and Metal's or the
+        // encoder's text. Nothing of the draw is encoded then.
+        const char* refusal = nullptr;
+        std::string detail;
+    };
+    bool encodeMetalMeshTasksDraw(MetalMeshTasksDrawInfo& info);
+
     // Encode + commit + wait a single compute dispatch. This creates a
     // fresh command buffer + compute encoder, binds the pipeline and
     // the caller-supplied buffer / texture bindings, issues

@@ -2250,6 +2250,10 @@ struct GLProgramObject {
         std::vector<std::uint8_t> cachedMeshUniformBuffer;
         std::uint64_t packedUniformGeneration = 0;
         std::unordered_map<std::uint64_t, void*> pipelineStateCache;
+        // The bytes of the key each of those pipeline states was made from,
+        // under the same hash: a lookup compares them, so two keys that
+        // share a hash never share a pipeline state.
+        std::unordered_map<std::uint64_t, std::string> pipelineStateKeys;
     };
     MeshPipelineExecutable meshPipeline;
 

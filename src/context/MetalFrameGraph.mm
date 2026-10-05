@@ -29125,6 +29125,1231 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         return true;
     }
 
+    // GL_EXT_mesh_shader: the mesh-tasks draw encoder.
+    //
+    // The buffer arguments ([[buffer(n)]]) of the entry point main0 of one
+    // Metal function, with the text of each declaration, read from the
+    // function's source. The entry point is the first "main0(" that does not
+    // end a longer name, as the translator's own parameter injection finds
+    // it.
+    struct MeshTasksBufferArgument {
+        std::uint32_t slot = 0;
+        std::string declaration;
+    };
+    static bool meshTasksEntryBufferArguments(
+        const std::string* msl,
+        std::vector<MeshTasksBufferArgument>& out) {
+        out.clear();
+        if (msl == nullptr || msl->empty()) {
+            return true;
+        }
+        std::size_t open = std::string::npos;
+        for (std::size_t at = msl->find("main0(");
+             at != std::string::npos;
+             at = msl->find("main0(", at + 1)) {
+            const char before = at > 0 ? (*msl)[at - 1] : ' ';
+            if (std::isalnum(static_cast<unsigned char>(before)) || before == '_') {
+                continue;
+            }
+            open = at + std::strlen("main0");
+            break;
+        }
+        if (open == std::string::npos) {
+            return false;
+        }
+        // Split the parameter list at the commas outside (), <> and [].
+        int depth = 0;
+        std::size_t paramStart = open + 1;
+        for (std::size_t i = open + 1; i < msl->size(); ++i) {
+            const char c = (*msl)[i];
+            if (c == '(' || c == '<' || c == '[') {
+                ++depth;
+            } else if ((c == ')' || c == '>' || c == ']') && depth > 0) {
+                --depth;
+            } else if ((c == ',' && depth == 0) || (c == ')' && depth == 0)) {
+                const std::string param = msl->substr(paramStart, i - paramStart);
+                const std::size_t attr = param.find("[[buffer(");
+                if (attr != std::string::npos) {
+                    MeshTasksBufferArgument argument;
+                    std::size_t cursor = attr + std::strlen("[[buffer(");
+                    bool haveDigit = false;
+                    while (cursor < param.size() &&
+                           std::isdigit(static_cast<unsigned char>(param[cursor]))) {
+                        haveDigit = true;
+                        argument.slot = argument.slot * 10u +
+                            static_cast<std::uint32_t>(param[cursor] - '0');
+                        ++cursor;
+                    }
+                    if (!haveDigit) {
+                        return false;
+                    }
+                    const std::size_t first = param.find_first_not_of(" \t\n");
+                    argument.declaration =
+                        first == std::string::npos ? param : param.substr(first);
+                    out.push_back(std::move(argument));
+                }
+                if (c == ')') {
+                    return true;
+                }
+                paramStart = i + 1;
+            }
+        }
+        return false;
+    }
+
+    // The slot of the buffer argument named `name`, or -1.
+    static NSInteger meshTasksArgumentSlot(
+        const std::vector<MeshTasksBufferArgument>& arguments,
+        const char* name) {
+        const std::string needle = std::string(" ") + name + " [[buffer(";
+        for (const auto& argument : arguments) {
+            if (argument.declaration.find(needle) != std::string::npos) {
+                return static_cast<NSInteger>(argument.slot);
+            }
+        }
+        return -1;
+    }
+
+    // The key of a mesh render pipeline state: every property of the
+    // descriptor this encoder sets, read back from the descriptor itself,
+    // and the fragment function's identity (the program's linked function,
+    // or the text of a fragment function made for this draw). A property
+    // set on the descriptor and missing here would let two different
+    // pipelines share a cache entry: add it here in the same change.
+    static std::string meshTasksPipelineKey(
+        MTLMeshRenderPipelineDescriptor* desc,
+        const void* fragmentIdentity,
+        const std::string& fragmentVariant) {
+        std::string key;
+        key.reserve(512 + fragmentVariant.size());
+        auto put = [&key](std::uint64_t value) {
+            key.append(reinterpret_cast<const char*>(&value), sizeof(value));
+        };
+        key.append("appgl-mesh-tasks-pipeline-v1");
+        put(reinterpret_cast<std::uint64_t>((__bridge void*)desc.objectFunction));
+        put(reinterpret_cast<std::uint64_t>((__bridge void*)desc.meshFunction));
+        put(reinterpret_cast<std::uint64_t>(fragmentIdentity));
+        put(fragmentVariant.size());
+        key.append(fragmentVariant);
+        put(desc.rasterizationEnabled ? 1u : 0u);
+        put(desc.rasterSampleCount);
+        put(desc.alphaToCoverageEnabled ? 1u : 0u);
+        put(desc.alphaToOneEnabled ? 1u : 0u);
+        put(desc.payloadMemoryLength);
+        put(desc.maxTotalThreadsPerObjectThreadgroup);
+        put(desc.maxTotalThreadsPerMeshThreadgroup);
+        put(desc.maxTotalThreadgroupsPerMeshGrid);
+        put(desc.objectThreadgroupSizeIsMultipleOfThreadExecutionWidth ? 1u : 0u);
+        put(desc.meshThreadgroupSizeIsMultipleOfThreadExecutionWidth ? 1u : 0u);
+        put(desc.maxVertexAmplificationCount);
+        put(static_cast<std::uint64_t>(desc.depthAttachmentPixelFormat));
+        put(static_cast<std::uint64_t>(desc.stencilAttachmentPixelFormat));
+        for (NSUInteger i = 0; i < 8; ++i) {
+            MTLRenderPipelineColorAttachmentDescriptor* color =
+                desc.colorAttachments[i];
+            put(static_cast<std::uint64_t>(color.pixelFormat));
+            put(color.blendingEnabled ? 1u : 0u);
+            put(static_cast<std::uint64_t>(color.sourceRGBBlendFactor));
+            put(static_cast<std::uint64_t>(color.destinationRGBBlendFactor));
+            put(static_cast<std::uint64_t>(color.rgbBlendOperation));
+            put(static_cast<std::uint64_t>(color.sourceAlphaBlendFactor));
+            put(static_cast<std::uint64_t>(color.destinationAlphaBlendFactor));
+            put(static_cast<std::uint64_t>(color.alphaBlendOperation));
+            put(static_cast<std::uint64_t>(color.writeMask));
+        }
+        return key;
+    }
+
+    // The largest mesh grid a draw launches directly (no object function):
+    // Metal feature set tables, "Maximum threadgroups per mesh shader grid".
+    std::uint64_t meshTasksGridThreadgroupLimit() const {
+        if (device != nil && [device supportsFamily:MTLGPUFamilyApple10]) {
+            return 4194303u;
+        }
+        if (device != nil && [device supportsFamily:MTLGPUFamilyApple9]) {
+            return 1048575u;
+        }
+        return 1024u;
+    }
+
+    bool encodeMetalMeshTasksDraw(MetalFrameGraph::MetalMeshTasksDrawInfo& info) {
+        info.refusal = nullptr;
+        info.detail.clear();
+        auto refuse = [&info](const char* reason, std::string detail) {
+            info.refusal = reason;
+            info.detail = std::move(detail);
+            return false;
+        };
+        if (device == nil || commandQueue == nil || info.state == nullptr) {
+            return refuse("no-render-target", "no Metal device");
+        }
+        const TranslatedDrawInfo& state = *info.state;
+        if (info.meshFunction == nullptr) {
+            return refuse("program-not-executable", "no mesh function");
+        }
+        const bool hasObjectStage = info.objectFunction != nullptr;
+        const std::uint64_t groupCount =
+            static_cast<std::uint64_t>(info.groups[0]) *
+            static_cast<std::uint64_t>(info.groups[1]) *
+            static_cast<std::uint64_t>(info.groups[2]);
+        if (groupCount == 0) {
+            // A zero count launches no work group (EXT_mesh_shader X.6).
+            return true;
+        }
+        if (!hasObjectStage && groupCount > meshTasksGridThreadgroupLimit()) {
+            return refuse("mesh-grid-above-1024",
+                "a mesh grid of " + std::to_string(groupCount) +
+                " work groups without a task stage; this GPU draws at most " +
+                std::to_string(meshTasksGridThreadgroupLimit()) +
+                " in one grid and the grid is not split");
+        }
+        const std::string* meshMSL = info.mesh.msl;
+        if (meshMSL == nullptr || meshMSL->empty()) {
+            return refuse("program-not-executable", "no mesh function source");
+        }
+        // Mesh outputs this route does not carry: a layer or viewport index
+        // per primitive would need the layered pass and the viewport array.
+        if (meshMSL->find("[[render_target_array_index]]") != std::string::npos) {
+            return refuse("layered-output",
+                "the mesh shader writes gl_Layer; layered mesh output is not drawn yet");
+        }
+        if (meshMSL->find("[[viewport_array_index]]") != std::string::npos) {
+            return refuse("viewport-index-output",
+                "the mesh shader writes gl_ViewportIndex; it is not drawn yet");
+        }
+        // Metal leaves the size of a point undefined unless the mesh function
+        // writes it.
+        if (info.outputType == GL_POINTS &&
+            meshMSL->find("[[point_size]]") == std::string::npos) {
+            return refuse("point-size-not-written",
+                "the mesh shader outputs points without writing gl_PointSize");
+        }
+        const bool hasFragmentStage = info.fragmentFunction != nullptr;
+        // GL_RASTERIZER_DISCARD drops every primitive before rasterization;
+        // otherwise every primitive is rasterized. Without a fragment shader
+        // the fragments still go through the per-fragment operations (GL 4.6
+        // section 15: the results of fragment shader execution are
+        // undefined), so an empty fragment function runs with colour writes
+        // masked.
+        const bool rasterize = !state.rasterizerDiscard;
+        const bool standInFragment = rasterize && !hasFragmentStage;
+        if (rasterize && hasFragmentStage &&
+            state.blend.enabled && state.blend.advancedEquation) {
+            return refuse("advanced-blend",
+                "an advanced blend equation is not applied to mesh draws yet");
+        }
+
+        // Batched translated draws are encoded first, then the open pass
+        // ends.
+        flushParallelTranslatedDrawBatch(
+            ParallelEncodeBoundaryReason::TessMeshOrGeometryState);
+        acquireRingSlot();
+        endRenderPass();
+        resetCachedEncoderState();
+
+        // The render targets, as the translated draw route resolves them.
+        std::array<id<MTLTexture>, 8> colorTargets{};
+        std::array<NSUInteger, 8> colorLevels{};
+        std::array<NSUInteger, 8> colorSlices{};
+        id<MTLTexture> depthTarget = nil;
+        id<MTLTexture> stencilTarget = nil;
+        NSUInteger depthLevel = 0, depthSlice = 0, stencilLevel = 0, stencilSlice = 0;
+        auto formatHasDepth = [](MTLPixelFormat pf) {
+            return pf == MTLPixelFormatDepth16Unorm ||
+                   pf == MTLPixelFormatDepth32Float ||
+                   pf == MTLPixelFormatDepth32Float_Stencil8 ||
+                   pf == MTLPixelFormatDepth24Unorm_Stencil8;
+        };
+        auto formatHasStencil = [](MTLPixelFormat pf) {
+            return pf == MTLPixelFormatStencil8 ||
+                   pf == MTLPixelFormatDepth32Float_Stencil8 ||
+                   pf == MTLPixelFormatDepth24Unorm_Stencil8 ||
+                   pf == MTLPixelFormatX32_Stencil8 ||
+                   pf == MTLPixelFormatX24_Stencil8;
+        };
+        const bool hasExtraColorTargets = hasAdditionalColorTargets(state);
+        const bool isFBODraw =
+            state.fboColorTexture != nullptr ||
+            state.fboDepthStencilTexture != nullptr ||
+            hasExtraColorTargets ||
+            state.fboAttachmentless;
+        if (isFBODraw && state.fboColorTexture == nullptr &&
+            state.fboDepthStencilTexture == nullptr && !hasExtraColorTargets) {
+            return refuse("no-render-target",
+                "a framebuffer without images is not drawn by the mesh route yet");
+        }
+        if (isFBODraw) {
+            colorTargets[0] = (__bridge id<MTLTexture>)state.fboColorTexture;
+            colorLevels[0] = state.fboColorLevels[0];
+            colorSlices[0] = state.fboColorSlices[0];
+            for (std::size_t ei = 0; ei < state.fboAdditionalColorTextures.size(); ++ei) {
+                colorTargets[ei + 1] =
+                    (__bridge id<MTLTexture>)state.fboAdditionalColorTextures[ei];
+                colorLevels[ei + 1] = state.fboColorLevels[ei + 1];
+                colorSlices[ei + 1] = state.fboColorSlices[ei + 1];
+            }
+            id<MTLTexture> dsTexture =
+                (__bridge id<MTLTexture>)state.fboDepthStencilTexture;
+            id<MTLTexture> separateStencil =
+                (__bridge id<MTLTexture>)state.fboStencilTexture;
+            if (dsTexture != nil && formatHasDepth(dsTexture.pixelFormat)) {
+                depthTarget = dsTexture;
+                depthLevel = state.fboDepthStencilLevel;
+                depthSlice = state.fboDepthStencilSlice;
+            }
+            if (separateStencil != nil) {
+                if (formatHasStencil(separateStencil.pixelFormat)) {
+                    stencilTarget = separateStencil;
+                    stencilLevel = state.fboStencilLevel;
+                    stencilSlice = state.fboStencilSlice;
+                }
+            } else if (dsTexture != nil && formatHasStencil(dsTexture.pixelFormat)) {
+                stencilTarget = dsTexture;
+                stencilLevel = state.fboDepthStencilLevel;
+                stencilSlice = state.fboDepthStencilSlice;
+            }
+        }
+
+        // Deferred clears of framebuffer attachments, as the translated
+        // route treats them: a clear that covers exactly what this pass
+        // renders becomes the attachment's load action; any other clear on
+        // these attachments, and any on a texture a stage reads, is written
+        // before the pass's command buffer is taken.
+        std::array<bool, 8> foldColor{};
+        std::array<MTLClearColor, 8> foldColorValue{};
+        bool foldDepth = false;
+        double foldDepthValue = 0.0;
+        bool foldStencil = false;
+        std::uint32_t foldStencilValue = 0;
+        if (!pendingFboClears.empty()) {
+            if (isFBODraw) {
+                // A pass without a layer count renders one slice: a clear of
+                // several layers does not fold into it.
+                const std::uint32_t passArrayLength =
+                    state.fboColorArrayLength <= 1 ? state.fboColorArrayLength : 0u;
+                PendingFboClear folded;
+                for (std::size_t i = 0; i < colorTargets.size(); ++i) {
+                    if (colorTargets[i] != nil &&
+                        consumePendingFboClearForAttachment(
+                            (__bridge void*)colorTargets[i], true, false, false,
+                            static_cast<std::uint32_t>(colorLevels[i]),
+                            static_cast<std::uint32_t>(colorSlices[i]),
+                            passArrayLength, folded)) {
+                        foldColor[i] = true;
+                        foldColorValue[i] = MTLClearColorMake(
+                            folded.rgba[0], folded.rgba[1], folded.rgba[2], folded.rgba[3]);
+                    }
+                }
+                if (depthTarget != nil &&
+                    consumePendingFboClearForAttachment(
+                        (__bridge void*)depthTarget, false, true, false,
+                        static_cast<std::uint32_t>(depthLevel),
+                        static_cast<std::uint32_t>(depthSlice),
+                        passArrayLength, folded)) {
+                    foldDepth = true;
+                    foldDepthValue = folded.depth;
+                }
+                if (stencilTarget != nil &&
+                    consumePendingFboClearForAttachment(
+                        (__bridge void*)stencilTarget, false, false, true,
+                        static_cast<std::uint32_t>(stencilLevel),
+                        static_cast<std::uint32_t>(stencilSlice),
+                        passArrayLength, folded)) {
+                    foldStencil = true;
+                    foldStencilValue = folded.stencil;
+                }
+                std::array<void*, 8> extraTargets{};
+                for (std::size_t ei = 0; ei < state.fboAdditionalColorTextures.size(); ++ei) {
+                    extraTargets[ei] = state.fboAdditionalColorTextures[ei];
+                }
+                materializeNonFoldablePendingClearsForPassTargets(
+                    state.fboColorTexture, state.fboDepthStencilTexture,
+                    &extraTargets, state.fboStencilTexture);
+            }
+            for (const auto* stage : {&info.object, &info.mesh, &info.fragment}) {
+                for (const auto& binding : stage->textures) {
+                    if (binding.metalTexture != nullptr) {
+                        materializePendingFboClearsForTexture(binding.metalTexture);
+                    }
+                }
+            }
+        }
+
+        if (!isFBODraw) {
+            ensureDrawableResources();
+        }
+        if (currentCommandBuffer == nil &&
+            !ensureCurrentCommandBuffer(AppGLCommandReason::TranslatedDraw)) {
+            return refuse("no-render-target", "no command buffer");
+        }
+        // A command buffer that would hold more distinct resources than the
+        // limit is committed first (no wait), as the serial draw path does.
+        {
+            auto noteResources = [&]() {
+                for (const auto* stage : {&info.object, &info.mesh, &info.fragment}) {
+                    for (const auto& texture : stage->textures) {
+                        noteCbResource(texture.metalTexture);
+                        noteCbResource(texture.textureBufferBackingMetalBuffer);
+                    }
+                    for (const auto& block : stage->uniformBlocks) {
+                        noteCbResource(block.metalBuffer);
+                    }
+                    for (const auto& block : stage->storageBlocks) {
+                        noteCbResource(block.metalBuffer);
+                    }
+                }
+                noteCbResource(state.fboColorTexture);
+                noteCbResource(state.fboDepthStencilTexture);
+                noteCbResource(state.fboStencilTexture);
+                for (void* texture : state.fboAdditionalColorTextures) {
+                    noteCbResource(texture);
+                }
+            };
+            const std::size_t limit = commandBufferResourcePressureLimit();
+            const std::size_t priorCount = cbDistinctResources.size();
+            noteResources();
+            if (limit != 0 && priorCount != 0 &&
+                cbDistinctResources.size() > limit) {
+                if (!commitCurrentAsync(AppGLCommandReason::PressureFlush) ||
+                    !ensureCurrentCommandBuffer(AppGLCommandReason::TranslatedDraw)) {
+                    return refuse("no-render-target",
+                        "the command buffer could not be renewed");
+                }
+                noteResources();
+            }
+        }
+        if (!isFBODraw) {
+            if (!acquireDrawableIfNeeded()) {
+                return refuse("no-render-target",
+                    "no drawable for the default framebuffer");
+            }
+            colorTargets[0] = defaultColorRenderTargetTexture();
+            if (colorTargets[0] == nil) {
+                return refuse("no-render-target",
+                    "the default framebuffer has no colour texture");
+            }
+            id<MTLTexture> dsTexture = defaultDepthStencilRenderTargetTexture();
+            // The default depth buffer follows the colour target's size and
+            // sample count, rebuilt as the translated draw route rebuilds it.
+            if (dsTexture != nil &&
+                (dsTexture.width != colorTargets[0].width ||
+                 dsTexture.height != colorTargets[0].height ||
+                 dsTexture.sampleCount != colorTargets[0].sampleCount)) {
+                const bool sizeMismatch =
+                    dsTexture.width != colorTargets[0].width ||
+                    dsTexture.height != colorTargets[0].height;
+                id<MTLTexture> replacement = nil;
+                @autoreleasepool {
+                    MTLTextureDescriptor* dd = [MTLTextureDescriptor
+                        texture2DDescriptorWithPixelFormat:MTLPixelFormatDepth32Float_Stencil8
+                                                     width:colorTargets[0].width
+                                                    height:colorTargets[0].height
+                                                 mipmapped:NO];
+                    dd.storageMode = MTLStorageModePrivate;
+                    dd.usage = MTLTextureUsageRenderTarget;
+                    if (colorTargets[0].sampleCount > 1) {
+                        dd.textureType = MTLTextureType2DMultisample;
+                        dd.sampleCount = colorTargets[0].sampleCount;
+                    }
+                    replacement = defaultFramebufferMsaaEnabled()
+                        ? newDefaultMsaaDepthStencilTexture(dd)
+                        : newDepthStencilTexture(dd);
+                }
+                if (replacement != nil) {
+                    if (sizeMismatch) {
+                        ++depthStencilRebuildsFromColorSizeMismatch;
+                    } else {
+                        ++depthStencilRebuildsFromSampleMismatch;
+                    }
+                }
+                if (defaultFramebufferMsaaEnabled()) {
+                    replaceDefaultMsaaDepthStencilTexture(replacement);
+                } else {
+                    replaceDepthStencilTexture(replacement);
+                }
+                dsTexture = defaultDepthStencilRenderTargetTexture();
+                drawableWidth = static_cast<GLsizei>(colorTargets[0].width);
+                drawableHeight = static_cast<GLsizei>(colorTargets[0].height);
+            }
+            if (dsTexture != nil && formatHasDepth(dsTexture.pixelFormat)) {
+                depthTarget = dsTexture;
+            }
+            if (dsTexture != nil && formatHasStencil(dsTexture.pixelFormat)) {
+                stencilTarget = dsTexture;
+            }
+        }
+        id<MTLTexture> sizeTarget = nil;
+        for (id<MTLTexture> target : colorTargets) {
+            if (target != nil) {
+                sizeTarget = target;
+                break;
+            }
+        }
+        if (sizeTarget == nil) {
+            sizeTarget = depthTarget != nil ? depthTarget : stencilTarget;
+        }
+        if (sizeTarget == nil) {
+            return refuse("no-render-target", "the framebuffer has no image to draw to");
+        }
+        const NSUInteger sampleCount = std::max<NSUInteger>(sizeTarget.sampleCount, 1u);
+        for (id<MTLTexture> target : colorTargets) {
+            if (target != nil && std::max<NSUInteger>(target.sampleCount, 1u) != sampleCount) {
+                return refuse("no-render-target",
+                    "the framebuffer's images have different sample counts");
+            }
+        }
+        if ((depthTarget != nil &&
+             std::max<NSUInteger>(depthTarget.sampleCount, 1u) != sampleCount) ||
+            (stencilTarget != nil &&
+             std::max<NSUInteger>(stencilTarget.sampleCount, 1u) != sampleCount)) {
+            return refuse("no-render-target",
+                "the framebuffer's images have different sample counts");
+        }
+        std::array<MTLPixelFormat, 8> colorFormats;
+        colorFormats.fill(MTLPixelFormatInvalid);
+        for (std::size_t i = 0; i < colorTargets.size(); ++i) {
+            if (colorTargets[i] != nil) {
+                colorFormats[i] = colorTargets[i].pixelFormat;
+            }
+        }
+
+        // The render pipeline state.
+        MTLMeshRenderPipelineDescriptor* desc =
+            [[MTLMeshRenderPipelineDescriptor alloc] init];
+        ScopedOwnedObjCObject descRelease(desc);
+        desc.label = @"appgl-mesh-tasks";
+        desc.objectFunction =
+            hasObjectStage ? (__bridge id<MTLFunction>)info.objectFunction : nil;
+        desc.meshFunction = (__bridge id<MTLFunction>)info.meshFunction;
+        desc.rasterizationEnabled = rasterize ? YES : NO;
+        desc.payloadMemoryLength = info.payloadBytes;
+        auto threadProduct = [](const std::array<std::uint32_t, 3>& size) {
+            return static_cast<NSUInteger>(size[0]) *
+                   static_cast<NSUInteger>(size[1]) *
+                   static_cast<NSUInteger>(size[2]);
+        };
+        desc.maxTotalThreadsPerObjectThreadgroup =
+            hasObjectStage ? threadProduct(info.objectThreads) : 0;
+        desc.maxTotalThreadsPerMeshThreadgroup = threadProduct(info.meshThreads);
+        // Zero: the device's own limit on the mesh grid an object function
+        // launches. The work-group sizes are not promised to be multiples of
+        // the execution width (known only from the built pipeline): both
+        // alignment properties keep their default, NO.
+        desc.maxTotalThreadgroupsPerMeshGrid = 0;
+        desc.rasterSampleCount = sampleCount;
+        for (std::size_t i = 0; i < colorFormats.size(); ++i) {
+            if (colorFormats[i] == MTLPixelFormatInvalid) {
+                continue;
+            }
+            desc.colorAttachments[i].pixelFormat = colorFormats[i];
+            configurePipelineColorAttachmentBlend(
+                desc.colorAttachments[i],
+                colorFormats[i],
+                (i == 0 || !state.drawBufferBlendDiffers)
+                    ? state.blend
+                    : state.drawBufferBlend[i],
+                state.fboColorAlphaModes[i]);
+            if (standInFragment) {
+                desc.colorAttachments[i].writeMask = MTLColorWriteMaskNone;
+            }
+        }
+        const bool alphaOpsEligible =
+            rasterize && hasFragmentStage &&
+            state.multisampleRasterizationEnabled &&
+            sampleCount > 1 &&
+            !isIntegerColorFormat(colorFormats[0]);
+        desc.alphaToCoverageEnabled =
+            state.blend.alphaToCoverage && alphaOpsEligible;
+        desc.alphaToOneEnabled = state.blend.alphaToOne && alphaOpsEligible;
+        desc.depthAttachmentPixelFormat =
+            depthTarget != nil ? depthTarget.pixelFormat : MTLPixelFormatInvalid;
+        desc.stencilAttachmentPixelFormat =
+            stencilTarget != nil ? stencilTarget.pixelFormat : MTLPixelFormatInvalid;
+
+        // The fragment function: the program's, or a variant of its text when
+        // the draw needs one (the rewrites the translated route applies for
+        // the same state), or the empty stand-in.
+        std::string fragmentVariant;
+        const void* fragmentIdentity = nullptr;
+        static const std::string kStandInFragmentMSL =
+            "#include <metal_stdlib>\n"
+            "using namespace metal;\n"
+            "fragment void main0()\n"
+            "{\n"
+            "}\n";
+        if (standInFragment) {
+            fragmentVariant = kStandInFragmentMSL;
+        } else if (rasterize) {
+            if (info.fragment.msl == nullptr || info.fragment.msl->empty()) {
+                return refuse("program-not-executable", "no fragment function source");
+            }
+            std::string source = *info.fragment.msl;
+            bool changed = false;
+            if (info.outputType == GL_POINTS &&
+                state.pointSpriteCoordOrigin == GL_LOWER_LEFT) {
+                std::string rewritten =
+                    translatedFragmentMslWithLowerLeftPointCoord(source);
+                if (!rewritten.empty()) {
+                    source = std::move(rewritten);
+                    changed = true;
+                }
+            }
+            if (state.alphaTestEnabled && state.alphaTestFunc != GL_ALWAYS) {
+                bool rewrittenAlphaTest = false;
+                std::string rewritten = rewriteFragmentMSLForAlphaTest(
+                    source, state.alphaTestFunc, state.alphaTestRef,
+                    &rewrittenAlphaTest);
+                if (rewrittenAlphaTest) {
+                    source = std::move(rewritten);
+                    changed = true;
+                }
+            }
+            if (state.blend.alphaToOne && state.multisampleRasterizationEnabled &&
+                hasExtraColorTargets && sampleCount > 1 &&
+                !isIntegerColorFormat(colorFormats[0])) {
+                bool rewrittenAux = false;
+                std::string rewritten =
+                    rewriteFragmentMSLForAlphaToOneAux(source, &rewrittenAux);
+                if (rewrittenAux) {
+                    source = std::move(rewritten);
+                    changed = true;
+                }
+            }
+            if (rewriteFragmentMSLForColorOutputABI(source, state, colorFormats)) {
+                changed = true;
+            }
+            const bool forcePerSample =
+                state.sampleShadingEnabled && state.minSampleShading > 0.0f &&
+                sampleCount > 1;
+            if (forcePerSample) {
+                std::string rewritten = rewriteFragmentMSLForPerSample(source);
+                if (rewritten != source) {
+                    source = std::move(rewritten);
+                    changed = true;
+                }
+            }
+            {
+                const bool coverageSingle =
+                    !state.multisampleRasterizationEnabled && sampleCount > 1;
+                const bool perSampleFunction =
+                    forcePerSample ||
+                    source.find("[[sample_id]]") != std::string::npos;
+                std::string rewritten = rewriteFragmentMSLForCoverageInput(
+                    source, perSampleFunction, coverageSingle);
+                if (rewritten != source) {
+                    source = std::move(rewritten);
+                    changed = true;
+                }
+            }
+            if (changed) {
+                fragmentVariant = std::move(source);
+            } else {
+                fragmentIdentity = info.fragmentFunction;
+            }
+        }
+
+        std::string key =
+            meshTasksPipelineKey(desc, fragmentIdentity, fragmentVariant);
+        const std::uint64_t keyHash = stableMslSourceHash(key);
+        id<MTLRenderPipelineState> pipelineState = nil;
+        ScopedOwnedObjCObject pipelineStateRelease;
+        if (info.pipelineStateCache != nullptr && info.pipelineStateKeys != nullptr) {
+            auto cached = info.pipelineStateCache->find(keyHash);
+            auto cachedKey = info.pipelineStateKeys->find(keyHash);
+            if (cached != info.pipelineStateCache->end() &&
+                cached->second != nullptr &&
+                cachedKey != info.pipelineStateKeys->end() &&
+                cachedKey->second == key) {
+                pipelineState = (__bridge id<MTLRenderPipelineState>)cached->second;
+            }
+        }
+        if (pipelineState == nil) {
+            id<MTLFunction> fragmentFunction = nil;
+            ScopedOwnedObjCObject fragmentFunctionRelease;
+            if (!fragmentVariant.empty()) {
+                id<MTLLibrary> library = getOrCompileLibrary(fragmentVariant);
+                if (library == nil) {
+                    return refuse("pipeline-refused",
+                        "the fragment function made for this draw did not compile");
+                }
+                MTLFunctionConstantValues* constants =
+                    [[MTLFunctionConstantValues alloc] init];
+                ScopedOwnedObjCObject constantsRelease(constants);
+                NSError* functionError = nil;
+                fragmentFunction = [library newFunctionWithName:@"main0"
+                                                 constantValues:constants
+                                                          error:&functionError];
+                if (fragmentFunction == nil) {
+                    return refuse("pipeline-refused",
+                        functionError != nil && functionError.localizedDescription.UTF8String != nullptr
+                            ? functionError.localizedDescription.UTF8String
+                            : "the fragment function made for this draw was not found");
+                }
+                fragmentFunctionRelease.reset(fragmentFunction);
+            } else if (rasterize) {
+                fragmentFunction = (__bridge id<MTLFunction>)info.fragmentFunction;
+            }
+            desc.fragmentFunction = fragmentFunction;
+            NSError* pipelineError = nil;
+            pipelineState =
+                [device newRenderPipelineStateWithMeshDescriptor:desc
+                                                         options:MTLPipelineOptionNone
+                                                      reflection:nil
+                                                           error:&pipelineError];
+            desc.fragmentFunction = nil;
+            if (pipelineState == nil) {
+                return refuse("pipeline-refused",
+                    pipelineError != nil && pipelineError.localizedDescription.UTF8String != nullptr
+                        ? pipelineError.localizedDescription.UTF8String
+                        : "newRenderPipelineStateWithMeshDescriptor failed");
+            }
+            pipelineStateRelease.reset(pipelineState);
+            if (info.pipelineStateCache != nullptr && info.pipelineStateKeys != nullptr) {
+                void*& slot = (*info.pipelineStateCache)[keyHash];
+                if (slot != nullptr) {
+                    // A different key under the same hash: the newer pipeline
+                    // replaces it (encoded draws hold their own reference).
+                    CFRelease(slot);
+                }
+                slot = (void*)CFBridgingRetain(pipelineState);
+                (*info.pipelineStateKeys)[keyHash] = std::move(key);
+            }
+        }
+
+        // The render pass: every attachment stored; a pending clear of the
+        // default framebuffer or a folded clear of an attachment becomes its
+        // load action, as in the translated route, and the others load.
+        MTLRenderPassDescriptor* pass = getReusablePassDescriptor();
+        for (std::size_t i = 0; i < colorTargets.size(); ++i) {
+            if (colorTargets[i] == nil) {
+                continue;
+            }
+            MTLRenderPassColorAttachmentDescriptor* color = pass.colorAttachments[i];
+            color.texture = colorTargets[i];
+            color.level = isFBODraw ? colorLevels[i] : 0;
+            if (isFBODraw && colorTargets[i].textureType == MTLTextureType3D) {
+                color.slice = 0;
+                color.depthPlane = colorSlices[i];
+            } else {
+                color.slice = isFBODraw ? colorSlices[i] : 0;
+                color.depthPlane = 0;
+            }
+            if (foldColor[i]) {
+                color.loadAction = MTLLoadActionClear;
+                color.clearColor = foldColorValue[i];
+            } else {
+                color.loadAction = MTLLoadActionLoad;
+            }
+            color.storeAction = MTLStoreActionStore;
+        }
+        const bool consumeDefaultClear = !isFBODraw && hasPendingClear;
+        if (consumeDefaultClear && (pendingClearMask & GL_COLOR_BUFFER_BIT) &&
+            colorTargets[0] != nil) {
+            pass.colorAttachments[0].loadAction = MTLLoadActionClear;
+            pass.colorAttachments[0].clearColor = pendingClearColor;
+        }
+        if (depthTarget != nil) {
+            pass.depthAttachment.texture = depthTarget;
+            pass.depthAttachment.level = depthLevel;
+            pass.depthAttachment.slice = depthSlice;
+            pass.depthAttachment.storeAction = MTLStoreActionStore;
+            if (consumeDefaultClear && (pendingClearMask & GL_DEPTH_BUFFER_BIT)) {
+                pass.depthAttachment.loadAction = MTLLoadActionClear;
+                pass.depthAttachment.clearDepth = pendingClearDepth;
+            } else if (foldDepth) {
+                pass.depthAttachment.loadAction = MTLLoadActionClear;
+                pass.depthAttachment.clearDepth = foldDepthValue;
+            } else {
+                pass.depthAttachment.loadAction = MTLLoadActionLoad;
+            }
+        }
+        if (stencilTarget != nil) {
+            pass.stencilAttachment.texture = stencilTarget;
+            pass.stencilAttachment.level = stencilLevel;
+            pass.stencilAttachment.slice = stencilSlice;
+            pass.stencilAttachment.storeAction = MTLStoreActionStore;
+            if (consumeDefaultClear && (pendingClearMask & GL_STENCIL_BUFFER_BIT)) {
+                pass.stencilAttachment.loadAction = MTLLoadActionClear;
+                pass.stencilAttachment.clearStencil = pendingClearStencil;
+            } else if (foldStencil) {
+                pass.stencilAttachment.loadAction = MTLLoadActionClear;
+                pass.stencilAttachment.clearStencil = foldStencilValue & 0xFF;
+            } else {
+                pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+            }
+        }
+        if (!isFBODraw) {
+            hasPendingClear = false;
+            markDefaultMsaaColorDirty();
+        }
+        // Sample positions are pass state (GL_MULTISAMPLE off collapses them).
+        pendingMsRasterizationEnabled = state.multisampleRasterizationEnabled;
+        if (!openCurrentRenderEncoder(pass)) {
+            return refuse("no-render-target", "the render pass did not open");
+        }
+        if (!isFBODraw) {
+            readbackSourceTexture = colorTargets[0];
+            readbackSourceIsBGRA =
+                colorTargets[0].pixelFormat == MTLPixelFormatBGRA8Unorm;
+        } else if ((!fboCarveDisabled || targetProbeLatched)) {
+            for (id<MTLTexture> target : colorTargets) {
+                if (target != nil) {
+                    fboColorTextureSet.insert((__bridge void*)target);
+                }
+            }
+        }
+        id<MTLRenderCommandEncoder> renc = currentRenderEncoder;
+        [renc setRenderPipelineState:pipelineState];
+
+        // Fixed-function state, as the translated route sets it for the same
+        // GL state; the viewport and scissor take its Y convention, which
+        // puts the mesh route's rows where the vertex route puts them.
+        if (depthTarget != nil || stencilTarget != nil) {
+            MetalDrawInfo depthStencil;
+            depthStencil.depthTestEnabled = state.depthTestEnabled && depthTarget != nil;
+            depthStencil.depthFunc = state.depthFunc;
+            depthStencil.depthWriteMask = state.depthWriteMask && depthTarget != nil;
+            depthStencil.stencilTestEnabled =
+                state.stencilTestEnabled && stencilTarget != nil;
+            depthStencil.stencilFrontFunc = state.stencilFrontFunc;
+            depthStencil.stencilFrontRef = state.stencilFrontRef;
+            depthStencil.stencilFrontValueMask = state.stencilFrontValueMask;
+            depthStencil.stencilFrontFail = state.stencilFrontFail;
+            depthStencil.stencilFrontDepthFail = state.stencilFrontDepthFail;
+            depthStencil.stencilFrontDepthPass = state.stencilFrontDepthPass;
+            depthStencil.stencilFrontWriteMask = state.stencilFrontWriteMask;
+            depthStencil.stencilBackFunc = state.stencilBackFunc;
+            depthStencil.stencilBackRef = state.stencilBackRef;
+            depthStencil.stencilBackValueMask = state.stencilBackValueMask;
+            depthStencil.stencilBackFail = state.stencilBackFail;
+            depthStencil.stencilBackDepthFail = state.stencilBackDepthFail;
+            depthStencil.stencilBackDepthPass = state.stencilBackDepthPass;
+            depthStencil.stencilBackWriteMask = state.stencilBackWriteMask;
+            id<MTLDepthStencilState> dsState = depthStencilStateForDraw(depthStencil);
+            if (dsState != nil) {
+                [renc setDepthStencilState:dsState];
+            }
+            if (depthStencil.stencilTestEnabled) {
+                [renc setStencilFrontReferenceValue:static_cast<uint32_t>(state.stencilFrontRef)
+                                 backReferenceValue:static_cast<uint32_t>(state.stencilBackRef)];
+            }
+        }
+        // GL 4.6 section 14.6.1: FRONT_AND_BACK culls every polygon; Metal
+        // has no such mode, so a triangle draw then rasterizes nothing (an
+        // empty scissor below) while its task and mesh stages still run.
+        const bool cullsEveryTriangle =
+            state.cullFaceEnabled && state.cullFaceMode == GL_FRONT_AND_BACK &&
+            info.outputType == GL_TRIANGLES;
+        [renc setCullMode:state.cullFaceEnabled
+            ? (state.cullFaceMode == GL_FRONT ? MTLCullModeFront : MTLCullModeBack)
+            : MTLCullModeNone];
+        [renc setFrontFacingWinding:
+            frontFacingWindingForClipControl(state.frontFace, false)];
+        [renc setTriangleFillMode:state.wireframe
+            ? MTLTriangleFillModeLines : MTLTriangleFillModeFill];
+        [renc setDepthBias:state.polygonOffsetEnabled ? state.polygonOffsetUnits : 0.0f
+                slopeScale:state.polygonOffsetEnabled ? state.polygonOffsetFactor : 0.0f
+                     clamp:state.polygonOffsetEnabled ? state.polygonOffsetClamp : 0.0f];
+        [renc setDepthClipMode:info.depthClampEnabled
+            ? MTLDepthClipModeClamp : MTLDepthClipModeClip];
+        [renc setBlendColorRed:state.blend.color[0]
+                         green:state.blend.color[1]
+                          blue:state.blend.color[2]
+                         alpha:state.blend.color[3]];
+        const NSUInteger rtWidth = (isFBODraw && state.fboWidth > 0)
+            ? static_cast<NSUInteger>(state.fboWidth) : sizeTarget.width;
+        const NSUInteger rtHeight = (isFBODraw && state.fboHeight > 0)
+            ? static_cast<NSUInteger>(state.fboHeight) : sizeTarget.height;
+        if (state.viewportWidth > 0 && state.viewportHeight > 0) {
+            const GLint rtW = static_cast<GLint>(rtWidth);
+            const GLint rtH = static_cast<GLint>(rtHeight);
+            const GLint glX = std::max<GLint>(0, state.viewportX);
+            const GLint glY = std::max<GLint>(0, state.viewportY);
+            const GLsizei glW = std::min<GLsizei>(
+                state.viewportWidth, static_cast<GLsizei>(std::max<GLint>(0, rtW - glX)));
+            const GLsizei glH = std::min<GLsizei>(
+                state.viewportHeight, static_cast<GLsizei>(std::max<GLint>(0, rtH - glY)));
+            const bool flipY = state.clipOrigin != GL_UPPER_LEFT;
+            MTLViewport vp;
+            vp.originX = static_cast<double>(glX);
+            vp.originY = flipY
+                ? static_cast<double>(rtH) - static_cast<double>(glY) - static_cast<double>(glH)
+                : static_cast<double>(glY);
+            vp.width = static_cast<double>(glW);
+            vp.height = static_cast<double>(glH);
+            vp.znear = state.depthRangeNear;
+            vp.zfar = state.depthRangeFar;
+            if (vp.width > 0 && vp.height > 0) {
+                [renc setViewport:vp];
+            }
+        }
+        {
+            MTLScissorRect sr;
+            if (cullsEveryTriangle) {
+                sr.x = 0; sr.y = 0; sr.width = 0; sr.height = 0;
+            } else if (!state.scissorTestEnabled) {
+                sr.x = 0; sr.y = 0; sr.width = rtWidth; sr.height = rtHeight;
+            } else if (state.scissorWidth <= 0 || state.scissorHeight <= 0) {
+                sr.x = 0; sr.y = 0; sr.width = 0; sr.height = 0;
+            } else {
+                GLsizei glH = state.scissorHeight;
+                const GLint metalX = std::max<GLint>(0, state.scissorX);
+                GLint metalY = static_cast<GLint>(rtHeight) -
+                    std::max<GLint>(0, state.scissorY) - glH;
+                if (metalY < 0) {
+                    glH += metalY;
+                    metalY = 0;
+                }
+                const GLsizei finalW = std::min<GLsizei>(state.scissorWidth,
+                    std::max<GLsizei>(0, static_cast<GLsizei>(rtWidth) - metalX));
+                const GLsizei finalH = std::min<GLsizei>(glH,
+                    std::max<GLsizei>(0, static_cast<GLsizei>(rtHeight) - metalY));
+                if (finalW <= 0 || finalH <= 0) {
+                    sr.x = rtWidth > 0 ? rtWidth - 1 : 0;
+                    sr.y = rtHeight > 0 ? rtHeight - 1 : 0;
+                    sr.width = 1; sr.height = 1;
+                } else {
+                    sr.x = static_cast<NSUInteger>(metalX);
+                    sr.y = static_cast<NSUInteger>(metalY);
+                    sr.width = static_cast<NSUInteger>(finalW);
+                    sr.height = static_cast<NSUInteger>(finalH);
+                }
+            }
+            [renc setScissorRect:sr];
+        }
+
+        // Resources of the three stages, at the slots their functions
+        // declare. Every buffer argument a function declares must be bound
+        // below; otherwise the pass ends without the draw and the record is
+        // refused.
+        enum StageIndex : std::size_t { kObject = 0, kMesh = 1, kFragment = 2 };
+        std::array<std::array<bool, 31>, 3> boundBuffers{};
+        auto bindBuffer = [&](std::size_t stage, id<MTLBuffer> buffer,
+                              NSUInteger offset, NSUInteger slot) {
+            if (buffer == nil || slot > 30) {
+                return;
+            }
+            switch (stage) {
+                case kObject: [renc setObjectBuffer:buffer offset:offset atIndex:slot]; break;
+                case kMesh: [renc setMeshBuffer:buffer offset:offset atIndex:slot]; break;
+                default: [renc setFragmentBuffer:buffer offset:offset atIndex:slot]; break;
+            }
+            boundBuffers[stage][slot] = true;
+        };
+        auto bindBytes = [&](std::size_t stage, const void* data,
+                             NSUInteger length, NSUInteger slot) {
+            if (data == nullptr || length == 0 || slot > 30) {
+                return;
+            }
+            switch (stage) {
+                case kObject:
+                    setObjectBytesOrCopy(renc, currentCommandBufferLease, data, length, slot);
+                    break;
+                case kMesh:
+                    setMeshBytesOrCopy(renc, currentCommandBufferLease, data, length, slot);
+                    break;
+                default:
+                    setFragmentBytesOrCopy(renc, currentCommandBufferLease, data, length, slot);
+                    break;
+            }
+            boundBuffers[stage][slot] = true;
+        };
+        auto bindTexture = [&](std::size_t stage, id<MTLTexture> texture,
+                               id<MTLSamplerState> sampler, NSUInteger slot) {
+            switch (stage) {
+                case kObject:
+                    if (texture != nil) [renc setObjectTexture:texture atIndex:slot];
+                    if (sampler != nil) [renc setObjectSamplerState:sampler atIndex:slot];
+                    break;
+                case kMesh:
+                    if (texture != nil) [renc setMeshTexture:texture atIndex:slot];
+                    if (sampler != nil) [renc setMeshSamplerState:sampler atIndex:slot];
+                    break;
+                default:
+                    if (texture != nil) [renc setFragmentTexture:texture atIndex:slot];
+                    if (sampler != nil) [renc setFragmentSamplerState:sampler atIndex:slot];
+                    break;
+            }
+        };
+        const char* const stageNames[3] = {"task", "mesh", "fragment"};
+        const MetalFrameGraph::MetalMeshTasksDrawInfo::StageResources* stages[3] = {
+            &info.object, &info.mesh, &info.fragment};
+        const bool stagePresent[3] = {hasObjectStage, true, rasterize && hasFragmentStage};
+        std::array<std::vector<MeshTasksBufferArgument>, 3> declared;
+        for (std::size_t s = 0; s < 3; ++s) {
+            if (!stagePresent[s]) {
+                continue;
+            }
+            const auto& resources = *stages[s];
+            // A fragment function made for this draw is read in place of the
+            // program's text.
+            const std::string* stageMSL =
+                (s == kFragment && !fragmentVariant.empty()) ? &fragmentVariant : resources.msl;
+            if (!meshTasksEntryBufferArguments(stageMSL, declared[s])) {
+                endCurrentRenderPassOnly();
+                return refuse("stage-buffer-unbound",
+                    std::string("the ") + stageNames[s] +
+                    " function's entry point was not found in its source");
+            }
+            if (resources.uniformData != nullptr && resources.uniformSize > 0) {
+                bindBytes(s, resources.uniformData,
+                          static_cast<NSUInteger>(resources.uniformSize), 16);
+            }
+            for (const auto& block : resources.uniformBlocks) {
+                if (block.size == 0) {
+                    continue;
+                }
+                if (block.metalBuffer != nullptr) {
+                    bindBuffer(s, (__bridge id<MTLBuffer>)block.metalBuffer,
+                               static_cast<NSUInteger>(block.metalBufferOffset),
+                               block.metalSlot);
+                } else if (block.data != nullptr) {
+                    bindBytes(s, block.data, static_cast<NSUInteger>(block.size),
+                              block.metalSlot);
+                }
+            }
+            std::uint32_t maxSizedSlot = 0;
+            bool anySized = false;
+            for (const auto& block : resources.storageBlocks) {
+                if (!block.ownedData.empty()) {
+                    RingAlloc snapshot =
+                        ringSuballocate(block.ownedData.data(), block.ownedData.size());
+                    bindBuffer(s, snapshot.buffer,
+                               static_cast<NSUInteger>(snapshot.offset), block.metalSlot);
+                } else if (block.metalBuffer != nullptr) {
+                    bindBuffer(s, (__bridge id<MTLBuffer>)block.metalBuffer,
+                               static_cast<NSUInteger>(block.offset), block.metalSlot);
+                }
+                if (block.metalBuffer != nullptr && block.size > 0) {
+                    maxSizedSlot = std::max(maxSizedSlot, block.metalSlot);
+                    anySized = true;
+                }
+            }
+            const NSInteger sizesSlot =
+                meshTasksArgumentSlot(declared[s], "spvBufferSizeConstants");
+            if (sizesSlot >= 0) {
+                std::vector<std::uint32_t> sizes(
+                    anySized ? static_cast<std::size_t>(maxSizedSlot) + 1u : 1u, 0u);
+                for (const auto& block : resources.storageBlocks) {
+                    if (block.metalBuffer == nullptr || block.size == 0 ||
+                        block.metalSlot >= sizes.size()) {
+                        continue;
+                    }
+                    sizes[block.metalSlot] = static_cast<std::uint32_t>(
+                        std::min<std::size_t>(block.size,
+                            std::numeric_limits<std::uint32_t>::max()));
+                }
+                RingAlloc table = ringSuballocate(sizes.data(),
+                                                  sizes.size() * sizeof(std::uint32_t));
+                bindBuffer(s, table.buffer, static_cast<NSUInteger>(table.offset),
+                           static_cast<NSUInteger>(sizesSlot));
+            }
+            for (const auto& binding : resources.textures) {
+                if (binding.metalTexture == nullptr || binding.depthCompare1DMipSidecar) {
+                    continue;
+                }
+                bindTexture(s, (__bridge id<MTLTexture>)binding.metalTexture,
+                            (__bridge id<MTLSamplerState>)binding.metalSamplerState,
+                            binding.metalSlot);
+                if (binding.imageAtomicMetalBuffer != nullptr &&
+                    binding.imageAtomicBufferSlot != 0xFFFFFFFFu) {
+                    bindBuffer(s, (__bridge id<MTLBuffer>)binding.imageAtomicMetalBuffer,
+                               static_cast<NSUInteger>(binding.imageAtomicBufferOffset),
+                               binding.imageAtomicBufferSlot);
+                }
+            }
+            const NSInteger oneDMipSlot = depthCompare1DMipTextureSlot(stageMSL);
+            if (oneDMipSlot >= 0) {
+                for (const auto& binding : resources.textures) {
+                    if (binding.depthCompare1DMipSidecar && binding.metalTexture != nullptr) {
+                        bindTexture(s, (__bridge id<MTLTexture>)binding.metalTexture, nil,
+                                    static_cast<NSUInteger>(oneDMipSlot));
+                        break;
+                    }
+                }
+            }
+            const NSInteger textureSizesSlot =
+                meshTasksArgumentSlot(declared[s], "_appgl_TextureBufferSizes");
+            if (textureSizesSlot >= 0) {
+                std::vector<std::uint32_t> sizes;
+                buildTextureBufferLogicalSizes(resources.textures, sizes);
+                if (sizes.empty()) {
+                    sizes.assign(1, 0u);
+                }
+                bindBytes(s, sizes.data(),
+                          static_cast<NSUInteger>(sizes.size() * sizeof(std::uint32_t)),
+                          static_cast<NSUInteger>(textureSizesSlot));
+            }
+            const NSInteger reductionSlot = textureReductionModesBufferSlot(stageMSL);
+            if (reductionSlot >= 0) {
+                std::vector<std::uint32_t> modes;
+                buildTextureReductionModes(resources.textures, modes);
+                if (modes.empty()) modes.assign(1, 0u);
+                bindBytes(s, modes.data(),
+                          static_cast<NSUInteger>(modes.size() * sizeof(std::uint32_t)),
+                          static_cast<NSUInteger>(reductionSlot));
+            }
+            const NSInteger lodBiasSlot = textureLodBiasesBufferSlot(stageMSL);
+            if (lodBiasSlot >= 0) {
+                std::vector<float> biases;
+                buildTextureLodBiases(resources.textures, biases);
+                if (biases.empty()) biases.assign(1, 0.0f);
+                bindBytes(s, biases.data(),
+                          static_cast<NSUInteger>(biases.size() * sizeof(float)),
+                          static_cast<NSUInteger>(lodBiasSlot));
+            }
+            const NSInteger clampModesSlot = textureBorderClampModesBufferSlot(stageMSL);
+            if (clampModesSlot >= 0) {
+                std::vector<std::uint32_t> modes;
+                buildTextureBorderClampModes(resources.textures, modes);
+                if (modes.empty()) modes.assign(1, 0u);
+                bindBytes(s, modes.data(),
+                          static_cast<NSUInteger>(modes.size() * sizeof(std::uint32_t)),
+                          static_cast<NSUInteger>(clampModesSlot));
+            }
+            const NSInteger clampColorsSlot = textureBorderClampColorsBufferSlot(stageMSL);
+            if (clampColorsSlot >= 0) {
+                std::vector<std::array<std::int32_t, 4>> colors;
+                buildTextureBorderClampColors(resources.textures, colors);
+                if (colors.empty()) colors.assign(1, std::array<std::int32_t, 4>{0, 0, 0, 0});
+                bindBytes(s, colors.data(),
+                          static_cast<NSUInteger>(colors.size() * sizeof(std::array<std::int32_t, 4>)),
+                          static_cast<NSUInteger>(clampColorsSlot));
+            }
+            const NSInteger lodCorrectionSlot = implicitLodBiasCorrectionBufferSlot(stageMSL);
+            if (lodCorrectionSlot >= 0) {
+                // Implicit level-of-detail exists in fragment shaders only;
+                // the other stages take zero, as the vertex stage does.
+                const float correction = s == kFragment
+                    ? implicitLodViewportBiasCorrection(state, isFBODraw, sizeTarget)
+                    : 0.0f;
+                bindBytes(s, &correction, sizeof(correction),
+                          static_cast<NSUInteger>(lodCorrectionSlot));
+            }
+            const NSInteger compareSlot = depthCompareControlBufferSlot(stageMSL);
+            if (compareSlot >= 0) {
+                DepthCompareControlPayload controls[32] = {};
+                for (const auto& binding : resources.textures) {
+                    if (binding.depthCompare1DMipSidecar || binding.metalSlot >= 32u) {
+                        continue;
+                    }
+                    auto& control = controls[binding.metalSlot];
+                    control.flags = binding.compareFlags | ((binding.compareFunc & 7u) << 8u);
+                    control.mipFilter = binding.compareMipFilter;
+                    control.lodBias = binding.compareLodBias;
+                    control.minLod = binding.compareMinLod;
+                    control.maxLod = binding.compareMaxLod;
+                    control.oneDSampleState = binding.compare1DSampleState;
+                    control.oneDMipCount = binding.compare1DMipCount;
+                    control.borderDepth = binding.compareBorderDepth;
+                }
+                bindBytes(s, controls, sizeof(controls), static_cast<NSUInteger>(compareSlot));
+            }
+            if (resources.usesMultisampleSampleCounts &&
+                !resources.multisampleSampleCounts.empty()) {
+                bindBytes(s, resources.multisampleSampleCounts.data(),
+                          static_cast<NSUInteger>(resources.multisampleSampleCounts.size() *
+                                                  sizeof(std::uint32_t)),
+                          resources.multisampleSampleCountSlot);
+            }
+            if (s == kFragment) {
+                // gl_NumSamples (slot 0), the sample mask and the window
+                // coordinate parameters, as the translated route binds them.
+                const std::int32_t numSamples = static_cast<std::int32_t>(sampleCount);
+                bindBytes(s, &numSamples, sizeof(numSamples), 0);
+                if (stageMSL->find("appgl_SampleMask [[buffer(") != std::string::npos) {
+                    const std::uint32_t sampleMask =
+                        sampleCount > 1 ? state.sampleMask : 0xFFFFFFFFu;
+                    bindBytes(s, &sampleMask, sizeof(sampleMask),
+                              static_cast<NSUInteger>(
+                                  fixedFunctionSampleMaskBufferSlot(stageMSL)));
+                }
+                if (stageMSL->find("_appgl_FragCoordParams") != std::string::npos) {
+                    bool samplesColorTarget = false;
+                    bool usesStorageImage = false;
+                    for (const auto& binding : resources.textures) {
+                        if (binding.metalTexture == nullptr) {
+                            continue;
+                        }
+                        if (binding.metalSamplerState == nullptr) {
+                            usesStorageImage = true;
+                        }
+                        for (id<MTLTexture> target : colorTargets) {
+                            if (target != nil &&
+                                (__bridge void*)target == binding.metalTexture) {
+                                samplesColorTarget = true;
+                            }
+                        }
+                    }
+                    const bool flipToLowerLeft =
+                        state.clipOrigin != GL_UPPER_LEFT && !samplesColorTarget;
+                    const float renderTargetHeight = static_cast<float>(sizeTarget.height);
+                    float lowerLeftBase = renderTargetHeight;
+                    if (usesStorageImage) {
+                        const GLint rtH = static_cast<GLint>(sizeTarget.height);
+                        const GLint glY = std::max<GLint>(0, state.viewportY);
+                        const GLsizei glH = std::min<GLsizei>(
+                            state.viewportHeight,
+                            static_cast<GLsizei>(std::max<GLint>(0, rtH - glY)));
+                        lowerLeftBase = static_cast<float>(glY + glH);
+                    }
+                    const float params[4] = {
+                        flipToLowerLeft ? lowerLeftBase : 0.0f,
+                        flipToLowerLeft ? -1.0f : 1.0f,
+                        flipToLowerLeft ? 1.0f : 0.0f,
+                        state.clipOrigin != GL_UPPER_LEFT ? -1.0f : 1.0f,
+                    };
+                    bindBytes(s, params, sizeof(params), kAppGLFragCoordParamsBufferSlot);
+                }
+            }
+            // The textures this draw reads, recorded for the open command
+            // buffer as the translated route records them, so that an upload
+            // into one of them before the buffer completes takes the ordered
+            // path.
+            const void* owner = (__bridge const void*)currentCommandBuffer;
+            if (owner != cbTextureReadSetOwner) {
+                cbTextureReadSet.clear();
+                cbTextureReadSetOwner = owner;
+            }
+            for (const auto& binding : resources.textures) {
+                if (binding.metalTexture != nullptr) {
+                    cbTextureReadSet.insert(binding.metalTexture);
+                }
+            }
+        }
+        for (std::size_t s = 0; s < 3; ++s) {
+            for (const auto& argument : declared[s]) {
+                if (argument.slot > 30 || !boundBuffers[s][argument.slot]) {
+                    // Nothing of the draw was encoded: the pass ends with
+                    // its loads and stores only.
+                    endCurrentRenderPassOnly();
+                    return refuse("stage-buffer-unbound",
+                        std::string("the ") + stageNames[s] +
+                        " function reads buffer " + std::to_string(argument.slot) +
+                        " (" + argument.declaration +
+                        ") and nothing is bound there");
+                }
+            }
+        }
+
+        // drawMeshThreadgroups: the grid counts the object threadgroups when
+        // there is an object function, else the mesh threadgroups
+        // (MTLRenderCommandEncoder.h); the object thread count is ignored
+        // without an object function.
+        const MTLSize objectThreads = hasObjectStage
+            ? MTLSizeMake(info.objectThreads[0], info.objectThreads[1], info.objectThreads[2])
+            : MTLSizeMake(1, 1, 1);
+        [renc drawMeshThreadgroups:MTLSizeMake(info.groups[0], info.groups[1], info.groups[2])
+       threadsPerObjectThreadgroup:objectThreads
+         threadsPerMeshThreadgroup:MTLSizeMake(info.meshThreads[0],
+                                               info.meshThreads[1],
+                                               info.meshThreads[2])];
+        // The pass ends with the draw: the next draw of any route opens its
+        // own pass and sets all of its own encoder state.
+        endCurrentRenderPassOnly();
+        return true;
+    }
+
     // Encode + commit + wait a single compute dispatch. The wait is
     // synchronous to match CTS's "dispatch, then map SSBO" pattern —
     // without it, the map'd bytes are stale compute-shader input
@@ -33554,6 +34779,19 @@ private:
         [encoder setMeshBytes:data length:length atIndex:index];
     }
 
+    // The object (task) stage's twin of setMeshBytesOrCopy.
+    void setObjectBytesOrCopy(id<MTLRenderCommandEncoder> encoder,
+                              MetalCommandBufferLease& lease,
+                              const void* data,
+                              NSUInteger length,
+                              NSUInteger index) {
+        if (id<MTLBuffer> copy = copyAboveInlineLimit(data, length, lease)) {
+            [encoder setObjectBuffer:copy offset:0 atIndex:index];
+            return;
+        }
+        [encoder setObjectBytes:data length:length atIndex:index];
+    }
+
     // OPT-8: Acquire the current ring buffer slot, blocking if all slots
     // are in-flight with the GPU.  Idempotent within a frame — only waits
     // once per ring-buffer generation.
@@ -34671,6 +35909,10 @@ bool MetalFrameGraph::encodeMetalTessellationDraw(MetalTessDrawInfo& info) {
 
 bool MetalFrameGraph::encodeMetalMeshGSDraw(MetalMeshGSDrawInfo& info) {
     return impl_->encodeMetalMeshGSDraw(info);
+}
+
+bool MetalFrameGraph::encodeMetalMeshTasksDraw(MetalMeshTasksDrawInfo& info) {
+    return impl_->encodeMetalMeshTasksDraw(info);
 }
 
 bool MetalFrameGraph::encodeComputeDispatch(ComputeDispatchInfo& info) {
