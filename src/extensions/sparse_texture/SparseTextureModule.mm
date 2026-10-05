@@ -55,13 +55,21 @@ bool isAvailable(ExtensionContext& ctx) {
         return false;
     }
     if (@available(macOS 13.0, *)) {
+        // The heap only answers whether the device makes sparse heaps. This
+        // runs at every context creation; the descriptor (alloc) and the
+        // heap (new) are owned here and released before returning.
         MTLHeapDescriptor* heapDesc = [[MTLHeapDescriptor alloc] init];
         heapDesc.type = MTLHeapTypeSparse;
         heapDesc.storageMode = MTLStorageModePrivate;
         heapDesc.size = std::max<NSUInteger>([device sparseTileSizeInBytes], 16384u);
         heapDesc.sparsePageSize = MTLSparsePageSize16;
         id<MTLHeap> heap = [device newHeapWithDescriptor:heapDesc];
-        return heap != nil;
+        const bool available = heap != nil;
+#if !__has_feature(objc_arc)
+        [heap release];
+        [heapDesc release];
+#endif
+        return available;
     }
     return false;
 }
