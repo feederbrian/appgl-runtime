@@ -54000,8 +54000,21 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
     // TF/discard captures on the CPU tessellator.
     const bool tessFp64TfFallback = tcsUsesFp64 &&
         (transformFeedbackActive || state->isEnabled(GL_RASTERIZER_DISCARD));
+    // This route's capture writer (writeTessTFAndUpdateCounters) places
+    // the captured outputs one after another, in list order, from binding
+    // point 0. A layout declared in the shader with xfb_buffer / xfb_offset
+    // / xfb_stride puts each output at its own offset in its own binding
+    // point's per-vertex storage and leaves the rest of that storage
+    // unmodified (GL 4.6 sections 11.1.2.1 and 13.3.2); the emulated
+    // route's writer (writeGsXfbAndCheckDiscard) implements that. Such a
+    // capture is declined here when the emulated route can run the
+    // program, and the draw takes that route.
+    const bool shaderLayoutCaptureEmulated =
+        program.tfLayoutFromShader &&
+        (program.tessellationEmulated || program.tessellationInterpreted);
     const bool tessTFActive =
         transformFeedbackActive &&
+        !shaderLayoutCaptureEmulated &&
         program.metalTessEvalComputePipelineState != nullptr &&
         program.tessEvalOutputLayout.structSize > 0 &&
         (liftUniformGuard || !tessUsesUniforms) &&
