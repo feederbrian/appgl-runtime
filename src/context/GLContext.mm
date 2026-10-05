@@ -56671,6 +56671,40 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
                            rangeFreeIn(claimedLocations, loc, count, comp);
                 };
 
+            // GL 4.6 section 7.4.1: an output and an input that both carry
+            // a location qualifier match by location and component, and two
+            // that carry none match by name. The fragment stage of a
+            // separable program is translated on its own and numbers its
+            // unqualified inputs past the placed ones in name order, while
+            // the emulator numbers its outputs another way, so equal numbers
+            // say nothing about unqualified ones. When the emulator recorded
+            // which outputs the shader placed, those pair by location and
+            // the others with the fragment input of their name, before the
+            // passes below.
+            const bool declaredLocationsKnown =
+                preferExplicitLocations &&
+                draw.varyingDeclaredLocation.size() == draw.varyingNames.size();
+            if (declaredLocationsKnown) {
+                for (RemapEntry& entry : entries) {
+                    if (draw.varyingDeclaredLocation[entry.varyingIndex] == 0) continue;
+                    if (fsLocations.find(mslUserLocationSlotKey(entry.oldLoc, entry.component)) == fsLocations.end()) continue;
+                    if (!rangeFreeIn(claimedLocations, entry.oldLoc, entry.slotCount, entry.component)) continue;
+                    entry.newLoc = entry.oldLoc;
+                    entry.assigned = true;
+                    markRange(claimedLocations, entry.newLoc, entry.slotCount, entry.component);
+                }
+                for (RemapEntry& entry : entries) {
+                    if (entry.assigned) continue;
+                    if (draw.varyingDeclaredLocation[entry.varyingIndex] != 0) continue;
+                    const auto locIt = fsInputLocations.find(
+                        draw.varyingNames[entry.varyingIndex]);
+                    if (locIt == fsInputLocations.end()) continue;
+                    if (!rangeFreeIn(claimedLocations, locIt->second, entry.slotCount, entry.component)) continue;
+                    entry.newLoc = locIt->second;
+                    entry.assigned = true;
+                    markRange(claimedLocations, entry.newLoc, entry.slotCount, entry.component);
+                }
+            }
             // Monolithic GS/TES replay has historically used exact-name
             // remapping first; CTS ShaderViewportIndex depends on that
             // generated-name swap. Linked separable programs instead need

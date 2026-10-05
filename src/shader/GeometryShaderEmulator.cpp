@@ -12275,6 +12275,9 @@ struct OutputVaryingDesc {
     // shader-declared xfb layout address an entry without its name.
     std::uint32_t varId = 0;
     std::uint32_t memberIndex = ~0u;
+    // The shader gave this output its location (on the variable, on its
+    // block or on the member); false when it is numbered below.
+    bool declaredLocation = false;
 };
 
 std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
@@ -12421,6 +12424,9 @@ std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
                             }
                         }
                         md.interp = memberInterp;
+                        md.declaredLocation = haveLoc ||
+                            (dIt != mod.decorations.end() &&
+                             dIt->second.hasLocation);
                         if (!haveLoc) {
                             md.location = nextMemberLoc;
                         }
@@ -12435,6 +12441,7 @@ std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
         }
         if (dIt != mod.decorations.end() && dIt->second.hasLocation) {
             d.location = dIt->second.location;
+            d.declaredLocation = true;
             if (dIt->second.hasComponent) d.component = dIt->second.component;
             if (dIt->second.isFlat) d.interp = 1;
             else if (dIt->second.isNoPerspective) d.interp = 2;
@@ -15448,6 +15455,7 @@ EmulatedDraw emulateGeometryDraw(
     // of the other outX vectors so the per-varying index lines up.
     std::vector<std::uint32_t> outStreams;
     std::vector<std::pair<std::uint32_t, std::uint32_t>> outIds;
+    std::vector<std::uint8_t> outDeclaredLocations;
     outNames.reserve(outVaryings.size());
     outWidths.reserve(outVaryings.size());
     outLocations.reserve(outVaryings.size());
@@ -15460,6 +15468,7 @@ EmulatedDraw emulateGeometryDraw(
         outWidths.push_back(v.width);
         outLocations.push_back(v.location);
         outIds.push_back({v.varId, v.memberIndex});
+        outDeclaredLocations.push_back(v.declaredLocation ? 1u : 0u);
         outInterp.push_back(v.interp);
         outBaseType.push_back(v.baseType);
         outScalarByteSize.push_back(v.scalarByteSize);
@@ -16167,6 +16176,7 @@ EmulatedDraw emulateGeometryDraw(
     d.varyingWidths     = outWidths;
     d.varyingNames      = std::move(outNames);
     d.varyingLocations  = std::move(outLocations);
+    d.varyingDeclaredLocation = std::move(outDeclaredLocations);
     d.varyingIdentities = outIds;
     d.varyingInterp     = std::move(outInterp);
     d.varyingStreams    = std::move(outStreams);   // Sprint 8 #9-C (CKPT96)

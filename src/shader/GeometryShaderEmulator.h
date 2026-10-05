@@ -145,6 +145,13 @@ struct EmulatedDraw {
     // qualifier — the FS MSL was translated against that location and
     // expects it to match.
     std::vector<std::uint32_t> varyingLocations;
+    // Per varying, parallel to varyingNames: 1 when the producing stage gave
+    // the output its location (a location qualifier on the variable, on its
+    // block or on the block member), 0 when the emulator numbered it. Empty
+    // when the producer does not record it. The replay of separable programs
+    // pairs the first kind with the fragment inputs by location and the
+    // second by name (GL 4.6 section 7.4.1).
+    std::vector<std::uint8_t> varyingDeclaredLocation;
     // F58-b / F39-B: (OpVariable id, member index | ~0u) of each record
     // entry, parallel to varyingNames. Locations can collide (two
     // location-less blocks both start at 0) and names can be empty, so
