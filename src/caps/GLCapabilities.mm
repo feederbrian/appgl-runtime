@@ -1486,6 +1486,90 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
 
     // Sync / server wait timeout (int64).
     integerLimits_[GL_MAX_SERVER_WAIT_TIMEOUT] = 1000000000;
+
+    // GL_EXT_mesh_shader limits, answered while the task and mesh stages are
+    // available. Each value is the extension's minimum (its tables of task
+    // and mesh shader limits); the combined uniform components follow GL's
+    // rule for every stage: blocks x block size / 4 + default-block
+    // components. Where a GPU of the Apple7 or Apple8 family offers less than
+    // a minimum, the minimum is still reported:
+    //  - a mesh grid drawn without a task stage holds at most 1,024
+    //    threadgroups, and one task work group starts at most 1,024 mesh
+    //    threadgroups, fewer than the 2^22 work groups reported;
+    //  - a mesh function that reads the work group count loses 16 bytes of
+    //    the 16,384-byte task payload;
+    //  - a fragment function takes at most 124 input components, fewer than
+    //    the 128 mesh output components reported (as for the vertex stage).
+    // Layered output and multiview are not wired for the mesh stage:
+    // MAX_MESH_OUTPUT_LAYERS is 1 (layer 0 only) and
+    // MAX_MESH_MULTIVIEW_VIEW_COUNT is 1, which the extension defines as
+    // "mesh shader does not support multiview". Outputs are kept per vertex
+    // and per primitive without padding, so both output granularities are 1.
+    // The preferred work group size is one SIMD-group of 32 invocations, and
+    // outputs written at the invocation's own index and with no unused
+    // entries are preferred, which is how the outputs are copied out.
+    if (meshShaderStagesAvailable()) {
+        const GLint64 meshStageUniformBlocks = 12;
+        const GLint64 meshStageUniformComponents = 512;
+        for (const GLenum pname : {GL_MAX_TASK_UNIFORM_BLOCKS_EXT, GL_MAX_MESH_UNIFORM_BLOCKS_EXT}) {
+            integerLimits_[pname] = meshStageUniformBlocks;
+        }
+        for (const GLenum pname : {GL_MAX_TASK_UNIFORM_COMPONENTS_EXT, GL_MAX_MESH_UNIFORM_COMPONENTS_EXT}) {
+            integerLimits_[pname] = meshStageUniformComponents;
+        }
+        for (const GLenum pname : {GL_MAX_COMBINED_TASK_UNIFORM_COMPONENTS_EXT,
+                                   GL_MAX_COMBINED_MESH_UNIFORM_COMPONENTS_EXT}) {
+            integerLimits_[pname] =
+                meshStageUniformBlocks * (maxUniformBlockSize / 4) + meshStageUniformComponents;
+        }
+        for (const GLenum pname : {GL_MAX_TASK_TEXTURE_IMAGE_UNITS_EXT, GL_MAX_MESH_TEXTURE_IMAGE_UNITS_EXT}) {
+            integerLimits_[pname] = 16;
+        }
+        for (const GLenum pname : {GL_MAX_TASK_IMAGE_UNIFORMS_EXT, GL_MAX_MESH_IMAGE_UNIFORMS_EXT,
+                                   GL_MAX_TASK_ATOMIC_COUNTER_BUFFERS_EXT,
+                                   GL_MAX_MESH_ATOMIC_COUNTER_BUFFERS_EXT,
+                                   GL_MAX_TASK_ATOMIC_COUNTERS_EXT, GL_MAX_MESH_ATOMIC_COUNTERS_EXT}) {
+            integerLimits_[pname] = 8;
+        }
+        for (const GLenum pname : {GL_MAX_TASK_SHADER_STORAGE_BLOCKS_EXT,
+                                   GL_MAX_MESH_SHADER_STORAGE_BLOCKS_EXT}) {
+            integerLimits_[pname] = 12;
+        }
+        integerLimits_[GL_MAX_TASK_WORK_GROUP_TOTAL_COUNT_EXT] = GLint64{1} << 22;
+        integerLimits_[GL_MAX_MESH_WORK_GROUP_TOTAL_COUNT_EXT] = GLint64{1} << 22;
+        integerLimits_[GL_MAX_TASK_WORK_GROUP_INVOCATIONS_EXT] = 128;
+        integerLimits_[GL_MAX_MESH_WORK_GROUP_INVOCATIONS_EXT] = 128;
+        indexedIntegerLimits_[GL_MAX_TASK_WORK_GROUP_COUNT_EXT] = {65535, 65535, 65535};
+        indexedIntegerLimits_[GL_MAX_MESH_WORK_GROUP_COUNT_EXT] = {65535, 65535, 65535};
+        indexedIntegerLimits_[GL_MAX_TASK_WORK_GROUP_SIZE_EXT] = {128, 128, 128};
+        indexedIntegerLimits_[GL_MAX_MESH_WORK_GROUP_SIZE_EXT] = {128, 128, 128};
+        integerLimits_[GL_MAX_TASK_PAYLOAD_SIZE_EXT] = 16384;
+        integerLimits_[GL_MAX_TASK_SHARED_MEMORY_SIZE_EXT] = 32768;
+        integerLimits_[GL_MAX_TASK_PAYLOAD_AND_SHARED_MEMORY_SIZE_EXT] = 32768;
+        integerLimits_[GL_MAX_MESH_SHARED_MEMORY_SIZE_EXT] = 28672;
+        integerLimits_[GL_MAX_MESH_PAYLOAD_AND_SHARED_MEMORY_SIZE_EXT] = 28672;
+        integerLimits_[GL_MAX_MESH_OUTPUT_MEMORY_SIZE_EXT] = 32768;
+        integerLimits_[GL_MAX_MESH_PAYLOAD_AND_OUTPUT_MEMORY_SIZE_EXT] = 48128;
+        integerLimits_[GL_MAX_MESH_OUTPUT_VERTICES_EXT] = 256;
+        integerLimits_[GL_MAX_MESH_OUTPUT_PRIMITIVES_EXT] = 256;
+        integerLimits_[GL_MAX_MESH_OUTPUT_COMPONENTS_EXT] = 128;
+        integerLimits_[GL_MAX_MESH_OUTPUT_LAYERS_EXT] = 1;
+        integerLimits_[GL_MAX_MESH_MULTIVIEW_VIEW_COUNT_EXT] = 1;
+        integerLimits_[GL_MESH_OUTPUT_PER_VERTEX_GRANULARITY_EXT] = 1;
+        integerLimits_[GL_MESH_OUTPUT_PER_PRIMITIVE_GRANULARITY_EXT] = 1;
+        integerLimits_[GL_MAX_PREFERRED_TASK_WORK_GROUP_INVOCATIONS_EXT] = 32;
+        integerLimits_[GL_MAX_PREFERRED_MESH_WORK_GROUP_INVOCATIONS_EXT] = 32;
+        for (const GLenum pname : {GL_MESH_PREFERS_LOCAL_INVOCATION_VERTEX_OUTPUT_EXT,
+                                   GL_MESH_PREFERS_LOCAL_INVOCATION_PRIMITIVE_OUTPUT_EXT,
+                                   GL_MESH_PREFERS_COMPACT_VERTEX_OUTPUT_EXT,
+                                   GL_MESH_PREFERS_COMPACT_PRIMITIVE_OUTPUT_EXT}) {
+            integerLimits_[pname] = GL_TRUE;
+        }
+    }
+}
+
+bool GLCapabilities::meshShaderStagesAvailable() const {
+    return meshShaderSupported_ && extensions::meshShaderStagesRequested();
 }
 
 }  // namespace appgl

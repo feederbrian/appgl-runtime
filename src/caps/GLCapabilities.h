@@ -84,6 +84,11 @@ public:
     // and route to the CPU GS interpreter fallback.
     bool meshShaderSupported() const { return meshShaderSupported_; }
 
+    // GL_EXT_mesh_shader's task and mesh stages can be used: the device has
+    // Metal object and mesh functions (meshShaderSupported) and the stages
+    // were requested at launch (extensions::meshShaderStagesRequested).
+    bool meshShaderStagesAvailable() const;
+
 private:
     void initializeFormatTable(void* metalDevice);
     void initializeLimits(void* metalDevice);
