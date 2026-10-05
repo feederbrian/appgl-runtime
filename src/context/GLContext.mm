@@ -23732,6 +23732,12 @@ struct GLContext::Impl {
                 const auto& ib = imageBindings[effUnit];
                 if (ib.texture == 0) continue;
                 GLTextureObject* texObj = objects->textures().get(ib.texture);
+                // A texture or view whose Metal texture a copy released is
+                // rebuilt from its CPU copies before the stage reads or writes
+                // it (GL 4.6 sections 2.1 and 18.3.2).
+                if (texObj != nullptr) {
+                    (void)rebuildReleasedTextureStorage(*texObj, ib.texture);
+                }
                 if (texObj == nullptr ||
                     texObj->metalTexture == nullptr) continue;
                 if (!imageBindingLevelAvailable(ib, texObj)) {
@@ -24099,9 +24105,13 @@ struct GLContext::Impl {
                         continue;
                     }
                     GLTextureObject* texObj = objects->textures().get(ib.texture);
-                    if (texObj != nullptr && texObj->viewSourceTexture == 0) {
-                        (void)restoreR5PrimaryTextureIfNeeded(*texObj,
-                                                              ib.texture);
+                    // A texture or view whose Metal texture a copy released
+                    // is rebuilt from its CPU copies before it is bound, so
+                    // loads read and stores land in the copied texels (GL 4.6
+                    // sections 2.1 and 18.3.2).
+                    if (texObj != nullptr) {
+                        (void)rebuildReleasedTextureStorage(*texObj,
+                                                            ib.texture);
                     }
                     if (texObj != nullptr &&
                         texObj->target == GL_TEXTURE_BUFFER &&
@@ -42870,13 +42880,27 @@ void* GLContext::Impl::resolveImageMetalTextureImpl(GLTextureObject* texObj,
         return nullptr;
     }
     const bool trace = std::getenv("APPGL_TRACE_IMG_BIND") != nullptr;
+    // A cached view serves only while it is a view of the texture's current
+    // Metal storage: a texture rebuilt after a copy released its storage has
+    // new storage, and a view of the old one would read and write texels the
+    // texture no longer holds. The view was made from the binding's Metal
+    // texture; when that is itself a view, its parent is the storage too.
+    auto cachedViewOfCurrentStorage = [&]() -> bool {
+        id<MTLTexture> cached = (__bridge id<MTLTexture>)cachedView;
+        id<MTLTexture> base = (__bridge id<MTLTexture>)baseMetalTexture;
+        id<MTLTexture> parent = cached.parentTexture;
+        return parent != nil &&
+               (parent == base ||
+                (base.parentTexture != nil && parent == base.parentTexture));
+    };
     if (cachedView != nullptr &&
         cachedTex == texName &&
         cachedLev == level &&
         cachedFmt == imageFormat &&
         cachedLayered == layered &&
         cachedLayer == layer &&
-        cachedTarget == shaderTarget) {
+        cachedTarget == shaderTarget &&
+        cachedViewOfCurrentStorage()) {
         if (trace) {
             std::fprintf(stderr,
                 "[IMG-VIEW] tex=%u level=%d fmt=0x%X layered=%d layer=%d target=0x%X cache-hit view=%p\n",

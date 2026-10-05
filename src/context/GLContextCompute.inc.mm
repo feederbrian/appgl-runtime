@@ -775,9 +775,11 @@ bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint
             auto& ib = impl_->imageBindings[effectiveUnit];
             if (ib.texture == 0) continue;
             GLTextureObject* texObj = impl_->objects->textures().get(ib.texture);
-            if (texObj != nullptr && texObj->viewSourceTexture == 0) {
-                (void)impl_->restoreR5PrimaryTextureIfNeeded(*texObj,
-                                                             ib.texture);
+            // A texture or view whose Metal texture a copy released is
+            // rebuilt from its CPU copies before it is bound (GL 4.6
+            // sections 2.1 and 18.3.2).
+            if (texObj != nullptr) {
+                (void)impl_->rebuildReleasedTextureStorage(*texObj, ib.texture);
             }
             if (texObj != nullptr &&
                 texObj->target == GL_TEXTURE_BUFFER &&
@@ -1490,9 +1492,11 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
             auto& ib = impl_->imageBindings[effectiveUnit];
             if (ib.texture == 0) continue;
             GLTextureObject* texObj = impl_->objects->textures().get(ib.texture);
-            if (texObj != nullptr && texObj->viewSourceTexture == 0) {
-                (void)impl_->restoreR5PrimaryTextureIfNeeded(*texObj,
-                                                             ib.texture);
+            // A texture or view whose Metal texture a copy released is
+            // rebuilt from its CPU copies before it is bound (GL 4.6
+            // sections 2.1 and 18.3.2).
+            if (texObj != nullptr) {
+                (void)impl_->rebuildReleasedTextureStorage(*texObj, ib.texture);
             }
             if (texObj == nullptr || texObj->metalTexture == nullptr) continue;
             if (!impl_->imageBindingLevelAvailable(ib, texObj)) continue;
