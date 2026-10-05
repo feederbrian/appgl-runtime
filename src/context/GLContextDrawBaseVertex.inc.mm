@@ -489,6 +489,24 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
     GLuint programName = impl_->state->currentProgram();
     GLProgramObject* program = impl_->resolveDrawProgram(programName);
 
+    // GL 4.6 section 7.4: with no program current, every drawing command
+    // executes the stages of the bound program pipeline. When the
+    // pipeline's geometry stage runs on the CPU interpreter, the container
+    // that carries the pipeline's vertex, tessellation, geometry and
+    // fragment stages drives the emulated stages below, as it does for
+    // glDrawArrays; the translated path after them keeps the pipeline's
+    // vertex container.
+    GLProgramObject* const pipelineVertexContainer = program;
+    const GLuint pipelineVertexContainerName = programName;
+    if (impl_->state->currentProgram() == 0) {
+        GLuint pipelineGeometryName = 0;
+        if (GLProgramObject* pipelineGeometry =
+                impl_->resolvePipelineEmulationProgram(0, pipelineGeometryName)) {
+            program = pipelineGeometry;
+            programName = pipelineGeometryName;
+        }
+    }
+
     // Tessellation-emulation hook for base-vertex indexed draws. Metal has no
     // tessellation stages, so AppGL emulates them on the CPU; this hook exists
     // in glDrawArrays, glDrawElements and drawElementsInstancedBaseVertex, but
@@ -686,6 +704,11 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
             }
         }
     }
+
+    // The emulated stages above did not consume the draw: the translated
+    // path continues with the pipeline's vertex container.
+    program = pipelineVertexContainer;
+    programName = pipelineVertexContainerName;
 
     if (program != nullptr && program->hasTranslatedPipeline) {
         if (vao->attributes.empty()) {
@@ -1163,6 +1186,24 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
     GLuint programName = impl_->state->currentProgram();
     GLProgramObject* program = impl_->resolveDrawProgram(programName);
 
+    // GL 4.6 section 7.4: with no program current, every drawing command
+    // executes the stages of the bound program pipeline. When the
+    // pipeline's geometry stage runs on the CPU interpreter, the container
+    // that carries the pipeline's vertex, tessellation, geometry and
+    // fragment stages drives the emulated stages below, as it does for
+    // glDrawArrays; the translated path after them keeps the pipeline's
+    // vertex container.
+    GLProgramObject* const pipelineVertexContainer = program;
+    const GLuint pipelineVertexContainerName = programName;
+    if (impl_->state->currentProgram() == 0) {
+        GLuint pipelineGeometryName = 0;
+        if (GLProgramObject* pipelineGeometry =
+                impl_->resolvePipelineEmulationProgram(0, pipelineGeometryName)) {
+            program = pipelineGeometry;
+            programName = pipelineGeometryName;
+        }
+    }
+
     // Phase 3f-16: tess-emul for instanced indexed draws. Mirrors
     // the GS path below; the only shared code is the idx32 expand
     // + optional basevertex bias. Kept as a separate block so the
@@ -1385,6 +1426,11 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
             }
         }
     }
+
+    // The emulated stages above did not consume the draw: the translated
+    // path continues with the pipeline's vertex container.
+    program = pipelineVertexContainer;
+    programName = pipelineVertexContainerName;
 
     if (program != nullptr &&
         isTransformFeedbackActive() &&

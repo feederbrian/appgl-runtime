@@ -3395,6 +3395,24 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
     GLuint programName = impl_->state->currentProgram();
     GLProgramObject* program = impl_->resolveDrawProgram(programName);
 
+    // GL 4.6 section 7.4: with no program current, every drawing command
+    // executes the stages of the bound program pipeline. When the
+    // pipeline's geometry stage runs on the CPU interpreter, the container
+    // that carries the pipeline's vertex, tessellation, geometry and
+    // fragment stages drives the emulated stages below, as it does for
+    // glDrawArrays; the translated path after them keeps the pipeline's
+    // vertex container.
+    GLProgramObject* const pipelineVertexContainer = program;
+    const GLuint pipelineVertexContainerName = programName;
+    if (impl_->state->currentProgram() == 0) {
+        GLuint pipelineGeometryName = 0;
+        if (GLProgramObject* pipelineGeometry =
+                impl_->resolvePipelineEmulationProgram(0, pipelineGeometryName)) {
+            program = pipelineGeometry;
+            programName = pipelineGeometryName;
+        }
+    }
+
     // With no generic array feeding the program, a compatibility context
     // draws from the fixed-function client arrays (glVertexPointer,
     // glColorPointer, ...). DrawArraysInstanced draws the elements
@@ -3648,6 +3666,11 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
             }
         }
     }
+
+    // The emulated stages above did not consume the draw: the translated
+    // path continues with the pipeline's vertex container.
+    program = pipelineVertexContainer;
+    programName = pipelineVertexContainerName;
 
     if (program != nullptr &&
         isTransformFeedbackActive() &&

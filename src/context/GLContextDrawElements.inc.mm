@@ -397,6 +397,24 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
     }
     drawProfile.mark(GLDrawProfileBucket::ProgramResolve);
 
+    // GL 4.6 section 7.4: with no program current, every drawing command
+    // executes the stages of the bound program pipeline. When the
+    // pipeline's geometry stage runs on the CPU interpreter, the container
+    // that carries the pipeline's vertex, tessellation, geometry and
+    // fragment stages drives the emulated stages below, as it does for
+    // glDrawArrays; the translated path after them keeps the pipeline's
+    // vertex container.
+    GLProgramObject* const pipelineVertexContainer = program;
+    const GLuint pipelineVertexContainerName = programName;
+    if (impl_->state->currentProgram() == 0) {
+        GLuint pipelineGeometryName = 0;
+        if (GLProgramObject* pipelineGeometry =
+                impl_->resolvePipelineEmulationProgram(0, pipelineGeometryName)) {
+            program = pipelineGeometry;
+            programName = pipelineGeometryName;
+        }
+    }
+
     std::vector<std::uint32_t> primitiveRestartIndices;
     GLenum drawElementsMode = mode;
     GLsizei drawElementsCount = count;
@@ -709,6 +727,11 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
             }
         }
     }
+
+    // The emulated stages above did not consume the draw: the translated
+    // path continues with the pipeline's vertex container.
+    program = pipelineVertexContainer;
+    programName = pipelineVertexContainerName;
 
     // Sprint 7 #9 (CKPT65): VS-only TF emulation for drawElements,
     // mirroring the drawArrays hook at GLContext.mm:24590 (CKPT59).
