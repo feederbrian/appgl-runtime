@@ -11949,6 +11949,20 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             mslOpts.multiview = true;
             mslOpts.multiview_layered_rendering = true;
         }
+        // A sub-group of the vertex, tessellation and geometry stages has one
+        // active invocation, invocation 0 of a group of kSubgroupSize, as on
+        // the interpreter. A vertex function has no SIMD-group lanes, so its
+        // sub-group operations are lowered for that invocation; a geometry
+        // stage translated for Metal gets the same lowering. The compute
+        // kernels of the Metal tessellation route keep the SIMD-group
+        // lowering: a draw whose stages use sub-group operations takes the
+        // CPU tessellation route.
+        if (((isVertex && !mslOpts.vertex_for_tessellation) || isGeometry) &&
+            extensions::subgroupOperationsInEveryStage()) {
+            mslOpts.appgl_single_invocation_subgroups = true;
+            mslOpts.fixed_subgroup_size =
+                static_cast<std::uint32_t>(extensions::kSubgroupSize);
+        }
         compiler.set_msl_options(mslOpts);
 
         // Phase 7 [metal-tess-TF]: cross-stage wiring (Track 2 scaffold).

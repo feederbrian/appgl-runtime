@@ -46,6 +46,15 @@ inline constexpr SubgroupFeature kSubgroupFeatures[] = {
 // the same size.
 inline constexpr int kSubgroupSize = 32;
 
+// Sub-group operations in the vertex, tessellation and geometry stages. A
+// sub-group there has one active invocation, invocation 0 of a group of
+// kSubgroupSize: the interpreter runs those stages one invocation at a time,
+// and a Metal vertex function has no SIMD-group lanes, so the translator
+// lowers its sub-group operations for that one invocation. True unless
+// APPGL_SUBGROUP_ALL_STAGES=0, which keeps the SIMD-group lowering in vertex
+// functions.
+bool subgroupOperationsInEveryStage();
+
 // Resolve the launch-time advertising controls once per process. The snapshot
 // is also the audit surface used by the focused probe and conformance preflight.
 const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot();

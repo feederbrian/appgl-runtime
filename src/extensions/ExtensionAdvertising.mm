@@ -380,11 +380,12 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
         // Default TRUE: the front end declares the ballot built-ins from GLSL
         // 1.50 under the extension; the translated fragment and compute stages
         // lower them to Metal SIMD-group functions, and the interpreted stages
-        // run each invocation as a sub-group of one. Known hole: a vertex shader
-        // on the translated route (no tessellation or geometry stage) that reads
+        // and vertex functions run each invocation as the one active
+        // invocation of its sub-group (subgroupOperationsInEveryStage). With
+        // APPGL_SUBGROUP_ALL_STAGES=0 a vertex function that reads
         // gl_SubGroupInvocationARB, gl_SubGroupSizeARB or a gl_SubGroup*MaskARB
-        // does not translate, because Metal vertex functions have no SIMD-group
-        // lane attributes; ballotARB and the two read functions alone do.
+        // does not translate: Metal vertex functions have no SIMD-group lane
+        // attributes.
         resolveAdvertisingFlag(
             "GL_ARB_shader_ballot",
             "advertise-arb-shader-ballot",
@@ -714,6 +715,12 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             true),
     }};
     return snapshot;
+}
+
+bool subgroupOperationsInEveryStage() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "subgroup-all-stages", {}, {"APPGL_SUBGROUP_ALL_STAGES"}, true);
+    return enabled;
 }
 
 }  // namespace appgl::extensions

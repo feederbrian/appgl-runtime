@@ -1,0 +1,398 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 5 Oct 2026 01:37:08 -0700
+Subject: [PATCH 57/57] MSL: lower sub-groups to one active invocation on
+ request
+
+A Metal vertex function has no SIMD-group lanes: the lane index and
+lane count attributes are refused there, and SIMD-group functions are
+documented for kernel and fragment functions only. A stage that a GL
+implementation runs one invocation at a time elsewhere needs
+sub-group operations that do not depend on lanes.
+
+The option appgl_single_invocation_subgroups makes each sub-group one
+active invocation, invocation 0 of fixed_subgroup_size invocations
+(32 when that is zero). The sub-group built-ins become constants
+instead of entry-point arguments: the size, invocation 0, one
+sub-group, sub-group 0, and the equal, greater and less masks of
+invocation 0. Each operation becomes an expression of the
+invocation's own values: a reduction, an inclusive scan or a
+clustered reduction is the operand, an exclusive scan the identity of
+the operation, a broadcast, shuffle, rotate or quad operation the
+invocation's own value, and a vote or a ballot sees this invocation
+alone. The ballot bit helpers, which read no other invocation, take
+the constants; no SIMD-group helper is requested for the other
+operations.
+
+Without the option nothing changes.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 299 +++++++++++++++++++++++++++++++++++++++++++++++++-
+ spirv_msl.hpp |  12 ++
+ 2 files changed, 310 insertions(+), 1 deletion(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 1f5293a2..07a512e8 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -105,6 +105,53 @@ CompilerMSL::CompilerMSL(ParsedIR &&ir_)
+ {
+ }
+ 
++// AppGL fork: the size of a sub-group under appgl_single_invocation_subgroups:
++// fixed_subgroup_size, or 32 when that is zero.
++static uint32_t msl_single_invocation_subgroup_size(const CompilerMSL::Options &options)
++{
++	return options.fixed_subgroup_size != 0 ? options.fixed_subgroup_size : 32u;
++}
++
++// AppGL fork: under appgl_single_invocation_subgroups, the value of a sub-group
++// built-in input for invocation 0, the only active invocation of its sub-group.
++// The masks hold the bits of the invocations equal to, greater than or equal
++// to, greater than, less than or equal to, and less than invocation 0, below
++// the sub-group size. An empty string for any other built-in, or when the
++// option is off.
++static string msl_single_invocation_builtin_value(BuiltIn bi_type, const CompilerMSL::Options &options)
++{
++	if (!options.appgl_single_invocation_subgroups)
++		return "";
++	const uint32_t size = min(msl_single_invocation_subgroup_size(options), 128u);
++	auto mask = [size](uint32_t first, uint32_t end) {
++		uint32_t words[4] = { 0u, 0u, 0u, 0u };
++		for (uint32_t bit = first; bit < end && bit < size; bit++)
++			words[bit / 32] |= 1u << (bit % 32);
++		return join("uint4(", words[0], "u, ", words[1], "u, ", words[2], "u, ", words[3], "u)");
++	};
++	switch (bi_type)
++	{
++	case BuiltInSubgroupSize:
++		return join(size, "u");
++	case BuiltInNumSubgroups:
++		return "1u";
++	case BuiltInSubgroupId:
++	case BuiltInSubgroupLocalInvocationId:
++		return "0u";
++	case BuiltInSubgroupEqMask:
++	case BuiltInSubgroupLeMask:
++		return mask(0, 1);
++	case BuiltInSubgroupGeMask:
++		return mask(0, size);
++	case BuiltInSubgroupGtMask:
++		return mask(1, size);
++	case BuiltInSubgroupLtMask:
++		return mask(0, 0);
++	default:
++		return "";
++	}
++}
++
+ void CompilerMSL::add_msl_shader_input(const MSLShaderInterfaceVariable &si)
+ {
+ 	// Path J' Option A1 (Sprint 5 Phase 1 — Class 2 spec-compliance):
+@@ -19992,6 +20039,10 @@ string CompilerMSL::entry_point_arg_stage_in()
+ // and false for builtins that should be passed or calculated some other way.
+ bool CompilerMSL::is_direct_input_builtin(BuiltIn bi_type)
+ {
++	// AppGL fork: with one active invocation, the sub-group built-ins are
++	// constants (fix_up_shader_inputs_outputs), not entry-point arguments.
++	if (!msl_single_invocation_builtin_value(bi_type, msl_options).empty())
++		return false;
+ 	// AppGL patch (phase-3B-metal-tess-TF): TES-as-compute doesn't expose
+ 	// Metal's tess intrinsics as entry-point args — the
+ 	// `[[position_in_patch]]` / `[[patch_id]]` qualifiers are illegal on
+@@ -21347,7 +21398,16 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+ 
+ 		if (var.storage == StorageClassInput && is_builtin_variable(var) && active_input_builtins.get(bi_type))
+ 		{
+-			switch (bi_type)
++			// AppGL fork: with one active invocation, a sub-group built-in is a
++			// constant of invocation 0.
++			const string appgl_single_value = msl_single_invocation_builtin_value(bi_type, msl_options);
++			if (!appgl_single_value.empty())
++			{
++				entry_func.fixup_hooks_in.push_back([=]() {
++					statement(builtin_type_decl(bi_type), " ", to_expression(var_id), " = ", appgl_single_value, ";");
++				});
++			}
++			else switch (bi_type)
+ 			{
+ 			case BuiltInSamplePosition:
+ 				entry_func.fixup_hooks_in.push_back([=]() {
+@@ -23749,6 +23809,216 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+ 		return;
+ 	}
+ 
++	if (msl_options.appgl_single_invocation_subgroups)
++	{
++		// AppGL fork: the invocation is invocation 0 and the only active one of a
++		// sub-group of msl_single_invocation_subgroup_size() invocations. Each
++		// operation is an expression of its own values; no SIMD-group function is
++		// called, so this works in any function, a vertex function included.
++		const uint32_t result_type = ops[0];
++		const uint32_t id = ops[1];
++		uint32_t op_idx = 2;
++		switch (op)
++		{
++		// These earlier instructions have no scope operand.
++		case OpSubgroupBallotKHR:
++		case OpSubgroupFirstInvocationKHR:
++		case OpSubgroupReadInvocationKHR:
++		case OpSubgroupAllKHR:
++		case OpSubgroupAnyKHR:
++		case OpSubgroupAllEqualKHR:
++		case OpGroupNonUniformQuadAllKHR:
++		case OpGroupNonUniformQuadAnyKHR:
++			break;
++		default:
++			if (static_cast<Scope>(evaluate_constant_u32(ops[op_idx++])) != ScopeSubgroup)
++				SPIRV_CROSS_THROW("Only subgroup scope is supported.");
++			break;
++		}
++		const uint32_t size = msl_single_invocation_subgroup_size(msl_options);
++		// The operand itself: the result of a reduction over this invocation, or of
++		// a read whose source is this invocation or an inactive one.
++		auto own_value = [&](uint32_t value) {
++			bool forward = should_forward(value);
++			emit_op(result_type, id, to_unpacked_expression(value), forward);
++			inherit_expression_dependencies(id, value);
++		};
++		// A helper of the ballot that reads no other invocation, with this
++		// invocation's constant as its second argument.
++		auto ballot_func = [&](const char *func, uint32_t value, const string &arg) {
++			bool forward = should_forward(value);
++			emit_op(result_type, id, join(func, "(", to_unpacked_expression(value), ", ", arg, ")"), forward);
++			inherit_expression_dependencies(id, value);
++		};
++		// The identity of an arithmetic or logical operation, of the result type.
++		auto identity_of = [&](Op group_op) -> string {
++			auto &type = get<SPIRType>(result_type);
++			string scalar;
++			switch (type.basetype)
++			{
++			case SPIRType::Boolean:
++				if (group_op == OpGroupNonUniformLogicalAnd)
++					scalar = "true";
++				else if (group_op == OpGroupNonUniformLogicalOr || group_op == OpGroupNonUniformLogicalXor)
++					scalar = "false";
++				break;
++			case SPIRType::Half:
++			case SPIRType::Float:
++			case SPIRType::Double:
++				if (group_op == OpGroupNonUniformFAdd)
++					scalar = "0.0f";
++				else if (group_op == OpGroupNonUniformFMul)
++					scalar = "1.0f";
++				else if (group_op == OpGroupNonUniformFMin)
++					scalar = "INFINITY";
++				else if (group_op == OpGroupNonUniformFMax)
++					scalar = "(-INFINITY)";
++				break;
++			case SPIRType::Int:
++			case SPIRType::UInt:
++			case SPIRType::Int64:
++			case SPIRType::UInt64:
++			{
++				// The bits of the identity in the type's own signedness: all bits set
++				// (UMin, and), the largest signed value (SMin), the smallest signed
++				// value (SMax), written so that no literal is out of range.
++				const bool wide = type.width == 64;
++				const bool is_signed = type.basetype == SPIRType::Int || type.basetype == SPIRType::Int64;
++				const char *suffix = is_signed ? (wide ? "l" : "") : (wide ? "ul" : "u");
++				const char *largest = wide ? "0x7FFFFFFFFFFFFFFF" : "0x7FFFFFFF";
++				const char *smallest = wide ? "0x8000000000000000" : "0x80000000";
++				if (group_op == OpGroupNonUniformIAdd || group_op == OpGroupNonUniformUMax ||
++				    group_op == OpGroupNonUniformBitwiseOr || group_op == OpGroupNonUniformBitwiseXor)
++					scalar = "0";
++				else if (group_op == OpGroupNonUniformIMul)
++					scalar = "1";
++				else if (group_op == OpGroupNonUniformUMin || group_op == OpGroupNonUniformBitwiseAnd)
++					scalar = is_signed ? join("-1", suffix) : join("~0", suffix);
++				else if (group_op == OpGroupNonUniformSMin)
++					scalar = join(largest, suffix);
++				else if (group_op == OpGroupNonUniformSMax)
++					scalar = is_signed ? join("as_type<", wide ? "long" : "int", ">(", smallest, wide ? "ul" : "u", ")") :
++					                     join(smallest, suffix);
++				break;
++			}
++			default:
++				break;
++			}
++			if (scalar.empty())
++				SPIRV_CROSS_THROW("No identity for this exclusive scan with one active invocation.");
++			if (appgl_fp64_emulation_enabled_for_type(type))
++			{
++				// An emulated double is built from a float; a vector from one double.
++				SPIRType scalar_type = type;
++				scalar_type.vecsize = 1;
++				string value = join(type_to_glsl(scalar_type), "(", scalar, ")");
++				return type.vecsize > 1 ? join(type_to_glsl(type), "(", value, ")") : value;
++			}
++			return join(type_to_glsl(type), "(", scalar, ")");
++		};
++
++		switch (op)
++		{
++		case OpGroupNonUniformElect:
++		case OpGroupNonUniformAllEqual:
++		case OpSubgroupAllEqualKHR:
++			emit_op(result_type, id, "true", true);
++			break;
++
++		case OpGroupNonUniformAll:
++		case OpGroupNonUniformAny:
++		case OpSubgroupAllKHR:
++		case OpSubgroupAnyKHR:
++		case OpGroupNonUniformQuadAllKHR:
++		case OpGroupNonUniformQuadAnyKHR:
++		case OpGroupNonUniformBroadcast:
++		case OpSubgroupReadInvocationKHR:
++		case OpGroupNonUniformBroadcastFirst:
++		case OpSubgroupFirstInvocationKHR:
++		case OpGroupNonUniformShuffle:
++		case OpGroupNonUniformShuffleXor:
++		case OpGroupNonUniformShuffleUp:
++		case OpGroupNonUniformShuffleDown:
++		case OpGroupNonUniformRotateKHR:
++		case OpGroupNonUniformQuadBroadcast:
++		case OpGroupNonUniformQuadSwap:
++			own_value(ops[op_idx]);
++			break;
++
++		case OpGroupNonUniformBallot:
++		case OpSubgroupBallotKHR:
++		{
++			bool forward = should_forward(ops[op_idx]);
++			emit_op(result_type, id, join("uint4(", to_enclosed_unpacked_expression(ops[op_idx]), " ? 1u : 0u, 0u, 0u, 0u)"),
++			        forward);
++			inherit_expression_dependencies(id, ops[op_idx]);
++			break;
++		}
++
++		case OpGroupNonUniformInverseBallot:
++			ballot_func("spvSubgroupBallotBitExtract", ops[op_idx], "0u");
++			break;
++
++		case OpGroupNonUniformBallotBitExtract:
++			emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupBallotBitExtract");
++			break;
++
++		case OpGroupNonUniformBallotFindLSB:
++			ballot_func("spvSubgroupBallotFindLSB", ops[op_idx], join(size, "u"));
++			break;
++
++		case OpGroupNonUniformBallotFindMSB:
++			ballot_func("spvSubgroupBallotFindMSB", ops[op_idx], join(size, "u"));
++			break;
++
++		case OpGroupNonUniformBallotBitCount:
++		{
++			auto operation = static_cast<GroupOperation>(ops[op_idx++]);
++			if (operation == GroupOperationReduce)
++				ballot_func("spvSubgroupBallotBitCount", ops[op_idx], join(size, "u"));
++			else if (operation == GroupOperationInclusiveScan)
++				ballot_func("spvSubgroupBallotInclusiveBitCount", ops[op_idx], "0u");
++			else if (operation == GroupOperationExclusiveScan)
++				ballot_func("spvSubgroupBallotExclusiveBitCount", ops[op_idx], "0u");
++			else
++				SPIRV_CROSS_THROW("Invalid BitCount operation.");
++			break;
++		}
++
++		case OpGroupNonUniformIAdd:
++		case OpGroupNonUniformFAdd:
++		case OpGroupNonUniformIMul:
++		case OpGroupNonUniformFMul:
++		case OpGroupNonUniformSMin:
++		case OpGroupNonUniformUMin:
++		case OpGroupNonUniformFMin:
++		case OpGroupNonUniformSMax:
++		case OpGroupNonUniformUMax:
++		case OpGroupNonUniformFMax:
++		case OpGroupNonUniformBitwiseAnd:
++		case OpGroupNonUniformBitwiseOr:
++		case OpGroupNonUniformBitwiseXor:
++		case OpGroupNonUniformLogicalAnd:
++		case OpGroupNonUniformLogicalOr:
++		case OpGroupNonUniformLogicalXor:
++		{
++			auto operation = static_cast<GroupOperation>(ops[op_idx++]);
++			if (operation == GroupOperationReduce || operation == GroupOperationInclusiveScan ||
++			    operation == GroupOperationClusteredReduce)
++				own_value(ops[op_idx]);
++			else if (operation == GroupOperationExclusiveScan)
++				emit_op(result_type, id, identity_of(op), true);
++			else
++				SPIRV_CROSS_THROW("Invalid group operation.");
++			break;
++		}
++
++		default:
++			SPIRV_CROSS_THROW("Invalid opcode for subgroup.");
++		}
++		return;
++	}
++
+ 	// Metal 2.0 is required. iOS only supports quad ops on 11.0 (2.0), with
+ 	// full support in 13.0 (2.2). macOS only supports broadcast and shuffle on
+ 	// 10.13 (2.0), with full support in 10.14 (2.1).
+@@ -25859,6 +26129,33 @@ void CompilerMSL::OpCodePreprocessor::check_resource_write(uint32_t var_id)
+ // Returns an enumeration of a SPIR-V function that needs to be output for certain Op codes.
+ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op opcode, const uint32_t *args, uint32_t length)
+ {
++	// AppGL fork: with one active invocation these sub-group operations are
++	// expressions of the invocation's own value and need no SIMD-group helper
++	// (emit_subgroup_op).
++	if (self.msl_options.appgl_single_invocation_subgroups)
++	{
++		switch (opcode)
++		{
++		case OpGroupNonUniformBroadcast:
++		case OpGroupNonUniformBroadcastFirst:
++		case OpGroupNonUniformBallot:
++		case OpGroupNonUniformAllEqual:
++		case OpGroupNonUniformShuffle:
++		case OpGroupNonUniformShuffleXor:
++		case OpGroupNonUniformShuffleUp:
++		case OpGroupNonUniformShuffleDown:
++		case OpGroupNonUniformRotateKHR:
++		case OpGroupNonUniformQuadBroadcast:
++		case OpGroupNonUniformQuadSwap:
++		case OpSubgroupBallotKHR:
++		case OpSubgroupFirstInvocationKHR:
++		case OpSubgroupReadInvocationKHR:
++		case OpSubgroupAllEqualKHR:
++			return SPVFuncImplNone;
++		default:
++			break;
++		}
++	}
+ 	switch (opcode)
+ 	{
+ 	case OpSMod:
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index a2850af8..3bf739d5 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -488,6 +488,18 @@ public:
+ 		// hooks, and a wide 64-bit integer vector spans two locations.
+ 		bool appgl_int64_stage_transport = false;
+ 
++		// AppGL fork: each sub-group has one active invocation, invocation 0 of a
++		// sub-group of fixed_subgroup_size invocations (32 when that is zero). The
++		// sub-group built-ins become constants, and every sub-group operation an
++		// expression of the invocation's own values: a reduction, an inclusive scan
++		// or a clustered reduction is the operand, an exclusive scan the identity
++		// of the operation, a broadcast, shuffle, rotate or quad operation the
++		// invocation's own value (any other invocation is inactive, and reading it
++		// is undefined), a vote or a ballot this invocation alone. No SIMD-group
++		// function or attribute is emitted, so a vertex function, which has none,
++		// can use sub-group operations.
++		bool appgl_single_invocation_subgroups = false;
++
+ 		// AppGL fork addition (phase-3B-metal-tess-TF): when set, a
+ 		// tessellation evaluation shader is translated as a compute
+ 		// kernel rather than a `[[patch(...)]] vertex` function.
+-- 
+2.50.1 (Apple Git-155)
+
