@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 12 Sep 2026 16:00:16 -0700
-Subject: [PATCH 37/51] MSL: let a block member's own Location restart the
+Subject: [PATCH 37/53] MSL: let a block member's own Location restart the
  running location
 
 An interface block member decorated with its own Location was placed

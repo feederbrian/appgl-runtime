@@ -1,0 +1,644 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sun, 4 Oct 2026 18:07:12 -0700
+Subject: [PATCH 52/53] MSL: give the sub-group helpers forms for emulated
+ doubles
+
+Under appgl_fp64_emulation a double is the struct appgl_df64, two
+32-bit words (appgl_df64x2, x3 and x4 for vectors). The sub-group
+helpers are templates that call Metal's SIMD-group and quad-group
+functions on the value, and those functions take only scalars and
+vectors of integer and floating-point types. A helper instantiated
+for an emulated double did not compile, so every library that
+applied a sub-group operation to a double failed: its draws were
+dropped, and a compute program had no pipeline, so its dispatch was
+refused.
+
+In a module that carries emulated doubles and uses SIMD-group
+functions, each helper is now followed by forms for these types. A
+broadcast, a broadcast of the first invocation, a shuffle, a rotate,
+a quad broadcast or a quad swap moves the two words of a double in
+one call, so both come from the same invocation, and a vector moves
+each component that way. All-equal compares every invocation's value
+with the first active invocation's using the emulated equality, as
+the float form compares with ==. The clustered sum, product, min and
+max combine the values of the cluster's active invocations in
+invocation order, starting from the identity (0, 1, +infinity,
+-infinity), and read each value with the shuffle that takes a lane
+index per invocation, so every invocation of the cluster gets the
+same result. The relative shuffles that take the caller's lane index
+read through the shuffle and use its form.
+
+Modules without emulated doubles, and quad-group mode, are emitted as
+before. The forms are tables of lines emitted after each helper.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 507 ++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 507 insertions(+)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index cce8c1a3..8f22f6c5 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -8806,6 +8806,451 @@ void CompilerMSL::emit_custom_templates()
+ 	}
+ }
+ 
++// [appgl-local] Emulated doubles in sub-group operations. Under
++// appgl_fp64_emulation a double is the struct appgl_df64 (appgl_df64x2,
++// x3 and x4 for vectors) holding two 32-bit words. The Metal SIMD-group
++// and quad-group functions take scalars and vectors of integer and
++// floating-point types only, so the sub-group helper templates that
++// emit_custom_functions() emits do not compile for it. These tables are
++// the helpers' forms for those types, emitted after a helper's other
++// forms into a module that carries emulated doubles (not in quad-group
++// mode). A move reads the two words in one call, so both come from the
++// same invocation; a vector form moves each component. A clustered
++// reduction combines the values of the cluster's active invocations in
++// invocation order, starting from the identity of the operation, reading
++// each value with the shuffle that takes a lane index per invocation, so
++// every invocation of the cluster gets the same result. The relative
++// shuffles that take the caller's lane index read through
++// spvSubgroupShuffle and so use its form.
++static const char *const appgl_df64_subgroup_broadcast[] = {
++	"template<>",
++	"inline appgl_df64 spvSubgroupBroadcast(appgl_df64 value, ushort lane)",
++	"{",
++	"    return appgl_df64(simd_broadcast(value.words, lane));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x2 spvSubgroupBroadcast(appgl_df64x2 value, ushort lane)",
++	"{",
++	"    return appgl_df64x2(spvSubgroupBroadcast(value.x, lane), spvSubgroupBroadcast(value.y, lane));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x3 spvSubgroupBroadcast(appgl_df64x3 value, ushort lane)",
++	"{",
++	"    return appgl_df64x3(spvSubgroupBroadcast(value.x, lane), spvSubgroupBroadcast(value.y, lane), spvSubgroupBroadcast(value.z, lane));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x4 spvSubgroupBroadcast(appgl_df64x4 value, ushort lane)",
++	"{",
++	"    return appgl_df64x4(spvSubgroupBroadcast(value.x, lane), spvSubgroupBroadcast(value.y, lane), spvSubgroupBroadcast(value.z, lane), spvSubgroupBroadcast(value.w, lane));",
++	"}",
++	"",
++};
++
++static const char *const appgl_df64_subgroup_broadcast_first[] = {
++	"template<>",
++	"inline appgl_df64 spvSubgroupBroadcastFirst(appgl_df64 value)",
++	"{",
++	"    return appgl_df64(simd_broadcast_first(value.words));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x2 spvSubgroupBroadcastFirst(appgl_df64x2 value)",
++	"{",
++	"    return appgl_df64x2(spvSubgroupBroadcastFirst(value.x), spvSubgroupBroadcastFirst(value.y));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x3 spvSubgroupBroadcastFirst(appgl_df64x3 value)",
++	"{",
++	"    return appgl_df64x3(spvSubgroupBroadcastFirst(value.x), spvSubgroupBroadcastFirst(value.y), spvSubgroupBroadcastFirst(value.z));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x4 spvSubgroupBroadcastFirst(appgl_df64x4 value)",
++	"{",
++	"    return appgl_df64x4(spvSubgroupBroadcastFirst(value.x), spvSubgroupBroadcastFirst(value.y), spvSubgroupBroadcastFirst(value.z), spvSubgroupBroadcastFirst(value.w));",
++	"}",
++	"",
++};
++
++static const char *const appgl_df64_subgroup_all_equal[] = {
++	"template<>",
++	"inline bool spvSubgroupAllEqual(appgl_df64 value)",
++	"{",
++	"    return simd_all(appgl_df64_eq(value, appgl_df64(simd_broadcast_first(value.words))));",
++	"}",
++	"",
++	"template<>",
++	"inline bool spvSubgroupAllEqual(appgl_df64x2 value)",
++	"{",
++	"    appgl_df64x2 first = appgl_df64x2(appgl_df64(simd_broadcast_first(value.x.words)), appgl_df64(simd_broadcast_first(value.y.words)));",
++	"    return simd_all(all(appgl_df64_eq(value, first)));",
++	"}",
++	"",
++	"template<>",
++	"inline bool spvSubgroupAllEqual(appgl_df64x3 value)",
++	"{",
++	"    appgl_df64x3 first = appgl_df64x3(appgl_df64(simd_broadcast_first(value.x.words)), appgl_df64(simd_broadcast_first(value.y.words)), appgl_df64(simd_broadcast_first(value.z.words)));",
++	"    return simd_all(all(appgl_df64_eq(value, first)));",
++	"}",
++	"",
++	"template<>",
++	"inline bool spvSubgroupAllEqual(appgl_df64x4 value)",
++	"{",
++	"    appgl_df64x4 first = appgl_df64x4(appgl_df64(simd_broadcast_first(value.x.words)), appgl_df64(simd_broadcast_first(value.y.words)), appgl_df64(simd_broadcast_first(value.z.words)), appgl_df64(simd_broadcast_first(value.w.words)));",
++	"    return simd_all(all(appgl_df64_eq(value, first)));",
++	"}",
++	"",
++};
++
++static const char *const appgl_df64_subgroup_shuffle[] = {
++	"template<>",
++	"inline appgl_df64 spvSubgroupShuffle(appgl_df64 value, ushort lane)",
++	"{",
++	"    return appgl_df64(simd_shuffle(value.words, lane));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x2 spvSubgroupShuffle(appgl_df64x2 value, ushort lane)",
++	"{",
++	"    return appgl_df64x2(spvSubgroupShuffle(value.x, lane), spvSubgroupShuffle(value.y, lane));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x3 spvSubgroupShuffle(appgl_df64x3 value, ushort lane)",
++	"{",
++	"    return appgl_df64x3(spvSubgroupShuffle(value.x, lane), spvSubgroupShuffle(value.y, lane), spvSubgroupShuffle(value.z, lane));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x4 spvSubgroupShuffle(appgl_df64x4 value, ushort lane)",
++	"{",
++	"    return appgl_df64x4(spvSubgroupShuffle(value.x, lane), spvSubgroupShuffle(value.y, lane), spvSubgroupShuffle(value.z, lane), spvSubgroupShuffle(value.w, lane));",
++	"}",
++	"",
++};
++
++static const char *const appgl_df64_subgroup_shuffle_xor[] = {
++	"template<>",
++	"inline appgl_df64 spvSubgroupShuffleXor(appgl_df64 value, ushort mask)",
++	"{",
++	"    return appgl_df64(simd_shuffle_xor(value.words, mask));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x2 spvSubgroupShuffleXor(appgl_df64x2 value, ushort mask)",
++	"{",
++	"    return appgl_df64x2(spvSubgroupShuffleXor(value.x, mask), spvSubgroupShuffleXor(value.y, mask));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x3 spvSubgroupShuffleXor(appgl_df64x3 value, ushort mask)",
++	"{",
++	"    return appgl_df64x3(spvSubgroupShuffleXor(value.x, mask), spvSubgroupShuffleXor(value.y, mask), spvSubgroupShuffleXor(value.z, mask));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x4 spvSubgroupShuffleXor(appgl_df64x4 value, ushort mask)",
++	"{",
++	"    return appgl_df64x4(spvSubgroupShuffleXor(value.x, mask), spvSubgroupShuffleXor(value.y, mask), spvSubgroupShuffleXor(value.z, mask), spvSubgroupShuffleXor(value.w, mask));",
++	"}",
++	"",
++};
++
++static const char *const appgl_df64_subgroup_shuffle_up[] = {
++	"template<>",
++	"inline appgl_df64 spvSubgroupShuffleUp(appgl_df64 value, ushort delta)",
++	"{",
++	"    return appgl_df64(simd_shuffle_up(value.words, delta));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x2 spvSubgroupShuffleUp(appgl_df64x2 value, ushort delta)",
++	"{",
++	"    return appgl_df64x2(spvSubgroupShuffleUp(value.x, delta), spvSubgroupShuffleUp(value.y, delta));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x3 spvSubgroupShuffleUp(appgl_df64x3 value, ushort delta)",
++	"{",
++	"    return appgl_df64x3(spvSubgroupShuffleUp(value.x, delta), spvSubgroupShuffleUp(value.y, delta), spvSubgroupShuffleUp(value.z, delta));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x4 spvSubgroupShuffleUp(appgl_df64x4 value, ushort delta)",
++	"{",
++	"    return appgl_df64x4(spvSubgroupShuffleUp(value.x, delta), spvSubgroupShuffleUp(value.y, delta), spvSubgroupShuffleUp(value.z, delta), spvSubgroupShuffleUp(value.w, delta));",
++	"}",
++	"",
++};
++
++static const char *const appgl_df64_subgroup_shuffle_down[] = {
++	"template<>",
++	"inline appgl_df64 spvSubgroupShuffleDown(appgl_df64 value, ushort delta)",
++	"{",
++	"    return appgl_df64(simd_shuffle_down(value.words, delta));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x2 spvSubgroupShuffleDown(appgl_df64x2 value, ushort delta)",
++	"{",
++	"    return appgl_df64x2(spvSubgroupShuffleDown(value.x, delta), spvSubgroupShuffleDown(value.y, delta));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x3 spvSubgroupShuffleDown(appgl_df64x3 value, ushort delta)",
++	"{",
++	"    return appgl_df64x3(spvSubgroupShuffleDown(value.x, delta), spvSubgroupShuffleDown(value.y, delta), spvSubgroupShuffleDown(value.z, delta));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x4 spvSubgroupShuffleDown(appgl_df64x4 value, ushort delta)",
++	"{",
++	"    return appgl_df64x4(spvSubgroupShuffleDown(value.x, delta), spvSubgroupShuffleDown(value.y, delta), spvSubgroupShuffleDown(value.z, delta), spvSubgroupShuffleDown(value.w, delta));",
++	"}",
++	"",
++};
++
++static const char *const appgl_df64_subgroup_rotate[] = {
++	"template<>",
++	"inline appgl_df64 spvSubgroupRotate(appgl_df64 value, ushort delta)",
++	"{",
++	"    return appgl_df64(simd_shuffle_rotate_down(value.words, delta));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x2 spvSubgroupRotate(appgl_df64x2 value, ushort delta)",
++	"{",
++	"    return appgl_df64x2(spvSubgroupRotate(value.x, delta), spvSubgroupRotate(value.y, delta));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x3 spvSubgroupRotate(appgl_df64x3 value, ushort delta)",
++	"{",
++	"    return appgl_df64x3(spvSubgroupRotate(value.x, delta), spvSubgroupRotate(value.y, delta), spvSubgroupRotate(value.z, delta));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x4 spvSubgroupRotate(appgl_df64x4 value, ushort delta)",
++	"{",
++	"    return appgl_df64x4(spvSubgroupRotate(value.x, delta), spvSubgroupRotate(value.y, delta), spvSubgroupRotate(value.z, delta), spvSubgroupRotate(value.w, delta));",
++	"}",
++	"",
++};
++
++static const char *const appgl_df64_subgroup_clustered_sum[] = {
++	"template<uint N>",
++	"appgl_df64 spvClustered_sum(appgl_df64 value, uint lid)",
++	"{",
++	"    uint2 active = as_type<uint2>((simd_vote::vote_t)simd_active_threads_mask());",
++	"    uint top = simd_max(lid);",
++	"    uint first = lid & ~(N - 1u);",
++	"    appgl_df64 result = appgl_df64(0.0f);",
++	"    for (uint i = 0u; i < (N < 64u ? N : 64u); i++)",
++	"    {",
++	"        uint lane = first + i;",
++	"        bool on = lane <= top && extract_bits(lane < 32u ? active.x : active.y, lane % 32u, 1u) != 0u;",
++	"        appgl_df64 other = appgl_df64(simd_shuffle(value.words, ushort(on ? lane : lid)));",
++	"        if (on)",
++	"            result = appgl_df64_add(result, other);",
++	"    }",
++	"    return result;",
++	"}",
++	"",
++	"template<uint N>",
++	"appgl_df64x2 spvClustered_sum(appgl_df64x2 value, uint lid)",
++	"{",
++	"    return appgl_df64x2(spvClustered_sum<N>(value.x, lid), spvClustered_sum<N>(value.y, lid));",
++	"}",
++	"",
++	"template<uint N>",
++	"appgl_df64x3 spvClustered_sum(appgl_df64x3 value, uint lid)",
++	"{",
++	"    return appgl_df64x3(spvClustered_sum<N>(value.x, lid), spvClustered_sum<N>(value.y, lid), spvClustered_sum<N>(value.z, lid));",
++	"}",
++	"",
++	"template<uint N>",
++	"appgl_df64x4 spvClustered_sum(appgl_df64x4 value, uint lid)",
++	"{",
++	"    return appgl_df64x4(spvClustered_sum<N>(value.x, lid), spvClustered_sum<N>(value.y, lid), spvClustered_sum<N>(value.z, lid), spvClustered_sum<N>(value.w, lid));",
++	"}",
++	"",
++};
++
++static const char *const appgl_df64_subgroup_clustered_product[] = {
++	"template<uint N>",
++	"appgl_df64 spvClustered_product(appgl_df64 value, uint lid)",
++	"{",
++	"    uint2 active = as_type<uint2>((simd_vote::vote_t)simd_active_threads_mask());",
++	"    uint top = simd_max(lid);",
++	"    uint first = lid & ~(N - 1u);",
++	"    appgl_df64 result = appgl_df64(1.0f);",
++	"    for (uint i = 0u; i < (N < 64u ? N : 64u); i++)",
++	"    {",
++	"        uint lane = first + i;",
++	"        bool on = lane <= top && extract_bits(lane < 32u ? active.x : active.y, lane % 32u, 1u) != 0u;",
++	"        appgl_df64 other = appgl_df64(simd_shuffle(value.words, ushort(on ? lane : lid)));",
++	"        if (on)",
++	"            result = appgl_df64_mul(result, other);",
++	"    }",
++	"    return result;",
++	"}",
++	"",
++	"template<uint N>",
++	"appgl_df64x2 spvClustered_product(appgl_df64x2 value, uint lid)",
++	"{",
++	"    return appgl_df64x2(spvClustered_product<N>(value.x, lid), spvClustered_product<N>(value.y, lid));",
++	"}",
++	"",
++	"template<uint N>",
++	"appgl_df64x3 spvClustered_product(appgl_df64x3 value, uint lid)",
++	"{",
++	"    return appgl_df64x3(spvClustered_product<N>(value.x, lid), spvClustered_product<N>(value.y, lid), spvClustered_product<N>(value.z, lid));",
++	"}",
++	"",
++	"template<uint N>",
++	"appgl_df64x4 spvClustered_product(appgl_df64x4 value, uint lid)",
++	"{",
++	"    return appgl_df64x4(spvClustered_product<N>(value.x, lid), spvClustered_product<N>(value.y, lid), spvClustered_product<N>(value.z, lid), spvClustered_product<N>(value.w, lid));",
++	"}",
++	"",
++};
++
++static const char *const appgl_df64_subgroup_clustered_min[] = {
++	"template<uint N>",
++	"appgl_df64 spvClustered_min(appgl_df64 value, uint lid)",
++	"{",
++	"    uint2 active = as_type<uint2>((simd_vote::vote_t)simd_active_threads_mask());",
++	"    uint top = simd_max(lid);",
++	"    uint first = lid & ~(N - 1u);",
++	"    appgl_df64 result = appgl_df64(uint2(0x7f800000u, 0u));",
++	"    for (uint i = 0u; i < (N < 64u ? N : 64u); i++)",
++	"    {",
++	"        uint lane = first + i;",
++	"        bool on = lane <= top && extract_bits(lane < 32u ? active.x : active.y, lane % 32u, 1u) != 0u;",
++	"        appgl_df64 other = appgl_df64(simd_shuffle(value.words, ushort(on ? lane : lid)));",
++	"        if (on)",
++	"            result = appgl_df64_min(result, other);",
++	"    }",
++	"    return result;",
++	"}",
++	"",
++	"template<uint N>",
++	"appgl_df64x2 spvClustered_min(appgl_df64x2 value, uint lid)",
++	"{",
++	"    return appgl_df64x2(spvClustered_min<N>(value.x, lid), spvClustered_min<N>(value.y, lid));",
++	"}",
++	"",
++	"template<uint N>",
++	"appgl_df64x3 spvClustered_min(appgl_df64x3 value, uint lid)",
++	"{",
++	"    return appgl_df64x3(spvClustered_min<N>(value.x, lid), spvClustered_min<N>(value.y, lid), spvClustered_min<N>(value.z, lid));",
++	"}",
++	"",
++	"template<uint N>",
++	"appgl_df64x4 spvClustered_min(appgl_df64x4 value, uint lid)",
++	"{",
++	"    return appgl_df64x4(spvClustered_min<N>(value.x, lid), spvClustered_min<N>(value.y, lid), spvClustered_min<N>(value.z, lid), spvClustered_min<N>(value.w, lid));",
++	"}",
++	"",
++};
++
++static const char *const appgl_df64_subgroup_clustered_max[] = {
++	"template<uint N>",
++	"appgl_df64 spvClustered_max(appgl_df64 value, uint lid)",
++	"{",
++	"    uint2 active = as_type<uint2>((simd_vote::vote_t)simd_active_threads_mask());",
++	"    uint top = simd_max(lid);",
++	"    uint first = lid & ~(N - 1u);",
++	"    appgl_df64 result = appgl_df64(uint2(0xff800000u, 0u));",
++	"    for (uint i = 0u; i < (N < 64u ? N : 64u); i++)",
++	"    {",
++	"        uint lane = first + i;",
++	"        bool on = lane <= top && extract_bits(lane < 32u ? active.x : active.y, lane % 32u, 1u) != 0u;",
++	"        appgl_df64 other = appgl_df64(simd_shuffle(value.words, ushort(on ? lane : lid)));",
++	"        if (on)",
++	"            result = appgl_df64_max(result, other);",
++	"    }",
++	"    return result;",
++	"}",
++	"",
++	"template<uint N>",
++	"appgl_df64x2 spvClustered_max(appgl_df64x2 value, uint lid)",
++	"{",
++	"    return appgl_df64x2(spvClustered_max<N>(value.x, lid), spvClustered_max<N>(value.y, lid));",
++	"}",
++	"",
++	"template<uint N>",
++	"appgl_df64x3 spvClustered_max(appgl_df64x3 value, uint lid)",
++	"{",
++	"    return appgl_df64x3(spvClustered_max<N>(value.x, lid), spvClustered_max<N>(value.y, lid), spvClustered_max<N>(value.z, lid));",
++	"}",
++	"",
++	"template<uint N>",
++	"appgl_df64x4 spvClustered_max(appgl_df64x4 value, uint lid)",
++	"{",
++	"    return appgl_df64x4(spvClustered_max<N>(value.x, lid), spvClustered_max<N>(value.y, lid), spvClustered_max<N>(value.z, lid), spvClustered_max<N>(value.w, lid));",
++	"}",
++	"",
++};
++
++static const char *const appgl_df64_quad_broadcast[] = {
++	"template<>",
++	"inline appgl_df64 spvQuadBroadcast(appgl_df64 value, uint lane)",
++	"{",
++	"    return appgl_df64(quad_broadcast(value.words, lane));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x2 spvQuadBroadcast(appgl_df64x2 value, uint lane)",
++	"{",
++	"    return appgl_df64x2(spvQuadBroadcast(value.x, lane), spvQuadBroadcast(value.y, lane));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x3 spvQuadBroadcast(appgl_df64x3 value, uint lane)",
++	"{",
++	"    return appgl_df64x3(spvQuadBroadcast(value.x, lane), spvQuadBroadcast(value.y, lane), spvQuadBroadcast(value.z, lane));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x4 spvQuadBroadcast(appgl_df64x4 value, uint lane)",
++	"{",
++	"    return appgl_df64x4(spvQuadBroadcast(value.x, lane), spvQuadBroadcast(value.y, lane), spvQuadBroadcast(value.z, lane), spvQuadBroadcast(value.w, lane));",
++	"}",
++	"",
++};
++
++static const char *const appgl_df64_quad_swap[] = {
++	"template<>",
++	"inline appgl_df64 spvQuadSwap(appgl_df64 value, uint dir)",
++	"{",
++	"    return appgl_df64(quad_shuffle_xor(value.words, dir + 1));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x2 spvQuadSwap(appgl_df64x2 value, uint dir)",
++	"{",
++	"    return appgl_df64x2(spvQuadSwap(value.x, dir), spvQuadSwap(value.y, dir));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x3 spvQuadSwap(appgl_df64x3 value, uint dir)",
++	"{",
++	"    return appgl_df64x3(spvQuadSwap(value.x, dir), spvQuadSwap(value.y, dir), spvQuadSwap(value.z, dir));",
++	"}",
++	"",
++	"template<>",
++	"inline appgl_df64x4 spvQuadSwap(appgl_df64x4 value, uint dir)",
++	"{",
++	"    return appgl_df64x4(spvQuadSwap(value.x, dir), spvQuadSwap(value.y, dir), spvQuadSwap(value.z, dir), spvQuadSwap(value.w, dir));",
++	"}",
++	"",
++};
++
+ // Emits any needed custom function bodies.
+ // Metal helper functions must be static force-inline, i.e. static inline __attribute__((always_inline))
+ // otherwise they will cause problems when linked together in a single Metallib.
+@@ -8869,6 +9314,36 @@ void CompilerMSL::emit_custom_functions()
+ 		spv_function_implementations.insert(SPVFuncImplSubgroupShuffle);
+ 	}
+ 
++	// [appgl-local] The emulated-double forms of the sub-group helpers (see
++	// appgl_df64_subgroup_broadcast): only in a module that carries emulated
++	// doubles, so every other module is emitted as before.
++	const bool appgl_df64_forms =
++	    appgl_fp64_module_uses_emulation() && !msl_options.use_quadgroup_operation();
++	auto emit_appgl_df64_clustered = [&](const string &op) {
++		// GLSL defines the clustered sum, product, min and max for doubles;
++		// the bitwise reductions take integers and booleans only.
++		if (op == "sum")
++		{
++			for (auto *line : appgl_df64_subgroup_clustered_sum)
++				statement(line);
++		}
++		else if (op == "product")
++		{
++			for (auto *line : appgl_df64_subgroup_clustered_product)
++				statement(line);
++		}
++		else if (op == "min")
++		{
++			for (auto *line : appgl_df64_subgroup_clustered_min)
++				statement(line);
++		}
++		else if (op == "max")
++		{
++			for (auto *line : appgl_df64_subgroup_clustered_max)
++				statement(line);
++		}
++	};
++
+ 	for (const auto &spv_func : spv_function_implementations)
+ 	{
+ 		switch (spv_func)
+@@ -9740,6 +10215,9 @@ void CompilerMSL::emit_custom_functions()
+ 				statement("return (vec<bool, N>)simd_broadcast((vec<ushort, N>)value, lane);");
+ 			end_scope();
+ 			statement("");
++			if (appgl_df64_forms)
++				for (auto *line : appgl_df64_subgroup_broadcast)
++					statement(line);
+ 			break;
+ 
+ 		case SPVFuncImplSubgroupBroadcastFirst:
+@@ -9770,6 +10248,9 @@ void CompilerMSL::emit_custom_functions()
+ 				statement("return (vec<bool, N>)simd_broadcast_first((vec<ushort, N>)value);");
+ 			end_scope();
+ 			statement("");
++			if (appgl_df64_forms)
++				for (auto *line : appgl_df64_subgroup_broadcast_first)
++					statement(line);
+ 			break;
+ 
+ 		case SPVFuncImplSubgroupBallot:
+@@ -9927,6 +10408,9 @@ void CompilerMSL::emit_custom_functions()
+ 				statement("return simd_all(all(value == (vec<bool, N>)simd_broadcast_first((vec<ushort, N>)value)));");
+ 			end_scope();
+ 			statement("");
++			if (appgl_df64_forms)
++				for (auto *line : appgl_df64_subgroup_all_equal)
++					statement(line);
+ 			break;
+ 
+ 		case SPVFuncImplSubgroupShuffle:
+@@ -9991,6 +10475,9 @@ void CompilerMSL::emit_custom_functions()
+ 				end_scope();
+ 				statement("");
+ 			}
++			if (appgl_df64_forms)
++				for (auto *line : appgl_df64_subgroup_shuffle)
++					statement(line);
+ 			break;
+ 
+ 		case SPVFuncImplSubgroupShuffleXor:
+@@ -10037,6 +10524,9 @@ void CompilerMSL::emit_custom_functions()
+ 				statement("return (vec<bool, N>)simd_shuffle_xor((vec<ushort, N>)value, mask);");
+ 			end_scope();
+ 			statement("");
++			if (appgl_df64_forms)
++				for (auto *line : appgl_df64_subgroup_shuffle_xor)
++					statement(line);
+ 			break;
+ 
+ 		case SPVFuncImplSubgroupShuffleUp:
+@@ -10081,6 +10571,9 @@ void CompilerMSL::emit_custom_functions()
+ 				statement("return (vec<bool, N>)simd_shuffle_up((vec<ushort, N>)value, delta);");
+ 			end_scope();
+ 			statement("");
++			if (appgl_df64_forms)
++				for (auto *line : appgl_df64_subgroup_shuffle_up)
++					statement(line);
+ 			break;
+ 
+ 		case SPVFuncImplSubgroupShuffleDown:
+@@ -10125,6 +10618,9 @@ void CompilerMSL::emit_custom_functions()
+ 				statement("return (vec<bool, N>)simd_shuffle_down((vec<ushort, N>)value, delta);");
+ 			end_scope();
+ 			statement("");
++			if (appgl_df64_forms)
++				for (auto *line : appgl_df64_subgroup_shuffle_down)
++					statement(line);
+ 			break;
+ 
+ 		case SPVFuncImplSubgroupRotate:
+@@ -10155,6 +10651,9 @@ void CompilerMSL::emit_custom_functions()
+ 				statement("return (vec<bool, N>)simd_shuffle_rotate_down((vec<ushort, N>)value, delta);");
+ 			end_scope();
+ 			statement("");
++			if (appgl_df64_forms)
++				for (auto *line : appgl_df64_subgroup_rotate)
++					statement(line);
+ 			break;
+ 
+ 			// C++ disallows partial specializations of function templates,
+@@ -10240,6 +10739,8 @@ void CompilerMSL::emit_custom_functions()
+ 			statement("return spvClustered" #spv "Detail<N, 0>::op(value, lid);"); \
+ 			end_scope(); \
+ 			statement(""); \
++			if (appgl_df64_forms) \
++				emit_appgl_df64_clustered(#msl); \
+ 			break
+ #define BINOP(msl, op, l, r) l " " #op " " r
+ #define BINFUNC(msl, op, l, r) #msl "(" l ", " r ")"
+@@ -10275,6 +10776,9 @@ void CompilerMSL::emit_custom_functions()
+ 			statement("return (vec<bool, N>)quad_broadcast((vec<ushort, N>)value, lane);");
+ 			end_scope();
+ 			statement("");
++			if (appgl_df64_forms)
++				for (auto *line : appgl_df64_quad_broadcast)
++					statement(line);
+ 			break;
+ 
+ 		case SPVFuncImplQuadSwap:
+@@ -10306,6 +10810,9 @@ void CompilerMSL::emit_custom_functions()
+ 			statement("return (vec<bool, N>)quad_shuffle_xor((vec<ushort, N>)value, dir + 1);");
+ 			end_scope();
+ 			statement("");
++			if (appgl_df64_forms)
++				for (auto *line : appgl_df64_quad_swap)
++					statement(line);
+ 			break;
+ 
+ 		case SPVFuncImplReflectScalar:
+-- 
+2.50.1 (Apple Git-155)
+
