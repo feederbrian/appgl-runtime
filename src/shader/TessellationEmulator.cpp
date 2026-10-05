@@ -112,35 +112,60 @@ std::uint32_t arrayLengthForTessType(
         1, static_cast<std::uint32_t>(cIt->second.i[0]));
 }
 
+// The raster slots of an interface type, one per location it takes: a
+// scalar or vector one, a matrix one per column, an array its elements' in
+// order, a structure its members' in declaration order (GLSL 4.60 section
+// 4.4.1). With `baseTypes` and `scalarByteSizes` every slot also records the
+// base type and scalar size of its own components, so an integer member of a
+// structure keeps an integer slot beside a float one.
 void appendTessStageSlotWidthsForType(
     const SpirvModule& module,
     std::uint32_t typeId,
-    std::vector<std::uint32_t>& widths)
+    std::vector<std::uint32_t>& widths,
+    std::vector<std::uint8_t>* baseTypes = nullptr,
+    std::vector<std::uint8_t>* scalarByteSizes = nullptr)
 {
     auto it = module.types.find(typeId);
     if (it == module.types.end()) return;
     const TypeInfo& type = it->second;
+    auto pushSlot = [&](std::uint32_t width, std::uint32_t leafTypeId) {
+        widths.push_back(width);
+        if (baseTypes != nullptr) {
+            baseTypes->push_back(baseTypeForTessType(module, leafTypeId));
+        }
+        if (scalarByteSizes != nullptr) {
+            scalarByteSizes->push_back(scalarByteSizeForTessType(module, leafTypeId));
+        }
+    };
     switch (type.kind) {
         case TypeInfo::Kind::Pointer:
-            appendTessStageSlotWidthsForType(module, type.pointeeType, widths);
+            appendTessStageSlotWidthsForType(module, type.pointeeType, widths,
+                                             baseTypes, scalarByteSizes);
             break;
         case TypeInfo::Kind::Array: {
             const std::uint32_t len = arrayLengthForTessType(module, type);
             for (std::uint32_t i = 0; i < len; ++i) {
-                appendTessStageSlotWidthsForType(module, type.componentType, widths);
+                appendTessStageSlotWidthsForType(module, type.componentType, widths,
+                                                 baseTypes, scalarByteSizes);
             }
             break;
         }
         case TypeInfo::Kind::Matrix: {
             const std::uint32_t colWidth = module.scalarWidth(type.componentType);
             for (std::uint32_t col = 0; col < type.count; ++col) {
-                widths.push_back(std::max<std::uint32_t>(1, colWidth));
+                pushSlot(std::max<std::uint32_t>(1, colWidth), type.componentType);
             }
             break;
         }
+        case TypeInfo::Kind::Struct:
+            for (const std::uint32_t member : type.memberTypes) {
+                appendTessStageSlotWidthsForType(module, member, widths,
+                                                 baseTypes, scalarByteSizes);
+            }
+            break;
         default: {
             const std::uint32_t w = module.scalarWidth(typeId);
-            if (w != 0) widths.push_back(w);
+            if (w != 0) pushSlot(w, typeId);
             break;
         }
     }
@@ -571,7 +596,9 @@ void walkTessInterface(
                 sub.baseType = baseTypeForTessType(module, memberType);
                 sub.scalarByteSize = scalarByteSizeForTessType(module, memberType);
                 appendTessStageSlotWidthsForType(module, memberType,
-                                                 sub.stageSlotWidths);
+                                                 sub.stageSlotWidths,
+                                                 &sub.stageSlotBaseTypes,
+                                                 &sub.stageSlotScalarByteSizes);
                 sub.interp = ev.interp;
                 auto namesIt = module.memberNames.find(pointee);
                 if (namesIt != module.memberNames.end()) {
@@ -612,7 +639,9 @@ void walkTessInterface(
         ev.scalarCount = module.scalarWidth(pointee);
         ev.baseType = baseTypeForTessType(module, pointee);
         ev.scalarByteSize = scalarByteSizeForTessType(module, pointee);
-        appendTessStageSlotWidthsForType(module, pointee, ev.stageSlotWidths);
+        appendTessStageSlotWidthsForType(module, pointee, ev.stageSlotWidths,
+                                         &ev.stageSlotBaseTypes,
+                                         &ev.stageSlotScalarByteSizes);
         if (asOutput) {
             onOutput(ev);
             if (outputs) outputs->push_back(std::move(ev));
@@ -2166,6 +2195,8 @@ bool detectTessellationEmulatable(GLProgramObject& program) {
                     slot.scalarByteSize = ov.scalarByteSize;
                     slot.interp = ov.interp;
                     slot.stageSlotWidths = ov.stageSlotWidths;
+                    slot.stageSlotBaseTypes = ov.stageSlotBaseTypes;
+                    slot.stageSlotScalarByteSizes = ov.stageSlotScalarByteSizes;
                     slot.component = ov.component;
                     const GLuint slotLocationCount = static_cast<GLuint>(
                         std::max<std::size_t>(1, slot.stageSlotWidths.size()));
@@ -2436,14 +2467,23 @@ EmulatedDraw emulateTessellationDraw(
         // fragment inputs (GL 4.6 section 7.4.1 matches an output to an
         // input by location and component), and the varying's slot count
         // lets the replay move an array's or a matrix's slots together.
+        // A slot's base type and scalar size are those of its own components
+        // when the varying records them (a structure's integer member keeps an
+        // integer slot beside a float one), else the varying's.
+        const bool perSlotTypes =
+            !v.stageSlotWidths.empty() &&
+            v.stageSlotBaseTypes.size() == stageWidths.size() &&
+            v.stageSlotScalarByteSizes.size() == stageWidths.size();
         for (std::size_t slot = 0; slot < stageWidths.size(); ++slot) {
             d.varyingStageSlotWidths.push_back(stageWidths[slot]);
             d.varyingStageSlotLocations.push_back(
                 v.location + static_cast<GLuint>(slot));
             d.varyingStageSlotComponents.push_back(v.component);
             d.varyingStageSlotInterp.push_back(v.interp);
-            d.varyingStageSlotBaseType.push_back(v.baseType);
-            d.varyingStageSlotScalarByteSize.push_back(v.scalarByteSize);
+            d.varyingStageSlotBaseType.push_back(
+                perSlotTypes ? v.stageSlotBaseTypes[slot] : v.baseType);
+            d.varyingStageSlotScalarByteSize.push_back(
+                perSlotTypes ? v.stageSlotScalarByteSizes[slot] : v.scalarByteSize);
         }
         d.varyingSlotCounts.push_back(
             static_cast<std::uint32_t>(stageWidths.size()));

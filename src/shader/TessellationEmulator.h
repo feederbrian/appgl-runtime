@@ -167,6 +167,10 @@ struct TessEvalVarying {
     std::uint8_t scalarByteSize = 4;
     std::uint8_t interp = 0;      // 0=smooth, 1=flat, 2=noperspective, 3=centroid
     std::vector<std::uint32_t> stageSlotWidths;
+    // Base type and scalar size of each slot, parallel to stageSlotWidths
+    // (a structure's members keep their own).
+    std::vector<std::uint8_t> stageSlotBaseTypes;
+    std::vector<std::uint8_t> stageSlotScalarByteSizes;
     std::string name;
     bool isArray = false;
     // `layout(component = C)` of the varying: the first component it

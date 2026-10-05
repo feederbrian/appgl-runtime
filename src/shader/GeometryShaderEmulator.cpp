@@ -12194,33 +12194,60 @@ std::uint32_t arrayLengthForType(const SpirvModule& mod, const TypeInfo& t) {
     return std::max<std::uint32_t>(1, static_cast<std::uint32_t>(cIt->second.i[0]));
 }
 
+std::uint8_t baseTypeForType(const SpirvModule& mod, std::uint32_t typeId);
+
+// The raster slots of an output type, one per location it takes: a scalar or
+// vector one, a matrix one per column, an array its elements' in order, a
+// structure its members' in declaration order (GLSL 4.60 section 4.4.1).
+// With `baseTypes` and `scalarByteSizes` every slot also records the base
+// type and scalar size of its own components, so an integer member of a
+// structure keeps an integer slot beside a float one.
 void appendStageSlotWidthsForType(const SpirvModule& mod,
                                   std::uint32_t typeId,
-                                  std::vector<std::uint32_t>& widths) {
+                                  std::vector<std::uint32_t>& widths,
+                                  std::vector<std::uint8_t>* baseTypes = nullptr,
+                                  std::vector<std::uint8_t>* scalarByteSizes = nullptr) {
     auto it = mod.types.find(typeId);
     if (it == mod.types.end()) return;
     const TypeInfo& t = it->second;
+    auto pushSlot = [&](std::uint32_t width, std::uint32_t leafTypeId) {
+        widths.push_back(width);
+        if (baseTypes != nullptr) {
+            baseTypes->push_back(baseTypeForType(mod, leafTypeId));
+        }
+        if (scalarByteSizes != nullptr) {
+            scalarByteSizes->push_back(scalarByteSizeForType(mod, leafTypeId));
+        }
+    };
     switch (t.kind) {
         case TypeInfo::Kind::Pointer:
-            appendStageSlotWidthsForType(mod, t.pointeeType, widths);
+            appendStageSlotWidthsForType(mod, t.pointeeType, widths,
+                                         baseTypes, scalarByteSizes);
             break;
         case TypeInfo::Kind::Array: {
             const std::uint32_t len = arrayLengthForType(mod, t);
             for (std::uint32_t i = 0; i < len; ++i) {
-                appendStageSlotWidthsForType(mod, t.componentType, widths);
+                appendStageSlotWidthsForType(mod, t.componentType, widths,
+                                             baseTypes, scalarByteSizes);
             }
             break;
         }
         case TypeInfo::Kind::Matrix: {
             const std::uint32_t colWidth = mod.scalarWidth(t.componentType);
             for (std::uint32_t i = 0; i < t.count; ++i) {
-                widths.push_back(std::max<std::uint32_t>(1, colWidth));
+                pushSlot(std::max<std::uint32_t>(1, colWidth), t.componentType);
             }
             break;
         }
+        case TypeInfo::Kind::Struct:
+            for (const std::uint32_t member : t.memberTypes) {
+                appendStageSlotWidthsForType(mod, member, widths,
+                                             baseTypes, scalarByteSizes);
+            }
+            break;
         default: {
             const std::uint32_t w = mod.scalarWidth(typeId);
-            if (w != 0) widths.push_back(w);
+            if (w != 0) pushSlot(w, typeId);
             break;
         }
     }
@@ -12261,6 +12288,10 @@ struct OutputVaryingDesc {
     std::uint8_t baseType = 0;   // 0=float, 1=int, 2=uint
     std::uint8_t scalarByteSize = 4;
     std::vector<std::uint32_t> stageSlotWidths;
+    // Base type and scalar size of each slot, parallel to stageSlotWidths
+    // (a structure's members keep their own).
+    std::vector<std::uint8_t> stageSlotBaseTypes;
+    std::vector<std::uint8_t> stageSlotScalarByteSizes;
     // Sprint 8 #9-C (CKPT96) — GLSL `layout(stream=N) out` →
     // SPIR-V DecorationStream. Default 0 (single-stream behaviour).
     // writeGsXfbAndCheckDiscard uses this to route per-buffer per-
@@ -12326,7 +12357,9 @@ std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
             d.width = mod.scalarWidth(tIt->second.pointeeType);
             d.scalarByteSize = scalarByteSizeForType(mod, tIt->second.pointeeType);
             d.baseType = baseTypeForType(mod, tIt->second.pointeeType);
-            appendStageSlotWidthsForType(mod, tIt->second.pointeeType, d.stageSlotWidths);
+            appendStageSlotWidthsForType(mod, tIt->second.pointeeType, d.stageSlotWidths,
+                                         &d.stageSlotBaseTypes,
+                                         &d.stageSlotScalarByteSizes);
         }
         if (d.width == 0) continue;   // empty or unresolved — skip
         // If the type pointee is the gl_PerVertex output block
@@ -12371,7 +12404,11 @@ std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
                     d.scalarByteSize = scalarByteSizeForType(mod, st.memberTypes[0]);
                     d.baseType = baseTypeForType(mod, st.memberTypes[0]);
                     d.stageSlotWidths.clear();
-                    appendStageSlotWidthsForType(mod, st.memberTypes[0], d.stageSlotWidths);
+                    d.stageSlotBaseTypes.clear();
+                    d.stageSlotScalarByteSizes.clear();
+                    appendStageSlotWidthsForType(mod, st.memberTypes[0], d.stageSlotWidths,
+                                                 &d.stageSlotBaseTypes,
+                                                 &d.stageSlotScalarByteSizes);
                 } else {
                     // Multi-member: emit one descriptor per member.
                     // Locations come from OpMemberDecorate Location
@@ -12402,7 +12439,9 @@ std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
                         md.width = mod.scalarWidth(st.memberTypes[m]);
                         md.scalarByteSize = scalarByteSizeForType(mod, st.memberTypes[m]);
                         md.baseType = baseTypeForType(mod, st.memberTypes[m]);
-                        appendStageSlotWidthsForType(mod, st.memberTypes[m], md.stageSlotWidths);
+                        appendStageSlotWidthsForType(mod, st.memberTypes[m], md.stageSlotWidths,
+                                                     &md.stageSlotBaseTypes,
+                                                     &md.stageSlotScalarByteSizes);
                         if (md.width == 0) continue;
                         // Location: per-member Location decoration
                         // wins; otherwise take the block-level base
@@ -15477,13 +15516,22 @@ EmulatedDraw emulateGeometryDraw(
             ? std::vector<std::uint32_t>{std::max<std::uint32_t>(1, v.width)}
             : v.stageSlotWidths;
         outSlotCounts.push_back(static_cast<std::uint32_t>(slots.size()));
+        // A slot's base type and scalar size are those of its own components
+        // when the record has them (a structure's integer member keeps an
+        // integer slot beside a float one), else the varying's.
+        const bool perSlotTypes =
+            !v.stageSlotWidths.empty() &&
+            v.stageSlotBaseTypes.size() == slots.size() &&
+            v.stageSlotScalarByteSizes.size() == slots.size();
         for (std::size_t slot = 0; slot < slots.size(); ++slot) {
             outStageSlotWidths.push_back(slots[slot]);
             outStageSlotLocations.push_back(v.location + static_cast<std::uint32_t>(slot));
             outStageSlotComponents.push_back(v.component);
             outStageSlotInterp.push_back(v.interp);
-            outStageSlotBaseType.push_back(v.baseType);
-            outStageSlotScalarByteSize.push_back(v.scalarByteSize);
+            outStageSlotBaseType.push_back(
+                perSlotTypes ? v.stageSlotBaseTypes[slot] : v.baseType);
+            outStageSlotScalarByteSize.push_back(
+                perSlotTypes ? v.stageSlotScalarByteSizes[slot] : v.scalarByteSize);
         }
     }
 
