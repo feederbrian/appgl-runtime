@@ -1,0 +1,217 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 5 Oct 2026 15:36:33 -0700
+Subject: [PATCH 60/60] MSL: object and mesh functions the Metal compiler
+ accepts
+
+Three defects of the object and mesh emission made Metal refuse the
+text it was given:
+
+- Below SPIR-V 1.4 every output of a module with one entry point
+  counts as part of its interface, so the mesh grid properties the
+  translator adds to an object function, an output variable by
+  construction, became the one member of an empty output structure
+  that the object function returned, and an object function must
+  return void. The interface leaves that variable out. At SPIR-V 1.4
+  and later it is not in the interface list, and a 1.0 module now
+  gets the text a 1.4 module gets.
+- A mesh function calls the shader's own main function with the
+  built-ins it uses passed by reference. The emulated draw index was
+  declared unsigned while the parameter has the variable's signed
+  type, so the call matched no function. A mesh function declares
+  the local with the variable's type.
+- The copy of the outputs to the mesh after the barrier built each
+  member's access from its member index alone. A member flattened
+  from an array element or a matrix column lost its element index
+  (an array assigned to a vector), and a member inside or after a
+  nested structure named the wrong member. The interface builders
+  now record the access chain of those members of a mesh function's
+  per-vertex and per-primitive blocks, and the copy uses it.
+
+Members the member index names right keep their text. Only object
+and mesh functions take the new branches: the geometry-as-mesh route
+builds the same blocks for a geometry stage and keeps its own copy,
+and every other module is emitted as before.
+
+Known limits: a mesh output of double-precision type is still
+refused (the emulated double is a structure, and the mesh vertex and
+primitive types take only scalars and vectors); a mesh function that
+declares a per-vertex output and writes neither it nor gl_Position is
+still refused (its vertex type then has no position field, which a
+Metal mesh vertex type needs); and every output is still staged in
+threadgroup memory, which Metal counts with the mesh output against
+one limit.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 66 +++++++++++++++++++++++++++++++++++++++++++++++++--
+ spirv_msl.hpp |  9 +++++++
+ 2 files changed, 73 insertions(+), 2 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 3e924f6f..9377958a 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -3814,6 +3814,9 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+ 		set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
+ 		if (int64_transport)
+ 			int64_transport_member(ib_type, ib_mbr_idx, int64_src_vec, is_flat);
++		if (meta.mesh_copy_out && !is_builtin)
++			record_mesh_output_member_access(ib_type, ib_mbr_idx, to_name(var.self),
++			                                 join(to_name(var.self), flat_index_expr(i)));
+ 
+ 		// Only flatten/unflatten IO composites for non-tessellation cases where arrays are not stripped.
+ 		if (!meta.strip_array)
+@@ -4125,6 +4128,11 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+ 		set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceMemberIndex, var_mbr_idx);
+ 		if (int64_transport)
+ 			int64_transport_member(ib_type, ib_mbr_idx, int64_src_vec, is_flat);
++		if (meta.mesh_copy_out && !is_builtin &&
++		    (mbr_is_indexable || var_chain_qual != to_name(var.self) || var_mbr_idx != mbr_idx))
++			record_mesh_output_member_access(ib_type, ib_mbr_idx, to_name(var.self),
++			                                 join(var_chain_qual, ".", to_member_name(var_type, mbr_idx),
++			                                      member_flat_index_expr(i)));
+ 
+ 		// Unflatten or flatten from [[stage_in]] or [[stage_out]] as appropriate.
+ 		if (!meta.strip_array && meta.allow_local_declaration)
+@@ -4385,6 +4393,8 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
+ 
+ 	set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
+ 	set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceMemberIndex, var_mbr_idx);
++	if (meta.mesh_copy_out && !is_builtin && (var_chain_qual != to_name(var.self) || var_mbr_idx != mbr_idx))
++		record_mesh_output_member_access(ib_type, ib_mbr_idx, to_name(var.self), var_chain);
+ }
+ 
+ // In Metal, the tessellation levels are stored as tightly packed half-precision floating point values.
+@@ -5037,6 +5047,14 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
+ 		if (var.storage != storage)
+ 			return;
+ 
++		// [appgl-local] The mesh grid properties of an object function are an entry
++		// argument the translator adds, never a stage output. Below SPIR-V 1.4 every
++		// output of a single entry point counts as part of its interface, which made
++		// an empty output structure the return type, and Metal refuses an object
++		// function that returns one.
++		if (builtin_task_grid_id != 0 && var_id == builtin_task_grid_id)
++			return;
++
+ 		auto &type = this->get<SPIRType>(var.basetype);
+ 
+ 		bool is_builtin = is_builtin_variable(var);
+@@ -5772,6 +5790,7 @@ uint32_t CompilerMSL::add_meshlet_block(bool per_primitive)
+ 	{
+ 		meta.strip_array = true;
+ 		meta.allow_local_declaration = false;
++		meta.mesh_copy_out = get_execution_model() == ExecutionModelMeshEXT;
+ 		add_variable_to_interface_block(StorageClassOutput, "", type, *p_var, meta);
+ 	}
+ 
+@@ -21950,8 +21969,18 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+ 				break;
+ 			case BuiltInDrawIndex:
+ 				entry_func.fixup_hooks_in.push_back([=]() {
+-					statement(builtin_type_decl(bi_type), " ", to_expression(var_id), " = *",
+-					          to_expression(draw_index_buffer_id), ";");
++					// [appgl-local] A mesh function passes the value by reference to the
++					// shader's own main function (emit_mesh_entry_point), whose parameter
++					// has the variable's type, so the local takes that type too.
++					if (get_execution_model() == ExecutionModelMeshEXT)
++					{
++						auto &draw_type = get_variable_data_type(get<SPIRVariable>(var_id));
++						statement(type_to_glsl(draw_type), " ", to_expression(var_id), " = ",
++						          type_to_glsl(draw_type), "(*", to_expression(draw_index_buffer_id), ");");
++					}
++					else
++						statement(builtin_type_decl(bi_type), " ", to_expression(var_id), " = *",
++						          to_expression(draw_index_buffer_id), ";");
+ 				});
+ 				break;
+ 			default:
+@@ -27704,6 +27733,22 @@ void CompilerMSL::emit_mesh_entry_point()
+ 	ir.default_entry_point = func_id;
+ }
+ 
++// [appgl-local] emit_mesh_outputs() copies each member of the per-vertex and
++// per-primitive blocks from its output variable, by the member index the
++// interface records: an index into the variable's own structure. A member
++// flattened from an array element or a matrix column, one inside a nested
++// structure, and one after a nested structure (the index counts the nested
++// members) need the whole access chain, recorded here as the text after the
++// variable name, such as "[1]", ".inner.x" or ".elements[3]". Members the
++// index names right are not recorded and keep their text.
++void CompilerMSL::record_mesh_output_member_access(const SPIRType &ib_type, uint32_t ib_mbr_idx,
++                                                   const std::string &var_name, const std::string &chain)
++{
++	if (chain.size() <= var_name.size() || chain.compare(0, var_name.size(), var_name) != 0)
++		return;
++	mesh_output_member_access[(uint64_t(ib_type.self) << 32) | ib_mbr_idx] = chain.substr(var_name.size());
++}
++
+ void CompilerMSL::emit_mesh_outputs()
+ {
+ 	auto &mode = get_entry_point();
+@@ -27748,6 +27793,15 @@ void CompilerMSL::emit_mesh_outputs()
+ 			if (orig_var == 0 && orig_id == (~0u))
+ 				continue;
+ 
++			// [appgl-local] See record_mesh_output_member_access().
++			auto mesh_access = mesh_output_member_access.find((uint64_t(type_vert.self) << 32) | index);
++			if (mesh_access != mesh_output_member_access.end())
++			{
++				statement("spvV.", to_member_name(type_vert, index), " = ", to_name(orig_var), "[spvVI]",
++				          mesh_access->second, ";");
++				continue;
++			}
++
+ 			auto &orig = get<SPIRVariable>(orig_var);
+ 			auto &orig_type = get<SPIRType>(orig.basetype);
+ 
+@@ -27838,6 +27892,14 @@ void CompilerMSL::emit_mesh_outputs()
+ 						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceOrigID);
+ 				uint32_t orig_id =
+ 						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceMemberIndex);
++				// [appgl-local] See record_mesh_output_member_access().
++				auto mesh_access = mesh_output_member_access.find((uint64_t(type_prim.self) << 32) | index);
++				if (mesh_access != mesh_output_member_access.end())
++				{
++					statement("spvP.", to_member_name(type_prim, index), " = ", to_name(orig_var), "[spvPI]",
++					          mesh_access->second, ";");
++					continue;
++				}
+ 				auto &orig = get<SPIRVariable>(orig_var);
+ 				auto &orig_type = get<SPIRType>(orig.basetype);
+ 
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index 860c8ea9..e0af332f 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1482,10 +1482,16 @@ protected:
+ 		std::unordered_map<uint32_t, LocationMeta> location_meta;
+ 		bool strip_array = false;
+ 		bool allow_local_declaration = false;
++		// [appgl-local] The per-vertex or per-primitive block of a mesh function,
++		// whose members emit_mesh_outputs() copies from the output variables.
++		bool mesh_copy_out = false;
+ 	};
+ 
+ 	std::string to_tesc_invocation_id();
+ 	void emit_local_masked_variable(const SPIRVariable &masked_var, bool strip_array);
++	// [appgl-local] The copy-out access chain of a flattened mesh output member.
++	void record_mesh_output_member_access(const SPIRType &ib_type, uint32_t ib_mbr_idx,
++	                                      const std::string &var_name, const std::string &chain);
+ 	void add_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref, SPIRType &ib_type,
+ 	                                     SPIRVariable &var, InterfaceBlockMeta &meta);
+ 	void add_composite_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref,
+@@ -1655,6 +1661,9 @@ protected:
+ 	uint32_t builtin_mesh_primitive_indices_id = 0;
+ 	uint32_t builtin_mesh_sizes_id = 0;
+ 	uint32_t builtin_task_grid_id = 0;
++	// [appgl-local] (block type id << 32 | member index) -> the access after the
++	// variable name, for the mesh copy-out (record_mesh_output_member_access).
++	std::unordered_map<uint64_t, std::string> mesh_output_member_access;
+ 	uint32_t builtin_frag_depth_id = 0;
+ 	uint32_t swizzle_buffer_id = 0;
+ 	uint32_t buffer_size_buffer_id = 0;
+-- 
+2.50.1 (Apple Git-155)
+
