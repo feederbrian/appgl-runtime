@@ -1632,9 +1632,9 @@ bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
         return true;
     }
     if (pname == GL_TIMESTAMP) {
-        *data = static_cast<GLint64>(
-            std::chrono::duration_cast<std::chrono::nanoseconds>(
-                std::chrono::steady_clock::now().time_since_epoch()).count());
+        // GL 4.6 section 4.3: the GL time once the earlier commands have
+        // reached the GL, on the clock the timer queries use.
+        *data = static_cast<GLint64>(glClockNanoseconds());
         return true;
     }
     if (pname == GL_SHADE_MODEL) {
@@ -2444,6 +2444,110 @@ void GLContext::discardOcclusionQuery(GLQueryObject& query) {
     query.occlusionSlots.clear();
 }
 
+namespace {
+// Nanoseconds from host time in seconds (metalHostSecondsNow and the GPU
+// start and end times Metal reports for a command buffer).
+std::uint64_t hostSecondsToNanoseconds(double seconds) {
+    return seconds > 0.0 ? static_cast<std::uint64_t>(seconds * 1.0e9) : 0;
+}
+
+std::shared_ptr<MetalCommandBufferTimes> timerMarkWork(const std::shared_ptr<void>& work) {
+    return std::static_pointer_cast<MetalCommandBufferTimes>(work);
+}
+
+bool timerMarkPending(const std::shared_ptr<void>& work) {
+    const auto times = timerMarkWork(work);
+    return times && !times->completed.load();
+}
+
+// The later of the call time and the GPU end time of the command buffer
+// that was executing at the call. The current time stands in for an end
+// time that is still not known (the buffer did not complete within the
+// finish's wait).
+std::uint64_t timerMarkNanoseconds(std::uint64_t callNs, const std::shared_ptr<void>& work) {
+    const auto times = timerMarkWork(work);
+    if (!times) {
+        return callNs;
+    }
+    std::uint64_t endNs = times->completed.load()
+        ? hostSecondsToNanoseconds(times->gpuEndTime.load())
+        : 0;
+    if (endNs == 0) {
+        endNs = hostSecondsToNanoseconds(metalHostSecondsNow());
+    }
+    return std::max(callNs, endNs);
+}
+}  // namespace
+
+std::uint64_t GLContext::glClockNanoseconds() const {
+    return hostSecondsToNanoseconds(metalHostSecondsNow());
+}
+
+// GL 4.6 section 4.3: a timer starts or stops, and a timestamp is recorded,
+// once every earlier command has completed. The commands recorded so far are
+// submitted; the mark is the call time, or, while submitted work is still
+// executing, the GPU end time of the last command buffer submitted.
+void GLContext::takeTimerMark(std::uint64_t& callNs, std::shared_ptr<void>& work) {
+    impl_->encodePendingWork();
+    if (impl_->frameGraph != nullptr) {
+        impl_->frameGraph->commitRecordedWork();
+    }
+    callNs = glClockNanoseconds();
+    work.reset();
+    if (impl_->commandSubmission != nullptr) {
+        auto times = impl_->commandSubmission->lastSubmittedTimes();
+        if (times && !times->completed.load()) {
+            work = times;
+        }
+    }
+}
+
+void GLContext::markTimerQueryBegin(GLQueryObject& query) {
+    takeTimerMark(query.timerBeginCallNs, query.timerBeginWork);
+    query.timerEndCallNs = 0;
+    query.timerEndWork.reset();
+    query.timerResultPending = false;
+}
+
+void GLContext::markTimerQueryEnd(GLQueryObject& query) {
+    takeTimerMark(query.timerEndCallNs, query.timerEndWork);
+    query.timerResultPending = true;
+}
+
+void GLContext::markTimestampQuery(GLQueryObject& query) {
+    query.timerBeginCallNs = 0;
+    query.timerBeginWork.reset();
+    takeTimerMark(query.timerEndCallNs, query.timerEndWork);
+    query.timerResultPending = true;
+}
+
+// GL 4.6 section 4.2.3: the result is available once the work both marks
+// wait for has completed; reading QUERY_RESULT completes it. TIME_ELAPSED is
+// at least 1, so that a scope never reads as no time at all.
+bool GLContext::resolveTimerQuery(GLQueryObject& query, bool wait) {
+    if (!query.timerResultPending) {
+        return true;
+    }
+    if (timerMarkPending(query.timerBeginWork) || timerMarkPending(query.timerEndWork)) {
+        if (!wait) {
+            return false;
+        }
+        finish();
+    }
+    const std::uint64_t endNs = timerMarkNanoseconds(query.timerEndCallNs, query.timerEndWork);
+    if (query.target == GL_TIMESTAMP) {
+        query.result = endNs;
+    } else {
+        const std::uint64_t beginNs =
+            timerMarkNanoseconds(query.timerBeginCallNs, query.timerBeginWork);
+        query.result = endNs > beginNs ? endNs - beginNs : 1;
+    }
+    query.timerBeginWork.reset();
+    query.timerEndWork.reset();
+    query.timerResultPending = false;
+    return true;
+}
+
 void GLContext::noteQueryEnded(GLenum target) {
     const int index = activeQueryTargetIndex(target);
     if (index < 0) {
@@ -2554,6 +2658,15 @@ bool GLContext::writeQueryBufferObject(GLuint id, GLuint buffer, GLenum pname, G
     auto* q = impl_->objects->queries().get(id);
     if (!buf || !q) return false;
     resolveOcclusionQueryIfPending(*q);
+    // GL 4.6 section 4.2.3: a timer result is known once the GPU work it
+    // measures has completed. QUERY_RESULT waits for that,
+    // QUERY_RESULT_NO_WAIT writes nothing before it, and
+    // QUERY_RESULT_AVAILABLE says whether it has happened.
+    const bool resultKnown = pname == GL_QUERY_TARGET ||
+        resolveTimerQuery(*q, pname == GL_QUERY_RESULT);
+    if (pname == GL_QUERY_RESULT_NO_WAIT && !resultKnown) {
+        return true;
+    }
     GLuint64 raw = 0;
     switch (pname) {
         case GL_QUERY_RESULT:
@@ -2561,7 +2674,7 @@ bool GLContext::writeQueryBufferObject(GLuint id, GLuint buffer, GLenum pname, G
             raw = q->result;
             break;
         case GL_QUERY_RESULT_AVAILABLE:
-            raw = q->active ? GL_FALSE : GL_TRUE;
+            raw = (q->active || !resultKnown) ? GL_FALSE : GL_TRUE;
             break;
         case GL_QUERY_TARGET:
             raw = static_cast<GLuint64>(q->target);

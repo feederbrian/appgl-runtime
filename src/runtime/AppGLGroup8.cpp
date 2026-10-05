@@ -3672,12 +3672,11 @@ static void APIENTRY glBeginQuery(GLenum target, GLuint id) {
     query->result = 0;
     query->samplesPassedResolved = false;
     query->sawDrawInScope = false;
-    // GL 4.6 §22.2 — record CPU-side start-time for GL_TIME_ELAPSED.
-    // Stored on every Begin so CTS queries_functional's less(0, v)
-    // check on TIME_ELAPSED passes with the elapsed interval in ns.
-    query->startTimeNs = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count());
+    // GL 4.6 section 4.3: the timer starts once every earlier command has
+    // completed.
+    if (target == GL_TIME_ELAPSED) {
+        context->markTimerQueryBegin(*query);
+    }
     context->noteQueryBegan(target);
 }
 
@@ -3740,22 +3739,12 @@ static void APIENTRY glEndQuery(GLenum target) {
                 case GL_CLIPPING_OUTPUT_PRIMITIVES:
                     // Leave the accumulated / 0-initialised value.
                     break;
-                case GL_TIME_ELAPSED: {
-                    // GL 4.6 §22.2: TIME_ELAPSED reports elapsed time
-                    // (in nanoseconds) between BeginQuery and EndQuery.
-                    // Use CPU monotonic clock — Metal's GPU timestamp
-                    // API doesn't round-trip to GL's monotonic-ns
-                    // contract cleanly. Ensure a minimum of 1ns so the
-                    // `less(0, v)` check in CTS queries_functional
-                    // passes even on degenerate zero-duration intervals.
-                    const std::uint64_t now = static_cast<std::uint64_t>(
-                        std::chrono::duration_cast<std::chrono::nanoseconds>(
-                            std::chrono::steady_clock::now().time_since_epoch()).count());
-                    const std::uint64_t elapsed =
-                        (now > query.startTimeNs) ? (now - query.startTimeNs) : 1;
-                    query.result = elapsed == 0 ? 1 : elapsed;
+                case GL_TIME_ELAPSED:
+                    // GL 4.6 section 4.3: the timer stops once every
+                    // command of the scope has completed; the result is
+                    // computed when it is read.
+                    context->markTimerQueryEnd(query);
                     break;
-                }
                 case GL_TRANSFORM_FEEDBACK_OVERFLOW:
                 case GL_TRANSFORM_FEEDBACK_STREAM_OVERFLOW:
                     // Leave the accumulated / 0-initialised value.
@@ -3842,13 +3831,17 @@ static void APIENTRY glGetQueryObjectiv(GLuint id, GLenum pname, GLint* params) 
     if (pname != GL_QUERY_RESULT_AVAILABLE && pname != GL_QUERY_TARGET) {
         context->resolveOcclusionQueryIfPending(*query);
     }
+    // GL 4.6 section 4.2.3: a timer result is known once the GPU work it
+    // measures has completed (GLContext::resolveTimerQuery).
+    const bool resultKnown = pname == GL_QUERY_TARGET ||
+        context->resolveTimerQuery(*query, pname == GL_QUERY_RESULT);
     if (pname == GL_QUERY_RESULT_AVAILABLE) {
-        *params = query->active ? GL_FALSE : GL_TRUE;
+        *params = (query->active || !resultKnown) ? GL_FALSE : GL_TRUE;
     } else if (pname == GL_QUERY_TARGET) {
         // GL 4.5 §4.2.1: the target the object was created with (CreateQueries)
         // or first used for. Only the query-buffer path answered this before.
         *params = static_cast<GLint>(query->target);
-    } else {
+    } else if (resultKnown) {
         *params = static_cast<GLint>(query->result);
     }
 }
@@ -3887,13 +3880,17 @@ static void APIENTRY glGetQueryObjectuiv(GLuint id, GLenum pname, GLuint* params
     if (pname != GL_QUERY_RESULT_AVAILABLE && pname != GL_QUERY_TARGET) {
         context->resolveOcclusionQueryIfPending(*query);
     }
+    // GL 4.6 section 4.2.3: a timer result is known once the GPU work it
+    // measures has completed (GLContext::resolveTimerQuery).
+    const bool resultKnown = pname == GL_QUERY_TARGET ||
+        context->resolveTimerQuery(*query, pname == GL_QUERY_RESULT);
     if (pname == GL_QUERY_RESULT_AVAILABLE) {
-        *params = query->active ? GL_FALSE : GL_TRUE;
+        *params = (query->active || !resultKnown) ? GL_FALSE : GL_TRUE;
     } else if (pname == GL_QUERY_TARGET) {
         // GL 4.5 §4.2.1: the target the object was created with (CreateQueries)
         // or first used for. Only the query-buffer path answered this before.
         *params = static_cast<GLuint>(query->target);
-    } else {
+    } else if (resultKnown) {
         *params = static_cast<GLuint>(query->result);
     }
 }
@@ -3932,13 +3929,17 @@ static void APIENTRY glGetQueryObjecti64v(GLuint id, GLenum pname, GLint64* para
     if (pname != GL_QUERY_RESULT_AVAILABLE && pname != GL_QUERY_TARGET) {
         context->resolveOcclusionQueryIfPending(*query);
     }
+    // GL 4.6 section 4.2.3: a timer result is known once the GPU work it
+    // measures has completed (GLContext::resolveTimerQuery).
+    const bool resultKnown = pname == GL_QUERY_TARGET ||
+        context->resolveTimerQuery(*query, pname == GL_QUERY_RESULT);
     if (pname == GL_QUERY_RESULT_AVAILABLE) {
-        *params = query->active ? GL_FALSE : GL_TRUE;
+        *params = (query->active || !resultKnown) ? GL_FALSE : GL_TRUE;
     } else if (pname == GL_QUERY_TARGET) {
         // GL 4.5 §4.2.1: the target the object was created with (CreateQueries)
         // or first used for. Only the query-buffer path answered this before.
         *params = static_cast<GLint64>(query->target);
-    } else {
+    } else if (resultKnown) {
         *params = static_cast<GLint64>(query->result);
     }
 }
@@ -3977,13 +3978,17 @@ static void APIENTRY glGetQueryObjectui64v(GLuint id, GLenum pname, GLuint64* pa
     if (pname != GL_QUERY_RESULT_AVAILABLE && pname != GL_QUERY_TARGET) {
         context->resolveOcclusionQueryIfPending(*query);
     }
+    // GL 4.6 section 4.2.3: a timer result is known once the GPU work it
+    // measures has completed (GLContext::resolveTimerQuery).
+    const bool resultKnown = pname == GL_QUERY_TARGET ||
+        context->resolveTimerQuery(*query, pname == GL_QUERY_RESULT);
     if (pname == GL_QUERY_RESULT_AVAILABLE) {
-        *params = query->active ? GL_FALSE : GL_TRUE;
+        *params = (query->active || !resultKnown) ? GL_FALSE : GL_TRUE;
     } else if (pname == GL_QUERY_TARGET) {
         // GL 4.5 §4.2.1: the target the object was created with (CreateQueries)
         // or first used for. Only the query-buffer path answered this before.
         *params = static_cast<GLuint64>(query->target);
-    } else {
+    } else if (resultKnown) {
         *params = query->result;
     }
 }
@@ -4015,9 +4020,10 @@ static void APIENTRY glQueryCounter(GLuint id, GLenum target) {
     query->boundTarget = target;
     query->target = target;
     query->active = false;
-    query->result = static_cast<std::uint64_t>(
-        std::chrono::duration_cast<std::chrono::nanoseconds>(
-            std::chrono::steady_clock::now().time_since_epoch()).count());
+    query->result = 0;
+    // GL 4.6 section 4.3: the time is recorded once every earlier command
+    // has completed.
+    context->markTimestampQuery(*query);
 }
 
 constexpr FunctionId kGroup8CoverageIds[] = {

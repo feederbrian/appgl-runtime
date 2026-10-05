@@ -730,6 +730,19 @@ public:
     void noteOcclusionQueryEnded(GLQueryObject& query);
     void resolveOcclusionQueryIfPending(GLQueryObject& query);
     void discardOcclusionQuery(GLQueryObject& query);
+    // Timer queries (GL 4.6 section 4.3). BeginQuery / EndQuery with
+    // TIME_ELAPSED and QueryCounter submit the commands recorded so far and
+    // take a mark on the GL clock; the result is computed once the work a
+    // mark waits for has completed. resolveTimerQuery returns whether the
+    // result is known, and with `wait` makes it known first.
+    void markTimerQueryBegin(GLQueryObject& query);
+    void markTimerQueryEnd(GLQueryObject& query);
+    void markTimestampQuery(GLQueryObject& query);
+    bool resolveTimerQuery(GLQueryObject& query, bool wait);
+    void takeTimerMark(std::uint64_t& callNs, std::shared_ptr<void>& work);
+    // The GL clock in nanoseconds: host time (mach_absolute_time), the clock
+    // of the GPU start and end times Metal reports for command buffers.
+    std::uint64_t glClockNanoseconds() const;
 
     // Decision H4 extension facade: ExtensionContext exposes these instead
     // of letting modules reach through GLContext internals directly.

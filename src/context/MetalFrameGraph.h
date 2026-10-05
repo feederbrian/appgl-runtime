@@ -2001,6 +2001,11 @@ public:
     void endFrame(GLObjectStore& objects);
     void present(AppGLCommandReason reason = AppGLCommandReason::PresentPendingWork);
     bool finish();
+    // Submits every command recorded so far as finish() does, without
+    // presenting and without waiting: the open pass ends, deferred clears are
+    // encoded and the current command buffer is committed. False when there
+    // was no command buffer to commit.
+    bool commitRecordedWork();
     bool copyRGBA8Pixels(GLint x, GLint y, GLsizei width, GLsizei height, void* outPixels);
     // Ends any open render encoder and commits/waits the current command
     // buffer so GPU-rendered texture data can be read back by the CPU.

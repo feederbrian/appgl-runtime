@@ -25702,6 +25702,20 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         }
     }
 
+    // The submission half of finish(), in the same order; the commit is not
+    // a frame boundary (no present, the drawable and the pending present
+    // survive, as for glFinish) and nothing waits.
+    bool commitRecordedWork() {
+        endRenderPass();
+        materializeAllPendingFboClears();
+        flushParallelTranslatedDrawBatch(
+            ParallelEncodeBoundaryReason::QueryOrTransformFeedbackState);
+        if (hasPendingClear) {
+            flushPendingClear();
+        }
+        return commitCurrentAsync(AppGLCommandReason::FinishWait);
+    }
+
     bool finish() {
         FrameAttributionScope attributionScope(
             frameAttributionProfile,
@@ -34187,6 +34201,10 @@ bool MetalFrameGraph::flushCurrentForPressure() {
 
 bool MetalFrameGraph::finish() {
     return impl_->finish();
+}
+
+bool MetalFrameGraph::commitRecordedWork() {
+    return impl_->commitRecordedWork();
 }
 
 bool MetalFrameGraph::encodeSolidColorDraw(const MetalDrawInfo& info) {

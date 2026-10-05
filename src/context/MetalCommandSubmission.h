@@ -2,6 +2,7 @@
 
 #import <Foundation/Foundation.h>
 #import <Metal/Metal.h>
+#include <mach/mach_time.h>
 
 #include "AppGLCommandReasons.h"
 
@@ -26,6 +27,28 @@ class MetalCommandSubmission;
 inline NSString* appGLCommandReasonNSString(AppGLCommandReason reason) {
     return [NSString stringWithUTF8String:appGLCommandReasonRecord(reason).legacyLabel];
 }
+
+// Host time in seconds: mach_absolute_time, the clock Metal gives a command
+// buffer's GPU start and end times on.
+inline double metalHostSecondsNow() {
+    static const double secondsPerTick = [] {
+        mach_timebase_info_data_t info{};
+        mach_timebase_info(&info);
+        return info.denom != 0
+            ? 1.0e-9 * static_cast<double>(info.numer) / static_cast<double>(info.denom)
+            : 1.0e-9;
+    }();
+    return static_cast<double>(mach_absolute_time()) * secondsPerTick;
+}
+
+// What the completion handler of one committed command buffer reports:
+// that it has completed (successfully or not) and when, in host seconds:
+// the GPU end time Metal gives, or the time the handler ran when Metal
+// gives none (a buffer that failed).
+struct MetalCommandBufferTimes {
+    std::atomic<double> gpuEndTime{0.0};
+    std::atomic<bool> completed{false};
+};
 
 class MetalCommandBufferLease {
 public:
@@ -128,7 +151,9 @@ private:
             ? std::chrono::steady_clock::now()
             : std::chrono::steady_clock::time_point{};
         recordSubmitted(state, reason, releaseLabel);
+        auto times = noteSubmittedTimes(state);
         [commandBuffer_ addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+            noteCompletedTimes(times, completed);
             if (completionCopy != nil) {
                 completionCopy(completed);
             }
@@ -195,6 +220,10 @@ private:
         std::uint32_t pressureSoftCap = 0;
         dispatch_semaphore_t inFlightSemaphore = nullptr;
         bool profileEnabled = std::getenv("APPGL_CB_PROFILE") != nullptr;
+        // The completion record of the command buffer committed last on this
+        // queue (GL thread). The queue completes its buffers in commit order,
+        // so when this one has completed every earlier one has too.
+        std::shared_ptr<MetalCommandBufferTimes> lastSubmittedTimes;
         std::atomic<std::uint32_t> inFlightCount{0};
         std::atomic<std::uint32_t> peakInFlight{0};
         std::atomic<std::uint64_t> totalAllocated{0};
@@ -389,6 +418,28 @@ private:
             }
             retainedObjects->commandBufferRetained = false;
         }
+    }
+
+    // A fresh completion record for the command buffer being committed,
+    // kept as the queue's last submitted one.
+    static std::shared_ptr<MetalCommandBufferTimes> noteSubmittedTimes(
+        const std::shared_ptr<SharedState>& state) {
+        auto times = std::make_shared<MetalCommandBufferTimes>();
+        if (state) {
+            state->lastSubmittedTimes = times;
+        }
+        return times;
+    }
+
+    // Called first in the completion handler (GPUEndTime is valid there).
+    static void noteCompletedTimes(const std::shared_ptr<MetalCommandBufferTimes>& times,
+                                   id<MTLCommandBuffer> completed) {
+        if (!times) {
+            return;
+        }
+        const double gpuEndTime = completed.GPUEndTime;
+        times->gpuEndTime.store(gpuEndTime > 0.0 ? gpuEndTime : metalHostSecondsNow());
+        times->completed.store(true);
     }
 
     static void recordSubmitted(const std::shared_ptr<SharedState>& state,
@@ -638,6 +689,12 @@ public:
     }
     std::uint64_t completedCount() const {
         return state_ ? state_->completedCommandBuffers.load(std::memory_order_relaxed) : 0;
+    }
+
+    // The completion record of the command buffer committed last on this
+    // queue, or null (GL thread).
+    std::shared_ptr<MetalCommandBufferTimes> lastSubmittedTimes() const {
+        return state_ ? state_->lastSubmittedTimes : nullptr;
     }
 
     AppGLCommandSubmissionDebugCounters debugCounters() const {
@@ -1136,7 +1193,9 @@ inline bool MetalCommandBufferLease::commitAndWaitImpl(NSString* label, AppGLCom
         ? std::chrono::steady_clock::now()
         : std::chrono::steady_clock::time_point{};
     recordSubmitted(state, reason, releaseLabel);
+    auto times = noteSubmittedTimes(state);
     [commandBuffer_ addCompletedHandler:^(id<MTLCommandBuffer> completed) {
+        noteCompletedTimes(times, completed);
         finalStatus = completed.status;
         recordCompleted(state, reason, releaseLabel, completed.status,
                         completed.error);

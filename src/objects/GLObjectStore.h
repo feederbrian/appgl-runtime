@@ -2270,15 +2270,20 @@ struct GLQueryObject {
     // supersedes the CPU credit above the first time a result is read.
     std::vector<std::uint32_t> occlusionSlots;
     bool occlusionPending = false;
-    // GL 4.6 §22.2 — GL_TIME_ELAPSED / GL_TIMESTAMP record CPU clock
-    // nanoseconds between BeginQuery and EndQuery. CTS
-    // `direct_state_access.queries_functional` expects EndQuery on a
-    // TIME_ELAPSED query to report a non-zero result (`less(0, v)`
-    // comparison). Metal doesn't expose a GPU timestamp that maps
-    // cleanly to GL's monotonic nanoseconds, so we fall back to
-    // CPU-measured elapsed time — far coarser than HW counters but
-    // sufficient for the non-zero-duration comparison.
-    std::uint64_t startTimeNs = 0;
+    // GL 4.6 section 4.3: a TIME_ELAPSED or TIMESTAMP result is a time on
+    // the GL clock, in nanoseconds, taken when every command issued before
+    // the BeginQuery, EndQuery or QueryCounter call has completed. A mark
+    // keeps the clock reading at the call and, when earlier work was still
+    // executing then, the completion record of the last command buffer
+    // submitted before the call (opaque here); the mark is the later of the
+    // call time and that buffer's GPU end time. TIME_ELAPSED is the end mark
+    // minus the begin mark, TIMESTAMP the end mark.
+    std::uint64_t timerBeginCallNs = 0;
+    std::uint64_t timerEndCallNs = 0;
+    std::shared_ptr<void> timerBeginWork;
+    std::shared_ptr<void> timerEndWork;
+    // The result still has to be computed from the marks.
+    bool timerResultPending = false;
 };
 
 struct GLSyncObject {

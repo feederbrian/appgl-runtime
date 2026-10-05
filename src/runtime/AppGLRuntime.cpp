@@ -9834,6 +9834,10 @@ void APIENTRY glBeginQueryIndexed(GLenum target, GLuint index, GLuint id) {
     query->result = 0;
     query->samplesPassedResolved = false;
     query->sawDrawInScope = false;
+    // GL 4.6 section 4.3 (see glBeginQuery).
+    if (target == GL_TIME_ELAPSED) {
+        context->markTimerQueryBegin(*query);
+    }
     context->noteQueryBegan(target);
     markStateFunction(FunctionId::glBeginQueryIndexed, "Indexed query begin tracks per-(target,index).");
     Runtime::shared().recordBootstrapTrace("glBeginQueryIndexed(target=" + std::to_string(target) + ", index=" + std::to_string(index) + ", id=" + std::to_string(id) + ")");
@@ -9878,6 +9882,10 @@ void APIENTRY glEndQueryIndexed(GLenum target, GLuint index) {
                         if (!q.samplesPassedResolved && q.sawDrawInScope) {
                             q.result = 1;
                         }
+                        break;
+                    case GL_TIME_ELAPSED:
+                        // GL 4.6 section 4.3 (see glEndQuery).
+                        context->markTimerQueryEnd(q);
                         break;
                     default:
                         q.result = 1;
