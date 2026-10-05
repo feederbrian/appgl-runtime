@@ -7677,6 +7677,11 @@ struct MetalFrameGraph::Impl {
             releaseOwnedMetalResource(buffer);
             buffer = nil;
         }
+        // The occlusion counters are made on the first pass of an
+        // occlusion query and kept for the frame graph's life. A command
+        // buffer still in flight holds its own strong reference.
+        releaseOwnedObjCObject(occlusionResultBuffer);
+        occlusionResultBuffer = nil;
         for (auto& entry : depthStencilCache) {
             releaseOwnedObjCObject(entry.second);
         }
@@ -7737,10 +7742,20 @@ struct MetalFrameGraph::Impl {
         releaseOwnedObjCObject(msaaDepthCopyLibrary);
         releaseOwnedObjCObject(msaaDepthCopyVertexFn);
         releaseOwnedObjCObject(msaaDepthCopyFragmentFn);
+        // The resolve and stencil functions come from the same library,
+        // and the shader-blit pipelines are built from them; each was
+        // created with new and is owned here.
+        releaseOwnedObjCObject(msaaDepthResolveFragmentFn);
+        releaseOwnedObjCObject(msaaStencilCopyFragmentFn);
+        releaseOwnedObjCObject(msaaStencilResolveFragmentFn);
         for (auto& entry : msaaDepthCopyPSOCache) {
             releaseOwnedObjCObject(entry.second);
         }
         msaaDepthCopyPSOCache.clear();
+        for (auto& entry : msaaDsShaderBlitPSOCache) {
+            releaseOwnedObjCObject(entry.second);
+        }
+        msaaDsShaderBlitPSOCache.clear();
         for (auto& entry : depthStencilUploadPSOCache) {
             releaseOwnedObjCObject(entry.second);
         }
