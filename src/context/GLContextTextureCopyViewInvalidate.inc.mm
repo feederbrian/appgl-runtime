@@ -1208,6 +1208,36 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
     // -----------------------------------------------------------------------
     const GLuint writtenTextureName =
         (dstIsTex && dstOperand.valid) ? dstOperand.storageName : dstName;
+    // The copy writes one CPU record per destination image: the native copy
+    // when there is one, otherwise the RGBA8 copy. The raw-upload and
+    // exact-readback records still hold the texels from before the copy;
+    // drop them, so that no reader serves those in place of the copied
+    // texels (GL 4.6 section 18.3.2).
+    if (dstTex != nullptr) {
+        auto dropRecordsTheCopyDidNotWrite = [](GLTextureImageLevel& image) {
+            image.rawUploadData.clear();
+            image.rawUploadBpp = 0;
+            image.exactReadbackData.clear();
+            image.exactReadbackBpp = 0;
+        };
+        if (dstImg != nullptr) {
+            dropRecordsTheCopyDidNotWrite(*dstImg);
+        }
+        if (dstCubeMap) {
+            for (GLsizei z = 0; z < srcDepth; ++z) {
+                const GLint face = dstCopyZBase + dstZ + z;
+                if (face < 0 || face >= 6) {
+                    continue;
+                }
+                auto& faceLevels =
+                    dstTex->cubeFaceLevels[static_cast<std::size_t>(face)];
+                auto faceIt = faceLevels.find(dstCopyLevel);
+                if (faceIt != faceLevels.end()) {
+                    dropRecordsTheCopyDidNotWrite(faceIt->second);
+                }
+            }
+        }
+    }
     auto invalidateMaterializedTextureView = [&](GLTextureObject& texture) {
         impl_->releaseDepthCompareTextureView(texture);
         texture.r5DepthCompareViewEvicted = false;
