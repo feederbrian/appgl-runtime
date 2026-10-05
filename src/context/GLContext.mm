@@ -39817,13 +39817,43 @@ GLContext::GLContext(GLsizei offscreenWidth, GLsizei offscreenHeight, GLbitfield
     extensions::ExtensionRegistry::initializeAll(extensionContext);
 }
 
+namespace {
+
+// A command queue runs its command buffers in order: an empty command buffer
+// committed last completes only after every command buffer committed before
+// it. Once this returns, no work of the context is pending on the queue.
+void waitForCommandQueueIdle(id<MTLCommandQueue> queue) {
+    if (queue == nil) {
+        return;
+    }
+    @autoreleasepool {
+        id<MTLCommandBuffer> marker = [queue commandBuffer];
+        if (marker != nil) {
+            [marker commit];
+            [marker waitUntilCompleted];
+        }
+    }
+}
+
+}  // namespace
+
 GLContext::~GLContext() {
     Runtime::shared().unregisterContext(this);
+    // The command queue was made for this context with new, so the context
+    // owns it (manual reference counting). The frame graph and the
+    // submission state submit through it until their own teardown in
+    // impl_.reset(); it is released after them, once its work is done.
+    // When the last context of a share list is destroyed, everything
+    // allocated for it is reclaimed (GL 4.6 section 5.1.1); here every
+    // context is the only one in its share list.
+    id<MTLCommandQueue> commandQueue = impl_ != nullptr ? impl_->commandQueue : nil;
     impl_.reset();
+    waitForCommandQueueIdle(commandQueue);
     ExtensionContext extensionContext(*this);
     extensions::fp64::destroyContextBindingState(extensionContext);
     extensions::fragment_shading_rate::destroyContext(extensionContext);
     extensions::sparse_texture::destroyContext(extensionContext);
+    releaseOwnedMetalObject(commandQueue);
 }
 
 #define APPGL_GLCONTEXT_STATE_CLEAR_VIEWPORT
