@@ -26,6 +26,9 @@
 #elif defined(APPGL_GLCONTEXT_DRAW_INDIRECT_COUNT)
 #include "GLContextDrawIndirectCount.inc.mm"
 
+#elif defined(APPGL_GLCONTEXT_DRAW_MESH_TASKS_ENCODER)
+#include "GLContextMeshTasksEncoder.inc.mm"
+
 #else
 #error "GLContextDraw.inc.mm included without a draw section selector"
 #endif

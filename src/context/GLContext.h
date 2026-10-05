@@ -1377,6 +1377,40 @@ public:
     // passing this as the named-framebuffer argument.
     GLuint boundDrawFramebuffer() const;
 
+    // GL_EXT_mesh_shader: one draw of a program linked from a mesh shader, an
+    // optional task shader and an optional fragment shader
+    // (GLProgramObject::isMeshPipelineProgram()), for one record of a
+    // mesh-tasks draw command. The draw commands validate their arguments and
+    // the program, read indirect records on the CPU and call this once for
+    // each record that draws something.
+    struct MeshTasksDrawCall {
+        // Work groups of the program's first stage: of the task stage when it
+        // has one, of the mesh stage otherwise. Each count is at least one (a
+        // record with a zero count draws nothing and is not passed here) and
+        // within MAX_{TASK,MESH}_WORK_GROUP_COUNT_EXT.
+        GLuint groupsX = 1;
+        GLuint groupsY = 1;
+        GLuint groupsZ = 1;
+        // gl_WorkGroupID of the call's first work group: zero for every call
+        // of the draw commands. A non-zero base belongs to the splitting of a
+        // large mesh-only draw into several calls, which is not done yet; a
+        // call with one is refused.
+        GLuint firstGroupX = 0;
+        GLuint firstGroupY = 0;
+        GLuint firstGroupZ = 0;
+        // gl_DrawID of the record: its index in a multi-draw command, zero
+        // otherwise.
+        GLuint drawIndex = 0;
+        // The command's name, for the refusal line.
+        const char* command = "glDrawMeshTasksEXT";
+    };
+    // True when the record was encoded. False when it was refused: one
+    // "[APPGL mesh-draw-refused]" line names the reason on stderr and nothing
+    // of the record is drawn. A refusal is not a GL error: no error is pushed,
+    // and the caller goes on with its next record and prints no line of its
+    // own for this one.
+    bool encodeMeshTasksDraw(GLProgramObject& program, const MeshTasksDrawCall& call);
+
 private:
     GLProgramObject* validateProgramUniformTarget(GLuint program);
     void flushSelectHitCompat();

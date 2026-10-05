@@ -6422,6 +6422,27 @@ void releaseOwnedMetalObject(id object) {
 #endif
 }
 
+// GL_EXT_mesh_shader: a mesh-tasks draw, or a draw with a mesh pipeline
+// program, that this implementation does not perform. One stderr line names
+// the reason, in the form of the command-buffer error line (the first eight
+// refusals of the process, then every 256th), so that a run can tell a draw
+// refused from a draw drawn wrong. Nothing is drawn; it is not a GL error.
+void reportMeshTasksDrawRefusal(const char* reason, const char* command,
+                                GLuint program, const std::string& detail) {
+    static std::atomic<std::uint64_t> refusals{0};
+    const std::uint64_t count = refusals.fetch_add(1) + 1;
+    if (count <= 8 || count % 256 == 0) {
+        std::fprintf(stderr,
+                     "[APPGL mesh-draw-refused] reason=%s command=%s program=%u count=%llu detail=%s\n",
+                     reason != nullptr ? reason : "(none)",
+                     command != nullptr ? command : "(none)",
+                     program,
+                     static_cast<unsigned long long>(count),
+                     detail.empty() ? "(none)" : detail.c_str());
+        std::fflush(stderr);
+    }
+}
+
 class ScopedOwnedMetalObject {
 public:
     explicit ScopedOwnedMetalObject(id object = nil) : object_(object) {}
@@ -59625,6 +59646,14 @@ GLint getResourceProperty(const GLProgramResourceEntry& entry, GLenum prop) {
 #define APPGL_GLCONTEXT_DRAW_INDIRECT
 #include "GLContextDraw.inc.mm"
 #undef APPGL_GLCONTEXT_DRAW_INDIRECT
+
+// ---------------------------------------------------------------------------
+// GL_EXT_mesh_shader: the mesh pipeline draw encoder
+// ---------------------------------------------------------------------------
+
+#define APPGL_GLCONTEXT_DRAW_MESH_TASKS_ENCODER
+#include "GLContextDraw.inc.mm"
+#undef APPGL_GLCONTEXT_DRAW_MESH_TASKS_ENCODER
 
 // ---------------------------------------------------------------------------
 // GL 4.3 — Buffer Clear
