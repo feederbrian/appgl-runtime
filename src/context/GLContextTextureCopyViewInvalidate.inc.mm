@@ -1247,7 +1247,12 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
         dstTex->r5DepthCompareViewEvicted = false;
         releaseRetainedMetalObject(dstTex->metalTexture);
         dstTex->metalTexture = nullptr;
-        if (dstOperand.throughView && impl_->objects != nullptr) {
+        // Every view of the written storage holds a Metal view of the
+        // released texture, whichever name the copy was given; release them
+        // too, so that each is made again from the copied texels on its next
+        // use. Only immutable-format textures have views.
+        if ((dstOperand.throughView || dstTex->desc.immutable) &&
+            impl_->objects != nullptr) {
             impl_->objects->textures().forEach(
                 [&](GLuint, GLTextureObject& texture) {
                     if (texture.viewSourceTexture != 0 &&

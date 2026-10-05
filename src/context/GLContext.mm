@@ -36780,20 +36780,40 @@ fragment float4 appgl_bptc_readback_fs(
     // and releases its Metal texture until the next use, and the residency
     // pass may release a texture it can rebuild. Commands take effect in
     // the order they are issued (GL 4.6 section 2.1), so a use that needs
-    // the Metal texture rebuilds it from the CPU copies first. Views are
-    // materialized by their own path; multisample and buffer textures are
-    // not rebuilt from CPU copies. Returns whether the Metal texture exists.
+    // the Metal texture rebuilds it from the CPU copies first. A view whose
+    // Metal texture was released (a copy into its storage releases every
+    // view of it) is made again from its root, which rebuilds the root
+    // first. Multisample and buffer textures are not rebuilt from CPU
+    // copies. Returns whether the Metal texture exists.
     bool rebuildReleasedTextureStorage(GLTextureObject& texture,
                                        GLuint textureName) {
         if (texture.viewSourceTexture != 0) {
+            if (texture.metalTexture == nullptr) {
+                (void)materializeTextureView(texture);
+            }
             return texture.metalTexture != nullptr;
         }
         (void)restoreR5PrimaryTextureIfNeeded(texture, textureName);
         const GLenum target =
             texture.target != 0 ? texture.target : texture.desc.target;
+        // replaceMetalTexture builds from level 0, or from the base level
+        // when level 0 is not defined, and makes nothing unless that image
+        // is defined and has a size: skip the rebuild (and the flush of the
+        // deferred draws before it) when there is no such image.
+        auto baseImage = texture.levels.find(0);
+        if (baseImage == texture.levels.end() || !baseImage->second.defined) {
+            baseImage = texture.levels.find(
+                std::max<GLint>(texture.params.baseLevel, 0));
+        }
+        const bool baseImageBuildable =
+            baseImage != texture.levels.end() &&
+            baseImage->second.defined &&
+            baseImage->second.desc.width > 0 &&
+            baseImage->second.desc.height > 0 &&
+            baseImage->second.desc.depth > 0;
         if (texture.metalTexture == nullptr &&
             !texture.r5PrimaryTextureEvicted &&
-            !texture.levels.empty() &&
+            baseImageBuildable &&
             target != GL_TEXTURE_BUFFER &&
             target != GL_TEXTURE_2D_MULTISAMPLE &&
             target != GL_TEXTURE_2D_MULTISAMPLE_ARRAY) {
