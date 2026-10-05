@@ -11306,6 +11306,59 @@ void assignUnplacedStageInterfaceLocations(glslang::TIntermediate* producer,
 
 }  // namespace
 
+namespace {
+
+// The inputs of a vertex stage, the generic vertex attributes. GL 4.6
+// section 11.1.1 binds an attribute without a location automatically, and
+// the program's attribute table decides which generic attribute feeds each
+// input (the vertex fetch looks the input up by name), so only the attribute
+// numbers inside the translated vertex function are chosen here. In
+// declaration order, an input without a location takes the front end's
+// counter value, moved up past the locations the placed inputs take.
+// Nothing is written when every number equals the front end's.
+void assignUnplacedVertexInputLocations(glslang::TIntermediate* vertex) {
+    if (vertex == nullptr || vertex->getTreeRoot() == nullptr) {
+        return;
+    }
+    StageInterfaceCollector inputs(glslang::EvqVaryingIn, EShLangVertex);
+    vertex->getTreeRoot()->traverse(&inputs);
+    std::sort(inputs.variables.begin(), inputs.variables.end(),
+              [](const StageInterfaceVariable& a,
+                 const StageInterfaceVariable& b) {
+                  return a.order < b.order;
+              });
+    std::set<int> taken;
+    for (const StageInterfaceVariable& input : inputs.variables) {
+        for (const auto& span : input.spans) {
+            takeLocations(taken, span.first, span.second);
+        }
+    }
+    std::unordered_map<std::string, int> locations;
+    bool differs = false;
+    int counter = 0;
+    int next = 0;
+    for (const StageInterfaceVariable& input : inputs.variables) {
+        if (input.located) {
+            continue;
+        }
+        const int frontEnd = counter;
+        counter += input.size;
+        const int first = firstFreeLocations(
+            taken, std::max(frontEnd, next), input.size);
+        takeLocations(taken, first, input.size);
+        locations.emplace(input.name, first);
+        differs = differs || first != frontEnd;
+        next = first + input.size;
+    }
+    if (!differs || !locationsFitQualifier(locations, inputs.variables)) {
+        return;
+    }
+    StageInterfaceLocationWriter writer(glslang::EvqVaryingIn, locations);
+    vertex->getTreeRoot()->traverse(&writer);
+}
+
+}  // namespace
+
 LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     const std::vector<std::string>& producerSources, GLenum producerStage,
     std::string_view fragmentSource, int version, std::string* log,
@@ -11444,6 +11497,12 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
         return result;
     }
 
+    // The vertex inputs declared without a location take theirs first too,
+    // so that none of them shares an attribute number with a placed one.
+    if (producerLanguage == EShLangVertex) {
+        assignUnplacedVertexInputLocations(
+            program.getIntermediate(EShLangVertex));
+    }
     // The producing stage's outputs and the fragment inputs declared
     // without a location take theirs first, so that none of them shares a
     // location with a placed variable of its interface. The cross-stage IO
