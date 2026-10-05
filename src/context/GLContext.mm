@@ -26842,8 +26842,11 @@ struct GLContext::Impl {
             if (tex != nullptr && tex->viewSourceTexture != 0) {
                 (void)materializeTextureView(*tex);
             }
+            // A stencil texture whose Metal texture a copy released is
+            // rebuilt from its CPU copies before the draw tests against it
+            // (GL 4.6 sections 2.1 and 18.3.2).
             if (tex != nullptr && tex->viewSourceTexture == 0) {
-                (void)restoreR5PrimaryTextureIfNeeded(*tex, stencilAtt->object);
+                (void)rebuildReleasedTextureStorage(*tex, stencilAtt->object);
             }
             if (tex == nullptr || tex->metalTexture == nullptr) return nullptr;
             if (outStencilSlice != nullptr) {
@@ -26936,9 +26939,13 @@ struct GLContext::Impl {
                 if (texObj != nullptr && texObj->viewSourceTexture != 0) {
                     (void)materializeTextureView(*texObj);
                 }
+                // A draw renders into the texels a copy wrote: a texture
+                // whose Metal texture the copy released is rebuilt from its
+                // CPU copies before it becomes the render target (GL 4.6
+                // sections 2.1 and 18.3.2).
                 if (texObj != nullptr && texObj->viewSourceTexture == 0) {
-                    (void)restoreR5PrimaryTextureIfNeeded(*texObj,
-                                                          att->object);
+                    (void)rebuildReleasedTextureStorage(*texObj,
+                                                        att->object);
                 }
                 if (texObj != nullptr && texObj->metalTexture != nullptr) {
                     // §17.3.9 write-path gate — see
@@ -27125,9 +27132,12 @@ struct GLContext::Impl {
                 if (tex != nullptr && tex->viewSourceTexture != 0) {
                     (void)materializeTextureView(*tex);
                 }
+                // A depth or stencil texture whose Metal texture a copy
+                // released is rebuilt from its CPU copies before the draw
+                // tests against it (GL 4.6 sections 2.1 and 18.3.2).
                 if (tex != nullptr && tex->viewSourceTexture == 0) {
-                    (void)restoreR5PrimaryTextureIfNeeded(*tex,
-                                                          att->object);
+                    (void)rebuildReleasedTextureStorage(*tex,
+                                                        att->object);
                 }
                 if (tex == nullptr || tex->metalTexture == nullptr) return nullptr;
                 const ResolvedTextureAttachment resolved =
