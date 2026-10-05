@@ -147,9 +147,11 @@ void appendTessStageSlotWidthsForType(
 }
 
 // True when an interface element is plain data: a scalar, a vector or a
-// matrix, or an array of them. Such an element travels between the
-// interpreted stages as one flat record, whatever number of locations it
-// spans.
+// matrix, a structure whose members are all plain data, or an array of any
+// of these. Such an element travels between the interpreted stages as one
+// flat record, whatever number of locations it spans; a structure's members
+// lie in it in declaration order, as GLSL 4.60 section 4.4.1 gives them
+// consecutive locations.
 bool tessInterfaceElementIsPlainData(const SpirvModule& module,
                                      std::uint32_t typeId)
 {
@@ -169,6 +171,15 @@ bool tessInterfaceElementIsPlainData(const SpirvModule& module,
             case TypeInfo::Kind::Array:
                 typeId = it->second.componentType;
                 continue;
+            case TypeInfo::Kind::Struct: {
+                if (it->second.memberTypes.empty()) return false;
+                for (const std::uint32_t member : it->second.memberTypes) {
+                    if (!tessInterfaceElementIsPlainData(module, member)) {
+                        return false;
+                    }
+                }
+                return module.scalarWidth(typeId) != 0;
+            }
             default:
                 return false;
         }
@@ -503,9 +514,9 @@ void walkTessInterface(
         // one element per vertex, and that dimension is not part of the
         // varying. The evaluation stage's outputs and `patch` variables are
         // not arrayed by vertex: an array declared there (`out vec4 v[4]`)
-        // is the varying itself and keeps its dimension. An array of
-        // structures there keeps the earlier handling (its members are
-        // listed, flagged per vertex, and not carried).
+        // is the varying itself and keeps its dimension, and so does an
+        // array of structures of plain data (`out S v[1]`): one record, its
+        // members in declaration order.
         auto varDecoIt = module.decorations.find(varId);
         const bool isPatchVariable =
             varDecoIt != module.decorations.end() && varDecoIt->second.isPatch;
@@ -943,7 +954,13 @@ TessBodyInterpretabilityCheck classifyTessEvalInterpretable(
         if (sdIt != module.decorations.end() && sdIt->second.isBlock) {
             isBlockDecorated = true;
         }
-        if (!sawBuiltInMember && !sawLocationMember && !isBlockDecorated) {
+        // A structure of plain data (`in S v[]`) is matched member by member
+        // by name, as an interface block is: GL 4.6 section 7.4.1 matches an
+        // output and an input of a structure type by name and type.
+        const bool isPlainStruct =
+            tessInterfaceElementIsPlainData(module, pIt->second.componentType);
+        if (!sawBuiltInMember && !sawLocationMember && !isBlockDecorated &&
+            !isPlainStruct) {
             out.diagnostic = "Input array-of-struct has no BuiltIn / Location / Block decoration (id=" +
                              std::to_string(varId) + "): " + info.name;
             return out;
@@ -1089,7 +1106,11 @@ TessBodyInterpretabilityCheck classifyTessControlInterpretable(
         if (sdIt != module.decorations.end() && sdIt->second.isBlock) {
             isBlockDecorated = true;
         }
-        if (!sawBuiltInMember && !sawLocationMember && !isBlockDecorated) {
+        // A structure of plain data, as in the evaluation classifier.
+        const bool isPlainStruct =
+            tessInterfaceElementIsPlainData(module, pIt->second.componentType);
+        if (!sawBuiltInMember && !sawLocationMember && !isBlockDecorated &&
+            !isPlainStruct) {
             out.diagnostic = "TCS Input array-of-struct has no BuiltIn / Location / Block decoration";
             return out;
         }
