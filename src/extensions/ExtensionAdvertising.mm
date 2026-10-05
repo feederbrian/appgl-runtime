@@ -679,6 +679,22 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-provoking-vertex",
             "APPGL_ADVERTISE_ARB_PROVOKING_VERTEX",
             true),
+        // Default TRUE: a framebuffer object without attachments is complete
+        // when its default width and height are both non-zero, and a draw
+        // into it rasterizes at its default width, height, layer count and
+        // sample count on every translated route (GL 4.3 core, 4.6 sections
+        // 9.2.1 and 9.4.2); FramebufferParameteri, GetFramebufferParameteriv,
+        // their named and EXT_direct_state_access forms and the
+        // MAX_FRAMEBUFFER_* limits are implemented. Known holes: a
+        // fixed-function draw of the compatibility profile, and the opt-in
+        // Metal tessellation and mesh routes, still draw such a framebuffer
+        // into the default framebuffer, as does a draw into an incomplete
+        // one.
+        resolveAdvertisingFlag(
+            "GL_ARB_framebuffer_no_attachments",
+            "advertise-arb-framebuffer-no-attachments",
+            "APPGL_ADVERTISE_ARB_FRAMEBUFFER_NO_ATTACHMENTS",
+            true),
         // Default TRUE: texture4() is declared by the front end under this
         // name and lowers to the component-0 gather textureGather already
         // uses: the four base-level texels of the bilinear footprint. The
