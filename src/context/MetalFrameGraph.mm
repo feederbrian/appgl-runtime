@@ -9650,6 +9650,8 @@ struct MetalFrameGraph::Impl {
                 static_cast<NSUInteger>(std::max<GLsizei>(info.fboHeight, 1));
             const NSUInteger fboLayers =
                 static_cast<NSUInteger>(std::max<std::uint32_t>(info.fboDefaultLayers, 1u));
+            const NSUInteger fboSamples =
+                static_cast<NSUInteger>(std::max<std::uint32_t>(info.fboDefaultSamples, 1u));
             @autoreleasepool {
                 MTLTextureDescriptor* dummyDesc =
                     [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:translatedDrawStandInColorFormat(
@@ -9659,7 +9661,18 @@ struct MetalFrameGraph::Impl {
                                                                     mipmapped:NO];
                 dummyDesc.storageMode = MTLStorageModePrivate;
                 dummyDesc.usage = MTLTextureUsageRenderTarget;
-                if (fboLayers > 1) {
+                if (fboSamples > 1) {
+                    // A framebuffer without images that has sample buffers
+                    // rasterizes with its sample count: the stand-in carries
+                    // it, layered or not.
+                    dummyDesc.textureType = fboLayers > 1
+                        ? MTLTextureType2DMultisampleArray
+                        : MTLTextureType2DMultisample;
+                    dummyDesc.sampleCount = fboSamples;
+                    if (fboLayers > 1) {
+                        dummyDesc.arrayLength = fboLayers;
+                    }
+                } else if (fboLayers > 1) {
                     dummyDesc.textureType = MTLTextureType2DArray;
                     dummyDesc.arrayLength = fboLayers;
                 }
@@ -11693,6 +11706,16 @@ struct MetalFrameGraph::Impl {
                                 info.maxEmittedLayer + 1u);
                         if (active < rtal) rtal = active;
                     }
+                } else if (info.maxEmittedLayer > 0 &&
+                           isAttachmentlessFBODraw && colorTexture != nil &&
+                           colorTexture.textureType ==
+                               MTLTextureType2DMultisampleArray) {
+                    // The multisample array stand-in of a layered
+                    // framebuffer without images: the same clamp to the
+                    // layers the draw routes into.
+                    const NSUInteger active =
+                        static_cast<NSUInteger>(info.maxEmittedLayer + 1u);
+                    if (active < rtal) rtal = active;
                 }
                 if (rtal > 1) {
                     pass.renderTargetArrayLength = rtal;

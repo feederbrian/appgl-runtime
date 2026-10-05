@@ -1683,7 +1683,16 @@ bool GLContext::framebufferParameteri(GLenum target, GLenum pname, GLint param) 
             pushError(GL_INVALID_VALUE);
             return false;
         }
-        storage = param;
+        // The default width, height, layer count and sample count are what a
+        // draw into a framebuffer without images rasterizes with (section
+        // 9.2.1): a change is a framebuffer state change, so state prepared
+        // for earlier draws is not reused.
+        if (storage != param) {
+            storage = param;
+            if (impl_->state) {
+                impl_->state->bumpDomain(appgl::GLStateTracker::kDomainFramebuffer);
+            }
+        }
         return true;
     };
     switch (pname) {

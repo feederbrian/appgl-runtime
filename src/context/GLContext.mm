@@ -4907,6 +4907,7 @@ static std::uint64_t phase2PlanKeyForDraw(const TranslatedDrawInfo& tdi,
     phase2PlanHashU64(hash, static_cast<std::uint64_t>(tdi.fboHeight));
     phase2PlanHashBool(hash, tdi.fboAttachmentless);
     phase2PlanHashU64(hash, tdi.fboDefaultLayers);
+    phase2PlanHashU64(hash, tdi.fboDefaultSamples);
     phase2PlanHashU64(hash, tdi.fboColorArrayLength);
     phase2PlanHashU64(hash, tdi.maxEmittedLayer);
     for (auto value : tdi.fboColorSlices) {
@@ -5223,6 +5224,7 @@ struct Phase2PlanKeyMemoSignature {
     GLsizei fboHeight = 0;
     bool fboAttachmentless = false;
     std::uint32_t fboDefaultLayers = 0;
+    std::uint32_t fboDefaultSamples = 0;
     std::uint32_t fboColorArrayLength = 0;
     std::uint32_t maxEmittedLayer = 0;
     std::array<std::uint32_t, 8> fboColorSlices{};
@@ -5375,6 +5377,7 @@ struct Phase2PlanKeyMemoSignature {
                fboHeight == other.fboHeight &&
                fboAttachmentless == other.fboAttachmentless &&
                fboDefaultLayers == other.fboDefaultLayers &&
+               fboDefaultSamples == other.fboDefaultSamples &&
                fboColorArrayLength == other.fboColorArrayLength &&
                maxEmittedLayer == other.maxEmittedLayer &&
                fboColorSlices == other.fboColorSlices &&
@@ -5690,6 +5693,7 @@ static bool phase2PlanBuildKeyMemoSignature(const TranslatedDrawInfo& tdi,
     out.fboHeight = tdi.fboHeight;
     out.fboAttachmentless = tdi.fboAttachmentless;
     out.fboDefaultLayers = tdi.fboDefaultLayers;
+    out.fboDefaultSamples = tdi.fboDefaultSamples;
     out.fboColorArrayLength = tdi.fboColorArrayLength;
     out.maxEmittedLayer = tdi.maxEmittedLayer;
     out.fboColorSlices = tdi.fboColorSlices;
@@ -26386,13 +26390,57 @@ struct GLContext::Impl {
             : 1;
     }
 
+    // GL 4.6 section 9.2.1: a framebuffer object with no image attached
+    // takes its width, height, layer count and sample count from its
+    // FRAMEBUFFER_DEFAULT_* parameters. "No image" is the completeness
+    // reading (section 9.4.2): the object type of every attachment point is
+    // NONE. An attachment point whose texture or renderbuffer was deleted
+    // holds no image.
+    bool framebufferHasNoImages(const GLFramebufferObject& framebuffer) const {
+        for (const auto& [attachmentPoint, attachment] :
+             framebuffer.attachments) {
+            (void)attachmentPoint;
+            if (framebufferAttachmentInfo(attachment).present) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // The sample count of a framebuffer without images. Section 9.2.1
+    // derives it from FRAMEBUFFER_DEFAULT_SAMPLES "in an implementation-
+    // dependent manner similar to" RenderbufferStorageMultisample, which
+    // section 9.2.4 defines as zero for zero and otherwise at least the
+    // request and no more than the next larger supported count. As for a
+    // multisample renderbuffer, a count the device renders is kept and any
+    // other is raised to the next count it renders.
+    GLsizei attachmentlessSampleCount(GLint requested) const {
+        if (requested <= 0) {
+            return 0;
+        }
+        if (device == nil ||
+            [device supportsTextureSampleCount:static_cast<NSUInteger>(requested)]) {
+            return static_cast<GLsizei>(requested);
+        }
+        for (NSUInteger candidate : {2u, 4u, 8u, 16u, 32u}) {
+            if (candidate >= static_cast<NSUInteger>(requested) &&
+                [device supportsTextureSampleCount:candidate]) {
+                return static_cast<GLsizei>(candidate);
+            }
+        }
+        return static_cast<GLsizei>(requested);
+    }
+
     // MSAA-TAIL-1: sample count of a framebuffer object, derived from its
     // attachments (EXT_framebuffer_multisample: "SAMPLES is equal to the
     // value of RENDERBUFFER_SAMPLES for the attached images"). Returns 0
     // for the default framebuffer, an unknown name, or a framebuffer whose
     // attachments are all single-sample. framebufferStatus() already
     // rejects mixed sample counts with INCOMPLETE_MULTISAMPLE, so the first
-    // present+complete attachment is representative.
+    // present+complete attachment is representative. A framebuffer without
+    // images has the sample count of its default parameters (section
+    // 9.2.1), so SAMPLES, SAMPLE_BUFFERS and the multisample read and blit
+    // rules see that count.
     GLsizei framebufferObjectSampleCount(GLuint framebufferName) const {
         if (state == nullptr || objects == nullptr || framebufferName == 0) {
             return 0;
@@ -26401,6 +26449,9 @@ struct GLContext::Impl {
             objects->framebuffers().get(framebufferName);
         if (framebuffer == nullptr) {
             return 0;
+        }
+        if (framebufferHasNoImages(*framebuffer)) {
+            return attachmentlessSampleCount(framebuffer->defaultSamples);
         }
         for (const auto& [attachmentPoint, attachment] :
              framebuffer->attachments) {
@@ -26411,6 +26462,42 @@ struct GLContext::Impl {
             }
         }
         return 0;
+    }
+
+    // Every translated draw reaches the encoder through
+    // encodeTranslatedDrawAndMarkFbo. When the bound draw framebuffer is a
+    // framebuffer object without images whose default width and height are
+    // both non-zero (complete, section 9.4.2), no route resolved a texture
+    // for it. It rasterizes at its default width, height, layer count and
+    // sample count (section 9.2.1; rendering is limited to the rectangle
+    // from (0, 0) to the default width and height), and the encoder hosts
+    // the pass on a private stand-in of that shape. Its fragment colors are
+    // written to no buffer (section 17.4.1); stores, atomics and the
+    // samples-passed count happen as for any framebuffer. Without this the
+    // draw went to the default framebuffer.
+    void applyAttachmentlessDrawTarget(TranslatedDrawInfo& tdi,
+                                       GLuint drawFboName) const {
+        if (drawFboName == 0 || tdi.fboColorTexture != nullptr ||
+            tdi.fboDepthStencilTexture != nullptr ||
+            tdi.fboStencilTexture != nullptr ||
+            std::any_of(tdi.fboAdditionalColorTextures.begin(),
+                        tdi.fboAdditionalColorTextures.end(),
+                        [](void* texture) { return texture != nullptr; })) {
+            return;
+        }
+        const GLFramebufferObject* framebuffer =
+            objects->framebuffers().get(drawFboName);
+        if (framebuffer == nullptr || !framebufferHasNoImages(*framebuffer) ||
+            framebuffer->defaultWidth <= 0 || framebuffer->defaultHeight <= 0) {
+            return;
+        }
+        tdi.fboAttachmentless = true;
+        tdi.fboWidth = framebuffer->defaultWidth;
+        tdi.fboHeight = framebuffer->defaultHeight;
+        tdi.fboDefaultLayers = static_cast<std::uint32_t>(
+            std::max<GLint>(framebuffer->defaultLayers, 0));
+        tdi.fboDefaultSamples = static_cast<std::uint32_t>(
+            attachmentlessSampleCount(framebuffer->defaultSamples));
     }
 
     // MSAA-TAIL-1: true when the bound READ framebuffer is multisampled.
@@ -26516,7 +26603,11 @@ struct GLContext::Impl {
             // mixed-sample-count attachments in a single pass.
         }
 
-        if (!hasAttachment) {
+        // GL 4.6 section 9.4.2: with no image attached the framebuffer is
+        // complete when its FRAMEBUFFER_DEFAULT_WIDTH and
+        // FRAMEBUFFER_DEFAULT_HEIGHT parameters are both non-zero.
+        if (!hasAttachment &&
+            (framebuffer.defaultWidth <= 0 || framebuffer.defaultHeight <= 0)) {
             return GL_FRAMEBUFFER_INCOMPLETE_MISSING_ATTACHMENT;
         }
 
@@ -56239,7 +56330,7 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
         preDrawFboName != 0 ? objects->framebuffers().get(preDrawFboName) : nullptr;
     const bool preAttachmentlessFbo =
         preDrawFbo != nullptr &&
-        preDrawFbo->attachments.empty() &&
+        framebufferHasNoImages(*preDrawFbo) &&
         preDrawFbo->defaultWidth > 0 &&
         preDrawFbo->defaultHeight > 0;
     const std::uint32_t preAttachmentlessLayers =
@@ -57782,6 +57873,7 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                 ColdPathDiagnosticBucket::ProgramVaoFboBoundFbo);
             drawFboName = state->boundDrawFramebuffer();
         }
+        applyAttachmentlessDrawTarget(tdi, drawFboName);
     }
     {
         GLDrawDetailScope detail(
@@ -57846,6 +57938,11 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
             tdi.fboColorArrayLength == 0) {
             if (drawFboName == 0) {
                 tdi.fboColorArrayLength = 1;
+            } else if (tdi.fboAttachmentless) {
+                // A framebuffer without images is layered by its default
+                // layer count (section 9.2.1); its stand-in has as many.
+                tdi.fboColorArrayLength =
+                    std::max<std::uint32_t>(tdi.fboDefaultLayers, 1u);
             } else {
                 GLsizei fboW = 0, fboH = 0;
                 void* fboDSTex = nullptr;

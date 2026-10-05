@@ -871,6 +871,11 @@ struct TranslatedDrawInfo {
     // Metal needs a private dummy color target to host the render pass.
     bool fboAttachmentless = false;
     std::uint32_t fboDefaultLayers = 0;
+    // The sample count such a framebuffer rasterizes with, from its
+    // FRAMEBUFFER_DEFAULT_SAMPLES (GL 4.6 section 9.2.1); 0 and 1 are a
+    // single-sample stand-in. The pipeline's raster sample count,
+    // gl_NumSamples and per-sample shading follow the stand-in.
+    std::uint32_t fboDefaultSamples = 0;
     // Layered rendering: when non-zero, the color attachment is a
     // layered texture (2D_ARRAY / 2D_MS_ARRAY / 3D / CUBE / CUBE_
     // ARRAY) and `renderTargetArrayLength` on the MTLRenderPass
