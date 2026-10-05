@@ -1189,11 +1189,15 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     integerLimits_[GL_MAX_COMPUTE_ATOMIC_COUNTER_BUFFERS] = 8;
 
     // GL_KHR_shader_subgroup (enum values from the extension), answered while
-    // the name is advertised. The sub-group is Metal's SIMD-group; the
-    // translated fragment and compute stages expose its lanes, while vertex
-    // functions have no SIMD-group lane attributes and the tessellation and
-    // geometry stages run on the CPU route, so only the first two are listed.
-    // Features: extensions::kSubgroupFeatures.
+    // the name is advertised. In the fragment and compute stages the
+    // sub-group is Metal's SIMD-group. In the vertex, tessellation and
+    // geometry stages it has one active invocation, invocation 0 of a group
+    // of the same size (the size is one value for the implementation): the
+    // interpreter runs those stages one invocation at a time, and vertex
+    // functions have no SIMD-group lanes. Every supported feature works in
+    // every listed stage, quad operations included. With
+    // extensions::subgroupOperationsInEveryStage() false only the fragment
+    // and compute stages are listed. Features: extensions::kSubgroupFeatures.
     {
         bool subgroupAdvertised = false;
         for (const auto& gate : extensions::extensionAdvertisingSnapshot()) {
@@ -1207,10 +1211,16 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
             for (const auto& feature : extensions::kSubgroupFeatures) {
                 features |= feature.bit;
             }
+            const bool everyStage = extensions::subgroupOperationsInEveryStage();
+            GLint64 stages = GL_FRAGMENT_SHADER_BIT | GL_COMPUTE_SHADER_BIT;
+            if (everyStage) {
+                stages |= GL_VERTEX_SHADER_BIT | GL_TESS_CONTROL_SHADER_BIT |
+                          GL_TESS_EVALUATION_SHADER_BIT | GL_GEOMETRY_SHADER_BIT;
+            }
             integerLimits_[0x9532] = extensions::kSubgroupSize;                       // GL_SUBGROUP_SIZE_KHR
-            integerLimits_[0x9533] = GL_FRAGMENT_SHADER_BIT | GL_COMPUTE_SHADER_BIT;  // GL_SUBGROUP_SUPPORTED_STAGES_KHR
+            integerLimits_[0x9533] = stages;                                          // GL_SUBGROUP_SUPPORTED_STAGES_KHR
             integerLimits_[0x9534] = features;                                        // GL_SUBGROUP_SUPPORTED_FEATURES_KHR
-            integerLimits_[0x9535] = GL_FALSE;                                        // GL_SUBGROUP_QUAD_ALL_STAGES_KHR
+            integerLimits_[0x9535] = everyStage ? GL_TRUE : GL_FALSE;                 // GL_SUBGROUP_QUAD_ALL_STAGES_KHR
         }
     }
 
