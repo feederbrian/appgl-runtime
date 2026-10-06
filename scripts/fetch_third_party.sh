@@ -55,7 +55,7 @@ SPIRV_CROSS_REPO="${APPGL_SPIRV_CROSS_REPO:-https://github.com/feederbrian/SPIRV
 # The pin has moved with every fork advance since (each bump is one commit that changes
 # only the line below); the fork branch's log between two pins is the record of what a
 # bump selected. The notes above are history, not a description of the current pin.
-SPIRV_CROSS_PIN="43bb982c67d726b1af9c9592c662f3808f920bd2"
+SPIRV_CROSS_PIN="1c4b675ea193c42abf6cdf1a4a030130c7f147b1"
 
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"

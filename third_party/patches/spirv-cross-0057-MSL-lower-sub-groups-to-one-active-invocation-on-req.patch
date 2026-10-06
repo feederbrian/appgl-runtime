@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 01:37:08 -0700
-Subject: [PATCH 57/60] MSL: lower sub-groups to one active invocation on
+Subject: [PATCH 57/61] MSL: lower sub-groups to one active invocation on
  request
 
 A Metal vertex function has no SIMD-group lanes: the lane index and

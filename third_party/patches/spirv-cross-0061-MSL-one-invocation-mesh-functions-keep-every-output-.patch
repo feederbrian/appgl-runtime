@@ -1,0 +1,151 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 5 Oct 2026 17:28:33 -0700
+Subject: [PATCH 61/61] MSL: one-invocation mesh functions keep every output in
+ thread memory
+
+Metal counts the threadgroup memory of a mesh function and the size
+of its mesh output against one limit of 61,440 bytes, and the
+translator staged every mesh output in threadgroup memory before
+copying it to the mesh. The staging takes as much again as the
+output, so a mesh function whose outputs passed about 30 KB was
+refused at pipeline creation, below the 32,768 bytes of output that
+GL_EXT_mesh_shader lets every implementation's mesh shaders declare.
+
+A mesh function whose work group has one invocation (a size of
+1 x 1 x 1 that no specialization constant can change) now keeps its
+output variables in thread memory. That invocation is their only
+reader and writer, so every store and every load, under control flow
+or not, sees what it would see in threadgroup memory, and the copy
+to the mesh after the barrier is unchanged.
+
+The threadgroup staging declares every output where the function
+starts. An output in thread memory is an ordinary local, declared
+where it is first used, which is the call that passes it to the
+shader's own main function, and an output the shader never uses is
+never passed. The copy to the mesh names every output, so before the
+copy the function now declares each output that is still undeclared
+and sets it to zeros, and the copy reads no memory that nothing
+wrote. Each output is declared once. GLSL leaves the value of an
+output that is never written undefined; the elements and members a
+shader leaves unwritten keep whatever the memory holds, in thread
+memory as in threadgroup memory.
+
+Known limits: a work group of more than one invocation keeps the
+threadgroup staging, so its outputs and its shared variables together
+must stay within about half of the limit, and a larger one is refused
+at pipeline creation; a mesh function that declares a per-vertex
+output and writes no gl_Position is still refused (its vertex type
+then has no position field, which a Metal mesh vertex type needs).
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 55 +++++++++++++++++++++++++++++++++++++++++++++++++--
+ spirv_msl.hpp |  2 ++
+ 2 files changed, 55 insertions(+), 2 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 9377958a..af73dfed 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -19977,8 +19977,9 @@ string CompilerMSL::get_type_address_space(const SPIRType &type, uint32_t id, bo
+ 				addr_space = "device";
+ 		}
+ 
++		// [appgl-local] See mesh_outputs_in_thread_memory().
+ 		if (is_mesh_shader())
+-			addr_space = "threadgroup";
++			addr_space = mesh_outputs_in_thread_memory() ? "thread" : "threadgroup";
+ 		break;
+ 
+ 	case StorageClassTaskPayloadWorkgroupEXT:
+@@ -23345,8 +23346,10 @@ bool CompilerMSL::variable_decl_is_remapped_storage(const SPIRVariable &variable
+ 			return true;
+ 		}
+ 
++		// [appgl-local] Not the outputs a mesh function keeps in thread memory
++		// (mesh_outputs_in_thread_memory()).
+ 		if (is_mesh_shader())
+-			return variable.storage == StorageClassOutput;
++			return variable.storage == StorageClassOutput && !mesh_outputs_in_thread_memory();
+ 
+ 		return variable.storage == StorageClassOutput && is_tesc_shader() && is_stage_output_variable_masked(variable);
+ 	}
+@@ -27733,6 +27736,35 @@ void CompilerMSL::emit_mesh_entry_point()
+ 	ir.default_entry_point = func_id;
+ }
+ 
++// [appgl-local] Metal counts the threadgroup memory of a mesh function and the
++// size of its mesh output against one limit, so outputs staged in threadgroup
++// memory can only be about half as large as the output itself allows. A mesh
++// function whose work group has one invocation (a size of 1 x 1 x 1 that no
++// specialization constant can change) keeps its output variables in thread
++// memory: that invocation is their only reader and writer, so every load
++// returns what it would from threadgroup memory. Larger work groups keep the
++// threadgroup staging. Such an output is declared where it is first used;
++// emit_mesh_outputs() declares, with zeros, the ones the shader never uses.
++bool CompilerMSL::mesh_outputs_in_thread_memory() const
++{
++	if (get_execution_model() != ExecutionModelMeshEXT)
++		return false;
++	auto &mode = get_entry_point();
++	SpecializationConstant wg_x, wg_y, wg_z;
++	uint32_t wg_constant = get_work_group_size_specialization_constants(wg_x, wg_y, wg_z);
++	if (wg_x.id || wg_y.id || wg_z.id)
++		return false;
++	// The WorkgroupSize built-in takes precedence over the LocalSize mode.
++	if (wg_constant != 0)
++	{
++		auto &c = get<SPIRConstant>(wg_constant);
++		return c.scalar(0, 0) == 1 && c.scalar(0, 1) == 1 && c.scalar(0, 2) == 1;
++	}
++	if (mode.flags.get(ExecutionModeLocalSizeId))
++		return false;
++	return mode.workgroup_size.x == 1 && mode.workgroup_size.y == 1 && mode.workgroup_size.z == 1;
++}
++
+ // [appgl-local] emit_mesh_outputs() copies each member of the per-vertex and
+ // per-primitive blocks from its output variable, by the member index the
+ // interface records: an index into the variable's own structure. A member
+@@ -27753,6 +27785,25 @@ void CompilerMSL::emit_mesh_outputs()
+ {
+ 	auto &mode = get_entry_point();
+ 
++	// [appgl-local] The threadgroup staging declares every output at entry. An
++	// output kept in thread memory is declared where it is first used, which is
++	// the call that passes it to the shader's own main function. One the shader
++	// never uses is declared here, so that the copy below finds every output,
++	// and set to zeros, so that the copy reads no memory nothing wrote (GLSL
++	// leaves the value of an output never written undefined).
++	if (mesh_outputs_in_thread_memory())
++	{
++		for (auto &v : get<SPIRFunction>(ir.default_entry_point).local_variables)
++		{
++			auto &var = get<SPIRVariable>(v);
++			if (var.storage == StorageClassOutput && var.deferred_declaration)
++			{
++				statement(variable_decl_function_local(var), " = {};");
++				var.deferred_declaration = false;
++			}
++		}
++	}
++
+ 	// predefined thread count or zero, if specialization constant is in use
+ 	uint32_t num_invocations = 0;
+ 	if (mode.workgroup_size.id_x == 0 && mode.workgroup_size.id_y == 0 && mode.workgroup_size.id_z == 0)
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index e0af332f..acf68149 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1492,6 +1492,8 @@ protected:
+ 	// [appgl-local] The copy-out access chain of a flattened mesh output member.
+ 	void record_mesh_output_member_access(const SPIRType &ib_type, uint32_t ib_mbr_idx,
+ 	                                      const std::string &var_name, const std::string &chain);
++	// [appgl-local] Whether a mesh function keeps its outputs in thread memory.
++	bool mesh_outputs_in_thread_memory() const;
+ 	void add_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref, SPIRType &ib_type,
+ 	                                     SPIRVariable &var, InterfaceBlockMeta &meta);
+ 	void add_composite_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref,
+-- 
+2.50.1 (Apple Git-155)
+
