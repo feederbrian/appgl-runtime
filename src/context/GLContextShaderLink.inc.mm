@@ -2697,14 +2697,15 @@ bool GLContext::linkProgram(GLuint program) {
 
     // GL_EXT_mesh_shader, section 7.3: a program cannot mix task or mesh
     // stages with vertex, tessellation or geometry stages, and a task stage
-    // without a mesh stage links only into a separable program. A compute
-    // stage links only alone (GL 4.6, section 7.3). Task and mesh shaders
-    // exist only while the stages are available (createShader).
+    // without a mesh stage links only into a separable program, and never
+    // beside a fragment stage (the extension's chapter 7: a task stage cannot
+    // be combined with a fragment stage when the mesh stage is omitted). A
+    // compute stage links only alone (GL 4.6, section 7.3). Task and mesh
+    // shaders exist only while the stages are available (createShader).
     //
     // What the link of these programs does not take yet is refused here as
     // well, each with its reason, so that no program links that the
-    // mesh-tasks draw path cannot draw: a separable program (program
-    // pipelines do not take the task and mesh stages yet), a task or mesh
+    // mesh-tasks draw path cannot draw: a task or mesh
     // shader loaded from a SPIR-V binary. Every other such program links below
     // (ProgramKind::MeshPipeline).
     if (taskStageShader != nullptr || meshStageShader != nullptr) {
@@ -2721,10 +2722,11 @@ bool GLContext::linkProgram(GLuint program) {
         } else if (computeShader != nullptr) {
             meshLinkRefusal =
                 "a program cannot combine a compute shader with other shader stages";
-        } else if (programObject->separable) {
+        } else if (taskStageShader != nullptr && meshStageShader == nullptr &&
+                   fragmentShader != nullptr) {
             meshLinkRefusal =
-                "separable programs with task or mesh shaders are not linked yet: "
-                "program pipelines do not take these stages yet";
+                "a task shader cannot be combined with a fragment shader when "
+                "the program has no mesh shader";
         } else {
             for (const GLShaderObject* unit : attachedShaderObjects) {
                 if (unit == nullptr) {
@@ -3605,9 +3607,9 @@ bool GLContext::linkProgram(GLuint program) {
         // caller issues a draw.
         Separable,
         // GL_EXT_mesh_shader: a mesh shader with an optional task shader and
-        // an optional fragment shader. Its stages become Metal object, mesh
-        // and fragment functions, compiled at link; only the mesh-tasks draw
-        // commands draw it.
+        // an optional fragment shader, or a separable task shader alone. Its
+        // stages become Metal object, mesh and fragment functions, compiled
+        // at link; only the mesh-tasks draw commands draw them.
         MeshPipeline,
     };
     // Set hasTessellation early — any attached TCS or TES counts, even
@@ -3706,9 +3708,10 @@ bool GLContext::linkProgram(GLuint program) {
         }
     }
     ProgramKind kind = ProgramKind::Unknown;
-    if (meshStageShader != nullptr) {
+    if (meshStageShader != nullptr || taskStageShader != nullptr) {
         // Only the combinations the mesh shader rules above let through get
-        // here: a mesh shader with an optional task and fragment shader.
+        // here: a mesh shader with an optional task and fragment shader, or,
+        // in a separable program, a task shader alone.
         kind = ProgramKind::MeshPipeline;
     } else if (computeShader != nullptr && shaderCount == computeShaderCount) {
         kind = ProgramKind::Compute;
@@ -8371,9 +8374,13 @@ bool GLContext::linkProgram(GLuint program) {
         // program inputs per GL 4.6 §7.3.1.1. CTS
         // `separate-programs-fragment` declares `in vec4 vs_color;`
         // and expects ACTIVE_RESOURCES=1 on GL_PROGRAM_INPUT.
+        // A separable program whose first stage is a mesh stage
+        // (GL_EXT_mesh_shader) has no such inputs: its own mesh stage feeds
+        // its fragment inputs.
         if (programObject->separable && vsShader == nullptr &&
             geometryShader == nullptr && tessControlShader == nullptr &&
-            tessEvalShader == nullptr && fsShader != nullptr) {
+            tessEvalShader == nullptr && fsShader != nullptr &&
+            meshStageShader == nullptr) {
             GLint nextInputLoc = 0;
             for (const auto& input : fsShader->declaredInputs) {
                 GLProgramResourceEntry entry;
@@ -10482,7 +10489,9 @@ bool GLContext::linkProgram(GLuint program) {
 
     // GL_EXT_mesh_shader (ProgramKind::MeshPipeline): translate and compile
     // the stages of a program linked from a mesh shader, an optional task
-    // shader and an optional fragment shader.
+    // shader and an optional fragment shader, or of a separable program
+    // linked from a task shader alone (its object function only; a program
+    // pipeline draws it with another program's mesh stage).
     //  - The mesh shader is first linked with the fragment shader through the
     //    front end, so that outputs and inputs without a location qualifier
     //    take matching locations (GL 4.6, section 7.4.1). A mismatch the
@@ -10520,7 +10529,7 @@ bool GLContext::linkProgram(GLuint program) {
             });
             return false;
         };
-        if (meshStageShader == nullptr) {
+        if (meshStageShader == nullptr && !programObject->separable) {
             return refuse("a program with a task shader needs a mesh shader");
         }
         if (impl_->frameGraph == nullptr) {
@@ -10528,8 +10537,10 @@ bool GLContext::linkProgram(GLuint program) {
         }
 
         // The modules: the mesh and fragment pair, or each stage's own.
-        const std::uint32_t* meshSpirvData = meshStageShader->spirv.data();
-        std::size_t meshSpirvWords = meshStageShader->spirv.size();
+        const bool hasMeshStage = meshStageShader != nullptr;
+        const std::uint32_t* meshSpirvData =
+            hasMeshStage ? meshStageShader->spirv.data() : nullptr;
+        std::size_t meshSpirvWords = hasMeshStage ? meshStageShader->spirv.size() : 0;
         const std::uint32_t* fragmentSpirvData =
             fragmentShader != nullptr ? fragmentShader->spirv.data() : nullptr;
         std::size_t fragmentSpirvWords =
@@ -10597,7 +10608,7 @@ bool GLContext::linkProgram(GLuint program) {
                                         taskStageShader->source, taskMSL,
                                         taskReflection);
         }
-        if (translated) {
+        if (translated && hasMeshStage) {
             translated = translateStage("mesh", meshSpirvData, meshSpirvWords,
                                         meshStageShader->source, meshMSL,
                                         meshReflection);
@@ -10621,8 +10632,11 @@ bool GLContext::linkProgram(GLuint program) {
         }
 
         // What the modules declare, against the limits.
-        const MeshStageModes meshModes =
-            extractMeshStageModes(meshSpirvData, meshSpirvWords);
+        // Without a mesh stage the defaults (one invocation, no payload, no
+        // shared memory) pass the mesh stage's limits below.
+        const MeshStageModes meshModes = hasMeshStage
+            ? extractMeshStageModes(meshSpirvData, meshSpirvWords)
+            : MeshStageModes{};
         MeshStageModes taskModes;
         if (taskStageShader != nullptr) {
             taskModes = extractMeshStageModes(taskStageShader->spirv.data(),
@@ -10730,7 +10744,7 @@ bool GLContext::linkProgram(GLuint program) {
             !compileFunction("task", taskMSL, mesh.taskFunction)) {
             return false;
         }
-        if (!compileFunction("mesh", meshMSL, mesh.meshFunction)) {
+        if (hasMeshStage && !compileFunction("mesh", meshMSL, mesh.meshFunction)) {
             return false;
         }
         if (fragmentShader != nullptr &&
@@ -10738,9 +10752,11 @@ bool GLContext::linkProgram(GLuint program) {
             return false;
         }
 
-        mesh.kind = taskStageShader != nullptr
-            ? GLProgramObject::MeshPipelineExecutable::Kind::TaskMesh
-            : GLProgramObject::MeshPipelineExecutable::Kind::Mesh;
+        mesh.kind = !hasMeshStage
+            ? GLProgramObject::MeshPipelineExecutable::Kind::Task
+            : taskStageShader != nullptr
+                ? GLProgramObject::MeshPipelineExecutable::Kind::TaskMesh
+                : GLProgramObject::MeshPipelineExecutable::Kind::Mesh;
         mesh.hasFragmentStage = fragmentShader != nullptr;
         mesh.taskMSL = std::move(taskMSL);
         mesh.meshMSL = std::move(meshMSL);

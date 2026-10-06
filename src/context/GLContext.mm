@@ -12101,6 +12101,8 @@ struct GLContext::Impl {
                 pipeline.tessControlProgram == program ||
                 pipeline.tessEvalProgram == program ||
                 pipeline.computeProgram == program ||
+                pipeline.taskProgram == program ||
+                pipeline.meshProgram == program ||
                 pipeline.activeShaderProgram == program;
         });
         return referenced;
@@ -53075,13 +53077,17 @@ GLProgramObject* GLContext::Impl::resolvePipelineEmulationProgram(
 
 namespace {
 
+// The task and mesh bits (GL_EXT_mesh_shader) are held only by programs linked
+// while those stages are available.
 constexpr GLbitfield kAppGLPipelineStageMask =
     GL_VERTEX_SHADER_BIT |
     GL_TESS_CONTROL_SHADER_BIT |
     GL_TESS_EVALUATION_SHADER_BIT |
     GL_GEOMETRY_SHADER_BIT |
     GL_FRAGMENT_SHADER_BIT |
-    GL_COMPUTE_SHADER_BIT;
+    GL_COMPUTE_SHADER_BIT |
+    GL_TASK_SHADER_BIT_EXT |
+    GL_MESH_SHADER_BIT_EXT;
 
 bool pipelineUniformTypeIsSampler(GLenum type) {
     switch (type) {
@@ -53278,14 +53284,18 @@ bool pipelineHasSplitMultiStageProgram(const GLProgramPipelineObject& ppo) {
             }
         }
     }
-    return false;
+    // GL_EXT_mesh_shader: the task, mesh and fragment stages are in pipeline
+    // order as well; with three stages the one split is a program active for
+    // the task and fragment stages with another active for the mesh stage.
+    return ppo.taskProgram != 0 && ppo.fragmentProgram == ppo.taskProgram &&
+           ppo.meshProgram != 0 && ppo.meshProgram != ppo.taskProgram;
 }
 
 bool pipelineStageSelectionsMatchExecutables(
     GLObjectStore& objects,
     const GLProgramPipelineObject& ppo,
     bool requireLinkedSeparable) {
-    std::array<std::pair<GLuint, GLbitfield>, 6> assigned{};
+    std::array<std::pair<GLuint, GLbitfield>, 8> assigned{};
     std::size_t assignedCount = 0;
     auto addStage = [&](GLuint program, GLbitfield stageBit) {
         if (program == 0) {
@@ -53308,6 +53318,8 @@ bool pipelineStageSelectionsMatchExecutables(
     addStage(ppo.geometryProgram, GL_GEOMETRY_SHADER_BIT);
     addStage(ppo.fragmentProgram, GL_FRAGMENT_SHADER_BIT);
     addStage(ppo.computeProgram, GL_COMPUTE_SHADER_BIT);
+    addStage(ppo.taskProgram, GL_TASK_SHADER_BIT_EXT);
+    addStage(ppo.meshProgram, GL_MESH_SHADER_BIT_EXT);
 
     for (std::size_t i = 0; i < assignedCount; ++i) {
         const GLuint programName = assigned[i].first;
@@ -53331,15 +53343,17 @@ bool pipelineStageSelectionsMatchExecutables(
 bool pipelineHasSamplerTypeConflict(
     GLObjectStore& objects,
     const GLProgramPipelineObject& ppo) {
-    const std::array<GLuint, 6> stagePrograms = {
+    const std::array<GLuint, 8> stagePrograms = {
         ppo.vertexProgram,
         ppo.tessControlProgram,
         ppo.tessEvalProgram,
         ppo.geometryProgram,
         ppo.fragmentProgram,
         ppo.computeProgram,
+        ppo.taskProgram,
+        ppo.meshProgram,
     };
-    std::array<GLuint, 6> uniquePrograms{};
+    std::array<GLuint, 8> uniquePrograms{};
     std::size_t uniqueCount = 0;
     for (GLuint programName : stagePrograms) {
         if (programName == 0) {
@@ -53370,6 +53384,16 @@ bool pipelineHasSamplerTypeConflict(
     return false;
 }
 
+// GL 4.6 section 11.1.3.11: whether the programs active through a bound
+// program pipeline can be executed, by the conditions the draw-time
+// validation checks (validateCurrentProgramPipelineForDraw reports the error).
+bool pipelineValidForDraw(GLObjectStore& objects, const GLProgramPipelineObject& ppo) {
+    return !pipelineHasMiddleStageWithoutVertex(ppo) &&
+           !pipelineHasSplitMultiStageProgram(ppo) &&
+           pipelineStageSelectionsMatchExecutables(objects, ppo, false) &&
+           !pipelineHasSamplerTypeConflict(objects, ppo);
+}
+
 } // namespace
 
 bool GLContext::Impl::validateCurrentProgramPipelineForDraw() const {
@@ -53397,10 +53421,7 @@ bool GLContext::Impl::validateCurrentProgramPipelineForDraw() const {
     if (ppo == nullptr) {
         return true;
     }
-    if (pipelineHasMiddleStageWithoutVertex(*ppo) ||
-        pipelineHasSplitMultiStageProgram(*ppo) ||
-        !pipelineStageSelectionsMatchExecutables(*objects, *ppo, false) ||
-        pipelineHasSamplerTypeConflict(*objects, *ppo)) {
+    if (!pipelineValidForDraw(*objects, *ppo)) {
         if (owner != nullptr) {
             owner->pushError(GL_INVALID_OPERATION);
         }

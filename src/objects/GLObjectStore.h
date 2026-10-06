@@ -2200,7 +2200,8 @@ struct GLProgramObject {
     bool uniformLayoutComputed = false;
 
     // GL_EXT_mesh_shader: the executable of a program linked from a mesh
-    // shader, an optional task shader and an optional fragment shader. Its
+    // shader, an optional task shader and an optional fragment shader, or of
+    // a separable program linked from a task shader alone. Its
     // fragment stage is the program's fragmentMSL / fragmentReflection, as in
     // every other program; the object (task) and mesh stages live here. Filled
     // by linkProgram and read by the mesh-tasks draw path; kind None for every
@@ -2211,6 +2212,9 @@ struct GLProgramObject {
             None = 0,
             Mesh,      // a mesh shader, with or without a fragment shader
             TaskMesh,  // task and mesh shaders, with or without a fragment shader
+            Task,      // a task shader alone, in a separable program: its
+                       // object function draws through a program pipeline
+                       // with the mesh stage of another program
         };
         Kind kind = Kind::None;
         bool hasFragmentStage = false;
@@ -2272,6 +2276,17 @@ struct GLProgramObject {
 
     bool isMeshPipelineProgram() const {
         return meshPipeline.kind != MeshPipelineExecutable::Kind::None;
+    }
+    // The executable holds a task stage (task and mesh shaders, or a task
+    // shader alone) / a mesh stage (a mesh shader, with or without a task
+    // shader).
+    bool meshPipelineHasTaskStage() const {
+        return meshPipeline.kind == MeshPipelineExecutable::Kind::TaskMesh ||
+               meshPipeline.kind == MeshPipelineExecutable::Kind::Task;
+    }
+    bool meshPipelineHasMeshStage() const {
+        return meshPipeline.kind == MeshPipelineExecutable::Kind::Mesh ||
+               meshPipeline.kind == MeshPipelineExecutable::Kind::TaskMesh;
     }
 
     // ADV-8: dirty-generation API for packed default-uniform buffers.
@@ -2478,6 +2493,11 @@ struct GLProgramPipelineObject {
     GLuint tessControlProgram = 0;
     GLuint tessEvalProgram = 0;
     GLuint computeProgram = 0;
+    // GL_EXT_mesh_shader, section 7.4: the programs current for the task and
+    // mesh stages (UseProgramStages with TASK_SHADER_BIT_EXT and
+    // MESH_SHADER_BIT_EXT, taken while those stages are available).
+    GLuint taskProgram = 0;
+    GLuint meshProgram = 0;
     GLuint activeShaderProgram = 0;
     bool validated = false;
     // GL 4.6 §7.4: glGenProgramPipelines reserves names; the pipeline

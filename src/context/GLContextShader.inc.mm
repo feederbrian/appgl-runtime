@@ -2176,7 +2176,7 @@ bool GLContext::deleteProgramPipelines(GLsizei n, const GLuint* pipelines) {
         if (name == 0) {
             continue;
         }
-        std::array<GLuint, 7> referencedPrograms{};
+        std::array<GLuint, 9> referencedPrograms{};
         if (name == boundPipeline) {
             impl_->state->setCurrentProgramPipeline(0);
         }
@@ -2189,6 +2189,8 @@ bool GLContext::deleteProgramPipelines(GLsizei n, const GLuint* pipelines) {
                 pipeline->tessControlProgram,
                 pipeline->tessEvalProgram,
                 pipeline->computeProgram,
+                pipeline->taskProgram,
+                pipeline->meshProgram,
                 pipeline->activeShaderProgram,
             };
             impl_->releaseProgramPipelineResources(*pipeline);
@@ -2209,7 +2211,15 @@ bool GLContext::useProgramStages(GLuint pipeline, GLbitfield stages, GLuint prog
         GL_GEOMETRY_SHADER_BIT |
         GL_FRAGMENT_SHADER_BIT |
         GL_COMPUTE_SHADER_BIT;
-    if (stages != GL_ALL_SHADER_BITS && (stages & ~kAllowedStageMask) != 0) {
+    // GL_EXT_mesh_shader, section 7.4: TASK_SHADER_BIT_EXT and
+    // MESH_SHADER_BIT_EXT name stages as well while those stages are
+    // available; otherwise they stay invalid bits.
+    const GLbitfield allowedStageMask = kAllowedStageMask |
+        (impl_->capabilities != nullptr &&
+                 impl_->capabilities->meshShaderStagesAvailable()
+             ? static_cast<GLbitfield>(GL_TASK_SHADER_BIT_EXT | GL_MESH_SHADER_BIT_EXT)
+             : static_cast<GLbitfield>(0));
+    if (stages != GL_ALL_SHADER_BITS && (stages & ~allowedStageMask) != 0) {
         pushError(GL_INVALID_VALUE);
         return false;
     }
@@ -2230,13 +2240,13 @@ bool GLContext::useProgramStages(GLuint pipeline, GLbitfield stages, GLuint prog
             pushError(GL_INVALID_OPERATION);
             return false;
         }
-        executableStages = prog->linkedStageBits & kAllowedStageMask;
+        executableStages = prog->linkedStageBits & allowedStageMask;
     }
     if (recordDisplayListUseProgramStages(pipeline, stages, program)) {
         return true;
     }
 
-    std::array<GLuint, 6> replacedPrograms{};
+    std::array<GLuint, 8> replacedPrograms{};
     std::size_t replacedProgramCount = 0;
     auto rememberReplacedProgram = [&](GLuint oldProgram) {
         if (oldProgram == 0 || oldProgram == program) {
@@ -2261,6 +2271,9 @@ bool GLContext::useProgramStages(GLuint pipeline, GLbitfield stages, GLuint prog
     if (stages & GL_TESS_CONTROL_SHADER_BIT)    replaceStage(ppo->tessControlProgram, GL_TESS_CONTROL_SHADER_BIT);
     if (stages & GL_TESS_EVALUATION_SHADER_BIT) replaceStage(ppo->tessEvalProgram, GL_TESS_EVALUATION_SHADER_BIT);
     if (stages & GL_COMPUTE_SHADER_BIT)         replaceStage(ppo->computeProgram, GL_COMPUTE_SHADER_BIT);
+    // ALL_SHADER_BITS has these two bits set as well.
+    if (stages & allowedStageMask & GL_TASK_SHADER_BIT_EXT) replaceStage(ppo->taskProgram, GL_TASK_SHADER_BIT_EXT);
+    if (stages & allowedStageMask & GL_MESH_SHADER_BIT_EXT) replaceStage(ppo->meshProgram, GL_MESH_SHADER_BIT_EXT);
     if (stages == GL_ALL_SHADER_BITS) {
         replaceStage(ppo->vertexProgram, GL_VERTEX_SHADER_BIT);
         replaceStage(ppo->fragmentProgram, GL_FRAGMENT_SHADER_BIT);

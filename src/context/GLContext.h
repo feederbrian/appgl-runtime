@@ -24,6 +24,7 @@ class GLObjectStore;
 class GLStateTracker;
 class MatrixStateMirror;
 struct GLProgramObject;
+struct GLProgramPipelineObject;
 struct GLTextureObject;
 
 struct GLQueryObject;
@@ -691,12 +692,20 @@ public:
     // (GLProgramObject::isMeshPipelineProgram()); nullptr otherwise and
     // whenever the task and mesh stages are unavailable.
     GLProgramObject* currentMeshPipelineProgram();
+    // The program whose mesh stage a mesh-tasks draw runs (EXT_mesh_shader
+    // X.6; GL 4.6 sections 7.3 and 7.4): the program made current by
+    // UseProgram or, when there is none, the program the bound program
+    // pipeline holds for the mesh stage, while it holds a linked mesh stage;
+    // nullptr otherwise and whenever the stages are unavailable. `pipeline` is
+    // set to the bound pipeline in the second case, to nullptr otherwise.
+    GLProgramObject* activeMeshStageProgram(GLProgramPipelineObject*& pipeline);
     // After a command's own errors: the draw framebuffer, the sampler types,
     // conditional rendering and the query scope, then one encodeMeshTasksDraw
     // for each record that has work groups.
     bool drawMeshTasksRecords(GLProgramObject& program, const MeshTasksDrawCall* records, std::size_t count);
     // True, with one stderr line, when a classic drawing command finds a mesh
-    // pipeline program current: such a program has no vertex stage, and the
+    // pipeline program current, or a bound program pipeline that holds task or
+    // mesh programs and no vertex program: neither has a vertex stage, and the
     // command draws nothing (GL 4.6 section 7.3: results undefined, no error).
     bool classicDrawRefusedForMeshPipeline(const char* command);
     // Common validation for the two IndirectCount entries — checks

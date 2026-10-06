@@ -10634,13 +10634,17 @@ static void appglResetPipelineSubroutineSelections(GLContext* ctx,
 
 namespace {
 
+// The task and mesh bits (GL_EXT_mesh_shader) are held only by programs linked
+// while those stages are available.
 constexpr GLbitfield kAppGLPipelineStageMask =
     GL_VERTEX_SHADER_BIT |
     GL_TESS_CONTROL_SHADER_BIT |
     GL_TESS_EVALUATION_SHADER_BIT |
     GL_GEOMETRY_SHADER_BIT |
     GL_FRAGMENT_SHADER_BIT |
-    GL_COMPUTE_SHADER_BIT;
+    GL_COMPUTE_SHADER_BIT |
+    GL_TASK_SHADER_BIT_EXT |
+    GL_MESH_SHADER_BIT_EXT;
 
 bool appglUniformTypeIsSampler(GLenum type) {
     switch (type) {
@@ -10708,7 +10712,11 @@ bool appglPipelineHasSplitMultiStageProgram(
             }
         }
     }
-    return false;
+    // GL_EXT_mesh_shader: the task, mesh and fragment stages are in pipeline
+    // order as well; with three stages the one split is a program active for
+    // the task and fragment stages with another active for the mesh stage.
+    return ppo.taskProgram != 0 && ppo.fragmentProgram == ppo.taskProgram &&
+           ppo.meshProgram != 0 && ppo.meshProgram != ppo.taskProgram;
 }
 
 bool appglPipelineStageSelectionsMatchExecutables(
@@ -10718,7 +10726,7 @@ bool appglPipelineStageSelectionsMatchExecutables(
     if (ctx == nullptr) {
         return false;
     }
-    std::array<std::pair<GLuint, GLbitfield>, 6> assigned{};
+    std::array<std::pair<GLuint, GLbitfield>, 8> assigned{};
     std::size_t assignedCount = 0;
     auto addStage = [&](GLuint program, GLbitfield stageBit) {
         if (program == 0) {
@@ -10741,6 +10749,8 @@ bool appglPipelineStageSelectionsMatchExecutables(
     addStage(ppo.geometryProgram, GL_GEOMETRY_SHADER_BIT);
     addStage(ppo.fragmentProgram, GL_FRAGMENT_SHADER_BIT);
     addStage(ppo.computeProgram, GL_COMPUTE_SHADER_BIT);
+    addStage(ppo.taskProgram, GL_TASK_SHADER_BIT_EXT);
+    addStage(ppo.meshProgram, GL_MESH_SHADER_BIT_EXT);
 
     for (std::size_t i = 0; i < assignedCount; ++i) {
         const GLuint programName = assigned[i].first;
@@ -10768,15 +10778,17 @@ bool appglPipelineHasSamplerTypeConflict(
     if (ctx == nullptr) {
         return false;
     }
-    const std::array<GLuint, 6> stagePrograms = {
+    const std::array<GLuint, 8> stagePrograms = {
         ppo.vertexProgram,
         ppo.tessControlProgram,
         ppo.tessEvalProgram,
         ppo.geometryProgram,
         ppo.fragmentProgram,
         ppo.computeProgram,
+        ppo.taskProgram,
+        ppo.meshProgram,
     };
-    std::array<GLuint, 6> uniquePrograms{};
+    std::array<GLuint, 8> uniquePrograms{};
     std::size_t uniqueCount = 0;
     for (GLuint programName : stagePrograms) {
         if (programName == 0) {
@@ -10946,7 +10958,14 @@ void APIENTRY glUseProgramStages(GLuint pipeline, GLbitfield stages, GLuint prog
         GL_GEOMETRY_SHADER_BIT |
         GL_FRAGMENT_SHADER_BIT |
         GL_COMPUTE_SHADER_BIT;
-    if (stages != GL_ALL_SHADER_BITS && (stages & ~kAllowedStageMask) != 0) {
+    // GL_EXT_mesh_shader, section 7.4: TASK_SHADER_BIT_EXT and
+    // MESH_SHADER_BIT_EXT name stages as well while those stages are
+    // available; otherwise they stay invalid bits.
+    const GLbitfield allowedStageMask = kAllowedStageMask |
+        (ctx->capabilities().meshShaderStagesAvailable()
+             ? static_cast<GLbitfield>(GL_TASK_SHADER_BIT_EXT | GL_MESH_SHADER_BIT_EXT)
+             : static_cast<GLbitfield>(0));
+    if (stages != GL_ALL_SHADER_BITS && (stages & ~allowedStageMask) != 0) {
         recordValidationError(ctx, "glUseProgramStages", GL_INVALID_VALUE,
                               "stages contains bits that are not valid shader stages");
         return;
@@ -10976,13 +10995,13 @@ void APIENTRY glUseProgramStages(GLuint pipeline, GLbitfield stages, GLuint prog
                                   "program was not linked with GL_PROGRAM_SEPARABLE=TRUE");
             return;
         }
-        executableStages = prog->linkedStageBits & kAllowedStageMask;
+        executableStages = prog->linkedStageBits & allowedStageMask;
     }
     if (ctx->recordDisplayListUseProgramStages(pipeline, stages, program)) {
         return;
     }
     // Track stage assignments on CPU.
-    std::array<GLuint, 6> replacedPrograms{};
+    std::array<GLuint, 8> replacedPrograms{};
     std::size_t replacedProgramCount = 0;
     auto rememberReplacedProgram = [&](GLuint oldProgram) {
         if (oldProgram == 0 || oldProgram == program) {
@@ -11007,6 +11026,9 @@ void APIENTRY glUseProgramStages(GLuint pipeline, GLbitfield stages, GLuint prog
     if (stages & GL_TESS_CONTROL_SHADER_BIT)    replaceStage(ppo->tessControlProgram, GL_TESS_CONTROL_SHADER_BIT);
     if (stages & GL_TESS_EVALUATION_SHADER_BIT) replaceStage(ppo->tessEvalProgram, GL_TESS_EVALUATION_SHADER_BIT);
     if (stages & GL_COMPUTE_SHADER_BIT)         replaceStage(ppo->computeProgram, GL_COMPUTE_SHADER_BIT);
+    // ALL_SHADER_BITS has these two bits set as well.
+    if (stages & allowedStageMask & GL_TASK_SHADER_BIT_EXT) replaceStage(ppo->taskProgram, GL_TASK_SHADER_BIT_EXT);
+    if (stages & allowedStageMask & GL_MESH_SHADER_BIT_EXT) replaceStage(ppo->meshProgram, GL_MESH_SHADER_BIT_EXT);
     if (stages == GL_ALL_SHADER_BITS) {
         replaceStage(ppo->vertexProgram, GL_VERTEX_SHADER_BIT);
         replaceStage(ppo->fragmentProgram, GL_FRAGMENT_SHADER_BIT);
@@ -11135,6 +11157,7 @@ void APIENTRY glValidateProgramPipeline(GLuint pipeline) {
     const GLuint stages[] = {
         ppo->vertexProgram, ppo->fragmentProgram, ppo->geometryProgram,
         ppo->tessControlProgram, ppo->tessEvalProgram, ppo->computeProgram,
+        ppo->taskProgram, ppo->meshProgram,
     };
     bool hasAnyStage = false;
     bool allSeparable = true;
@@ -11192,6 +11215,17 @@ void APIENTRY glGetProgramPipelineiv(GLuint pipeline, GLenum pname, GLint* param
         case GL_TESS_CONTROL_SHADER:         *params = static_cast<GLint>(ppo->tessControlProgram); break;
         case GL_TESS_EVALUATION_SHADER:      *params = static_cast<GLint>(ppo->tessEvalProgram); break;
         case GL_COMPUTE_SHADER:              *params = static_cast<GLint>(ppo->computeProgram); break;
+        // GL_EXT_mesh_shader, table 23.31: the task and mesh stage programs;
+        // names only while those stages are available.
+        case GL_TASK_SHADER_EXT:
+        case GL_MESH_SHADER_EXT:
+            if (!ctx->capabilities().meshShaderStagesAvailable()) {
+                recordValidationError(ctx, "glGetProgramPipelineiv", GL_INVALID_ENUM, "invalid pname");
+                return;
+            }
+            *params = static_cast<GLint>(pname == GL_TASK_SHADER_EXT ? ppo->taskProgram
+                                                                     : ppo->meshProgram);
+            break;
         case GL_VALIDATE_STATUS:             *params = ppo->validated ? GL_TRUE : GL_FALSE; break;
         case GL_INFO_LOG_LENGTH:
             // GL 4.6 §7.13.1: 0 if no info log, else length + 1.
@@ -11466,6 +11500,8 @@ static void appglResetPipelineSubroutineSelections(GLContext* ctx,
         ppo.geometryProgram,
         ppo.fragmentProgram,
         ppo.computeProgram,
+        ppo.taskProgram,
+        ppo.meshProgram,
     };
     std::unordered_set<GLuint> seen;
     for (GLuint name : programs) {
@@ -11488,6 +11524,8 @@ static GLuint appglPipelineProgramForStage(
         case GL_GEOMETRY_SHADER:        return ppo.geometryProgram;
         case GL_FRAGMENT_SHADER:        return ppo.fragmentProgram;
         case GL_COMPUTE_SHADER:         return ppo.computeProgram;
+        case GL_TASK_SHADER_EXT:        return ppo.taskProgram;
+        case GL_MESH_SHADER_EXT:        return ppo.meshProgram;
         default:                        return 0;
     }
 }

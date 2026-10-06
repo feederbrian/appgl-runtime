@@ -19,9 +19,23 @@ static_assert(sizeof(MeshTasksIndirectCommandRecord) == 12,
 constexpr std::uint64_t kMeshTasksIndirectCommandBytes =
     sizeof(MeshTasksIndirectCommandRecord);
 
-bool meshTasksProgramHasTaskStage(const GLProgramObject& program) {
-    return program.meshPipeline.kind ==
-        GLProgramObject::MeshPipelineExecutable::Kind::TaskMesh;
+// EXT_mesh_shader X.6: the program whose task stage a draw runs, nullptr when
+// no program is active for the task stage. For a program made current by
+// UseProgram (pipeline null) that is the program when it holds a task stage;
+// for a draw from a program pipeline, the program the pipeline holds for the
+// task stage when that program holds a task executable (GL 4.6 section 7.3:
+// the current program for a stage is active only when it contains executable
+// code for that stage).
+GLProgramObject* meshTasksActiveTaskProgram(GLObjectStore& objects,
+                                            GLProgramObject& program,
+                                            const GLProgramPipelineObject* pipeline) {
+    if (pipeline == nullptr) {
+        return program.meshPipelineHasTaskStage() ? &program : nullptr;
+    }
+    GLProgramObject* task = pipeline->taskProgram != 0
+        ? objects.programs().get(pipeline->taskProgram)
+        : nullptr;
+    return task != nullptr && task->meshPipelineHasTaskStage() ? task : nullptr;
 }
 
 // The work group count limits of a draw (EXT_mesh_shader X.6): of the task
@@ -142,8 +156,8 @@ GLProgramObject* GLContext::currentMeshPipelineProgram() {
         return nullptr;
     }
     // GL 4.6 section 7.3: a program made current by UseProgram is current for
-    // every stage. A program pipeline takes no task or mesh stage
-    // (UseProgramStages refuses their bits), so it has no mesh stage either.
+    // every stage. (The stages a bound program pipeline holds are looked up by
+    // activeMeshStageProgram and by the classic-draw gate below.)
     const GLuint programName = impl_->state->currentProgram();
     if (programName == 0) {
         return nullptr;
@@ -155,19 +169,69 @@ GLProgramObject* GLContext::currentMeshPipelineProgram() {
     return program;
 }
 
-bool GLContext::classicDrawRefusedForMeshPipeline(const char* command) {
-    if (currentMeshPipelineProgram() == nullptr) {
-        return false;
+GLProgramObject* GLContext::activeMeshStageProgram(GLProgramPipelineObject*& pipeline) {
+    pipeline = nullptr;
+    if (impl_->capabilities == nullptr ||
+        !impl_->capabilities->meshShaderStagesAvailable()) {
+        return nullptr;
     }
+    // GL 4.6 section 7.3: the program made current by UseProgram is current
+    // for every stage; without one, the program the bound program pipeline
+    // holds for a stage is (section 7.4). Either is active for the mesh stage
+    // only when it contains executable code for that stage.
+    GLProgramObject* program = nullptr;
+    GLProgramPipelineObject* bound = nullptr;
+    if (const GLuint programName = impl_->state->currentProgram(); programName != 0) {
+        program = impl_->objects->programs().get(programName);
+    } else if (const GLuint pipelineName = impl_->state->currentProgramPipeline();
+               pipelineName != 0) {
+        bound = impl_->objects->programPipelines().get(pipelineName);
+        if (bound != nullptr && bound->meshProgram != 0) {
+            program = impl_->objects->programs().get(bound->meshProgram);
+        }
+    }
+    if (program == nullptr || !program->linked || !program->meshPipelineHasMeshStage()) {
+        return nullptr;
+    }
+    pipeline = bound;
+    return program;
+}
+
+bool GLContext::classicDrawRefusedForMeshPipeline(const char* command) {
     // GL 4.6 section 7.3: with no active program for the vertex stage the
     // results of vertex processing are undefined, and it is not an error. A
     // program linked from task, mesh and fragment shaders has no vertex stage
     // and nothing the classic drawing commands can run, so the command draws
     // nothing and names itself on stderr.
+    if (currentMeshPipelineProgram() != nullptr) {
+        reportMeshTasksDrawRefusal(
+            "classic-draw-with-mesh-program", command, impl_->state->currentProgram(),
+            "the current program has task and mesh stages and no vertex stage; "
+            "it is drawn by the mesh-tasks drawing commands only");
+        return true;
+    }
+    // The same for a bound program pipeline (no program made current by
+    // UseProgram, section 7.4) that holds a task or mesh program and no vertex
+    // program. A pipeline the draw-time validation refuses is left to the
+    // command, which reports INVALID_OPERATION (section 11.1.3.11).
+    if (impl_->state->currentProgram() != 0 || impl_->capabilities == nullptr ||
+        !impl_->capabilities->meshShaderStagesAvailable()) {
+        return false;
+    }
+    const GLuint pipelineName = impl_->state->currentProgramPipeline();
+    const GLProgramPipelineObject* pipeline = pipelineName != 0
+        ? impl_->objects->programPipelines().get(pipelineName)
+        : nullptr;
+    if (pipeline == nullptr || pipeline->vertexProgram != 0 ||
+        (pipeline->taskProgram == 0 && pipeline->meshProgram == 0) ||
+        !pipelineValidForDraw(*impl_->objects, *pipeline)) {
+        return false;
+    }
     reportMeshTasksDrawRefusal(
-        "classic-draw-with-mesh-program", command, impl_->state->currentProgram(),
-        "the current program has task and mesh stages and no vertex stage; "
-        "it is drawn by the mesh-tasks drawing commands only");
+        "classic-draw-with-mesh-program", command,
+        pipeline->meshProgram != 0 ? pipeline->meshProgram : pipeline->taskProgram,
+        "the bound program pipeline has task or mesh stages and no vertex stage; "
+        "they are drawn by the mesh-tasks drawing commands only");
     return true;
 }
 
@@ -204,6 +268,20 @@ bool GLContext::drawMeshTasksRecords(GLProgramObject& program,
     if (!anyWorkGroups) {
         return true;
     }
+    // A draw from the bound program pipeline (no program made current by
+    // UseProgram): its task, mesh and fragment stages come from the programs
+    // the pipeline holds for them (GL 4.6 section 7.4), and the draw path does
+    // not compose them yet. Such a command draws nothing and names itself on
+    // stderr; it is not a GL error.
+    GLProgramPipelineObject* pipeline = nullptr;
+    (void)activeMeshStageProgram(pipeline);
+    if (pipeline != nullptr) {
+        reportMeshTasksDrawRefusal(
+            "pipeline-stages-not-composed", records[0].command, pipeline->meshProgram,
+            "the stages of a program pipeline are not composed for mesh-tasks "
+            "draws yet");
+        return true;
+    }
     // A clear of the default framebuffer that is still pending reaches
     // Metal before the first record's render pass, as before every other
     // drawing command: encoded after the draw it would overwrite the
@@ -212,8 +290,10 @@ bool GLContext::drawMeshTasksRecords(GLProgramObject& program,
     impl_->encodePendingWork();
     impl_->noteDrawInQueryScope();
     const MeshTasksGroupLimits limits = meshTasksGroupLimits(
-        *impl_->capabilities, meshTasksProgramHasTaskStage(program));
-    const GLuint programName = impl_->state->currentProgram();
+        *impl_->capabilities,
+        meshTasksActiveTaskProgram(*impl_->objects, program, pipeline) != nullptr);
+    const GLuint programName = pipeline != nullptr ? pipeline->meshProgram
+                                                   : impl_->state->currentProgram();
     for (std::size_t i = 0; i < count; ++i) {
         const MeshTasksDrawCall& record = records[i];
         if (record.groupsX == 0 || record.groupsY == 0 || record.groupsZ == 0) {
@@ -242,18 +322,21 @@ bool GLContext::drawMeshTasksRecords(GLProgramObject& program,
 
 bool GLContext::drawMeshTasks(GLuint numGroupsX, GLuint numGroupsY, GLuint numGroupsZ) {
     // EXT_mesh_shader X.6: INVALID_OPERATION when there is no active program
-    // for the mesh shader stage.
-    GLProgramObject* program = currentMeshPipelineProgram();
-    if (program == nullptr || !program->linked) {
+    // for the mesh shader stage: the program made current by UseProgram, or
+    // the bound program pipeline's program for that stage.
+    GLProgramPipelineObject* pipeline = nullptr;
+    GLProgramObject* program = activeMeshStageProgram(pipeline);
+    if (program == nullptr) {
         pushError(GL_INVALID_OPERATION);
         return false;
     }
     // INVALID_VALUE when a count exceeds MAX_{TASK,MESH}_WORK_GROUP_COUNT_EXT
     // or the product exceeds MAX_{TASK,MESH}_WORK_GROUP_TOTAL_COUNT_EXT: the
-    // task stage's limits when the program has one, the mesh stage's
-    // otherwise.
+    // task stage's limits when a program is active for the task stage, the
+    // mesh stage's otherwise.
     const MeshTasksGroupLimits limits = meshTasksGroupLimits(
-        *impl_->capabilities, meshTasksProgramHasTaskStage(*program));
+        *impl_->capabilities,
+        meshTasksActiveTaskProgram(*impl_->objects, *program, pipeline) != nullptr);
     if (!meshTasksGroupsWithinLimits(limits, numGroupsX, numGroupsY, numGroupsZ)) {
         pushError(GL_INVALID_VALUE);
         return false;
@@ -278,8 +361,9 @@ bool GLContext::multiDrawMeshTasksIndirect(GLintptr indirect, GLsizei drawcount,
     // EXT_mesh_shader X.6, the errors of DrawMeshTasksIndirectEXT and of
     // MultiDrawMeshTasksIndirectEXT.
     // INVALID_OPERATION: no active program for the mesh shader stage.
-    GLProgramObject* program = currentMeshPipelineProgram();
-    if (program == nullptr || !program->linked) {
+    GLProgramPipelineObject* pipeline = nullptr;
+    GLProgramObject* program = activeMeshStageProgram(pipeline);
+    if (program == nullptr) {
         pushError(GL_INVALID_OPERATION);
         return false;
     }
@@ -329,8 +413,9 @@ bool GLContext::multiDrawMeshTasksIndirectCount(GLintptr indirect, GLintptr draw
     // with those of MultiDrawMeshTasksIndirectEXT: the latter's draw count
     // rule applies to maxdrawcount, its range rule to maxdrawcount records.
     // INVALID_OPERATION: no active program for the mesh shader stage.
-    GLProgramObject* program = currentMeshPipelineProgram();
-    if (program == nullptr || !program->linked) {
+    GLProgramPipelineObject* pipeline = nullptr;
+    GLProgramObject* program = activeMeshStageProgram(pipeline);
+    if (program == nullptr) {
         pushError(GL_INVALID_OPERATION);
         return false;
     }
