@@ -29622,7 +29622,14 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             hasObjectStage ? (__bridge id<MTLFunction>)info.objectFunction : nil;
         desc.meshFunction = (__bridge id<MTLFunction>)info.meshFunction;
         desc.rasterizationEnabled = rasterize ? YES : NO;
-        desc.payloadMemoryLength = info.payloadBytes;
+        // The payload memory is given to Metal in 16-byte units: with a
+        // payload of fewer bytes than that (a single uint) the mesh grid of
+        // the first object threadgroup of a draw never ran, measured on this
+        // GPU; padded to 16 bytes every threadgroup's grid ran. The shader's
+        // payload type keeps its own size; this is the buffer's length.
+        desc.payloadMemoryLength = info.payloadBytes == 0
+            ? 0
+            : ((static_cast<NSUInteger>(info.payloadBytes) + 15u) / 16u) * 16u;
         auto threadProduct = [](const std::array<std::uint32_t, 3>& size) {
             return static_cast<NSUInteger>(size[0]) *
                    static_cast<NSUInteger>(size[1]) *
