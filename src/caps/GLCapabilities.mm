@@ -1200,10 +1200,14 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     // geometry stages it has one active invocation, invocation 0 of a group
     // of the same size (the size is one value for the implementation): the
     // interpreter runs those stages one invocation at a time, and vertex
-    // functions have no SIMD-group lanes. Every supported feature works in
-    // every listed stage, quad operations included. With
-    // extensions::subgroupOperationsInEveryStage() false only the fragment
-    // and compute stages are listed. Features: extensions::kSubgroupFeatures.
+    // functions have no SIMD-group lanes. In the task and mesh stages
+    // (GL_EXT_mesh_shader, listed while those stages are available) it is the
+    // SIMD-group of the object or mesh function, which runs its work group as
+    // a kernel runs its threadgroup. Every supported feature works in every
+    // listed stage, quad operations included. With
+    // extensions::subgroupOperationsInEveryStage() false only the fragment,
+    // compute, task and mesh stages are listed. Features:
+    // extensions::kSubgroupFeatures.
     {
         bool subgroupAdvertised = false;
         for (const auto& gate : extensions::extensionAdvertisingSnapshot()) {
@@ -1222,6 +1226,9 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
             if (everyStage) {
                 stages |= GL_VERTEX_SHADER_BIT | GL_TESS_CONTROL_SHADER_BIT |
                           GL_TESS_EVALUATION_SHADER_BIT | GL_GEOMETRY_SHADER_BIT;
+            }
+            if (meshShaderStagesAvailable()) {
+                stages |= GL_TASK_SHADER_BIT_EXT | GL_MESH_SHADER_BIT_EXT;
             }
             integerLimits_[0x9532] = extensions::kSubgroupSize;                       // GL_SUBGROUP_SIZE_KHR
             integerLimits_[0x9533] = stages;                                          // GL_SUBGROUP_SUPPORTED_STAGES_KHR
