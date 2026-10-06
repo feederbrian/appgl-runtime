@@ -48159,6 +48159,11 @@ GLenum shaderStorageBlockLimitPnameForStage(GLenum stage) {
         case GL_TESS_CONTROL_SHADER: return GL_MAX_TESS_CONTROL_SHADER_STORAGE_BLOCKS;
         case GL_TESS_EVALUATION_SHADER: return GL_MAX_TESS_EVALUATION_SHADER_STORAGE_BLOCKS;
         case GL_COMPUTE_SHADER: return GL_MAX_COMPUTE_SHADER_STORAGE_BLOCKS;
+        // GL_EXT_mesh_shader adds the task and mesh stages to the per-stage
+        // limits of GL 4.6 sections 7.6.2 and 7.8. Their shader objects exist
+        // only while the stages are available, and so do these limits.
+        case GL_TASK_SHADER_EXT: return GL_MAX_TASK_SHADER_STORAGE_BLOCKS_EXT;
+        case GL_MESH_SHADER_EXT: return GL_MAX_MESH_SHADER_STORAGE_BLOCKS_EXT;
         default: return 0;
     }
 }
@@ -48171,6 +48176,8 @@ const char* shaderStageNameForLinkLimit(GLenum stage) {
         case GL_TESS_CONTROL_SHADER: return "tess-control";
         case GL_TESS_EVALUATION_SHADER: return "tess-evaluation";
         case GL_COMPUTE_SHADER: return "compute";
+        case GL_TASK_SHADER_EXT: return "task";
+        case GL_MESH_SHADER_EXT: return "mesh";
         default: return "unknown";
     }
 }
@@ -48251,6 +48258,9 @@ GLenum uniformBlockLimitPnameForStage(GLenum stage) {
         case GL_TESS_CONTROL_SHADER: return GL_MAX_TESS_CONTROL_UNIFORM_BLOCKS;
         case GL_TESS_EVALUATION_SHADER: return GL_MAX_TESS_EVALUATION_UNIFORM_BLOCKS;
         case GL_COMPUTE_SHADER: return GL_MAX_COMPUTE_UNIFORM_BLOCKS;
+        // GL_EXT_mesh_shader: see shaderStorageBlockLimitPnameForStage.
+        case GL_TASK_SHADER_EXT: return GL_MAX_TASK_UNIFORM_BLOCKS_EXT;
+        case GL_MESH_SHADER_EXT: return GL_MAX_MESH_UNIFORM_BLOCKS_EXT;
         default: return 0;
     }
 }
