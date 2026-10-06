@@ -2705,9 +2705,9 @@ bool GLContext::linkProgram(GLuint program) {
     // well, each with its reason, so that no program links that the
     // mesh-tasks draw path cannot draw: a separable program (program
     // pipelines do not take the task and mesh stages yet), a task or mesh
-    // shader loaded from a SPIR-V binary, and image uniforms, atomic counters
-    // or subroutines in any stage of such a program (the draw path binds none
-    // of them for it yet). Every other such program links below
+    // shader loaded from a SPIR-V binary, and atomic counters or subroutines
+    // in any stage of such a program (the draw path binds neither for it
+    // yet). Every other such program links below
     // (ProgramKind::MeshPipeline).
     if (taskStageShader != nullptr || meshStageShader != nullptr) {
         std::string meshLinkRefusal;
@@ -2752,10 +2752,7 @@ bool GLContext::linkProgram(GLuint program) {
                     break;
                 }
                 for (const auto& decl : unit->declaredUniforms) {
-                    if (isImageUniformType(decl.type)) {
-                        meshLinkRefusal = std::string("image uniforms in the ") + unitStage +
-                            " stage of a program with a mesh shader are not linked yet";
-                    } else if (decl.type == GL_UNSIGNED_INT_ATOMIC_COUNTER) {
+                    if (decl.type == GL_UNSIGNED_INT_ATOMIC_COUNTER) {
                         meshLinkRefusal = std::string("atomic counters in the ") + unitStage +
                             " stage of a program with a mesh shader are not linked yet";
                     }
@@ -10741,7 +10738,7 @@ bool GLContext::linkProgram(GLuint program) {
         auto compileFunction = [&](const char* stage, const std::string& msl,
                                    void*& function) -> bool {
             std::string error;
-            function = impl_->frameGraph->compileMSLFunction(msl, &error);
+            function = impl_->frameGraph->compileMeshStageMSLFunction(msl, &error);
             if (function != nullptr) {
                 return true;
             }

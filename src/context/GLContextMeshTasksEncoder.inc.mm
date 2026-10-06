@@ -166,8 +166,12 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
     // Each stage's textures, samplers, uniform blocks and storage blocks,
     // resolved one stage at a time: the task and mesh stages as the vertex
     // stage is (no implicit level of detail), the fragment stage as itself.
+    // Storage images are resolved with each stage's own Metal text and join
+    // the stage's textures; the images any stage reads or writes are kept
+    // for the draw's hazard tracking.
     appgl::MetalFrameGraph::MetalMeshTasksDrawInfo info;
     thread_local TranslatedDrawInfo stageScratch;
+    std::vector<GLuint> writtenImageTextureNames;
     auto resolveStage =
         [&](const ShaderReflection* reflection, const std::string* msl,
             bool fragmentStage,
@@ -188,6 +192,13 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
             impl_->resolveSamplerBindings(program, stageScratch);
             impl_->resolveUBOBindings(program, stageScratch);
             impl_->resolveSSBOBindings(program, stageScratch);
+            impl_->resolveImageBindings(program, stageScratch,
+                                        fragmentStage ? nullptr : msl,
+                                        fragmentStage ? msl : nullptr);
+            writtenImageTextureNames.insert(
+                writtenImageTextureNames.end(),
+                stageScratch.writtenImageTextureNames.begin(),
+                stageScratch.writtenImageTextureNames.end());
             if (fragmentStage) {
                 markDefaultFramebufferFboColorSampleYFlip(
                     stageScratch, impl_->objects.get(), drawFboName);
@@ -278,6 +289,12 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
         return refuse("no-render-target",
                       "a deferred clear of the draw framebuffer was not written");
     }
+    // An image a stage writes takes its pending clear before the draw, and
+    // its CPU copies are dropped, as before every translated draw.
+    for (GLuint texName : writtenImageTextureNames) {
+        impl_->prepareLazyFboCanonicalClearForTextureGpuWrite(
+            texName, "mesh-tasks-draw-storage-image-write");
+    }
 
     if (!impl_->frameGraph->encodeMetalMeshTasksDraw(info)) {
         return refuse(info.refusal != nullptr ? info.refusal : "pipeline-refused",
@@ -304,6 +321,12 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
                      block.glBufferName, kProducerShaderStorageWrite});
             }
         }
+    }
+    for (GLuint texName : writtenImageTextureNames) {
+        producerWrites.push_back(
+            {GLContext::Impl::GpuResourceAccess::Kind::Texture, texName,
+             kProducerStorageImageWrite});
+        impl_->appendTextureBufferImageBackingWrite(producerWrites, texName);
     }
     impl_->markGpuResourceWrites(producerWrites);
     if (drawFboName == 0) {

@@ -6089,6 +6089,8 @@ const char* shaderStageName(GLenum stage) {
         case GL_TESS_CONTROL_SHADER:    return "tess-control";
         case GL_TESS_EVALUATION_SHADER: return "tess-evaluation";
         case GL_COMPUTE_SHADER:         return "compute";
+        case GL_TASK_SHADER_EXT:        return "task";
+        case GL_MESH_SHADER_EXT:        return "mesh";
         default:                        return "unknown";
     }
 }
@@ -6101,6 +6103,10 @@ GLenum imageUniformLimitPnameForShaderStage(GLenum stage) {
         case GL_TESS_CONTROL_SHADER:    return GL_MAX_TESS_CONTROL_IMAGE_UNIFORMS;
         case GL_TESS_EVALUATION_SHADER: return GL_MAX_TESS_EVALUATION_IMAGE_UNIFORMS;
         case GL_COMPUTE_SHADER:         return GL_MAX_COMPUTE_IMAGE_UNIFORMS;
+        // GL_EXT_mesh_shader 11.1.3.7: the task and mesh stages' own limits
+        // (answered while those stages are available).
+        case GL_TASK_SHADER_EXT:        return GL_MAX_TASK_IMAGE_UNIFORMS_EXT;
+        case GL_MESH_SHADER_EXT:        return GL_MAX_MESH_IMAGE_UNIFORMS_EXT;
         default:                        return 0;
     }
 }
@@ -6113,6 +6119,8 @@ const char* imageUniformLimitNameForShaderStage(GLenum stage) {
         case GL_TESS_CONTROL_SHADER:    return "GL_MAX_TESS_CONTROL_IMAGE_UNIFORMS";
         case GL_TESS_EVALUATION_SHADER: return "GL_MAX_TESS_EVALUATION_IMAGE_UNIFORMS";
         case GL_COMPUTE_SHADER:         return "GL_MAX_COMPUTE_IMAGE_UNIFORMS";
+        case GL_TASK_SHADER_EXT:        return "GL_MAX_TASK_IMAGE_UNIFORMS_EXT";
+        case GL_MESH_SHADER_EXT:        return "GL_MAX_MESH_IMAGE_UNIFORMS_EXT";
         default:                        return "GL_MAX_IMAGE_UNIFORMS";
     }
 }
@@ -24032,9 +24040,15 @@ struct GLContext::Impl {
     // [[texture(N)]] in the matching stage. Without this, vertex/
     // fragment storage images get a nil texture slot and imageLoad
     // returns zeros.
+    // A stage whose Metal text is not the program's vertex or fragment text
+    // (the object and mesh functions of a mesh pipeline, resolved one stage
+    // at a time) names its own text: the image-atomic and multisample
+    // companions are found in the function that declares them.
     void resolveImageBindings(
         GLProgramObject& program,
-        TranslatedDrawInfo& info)
+        TranslatedDrawInfo& info,
+        const std::string* vertexStageMSL = nullptr,
+        const std::string* fragmentStageMSL = nullptr)
     {
         const std::size_t vertexImageCount = info.vertexReflection != nullptr
             ? info.vertexReflection->storageImages.size()
@@ -24362,8 +24376,12 @@ struct GLContext::Impl {
                 }
             }
         };
-        resolveStage("VS", 0, info.vertexReflection, program.vertexMSL, info.vertexTextures);
-        resolveStage("FS", 4, info.fragmentReflection, program.fragmentMSL, info.fragmentTextures);
+        resolveStage("VS", 0, info.vertexReflection,
+                     vertexStageMSL != nullptr ? *vertexStageMSL : program.vertexMSL,
+                     info.vertexTextures);
+        resolveStage("FS", 4, info.fragmentReflection,
+                     fragmentStageMSL != nullptr ? *fragmentStageMSL : program.fragmentMSL,
+                     info.fragmentTextures);
     }
 
     bool bufferUsesSparseStorage(GLuint name) const {

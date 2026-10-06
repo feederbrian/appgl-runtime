@@ -26267,6 +26267,55 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         return true;
     }
 
+    // GL_EXT_mesh_shader: compileMSLFunction for the functions of mesh
+    // pipelines. A function whose text declares a function constant is taken
+    // with newFunctionWithName:constantValues: and no values, as
+    // encodeTranslatedDraw takes its functions: Metal builds no pipeline from
+    // such a function taken with newFunctionWithName: alone. The shader then
+    // takes each constant's default (the translator's constants test
+    // is_function_constant_defined).
+    void* compileMeshStageMSLFunction(const std::string& msl, std::string* outError) {
+        if (msl.find("[[function_constant(") == std::string::npos) {
+            return compileMSLFunction(msl, outError);
+        }
+        if (device == nil) {
+            if (outError) *outError = "no device";
+            return nullptr;
+        }
+        NSError* libError = nil;
+        MTLCompileOptions* mslOptions = appglMslCompileOptions(msl);
+        ScopedOwnedObjCObject mslOptionsRelease(mslOptions);
+        id<MTLLibrary> lib = [device newLibraryWithSource:
+            [NSString stringWithUTF8String:msl.c_str()]
+            options:mslOptions error:&libError];
+        if (lib == nil) {
+            if (outError) {
+                *outError = libError.localizedDescription.UTF8String
+                    ? libError.localizedDescription.UTF8String : "newLibraryWithSource failed";
+            }
+            return nullptr;
+        }
+        ScopedOwnedObjCObject libRelease(lib);
+        MTLFunctionConstantValues* noConstants = [[MTLFunctionConstantValues alloc] init];
+        ScopedOwnedObjCObject noConstantsRelease(noConstants);
+        NSError* functionError = nil;
+        id<MTLFunction> fn = [lib newFunctionWithName:@"main0"
+                                       constantValues:noConstants
+                                                error:&functionError];
+        if (fn == nil) {
+            if (outError) {
+                *outError = functionError != nil &&
+                        functionError.localizedDescription.UTF8String != nullptr
+                    ? functionError.localizedDescription.UTF8String
+                    : "newFunctionWithName(main0, constantValues) failed";
+            }
+            return nullptr;
+        }
+        void* retained = (void*)CFBridgingRetain(fn);
+        releaseOwnedObjCObject(fn);
+        return retained;
+    }
+
     // Sprint 3 [metal-mesh-GS]: compile MSL → retained MTLFunction.
     // Mesh render PSOs are FBO-format-keyed so the PSO build itself
     // happens at draw time, but the source-to-AIR compile is stable
@@ -35860,6 +35909,13 @@ void* MetalFrameGraph::buildComputePipelineState(const std::string& msl, std::st
                                                   void* stageInputOutputDescriptor) {
     @autoreleasepool {
         return impl_->buildComputePipelineState(msl, outError, outFunction, stageInputOutputDescriptor);
+    }
+}
+
+void* MetalFrameGraph::compileMeshStageMSLFunction(const std::string& msl,
+                                                   std::string* outError) {
+    @autoreleasepool {
+        return impl_->compileMeshStageMSLFunction(msl, outError);
     }
 }
 

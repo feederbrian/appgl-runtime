@@ -1693,6 +1693,13 @@ public:
                                std::size_t uniformLength,
                                std::uint8_t* outBytes);
 
+    // GL_EXT_mesh_shader: compileMSLFunction for the task, mesh and fragment
+    // functions of mesh pipelines. A function whose text declares a function
+    // constant (the translator emits one for 2D image atomics) is taken
+    // specialized with no constant values, so that a render pipeline can be
+    // built from it; each constant then takes its default.
+    void* compileMeshStageMSLFunction(const std::string& msl, std::string* outError);
+
     // Sprint 3 [metal-mesh-GS]: compile MSL source into a retained
     // id<MTLFunction> (no pipeline state). Used for the mesh-shader
     // path where the render PSO build is FBO-format-keyed and

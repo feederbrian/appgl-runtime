@@ -13285,7 +13285,9 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                     nextArgBufStorageImageSlot += std::max<std::uint32_t>(
                         entry.arraySize, 1u);
                     if (isGraphicsStage ||
-                        execModel == spv::ExecutionModelGLCompute) {
+                        execModel == spv::ExecutionModelGLCompute ||
+                        execModel == spv::ExecutionModelTaskEXT ||
+                        execModel == spv::ExecutionModelMeshEXT) {
                         storageImageAccessFixups.push_back({
                             binding.msl_texture, true,
                             entry.nonWritable, entry.nonReadable});
@@ -13328,7 +13330,9 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                         bindings.storageImageAtomicBufferBase + static_cast<std::uint32_t>(i);
                     unifiedNextTextureSlot += 1;
                     if (isGraphicsStage ||
-                        execModel == spv::ExecutionModelGLCompute) {
+                        execModel == spv::ExecutionModelGLCompute ||
+                        execModel == spv::ExecutionModelTaskEXT ||
+                        execModel == spv::ExecutionModelMeshEXT) {
                         storageImageAccessFixups.push_back({
                             binding.msl_texture, false,
                             entry.nonWritable, entry.nonReadable});
@@ -13576,8 +13580,11 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         // direct Metal pipelines need the precise access qualifier:
         // graphics image-read paths otherwise return zero, and compute
         // shaders with many readonly images can exceed writable-texture
-        // limits before dispatch.
-        if ((isGraphicsStage || execModel == spv::ExecutionModelGLCompute) &&
+        // limits before dispatch. Object and mesh functions declare their
+        // storage images the same way.
+        if ((isGraphicsStage || execModel == spv::ExecutionModelGLCompute ||
+             execModel == spv::ExecutionModelTaskEXT ||
+             execModel == spv::ExecutionModelMeshEXT) &&
             !storageImageAccessFixups.empty()) {
             auto accessChar = [](char ch) {
                 return (ch >= 'a' && ch <= 'z') ||
