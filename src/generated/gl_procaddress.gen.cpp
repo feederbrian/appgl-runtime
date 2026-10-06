@@ -1213,6 +1213,10 @@ void APIENTRY glGetMultiTexLevelParameterfvEXT(GLenum texunit, GLenum target, GL
 void APIENTRY glGetMultiTexLevelParameterivEXT(GLenum texunit, GLenum target, GLint level, GLenum pname, GLint *params);
 }  // extern "C"
 
+namespace appgl::extensions {
+bool meshShaderStagesRequested();
+}  // namespace appgl::extensions
+
 namespace {
 
 struct ProcEntry {
@@ -3083,6 +3087,22 @@ const ProcEntry kProcTable[] = {
 
 constexpr std::size_t kProcTableSize = sizeof(kProcTable) / sizeof(kProcTable[0]);  // sizeof-based size is still a constant expression.
 
+// Commands resolved only while the launch switch of the feature that
+// owns them is on; while it is off appglGetProcAddress resolves them
+// to null, as names the library does not know.
+struct SwitchedProcEntry {
+    const char* name;
+    AppGLProc proc;
+    bool (*switchOn)();
+};
+
+const SwitchedProcEntry kSwitchedProcTable[] = {
+    {"glDrawMeshTasksEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksEXT), &appgl::extensions::meshShaderStagesRequested},
+    {"glDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},
+    {"glMultiDrawMeshTasksIndirectCountEXT", reinterpret_cast<AppGLProc>(&::glMultiDrawMeshTasksIndirectCountEXT), &appgl::extensions::meshShaderStagesRequested},
+    {"glMultiDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glMultiDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},
+};
+
 }  // namespace
 
 extern "C" AppGLProc appglGetProcAddress(const char* name) {
@@ -3101,6 +3121,11 @@ extern "C" AppGLProc appglGetProcAddress(const char* name) {
             hi = mid;
         } else {
             lo = mid + 1;
+        }
+    }
+    for (const SwitchedProcEntry& entry : kSwitchedProcTable) {
+        if (std::strcmp(name, entry.name) == 0) {
+            return entry.switchOn() ? entry.proc : nullptr;
         }
     }
     return nullptr;

@@ -1111,6 +1111,19 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
         coverage.markImplemented(id, "GL 4.6 entry point.");
     }
 
+    // GL_EXT_mesh_shader drawing commands. appglGetProcAddress resolves them
+    // only while the task and mesh stages are switched on at launch
+    // (extensions::meshShaderStagesRequested).
+    dispatch.glDrawMeshTasksEXT = &impl::glDrawMeshTasksEXT;
+    dispatch.glDrawMeshTasksIndirectEXT = &impl::glDrawMeshTasksIndirectEXT;
+    dispatch.glMultiDrawMeshTasksIndirectEXT = &impl::glMultiDrawMeshTasksIndirectEXT;
+    dispatch.glMultiDrawMeshTasksIndirectCountEXT = &impl::glMultiDrawMeshTasksIndirectCountEXT;
+    for (auto id : {FunctionId::glDrawMeshTasksEXT, FunctionId::glDrawMeshTasksIndirectEXT,
+                    FunctionId::glMultiDrawMeshTasksIndirectEXT,
+                    FunctionId::glMultiDrawMeshTasksIndirectCountEXT}) {
+        coverage.markImplemented(id, "GL_EXT_mesh_shader drawing command.");
+    }
+
     // Phase A Group 8: wire the remaining <=3.3 entry points so the dispatch
     // table has no unimplementedReturn<> fallback for any manifest function in
     // the promotion-gate window. Queries are live; everything else ships as a

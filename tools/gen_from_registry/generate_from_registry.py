@@ -943,6 +943,48 @@ EXTRA_EXTENSION_COMMANDS = [
     ),
 ]
 
+# Commands of an extension the runtime exposes only while a launch switch is on.
+# Each one is generated like an EXTRA_EXTENSION_COMMANDS entry (dispatch slot,
+# extern "C" entry point, FunctionId, public prototype), and appglGetProcAddress
+# resolves it only while its switch function returns true: while the switch is
+# off the name resolves to null, as a name the library does not know. Each entry
+# is (name, return_type, args_decl, introduced_version, switch function), the
+# switch function being a C++ function of the runtime that returns bool, given
+# as (namespace, name).
+SWITCHED_EXTENSION_COMMANDS = [
+    # GL_EXT_mesh_shader drawing commands (EXT_mesh_shader section X.6),
+    # behind the launch switch of the task and mesh stages
+    # (src/extensions/ExtensionAdvertising.h).
+    (
+        "glDrawMeshTasksEXT",
+        "void",
+        "GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z",
+        "GL_EXT_mesh_shader",
+        ("appgl::extensions", "meshShaderStagesRequested"),
+    ),
+    (
+        "glDrawMeshTasksIndirectEXT",
+        "void",
+        "GLintptr indirect",
+        "GL_EXT_mesh_shader",
+        ("appgl::extensions", "meshShaderStagesRequested"),
+    ),
+    (
+        "glMultiDrawMeshTasksIndirectEXT",
+        "void",
+        "GLintptr indirect, GLsizei drawcount, GLsizei stride",
+        "GL_EXT_mesh_shader",
+        ("appgl::extensions", "meshShaderStagesRequested"),
+    ),
+    (
+        "glMultiDrawMeshTasksIndirectCountEXT",
+        "void",
+        "GLintptr indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride",
+        "GL_EXT_mesh_shader",
+        ("appgl::extensions", "meshShaderStagesRequested"),
+    ),
+]
+
 EXTRA_EXTENSION_ENUMS = [
     ("GL_SPARSE_STORAGE_BIT_ARB", "0x0400"),
     ("GL_SPARSE_BUFFER_PAGE_SIZE_ARB", "0x82F8"),
@@ -1702,6 +1744,14 @@ def parse_registry() -> tuple[
             continue
         commands.append(make_manual_command_signature(name, return_type, args_decl, introduced_version))
         command_names.add(name)
+    for name, return_type, args_decl, introduced_version, _switch in SWITCHED_EXTENSION_COMMANDS:
+        if name in command_names:
+            raise RuntimeError(
+                f"Switched command {name} is already generated as an ordinary command; "
+                f"it would resolve whatever its switch says."
+            )
+        commands.append(make_manual_command_signature(name, return_type, args_decl, introduced_version))
+        command_names.add(name)
 
     core_names = set(ordered_commands.keys())
     fixed_function_names = all_feature_commands - core_names
@@ -2447,6 +2497,10 @@ def generate_proc_address_cpp(
         all_names.add(entry["name"])
     for name, _ret, _args in MANUAL_EXTENSION_COMMANDS:
         all_names.add(name)
+    # A switched command is looked up in a table of its own, consulted only
+    # while its switch is on (SWITCHED_EXTENSION_COMMANDS).
+    switched = sorted(SWITCHED_EXTENSION_COMMANDS, key=lambda entry: entry[0])
+    all_names.difference_update(entry[0] for entry in switched)
     sorted_names = sorted(all_names)
 
     lines = [
@@ -2474,10 +2528,18 @@ def generate_proc_address_cpp(
         )
     for name, ret, args in MANUAL_EXTENSION_COMMANDS:
         lines.append(f'{ret} APIENTRY {name}({args});')
+    lines.extend(["}  // extern \"C\"", ""])
+    for namespace, function in sorted({entry[4] for entry in switched}):
+        lines.extend(
+            [
+                f"namespace {namespace} {{",
+                f"bool {function}();",
+                f"}}  // namespace {namespace}",
+                "",
+            ]
+        )
     lines.extend(
         [
-            "}  // extern \"C\"",
-            "",
             "namespace {",
             "",
             "struct ProcEntry {",
@@ -2503,6 +2565,30 @@ def generate_proc_address_cpp(
             "",
             "constexpr std::size_t kProcTableSize = sizeof(kProcTable) / sizeof(kProcTable[0]);  // sizeof-based size is still a constant expression.",
             "",
+        ]
+    )
+    if switched:
+        lines.extend(
+            [
+                "// Commands resolved only while the launch switch of the feature that",
+                "// owns them is on; while it is off appglGetProcAddress resolves them",
+                "// to null, as names the library does not know.",
+                "struct SwitchedProcEntry {",
+                "    const char* name;",
+                "    AppGLProc proc;",
+                "    bool (*switchOn)();",
+                "};",
+                "",
+                "const SwitchedProcEntry kSwitchedProcTable[] = {",
+            ]
+        )
+        for name, _ret, _args, _version, (namespace, function) in switched:
+            lines.append(
+                f'    {{"{name}", reinterpret_cast<AppGLProc>(&::{name}), &{namespace}::{function}}},'
+            )
+        lines.extend(["};", ""])
+    lines.extend(
+        [
             "}  // namespace",
             "",
             'extern "C" AppGLProc appglGetProcAddress(const char* name) {',
@@ -2523,11 +2609,19 @@ def generate_proc_address_cpp(
             "            lo = mid + 1;",
             "        }",
             "    }",
-            "    return nullptr;",
-            "}",
-            "",
         ]
     )
+    if switched:
+        lines.extend(
+            [
+                "    for (const SwitchedProcEntry& entry : kSwitchedProcTable) {",
+                "        if (std::strcmp(name, entry.name) == 0) {",
+                "            return entry.switchOn() ? entry.proc : nullptr;",
+                "        }",
+                "    }",
+            ]
+        )
+    lines.extend(["    return nullptr;", "}", ""])
     return "\n".join(lines)
 
 

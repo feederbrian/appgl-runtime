@@ -675,6 +675,30 @@ public:
     // GL 4.6 — Indirect count draws, SPIR-V specialization, polygon offset clamp.
     bool multiDrawArraysIndirectCount(GLenum mode, const void* indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride);
     bool multiDrawElementsIndirectCount(GLenum mode, GLenum type, const void* indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride);
+
+    // GL_EXT_mesh_shader drawing commands (EXT_mesh_shader section X.6). Each
+    // checks the errors the extension lists, then the draw-time state every
+    // draw checks, reads indirect records and the draw count on the CPU, and
+    // draws the current program once per record that has work groups
+    // (encodeMeshTasksDraw). False when an error was generated.
+    struct MeshTasksDrawCall;
+    bool drawMeshTasks(GLuint numGroupsX, GLuint numGroupsY, GLuint numGroupsZ);
+    bool drawMeshTasksIndirect(GLintptr indirect);
+    bool multiDrawMeshTasksIndirect(GLintptr indirect, GLsizei drawcount, GLsizei stride,
+                                    const char* command = "glMultiDrawMeshTasksIndirectEXT");
+    bool multiDrawMeshTasksIndirectCount(GLintptr indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride);
+    // The current program when it is linked as a mesh pipeline program
+    // (GLProgramObject::isMeshPipelineProgram()); nullptr otherwise and
+    // whenever the task and mesh stages are unavailable.
+    GLProgramObject* currentMeshPipelineProgram();
+    // After a command's own errors: the draw framebuffer, the sampler types,
+    // conditional rendering and the query scope, then one encodeMeshTasksDraw
+    // for each record that has work groups.
+    bool drawMeshTasksRecords(GLProgramObject& program, const MeshTasksDrawCall* records, std::size_t count);
+    // True, with one stderr line, when a classic drawing command finds a mesh
+    // pipeline program current: such a program has no vertex stage, and the
+    // command draws nothing (GL 4.6 section 7.3: results undefined, no error).
+    bool classicDrawRefusedForMeshPipeline(const char* command);
     // Common validation for the two IndirectCount entries — checks
     // drawcount alignment, PARAMETER_BUFFER binding, and buffer-size
     // bounds. Returns false (with pushError) on any violation.

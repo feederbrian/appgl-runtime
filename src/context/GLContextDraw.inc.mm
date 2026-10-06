@@ -29,6 +29,9 @@
 #elif defined(APPGL_GLCONTEXT_DRAW_MESH_TASKS_ENCODER)
 #include "GLContextMeshTasksEncoder.inc.mm"
 
+#elif defined(APPGL_GLCONTEXT_DRAW_MESH_TASKS_COMMANDS)
+#include "GLContextDrawMeshTasks.inc.mm"
+
 #else
 #error "GLContextDraw.inc.mm included without a draw section selector"
 #endif

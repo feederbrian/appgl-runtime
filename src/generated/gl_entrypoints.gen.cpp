@@ -6422,3 +6422,39 @@ extern "C" void APIENTRY glGetnUniformui64vARB(GLuint program, GLint location, G
     }
     appgl::unimplementedReturn<void>(appgl::FunctionId::glGetnUniformui64vARB, "glGetnUniformui64vARB");
 }
+
+extern "C" void APIENTRY glDrawMeshTasksEXT(GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawMeshTasksEXT, "glDrawMeshTasksEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glDrawMeshTasksEXT) {
+        fn(num_groups_x, num_groups_y, num_groups_z);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glDrawMeshTasksEXT, "glDrawMeshTasksEXT");
+}
+
+extern "C" void APIENTRY glDrawMeshTasksIndirectEXT(GLintptr indirect) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDrawMeshTasksIndirectEXT, "glDrawMeshTasksIndirectEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glDrawMeshTasksIndirectEXT) {
+        fn(indirect);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glDrawMeshTasksIndirectEXT, "glDrawMeshTasksIndirectEXT");
+}
+
+extern "C" void APIENTRY glMultiDrawMeshTasksIndirectEXT(GLintptr indirect, GLsizei drawcount, GLsizei stride) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawMeshTasksIndirectEXT, "glMultiDrawMeshTasksIndirectEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glMultiDrawMeshTasksIndirectEXT) {
+        fn(indirect, drawcount, stride);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glMultiDrawMeshTasksIndirectEXT, "glMultiDrawMeshTasksIndirectEXT");
+}
+
+extern "C" void APIENTRY glMultiDrawMeshTasksIndirectCountEXT(GLintptr indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMultiDrawMeshTasksIndirectCountEXT, "glMultiDrawMeshTasksIndirectCountEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glMultiDrawMeshTasksIndirectCountEXT) {
+        fn(indirect, drawcount, maxdrawcount, stride);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glMultiDrawMeshTasksIndirectCountEXT, "glMultiDrawMeshTasksIndirectCountEXT");
+}

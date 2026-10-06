@@ -724,6 +724,10 @@ struct GLDispatchTable {
     PFNGLGETUNIFORMUI64VARBPROC glGetUniformui64vARB = nullptr;
     PFNGLGETNUNIFORMI64VARBPROC glGetnUniformi64vARB = nullptr;
     PFNGLGETNUNIFORMUI64VARBPROC glGetnUniformui64vARB = nullptr;
+    PFNGLDRAWMESHTASKSEXTPROC glDrawMeshTasksEXT = nullptr;
+    PFNGLDRAWMESHTASKSINDIRECTEXTPROC glDrawMeshTasksIndirectEXT = nullptr;
+    PFNGLMULTIDRAWMESHTASKSINDIRECTEXTPROC glMultiDrawMeshTasksIndirectEXT = nullptr;
+    PFNGLMULTIDRAWMESHTASKSINDIRECTCOUNTEXTPROC glMultiDrawMeshTasksIndirectCountEXT = nullptr;
 };
 
 }  // namespace appgl

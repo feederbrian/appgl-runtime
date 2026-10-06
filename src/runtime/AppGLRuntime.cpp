@@ -13439,6 +13439,38 @@ void APIENTRY glPolygonOffsetClamp(GLfloat factor, GLfloat units, GLfloat clamp)
     markStateFunction(FunctionId::glPolygonOffsetClamp, "PolygonOffsetClamp extends PolygonOffset with clamp.");
 }
 
+// ---------------------------------------------------------------------------
+// GL_EXT_mesh_shader drawing commands (4 functions)
+// ---------------------------------------------------------------------------
+
+void APIENTRY glDrawMeshTasksEXT(GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z) {
+    auto* ctx = requireCurrentContext("glDrawMeshTasksEXT");
+    if (!ctx) return;
+    if (!ctx->drawMeshTasks(num_groups_x, num_groups_y, num_groups_z)) return;
+    markDrawFunction(FunctionId::glDrawMeshTasksEXT, "DrawMeshTasksEXT draws the current mesh pipeline program.");
+}
+void APIENTRY glDrawMeshTasksIndirectEXT(GLintptr indirect) {
+    auto* ctx = requireCurrentContext("glDrawMeshTasksIndirectEXT");
+    if (!ctx) return;
+    if (!ctx->drawMeshTasksIndirect(indirect)) return;
+    markDrawFunction(FunctionId::glDrawMeshTasksIndirectEXT, "DrawMeshTasksIndirectEXT reads its record on the CPU.");
+}
+void APIENTRY glMultiDrawMeshTasksIndirectEXT(GLintptr indirect, GLsizei drawcount, GLsizei stride) {
+    auto* ctx = requireCurrentContext("glMultiDrawMeshTasksIndirectEXT");
+    if (!ctx) return;
+    if (!ctx->multiDrawMeshTasksIndirect(indirect, drawcount, stride)) return;
+    markDrawFunction(FunctionId::glMultiDrawMeshTasksIndirectEXT,
+                     "MultiDrawMeshTasksIndirectEXT draws one record at a time.");
+}
+void APIENTRY glMultiDrawMeshTasksIndirectCountEXT(GLintptr indirect, GLintptr drawcount,
+                                                   GLsizei maxdrawcount, GLsizei stride) {
+    auto* ctx = requireCurrentContext("glMultiDrawMeshTasksIndirectCountEXT");
+    if (!ctx) return;
+    if (!ctx->multiDrawMeshTasksIndirectCount(indirect, drawcount, maxdrawcount, stride)) return;
+    markDrawFunction(FunctionId::glMultiDrawMeshTasksIndirectCountEXT,
+                     "MultiDrawMeshTasksIndirectCountEXT reads its draw count on the CPU.");
+}
+
 }  // namespace impl
 
 }  // namespace appgl

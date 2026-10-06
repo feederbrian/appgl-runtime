@@ -723,6 +723,10 @@ enum class FunctionId : std::size_t {
     glGetUniformui64vARB,
     glGetnUniformi64vARB,
     glGetnUniformui64vARB,
+    glDrawMeshTasksEXT,
+    glDrawMeshTasksIndirectEXT,
+    glMultiDrawMeshTasksIndirectEXT,
+    glMultiDrawMeshTasksIndirectCountEXT,
     Count,
 };
 
@@ -1452,6 +1456,10 @@ inline constexpr GLFunctionMetadata kGLFunctionMetadata[] = {
     {FunctionId::glGetUniformui64vARB, "glGetUniformui64vARB", "shaders and programs", "GL_ARB_gpu_shader_int64"},
     {FunctionId::glGetnUniformi64vARB, "glGetnUniformi64vARB", "shaders and programs", "GL_ARB_gpu_shader_int64"},
     {FunctionId::glGetnUniformui64vARB, "glGetnUniformui64vARB", "shaders and programs", "GL_ARB_gpu_shader_int64"},
+    {FunctionId::glDrawMeshTasksEXT, "glDrawMeshTasksEXT", "vertex input and drawing", "GL_EXT_mesh_shader"},
+    {FunctionId::glDrawMeshTasksIndirectEXT, "glDrawMeshTasksIndirectEXT", "vertex input and drawing", "GL_EXT_mesh_shader"},
+    {FunctionId::glMultiDrawMeshTasksIndirectEXT, "glMultiDrawMeshTasksIndirectEXT", "vertex input and drawing", "GL_EXT_mesh_shader"},
+    {FunctionId::glMultiDrawMeshTasksIndirectCountEXT, "glMultiDrawMeshTasksIndirectCountEXT", "vertex input and drawing", "GL_EXT_mesh_shader"},
 };
 
 inline constexpr std::size_t kGLFunctionCount = static_cast<std::size_t>(FunctionId::Count);

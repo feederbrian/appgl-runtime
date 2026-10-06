@@ -39,6 +39,9 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
     if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;
     }
+    if (classicDrawRefusedForMeshPipeline("glDrawArrays")) {
+        return true;
+    }
     impl_->noteDrawInQueryScope();
     auto programUsesCompatVertexInput = [](const GLProgramObject* program) {
         if (program == nullptr || !program->linked ||
@@ -3368,6 +3371,9 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
     }
     // GL 4.6 §2.3.3 — conditional render predicate.
     if (impl_->shouldSkipDrawForConditionalRender()) {
+        return true;
+    }
+    if (classicDrawRefusedForMeshPipeline("glDrawArraysInstanced")) {
         return true;
     }
     impl_->noteDrawInQueryScope();

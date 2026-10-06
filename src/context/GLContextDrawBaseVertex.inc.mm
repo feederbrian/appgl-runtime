@@ -274,6 +274,9 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
     if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;
     }
+    if (classicDrawRefusedForMeshPipeline("glDrawElementsBaseVertex")) {
+        return true;
+    }
     impl_->noteDrawInQueryScope();
     if (isTransformFeedbackActive()) {
         return drawElementsInstancedBaseVertex(
@@ -966,6 +969,9 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
     }
     // GL 4.6 §2.3.3 — conditional render predicate.
     if (impl_->shouldSkipDrawForConditionalRender()) {
+        return true;
+    }
+    if (classicDrawRefusedForMeshPipeline("glDrawElementsInstancedBaseVertex")) {
         return true;
     }
     impl_->noteDrawInQueryScope();

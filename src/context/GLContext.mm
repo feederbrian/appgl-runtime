@@ -59657,6 +59657,14 @@ GLint getResourceProperty(const GLProgramResourceEntry& entry, GLenum prop) {
 #undef APPGL_GLCONTEXT_DRAW_MESH_TASKS_ENCODER
 
 // ---------------------------------------------------------------------------
+// GL_EXT_mesh_shader: the drawing commands
+// ---------------------------------------------------------------------------
+
+#define APPGL_GLCONTEXT_DRAW_MESH_TASKS_COMMANDS
+#include "GLContextDraw.inc.mm"
+#undef APPGL_GLCONTEXT_DRAW_MESH_TASKS_COMMANDS
+
+// ---------------------------------------------------------------------------
 // GL 4.3 — Buffer Clear
 // ---------------------------------------------------------------------------
 

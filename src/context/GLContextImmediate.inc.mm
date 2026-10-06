@@ -1926,6 +1926,10 @@ bool GLContext::bitmapMaskCompat(GLsizei width,
         advanceRasterPosition();
         return true;
     }
+    if (classicDrawRefusedForMeshPipeline("glBitmap")) {
+        advanceRasterPosition();
+        return true;
+    }
     impl_->noteDrawInQueryScope();
 
     std::vector<std::uint8_t> mappedRGBA(
@@ -2298,6 +2302,9 @@ bool GLContext::drawPixelsCompat(GLsizei width,
     }
     // NV_conditional_render: a false condition discards this operation.
     if (impl_->shouldSkipDrawForConditionalRender()) {
+        return true;
+    }
+    if (classicDrawRefusedForMeshPipeline("glDrawPixels")) {
         return true;
     }
     impl_->noteDrawInQueryScope();
@@ -4422,6 +4429,9 @@ bool GLContext::copyPixelsCompat(GLint x,
     if (impl_->shouldSkipDrawForConditionalRender()) {
         return true;
     }
+    if (classicDrawRefusedForMeshPipeline("glCopyPixels")) {
+        return true;
+    }
     impl_->noteDrawInQueryScope();
     const GLfloat zoomX = impl_->fixedFunctionPixelZoomX;
     const GLfloat zoomY = impl_->fixedFunctionPixelZoomY;
@@ -6000,6 +6010,15 @@ void GLContext::endImmediate() {
     // glBegin/glEnd read 0 and a conditional render keyed on it discarded the
     // dependent draw. glRect arrives here through emitRect -> endImmediate.
     if (impl_->shouldSkipDrawForConditionalRender()) {
+        impl_->immediate.vertices.clear();
+        impl_->immediate.materialSnapshots.clear();
+        impl_->immediate.captureGenericAttribSnapshots = false;
+        impl_->immediate.genericAttribSnapshots.clear();
+        impl_->immediate.normalSnapshots.clear();
+        impl_->immediate.edgeFlags.clear();
+        return;
+    }
+    if (classicDrawRefusedForMeshPipeline("glEnd")) {
         impl_->immediate.vertices.clear();
         impl_->immediate.materialSnapshots.clear();
         impl_->immediate.captureGenericAttribSnapshots = false;
