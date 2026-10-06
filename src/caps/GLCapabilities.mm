@@ -1518,10 +1518,11 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     //    the 128 mesh output components reported (as for the vertex stage).
     // A mesh shader selects the layer of a layered framebuffer per primitive
     // as a geometry shader does, so MAX_MESH_OUTPUT_LAYERS is
-    // MAX_FRAMEBUFFER_LAYERS. Multiview is not wired for the mesh stage:
-    // MAX_MESH_MULTIVIEW_VIEW_COUNT is 1, which the extension defines as
-    // "mesh shader does not support multiview". Outputs are kept per vertex
-    // and per primitive without padding, so both output granularities are 1.
+    // MAX_FRAMEBUFFER_LAYERS. A mesh draw into a multiview framebuffer is
+    // drawn once per view, so MAX_MESH_MULTIVIEW_VIEW_COUNT is the number of
+    // views such a framebuffer holds (MAX_VIEWS_OVR). Outputs are kept per
+    // vertex and per primitive without padding, so both output granularities
+    // are 1.
     // The preferred work group size is one SIMD-group of 32 invocations, and
     // outputs written at the invocation's own index and with no unused
     // entries are preferred, which is how the outputs are copied out.
@@ -1572,7 +1573,7 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
         integerLimits_[GL_MAX_MESH_OUTPUT_COMPONENTS_EXT] = 128;
         integerLimits_[GL_MAX_MESH_OUTPUT_LAYERS_EXT] =
             integerLimits_[GL_MAX_FRAMEBUFFER_LAYERS];
-        integerLimits_[GL_MAX_MESH_MULTIVIEW_VIEW_COUNT_EXT] = 1;
+        integerLimits_[GL_MAX_MESH_MULTIVIEW_VIEW_COUNT_EXT] = 2;
         integerLimits_[GL_MESH_OUTPUT_PER_VERTEX_GRANULARITY_EXT] = 1;
         integerLimits_[GL_MESH_OUTPUT_PER_PRIMITIVE_GRANULARITY_EXT] = 1;
         integerLimits_[GL_MAX_PREFERRED_TASK_WORK_GROUP_INVOCATIONS_EXT] = 32;
