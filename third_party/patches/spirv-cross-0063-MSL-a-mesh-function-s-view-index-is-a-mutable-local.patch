@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Tue, 6 Oct 2026 05:33:53 -0700
+Subject: [PATCH 63/63] MSL: a mesh function's view index is a mutable local
+
+A mesh function calls the shader's own main function with the
+built-ins it uses passed by reference, and each parameter has the
+variable's type. The fix-up of the ViewIndex built-in declared the
+view index as a const local (the first word of the view mask when
+the views are drawn one at a time, 0 without multiview), so the
+call matched no function and Metal refused the mesh function.
+
+In a mesh function the view index is now a mutable local of the
+variable's type, as the emulated draw index already is there, with
+the value the const forms give it. Every other execution model, and
+the layered multiview form, which a mesh function cannot take (it
+has no instance index to carry the view), are emitted as before.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 24 +++++++++++++++++++++++-
+ 1 file changed, 23 insertions(+), 1 deletion(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index a36e152e..e30fb5a4 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -21811,7 +21811,29 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+ 				});
+ 				break;
+ 			case BuiltInViewIndex:
+-				if (!msl_options.multiview)
++				if (get_execution_model() == ExecutionModelMeshEXT &&
++				    (!msl_options.multiview || msl_options.view_index_from_device_index ||
++				     !msl_options.multiview_layered_rendering))
++				{
++					// [appgl-local] A mesh function passes the built-ins it uses by reference
++					// to the shader's own main function (emit_mesh_entry_point), whose
++					// parameter has the variable's type: the view index is a mutable local
++					// of that type here, as the emulated draw index is. Its value is the
++					// one the forms below give a const local: 0 without multiview, the
++					// device index, or the first word of the view mask when the views are
++					// drawn one at a time.
++					entry_func.fixup_hooks_in.push_back([=]() {
++						auto &view_type = get_variable_data_type(get<SPIRVariable>(var_id));
++						std::string value = "0";
++						if (msl_options.multiview && msl_options.view_index_from_device_index)
++							value = convert_to_string(msl_options.device_index);
++						else if (msl_options.multiview)
++							value = join(to_expression(view_mask_buffer_id), "[0]");
++						statement(type_to_glsl(view_type), " ", to_expression(var_id), " = ",
++						          type_to_glsl(view_type), "(", value, ");");
++					});
++				}
++				else if (!msl_options.multiview)
+ 				{
+ 					// According to the Vulkan spec, when not running under a multiview
+ 					// render pass, ViewIndex is 0.
+-- 
+2.50.1 (Apple Git-155)
+
