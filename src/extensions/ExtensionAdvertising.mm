@@ -741,7 +741,7 @@ bool subgroupOperationsInEveryStage() {
 
 bool meshShaderStagesRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
-        "ext-mesh-shader", {}, {"APPGL_EXT_MESH_SHADER"}, false);
+        "ext-mesh-shader", {}, {"APPGL_EXT_MESH_SHADER"}, true);
     return enabled;
 }
 

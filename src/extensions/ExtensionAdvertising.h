@@ -55,10 +55,13 @@ inline constexpr int kSubgroupSize = 32;
 // functions.
 bool subgroupOperationsInEveryStage();
 
-// GL_EXT_mesh_shader's task and mesh stages. While this is false (the
-// default), shaders of either type cannot be created and none of the
-// extension's limits is answered. Requesting the stages does not advertise
-// the extension. True when APPGL_EXT_MESH_SHADER=1.
+// GL_EXT_mesh_shader: its task and mesh stages, limits, program queries and
+// drawing commands, and its name in the extension string on a device with
+// Metal object and mesh functions (GLCapabilities::meshShaderStagesAvailable).
+// True unless APPGL_EXT_MESH_SHADER=0. While it is false, shaders of either
+// type cannot be created, none of the extension's limits is answered,
+// appglGetProcAddress resolves the drawing commands to null and the name is
+// not advertised.
 bool meshShaderStagesRequested();
 
 // Resolve the launch-time advertising controls once per process. The snapshot

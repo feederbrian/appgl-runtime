@@ -5,6 +5,7 @@
 #include "ExtensionAdvertising.h"
 #include "ExtensionContext.h"
 
+#include "../caps/GLCapabilities.h"
 #include "../runtime/AppGLProfile.h"
 
 #include <algorithm>
@@ -142,6 +143,33 @@ struct CompressionExtensionRegistrar {
 };
 
 const CompressionExtensionRegistrar kCompressionExtensionRegistrar;
+
+// GL_EXT_mesh_shader is advertised where its task and mesh stages are
+// available: on a device with Metal object and mesh functions, unless the
+// stages are switched off at launch (APPGL_EXT_MESH_SHADER=0).
+const char* meshShaderExtensionString() {
+    return "GL_EXT_mesh_shader";
+}
+
+bool isMeshShaderAvailable(ExtensionContext& ctx) {
+    return ctx.capabilities().meshShaderStagesAvailable();
+}
+
+struct MeshShaderExtensionRegistrar {
+    MeshShaderExtensionRegistrar() {
+        ExtensionRegistry::registerModule({
+            "mesh_shader",
+            meshShaderExtensionString,
+            isMeshShaderAvailable,
+            nullptr,
+            nullptr,
+            {},
+            {},
+        });
+    }
+};
+
+const MeshShaderExtensionRegistrar kMeshShaderExtensionRegistrar;
 
 struct RegistryState {
     bool initialized = false;
