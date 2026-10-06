@@ -2052,6 +2052,13 @@ struct GLProgramObject {
     // stages) must stand down: the MSL member names are SPIRV-Cross's
     // synthesized `m_<id>` or block-qualified names with no cross-stage meaning.
     bool spirvInterfaceByLocation = false;
+    // The locations the vertex stage's source places its outputs at and the
+    // fragment stage's source places its inputs at, read from the stage objects'
+    // own modules at link (spirvPlacedInterfaceLocations). An output and an input
+    // both placed at one location match by location (GL 4.6 section 7.4.1); the
+    // name-keyed MSL rewrite leaves such a pair alone.
+    std::vector<std::uint32_t> placedVertexOutputLocations;
+    std::vector<std::uint32_t> placedFragmentInputLocations;
     // F58-e: linked from SPIR-V binaries none of which names a resource
     // (no OpName / OpMemberName on anything but entry points and
     // functions). Every name query on such a program answers with the

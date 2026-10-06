@@ -328,6 +328,19 @@ struct TessellationModes {
 // Extract tessellation execution modes from compiled SPIR-V for a TCS or TES stage.
 TessellationModes extractTessellationModes(const std::uint32_t* spirv, std::size_t wordCount);
 
+// The locations a stage's module places its user outputs (or inputs) at: every
+// location a variable decorated with a Location occupies, and every location a
+// block member decorated with one occupies (a block placed by its members). A
+// stage compiled on its own carries only the locations its source gives (the
+// link numbers the others), so read from that module this is the set the
+// source placed. An array counts all its elements, the outer dimension of a
+// per-vertex array included: meant for vertex outputs and fragment inputs.
+// Sorted, without repeats; empty when nothing is placed or the module cannot be
+// read.
+std::vector<std::uint32_t> spirvPlacedInterfaceLocations(const std::uint32_t* spirv,
+                                                         std::size_t wordCount,
+                                                         bool outputs);
+
 // Extract compute-shader `layout(local_size_x/y/z = N) in;` values from
 // SPIR-V. Returns (1,1,1) if the shader lacks the decoration (which
 // means the application is using default thread group dimensions —

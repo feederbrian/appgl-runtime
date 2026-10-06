@@ -2195,6 +2195,10 @@ bool GLContext::linkProgram(GLuint program) {
         programObject->hasTranslatedPipeline;
     const auto priorVertexMSL = programObject->vertexMSL;
     const auto priorFragmentMSL = programObject->fragmentMSL;
+    const auto priorPlacedVertexOutputLocations =
+        programObject->placedVertexOutputLocations;
+    const auto priorPlacedFragmentInputLocations =
+        programObject->placedFragmentInputLocations;
     const bool priorVertexMslUsesArgumentBuffer =
         programObject->vertexMslUsesArgumentBuffer;
     const bool priorFragmentMslUsesArgumentBuffer =
@@ -2381,6 +2385,10 @@ bool GLContext::linkProgram(GLuint program) {
         programObject->hasTranslatedPipeline = priorHasTranslatedPipeline;
         programObject->vertexMSL = priorVertexMSL;
         programObject->fragmentMSL = priorFragmentMSL;
+        programObject->placedVertexOutputLocations =
+            priorPlacedVertexOutputLocations;
+        programObject->placedFragmentInputLocations =
+            priorPlacedFragmentInputLocations;
         programObject->vertexMslUsesArgumentBuffer =
             priorVertexMslUsesArgumentBuffer;
         programObject->fragmentMslUsesArgumentBuffer =
@@ -7663,6 +7671,32 @@ bool GLContext::linkProgram(GLuint program) {
     // legality uses this linked-binary state rather than the current
     // request-level parameter.
     programObject->separableLinked = programObject->separable;
+    // The locations the vertex outputs and the fragment inputs are placed at by
+    // the sources, from each attached unit's own module (it carries only those;
+    // the link numbers the rest). A unit loaded from a SPIR-V binary is matched
+    // by location throughout and adds nothing here.
+    {
+        auto placedLocations = [](const std::vector<GLShaderObject*>& units,
+                                  bool outputs) {
+            std::vector<std::uint32_t> placed;
+            for (const GLShaderObject* unit : units) {
+                if (unit == nullptr || unit->isSpirvBinary || unit->spirv.empty()) {
+                    continue;
+                }
+                const std::vector<std::uint32_t> unitPlaced =
+                    appgl::spirvPlacedInterfaceLocations(
+                        unit->spirv.data(), unit->spirv.size(), outputs);
+                placed.insert(placed.end(), unitPlaced.begin(), unitPlaced.end());
+            }
+            std::sort(placed.begin(), placed.end());
+            placed.erase(std::unique(placed.begin(), placed.end()), placed.end());
+            return placed;
+        };
+        programObject->placedVertexOutputLocations =
+            placedLocations(vertexShaderObjects, true);
+        programObject->placedFragmentInputLocations =
+            placedLocations(fragmentShaderObjects, false);
+    }
 
     // Populate GL 4.3 program resource introspection tables from the
     // reflection data we already gathered above.
@@ -10918,7 +10952,9 @@ bool GLContext::linkProgram(GLuint program) {
             if (vsOk && fsOk) {
                 if (!programObject->spirvInterfaceByLocation) {
                     rewriteMslOutputLocationsForFragmentInputs(
-                        programObject->vertexMSL, programObject->fragmentMSL);
+                        programObject->vertexMSL, programObject->fragmentMSL,
+                        programObject->placedVertexOutputLocations,
+                        programObject->placedFragmentInputLocations);
                 }
                 programObject->vertexReflection = std::move(vsRefl);
                 programObject->fragmentReflection = std::move(fsRefl);

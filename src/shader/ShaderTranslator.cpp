@@ -11499,6 +11499,71 @@ void assignUnplacedVertexInputLocations(glslang::TIntermediate* vertex) {
     vertex->getTreeRoot()->traverse(&writer);
 }
 
+// The names of the user inputs (or outputs) of one stage that carry a location
+// qualifier on every node that names them: the variables the source placed,
+// read before the link numbers the others. The cross-stage check of the link
+// gives an unplaced output the location of the input of its name on its linker
+// node only; such an output is not counted.
+class PlacedInterfaceNameCollector final : public glslang::TIntermTraverser {
+public:
+    explicit PlacedInterfaceNameCollector(glslang::TStorageQualifier storage)
+        : glslang::TIntermTraverser(true, false, false, false, true),
+          storage_(storage) {}
+
+    void visitSymbol(glslang::TIntermSymbol* symbol) override {
+        const glslang::TQualifier& qualifier = symbol->getType().getQualifier();
+        if (qualifier.storage != storage_) {
+            return;
+        }
+        const std::string name(symbol->getName().c_str());
+        auto found = placed_.find(name);
+        if (found == placed_.end()) {
+            placed_.emplace(name, qualifier.hasLocation());
+        } else if (!qualifier.hasLocation()) {
+            found->second = false;
+        }
+    }
+
+    std::unordered_set<std::string> names() const {
+        std::unordered_set<std::string> result;
+        for (const auto& entry : placed_) {
+            if (entry.second) {
+                result.insert(entry.first);
+            }
+        }
+        return result;
+    }
+
+private:
+    glslang::TStorageQualifier storage_;
+    std::unordered_map<std::string, bool> placed_;
+};
+
+// GL 4.6 section 7.4.1: an output and the next stage's input that both carry
+// a location qualifier match by location, whatever their names. The names a
+// producer places on an output and the fragment stage places on an input,
+// both: those inputs keep their own locations through the re-pinning below.
+std::unordered_set<std::string> namesPlacedByBothStages(
+    glslang::TIntermediate* producer, glslang::TIntermediate* fragment) {
+    std::unordered_set<std::string> both;
+    if (producer == nullptr || fragment == nullptr ||
+        producer->getTreeRoot() == nullptr ||
+        fragment->getTreeRoot() == nullptr) {
+        return both;
+    }
+    PlacedInterfaceNameCollector outputs(glslang::EvqVaryingOut);
+    PlacedInterfaceNameCollector inputs(glslang::EvqVaryingIn);
+    producer->getTreeRoot()->traverse(&outputs);
+    fragment->getTreeRoot()->traverse(&inputs);
+    const std::unordered_set<std::string> placedOutputs = outputs.names();
+    for (const std::string& name : inputs.names()) {
+        if (placedOutputs.count(name) != 0) {
+            both.insert(name);
+        }
+    }
+    return both;
+}
+
 }  // namespace
 
 LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
@@ -11647,6 +11712,14 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
         return result;
     }
 
+    // An output and a fragment input of one name that the sources both place
+    // match by location, not by name (GL 4.6 section 7.4.1): taken now, while
+    // only the placed variables carry a location, and left alone by the
+    // re-pinning below.
+    const std::unordered_set<std::string> placedByBothStages =
+        namesPlacedByBothStages(program.getIntermediate(producerLanguage),
+                                program.getIntermediate(EShLangFragment));
+
     // The vertex inputs declared without a location take theirs first too,
     // so that none of them shares an attribute number with a placed one.
     if (producerLanguage == EShLangVertex) {
@@ -11705,11 +11778,13 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
         } outputs;
         class FragmentInputRepinner final : public glslang::TIntermTraverser {
         public:
-            explicit FragmentInputRepinner(
-                const std::unordered_map<std::string, int>& producerLocations)
+            FragmentInputRepinner(
+                const std::unordered_map<std::string, int>& producerLocations,
+                const std::unordered_set<std::string>& placedByBothStages)
                 : glslang::TIntermTraverser(
                       true, false, false, false, true),
-                  producerLocations_(producerLocations) {}
+                  producerLocations_(producerLocations),
+                  placedByBothStages_(placedByBothStages) {}
 
             void visitSymbol(glslang::TIntermSymbol* symbol) override {
                 glslang::TType& type = symbol->getWritableType();
@@ -11717,8 +11792,12 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
                 if (qualifier.storage != glslang::EvqVaryingIn) {
                     return;
                 }
-                const auto it = producerLocations_.find(
-                    std::string(symbol->getName().c_str()));
+                const std::string name(symbol->getName().c_str());
+                // Placed by both stages: matched by location, not by name.
+                if (placedByBothStages_.count(name) != 0) {
+                    return;
+                }
+                const auto it = producerLocations_.find(name);
                 if (it != producerLocations_.end()) {
                     qualifier.layoutLocation = it->second;
                 }
@@ -11726,7 +11805,8 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
 
         private:
             const std::unordered_map<std::string, int>& producerLocations_;
-        } repinner(outputs.locations);
+            const std::unordered_set<std::string>& placedByBothStages_;
+        } repinner(outputs.locations, placedByBothStages);
         producerIntermediate->getTreeRoot()->traverse(&outputs);
         fragmentIntermediate->getTreeRoot()->traverse(&repinner);
     }
@@ -16111,6 +16191,83 @@ MeshStageModes extractMeshStageModes(const std::uint32_t* spirv, std::size_t wor
     return modes;
 }
 
+std::vector<std::uint32_t> spirvPlacedInterfaceLocations(const std::uint32_t* spirv,
+                                                         std::size_t wordCount,
+                                                         bool outputs) {
+    std::vector<std::uint32_t> placed;
+    if (spirv == nullptr || wordCount < 5) {
+        return placed;
+    }
+    try {
+        spirv_cross::Compiler compiler(spirv, wordCount);
+        // The locations a type takes: an array its length times its element's,
+        // a structure the sum of its members', a 64-bit vector of three or four
+        // components two per column, anything else one per column.
+        std::function<std::uint32_t(const spirv_cross::SPIRType&)> span =
+            [&](const spirv_cross::SPIRType& type) -> std::uint32_t {
+            if (!type.array.empty()) {
+                spirv_cross::SPIRType element = type;
+                element.array.pop_back();
+                if (!element.array_size_literal.empty()) {
+                    element.array_size_literal.pop_back();
+                }
+                const bool literal = type.array_size_literal.empty()
+                    ? true
+                    : type.array_size_literal.back();
+                const std::uint32_t length =
+                    literal && type.array.back() > 0 ? type.array.back() : 1u;
+                return length * span(element);
+            }
+            if (type.basetype == spirv_cross::SPIRType::Struct) {
+                std::uint32_t total = 0;
+                for (const auto member : type.member_types) {
+                    total += span(compiler.get_type(member));
+                }
+                return total > 0u ? total : 1u;
+            }
+            const bool is64 = type.basetype == spirv_cross::SPIRType::Double ||
+                              type.basetype == spirv_cross::SPIRType::Int64 ||
+                              type.basetype == spirv_cross::SPIRType::UInt64;
+            const std::uint32_t perColumn = is64 && type.vecsize > 2u ? 2u : 1u;
+            return (type.columns > 0u ? type.columns : 1u) * perColumn;
+        };
+        auto take = [&placed](std::uint32_t first, std::uint32_t count) {
+            for (std::uint32_t k = 0; k < count; ++k) {
+                placed.push_back(first + k);
+            }
+        };
+        const spirv_cross::ShaderResources resources = compiler.get_shader_resources();
+        const auto& variables = outputs ? resources.stage_outputs : resources.stage_inputs;
+        for (const auto& variable : variables) {
+            if (compiler.has_decoration(variable.id, spv::DecorationBuiltIn)) {
+                continue;
+            }
+            const spirv_cross::SPIRType& type = compiler.get_type(variable.type_id);
+            if (compiler.has_decoration(variable.id, spv::DecorationLocation)) {
+                take(compiler.get_decoration(variable.id, spv::DecorationLocation), span(type));
+                continue;
+            }
+            const spirv_cross::SPIRType& block = compiler.get_type(variable.base_type_id);
+            if (block.basetype != spirv_cross::SPIRType::Struct) {
+                continue;
+            }
+            for (std::uint32_t m = 0; m < block.member_types.size(); ++m) {
+                if (compiler.has_member_decoration(block.self, m, spv::DecorationBuiltIn) ||
+                    !compiler.has_member_decoration(block.self, m, spv::DecorationLocation)) {
+                    continue;
+                }
+                take(compiler.get_member_decoration(block.self, m, spv::DecorationLocation),
+                     span(compiler.get_type(block.member_types[m])));
+            }
+        }
+    } catch (...) {
+        placed.clear();
+    }
+    std::sort(placed.begin(), placed.end());
+    placed.erase(std::unique(placed.begin(), placed.end()), placed.end());
+    return placed;
+}
+
 TessellationModes extractTessellationModes(const std::uint32_t* spirv, std::size_t wordCount) {
     TessellationModes modes;
     if (!spirv || wordCount < 5) return modes;
@@ -16463,6 +16620,10 @@ StageOutputComponentCount ShaderTranslator::reflectStageOutputComponentCount(
 }
 
 TessellationModes extractTessellationModes(const std::uint32_t*, std::size_t) {
+    return {};
+}
+
+std::vector<std::uint32_t> spirvPlacedInterfaceLocations(const std::uint32_t*, std::size_t, bool) {
     return {};
 }
 

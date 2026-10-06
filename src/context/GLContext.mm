@@ -50205,7 +50205,9 @@ static bool programFragmentMslUsesFragCoordParams(
     bool validateEnabled);
 static void rewriteMslOutputLocationsForFragmentInputs(
     std::string& vertexMSL,
-    const std::string& fragmentMSL);
+    const std::string& fragmentMSL,
+    const std::vector<std::uint32_t>& placedOutputLocations = {},
+    const std::vector<std::uint32_t>& placedInputLocations = {});
 static bool tessEvalOutputsDisagreeWithFragmentInputs(
     const std::string& tessEvalMSL,
     const std::string& fragmentMSL,
@@ -53491,7 +53493,9 @@ GLProgramObject* GLContext::Impl::resolveDrawProgram(GLuint& programName) {
             if (!vsProg->spirvInterfaceByLocation &&
                 !fsProg->spirvInterfaceByLocation) {
                 rewriteMslOutputLocationsForFragmentInputs(
-                    vsProg->vertexMSL, vsProg->fragmentMSL);
+                    vsProg->vertexMSL, vsProg->fragmentMSL,
+                    vsProg->placedVertexOutputLocations,
+                    fsProg->placedFragmentInputLocations);
             }
             vsProg->fragmentReflection = fsProg->fragmentReflection;
             vsProg->pipelineFragmentOutputs.clear();
@@ -54152,9 +54156,19 @@ collectMslUserLocationSlotsByName(const std::string& msl, const char* structName
     return result;
 }
 
+// GL 4.6 section 7.4.1: an output and the next stage's input match by name
+// when neither carries a location qualifier, and by location when both carry
+// one. The vertex and fragment functions are translated apart, so an output
+// takes the location of the fragment input of its name here. A location the
+// vertex source places an output at and the fragment source places an input at
+// (`placedOutputLocations`, `placedInputLocations`) is a pair by location: the
+// output there keeps its location, and an output re-paired by name does not
+// take that slot. With either list empty every output is paired by name.
 static void rewriteMslOutputLocationsForFragmentInputs(
     std::string& vertexMSL,
-    const std::string& fragmentMSL) {
+    const std::string& fragmentMSL,
+    const std::vector<std::uint32_t>& placedOutputLocations,
+    const std::vector<std::uint32_t>& placedInputLocations) {
     const auto fsInputs =
         collectMslUserLocationSlotsByName(fragmentMSL, "main0_in");
     if (fsInputs.empty()) return;
@@ -54230,10 +54244,38 @@ static void rewriteMslOutputLocationsForFragmentInputs(
         parseMslUserLocationSuffix(text, locEnd, comp);
         return true;
     };
+    // The slots of the outputs at a location both sources place a variable at:
+    // each is matched by location and keeps its location.
+    std::unordered_set<std::uint32_t> placedPairSlots;
+    if (!placedOutputLocations.empty() && !placedInputLocations.empty()) {
+        const std::unordered_set<std::uint32_t> placedInputs(
+            placedInputLocations.begin(), placedInputLocations.end());
+        std::size_t pairCursor = bodyBegin + 1;
+        while (pairCursor < bodyEnd) {
+            const std::size_t semi = vertexMSL.find(';', pairCursor);
+            if (semi == std::string::npos || semi > bodyEnd) break;
+            std::string name;
+            std::size_t locBegin = 0;
+            std::size_t locEnd = 0;
+            std::uint32_t oldLoc = 0;
+            std::uint32_t comp = 0;
+            if (parseUserLocationField(vertexMSL, pairCursor, semi,
+                                       name, locBegin, locEnd, oldLoc, comp) &&
+                placedInputs.count(oldLoc) != 0 &&
+                std::find(placedOutputLocations.begin(),
+                          placedOutputLocations.end(),
+                          oldLoc) != placedOutputLocations.end()) {
+                placedPairSlots.insert(mslUserLocationSlotKey(oldLoc, comp));
+            }
+            pairCursor = semi + 1;
+        }
+    }
     // Reserve exact VS->FS matches before relocating unmatched outputs.
     // Otherwise an earlier helper varying at the same old location can
     // steal the FS input's slot and create duplicate [[user(locnN)]]
-    // attributes after the matched varying is rewritten later.
+    // attributes after the matched varying is rewritten later. An output at a
+    // placed pair's slot reserves its own slot, and a match by name never
+    // reserves a slot a placed pair holds.
     std::size_t reserveCursor = bodyBegin + 1;
     while (reserveCursor < bodyEnd) {
         const std::size_t semi = vertexMSL.find(';', reserveCursor);
@@ -54245,8 +54287,12 @@ static void rewriteMslOutputLocationsForFragmentInputs(
         std::uint32_t comp = 0;
         if (parseUserLocationField(vertexMSL, reserveCursor, semi,
                                    name, locBegin, locEnd, oldLoc, comp)) {
+            const std::uint32_t ownKey = mslUserLocationSlotKey(oldLoc, comp);
             const auto slotIt = fsInputs.find(name);
-            if (slotIt != fsInputs.end()) {
+            if (placedPairSlots.count(ownKey) != 0) {
+                assignedSlots.insert(ownKey);
+            } else if (slotIt != fsInputs.end() &&
+                       placedPairSlots.count(slotIt->second) == 0) {
                 assignedSlots.insert(slotIt->second);
             }
         }
@@ -54269,7 +54315,11 @@ static void rewriteMslOutputLocationsForFragmentInputs(
         const auto slotIt = fsInputs.find(name);
         const std::uint32_t oldKey = mslUserLocationSlotKey(oldLoc, comp);
         std::uint32_t newLoc = 0;
-        if (slotIt != fsInputs.end()) {
+        if (placedPairSlots.count(oldKey) != 0) {
+            // Placed by both sources at this location: matched by location.
+            newLoc = oldLoc;
+        } else if (slotIt != fsInputs.end() &&
+                   placedPairSlots.count(slotIt->second) == 0) {
             newLoc = slotIt->second >> 2;
         } else if (fsInputSlots.find(oldKey) != fsInputSlots.end() &&
                    assignedSlots.find(oldKey) == assignedSlots.end()) {
