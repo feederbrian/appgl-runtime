@@ -46,6 +46,12 @@ public:
     bool queryIntegerIndexed(GLenum pname, GLuint index, GLint* out) const;
     bool queryInteger64Indexed(GLenum pname, GLuint index, GLint64* out) const;
 
+    // True when pname is one of the indexed limits above and index is past
+    // its last entry (x, y and z are indices 0, 1 and 2). GL 4.6 section
+    // 22.1 makes that query an INVALID_VALUE error; a name that is not
+    // indexed state at all is INVALID_ENUM, and this answers false for it.
+    bool isIndexPastIndexedLimit(GLenum pname, GLuint index) const;
+
     // The GL_COMPRESSED_TEXTURE_FORMATS enum list. Its length is what
     // GL_NUM_COMPRESSED_TEXTURE_FORMATS reports, so a caller that probed
     // the count has exactly this many slots to fill.

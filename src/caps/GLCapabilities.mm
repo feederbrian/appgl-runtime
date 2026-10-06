@@ -376,6 +376,12 @@ bool GLCapabilities::queryIntegerIndexed(GLenum pname, GLuint index, GLint* out)
     return queryInteger(pname, out);
 }
 
+bool GLCapabilities::isIndexPastIndexedLimit(GLenum pname, GLuint index) const {
+    const auto indexed = indexedIntegerLimits_.find(pname);
+    return indexed != indexedIntegerLimits_.end() &&
+           index >= indexed->second.size();
+}
+
 bool GLCapabilities::queryInteger64Indexed(GLenum pname, GLuint index, GLint64* out) const {
     if (out == nullptr) {
         return false;

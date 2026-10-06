@@ -339,6 +339,14 @@ bool GLContext::queryFloatIndexed(GLenum target, GLuint index, GLfloat* data) {
             return true;
         }
     }
+    // GL 4.6 section 22.1: an index outside the valid range of indexed
+    // state is INVALID_VALUE. An indexed limit has the entries 0, 1 and 2
+    // only; a name that is not indexed state stays INVALID_ENUM below.
+    if (impl_->capabilities != nullptr &&
+        impl_->capabilities->isIndexPastIndexedLimit(target, index)) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
     pushError(GL_INVALID_ENUM);
     return false;
 }
@@ -401,6 +409,12 @@ bool GLContext::queryDoubleIndexed(GLenum target, GLuint index, GLdouble* data) 
             *data = static_cast<GLdouble>(indexedValue);
             return true;
         }
+    }
+    // GL 4.6 section 22.1, as in queryFloatIndexed.
+    if (impl_->capabilities != nullptr &&
+        impl_->capabilities->isIndexPastIndexedLimit(target, index)) {
+        pushError(GL_INVALID_VALUE);
+        return false;
     }
     pushError(GL_INVALID_ENUM);
     return false;
@@ -1911,6 +1925,13 @@ bool GLContext::queryIntegerIndexed(GLenum pname, GLuint index, GLint* data) {
     if (index == 0 && impl_->state->queryInteger(pname, data)) {
         return true;
     }
+    // GL 4.6 section 22.1, as in queryFloatIndexed. queryBooleanIndexed
+    // reads indexed limits through this function and gets the same error.
+    if (impl_->capabilities != nullptr &&
+        impl_->capabilities->isIndexPastIndexedLimit(pname, index)) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
     pushError(GL_INVALID_ENUM);
     return false;
 }
@@ -1979,6 +2000,12 @@ bool GLContext::queryInteger64Indexed(GLenum pname, GLuint index, GLint64* data)
     }
     if (index == 0 && impl_->state->queryInteger64(pname, data)) {
         return true;
+    }
+    // GL 4.6 section 22.1, as in queryFloatIndexed.
+    if (impl_->capabilities != nullptr &&
+        impl_->capabilities->isIndexPastIndexedLimit(pname, index)) {
+        pushError(GL_INVALID_VALUE);
+        return false;
     }
     pushError(GL_INVALID_ENUM);
     return false;
