@@ -180,11 +180,23 @@ bool isLodFunction(const std::string& t) {
     return k.count(t) != 0;
 }
 
+// GLSL 1.30 (section 3.6) reserves these words for future use, and using
+// one is an error. The front end compiles a 1.30 source under a later
+// version and knows none of them as a keyword or a reserved word, so it
+// takes each for an identifier. It refuses the other words of the 1.30
+// list itself; 'packed' is the rule A4 below.
+bool isReservedWordAt130(const std::string& t) {
+    static const std::set<std::string> k = {
+        "image1DShadow", "image2DShadow", "image1DArrayShadow", "image2DArrayShadow", "row_major"};
+    return k.count(t) != 0;
+}
+
 constexpr const char* kExtGpuShader4 = "GL_EXT_gpu_shader4";
 constexpr const char* kExtMesaInt = "GL_MESA_shader_integer_functions";
 constexpr const char* kExtExplicitAttrib = "GL_ARB_explicit_attrib_location";
 constexpr const char* kExtExplicitUniform = "GL_ARB_explicit_uniform_location";
 constexpr const char* kExtUbo = "GL_ARB_uniform_buffer_object";
+constexpr const char* kExtSsbo = "GL_ARB_shader_storage_buffer_object";
 constexpr const char* kExtRect = "GL_ARB_texture_rectangle";
 constexpr const char* kExtTextureLod = "GL_ARB_shader_texture_lod";
 constexpr const char* kExt420Pack = "GL_ARB_shading_language_420pack";
@@ -809,6 +821,16 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
         const DeclInfo* d = declOf(toks[static_cast<std::size_t>(j)].text, static_cast<std::size_t>(j));
         return d != nullptr && d->isMatrix;
     };
+    // The token sits between the parentheses of a layout qualifier: the
+    // nearest opening parenthesis one level out follows the word layout.
+    auto inLayoutQualifier = [&](std::size_t j) {
+        const int depth = toks[j].paren;
+        if (depth == 0) return false;
+        for (std::size_t k = j; k-- > 0;) {
+            if (toks[k].text == "(" && toks[k].paren == depth - 1) return k > 0 && toks[k - 1].text == "layout";
+        }
+        return false;
+    };
 
     for (std::size_t j = 0; j < n; ++j) {
         const Tok& tk = toks[j];
@@ -967,6 +989,15 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
         // A16: fragment-stage texture*Lod below 1.30.
         if (fragmentStage && V < 130 && isLodFunction(t) && T(sj + 1) == "(" && !userFunctions.count(t)) {
             hit("A16-fs-lod-<130", j, {kExtTextureLod, kExtGpuShader4});
+        }
+        // A17: a word GLSL 1.30 reserves, used at 1.30. Inside a layout
+        // qualifier, row_major is a layout of uniform blocks and of storage
+        // blocks, which their extensions provide; everywhere else the word
+        // stays reserved. The rule stops at the first #include, whose text
+        // could enable either extension.
+        if (V == 130 && tk.kind == TokKind::Ident && isReservedWordAt130(t) && j < firstIncludeToken) {
+            if (t == "row_major" && inLayoutQualifier(j)) hit("A17-reserved-130", j, {kExtUbo, kExtSsbo});
+            else hit("A17-reserved-130", j);
         }
         // B tier: 1.10 only.
         if (V == 110) {
@@ -1261,6 +1292,7 @@ std::string glslDeclaredVersionDiagnostic(std::string_view source, GlslDeclaredV
         {"A14-clipdistance-<130", "gl_ClipDistance requires GLSL 1.30"},
         {"A15-rect-disabled", "rectangle samplers are not available after GL_ARB_texture_rectangle is disabled"},
         {"A16-fs-lod-<130", "texture*Lod in a fragment shader requires GLSL 1.30, GL_ARB_shader_texture_lod or GL_EXT_gpu_shader4"},
+        {"A17-reserved-130", "reserved for future use in GLSL 1.30"},
         {"B1-array-syntax-110", "array type syntax requires GLSL 1.20"},
         {"B2-length-110", "'.length()' requires GLSL 1.20"},
         {"B3-outparam-array-110", "array 'out'/'inout' parameters require GLSL 1.20"},
