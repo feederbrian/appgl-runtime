@@ -29391,6 +29391,23 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             return refuse("advanced-blend",
                 "an advanced blend equation is not applied to mesh draws yet");
         }
+        // GL takes a flat per-vertex value from the provoking vertex of each
+        // line and triangle, the last one unless glProvokingVertex selects
+        // the first (GL 4.6 section 13.6); Metal takes it from the first
+        // vertex the mesh function lists. With flat fragment inputs the mesh
+        // function lists each primitive from its last vertex, through the
+        // switch the translator added to its copy-out, bound below.
+        const bool provokingLast =
+            rasterize && hasFragmentStage && state.fragmentHasFlatInputs &&
+            state.provokingVertexMode != GL_FIRST_VERTEX_CONVENTION &&
+            info.outputType != GL_POINTS;
+        if (provokingLast &&
+            meshMSL->find("spvMesh.set_index(") != std::string::npos &&
+            meshMSL->find("_appgl_MeshProvokingLast [[buffer(") == std::string::npos) {
+            return refuse("provoking-vertex-not-applied",
+                "the fragment shader has flat inputs and the provoking vertex "
+                "is the last one, which this mesh function cannot list first");
+        }
 
         // Batched translated draws are encoded first, then the open pass
         // ends.
@@ -30488,6 +30505,17 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                         state.clipOrigin != GL_UPPER_LEFT ? -1.0f : 1.0f,
                     };
                     bindBytes(s, params, sizeof(params), kAppGLFragCoordParamsBufferSlot);
+                }
+            }
+            if (s == kMesh) {
+                // 1: the copy-out lists each primitive from its last vertex
+                // (provokingLast above); 0: in the order the shader wrote.
+                const NSInteger provokingSlot =
+                    meshTasksArgumentSlot(declared[s], "_appgl_MeshProvokingLast");
+                if (provokingSlot >= 0) {
+                    const std::uint32_t listFromLast = provokingLast ? 1u : 0u;
+                    bindBytes(s, &listFromLast, sizeof(listFromLast),
+                              static_cast<NSUInteger>(provokingSlot));
                 }
             }
             // The textures this draw reads, recorded for the open command

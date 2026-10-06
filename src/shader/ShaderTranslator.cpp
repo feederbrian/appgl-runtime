@@ -46,6 +46,7 @@ constexpr std::uint32_t kFragCoordParamsBufferSlot = 15u;
 constexpr std::uint32_t kFragmentShadingRateParamsBufferSlot = 30u;
 constexpr std::uint32_t kMultisampleStorageImageSampleCountsBufferSlot = 30u;
 constexpr std::uint32_t kClipControlYSignPreferredBufferSlot = 29u;
+constexpr std::uint32_t kMeshProvokingVertexPreferredBufferSlot = 15u;
 constexpr std::uint32_t kTextureReductionModesPreferredBufferSlot = 14u;
 constexpr std::uint32_t kTextureLodBiasesPreferredBufferSlot = 13u;
 constexpr std::uint32_t kImplicitLodBiasCorrectionPreferredBufferSlot = 12u;
@@ -4383,6 +4384,101 @@ std::uint32_t injectClipControlYSignFixup(std::string& msl) {
     msl.insert(paramEnd, param);
     for (auto it = insertions.rbegin(); it != insertions.rend(); ++it) {
         msl.insert(it->pos + param.size(), it->text);
+    }
+    return slot;
+}
+
+// GL_EXT_mesh_shader: GL takes the value of a flat per-vertex output from the
+// provoking vertex of each line and triangle, the last vertex unless
+// glProvokingVertex selects the first (GL 4.6 section 13.6; the extension
+// assembles mesh primitives from the index arrays as DrawElements does), and
+// Metal takes it from the first vertex the mesh function lists. The copy of
+// the index array to the mesh at the end of main0 lists each primitive from
+// its last vertex when the draw binds a nonzero _appgl_MeshProvokingLast: a
+// cyclic rotation of a triangle, which keeps its winding, and a swap of a
+// line's two vertices. Points are left as they are. Returns the buffer slot,
+// or kMaxMetalBufferSlot + 1 when the function is left unchanged: no copy of
+// a triangle or line index array in the form the translator writes, or no
+// free buffer slot. A draw that needs the rotation then refuses by name.
+std::uint32_t injectMeshProvokingVertexSwitch(std::string& msl) {
+    static constexpr const char* kParamName = "_appgl_MeshProvokingLast";
+    if (msl.find(kParamName) != std::string::npos) {
+        return kMaxMetalBufferSlot + 1u;
+    }
+    struct IndexCopy {
+        const char* head;   // the statement up to the index
+        const char* array;  // the primitive's element of the index array
+        const char* first;  // the component the copy takes in the shader's order
+        const char* last;   // the component it takes listed from the last vertex
+    };
+    static constexpr IndexCopy kTriangles[] = {
+        {"spvMesh.set_index(spvPI * 3u + 0u, ", "gl_PrimitiveTriangleIndicesEXT[spvPI]", ".x", ".z"},
+        {"spvMesh.set_index(spvPI * 3u + 1u, ", "gl_PrimitiveTriangleIndicesEXT[spvPI]", ".y", ".x"},
+        {"spvMesh.set_index(spvPI * 3u + 2u, ", "gl_PrimitiveTriangleIndicesEXT[spvPI]", ".z", ".y"},
+    };
+    static constexpr IndexCopy kLines[] = {
+        {"spvMesh.set_index(spvPI * 2u + 0u, ", "gl_PrimitiveLineIndicesEXT[spvPI]", ".x", ".y"},
+        {"spvMesh.set_index(spvPI * 2u + 1u, ", "gl_PrimitiveLineIndicesEXT[spvPI]", ".y", ".x"},
+    };
+    auto statementOf = [](const IndexCopy& copy) {
+        return std::string(copy.head) + copy.array + copy.first + ");";
+    };
+    auto occurrences = [&msl](const std::string& text) {
+        std::size_t count = 0;
+        for (std::size_t pos = msl.find(text); pos != std::string::npos;
+             pos = msl.find(text, pos + text.size())) {
+            ++count;
+        }
+        return count;
+    };
+    auto eachOnce = [&](const IndexCopy* copies, std::size_t count) {
+        for (std::size_t i = 0; i < count; ++i) {
+            if (occurrences(statementOf(copies[i])) != 1) {
+                return false;
+            }
+        }
+        return true;
+    };
+    const IndexCopy* copies = nullptr;
+    std::size_t copyCount = 0;
+    if (eachOnce(kTriangles, sizeof(kTriangles) / sizeof(kTriangles[0]))) {
+        copies = kTriangles;
+        copyCount = sizeof(kTriangles) / sizeof(kTriangles[0]);
+    } else if (eachOnce(kLines, sizeof(kLines) / sizeof(kLines[0]))) {
+        copies = kLines;
+        copyCount = sizeof(kLines) / sizeof(kLines[0]);
+    } else {
+        return kMaxMetalBufferSlot + 1u;
+    }
+    std::size_t paramEnd = 0;
+    if (!findMain0ParameterEnd(msl, paramEnd)) {
+        return kMaxMetalBufferSlot + 1u;
+    }
+    const std::uint32_t slot =
+        chooseFreeBufferSlot(msl, kMeshProvokingVertexPreferredBufferSlot);
+    if (msl.find("[[buffer(" + std::to_string(slot) + ")]]") != std::string::npos) {
+        return kMaxMetalBufferSlot + 1u;
+    }
+    const std::size_t paramStart = msl.rfind('(', paramEnd);
+    bool hasExistingParams = false;
+    if (paramStart != std::string::npos) {
+        for (std::size_t i = paramStart + 1; i < paramEnd; ++i) {
+            if (!std::isspace(static_cast<unsigned char>(msl[i]))) {
+                hasExistingParams = true;
+                break;
+            }
+        }
+    }
+    msl.insert(paramEnd,
+               std::string(hasExistingParams ? ", " : "") + "constant uint& " +
+                   kParamName + " [[buffer(" + std::to_string(slot) + ")]]");
+    for (std::size_t i = 0; i < copyCount; ++i) {
+        const std::string original = statementOf(copies[i]);
+        const std::string listed =
+            std::string(copies[i].head) + kParamName + " != 0u ? " +
+            copies[i].array + copies[i].last + " : " +
+            copies[i].array + copies[i].first + ");";
+        msl.replace(msl.find(original), original.size(), listed);
     }
     return slot;
 }
@@ -14410,6 +14506,13 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             replaceAll(msl, "volatile device ", "device ");
         }
 
+        // GL_EXT_mesh_shader: the copy of a mesh function's index array can
+        // list each primitive from GL's provoking vertex (see
+        // injectMeshProvokingVertexSwitch). Added last, so that the buffer
+        // slot it takes is one no other argument of the function declares.
+        if (execModel == spv::ExecutionModelMeshEXT) {
+            (void)injectMeshProvokingVertexSwitch(msl);
+        }
         if (log != nullptr) {
             *log = "ok";
         }
