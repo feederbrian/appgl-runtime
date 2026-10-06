@@ -172,6 +172,12 @@ bool isPrecisionWord(const std::string& t) {
     return t == "lowp" || t == "mediump" || t == "highp" || t == "precision";
 }
 
+// The qualifier words that may stand next to `varying` in one declaration.
+bool isVaryingQualifierWord(const std::string& t) {
+    return t == "invariant" || t == "centroid" || t == "smooth" || t == "flat" ||
+           t == "noperspective" || t == "highp" || t == "mediump" || t == "lowp";
+}
+
 bool isLodFunction(const std::string& t) {
     static const std::set<std::string> k = {
         "texture1DLod", "texture1DProjLod", "texture2DLod", "texture2DProjLod", "texture3DLod",
@@ -1024,6 +1030,33 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
         if (V < 140 && (t == "sampler2DRect" || t == "sampler2DRectShadow")) {
             if (!extsAt(j).count(kExtRect)) hit("A15-rect-disabled", j);
         }
+        // D2: an interpolation qualifier on `varying`. GLSL 1.30 and 1.40,
+        // section 4.3: the interpolation qualifiers "do not apply to the
+        // deprecated storage qualifiers varying or centroid varying"; below
+        // 1.30 they are not qualifiers at all. GL_EXT_gpu_shader4 adds
+        // `flat varying` and `noperspective varying`, not `smooth varying`.
+        // The runtime rewrites a global `varying` to `in` or `out` before the
+        // front end runs, which would make the declaration legal. Later
+        // versions are left to the front end.
+        if (V <= 140 && t == "varying" && global && j < firstIncludeToken) {
+            auto interpolationOnVarying = [&](std::size_t q) {
+                const std::string& w = toks[q].text;
+                if (isType(w)) return;
+                if (w == "smooth") {
+                    hit("D2-interpolation-varying", q);
+                } else if (w == "flat" || w == "noperspective") {
+                    hit("D2-interpolation-varying", q, {kExtGpuShader4});
+                }
+            };
+            for (std::size_t q = j; q > 0 && toks[q - 1].kind == TokKind::Ident &&
+                                    isVaryingQualifierWord(toks[q - 1].text); --q) {
+                interpolationOnVarying(q - 1);
+            }
+            for (std::size_t q = j + 1; q < n && toks[q].kind == TokKind::Ident &&
+                                        isVaryingQualifierWord(toks[q].text); ++q) {
+                interpolationOnVarying(q);
+            }
+        }
         // A16: fragment-stage texture*Lod below 1.30.
         if (fragmentStage && V < 130 && isLodFunction(t) && T(sj + 1) == "(" && !userFunctions.count(t)) {
             hit("A16-fs-lod-<130", j, {kExtTextureLod, kExtGpuShader4});
@@ -1377,6 +1410,7 @@ std::string glslDeclaredVersionDiagnostic(std::string_view source, GlslDeclaredV
         {"A14-clipdistance-<130", "gl_ClipDistance requires GLSL 1.30"},
         {"D1-instanceidarb-extension", "'gl_InstanceIDARB' requires #extension GL_ARB_draw_instanced"},
         {"A15-rect-disabled", "rectangle samplers are not available after GL_ARB_texture_rectangle is disabled"},
+        {"D2-interpolation-varying", "interpolation qualifiers do not apply to 'varying' (GL_EXT_gpu_shader4 allows flat and noperspective)"},
         {"A16-fs-lod-<130", "texture*Lod in a fragment shader requires GLSL 1.30, GL_ARB_shader_texture_lod or GL_EXT_gpu_shader4"},
         {"A17-reserved-130", "reserved for future use in GLSL 1.30"},
         {"B1-array-syntax-110", "array type syntax requires GLSL 1.20"},
