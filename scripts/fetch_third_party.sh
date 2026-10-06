@@ -61,7 +61,7 @@ GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="e553710289eff5fb41c4104c5c069accd3e766be"
+GLSLANG_FORK_PIN="dca2d0c19b3b87575ceb41d7acb777c2cee61ac0"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -133,6 +133,7 @@ GLSLANG_PATCHES=(
     "glslang-0044-Keep-SPIR-V-1.0-for-mesh-shader-fragment-shaders-und.patch"
     "glslang-0045-Let-per-primitive-fragment-inputs-omit-the-flat-qual.patch"
     "glslang-0046-Declare-gl_ViewID_OVR-in-mesh-shaders.patch"
+    "glslang-0047-Index-arrays-of-images-under-ARB_shader_image_load_s.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at
@@ -143,7 +144,7 @@ GLSLANG_EXPECT=(
     "glslang/MachineIndependent/Constant.cpp        942bbf00cbf438c67b50fb7e097a7813f1d7761be3f39a2b92f4e2cb5cbf7991"
     "glslang/MachineIndependent/Initialize.cpp      3d416cad7cb6cfeb944362651ff9121a8a012f31f32ec11afdb6f16f92c6f122"
     "glslang/MachineIndependent/Intermediate.cpp    1bfa4f441082d8fbfdf52676eb556af45304ef7cc522507acc08438468703d2d"
-    "glslang/MachineIndependent/ParseHelper.cpp     49c700e7fb2c771fcde414559683a785af466b4e47b849a4c4b2afa890e17c47"
+    "glslang/MachineIndependent/ParseHelper.cpp     e364d33cdd0d681a2504c654313578e6f6680dd099f479bce28f5ac03a2f7ebd"
     "glslang/MachineIndependent/ParseHelper.h       3d7f39ff665bf59ac40b77e8961d7d8849b54aed102b2afab0ae9f7afc27063b"
     "glslang/MachineIndependent/ShaderLang.cpp      b33b432f83f5f3335668897e30fd0cf11f859b7006caed37d58eeed7ec6a6c6a"
     "glslang/MachineIndependent/Versions.cpp        244598446998c92c2cf961da4ddac9f4fdc1ad20a2b4de5c5f4b40911d304ac4"
