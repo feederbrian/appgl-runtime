@@ -29263,6 +29263,248 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         return -1;
     }
 
+    // One parameter of a Metal entry point: its declaration without the
+    // blanks around it, the text inside its [[ ]] (empty without one), and
+    // the type and name of its declaration.
+    struct MeshTasksEntryParameter {
+        std::string text;
+        std::string attribute;
+        std::string type;
+        std::string name;
+    };
+
+    // The parameters of the entry point that `entry` (for example
+    // "[[mesh]] void main0(") opens, found once in `msl`: `open` is the
+    // index of its '(' and `close` of the ')' that ends the list. Commas
+    // inside (), <> and [] do not split. False with the reason otherwise.
+    static bool meshTasksEntryParameters(const std::string& msl,
+                                         const std::string& entry,
+                                         std::size_t& open, std::size_t& close,
+                                         std::vector<MeshTasksEntryParameter>& out,
+                                         std::string& why) {
+        out.clear();
+        const std::size_t at = msl.find(entry);
+        if (at == std::string::npos ||
+            msl.find(entry, at + entry.size()) != std::string::npos) {
+            why = "entry point was not found once in its source";
+            return false;
+        }
+        open = at + entry.size() - 1;
+        close = std::string::npos;
+        auto trim = [](const std::string& s) {
+            const std::size_t b = s.find_first_not_of(" \t\r\n");
+            if (b == std::string::npos) {
+                return std::string();
+            }
+            return s.substr(b, s.find_last_not_of(" \t\r\n") - b + 1);
+        };
+        int depth = 0;
+        std::size_t start = open + 1;
+        for (std::size_t i = open + 1; i < msl.size(); ++i) {
+            const char c = msl[i];
+            if (c == '(' || c == '<' || c == '[') {
+                ++depth;
+            } else if ((c == ')' || c == '>' || c == ']') && depth > 0) {
+                --depth;
+            } else if (depth == 0 && (c == ',' || c == ')')) {
+                MeshTasksEntryParameter p;
+                p.text = trim(msl.substr(start, i - start));
+                if (!p.text.empty()) {
+                    std::string declaration = p.text;
+                    const std::size_t attributeOpen = p.text.find("[[");
+                    if (attributeOpen != std::string::npos) {
+                        const std::size_t attributeClose =
+                            p.text.find("]]", attributeOpen);
+                        if (attributeClose == std::string::npos) {
+                            why = "entry point has a parameter attribute that is not closed";
+                            return false;
+                        }
+                        p.attribute = p.text.substr(attributeOpen + 2,
+                                                    attributeClose - attributeOpen - 2);
+                        declaration = trim(p.text.substr(0, attributeOpen));
+                    }
+                    std::size_t nameBegin = declaration.size();
+                    while (nameBegin > 0 &&
+                           (std::isalnum(static_cast<unsigned char>(declaration[nameBegin - 1])) ||
+                            declaration[nameBegin - 1] == '_')) {
+                        --nameBegin;
+                    }
+                    p.name = declaration.substr(nameBegin);
+                    p.type = trim(declaration.substr(0, nameBegin));
+                    out.push_back(std::move(p));
+                }
+                if (c == ')') {
+                    close = i;
+                    return true;
+                }
+                start = i + 1;
+            }
+        }
+        why = "entry point's parameter list is not closed";
+        return false;
+    }
+
+    // The slot of a [[buffer(N)]] attribute, or -1.
+    static int meshTasksBufferAttributeSlot(const std::string& attribute) {
+        static const std::string kBuffer = "buffer(";
+        if (attribute.compare(0, kBuffer.size(), kBuffer) != 0) {
+            return -1;
+        }
+        int slot = -1;
+        for (std::size_t i = kBuffer.size(); i < attribute.size() &&
+             std::isdigit(static_cast<unsigned char>(attribute[i])); ++i) {
+            slot = (slot < 0 ? 0 : slot * 10) + (attribute[i] - '0');
+            if (slot > 1000) {
+                return slot;
+            }
+        }
+        return slot;
+    }
+
+    // A grid without a task stage above the device's mesh grid limit is
+    // drawn as several Metal draws, each of a run of consecutive work groups
+    // of the GL grid in their index order (x fastest, then y, then z). The
+    // mesh function of those draws is made from the program's by this
+    // change of its entry point: the work group built-ins it reads
+    // (gl_WorkGroupID, gl_GlobalInvocationID, gl_NumWorkGroups) become
+    // locals computed from a constant argument spvAppglGridSplit (x, y, z:
+    // the GL grid; w: the index of the Metal draw's first work group), so
+    // each keeps the value GL gives it (EXT_mesh_shader X.6); the rest of the
+    // text is unchanged. `variant` stays empty when the function reads none
+    // of them: the program's own function then draws each part. False with
+    // the reason when the entry point is not of the expected form.
+    static bool meshTasksGridSplitMSL(const std::string& msl, std::string& variant,
+                                      std::string& why) {
+        variant.clear();
+        why.clear();
+        std::size_t open = 0;
+        std::size_t close = 0;
+        std::vector<MeshTasksEntryParameter> parameters;
+        if (!meshTasksEntryParameters(msl, "[[mesh]] void main0(", open, close,
+                                      parameters, why)) {
+            why = "the mesh function's " + why;
+            return false;
+        }
+        std::string groupName;
+        std::string globalName;
+        std::string countName;
+        std::string localName;
+        std::string sizeName;
+        std::array<bool, 31> slotUsed{};
+        for (const auto& p : parameters) {
+            const int slot = meshTasksBufferAttributeSlot(p.attribute);
+            if (slot >= 0) {
+                if (slot <= 30) {
+                    slotUsed[static_cast<std::size_t>(slot)] = true;
+                }
+                continue;
+            }
+            const std::string& a = p.attribute;
+            if (a == "threads_per_grid" || a == "grid_origin" || a == "grid_size") {
+                why = "the mesh function reads [[" + a + "]], which a split grid does not give";
+                return false;
+            }
+            std::string* role = nullptr;
+            if (a == "threadgroup_position_in_grid") {
+                role = &groupName;
+            } else if (a == "thread_position_in_grid") {
+                role = &globalName;
+            } else if (a == "threadgroups_per_grid") {
+                role = &countName;
+            } else if (a == "thread_position_in_threadgroup") {
+                role = &localName;
+            } else if (a == "threads_per_threadgroup") {
+                role = &sizeName;
+            }
+            if (role == nullptr) {
+                continue;
+            }
+            if (!role->empty()) {
+                why = "the mesh function declares [[" + a + "]] twice";
+                return false;
+            }
+            // Metal requires these attributes to share one vector width; the
+            // ones added below are uint3.
+            if (p.type != "uint3") {
+                why = "the mesh function declares [[" + a + "]] as " + p.type + ", not uint3";
+                return false;
+            }
+            *role = p.name;
+        }
+        if (groupName.empty() && globalName.empty() && countName.empty()) {
+            return true;
+        }
+        int splitSlot = -1;
+        for (int s = 30; s >= 0; --s) {
+            if (!slotUsed[static_cast<std::size_t>(s)]) {
+                splitSlot = s;
+                break;
+            }
+        }
+        if (splitSlot < 0) {
+            why = "the mesh function leaves no buffer slot free for the split grid";
+            return false;
+        }
+        const std::size_t brace = msl.find_first_not_of(" \t\r\n", close + 1);
+        if (brace == std::string::npos || msl[brace] != '{') {
+            why = "the mesh function's body does not follow its parameter list";
+            return false;
+        }
+        const bool needGroup = !groupName.empty() || !globalName.empty();
+        std::string list;
+        auto add = [&list](const std::string& text) {
+            if (!list.empty()) {
+                list += ", ";
+            }
+            list += text;
+        };
+        for (const auto& p : parameters) {
+            if (p.attribute == "threadgroup_position_in_grid") {
+                add("uint3 spvAppglGridChunk [[threadgroup_position_in_grid]]");
+                continue;
+            }
+            if (p.attribute == "thread_position_in_grid" ||
+                p.attribute == "threadgroups_per_grid") {
+                continue;
+            }
+            add(p.text);
+        }
+        if (groupName.empty() && needGroup) {
+            add("uint3 spvAppglGridChunk [[threadgroup_position_in_grid]]");
+        }
+        std::string local = localName;
+        std::string size = sizeName;
+        if (!globalName.empty()) {
+            if (local.empty()) {
+                local = "spvAppglGridLocal";
+                add("uint3 spvAppglGridLocal [[thread_position_in_threadgroup]]");
+            }
+            if (size.empty()) {
+                size = "spvAppglGridSize";
+                add("uint3 spvAppglGridSize [[threads_per_threadgroup]]");
+            }
+        }
+        add("constant uint4& spvAppglGridSplit [[buffer(" + std::to_string(splitSlot) + ")]]");
+        std::string prologue;
+        if (needGroup) {
+            const std::string group = groupName.empty() ? std::string("spvAppglGridGroup") : groupName;
+            prologue += "\n    const uint spvAppglGridIndex = spvAppglGridSplit.w + spvAppglGridChunk.x;";
+            prologue += "\n    uint3 " + group +
+                " = uint3(spvAppglGridIndex % spvAppglGridSplit.x, "
+                "(spvAppglGridIndex / spvAppglGridSplit.x) % spvAppglGridSplit.y, "
+                "spvAppglGridIndex / (spvAppglGridSplit.x * spvAppglGridSplit.y));";
+            if (!globalName.empty()) {
+                prologue += "\n    uint3 " + globalName + " = " + group + " * " + size + " + " + local + ";";
+            }
+        }
+        if (!countName.empty()) {
+            prologue += "\n    uint3 " + countName + " = spvAppglGridSplit.xyz;";
+        }
+        variant = msl.substr(0, open + 1) + list + msl.substr(close, brace + 1 - close) +
+            prologue + msl.substr(brace + 1);
+        return true;
+    }
+
     // The key of a mesh render pipeline state: every property of the
     // descriptor this encoder sets, read back from the descriptor itself,
     // and the fragment function's identity (the program's linked function,
@@ -29349,16 +29591,62 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             // A zero count launches no work group (EXT_mesh_shader X.6).
             return true;
         }
-        if (!hasObjectStage && groupCount > meshTasksGridThreadgroupLimit()) {
-            return refuse("mesh-grid-above-1024",
-                "a mesh grid of " + std::to_string(groupCount) +
-                " work groups without a task stage; this GPU draws at most " +
-                std::to_string(meshTasksGridThreadgroupLimit()) +
-                " in one grid and the grid is not split");
-        }
         const std::string* meshMSL = info.mesh.msl;
         if (meshMSL == nullptr || meshMSL->empty()) {
             return refuse("program-not-executable", "no mesh function source");
+        }
+        // A grid without a task stage above the device's mesh grid limit
+        // (Metal feature set tables, "Maximum threadgroups per mesh shader
+        // grid": 1,024 on Apple7 and Apple8) is drawn in this pass as several
+        // Metal draws of at most that many work groups (below), by the mesh
+        // function meshTasksGridSplitMSL makes from the program's, once per
+        // program, when that reads a work group built-in. Other draws are
+        // encoded as before: the program's function, one Metal draw.
+        const std::uint64_t gridLimit = meshTasksGridThreadgroupLimit();
+        const bool splitGrid = !hasObjectStage && groupCount > gridLimit;
+        id<MTLFunction> meshFunctionForDraw = (__bridge id<MTLFunction>)info.meshFunction;
+        const std::string* meshMSLForDraw = meshMSL;
+        if (splitGrid) {
+            const std::string grid = std::to_string(info.groups[0]) + " x " +
+                std::to_string(info.groups[1]) + " x " + std::to_string(info.groups[2]);
+            if (info.gridSplitMeshFunction == nullptr || info.gridSplitMeshMSL == nullptr ||
+                info.gridSplitRefusal == nullptr) {
+                return refuse("mesh-grid-split-refused",
+                    "a grid of " + grid + " work groups without a task stage is above this GPU's " +
+                    std::to_string(gridLimit) + " per Metal draw and the program keeps no split function");
+            }
+            if (info.gridSplitRefusal->empty() && *info.gridSplitMeshFunction == nullptr) {
+                std::string variant;
+                std::string why;
+                if (!meshTasksGridSplitMSL(*meshMSL, variant, why)) {
+                    *info.gridSplitRefusal = why;
+                } else if (variant.empty()) {
+                    // The function reads no work group built-in: each part is
+                    // drawn by the program's own function.
+                    *info.gridSplitMeshFunction = (void*)CFBridgingRetain(meshFunctionForDraw);
+                    info.gridSplitMeshMSL->clear();
+                } else {
+                    std::string error;
+                    void* function = compileMeshStageMSLFunction(variant, &error);
+                    if (function == nullptr) {
+                        *info.gridSplitRefusal =
+                            "the mesh function made for a split grid did not compile: " + error;
+                    } else {
+                        *info.gridSplitMeshFunction = function;
+                        *info.gridSplitMeshMSL = std::move(variant);
+                    }
+                }
+            }
+            if (!info.gridSplitRefusal->empty()) {
+                return refuse("mesh-grid-split-refused",
+                    "a grid of " + grid + " work groups without a task stage is above this GPU's " +
+                    std::to_string(gridLimit) + " per Metal draw and is not split: " +
+                    *info.gridSplitRefusal);
+            }
+            meshFunctionForDraw = (__bridge id<MTLFunction>)*info.gridSplitMeshFunction;
+            if (!info.gridSplitMeshMSL->empty()) {
+                meshMSLForDraw = info.gridSplitMeshMSL;
+            }
         }
         // A layer and a viewport index written per primitive select, as a
         // geometry shader's do, the layer of a layered framebuffer and the
@@ -29748,7 +30036,7 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         desc.label = @"appgl-mesh-tasks";
         desc.objectFunction =
             hasObjectStage ? (__bridge id<MTLFunction>)info.objectFunction : nil;
-        desc.meshFunction = (__bridge id<MTLFunction>)info.meshFunction;
+        desc.meshFunction = meshFunctionForDraw;
         desc.rasterizationEnabled = rasterize ? YES : NO;
         // The payload memory is given to Metal in 16-byte units: with a
         // payload of fewer bytes than that (a single uint) the mesh grid of
@@ -30282,10 +30570,11 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                 continue;
             }
             const auto& resources = *stages[s];
-            // A fragment function made for this draw is read in place of the
-            // program's text.
+            // A fragment function made for this draw, and the mesh function
+            // of a split grid, are read in place of the program's text.
             const std::string* stageMSL =
-                (s == kFragment && !fragmentVariant.empty()) ? &fragmentVariant : resources.msl;
+                (s == kFragment && !fragmentVariant.empty()) ? &fragmentVariant
+                : (s == kMesh ? meshMSLForDraw : resources.msl);
             if (!meshTasksEntryBufferArguments(stageMSL, declared[s])) {
                 endCurrentRenderPassOnly();
                 return refuse("stage-buffer-unbound",
@@ -30533,6 +30822,17 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                 }
             }
         }
+        // The split grid's argument (the GL grid and the index of a Metal
+        // draw's first work group), bound here for the first draw and again
+        // before each draw below.
+        const NSInteger gridSplitSlot = splitGrid
+            ? meshTasksArgumentSlot(declared[kMesh], "spvAppglGridSplit") : -1;
+        if (gridSplitSlot >= 0) {
+            const std::uint32_t firstDraw[4] = {info.groups[0], info.groups[1],
+                                                info.groups[2], 0u};
+            bindBytes(kMesh, firstDraw, sizeof(firstDraw),
+                      static_cast<NSUInteger>(gridSplitSlot));
+        }
         // GL_EXT_mesh_shader X.7 and 13.Y: a draw that counts binds the
         // running totals to the argument its counting mesh function declares:
         // the first block when the draw's fragment shader runs for its
@@ -30575,11 +30875,29 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         const MTLSize objectThreads = hasObjectStage
             ? MTLSizeMake(info.objectThreads[0], info.objectThreads[1], info.objectThreads[2])
             : MTLSizeMake(1, 1, 1);
-        [renc drawMeshThreadgroups:MTLSizeMake(info.groups[0], info.groups[1], info.groups[2])
-       threadsPerObjectThreadgroup:objectThreads
-         threadsPerMeshThreadgroup:MTLSizeMake(info.meshThreads[0],
-                                               info.meshThreads[1],
-                                               info.meshThreads[2])];
+        const MTLSize meshThreads =
+            MTLSizeMake(info.meshThreads[0], info.meshThreads[1], info.meshThreads[2]);
+        if (!splitGrid) {
+            [renc drawMeshThreadgroups:MTLSizeMake(info.groups[0], info.groups[1], info.groups[2])
+           threadsPerObjectThreadgroup:objectThreads
+             threadsPerMeshThreadgroup:meshThreads];
+        } else {
+            // A split grid: one Metal draw for each run of at most gridLimit
+            // work groups, encoded in the order of their GL index; each sees
+            // its run's first index in spvAppglGridSplit.w.
+            for (std::uint64_t first = 0; first < groupCount; first += gridLimit) {
+                const std::uint64_t count = std::min<std::uint64_t>(gridLimit, groupCount - first);
+                if (gridSplitSlot >= 0) {
+                    const std::uint32_t part[4] = {info.groups[0], info.groups[1], info.groups[2],
+                                                   static_cast<std::uint32_t>(first)};
+                    setMeshBytesOrCopy(renc, currentCommandBufferLease, part, sizeof(part),
+                                       static_cast<NSUInteger>(gridSplitSlot));
+                }
+                [renc drawMeshThreadgroups:MTLSizeMake(static_cast<NSUInteger>(count), 1, 1)
+               threadsPerObjectThreadgroup:objectThreads
+                 threadsPerMeshThreadgroup:meshThreads];
+            }
+        }
         // The pass ends with the draw: the next draw of any route opens its
         // own pass and sets all of its own encoder state.
         endCurrentRenderPassOnly();

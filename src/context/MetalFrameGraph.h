@@ -2079,6 +2079,13 @@ public:
         // +1) and the key each was made from, under the same hash.
         std::unordered_map<std::uint64_t, void*>* pipelineStateCache = nullptr;
         std::unordered_map<std::uint64_t, std::string>* pipelineStateKeys = nullptr;
+        // The program's mesh function for a grid without a task stage above
+        // the device's mesh grid limit (retained, +1), its text (empty when it
+        // is the linked function) and the reason it cannot be made: filled by
+        // the encoder at the first such draw, kept by the program.
+        void** gridSplitMeshFunction = nullptr;
+        std::string* gridSplitMeshMSL = nullptr;
+        std::string* gridSplitRefusal = nullptr;
         // GL_EXT_mesh_shader X.7 and 13.Y: the mesh function counts for the
         // mesh-draw queries (it declares the argument _appgl_MeshQueryTotals);
         // the draw binds the running totals there.

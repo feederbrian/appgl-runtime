@@ -221,7 +221,7 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
     if (call.firstGroupX != 0 || call.firstGroupY != 0 || call.firstGroupZ != 0) {
         return refuse("work-group-offset",
                       "a record that starts at a work group other than zero is "
-                      "not drawn: a mesh grid is not split");
+                      "not drawn");
     }
     if (call.groupsX == 0 || call.groupsY == 0 || call.groupsZ == 0) {
         // A zero count generates no work group (EXT_mesh_shader X.6).
@@ -573,6 +573,9 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
     info.state = &tdi;
     info.pipelineStateCache = &mesh.pipelineStateCache;
     info.pipelineStateKeys = &mesh.pipelineStateKeys;
+    info.gridSplitMeshFunction = &mesh.gridSplitMeshFunction;
+    info.gridSplitMeshMSL = &mesh.gridSplitMeshMSL;
+    info.gridSplitRefusal = &mesh.gridSplitRefusal;
 
     // EXT_mesh_shader X.7 and 13.Y: while a query whose counts mesh-tasks
     // draws make on the GPU is active, the draw takes the program's mesh
@@ -612,6 +615,12 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
             info.meshFunction = mesh.countingMeshFunction;
             info.mesh.msl = &mesh.countingMeshMSL;
             info.countQueries = true;
+            // A grid split into several Metal draws counts through a split
+            // function made from the counting text, kept apart from the one
+            // made from the program's own text.
+            info.gridSplitMeshFunction = &mesh.gridSplitCountingMeshFunction;
+            info.gridSplitMeshMSL = &mesh.gridSplitCountingMeshMSL;
+            info.gridSplitRefusal = &mesh.gridSplitCountingRefusal;
         }
     }
 

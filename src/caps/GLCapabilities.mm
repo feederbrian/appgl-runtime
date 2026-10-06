@@ -1506,8 +1506,9 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     // rule for every stage: blocks x block size / 4 + default-block
     // components. Where a GPU of the Apple7 or Apple8 family offers less than
     // a minimum, the minimum is still reported:
-    //  - a mesh grid drawn without a task stage holds at most 1,024
-    //    threadgroups, and one task work group starts at most 1,024 mesh
+    //  - one Metal mesh grid holds at most 1,024 threadgroups: a draw
+    //    without a task stage that launches more is drawn as several Metal
+    //    draws, and one task work group starts at most 1,024 mesh
     //    threadgroups, fewer than the 2^22 work groups reported;
     //  - a mesh function that reads the work group count loses 16 bytes of
     //    the 16,384-byte task payload;

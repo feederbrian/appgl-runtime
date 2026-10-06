@@ -2268,6 +2268,22 @@ struct GLProgramObject {
         // under the same hash: a lookup compares them, so two keys that
         // share a hash never share a pipeline state.
         std::unordered_map<std::uint64_t, std::string> pipelineStateKeys;
+        // A draw without a task stage whose grid is above the device's mesh
+        // grid limit is drawn as several Metal draws by this function (+1),
+        // made at the first such draw: from meshMSL (its text in
+        // gridSplitMeshMSL) when the mesh function reads a work group
+        // built-in, else the linked meshFunction itself (gridSplitMeshMSL
+        // empty). gridSplitRefusal holds the reason no such function can be
+        // made; such draws are then refused by name.
+        void* gridSplitMeshFunction = nullptr;
+        std::string gridSplitMeshMSL;
+        std::string gridSplitRefusal;
+        // The same for a draw that counts for the queries of mesh-tasks draws:
+        // made from the counting mesh function's text, so that a split grid
+        // counts too, and kept apart from the one made from meshMSL.
+        void* gridSplitCountingMeshFunction = nullptr;
+        std::string gridSplitCountingMeshMSL;
+        std::string gridSplitCountingRefusal;
         // The mesh function rewritten to count for the mesh-draw queries
         // (retained, +1), its text, and, when it could not be made, the
         // reason: made at the first draw that counts, kept until the next
