@@ -9765,6 +9765,10 @@ static bool queryTargetMaxIndex(GLenum target, GLuint& outMax) {
         case GL_TIME_ELAPSED:
         case GL_TIMESTAMP:
         case GL_TRANSFORM_FEEDBACK_OVERFLOW:
+        // EXT_mesh_shader 4.2.1 with GL 4.6 section 4.2.2: index zero only.
+        case GL_TASK_SHADER_INVOCATIONS_EXT:
+        case GL_MESH_SHADER_INVOCATIONS_EXT:
+        case GL_MESH_PRIMITIVES_GENERATED_EXT:
             outMax = 1;
             return true;
     }
@@ -9774,6 +9778,17 @@ static bool queryTargetMaxIndex(GLenum target, GLuint& outMax) {
 void APIENTRY glBeginQueryIndexed(GLenum target, GLuint index, GLuint id) {
     auto* context = requireCurrentContext("glBeginQueryIndexed");
     if (context == nullptr) return;
+    // EXT_mesh_shader 4.2.1: the three mesh query targets exist only while the
+    // task and mesh stages are available (GL 4.6 section 4.2.2: INVALID_ENUM
+    // for a target that is not a query object target).
+    if ((target == GL_TASK_SHADER_INVOCATIONS_EXT ||
+         target == GL_MESH_SHADER_INVOCATIONS_EXT ||
+         target == GL_MESH_PRIMITIVES_GENERATED_EXT) &&
+        !context->capabilities().meshShaderStagesAvailable()) {
+        recordValidationError(context, "glBeginQueryIndexed", GL_INVALID_ENUM,
+                              "target is not a supported query target");
+        return;
+    }
     GLuint maxIdx = 1;
     if (queryTargetMaxIndex(target, maxIdx) && index >= maxIdx) {
         recordValidationError(context, "glBeginQueryIndexed", GL_INVALID_VALUE,
@@ -9838,6 +9853,7 @@ void APIENTRY glBeginQueryIndexed(GLenum target, GLuint index, GLuint id) {
     if (target == GL_TIME_ELAPSED) {
         context->markTimerQueryBegin(*query);
     }
+    context->noteMeshDrawCountsBegan(*query);
     context->noteQueryBegan(target);
     markStateFunction(FunctionId::glBeginQueryIndexed, "Indexed query begin tracks per-(target,index).");
     Runtime::shared().recordBootstrapTrace("glBeginQueryIndexed(target=" + std::to_string(target) + ", index=" + std::to_string(index) + ", id=" + std::to_string(id) + ")");
@@ -9870,11 +9886,16 @@ void APIENTRY glEndQueryIndexed(GLenum target, GLuint index) {
                 q.active = false;
                 context->noteQueryEnded(q.target);
                 context->noteOcclusionQueryEnded(q);
+                context->noteMeshDrawCountsEnded(q);
                 switch (q.target) {
                     case GL_PRIMITIVES_GENERATED:
                     case GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN:
                     case GL_TRANSFORM_FEEDBACK_OVERFLOW:
                     case GL_TRANSFORM_FEEDBACK_STREAM_OVERFLOW:
+                    // EXT_mesh_shader: counted by the mesh-tasks draws.
+                    case GL_TASK_SHADER_INVOCATIONS_EXT:
+                    case GL_MESH_SHADER_INVOCATIONS_EXT:
+                    case GL_MESH_PRIMITIVES_GENERATED_EXT:
                         break;
                     case GL_SAMPLES_PASSED:
                     case GL_ANY_SAMPLES_PASSED:

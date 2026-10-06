@@ -4,6 +4,172 @@
 // (GLProgramObject::MeshPipelineExecutable) for one record of a mesh-tasks
 // draw command (GLContext::MeshTasksDrawCall).
 
+namespace {
+
+// GL_EXT_mesh_shader X.7 and 13.Y: the mesh function of a mesh pipeline
+// program, rewritten to count for the queries whose counts mesh-tasks draws
+// make on the GPU. Invocation 0 of each mesh work group adds the work group's
+// invocations when the work group starts and, once the counts
+// SetMeshOutputsEXT set are final, the primitives the work group emits and a
+// one when it emits any, to running totals in a buffer argument at a slot no
+// other argument takes (_appgl_MeshQueryTotals: three 64-bit totals, each a
+// low and a high 32-bit word; an addition that wraps the low word carries
+// into the high one). The rewrite anchors on the two statements the
+// translator emits around a mesh function's outputs: the primitive count set
+// to zero as the function starts, and set_primitive_count after the barrier
+// that follows the shader's own code. False, with the reason, when the text
+// does not hold each of them exactly once in the entry point.
+constexpr const char* kMeshQueryTotalsArgument = "_appgl_MeshQueryTotals";
+constexpr const char* kMeshQueryAddFunction = "_appgl_MeshQueryAdd";
+
+bool meshFunctionMslWithQueryCounters(const std::string& msl,
+                                      std::uint32_t invocationsPerWorkGroup,
+                                      std::string& out, std::string& reason) {
+    static const std::string kStartStatement =
+        "if (gl_LocalInvocationIndex == 0) spvMeshSizes.y = 0u;";
+    static const std::string kCountStatement =
+        "spvMesh.set_primitive_count(spvMeshSizes.y);";
+    out.clear();
+    if (msl.find(kMeshQueryTotalsArgument) != std::string::npos ||
+        msl.find(kMeshQueryAddFunction) != std::string::npos) {
+        reason = "the mesh function already uses the names of the counters";
+        return false;
+    }
+    // The entry point: the first "main0(" that does not end a longer name,
+    // declared on a line of its own that starts with the mesh attribute.
+    std::size_t open = std::string::npos;
+    for (std::size_t at = msl.find("main0("); at != std::string::npos;
+         at = msl.find("main0(", at + 1)) {
+        const char before = at > 0 ? msl[at - 1] : ' ';
+        if (std::isalnum(static_cast<unsigned char>(before)) || before == '_') {
+            continue;
+        }
+        open = at + std::strlen("main0");
+        break;
+    }
+    if (open == std::string::npos) {
+        reason = "no entry point main0 in the mesh function";
+        return false;
+    }
+    const std::size_t declarationLine = msl.rfind('\n', open);
+    const std::size_t declaration =
+        declarationLine == std::string::npos ? 0 : declarationLine + 1;
+    if (msl.compare(declaration, std::strlen("[[mesh]]"), "[[mesh]]") != 0) {
+        reason = "the entry point's line does not start with the mesh attribute";
+        return false;
+    }
+    std::size_t close = std::string::npos;
+    int depth = 0;
+    for (std::size_t i = open; i < msl.size(); ++i) {
+        if (msl[i] == '(') {
+            ++depth;
+        } else if (msl[i] == ')' && --depth == 0) {
+            close = i;
+            break;
+        }
+    }
+    const std::size_t body = close == std::string::npos
+        ? std::string::npos
+        : msl.find_first_not_of(" \t\r\n", close + 1);
+    if (body == std::string::npos || msl[body] != '{') {
+        reason = "the entry point's parameter list or body was not found";
+        return false;
+    }
+    auto onceAfter = [&msl](const std::string& statement, std::size_t from) {
+        const std::size_t at = msl.find(statement);
+        if (at == std::string::npos || at < from ||
+            msl.find(statement, at + 1) != std::string::npos) {
+            return std::string::npos;
+        }
+        return at;
+    };
+    const std::size_t start = onceAfter(kStartStatement, body);
+    const std::size_t count = onceAfter(kCountStatement, body);
+    if (start == std::string::npos || count == std::string::npos || count < start) {
+        reason = "the statements around the mesh outputs were not found once each";
+        return false;
+    }
+    auto indentOf = [&msl](std::size_t at, std::string& indent) {
+        const std::size_t line = msl.rfind('\n', at);
+        const std::size_t first = line == std::string::npos ? 0 : line + 1;
+        indent = msl.substr(first, at - first);
+        return indent.find_first_not_of(" \t") == std::string::npos;
+    };
+    std::string startIndent;
+    std::string countIndent;
+    if (!indentOf(start, startIndent) || !indentOf(count, countIndent)) {
+        reason = "a statement around the mesh outputs does not start its line";
+        return false;
+    }
+    // The highest buffer slot no argument of the entry point takes.
+    bool used[31] = {};
+    for (std::size_t at = msl.find("[[buffer(", open);
+         at != std::string::npos && at < close;
+         at = msl.find("[[buffer(", at + 1)) {
+        std::size_t cursor = at + std::strlen("[[buffer(");
+        std::uint32_t slot = 0;
+        bool digits = false;
+        while (cursor < close &&
+               std::isdigit(static_cast<unsigned char>(msl[cursor]))) {
+            slot = slot * 10u + static_cast<std::uint32_t>(msl[cursor] - '0');
+            digits = true;
+            ++cursor;
+        }
+        if (digits && slot <= 30u) {
+            used[slot] = true;
+        }
+    }
+    int slot = 30;
+    while (slot >= 0 && used[slot]) {
+        --slot;
+    }
+    if (slot < 0) {
+        reason = "every buffer slot of the mesh function is taken";
+        return false;
+    }
+    const bool hasParameters =
+        msl.find_first_not_of(" \t\r\n", open + 1) < close;
+    const std::string totals = kMeshQueryTotalsArgument;
+    const std::string add = kMeshQueryAddFunction;
+    const std::string helper =
+        "static inline __attribute__((always_inline))\n"
+        "void " + add + "(device atomic_uint* counter, uint value)\n"
+        "{\n"
+        "    const uint previous = atomic_fetch_add_explicit(&counter[0], value, memory_order_relaxed);\n"
+        "    if (previous > 0xFFFFFFFFu - value)\n"
+        "    {\n"
+        "        atomic_fetch_add_explicit(&counter[1], 1u, memory_order_relaxed);\n"
+        "    }\n"
+        "}\n\n";
+    const std::string parameter =
+        std::string(hasParameters ? ", " : "") + "device atomic_uint* " + totals +
+        " [[buffer(" + std::to_string(slot) + ")]]";
+    const std::string atStart =
+        "\n" + startIndent + "if (gl_LocalInvocationIndex == 0) " + add + "(&" + totals +
+        "[0], " + std::to_string(invocationsPerWorkGroup) + "u);";
+    const std::string beforeCount =
+        "if (gl_LocalInvocationIndex == 0)\n" +
+        countIndent + "{\n" +
+        countIndent + "    " + add + "(&" + totals + "[2], spvMeshSizes.y);\n" +
+        countIndent + "    " + add + "(&" + totals + "[4], 1u);\n" +
+        countIndent + "}\n" + countIndent;
+    const std::size_t startEnd = start + kStartStatement.size();
+    out.reserve(msl.size() + helper.size() + parameter.size() + atStart.size() +
+                beforeCount.size());
+    out.append(msl, 0, declaration);
+    out.append(helper);
+    out.append(msl, declaration, close - declaration);
+    out.append(parameter);
+    out.append(msl, close, startEnd - close);
+    out.append(atStart);
+    out.append(msl, startEnd, count - startEnd);
+    out.append(beforeCount);
+    out.append(msl, count, std::string::npos);
+    return true;
+}
+
+}  // namespace
+
 bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
                                     const MeshTasksDrawCall& call) {
     // One record is one Metal drawMeshThreadgroups of the object, mesh and
@@ -307,6 +473,47 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
     info.pipelineStateCache = &mesh.pipelineStateCache;
     info.pipelineStateKeys = &mesh.pipelineStateKeys;
 
+    // EXT_mesh_shader X.7 and 13.Y: while a query whose counts mesh-tasks
+    // draws make on the GPU is active, the draw takes the program's mesh
+    // function rewritten to count (made at the first such draw and kept with
+    // the executable) and binds the running totals. A draw that cannot count
+    // is drawn without counting and named on stderr.
+    if (meshDrawCountsWanted()) {
+        if (mesh.countingMeshFunction == nullptr && mesh.countingMeshRefusal.empty()) {
+            std::string countingMSL;
+            std::string reason;
+            const std::uint32_t invocations =
+                mesh.meshLocalSize[0] * mesh.meshLocalSize[1] * mesh.meshLocalSize[2];
+            if (!meshFunctionMslWithQueryCounters(mesh.meshMSL, invocations,
+                                                  countingMSL, reason)) {
+                mesh.countingMeshRefusal = reason;
+            } else {
+                std::string error;
+                void* function =
+                    impl_->frameGraph->compileMeshStageMSLFunction(countingMSL, &error);
+                if (function == nullptr) {
+                    mesh.countingMeshRefusal =
+                        "the counting mesh function did not compile: " + error;
+                } else {
+                    mesh.countingMeshFunction = function;
+                    mesh.countingMeshMSL = std::move(countingMSL);
+                }
+            }
+        }
+        if (mesh.countingMeshFunction == nullptr) {
+            reportMeshTasksQueryNotCounted("counting-function-refused", call.command,
+                                           programName, mesh.countingMeshRefusal);
+        } else if (!prepareMeshDrawCounting()) {
+            reportMeshTasksQueryNotCounted(
+                "counting-buffers-unavailable", call.command, programName,
+                "the running totals or their snapshots could not be kept");
+        } else {
+            info.meshFunction = mesh.countingMeshFunction;
+            info.mesh.msl = &mesh.countingMeshMSL;
+            info.countQueries = true;
+        }
+    }
+
     // Work recorded on the CPU side of the draw framebuffer reaches Metal
     // first, as before every translated draw: the default framebuffer's
     // authoritative CPU copy, and deferred clears of its attachments.
@@ -344,6 +551,23 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
     if (!impl_->frameGraph->encodeMetalMeshTasksDraw(info)) {
         return refuse(info.refusal != nullptr ? info.refusal : "pipeline-refused",
                       info.detail);
+    }
+
+    // EXT_mesh_shader X.7: the task shader invocations of the record: its work
+    // groups times the task stage's local work group size (the draw launches
+    // every invocation of every one of its work groups).
+    if (hasTaskStage &&
+        (impl_->activeQueryTargetMask &
+         activeQueryTargetBit(ActiveQueryTaskShaderInvocations)) != 0) {
+        const GLuint64 taskInvocations =
+            static_cast<GLuint64>(call.groupsX) * call.groupsY * call.groupsZ *
+            mesh.taskLocalSize[0] * mesh.taskLocalSize[1] * mesh.taskLocalSize[2];
+        impl_->objects->queries().forEach(
+            [taskInvocations](GLuint /*id*/, GLQueryObject& q) {
+                if (q.active && q.target == GL_TASK_SHADER_INVOCATIONS_EXT) {
+                    q.result += taskInvocations;
+                }
+            });
     }
 
     // What the draw wrote: storage buffers the stages write and the draw

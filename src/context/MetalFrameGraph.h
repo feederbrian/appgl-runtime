@@ -1591,6 +1591,21 @@ public:
     bool resolveOcclusionSlots(const std::vector<std::uint32_t>& slots,
                                std::uint64_t& outSamplesPassed);
     void discardOcclusionSlots(const std::vector<std::uint32_t>& slots);
+    // GL_EXT_mesh_shader query counts (EXT_mesh_shader X.7, 13.Y). A draw that
+    // counts adds, from its mesh function, to running totals the frame graph
+    // keeps: two blocks of eight 32-bit words (the draws whose fragment shader
+    // runs, the others), each holding three 64-bit totals as (low, high)
+    // pairs: mesh shader invocations, primitives the mesh work groups emit,
+    // mesh work groups that emit at least one. snapshotMeshQueryTotals()
+    // encodes a GPU copy of both blocks into ring slot (sequence modulo
+    // kMeshQuerySnapshotSlots) after the work recorded so far.
+    // readMeshQueryTotals() reads a snapshot, or the totals themselves for
+    // kMeshQueryCurrentTotals, once the GPU work has completed (the caller
+    // waits): words 0-7 the first block, 8-15 the second.
+    static constexpr std::uint64_t kMeshQuerySnapshotSlots = 1024;
+    static constexpr std::uint64_t kMeshQueryCurrentTotals = ~std::uint64_t{0};
+    bool snapshotMeshQueryTotals(std::uint64_t sequence);
+    bool readMeshQueryTotals(std::uint64_t sequence, std::array<std::uint32_t, 16>& words);
     // S24 rename-on-write hazard watermarks: a live-pointer buffer bind
     // stamps openCommandBufferSubmitIndex(); a later CPU write while
     // that index exceeds completedCommandBufferWatermark() must rename.
@@ -2060,6 +2075,10 @@ public:
         // +1) and the key each was made from, under the same hash.
         std::unordered_map<std::uint64_t, void*>* pipelineStateCache = nullptr;
         std::unordered_map<std::uint64_t, std::string>* pipelineStateKeys = nullptr;
+        // GL_EXT_mesh_shader X.7 and 13.Y: the mesh function counts for the
+        // mesh-draw queries (it declares the argument _appgl_MeshQueryTotals);
+        // the draw binds the running totals there.
+        bool countQueries = false;
         // When the draw is refused: a reason token and Metal's or the
         // encoder's text. Nothing of the draw is encoded then.
         const char* refusal = nullptr;

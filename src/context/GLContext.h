@@ -754,6 +754,20 @@ public:
     void noteOcclusionQueryEnded(GLQueryObject& query);
     void resolveOcclusionQueryIfPending(GLQueryObject& query);
     void discardOcclusionQuery(GLQueryObject& query);
+    // GL_EXT_mesh_shader: counts mesh-tasks draws make on the GPU
+    // (EXT_mesh_shader X.7, 13.Y). BeginQuery and EndQuery record where a
+    // scope starts and ends among the counting draws; the first read of the
+    // result waits for the GPU and adds the scope's counts (called from
+    // resolveOcclusionQueryIfPending, which every read calls).
+    // meshDrawCountsWanted: a query counted on the GPU is active.
+    // prepareMeshDrawCounting: before a draw that counts, the snapshot a
+    // scope that began or ended since the last one waits for; false when the
+    // totals cannot be kept (the draw is then drawn without counting).
+    void noteMeshDrawCountsBegan(GLQueryObject& query);
+    void noteMeshDrawCountsEnded(GLQueryObject& query);
+    void resolveMeshDrawCountsIfPending(GLQueryObject& query);
+    bool meshDrawCountsWanted() const;
+    bool prepareMeshDrawCounting();
     // Timer queries (GL 4.6 section 4.3). BeginQuery / EndQuery with
     // TIME_ELAPSED and QueryCounter submit the commands recorded so far and
     // take a mark on the GL clock; the result is computed once the work a

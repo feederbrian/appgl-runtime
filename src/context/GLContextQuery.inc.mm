@@ -2408,6 +2408,40 @@ bool isOcclusionQueryTarget(GLenum target) {
            target == GL_ANY_SAMPLES_PASSED ||
            target == GL_ANY_SAMPLES_PASSED_CONSERVATIVE;
 }
+
+// GL_EXT_mesh_shader: what the running totals of mesh-tasks draws hold over a
+// scope, for the draws whose fragment shader runs ([0]) and the others ([1]):
+// mesh shader invocations, primitives the mesh work groups emit, and mesh
+// work groups that emit at least one primitive.
+struct MeshDrawCounts {
+    GLuint64 invocations[2] = {0, 0};
+    GLuint64 primitives[2] = {0, 0};
+    GLuint64 groupsWithPrimitives[2] = {0, 0};
+};
+
+// The query targets whose counts mesh-tasks draws make on the GPU, and each
+// one's count: EXT_mesh_shader X.7 (every invocation of the mesh shader) and
+// 13.Y (every primitive a mesh work group emits).
+bool isMeshDrawCountedQueryTarget(GLenum target) {
+    switch (target) {
+        case GL_MESH_SHADER_INVOCATIONS_EXT:
+        case GL_MESH_PRIMITIVES_GENERATED_EXT:
+            return true;
+        default:
+            return false;
+    }
+}
+
+GLuint64 meshDrawCountOfTarget(GLenum target, const MeshDrawCounts& counts) {
+    switch (target) {
+        case GL_MESH_SHADER_INVOCATIONS_EXT:
+            return counts.invocations[0] + counts.invocations[1];
+        case GL_MESH_PRIMITIVES_GENERATED_EXT:
+            return counts.primitives[0] + counts.primitives[1];
+        default:
+            return 0;
+    }
+}
 }  // namespace
 
 void GLContext::noteQueryBegan(GLenum target) {
@@ -2440,6 +2474,9 @@ void GLContext::noteOcclusionQueryEnded(GLQueryObject& query) {
 }
 
 void GLContext::resolveOcclusionQueryIfPending(GLQueryObject& query) {
+    // Every read of a query's result comes here first; the counts mesh-tasks
+    // draws made on the GPU are added to the result here too.
+    resolveMeshDrawCountsIfPending(query);
     if (!query.occlusionPending) {
         return;
     }
@@ -2457,6 +2494,10 @@ void GLContext::resolveOcclusionQueryIfPending(GLQueryObject& query) {
 }
 
 void GLContext::discardOcclusionQuery(GLQueryObject& query) {
+    // A scope of mesh-draw counts that will never be read holds nothing on
+    // the GPU: it is dropped.
+    query.meshCountsPending = false;
+    query.meshCountsEnded = false;
     if (impl_->frameGraph == nullptr) {
         return;
     }
@@ -2591,6 +2632,145 @@ void GLContext::noteQueryEnded(GLenum target) {
     }
 }
 
+// GL_EXT_mesh_shader X.7 and 13.Y: the scope of a query whose counts
+// mesh-tasks draws make on the GPU. The draws add to running totals that are
+// never reset; a snapshot is a GPU copy of the totals taken in order with the
+// draws. The snapshot the first counting draw after BeginQuery takes holds
+// the totals at BeginQuery (no counting draw came in between), and likewise
+// at EndQuery; the scope's count is the difference. A scope during which no
+// draw counted adds nothing and never waits.
+void GLContext::noteMeshDrawCountsBegan(GLQueryObject& query) {
+    query.meshCountsPending = false;
+    query.meshCountsEnded = false;
+    query.meshBeginWordsHeld = false;
+    query.meshEndWordsHeld = false;
+    if (!isMeshDrawCountedQueryTarget(query.target)) {
+        return;
+    }
+    query.meshCountsPending = true;
+    query.meshDrawsAtBegin = impl_->meshCountedDraws;
+    query.meshSnapshotAtBegin = impl_->meshQuerySnapshotsTaken;
+    impl_->meshQuerySnapshotWanted = true;
+}
+
+void GLContext::noteMeshDrawCountsEnded(GLQueryObject& query) {
+    if (!query.meshCountsPending || query.meshCountsEnded) {
+        return;
+    }
+    query.meshCountsEnded = true;
+    query.meshDrawsAtEnd = impl_->meshCountedDraws;
+    query.meshSnapshotAtEnd = impl_->meshQuerySnapshotsTaken;
+    impl_->meshQuerySnapshotWanted = true;
+}
+
+bool GLContext::meshDrawCountsWanted() const {
+    return (impl_->activeQueryTargetMask & kMeshDrawGpuCountedQueryMask) != 0;
+}
+
+bool GLContext::prepareMeshDrawCounting() {
+    if (impl_->frameGraph == nullptr || impl_->objects == nullptr) {
+        return false;
+    }
+    if (impl_->meshQuerySnapshotWanted) {
+        const std::uint64_t sequence = impl_->meshQuerySnapshotsTaken;
+        const std::uint64_t slots = MetalFrameGraph::kMeshQuerySnapshotSlots;
+        if (sequence >= slots) {
+            // The snapshot about to be taken reuses the ring slot of snapshot
+            // (sequence - slots): a scope that still needs that one gets its
+            // words now, once the GPU has written them. A scope that ended
+            // with no counting draw in it needs no snapshot.
+            const std::uint64_t reused = sequence - slots;
+            auto needsWords = [](const GLQueryObject& q) {
+                return q.meshCountsPending &&
+                       !(q.meshCountsEnded && q.meshDrawsAtEnd == q.meshDrawsAtBegin);
+            };
+            auto needsBegin = [reused, needsWords](const GLQueryObject& q) {
+                return needsWords(q) && !q.meshBeginWordsHeld &&
+                       q.meshSnapshotAtBegin == reused;
+            };
+            auto needsEnd = [reused, needsWords](const GLQueryObject& q) {
+                return needsWords(q) && q.meshCountsEnded &&
+                       !q.meshEndWordsHeld && q.meshSnapshotAtEnd == reused;
+            };
+            bool needed = false;
+            impl_->objects->queries().forEach([&](GLuint /*id*/, GLQueryObject& q) {
+                needed = needed || needsBegin(q) || needsEnd(q);
+            });
+            if (needed) {
+                finish();
+                std::array<std::uint32_t, 16> words{};
+                if (!impl_->frameGraph->readMeshQueryTotals(reused, words)) {
+                    return false;
+                }
+                impl_->objects->queries().forEach([&](GLuint /*id*/, GLQueryObject& q) {
+                    if (needsBegin(q)) {
+                        q.meshBeginWords = words;
+                        q.meshBeginWordsHeld = true;
+                    }
+                    if (needsEnd(q)) {
+                        q.meshEndWords = words;
+                        q.meshEndWordsHeld = true;
+                    }
+                });
+            }
+        }
+        if (!impl_->frameGraph->snapshotMeshQueryTotals(sequence)) {
+            return false;
+        }
+        impl_->meshQuerySnapshotsTaken = sequence + 1;
+        impl_->meshQuerySnapshotWanted = false;
+    }
+    ++impl_->meshCountedDraws;
+    return true;
+}
+
+void GLContext::resolveMeshDrawCountsIfPending(GLQueryObject& query) {
+    if (!query.meshCountsPending || query.active) {
+        return;
+    }
+    query.meshCountsPending = false;
+    if (!query.meshCountsEnded || query.meshDrawsAtEnd == query.meshDrawsAtBegin ||
+        impl_->frameGraph == nullptr) {
+        // No draw of the scope counted: nothing to add.
+        return;
+    }
+    // GL 4.6 section 4.2.3: reading the result waits for the commands of the
+    // scope to complete.
+    finish();
+    std::array<std::uint32_t, 16> begin = query.meshBeginWords;
+    std::array<std::uint32_t, 16> end = query.meshEndWords;
+    if (!query.meshBeginWordsHeld &&
+        !impl_->frameGraph->readMeshQueryTotals(query.meshSnapshotAtBegin, begin)) {
+        return;
+    }
+    if (!query.meshEndWordsHeld) {
+        // No counting draw after EndQuery: the totals are those at EndQuery.
+        const bool endSnapshotTaken = impl_->meshCountedDraws > query.meshDrawsAtEnd;
+        if (!impl_->frameGraph->readMeshQueryTotals(
+                endSnapshotTaken ? query.meshSnapshotAtEnd
+                                 : MetalFrameGraph::kMeshQueryCurrentTotals,
+                end)) {
+            return;
+        }
+    }
+    // Each total is a 64-bit count kept as a (low, high) pair of words; a
+    // block of eight words per kind of draw.
+    auto delta = [&](std::size_t word) -> GLuint64 {
+        const std::uint64_t to =
+            (static_cast<std::uint64_t>(end[word + 1]) << 32) | end[word];
+        const std::uint64_t from =
+            (static_cast<std::uint64_t>(begin[word + 1]) << 32) | begin[word];
+        return static_cast<GLuint64>(to - from);
+    };
+    MeshDrawCounts counts;
+    for (std::size_t block = 0; block < 2; ++block) {
+        counts.invocations[block] = delta(block * 8 + 0);
+        counts.primitives[block] = delta(block * 8 + 2);
+        counts.groupsWithPrimitives[block] = delta(block * 8 + 4);
+    }
+    query.result += meshDrawCountOfTarget(query.target, counts);
+}
+
 #elif defined(APPGL_GLCONTEXT_QUERY_CREATE)
 bool GLContext::createQueries(GLenum target, GLsizei n, GLuint* ids) {
     if (n < 0) { pushError(GL_INVALID_VALUE); return false; }
@@ -2607,6 +2787,18 @@ bool GLContext::createQueries(GLenum target, GLsizei n, GLuint* ids) {
         case GL_TRANSFORM_FEEDBACK_PRIMITIVES_WRITTEN:
         case GL_TIME_ELAPSED:
         case GL_TIMESTAMP:
+            break;
+        // EXT_mesh_shader 4.2.1: the task and mesh shader queries and the mesh
+        // primitive query are query object types while the task and mesh
+        // stages are available.
+        case GL_TASK_SHADER_INVOCATIONS_EXT:
+        case GL_MESH_SHADER_INVOCATIONS_EXT:
+        case GL_MESH_PRIMITIVES_GENERATED_EXT:
+            if (impl_->capabilities == nullptr ||
+                !impl_->capabilities->meshShaderStagesAvailable()) {
+                pushError(GL_INVALID_ENUM);
+                return false;
+            }
             break;
         default:
             pushError(GL_INVALID_ENUM);

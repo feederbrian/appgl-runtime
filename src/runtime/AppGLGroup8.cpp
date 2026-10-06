@@ -3671,12 +3671,24 @@ static bool isSupportedQueryTarget(GLenum target) {
     }
 }
 
+// EXT_mesh_shader 4.2.1: the task and mesh shader queries and the mesh
+// primitive query. They are query targets while the task and mesh stages are
+// available, and unknown enums otherwise.
+static bool isMeshShaderQueryTarget(GLenum target) {
+    return target == GL_TASK_SHADER_INVOCATIONS_EXT ||
+           target == GL_MESH_SHADER_INVOCATIONS_EXT ||
+           target == GL_MESH_PRIMITIVES_GENERATED_EXT;
+}
+
 static void APIENTRY glBeginQuery(GLenum target, GLuint id) {
     auto* context = currentContextOrNull();
     if (context == nullptr) {
         return;
     }
-    if (!isSupportedQueryTarget(target)) {
+    const bool supportedTarget = isMeshShaderQueryTarget(target)
+        ? context->capabilities().meshShaderStagesAvailable()
+        : isSupportedQueryTarget(target);
+    if (!supportedTarget) {
         context->pushError(GL_INVALID_ENUM, "glBeginQuery",
                            "target is not a supported query target");
         return;
@@ -3741,6 +3753,7 @@ static void APIENTRY glBeginQuery(GLenum target, GLuint id) {
     if (target == GL_TIME_ELAPSED) {
         context->markTimerQueryBegin(*query);
     }
+    context->noteMeshDrawCountsBegan(*query);
     context->noteQueryBegan(target);
 }
 
@@ -3766,6 +3779,7 @@ static void APIENTRY glEndQuery(GLenum target) {
             query.active = false;
             context->noteQueryEnded(query.target);
             context->noteOcclusionQueryEnded(query);
+            context->noteMeshDrawCountsEnded(query);
             // Preserve the accumulated result that draw-time hooks
             // produced while the query was active. For query
             // targets the driver doesn't implement yet:
@@ -3801,6 +3815,12 @@ static void APIENTRY glEndQuery(GLenum target) {
                 case GL_COMPUTE_SHADER_INVOCATIONS:
                 case GL_CLIPPING_INPUT_PRIMITIVES:
                 case GL_CLIPPING_OUTPUT_PRIMITIVES:
+                // EXT_mesh_shader: counted by the mesh-tasks draws (the task
+                // stage's on the CPU at each draw, the others on the GPU,
+                // added when the result is first read).
+                case GL_TASK_SHADER_INVOCATIONS_EXT:
+                case GL_MESH_SHADER_INVOCATIONS_EXT:
+                case GL_MESH_PRIMITIVES_GENERATED_EXT:
                     // Leave the accumulated / 0-initialised value.
                     break;
                 case GL_TIME_ELAPSED:

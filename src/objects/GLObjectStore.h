@@ -2260,6 +2260,13 @@ struct GLProgramObject {
         // under the same hash: a lookup compares them, so two keys that
         // share a hash never share a pipeline state.
         std::unordered_map<std::uint64_t, std::string> pipelineStateKeys;
+        // The mesh function rewritten to count for the mesh-draw queries
+        // (retained, +1), its text, and, when it could not be made, the
+        // reason: made at the first draw that counts, kept until the next
+        // link, released with the other functions.
+        void* countingMeshFunction = nullptr;
+        std::string countingMeshMSL;
+        std::string countingMeshRefusal;
     };
     MeshPipelineExecutable meshPipeline;
 
@@ -2368,6 +2375,24 @@ struct GLQueryObject {
     std::shared_ptr<void> timerEndWork;
     // The result still has to be computed from the marks.
     bool timerResultPending = false;
+    // GL_EXT_mesh_shader: counts that mesh-tasks draws make on the GPU for
+    // this scope. The draws add to running totals the frame graph keeps; the
+    // scope's count is the difference of two snapshots of the totals: the one
+    // the first counting draw after BeginQuery takes and the one the first
+    // counting draw after EndQuery takes (the totals themselves when no such
+    // draw came). BeginQuery and EndQuery record how many counting draws and
+    // snapshots there were; a snapshot whose ring slot is about to be reused
+    // while this scope still needs it is read back into the words below.
+    bool meshCountsPending = false;
+    bool meshCountsEnded = false;
+    std::uint64_t meshDrawsAtBegin = 0;
+    std::uint64_t meshDrawsAtEnd = 0;
+    std::uint64_t meshSnapshotAtBegin = 0;
+    std::uint64_t meshSnapshotAtEnd = 0;
+    bool meshBeginWordsHeld = false;
+    bool meshEndWordsHeld = false;
+    std::array<std::uint32_t, 16> meshBeginWords{};
+    std::array<std::uint32_t, 16> meshEndWords{};
 };
 
 struct GLSyncObject {

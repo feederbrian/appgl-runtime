@@ -6416,6 +6416,10 @@ void releaseMeshPipelineMetalObjects(GLProgramObject::MeshPipelineExecutable& me
     mesh.meshFunction = nullptr;
     releaseRetainedMetalObject(mesh.fragmentFunction);
     mesh.fragmentFunction = nullptr;
+    releaseRetainedMetalObject(mesh.countingMeshFunction);
+    mesh.countingMeshFunction = nullptr;
+    mesh.countingMeshMSL.clear();
+    mesh.countingMeshRefusal.clear();
     for (auto& entry : mesh.pipelineStateCache) {
         releaseRetainedMetalObject(entry.second);
     }
@@ -6443,6 +6447,28 @@ void reportMeshTasksDrawRefusal(const char* reason, const char* command,
     if (count <= 8 || count % 256 == 0) {
         std::fprintf(stderr,
                      "[APPGL mesh-draw-refused] reason=%s command=%s program=%u count=%llu detail=%s\n",
+                     reason != nullptr ? reason : "(none)",
+                     command != nullptr ? command : "(none)",
+                     program,
+                     static_cast<unsigned long long>(count),
+                     detail.empty() ? "(none)" : detail.c_str());
+        std::fflush(stderr);
+    }
+}
+
+// GL_EXT_mesh_shader: a mesh-tasks draw drawn without counting for an active
+// query whose counts the draw makes on the GPU (EXT_mesh_shader X.7, 13.Y),
+// because the mesh function that counts could not be made or the totals not
+// bound. One stderr line names the reason, in the form and with the rate
+// limit of the refusal line (the first eight of the process, then every
+// 256th); the draw itself is drawn. It is not a GL error.
+void reportMeshTasksQueryNotCounted(const char* reason, const char* command,
+                                    GLuint program, const std::string& detail) {
+    static std::atomic<std::uint64_t> misses{0};
+    const std::uint64_t count = misses.fetch_add(1) + 1;
+    if (count <= 8 || count % 256 == 0) {
+        std::fprintf(stderr,
+                     "[APPGL mesh-query-not-counted] reason=%s command=%s program=%u count=%llu detail=%s\n",
                      reason != nullptr ? reason : "(none)",
                      command != nullptr ? command : "(none)",
                      program,
@@ -9676,6 +9702,10 @@ enum ActiveQueryTargetIndex : std::size_t {
     ActiveQueryComputeShaderInvocations,
     ActiveQueryClippingInputPrimitives,
     ActiveQueryClippingOutputPrimitives,
+    // GL_EXT_mesh_shader (EXT_mesh_shader 4.2.1).
+    ActiveQueryTaskShaderInvocations,
+    ActiveQueryMeshShaderInvocations,
+    ActiveQueryMeshPrimitivesGenerated,
     kTrackedQueryTargetCount
 };
 
@@ -9702,6 +9732,9 @@ static int activeQueryTargetIndex(GLenum target)
         case GL_COMPUTE_SHADER_INVOCATIONS: return ActiveQueryComputeShaderInvocations;
         case GL_CLIPPING_INPUT_PRIMITIVES: return ActiveQueryClippingInputPrimitives;
         case GL_CLIPPING_OUTPUT_PRIMITIVES: return ActiveQueryClippingOutputPrimitives;
+        case GL_TASK_SHADER_INVOCATIONS_EXT: return ActiveQueryTaskShaderInvocations;
+        case GL_MESH_SHADER_INVOCATIONS_EXT: return ActiveQueryMeshShaderInvocations;
+        case GL_MESH_PRIMITIVES_GENERATED_EXT: return ActiveQueryMeshPrimitivesGenerated;
         default: return -1;
     }
 }
@@ -9736,6 +9769,13 @@ static constexpr std::uint64_t kSubmittedPipelineStatsQueryMask =
     activeQueryTargetBit(ActiveQueryTessControlShaderPatches) |
     activeQueryTargetBit(ActiveQueryTessEvaluationShaderInvocations) |
     activeQueryTargetBit(ActiveQueryVertexShaderInvocations);
+
+// GL_EXT_mesh_shader: the query targets whose counts mesh-tasks draws make on
+// the GPU (EXT_mesh_shader X.7, 13.Y). While one is active, a mesh-tasks draw
+// takes the mesh function rewritten to count.
+static constexpr std::uint64_t kMeshDrawGpuCountedQueryMask =
+    activeQueryTargetBit(ActiveQueryMeshShaderInvocations) |
+    activeQueryTargetBit(ActiveQueryMeshPrimitivesGenerated);
 
 struct TextureSampleMipRange {
     GLint first = 0;
@@ -38621,6 +38661,13 @@ fragment float4 appgl_bptc_readback_fs(
     std::array<GLsizei, GLTransformFeedbackObject::kMaxTransformFeedbackStreams> defaultTransformFeedbackCapturedVertexCount{};
     std::array<std::uint32_t, kTrackedQueryTargetCount> activeQueryTargetCounts{};
     std::uint64_t activeQueryTargetMask = 0;
+    // GL_EXT_mesh_shader: the mesh-tasks draws that counted on the GPU so far,
+    // the snapshots of the running totals taken so far, and whether the next
+    // counting draw takes one first (a query counted on the GPU began or
+    // ended since the last snapshot). See GLContext::prepareMeshDrawCounting.
+    std::uint64_t meshCountedDraws = 0;
+    std::uint64_t meshQuerySnapshotsTaken = 0;
+    bool meshQuerySnapshotWanted = false;
 
     // CKPT85 helpers — Impl methods can't call the public GLContext
     // getters directly without a back-pointer dance, so these inlines

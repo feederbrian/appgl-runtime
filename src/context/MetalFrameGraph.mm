@@ -7691,6 +7691,10 @@ struct MetalFrameGraph::Impl {
         // buffer still in flight holds its own strong reference.
         releaseOwnedObjCObject(occlusionResultBuffer);
         occlusionResultBuffer = nil;
+        releaseOwnedObjCObject(meshQueryTotalsBuffer);
+        meshQueryTotalsBuffer = nil;
+        releaseOwnedObjCObject(meshQuerySnapshotBuffer);
+        meshQuerySnapshotBuffer = nil;
         for (auto& entry : depthStencilCache) {
             releaseOwnedObjCObject(entry.second);
         }
@@ -30377,6 +30381,26 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                 }
             }
         }
+        // GL_EXT_mesh_shader X.7 and 13.Y: a draw that counts binds the
+        // running totals to the argument its counting mesh function declares:
+        // the first block when the draw's fragment shader runs for its
+        // primitives, the second otherwise (rasterizer discard, no fragment
+        // shader, every triangle culled).
+        if (info.countQueries) {
+            const NSInteger totalsSlot =
+                meshTasksArgumentSlot(declared[kMesh], "_appgl_MeshQueryTotals");
+            if (totalsSlot < 0 || !ensureMeshQueryBuffers()) {
+                endCurrentRenderPassOnly();
+                return refuse("query-counters-unbound",
+                    "the counting mesh function declares no totals argument, or the "
+                    "totals buffer could not be made");
+            }
+            const bool fragmentShaderRuns =
+                rasterize && hasFragmentStage && !cullsEveryTriangle;
+            bindBuffer(kMesh, meshQueryTotalsBuffer,
+                       fragmentShaderRuns ? 0u : kMeshQueryTotalsBlockOffset,
+                       static_cast<NSUInteger>(totalsSlot));
+        }
         for (std::size_t s = 0; s < 3; ++s) {
             for (const auto& argument : declared[s]) {
                 if (argument.slot > 30 || !boundBuffers[s][argument.slot]) {
@@ -32350,6 +32374,105 @@ public:
         if (!slots.empty() && occlusionUnresolvedScopes > 0) {
             --occlusionUnresolvedScopes;
         }
+    }
+
+    // GL_EXT_mesh_shader query counts (MetalFrameGraph.h). The totals: two
+    // blocks of 32 bytes, 256 bytes apart, in one shared buffer the counting
+    // mesh functions add to and nothing resets. The snapshots: a ring of
+    // MetalFrameGraph::kMeshQuerySnapshotSlots slots of 64 bytes (both blocks)
+    // in a shared buffer, each written by a GPU copy encoded in order with the
+    // draws. Both buffers are made at the first use and kept for the frame
+    // graph's life; a command buffer in flight holds its own reference.
+    static constexpr NSUInteger kMeshQueryTotalsBlockOffset = 256;
+    static constexpr NSUInteger kMeshQueryBlockBytes = 32;
+    static constexpr NSUInteger kMeshQuerySnapshotBytes = 64;
+    id<MTLBuffer> meshQueryTotalsBuffer = nil;
+    id<MTLBuffer> meshQuerySnapshotBuffer = nil;
+
+    bool ensureMeshQueryBuffers() {
+        if (meshQueryTotalsBuffer != nil && meshQuerySnapshotBuffer != nil) {
+            return true;
+        }
+        if (device == nil) {
+            return false;
+        }
+        if (meshQueryTotalsBuffer == nil) {
+            meshQueryTotalsBuffer = [device
+                newBufferWithLength:2 * kMeshQueryTotalsBlockOffset
+                            options:MTLResourceStorageModeShared];
+            if (meshQueryTotalsBuffer == nil) {
+                return false;
+            }
+            std::memset(meshQueryTotalsBuffer.contents, 0, meshQueryTotalsBuffer.length);
+        }
+        if (meshQuerySnapshotBuffer == nil) {
+            meshQuerySnapshotBuffer = [device
+                newBufferWithLength:static_cast<NSUInteger>(
+                                        MetalFrameGraph::kMeshQuerySnapshotSlots) *
+                                    kMeshQuerySnapshotBytes
+                            options:MTLResourceStorageModeShared];
+            if (meshQuerySnapshotBuffer == nil) {
+                return false;
+            }
+            std::memset(meshQuerySnapshotBuffer.contents, 0, meshQuerySnapshotBuffer.length);
+        }
+        return true;
+    }
+
+    bool snapshotMeshQueryTotals(std::uint64_t sequence) {
+        if (!ensureMeshQueryBuffers()) {
+            return false;
+        }
+        // After every draw recorded so far, before every draw recorded later:
+        // the open pass ends and the copy goes into the current command
+        // buffer.
+        endRenderPass();
+        if (currentCommandBuffer == nil &&
+            !ensureCurrentCommandBuffer(AppGLCommandReason::TranslatedDraw)) {
+            return false;
+        }
+        id<MTLBlitCommandEncoder> blit = [currentCommandBuffer blitCommandEncoder];
+        if (blit == nil) {
+            return false;
+        }
+        const NSUInteger slot = static_cast<NSUInteger>(
+            sequence % MetalFrameGraph::kMeshQuerySnapshotSlots) * kMeshQuerySnapshotBytes;
+        [blit copyFromBuffer:meshQueryTotalsBuffer
+                sourceOffset:0
+                    toBuffer:meshQuerySnapshotBuffer
+           destinationOffset:slot
+                        size:kMeshQueryBlockBytes];
+        [blit copyFromBuffer:meshQueryTotalsBuffer
+                sourceOffset:kMeshQueryTotalsBlockOffset
+                    toBuffer:meshQuerySnapshotBuffer
+           destinationOffset:slot + kMeshQueryBlockBytes
+                        size:kMeshQueryBlockBytes];
+        [blit endEncoding];
+        return true;
+    }
+
+    bool readMeshQueryTotals(std::uint64_t sequence,
+                             std::array<std::uint32_t, 16>& words) {
+        words.fill(0u);
+        if (meshQueryTotalsBuffer == nil || meshQuerySnapshotBuffer == nil) {
+            return false;
+        }
+        if (sequence == MetalFrameGraph::kMeshQueryCurrentTotals) {
+            const auto* totals =
+                static_cast<const std::uint8_t*>(meshQueryTotalsBuffer.contents);
+            std::memcpy(words.data(), totals, kMeshQueryBlockBytes);
+            std::memcpy(words.data() + 8, totals + kMeshQueryTotalsBlockOffset,
+                        kMeshQueryBlockBytes);
+            return true;
+        }
+        const auto* snapshots =
+            static_cast<const std::uint8_t*>(meshQuerySnapshotBuffer.contents);
+        std::memcpy(words.data(),
+                    snapshots + static_cast<std::size_t>(
+                                    sequence % MetalFrameGraph::kMeshQuerySnapshotSlots) *
+                                    kMeshQuerySnapshotBytes,
+                    kMeshQuerySnapshotBytes);
+        return true;
     }
 
 private:
@@ -35784,6 +35907,15 @@ bool MetalFrameGraph::resolveOcclusionSlots(const std::vector<std::uint32_t>& sl
 
 void MetalFrameGraph::discardOcclusionSlots(const std::vector<std::uint32_t>& slots) {
     impl_->discardOcclusionSlots(slots);
+}
+
+bool MetalFrameGraph::snapshotMeshQueryTotals(std::uint64_t sequence) {
+    return impl_->snapshotMeshQueryTotals(sequence);
+}
+
+bool MetalFrameGraph::readMeshQueryTotals(std::uint64_t sequence,
+                                          std::array<std::uint32_t, 16>& words) {
+    return impl_->readMeshQueryTotals(sequence, words);
 }
 
 std::uint64_t MetalFrameGraph::openCommandBufferSubmitIndex() const {
