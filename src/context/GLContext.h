@@ -23,6 +23,7 @@ class GLCapabilities;
 class GLObjectStore;
 class GLStateTracker;
 class MatrixStateMirror;
+struct GLProgramPipelineMeshComposition;
 struct GLProgramObject;
 struct GLProgramPipelineObject;
 struct GLTextureObject;
@@ -1424,6 +1425,20 @@ public:
     // passing this as the named-framebuffer argument.
     GLuint boundDrawFramebuffer() const;
 
+    // GL_EXT_mesh_shader: the stages of a mesh-tasks draw from the bound
+    // program pipeline, when no program is made current by UseProgram (GL 4.6
+    // section 7.4). The draw's program (encodeMeshTasksDraw) holds the mesh
+    // stage; the task and fragment stages run from the programs the pipeline
+    // holds for them, each with its own program's uniforms and resource
+    // bindings, and the pipeline's composition holds the functions the stages
+    // draw with.
+    struct MeshTasksPipelineStages {
+        GLProgramObject* task = nullptr;      // null: no task stage is active
+        GLProgramObject* fragment = nullptr;  // null: no fragment stage is active
+        GLuint meshProgramName = 0;
+        GLProgramPipelineMeshComposition* composition = nullptr;
+    };
+
     // GL_EXT_mesh_shader: one draw of a program linked from a mesh shader, an
     // optional task shader and an optional fragment shader
     // (GLProgramObject::isMeshPipelineProgram()), for one record of a
@@ -1450,6 +1465,10 @@ public:
         GLuint drawIndex = 0;
         // The command's name, for the refusal line.
         const char* command = "glDrawMeshTasksEXT";
+        // The stages of a draw from a program pipeline
+        // (MeshTasksPipelineStages); null for the program made current by
+        // UseProgram, every stage of which the draw runs.
+        const MeshTasksPipelineStages* pipelineStages = nullptr;
     };
     // True when the record was encoded. False when it was refused: one
     // "[APPGL mesh-draw-refused]" line names the reason on stderr and nothing

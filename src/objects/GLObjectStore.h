@@ -2243,6 +2243,10 @@ struct GLProgramObject {
         std::uint32_t meshSharedBytes = 0;
         // The mesh function takes the work group count as a parameter.
         bool meshReadsWorkGroupCount = false;
+        // False when a payload or shared variable of the stage has a type the
+        // link cannot size: its byte counts above are then lower bounds.
+        bool taskSizesKnown = true;
+        bool meshSizesKnown = true;
         // Retained id<MTLFunction> (+1) of each stage, compiled at link from
         // taskMSL, meshMSL and the program's fragmentMSL; nullptr for an
         // absent stage.
@@ -2479,6 +2483,34 @@ struct GLTransformFeedbackObject {
     std::array<BufferBinding, kMaxTfBuffers> bufferBindings{};
 };
 
+// GL_EXT_mesh_shader: the task, mesh and fragment stages of a program
+// pipeline composed for the mesh-tasks drawing commands. GL 4.6 section 7.4
+// takes each stage's executable from the program the pipeline holds for it.
+// The composition holds the Metal functions a draw of the three uses, each a
+// reference of its own: the task and mesh functions of the stage programs,
+// the mesh function compiled again when its outputs are renumbered for the
+// fragment program's inputs, the fragment program's function; their text and
+// reflections, and the render pipeline states made for them. It is made again
+// when a stage changes program or a stage program is relinked (the programs,
+// their serials and executable generations below) and released with the
+// pipeline. The uniforms, uniform blocks, storage blocks and samplers of each
+// stage stay its program's.
+struct GLProgramPipelineMeshComposition {
+    GLProgramObject::MeshPipelineExecutable executable;
+    GLuint taskProgram = 0;
+    GLuint meshProgram = 0;
+    GLuint fragmentProgram = 0;
+    std::uint64_t taskSerial = 0;
+    std::uint64_t meshSerial = 0;
+    std::uint64_t fragmentSerial = 0;
+    std::uint64_t taskGeneration = 0;
+    std::uint64_t meshGeneration = 0;
+    std::uint64_t fragmentGeneration = 0;
+    bool composed = false;
+    // Why the composition cannot be drawn; empty when it can.
+    std::string refusal;
+};
+
 struct GLProgramPipelineObject {
     GLProgramPipelineObject();
     ~GLProgramPipelineObject();
@@ -2531,6 +2563,9 @@ struct GLProgramPipelineObject {
     // re-running the (expensive) translation + probe on every draw.
     // Cleared when the snapshot changes.
     bool syntheticTessProbeAttempted = false;
+    // GL_EXT_mesh_shader: the composition of the task, mesh and fragment
+    // programs for the mesh-tasks drawing commands.
+    GLProgramPipelineMeshComposition meshComposition;
 };
 
 class GLObjectStore {

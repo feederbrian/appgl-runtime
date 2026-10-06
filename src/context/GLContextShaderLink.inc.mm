@@ -10776,6 +10776,8 @@ bool GLContext::linkProgram(GLuint program) {
         mesh.taskSharedBytes = static_cast<std::uint32_t>(taskModes.sharedBytes);
         mesh.meshSharedBytes = static_cast<std::uint32_t>(meshModes.sharedBytes);
         mesh.meshReadsWorkGroupCount = meshReadsWorkGroupCount;
+        mesh.taskSizesKnown = taskModes.sizesKnown;
+        mesh.meshSizesKnown = meshModes.sizesKnown;
         programObject->fragmentMSL = std::move(fragmentMSL);
         programObject->fragmentReflection = std::move(fragmentReflection);
         return true;

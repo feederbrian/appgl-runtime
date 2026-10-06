@@ -12083,6 +12083,8 @@ struct GLContext::Impl {
         pipeline.syntheticTessTcsSnapshot = 0;
         pipeline.syntheticTessTesSnapshot = 0;
         pipeline.syntheticTessFsSnapshot = 0;
+        releaseMeshPipelineMetalObjects(pipeline.meshComposition.executable);
+        pipeline.meshComposition = GLProgramPipelineMeshComposition{};
     }
 
     bool programPipelineReferencesProgram(GLuint program) {

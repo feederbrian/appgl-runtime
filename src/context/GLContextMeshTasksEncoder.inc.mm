@@ -1,8 +1,9 @@
 // This file is textually included by GLContextDraw.inc.mm. Do not compile it directly.
 // It holds the GL_EXT_mesh_shader draw encoder: one draw of a program linked
 // from a mesh shader, an optional task shader and an optional fragment shader
-// (GLProgramObject::MeshPipelineExecutable) for one record of a mesh-tasks
-// draw command (GLContext::MeshTasksDrawCall).
+// (GLProgramObject::MeshPipelineExecutable), or of the stages a program
+// pipeline holds for those stages (GLContext::MeshTasksPipelineStages), for
+// one record of a mesh-tasks draw command (GLContext::MeshTasksDrawCall).
 
 namespace {
 
@@ -181,9 +182,26 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
     // added for the draw. A record that cannot be drawn right is refused by
     // name and draws nothing.
     using MeshKind = GLProgramObject::MeshPipelineExecutable::Kind;
-    auto& mesh = program.meshPipeline;
-    const GLuint programName =
-        impl_->state != nullptr ? impl_->state->currentProgram() : 0u;
+    // A draw from a program pipeline (call.pipelineStages) runs each stage
+    // from the program the pipeline holds for it, with that program's
+    // uniforms and resource bindings: `program` holds the mesh stage, and the
+    // pipeline's composition holds the functions the stages draw with.
+    // Otherwise every stage is `program`'s own.
+    const MeshTasksPipelineStages* pipelineStages = call.pipelineStages;
+    auto& mesh = pipelineStages != nullptr
+        ? pipelineStages->composition->executable
+        : program.meshPipeline;
+    GLProgramObject& taskProgram =
+        pipelineStages != nullptr && pipelineStages->task != nullptr
+            ? *pipelineStages->task
+            : program;
+    GLProgramObject& fragmentProgram =
+        pipelineStages != nullptr && pipelineStages->fragment != nullptr
+            ? *pipelineStages->fragment
+            : program;
+    const GLuint programName = pipelineStages != nullptr
+        ? pipelineStages->meshProgramName
+        : (impl_->state != nullptr ? impl_->state->currentProgram() : 0u);
     auto refuse = [&](const char* reason, const std::string& detail) {
         reportMeshTasksDrawRefusal(reason, call.command, programName, detail);
         return false;
@@ -209,13 +227,16 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
         // A zero count generates no work group (EXT_mesh_shader X.6).
         return true;
     }
+    // Each stage's reflection is its own program's (equal to the copy a
+    // pipeline's composition holds), so that its resources resolve against
+    // that program's members.
+    const ShaderReflection* stageReflections[3] = {
+        hasTaskStage ? &taskProgram.meshPipeline.taskReflection : nullptr,
+        &program.meshPipeline.meshReflection,
+        mesh.hasFragmentStage ? &fragmentProgram.fragmentReflection : nullptr,
+    };
     // Storage blocks holding double-precision values are carried through a
     // transport copy that the mesh route does not write back yet.
-    const ShaderReflection* stageReflections[3] = {
-        hasTaskStage ? &mesh.taskReflection : nullptr,
-        &mesh.meshReflection,
-        mesh.hasFragmentStage ? &program.fragmentReflection : nullptr,
-    };
     for (const ShaderReflection* reflection : stageReflections) {
         if (reflection == nullptr) {
             continue;
@@ -239,35 +260,53 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
     TranslatedDrawInfo& tdi = meshDrawState;
     populateTranslatedDrawFixedFunctionState(
         tdi, *impl_->state, GL_SHADING_RATE_1X1_PIXELS_EXT, this);
-    assignTranslatedDrawProgramMsl(tdi, program);
+    assignTranslatedDrawProgramMsl(tdi, fragmentProgram);
     tdi.vertexMSL = nullptr;
     tdi.vertexReflection = nullptr;
     tdi.fragmentReflection =
-        mesh.hasFragmentStage ? &program.fragmentReflection : nullptr;
+        mesh.hasFragmentStage ? &fragmentProgram.fragmentReflection : nullptr;
     tdi.mode = mesh.outputType;
     tdi.program = programName;
     impl_->prepareBindingConstructionUniformBuffers(
-        program, programName, call.drawIndex, tdi, "mesh-tasks-draw");
-    if (!mesh.uniformLayoutsComputed) {
-        computeStageUniformLayout(mesh.taskUniformLayout, mesh.taskReflection,
-                                  program.uniforms);
-        computeStageUniformLayout(mesh.meshUniformLayout, mesh.meshReflection,
-                                  program.uniforms);
-        mesh.uniformLayoutsComputed = true;
-        mesh.packedUniformGeneration = 0;
-    }
-    if (mesh.packedUniformGeneration != program.uniformValueGeneration) {
-        if (hasTaskStage) {
-            buildStageUniformBuffer(mesh.cachedTaskUniformBuffer,
-                                    mesh.taskReflection, program.uniformValues,
-                                    mesh.taskUniformLayout);
-        } else {
-            mesh.cachedTaskUniformBuffer.clear();
+        fragmentProgram, programName, call.drawIndex, tdi, "mesh-tasks-draw");
+    // The default uniform blocks of the task and mesh stages, each packed
+    // from the uniforms of the program that holds the stage into that
+    // program's executable. A pipeline's task or mesh program that is not its
+    // fragment program gets the record's gl_DrawID written the same way
+    // first.
+    auto packStageUniforms = [&](GLProgramObject& owner) {
+        auto& executable = owner.meshPipeline;
+        if (&owner != &fragmentProgram) {
+            thread_local TranslatedDrawInfo ownerScratch;
+            resetReusableTranslatedDrawInfo(ownerScratch);
+            impl_->prepareBindingConstructionUniformBuffers(
+                owner, programName, call.drawIndex, ownerScratch, "mesh-tasks-draw");
         }
-        buildStageUniformBuffer(mesh.cachedMeshUniformBuffer,
-                                mesh.meshReflection, program.uniformValues,
-                                mesh.meshUniformLayout);
-        mesh.packedUniformGeneration = program.uniformValueGeneration;
+        if (!executable.uniformLayoutsComputed) {
+            computeStageUniformLayout(executable.taskUniformLayout,
+                                      executable.taskReflection, owner.uniforms);
+            computeStageUniformLayout(executable.meshUniformLayout,
+                                      executable.meshReflection, owner.uniforms);
+            executable.uniformLayoutsComputed = true;
+            executable.packedUniformGeneration = 0;
+        }
+        if (executable.packedUniformGeneration != owner.uniformValueGeneration) {
+            if (owner.meshPipelineHasTaskStage()) {
+                buildStageUniformBuffer(executable.cachedTaskUniformBuffer,
+                                        executable.taskReflection, owner.uniformValues,
+                                        executable.taskUniformLayout);
+            } else {
+                executable.cachedTaskUniformBuffer.clear();
+            }
+            buildStageUniformBuffer(executable.cachedMeshUniformBuffer,
+                                    executable.meshReflection, owner.uniformValues,
+                                    executable.meshUniformLayout);
+            executable.packedUniformGeneration = owner.uniformValueGeneration;
+        }
+    };
+    packStageUniforms(program);
+    if (hasTaskStage && &taskProgram != &program) {
+        packStageUniforms(taskProgram);
     }
 
     // Framebuffer targets, as the translated draw builders resolve them.
@@ -343,9 +382,9 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
     // object and mesh functions (the compute stage's slots). The fragment
     // function's are resolved with the translated route's (22 + binding).
     auto appendStageAtomicCounters =
-        [&](GLbitfield referencedBit,
+        [&](const GLProgramObject& owner, GLbitfield referencedBit,
             std::vector<TranslatedDrawInfo::AtomicCounterBinding>& out) {
-            for (const auto& counterBuffer : program.resourceAtomicCounterBuffers) {
+            for (const auto& counterBuffer : owner.resourceAtomicCounterBuffers) {
                 if ((counterBuffer.referencedBy & referencedBit) == 0 ||
                     counterBuffer.binding < 0) {
                     continue;
@@ -372,9 +411,12 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
                 out.push_back(counters);
             }
         };
+    // `program` in here is the program that holds the stage: each stage's
+    // samplers, uniform blocks, storage blocks, storage images and atomic
+    // counters resolve against its own program's uniforms and binding points.
     auto resolveStage =
-        [&](const ShaderReflection* reflection, const std::string* msl,
-            bool fragmentStage, GLbitfield referencedBit,
+        [&](GLProgramObject& program, const ShaderReflection* reflection,
+            const std::string* msl, bool fragmentStage, GLbitfield referencedBit,
             appgl::MetalFrameGraph::MetalMeshTasksDrawInfo::StageResources& out) {
             out.msl = msl;
             if (reflection == nullptr) {
@@ -415,7 +457,7 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
                     }
                 }
             } else {
-                appendStageAtomicCounters(referencedBit, out.atomicCounters);
+                appendStageAtomicCounters(program, referencedBit, out.atomicCounters);
             }
             out.multisampleSampleCounts =
                 stageScratch.multisampleStorageImageSampleCounts;
@@ -427,9 +469,11 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
                 : stageScratch.vertexMultisampleStorageImageSampleCountSlot;
         };
     // GL_REFERENCED_BY_*: 0x40 task, 0x80 mesh, 0x02 fragment.
-    resolveStage(stageReflections[0], &mesh.taskMSL, false, 0x40, info.object);
-    resolveStage(stageReflections[1], &mesh.meshMSL, false, 0x80, info.mesh);
-    resolveStage(stageReflections[2], &program.fragmentMSL, true, 0x02, info.fragment);
+    resolveStage(taskProgram, stageReflections[0], &mesh.taskMSL, false, 0x40,
+                 info.object);
+    resolveStage(program, stageReflections[1], &mesh.meshMSL, false, 0x80, info.mesh);
+    resolveStage(fragmentProgram, stageReflections[2], &fragmentProgram.fragmentMSL,
+                 true, 0x02, info.fragment);
     // A storage buffer one stage writes is bound as the live buffer in every
     // stage of the draw, never as a snapshot taken before the draw.
     {
@@ -451,10 +495,10 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
             }
         }
     }
-    info.object.uniformData = mesh.cachedTaskUniformBuffer.data();
-    info.object.uniformSize = mesh.cachedTaskUniformBuffer.size();
-    info.mesh.uniformData = mesh.cachedMeshUniformBuffer.data();
-    info.mesh.uniformSize = mesh.cachedMeshUniformBuffer.size();
+    info.object.uniformData = taskProgram.meshPipeline.cachedTaskUniformBuffer.data();
+    info.object.uniformSize = taskProgram.meshPipeline.cachedTaskUniformBuffer.size();
+    info.mesh.uniformData = program.meshPipeline.cachedMeshUniformBuffer.data();
+    info.mesh.uniformSize = program.meshPipeline.cachedMeshUniformBuffer.size();
     info.fragment.uniformData = tdi.fragmentUniformData;
     info.fragment.uniformSize = tdi.fragmentUniformSize;
     info.program = programName;
