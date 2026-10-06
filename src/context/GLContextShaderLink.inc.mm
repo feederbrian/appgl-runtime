@@ -2705,9 +2705,9 @@ bool GLContext::linkProgram(GLuint program) {
     // well, each with its reason, so that no program links that the
     // mesh-tasks draw path cannot draw: a separable program (program
     // pipelines do not take the task and mesh stages yet), a task or mesh
-    // shader loaded from a SPIR-V binary, and atomic counters or subroutines
-    // in any stage of such a program (the draw path binds neither for it
-    // yet). Every other such program links below
+    // shader loaded from a SPIR-V binary, and subroutines in any stage of
+    // such a program (the draw path does not select them for it yet). Every
+    // other such program links below
     // (ProgramKind::MeshPipeline).
     if (taskStageShader != nullptr || meshStageShader != nullptr) {
         std::string meshLinkRefusal;
@@ -2750,15 +2750,6 @@ bool GLContext::linkProgram(GLuint program) {
                     meshLinkRefusal = std::string(unitStage) +
                         " shaders loaded from SPIR-V binaries are not linked yet";
                     break;
-                }
-                for (const auto& decl : unit->declaredUniforms) {
-                    if (decl.type == GL_UNSIGNED_INT_ATOMIC_COUNTER) {
-                        meshLinkRefusal = std::string("atomic counters in the ") + unitStage +
-                            " stage of a program with a mesh shader are not linked yet";
-                    }
-                    if (!meshLinkRefusal.empty()) {
-                        break;
-                    }
                 }
                 if (meshLinkRefusal.empty() && !unit->isSpirvBinary &&
                     declaresSubroutine(unit->source)) {
@@ -7068,6 +7059,9 @@ bool GLContext::linkProgram(GLuint program) {
             { tessEvalShader, "tessellation evaluation", GL_MAX_TESS_EVALUATION_ATOMIC_COUNTERS, GL_MAX_TESS_EVALUATION_ATOMIC_COUNTER_BUFFERS },
             { fragmentShader, "fragment", GL_MAX_FRAGMENT_ATOMIC_COUNTERS, GL_MAX_FRAGMENT_ATOMIC_COUNTER_BUFFERS },
             { computeShader, "compute", GL_MAX_COMPUTE_ATOMIC_COUNTERS, GL_MAX_COMPUTE_ATOMIC_COUNTER_BUFFERS },
+            // GL_EXT_mesh_shader 7.7 and 11.1.3.6.
+            { taskStageShader, "task", GL_MAX_TASK_ATOMIC_COUNTERS_EXT, GL_MAX_TASK_ATOMIC_COUNTER_BUFFERS_EXT },
+            { meshStageShader, "mesh", GL_MAX_MESH_ATOMIC_COUNTERS_EXT, GL_MAX_MESH_ATOMIC_COUNTER_BUFFERS_EXT },
         };
         for (const StageCaps& sc : stageCaps) {
             if (sc.shader == nullptr) continue;

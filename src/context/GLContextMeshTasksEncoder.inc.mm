@@ -172,9 +172,43 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
     appgl::MetalFrameGraph::MetalMeshTasksDrawInfo info;
     thread_local TranslatedDrawInfo stageScratch;
     std::vector<GLuint> writtenImageTextureNames;
+    // The atomic counter buffers a stage references (GL 4.6 section 7.7): the
+    // buffer bound to each counter binding, live, at 8 + binding in the
+    // object and mesh functions (the compute stage's slots). The fragment
+    // function's are resolved with the translated route's (22 + binding).
+    auto appendStageAtomicCounters =
+        [&](GLbitfield referencedBit,
+            std::vector<TranslatedDrawInfo::AtomicCounterBinding>& out) {
+            for (const auto& counterBuffer : program.resourceAtomicCounterBuffers) {
+                if ((counterBuffer.referencedBy & referencedBit) == 0 ||
+                    counterBuffer.binding < 0) {
+                    continue;
+                }
+                const GLuint binding = static_cast<GLuint>(counterBuffer.binding);
+                const GLIndexedBufferBinding bound =
+                    impl_->state->indexedBufferBinding(GL_ATOMIC_COUNTER_BUFFER, binding);
+                if (bound.buffer == 0) {
+                    continue;
+                }
+                GLBufferObject* buffer = impl_->objects->buffers().get(bound.buffer);
+                if (buffer == nullptr || buffer->metalBuffer == nullptr) {
+                    continue;
+                }
+                impl_->drainPendingGpuProducers({
+                    {GLContext::Impl::GpuResourceAccess::Kind::Buffer,
+                     bound.buffer, kProducerAll},
+                });
+                TranslatedDrawInfo::AtomicCounterBinding counters;
+                counters.metalSlot = computeAtomicCounterMetalSlot(binding);
+                counters.metalBuffer = buffer->metalBuffer;
+                counters.glBufferName = bound.buffer;
+                counters.offset = static_cast<std::size_t>(bound.offset);
+                out.push_back(counters);
+            }
+        };
     auto resolveStage =
         [&](const ShaderReflection* reflection, const std::string* msl,
-            bool fragmentStage,
+            bool fragmentStage, GLbitfield referencedBit,
             appgl::MetalFrameGraph::MetalMeshTasksDrawInfo::StageResources& out) {
             out.msl = msl;
             if (reflection == nullptr) {
@@ -207,6 +241,16 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
                                          : stageScratch.vertexTextures;
             out.uniformBlocks = stageScratch.uboBindings;
             out.storageBlocks = stageScratch.ssboBindings;
+            out.atomicCounters.clear();
+            if (fragmentStage) {
+                for (const auto& counters : stageScratch.atomicCounterBindings) {
+                    if (counters.isFragment) {
+                        out.atomicCounters.push_back(counters);
+                    }
+                }
+            } else {
+                appendStageAtomicCounters(referencedBit, out.atomicCounters);
+            }
             out.multisampleSampleCounts =
                 stageScratch.multisampleStorageImageSampleCounts;
             out.usesMultisampleSampleCounts = fragmentStage
@@ -216,9 +260,10 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
                 ? stageScratch.fragmentMultisampleStorageImageSampleCountSlot
                 : stageScratch.vertexMultisampleStorageImageSampleCountSlot;
         };
-    resolveStage(stageReflections[0], &mesh.taskMSL, false, info.object);
-    resolveStage(stageReflections[1], &mesh.meshMSL, false, info.mesh);
-    resolveStage(stageReflections[2], &program.fragmentMSL, true, info.fragment);
+    // GL_REFERENCED_BY_*: 0x40 task, 0x80 mesh, 0x02 fragment.
+    resolveStage(stageReflections[0], &mesh.taskMSL, false, 0x40, info.object);
+    resolveStage(stageReflections[1], &mesh.meshMSL, false, 0x80, info.mesh);
+    resolveStage(stageReflections[2], &program.fragmentMSL, true, 0x02, info.fragment);
     // A storage buffer one stage writes is bound as the live buffer in every
     // stage of the draw, never as a snapshot taken before the draw.
     {
@@ -327,6 +372,13 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
             {GLContext::Impl::GpuResourceAccess::Kind::Texture, texName,
              kProducerStorageImageWrite});
         impl_->appendTextureBufferImageBackingWrite(producerWrites, texName);
+    }
+    for (auto* stage : {&info.object, &info.mesh, &info.fragment}) {
+        for (const auto& counters : stage->atomicCounters) {
+            producerWrites.push_back(
+                {GLContext::Impl::GpuResourceAccess::Kind::Buffer,
+                 counters.glBufferName, kProducerAtomicCounterWrite});
+        }
     }
     impl_->markGpuResourceWrites(producerWrites);
     if (drawFboName == 0) {

@@ -30181,6 +30181,10 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                     anySized = true;
                 }
             }
+            for (const auto& counters : resources.atomicCounters) {
+                bindBuffer(s, (__bridge id<MTLBuffer>)counters.metalBuffer,
+                           static_cast<NSUInteger>(counters.offset), counters.metalSlot);
+            }
             const NSInteger sizesSlot =
                 meshTasksArgumentSlot(declared[s], "spvBufferSizeConstants");
             if (sizesSlot >= 0) {

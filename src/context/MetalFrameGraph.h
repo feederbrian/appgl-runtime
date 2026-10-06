@@ -2020,6 +2020,9 @@ public:
             std::vector<TranslatedDrawInfo::TextureBinding> textures;
             std::vector<TranslatedDrawInfo::UBOBinding> uniformBlocks;
             std::vector<TranslatedDrawInfo::SSBOBinding> storageBlocks;
+            // The atomic counter buffers the stage references, bound live at
+            // the slots its function declares.
+            std::vector<TranslatedDrawInfo::AtomicCounterBinding> atomicCounters;
             // Sample counts of multisample textures read through sidecars,
             // and the slot the function reads them from.
             std::vector<std::uint32_t> multisampleSampleCounts;

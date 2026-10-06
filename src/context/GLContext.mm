@@ -49259,6 +49259,8 @@ bool applyAtomicCounterLayoutsFromSources(
             case GL_GEOMETRY_SHADER:        return "geometry";
             case GL_FRAGMENT_SHADER:        return "fragment";
             case GL_COMPUTE_SHADER:         return "compute";
+            case GL_TASK_SHADER_EXT:        return "task";
+            case GL_MESH_SHADER_EXT:        return "mesh";
             default:                        return "unknown";
         }
     };
