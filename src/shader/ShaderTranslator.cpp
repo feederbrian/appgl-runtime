@@ -12082,7 +12082,11 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         // pipelines do not inherit FSR-specific compiler behavior.
         if (resourcesUseMultiviewBuiltins(shaderResourcesForOptions)) {
             mslOpts.multiview = true;
-            mslOpts.multiview_layered_rendering = true;
+            // A stage of a mesh pipeline is drawn once per view and reads the
+            // view from the view mask. Every other stage keeps the layered
+            // form: the vertex function takes the view from the instance
+            // index and writes the layer, the fragment function reads it back.
+            mslOpts.multiview_layered_rendering = !options.viewIndexFromViewMask;
         }
         if (options.fp64EmulationAvailable &&
             spirvModuleDeclaresFp64(spirv, wordCount)) {
@@ -13499,6 +13503,26 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                 TranslatorOptions singleView = options;
                 singleView.vertexBroadcastsToViews = false;
                 return spirvToMSL(spirv, wordCount, bindings, log, singleView);
+            }
+        }
+        if (options.viewIndexFromViewMask && mslOpts.multiview) {
+            // The view mask of a mesh pipeline stage has a fixed buffer slot.
+            // A stage whose own buffers reach that slot would declare it twice
+            // and the function would not compile: it is refused with the
+            // reason instead.
+            const std::string viewMaskSlot = "[[buffer(" +
+                std::to_string(mslOpts.view_mask_buffer_index) + ")]]";
+            const std::size_t first = msl.find(viewMaskSlot);
+            if (first != std::string::npos &&
+                msl.find(viewMaskSlot, first + viewMaskSlot.size()) !=
+                    std::string::npos) {
+                if (log != nullptr) {
+                    *log = "the stage reads gl_ViewID_OVR, whose view mask takes "
+                           "buffer slot " +
+                           std::to_string(mslOpts.view_mask_buffer_index) +
+                           ", and the stage's own buffers reach that slot";
+                }
+                return {};
             }
         }
 

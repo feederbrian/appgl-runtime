@@ -590,6 +590,41 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
                      mesh.taskGridClampRefusal.c_str());
     }
 
+    // OVR_multiview: the views of the draw framebuffer's multiview
+    // attachments (completeness makes the count the same for every populated
+    // attachment); a framebuffer without one has one view. A record drawn
+    // into more views than MAX_MESH_MULTIVIEW_VIEW_COUNT_EXT is not drawn.
+    std::uint32_t viewCount = 1;
+    if (drawFboName != 0) {
+        if (const GLFramebufferObject* drawFbo =
+                impl_->objects->framebuffers().get(drawFboName)) {
+            for (const auto& kv : drawFbo->attachments) {
+                const GLFramebufferAttachment& attachment = kv.second;
+                if (attachment.multiview &&
+                    attachment.kind == GLFramebufferAttachment::Kind::Texture &&
+                    attachment.object != 0 && attachment.numViews > 1) {
+                    viewCount = std::max(
+                        viewCount, static_cast<std::uint32_t>(attachment.numViews));
+                }
+            }
+        }
+    }
+    if (viewCount > 1) {
+        GLint maxViews = 1;
+        if (impl_->capabilities == nullptr ||
+            !impl_->capabilities->queryInteger(GL_MAX_MESH_MULTIVIEW_VIEW_COUNT_EXT,
+                                               &maxViews) ||
+            maxViews < 1) {
+            maxViews = 1;
+        }
+        if (viewCount > static_cast<std::uint32_t>(maxViews)) {
+            return refuse("multiview-view-count",
+                          "the draw framebuffer has " + std::to_string(viewCount) +
+                              " views; MAX_MESH_MULTIVIEW_VIEW_COUNT_EXT is " +
+                              std::to_string(maxViews));
+        }
+    }
+
     // EXT_mesh_shader X.7 and 13.Y: while a query whose counts mesh-tasks
     // draws make on the GPU is active, the draw takes the program's mesh
     // function rewritten to count (made at the first such draw and kept with
@@ -671,10 +706,45 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
             texName, "mesh-tasks-draw-storage-image-write");
     }
 
-    if (!impl_->frameGraph->encodeMetalMeshTasksDraw(info)) {
-        return refuse(info.refusal != nullptr ? info.refusal : "pipeline-refused",
-                      info.detail);
+    // OVR_multiview, section 9.2.8: a drawing command into a multiview
+    // framebuffer has the effect of the same command issued for each view i
+    // with every multiview attachment set to its layer baseViewIndex + i and
+    // gl_ViewID_OVR set to i. The record is encoded once per view, each in a
+    // render pass of that view's layers, with the view index bound for the
+    // stages that read it; the task and mesh stages run again for each view.
+    const std::array<std::uint32_t, 8> baseColorSlices = tdi.fboColorSlices;
+    const std::uint32_t baseDepthStencilSlice = tdi.fboDepthStencilSlice;
+    const std::uint32_t baseStencilSlice = tdi.fboStencilSlice;
+    std::uint32_t viewsDrawn = 0;
+    for (std::uint32_t view = 0; view < viewCount; ++view) {
+        if (viewCount > 1) {
+            for (std::size_t i = 0; i < baseColorSlices.size(); ++i) {
+                tdi.fboColorSlices[i] = baseColorSlices[i] + view;
+            }
+            tdi.fboDepthStencilSlice = baseDepthStencilSlice + view;
+            tdi.fboStencilSlice = baseStencilSlice + view;
+            // Each view's pass renders one layer.
+            tdi.fboColorArrayLength = 0;
+        }
+        info.viewIndex = view;
+        if (impl_->frameGraph->encodeMetalMeshTasksDraw(info)) {
+            ++viewsDrawn;
+            continue;
+        }
+        const char* reason =
+            info.refusal != nullptr ? info.refusal : "pipeline-refused";
+        if (view == 0) {
+            return refuse(reason, viewCount > 1 ? "view 0: " + info.detail
+                                                : info.detail);
+        }
+        // A later view refused after an earlier one was drawn (the pass or
+        // the command buffer was not available): the refusal is named and
+        // what was drawn is recorded below.
+        (void)refuse(reason, "view " + std::to_string(view) + " of " +
+                                 std::to_string(viewCount) + ": " + info.detail);
+        break;
     }
+    (void)viewsDrawn;
 
     // EXT_mesh_shader X.7: the task shader invocations of the record: its work
     // groups times the task stage's local work group size (the draw launches
@@ -682,8 +752,10 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
     if (hasTaskStage &&
         (impl_->activeQueryTargetMask &
          activeQueryTargetBit(ActiveQueryTaskShaderInvocations)) != 0) {
+        // OVR_multiview 9.2.8: a record drawn once per view runs its task
+        // stage once per view.
         const GLuint64 taskInvocations =
-            static_cast<GLuint64>(call.groupsX) * call.groupsY * call.groupsZ *
+            static_cast<GLuint64>(viewsDrawn) * call.groupsX * call.groupsY * call.groupsZ *
             mesh.taskLocalSize[0] * mesh.taskLocalSize[1] * mesh.taskLocalSize[2];
         impl_->objects->queries().forEach(
             [taskInvocations](GLuint /*id*/, GLQueryObject& q) {

@@ -30815,6 +30815,16 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                 bindBytes(s, resources.uniformData,
                           static_cast<NSUInteger>(resources.uniformSize), 16);
             }
+            // OVR_multiview: the view index of a stage that reads
+            // gl_ViewID_OVR is the first word of its view mask argument; the
+            // record is drawn once per view.
+            const NSInteger viewMaskSlot =
+                meshTasksArgumentSlot(declared[s], "spvViewMask");
+            if (viewMaskSlot >= 0) {
+                const std::uint32_t viewMask[2] = {info.viewIndex, 1u};
+                bindBytes(s, viewMask, sizeof(viewMask),
+                          static_cast<NSUInteger>(viewMaskSlot));
+            }
             for (const auto& block : resources.uniformBlocks) {
                 if (block.size == 0) {
                     continue;

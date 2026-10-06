@@ -598,6 +598,12 @@ struct TranslatorOptions {
     // shader that never reads the view index is given that code too. Only a
     // vertex stage translated as a vertex function reads it.
     bool vertexBroadcastsToViews = false;
+    // OVR_multiview for the stages of a mesh pipeline: a draw into a
+    // multiview framebuffer is repeated once per view, and a stage that reads
+    // gl_ViewID_OVR takes the view from the first word of the view mask that
+    // draw binds, not from the layer. Set at link time for the task, mesh and
+    // fragment stages of a program linked from task and mesh shaders.
+    bool viewIndexFromViewMask = false;
     GLenum clipDepthMode = GL_NEGATIVE_ONE_TO_ONE;
     std::string spirvEntryPointName;
     std::unordered_map<std::uint32_t, std::uint32_t> specializationConstants;

@@ -10601,23 +10601,29 @@ bool GLContext::linkProgram(GLuint program) {
         ShaderReflection fragmentReflection;
         const BindingMap graphicsBindings = bindings;
         bindings = makeMeshStageBindingMap();
+        // OVR_multiview: a draw of a mesh pipeline into a multiview
+        // framebuffer is repeated once per view, and a stage that reads
+        // gl_ViewID_OVR takes the view from the view mask that draw binds.
+        appgl::TranslatorOptions meshPipelineStageOptions;
+        meshPipelineStageOptions.viewIndexFromViewMask = true;
         bool translated = true;
         if (taskStageShader != nullptr) {
             translated = translateStage("task", taskStageShader->spirv.data(),
                                         taskStageShader->spirv.size(),
                                         taskStageShader->source, taskMSL,
-                                        taskReflection);
+                                        taskReflection, meshPipelineStageOptions);
         }
         if (translated && hasMeshStage) {
             translated = translateStage("mesh", meshSpirvData, meshSpirvWords,
                                         meshStageShader->source, meshMSL,
-                                        meshReflection);
+                                        meshReflection, meshPipelineStageOptions);
         }
         bindings = graphicsBindings;
         if (translated && fragmentShader != nullptr) {
             translated = translateStage("fragment", fragmentSpirvData,
                                         fragmentSpirvWords, fragmentShader->source,
-                                        fragmentMSL, fragmentReflection);
+                                        fragmentMSL, fragmentReflection,
+                                        meshPipelineStageOptions);
         }
         if (!translated) {
             std::string reasons;

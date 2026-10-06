@@ -2077,6 +2077,10 @@ public:
         GLenum outputType = GL_TRIANGLES;
         // GL_DEPTH_CLAMP.
         bool depthClampEnabled = false;
+        // OVR_multiview: the view this record's render pass draws (0 without
+        // a multiview framebuffer). A stage that reads gl_ViewID_OVR declares
+        // the view mask; its first word is set to this view.
+        std::uint32_t viewIndex = 0;
         // Every populated attachment of the draw framebuffer is a whole
         // layered texture level (GL 4.6 section 9.8): a mesh shader that
         // writes the layer draws each primitive into the layer it selects.
