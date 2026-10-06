@@ -32,6 +32,8 @@ struct GlslDeclaredVersionHit {
 // conditionals, and looks at token shapes. It never fires on `#version 100`
 // or an ES profile, on a token that a #define names, or inside a conditional
 // whose value it cannot decide. An empty result means nothing was found.
+// It also refuses a few forms no version allows that the runtime's own
+// rewrites of the text would hide from the front end.
 // In a fragment shader the scan also refuses a static assignment to more
 // than one of gl_FragColor, gl_FragData and the user-defined outputs, dead
 // code included, a rule the rewritten source no longer shows.

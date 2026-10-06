@@ -191,6 +191,7 @@ bool isReservedWordAt130(const std::string& t) {
     return k.count(t) != 0;
 }
 
+constexpr const char* kExtDrawInstanced = "GL_ARB_draw_instanced";
 constexpr const char* kExtGpuShader4 = "GL_EXT_gpu_shader4";
 constexpr const char* kExtMesaInt = "GL_MESA_shader_integer_functions";
 constexpr const char* kExtExplicitAttrib = "GL_ARB_explicit_attrib_location";
@@ -1011,6 +1012,14 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
         }
         // A14: gl_ClipDistance below 1.30.
         if (V < 130 && t == "gl_ClipDistance") hit("A14-clipdistance-<130", j);
+        // D1: gl_InstanceIDARB is a vertex-shader built-in of
+        // GL_ARB_draw_instanced, available only while the extension is
+        // enabled by its #extension directive (no core version declares it).
+        // The runtime renames it to gl_InstanceID before the front end runs,
+        // which would accept it without the directive.
+        if (vertexStage && t == "gl_InstanceIDARB" && j < firstIncludeToken) {
+            hit("D1-instanceidarb-extension", j, {kExtDrawInstanced});
+        }
         // A15: rectangle samplers after the extension was disabled.
         if (V < 140 && (t == "sampler2DRect" || t == "sampler2DRectShadow")) {
             if (!extsAt(j).count(kExtRect)) hit("A15-rect-disabled", j);
@@ -1366,6 +1375,7 @@ std::string glslDeclaredVersionDiagnostic(std::string_view source, GlslDeclaredV
         {"A12c-layout-after-storage-<140", "a 'layout' qualifier must come before the storage qualifier below GLSL 4.20 without GL_ARB_shading_language_420pack"},
         {"A13-uniform-block-<140", "named uniform blocks require GLSL 1.40 or GL_ARB_uniform_buffer_object"},
         {"A14-clipdistance-<130", "gl_ClipDistance requires GLSL 1.30"},
+        {"D1-instanceidarb-extension", "'gl_InstanceIDARB' requires #extension GL_ARB_draw_instanced"},
         {"A15-rect-disabled", "rectangle samplers are not available after GL_ARB_texture_rectangle is disabled"},
         {"A16-fs-lod-<130", "texture*Lod in a fragment shader requires GLSL 1.30, GL_ARB_shader_texture_lod or GL_EXT_gpu_shader4"},
         {"A17-reserved-130", "reserved for future use in GLSL 1.30"},
