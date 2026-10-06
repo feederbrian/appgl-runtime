@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Tue, 6 Oct 2026 15:41:13 -0700
+Subject: [PATCH 49/49] Accept storage-buffer memory qualifiers and length()
+ below 4.30
+
+GL_ARB_shader_storage_buffer_object lets buffer variables and shader
+storage blocks carry the memory qualifiers coherent, volatile,
+restrict, readonly and writeonly, and lets length() be called on an
+array that was not explicitly sized, its value set when the program
+is linked. The front end honoured neither in a desktop source below
+GLSL 4.20 that enables the extension: coherent, restrict, readonly
+and writeonly stayed names (a syntax error), volatile a reserved
+word, and length() of such an array was refused.
+
+The scanner now takes the five words as keywords wherever a desktop
+source has the extension enabled. length() of an array that is not
+explicitly sized and is not the last member of a storage block is
+kept as an operation while the extension is enabled, and the SPIR-V
+generator emits the size the link gave the array (one more than the
+largest constant index the shaders of the stage use, or 1) as a
+constant, read from the array the module declares for a variable.
+GLSL 4.60 calls such a length() a compile-time error; the extension
+gives it the link-time value, and that is kept while it is enabled.
+
+Two rules of the qualifiers were not checked: a returned value is
+now checked for writeonly like the other reads, and a memory
+qualifier on a uniform, input or output block or on one of its
+members is refused. Both also apply from GLSL 4.20 on, where such
+sources compiled before.
+
+Known limit: the extension counts as enabled however it was enabled,
+a preamble included, so a source whose preamble enables it cannot
+use coherent, restrict, readonly or writeonly as names below 4.20.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ SPIRV/GlslangToSpv.cpp                     | 18 ++++++++++++++++++
+ glslang/MachineIndependent/ParseHelper.cpp | 19 +++++++++++++++++++
+ glslang/MachineIndependent/Scan.cpp        | 10 +++++++++-
+ 3 files changed, 46 insertions(+), 1 deletion(-)
+
+diff --git a/SPIRV/GlslangToSpv.cpp b/SPIRV/GlslangToSpv.cpp
+index 9dbd527..91126b9 100644
+--- a/SPIRV/GlslangToSpv.cpp
++++ b/SPIRV/GlslangToSpv.cpp
+@@ -2789,6 +2789,24 @@ bool TGlslangToSpvTraverser::visitUnary(glslang::TVisit /* visit */, glslang::TI
+         // So, this has to be block.lastMember.length().
+         // SPV wants "block" and member number as the operands, go get them.
+ 
++        // [appgl-local] Or the array was declared without a size and is not the last member of a shader storage
++        // block (GL_ARB_shader_storage_buffer_object): the link has given it its size, one more than the largest
++        // constant index the shaders of the stage use, or 1, and its length is that size, a constant. For a
++        // variable it is read from the array the module declares for it, which the shaders of the stage share.
++        if (node->getOperand()->getType().isSizedArray()) {
++            unsigned int size = (unsigned int)node->getOperand()->getType().getOuterArraySize();
++            if (const glslang::TIntermSymbol* symbol = node->getOperand()->getAsSymbolNode()) {
++                const spv::Id declared = builder.getContainedTypeId(builder.getTypeId(getSymbolId(symbol)));
++                if (builder.isArrayType(declared))
++                    size = builder.getNumTypeConstituents(declared);
++            }
++            builder.clearAccessChain();
++            builder.setAccessChainRValue(node->getType().contains64BitInt()
++                                             ? builder.makeInt64Constant((long long)size)
++                                             : builder.makeIntConstant((int)size));
++            return false;
++        }
++
+         uint32_t bits = node->getType().contains64BitInt() ? 64 : 32;
+ 
+         spv::Id length;
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index a35169a..0eb1435 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -2419,6 +2419,9 @@ void TParseContext::computeBuiltinPrecisions(TIntermTyped& node, const TFunction
+ TIntermNode* TParseContext::handleReturnValue(const TSourceLoc& loc, TIntermTyped* value)
+ {
+     storage16BitAssignmentCheck(loc, value->getType(), "return");
++    // [appgl-local] Returning a value reads it, as an initializer or an operand does, so a variable declared
++    // writeonly cannot be returned (only the writeonly check of the reads is made here).
++    TParseContextBase::rValueErrorCheck(loc, "return", value);
+ 
+     functionReturnsValue = true;
+     TIntermBranch* branch = nullptr;
+@@ -2545,6 +2548,13 @@ TIntermTyped* TParseContext::handleLengthMethod(const TSourceLoc& loc, TFunction
+                     else if (isRuntimeLength(*intermNode->getAsTyped())) {
+                         // Create a unary op and let the back end handle it
+                         return intermediate.addBuiltInFunctionCall(loc, EOpArrayLength, true, intermNode, function->getType());
++                    } else if (! isEsProfile() && extensionTurnedOn(E_GL_ARB_shader_storage_buffer_object)) {
++                        // [appgl-local] GL_ARB_shader_storage_buffer_object: "If an array has not been explicitly
++                        // sized and is not the last declared member of a shader storage block, the value returned by
++                        // the length method is not a constant expression and will be determined when a program is
++                        // linked." The operation stays in the tree; the back end emits the size the link gave the
++                        // array.
++                        return intermediate.addBuiltInFunctionCall(loc, EOpArrayLength, true, intermNode, function->getType());
+                     } else
+                         error(loc, "", function->getName().c_str(), "array must be declared with a size before using this method");
+                 }
+@@ -10894,6 +10904,15 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+             error(memberLoc, "member cannot have a spirv_decorate_id qualifier", memberType.getFieldName().c_str(), "");
+         if ((currentBlockQualifier.storage == EvqUniform || currentBlockQualifier.storage == EvqBuffer) && (memberQualifier.isInterpolation() || memberQualifier.isAuxiliary()))
+             error(memberLoc, "member of uniform or buffer block cannot have an auxiliary or interpolation qualifier", memberType.getFieldName().c_str(), "");
++        // [appgl-local] "Memory qualifiers are only supported in the declarations of image variables, buffer
++        // variables, and shader storage blocks; it is an error to use such qualifiers in any other declarations."
++        // A memory qualifier on a uniform, input or output block, or on one of its members (the block's own ones
++        // are inherited just above), is refused; an opaque member is judged by the opaque-member rule below.
++        if ((currentBlockQualifier.storage == EvqUniform || currentBlockQualifier.storage == EvqVaryingIn ||
++             currentBlockQualifier.storage == EvqVaryingOut) &&
++            memberQualifier.isMemoryQualifierImageAndSSBOOnly() && ! memberType.containsOpaque())
++            error(memberLoc, "memory qualifiers can only be used on shader storage blocks and their members",
++                  memberType.getFieldName().c_str(), "");
+         if (memberType.isArray())
+             arraySizesCheck(memberLoc, currentBlockQualifier, memberType.getArraySizes(), nullptr, member == typeList.size() - 1);
+         if (memberQualifier.hasOffset()) {
+diff --git a/glslang/MachineIndependent/Scan.cpp b/glslang/MachineIndependent/Scan.cpp
+index 665a92e..c592304 100644
+--- a/glslang/MachineIndependent/Scan.cpp
++++ b/glslang/MachineIndependent/Scan.cpp
+@@ -1132,12 +1132,20 @@ int TScanContext::tokenizeIdentifier()
+     case WRITEONLY:
+         if (parseContext.isEsProfile() && parseContext.version >= 310)
+             return keyword;
++        // [appgl-local] GL_ARB_shader_storage_buffer_object: "The memory qualifiers coherent, volatile, restrict,
++        // readonly, and writeonly may be used in the declaration of buffer variables", and of shader storage
++        // blocks, in a desktop source of any version that enables the extension.
++        if (! parseContext.isEsProfile() && parseContext.extensionTurnedOn(E_GL_ARB_shader_storage_buffer_object) &&
++            (keyword == COHERENT || keyword == RESTRICT || keyword == READONLY || keyword == WRITEONLY))
++            return keyword;
+         return es30ReservedFromGLSL(parseContext.extensionTurnedOn(E_GL_ARB_shader_image_load_store) ? 130 : 420);
+     case VOLATILE:
+         if (parseContext.isEsProfile() && parseContext.version >= 310)
+             return keyword;
++        // [appgl-local] volatile is one of the memory qualifiers GL_ARB_shader_storage_buffer_object allows
+         if (! parseContext.symbolTable.atBuiltInLevel() && (parseContext.isEsProfile() ||
+-            (parseContext.version < 420 && ! parseContext.extensionTurnedOn(E_GL_ARB_shader_image_load_store))))
++            (parseContext.version < 420 && ! parseContext.extensionTurnedOn(E_GL_ARB_shader_image_load_store) &&
++             ! parseContext.extensionTurnedOn(E_GL_ARB_shader_storage_buffer_object))))
+             reservedWord();
+         return keyword;
+     case NONTEMPORAL:
+-- 
+2.50.1 (Apple Git-155)
+
