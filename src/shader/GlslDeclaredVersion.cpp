@@ -161,6 +161,13 @@ bool isQualifier(const std::string& t) {
     return k.count(t) != 0;
 }
 
+// The storage qualifiers of the GLSL 1.40 grammar's storage_qualifier
+// production that a declaration at global scope can carry.
+bool isStorageWord(const std::string& t) {
+    return t == "in" || t == "out" || t == "attribute" || t == "varying" || t == "uniform" ||
+           t == "const";
+}
+
 bool isPrecisionWord(const std::string& t) {
     return t == "lowp" || t == "mediump" || t == "highp" || t == "precision";
 }
@@ -180,6 +187,7 @@ constexpr const char* kExtExplicitUniform = "GL_ARB_explicit_uniform_location";
 constexpr const char* kExtUbo = "GL_ARB_uniform_buffer_object";
 constexpr const char* kExtRect = "GL_ARB_texture_rectangle";
 constexpr const char* kExtTextureLod = "GL_ARB_shader_texture_lod";
+constexpr const char* kExt420Pack = "GL_ARB_shading_language_420pack";
 
 // ── Preprocessor ────────────────────────────────────────────────────────
 
@@ -895,6 +903,54 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
                         hits.push_back({"A12b-layout-id-<140", tk.line, id});
                     }
                 }
+                // A12c: the grammar the layout qualifier comes from (GLSL
+                // 1.40 and 1.50, which the extensions that provide 'layout'
+                // below 1.40 are written against) puts it in front of the
+                // storage qualifier: 'layout-qualifier storage-qualifier',
+                // never the reverse. Qualifiers come in any order only from
+                // GLSL 4.20 or with GL_ARB_shading_language_420pack. The
+                // version promotion hands the front end a later version, and
+                // the front end takes qualifiers in any order without
+                // checking where the layout qualifier stands, so a
+                // declaration such as 'in layout(location = 0) vec4 v;' is
+                // refused here. The walk goes back over the qualifiers of
+                // the declaration, steps over an earlier layout(...) list
+                // and stops at the first token that is not a qualifier. Like
+                // the validator's other rules of this kind it stops at the
+                // first #include, whose text could enable the extension.
+                if (global && !en.count(kExt420Pack) && j < firstIncludeToken) {
+                    std::size_t p = j;
+                    while (p > 0) {
+                        const std::size_t b = p - 1;
+                        const std::string& bt = toks[b].text;
+                        if (bt == ")") {
+                            std::size_t r = b;
+                            int depth = 0;
+                            bool opened = false;
+                            for (;;) {
+                                if (toks[r].text == ")") {
+                                    ++depth;
+                                } else if (toks[r].text == "(" && --depth == 0) {
+                                    opened = true;
+                                    break;
+                                }
+                                if (r == 0) break;
+                                --r;
+                            }
+                            if (opened && r >= 1 && toks[r - 1].text == "layout") {
+                                p = r - 1;
+                                continue;
+                            }
+                            break;
+                        }
+                        if (isStorageWord(bt)) {
+                            if (!toks[b].uncertain) hit("A12c-layout-after-storage-<140", j);
+                            break;
+                        }
+                        if (!isQualifier(bt)) break;
+                        p = b;
+                    }
+                }
             }
         }
         // A13: a named uniform block below 1.40.
@@ -1200,6 +1256,7 @@ std::string glslDeclaredVersionDiagnostic(std::string_view source, GlslDeclaredV
         {"A11-uniform-init-110", "uniform initializers require GLSL 1.20"},
         {"A12-layout-keyword-<140", "'layout' qualifiers require GLSL 1.40 or an extension that provides them"},
         {"A12b-layout-id-<140", "the 'location' layout qualifier requires GLSL 1.40 or an explicit-location extension"},
+        {"A12c-layout-after-storage-<140", "a 'layout' qualifier must come before the storage qualifier below GLSL 4.20 without GL_ARB_shading_language_420pack"},
         {"A13-uniform-block-<140", "named uniform blocks require GLSL 1.40 or GL_ARB_uniform_buffer_object"},
         {"A14-clipdistance-<130", "gl_ClipDistance requires GLSL 1.30"},
         {"A15-rect-disabled", "rectangle samplers are not available after GL_ARB_texture_rectangle is disabled"},
