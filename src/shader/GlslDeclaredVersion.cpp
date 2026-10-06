@@ -491,6 +491,17 @@ struct ExtEvent {
     bool certain;
 };
 
+// A '#pragma' line in a region that is reached: the tokens after 'pragma'
+// (never macro-expanded), the position of the next token, and what the
+// lexical view can vouch for at that point.
+struct PragmaEvent {
+    std::size_t tokenIndex;
+    int line;
+    std::vector<std::string> words;
+    bool certain;            // not under an undecided conditional
+    bool afterHiddenBraces;  // a macro with a brace, or an #include, came first
+};
+
 struct DeclaredVersion {
     int number = 110;
     std::string profile;
@@ -572,6 +583,8 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
     // inserts is not part of this scan, so a rule that reads what that text
     // could enable, declare or enclose stops there.
     std::size_t firstIncludeToken = std::string::npos;
+    std::vector<PragmaEvent> pragmaEvents;
+    bool braceMacroSeen = false;
 
     // Logical lines: a trailing backslash joins the next physical line.
     std::vector<std::string> lines;
@@ -595,6 +608,22 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
         }
         ++i;
         std::vector<RawTok> lt = lexLine(text);
+        // For the pragma rule (P1 below), in regions that are reached:
+        // pragma lines, and text that may hold braces this scan cannot see
+        // (a macro with a brace in its replacement list; an #include, whose
+        // position the scan records below).
+        if (lt.size() > 1 && lt[0].text == "#" && pp.state() != Tri::False) {
+            if (lt[1].text == "define") {
+                for (std::size_t k = 3; k < lt.size(); ++k) {
+                    if (lt[k].text == "{" || lt[k].text == "}") braceMacroSeen = true;
+                }
+            } else if (lt[1].text == "pragma") {
+                PragmaEvent e{toks.size(), ln, {}, pp.state() == Tri::True,
+                              braceMacroSeen || firstIncludeToken != std::string::npos};
+                for (std::size_t k = 2; k < lt.size(); ++k) e.words.push_back(lt[k].text);
+                pragmaEvents.push_back(std::move(e));
+            }
+        }
         if (!lt.empty() && lt[0].text == "#") {
             Preprocessor::Result r = pp.directive(lt);
             if (lt.size() > 1 && lt[1].text == "include" && pp.state() != Tri::False &&
@@ -1264,6 +1293,52 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
             hits.push_back({rule, tk.line, tk.text});
         }
     }
+    // P1, GLSL section 3.3 at every version: '#pragma optimize(on|off)' and
+    // '#pragma debug(on|off)' can only be used outside function definitions.
+    // A file-scope '{' that follows the ')' of a list opened after a name
+    // opens a function body; a struct, an interface block or an initializer
+    // opens after a name or '='. When a macro names the token before that
+    // list, the macro may have built the header, so the brace is not taken
+    // for a body. Pragma tokens are never macro-expanded, so the four forms
+    // are matched as written; any other pragma, or another form of these
+    // two, is one the language says to ignore. The rule stays silent where
+    // the lexical view cannot vouch for the braces: a pragma under an
+    // undecided conditional, a brace (or the token before a file-scope
+    // brace) under one before it, or a macro with a brace in its replacement
+    // list or an #include before it. The function bodies are those of the
+    // scan's function table whose name no #define names.
+    if (!pragmaEvents.empty()) {
+        std::vector<char> inBody(n + 1, 0);
+        for (const FunctionInfo& f : functions) {
+            if (f.nameIsMacro || f.bodyOpen >= n) continue;
+            for (std::size_t k = f.bodyOpen + 1; k <= f.bodyClose && k <= n; ++k) inBody[k] = 1;
+        }
+        std::vector<char> braceUnsure(n + 1, 0);
+        int depth = 0;
+        bool unsure = false;
+        for (std::size_t j = 0; j < n; ++j) {
+            braceUnsure[j] = unsure;
+            const Tok& tk = toks[j];
+            if (tk.text == "{") {
+                if (tk.uncertain) unsure = true;
+                if (depth == 0 && j > 0 && toks[j - 1].uncertain) unsure = true;
+                ++depth;
+            } else if (tk.text == "}") {
+                if (tk.uncertain) unsure = true;
+                if (depth > 0) --depth;
+            }
+        }
+        braceUnsure[n] = unsure;
+        for (const PragmaEvent& e : pragmaEvents) {
+            const std::vector<std::string>& w = e.words;
+            const bool known = w.size() == 4 && (w[0] == "debug" || w[0] == "optimize") &&
+                               w[1] == "(" && (w[2] == "on" || w[2] == "off") && w[3] == ")";
+            if (!known || !e.certain || e.afterHiddenBraces) continue;
+            if (inBody[e.tokenIndex] && !braceUnsure[e.tokenIndex]) {
+                hits.push_back({"P1-pragma-in-function", e.line, w[0]});
+            }
+        }
+    }
     return hits;
 }
 
@@ -1274,6 +1349,7 @@ std::string glslDeclaredVersionDiagnostic(std::string_view source, GlslDeclaredV
     const GlslDeclaredVersionHit* first = &hits[0];
     for (const auto& h : hits) if (h.line < first->line) first = &h;
     static const std::map<std::string, const char*> kText = {
+        {"P1-pragma-in-function", "this pragma can only be used outside function definitions"},
         {"A1-nonsquare-110", "non-square matrix types require GLSL 1.20"},
         {"A2-intop-<130", "integer operators require GLSL 1.30 or GL_EXT_gpu_shader4"},
         {"A3-precision-<130", "precision qualifiers require GLSL 1.30"},
