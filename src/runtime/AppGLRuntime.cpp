@@ -9908,6 +9908,21 @@ void APIENTRY glEndQueryIndexed(GLenum target, GLuint index) {
                         // GL 4.6 section 4.3 (see glEndQuery).
                         context->markTimerQueryEnd(q);
                         break;
+                    // GL 4.6 section 4.2.2: EndQuery(target) is
+                    // EndQueryIndexed(target, 0); the pipeline statistics keep
+                    // the count their draws accumulated, as in glEndQuery.
+                    case GL_VERTICES_SUBMITTED:
+                    case GL_PRIMITIVES_SUBMITTED:
+                    case GL_VERTEX_SHADER_INVOCATIONS:
+                    case GL_TESS_CONTROL_SHADER_PATCHES:
+                    case GL_TESS_EVALUATION_SHADER_INVOCATIONS:
+                    case GL_GEOMETRY_SHADER_INVOCATIONS:
+                    case GL_GEOMETRY_SHADER_PRIMITIVES_EMITTED:
+                    case GL_FRAGMENT_SHADER_INVOCATIONS:
+                    case GL_COMPUTE_SHADER_INVOCATIONS:
+                    case GL_CLIPPING_INPUT_PRIMITIVES:
+                    case GL_CLIPPING_OUTPUT_PRIMITIVES:
+                        break;
                     default:
                         q.result = 1;
                         break;

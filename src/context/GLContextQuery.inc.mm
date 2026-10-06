@@ -2421,11 +2421,19 @@ struct MeshDrawCounts {
 
 // The query targets whose counts mesh-tasks draws make on the GPU, and each
 // one's count: EXT_mesh_shader X.7 (every invocation of the mesh shader) and
-// 13.Y (every primitive a mesh work group emits).
+// 13.Y (every primitive a mesh work group emits); the pipeline statistics a
+// mesh draw changes: its primitives reach the clipping stage (GL 4.6 section
+// 13.7.3; one output primitive each, the lower bound for a primitive with a
+// vertex inside the clip volume), and its fragment shader runs (section
+// 15.3; one for each mesh work group that emits a primitive in a draw whose
+// fragment shader runs, a lower bound as for the other drawing commands).
 bool isMeshDrawCountedQueryTarget(GLenum target) {
     switch (target) {
         case GL_MESH_SHADER_INVOCATIONS_EXT:
         case GL_MESH_PRIMITIVES_GENERATED_EXT:
+        case GL_CLIPPING_INPUT_PRIMITIVES:
+        case GL_CLIPPING_OUTPUT_PRIMITIVES:
+        case GL_FRAGMENT_SHADER_INVOCATIONS:
             return true;
         default:
             return false;
@@ -2437,7 +2445,11 @@ GLuint64 meshDrawCountOfTarget(GLenum target, const MeshDrawCounts& counts) {
         case GL_MESH_SHADER_INVOCATIONS_EXT:
             return counts.invocations[0] + counts.invocations[1];
         case GL_MESH_PRIMITIVES_GENERATED_EXT:
+        case GL_CLIPPING_INPUT_PRIMITIVES:
+        case GL_CLIPPING_OUTPUT_PRIMITIVES:
             return counts.primitives[0] + counts.primitives[1];
+        case GL_FRAGMENT_SHADER_INVOCATIONS:
+            return counts.groupsWithPrimitives[0];
         default:
             return 0;
     }

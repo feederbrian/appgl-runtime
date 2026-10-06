@@ -9771,11 +9771,16 @@ static constexpr std::uint64_t kSubmittedPipelineStatsQueryMask =
     activeQueryTargetBit(ActiveQueryVertexShaderInvocations);
 
 // GL_EXT_mesh_shader: the query targets whose counts mesh-tasks draws make on
-// the GPU (EXT_mesh_shader X.7, 13.Y). While one is active, a mesh-tasks draw
+// the GPU (EXT_mesh_shader X.7, 13.Y), and the pipeline statistics a mesh
+// draw changes (its primitives reach clipping, GL 4.6 section 13.7.3; its
+// fragment shader runs, section 15.3). While one is active, a mesh-tasks draw
 // takes the mesh function rewritten to count.
 static constexpr std::uint64_t kMeshDrawGpuCountedQueryMask =
     activeQueryTargetBit(ActiveQueryMeshShaderInvocations) |
-    activeQueryTargetBit(ActiveQueryMeshPrimitivesGenerated);
+    activeQueryTargetBit(ActiveQueryMeshPrimitivesGenerated) |
+    activeQueryTargetBit(ActiveQueryClippingInputPrimitives) |
+    activeQueryTargetBit(ActiveQueryClippingOutputPrimitives) |
+    activeQueryTargetBit(ActiveQueryFragmentShaderInvocations);
 
 struct TextureSampleMipRange {
     GLint first = 0;
