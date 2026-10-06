@@ -12520,8 +12520,24 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                 return columns * perColumn;
             }
         };
+        // `arrayedPerElement`: the variables are a mesh stage's outputs, each
+        // an array over the vertices or the primitives. That outermost
+        // dimension occupies no locations: a location is that of one vertex's
+        // or one primitive's value.
         auto assignMissingLocations = [&compiler](
-            auto& vars) {
+            auto& vars, bool arrayedPerElement = false) {
+            auto spanOf = [&compiler, arrayedPerElement](std::uint32_t typeId) {
+                const spirv_cross::SPIRType& type = compiler.get_type(typeId);
+                if (arrayedPerElement && !type.array.empty()) {
+                    spirv_cross::SPIRType element = type;
+                    element.array.pop_back();
+                    if (!element.array_size_literal.empty()) {
+                        element.array_size_literal.pop_back();
+                    }
+                    return LocationSpan::of(compiler, element);
+                }
+                return LocationSpan::of(compiler, type);
+            };
             // Determine the first location past every explicit
             // `layout(location=N)` qualifier, so a synthesized one cannot land
             // inside a variable that is already placed. Stepping by 1 here
@@ -12535,8 +12551,9 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             // Location and drops the block's own, so the variable carries no
             // Location of its own while its members occupy theirs. Reports the
             // first location past those members; false when no member has one.
-            auto memberPlacedEnd = [&compiler](const auto& v,
-                                               std::uint32_t& end) -> bool {
+            auto memberPlacedEnd = [&compiler, arrayedPerElement](
+                                       const auto& v,
+                                       std::uint32_t& end) -> bool {
                 const spirv_cross::SPIRType& block =
                     compiler.get_type(v.base_type_id);
                 if (block.basetype != spirv_cross::SPIRType::Struct) {
@@ -12569,6 +12586,11 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                 const spirv_cross::SPIRType& type = compiler.get_type(v.type_id);
                 std::uint32_t elements = 1u;
                 for (std::size_t d = 0; d < type.array.size(); ++d) {
+                    // The outermost dimension of a mesh output (the last
+                    // here) counts vertices or primitives, not locations.
+                    if (arrayedPerElement && d + 1 == type.array.size()) {
+                        continue;
+                    }
                     const bool literal = d < type.array_size_literal.size()
                         ? type.array_size_literal[d]
                         : true;
@@ -12584,7 +12606,7 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                 bool placed = false;
                 if (compiler.has_decoration(v.id, spv::DecorationLocation)) {
                     auto loc = compiler.get_decoration(v.id, spv::DecorationLocation);
-                    end = loc + LocationSpan::of(compiler, compiler.get_type(v.type_id));
+                    end = loc + spanOf(v.type_id);
                     placed = true;
                 }
                 std::uint32_t membersEnd = 0;
@@ -12643,7 +12665,7 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                 // SPIRV-Cross emitted two members with the same
                 // [[user(locnN)]] — which Metal rejects outright, dropping
                 // every draw that used the program.
-                nextLoc += LocationSpan::of(compiler, compiler.get_type(p.typeId));
+                nextLoc += spanOf(p.typeId);
             }
         };
         auto repairDuplicateLocations = [&compiler](
@@ -12741,6 +12763,16 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                    options.forceTessellation &&
                    !options.forceTessEvalAsCompute) {
             assignMissingLocations(resources.stage_outputs);
+        } else if (execModel == spv::ExecutionModelMeshEXT) {
+            // GL_EXT_mesh_shader: a mesh stage linked without the fragment
+            // stage (a separable program, for a program pipeline) reaches
+            // here with its outputs that have no location qualifier still
+            // unnumbered, and the backend would declare them with no
+            // [[user(locnN)]] attribute: nothing could pair them with a
+            // fragment function's inputs. They are numbered as a vertex
+            // stage's outputs are, in the order of their names; the pipeline
+            // then renumbers them for the fragment program it draws with.
+            assignMissingLocations(resources.stage_outputs, true);
         } else if (execModel == spv::ExecutionModelFragment) {
             assignMissingLocations(resources.stage_inputs);
             assignMissingLocations(resources.stage_outputs);
