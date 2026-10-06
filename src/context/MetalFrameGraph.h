@@ -2067,6 +2067,10 @@ public:
         GLenum outputType = GL_TRIANGLES;
         // GL_DEPTH_CLAMP.
         bool depthClampEnabled = false;
+        // Every populated attachment of the draw framebuffer is a whole
+        // layered texture level (GL 4.6 section 9.8): a mesh shader that
+        // writes the layer draws each primitive into the layer it selects.
+        bool layeredFramebuffer = false;
         // The draw's fixed-function state, framebuffer targets and fragment
         // output locations, captured as for a translated draw (its vertex
         // fields are unused).

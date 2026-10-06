@@ -1513,8 +1513,9 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     //    the 16,384-byte task payload;
     //  - a fragment function takes at most 124 input components, fewer than
     //    the 128 mesh output components reported (as for the vertex stage).
-    // Layered output and multiview are not wired for the mesh stage:
-    // MAX_MESH_OUTPUT_LAYERS is 1 (layer 0 only) and
+    // A mesh shader selects the layer of a layered framebuffer per primitive
+    // as a geometry shader does, so MAX_MESH_OUTPUT_LAYERS is
+    // MAX_FRAMEBUFFER_LAYERS. Multiview is not wired for the mesh stage:
     // MAX_MESH_MULTIVIEW_VIEW_COUNT is 1, which the extension defines as
     // "mesh shader does not support multiview". Outputs are kept per vertex
     // and per primitive without padding, so both output granularities are 1.
@@ -1566,7 +1567,8 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
         integerLimits_[GL_MAX_MESH_OUTPUT_VERTICES_EXT] = 256;
         integerLimits_[GL_MAX_MESH_OUTPUT_PRIMITIVES_EXT] = 256;
         integerLimits_[GL_MAX_MESH_OUTPUT_COMPONENTS_EXT] = 128;
-        integerLimits_[GL_MAX_MESH_OUTPUT_LAYERS_EXT] = 1;
+        integerLimits_[GL_MAX_MESH_OUTPUT_LAYERS_EXT] =
+            integerLimits_[GL_MAX_FRAMEBUFFER_LAYERS];
         integerLimits_[GL_MAX_MESH_MULTIVIEW_VIEW_COUNT_EXT] = 1;
         integerLimits_[GL_MESH_OUTPUT_PER_VERTEX_GRANULARITY_EXT] = 1;
         integerLimits_[GL_MESH_OUTPUT_PER_PRIMITIVE_GRANULARITY_EXT] = 1;

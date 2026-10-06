@@ -29360,16 +29360,16 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         if (meshMSL == nullptr || meshMSL->empty()) {
             return refuse("program-not-executable", "no mesh function source");
         }
-        // Mesh outputs this route does not carry: a layer or viewport index
-        // per primitive would need the layered pass and the viewport array.
-        if (meshMSL->find("[[render_target_array_index]]") != std::string::npos) {
-            return refuse("layered-output",
-                "the mesh shader writes gl_Layer; layered mesh output is not drawn yet");
-        }
-        if (meshMSL->find("[[viewport_array_index]]") != std::string::npos) {
-            return refuse("viewport-index-output",
-                "the mesh shader writes gl_ViewportIndex; it is not drawn yet");
-        }
+        // A layer and a viewport index written per primitive select, as a
+        // geometry shader's do, the layer of a layered framebuffer and the
+        // viewport and scissor rectangle the primitive is drawn through
+        // (GL 4.6 sections 9.8, 13.8.1 and 14.9.2; the mesh stage is the
+        // last vertex processing stage of its pipeline): the pass then spans
+        // the framebuffer's layers and the draw binds every viewport.
+        const bool meshWritesLayer =
+            meshMSL->find("[[render_target_array_index]]") != std::string::npos;
+        const bool meshWritesViewportIndex =
+            meshMSL->find("[[viewport_array_index]]") != std::string::npos;
         // Metal leaves the size of a point undefined unless the mesh function
         // writes it.
         if (info.outputType == GL_POINTS &&
@@ -29463,6 +29463,66 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             }
         }
 
+        // The layers of the pass of a mesh shader that writes the layer: the
+        // layer count of the layered framebuffer, at most the slices every
+        // image holds at its level (GL 4.6 section 9.8 leaves a layer at or
+        // past the smallest layer count of the attachments undefined).
+        NSUInteger layeredPassLength = 0;
+        if (meshWritesLayer && isFBODraw && info.layeredFramebuffer) {
+            auto slicesOf = [](id<MTLTexture> texture, NSUInteger level) -> NSUInteger {
+                switch (texture.textureType) {
+                    case MTLTextureType1DArray:
+                    case MTLTextureType2DArray:
+                    case MTLTextureType2DMultisampleArray:
+                        return texture.arrayLength;
+                    case MTLTextureTypeCube:
+                        return 6;
+                    case MTLTextureTypeCubeArray:
+                        return texture.arrayLength * 6;
+                    case MTLTextureType3D:
+                        return std::max<NSUInteger>(texture.depth >> level, 1);
+                    default:
+                        return 1;
+                }
+            };
+            NSUInteger layers = std::numeric_limits<NSUInteger>::max();
+            bool multisampleArray = false;
+            auto take = [&](id<MTLTexture> texture, NSUInteger level) {
+                if (texture == nil) {
+                    return;
+                }
+                layers = std::min(layers, slicesOf(texture, level));
+                multisampleArray = multisampleArray ||
+                    texture.textureType == MTLTextureType2DMultisampleArray;
+            };
+            for (std::size_t i = 0; i < colorTargets.size(); ++i) {
+                take(colorTargets[i], colorLevels[i]);
+            }
+            take(depthTarget, depthLevel);
+            take(stencilTarget, stencilLevel);
+            if (layers != std::numeric_limits<NSUInteger>::max() && layers > 1) {
+                // A pass over every slice of a two-dimensional multisample
+                // array has made this GPU family's driver assert; the
+                // translated route narrows such a pass to the layers its
+                // draw writes, which a mesh draw does not know before it runs.
+                if (multisampleArray) {
+                    return refuse("layered-multisample-array",
+                        "the mesh shader writes gl_Layer into a layered "
+                        "multisample array framebuffer; such a pass is not "
+                        "drawn yet");
+                }
+                layeredPassLength = layers;
+            }
+        }
+        // A layer written for a framebuffer that is not layered has no effect
+        // (GL 4.6 section 9.8). Metal is not relied on to ignore it until
+        // that is measured on this GPU family: such a draw is refused.
+        if (meshWritesLayer && layeredPassLength == 0) {
+            return refuse("layered-output-unlayered-target",
+                "the mesh shader writes gl_Layer and the draw framebuffer is "
+                "not layered or has one layer; that draw is not drawn yet");
+        }
+
         // Deferred clears of framebuffer attachments, as the translated
         // route treats them: a clear that covers exactly what this pass
         // renders becomes the attachment's load action; any other clear on
@@ -29477,9 +29537,11 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         if (!pendingFboClears.empty()) {
             if (isFBODraw) {
                 // A pass without a layer count renders one slice: a clear of
-                // several layers does not fold into it.
-                const std::uint32_t passArrayLength =
-                    state.fboColorArrayLength <= 1 ? state.fboColorArrayLength : 0u;
+                // several layers does not fold into it. A layered pass folds
+                // only a clear of as many layers.
+                const std::uint32_t passArrayLength = layeredPassLength > 1
+                    ? static_cast<std::uint32_t>(layeredPassLength)
+                    : (state.fboColorArrayLength <= 1 ? state.fboColorArrayLength : 0u);
                 PendingFboClear folded;
                 for (std::size_t i = 0; i < colorTargets.size(); ++i) {
                     if (colorTargets[i] != nil &&
@@ -29902,6 +29964,10 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             }
             color.storeAction = MTLStoreActionStore;
         }
+        // A layered pass: each primitive draws into the layer it selects.
+        if (layeredPassLength > 1) {
+            pass.renderTargetArrayLength = layeredPassLength;
+        }
         const bool consumeDefaultClear = !isFBODraw && hasPendingClear;
         if (consumeDefaultClear && (pendingClearMask & GL_COLOR_BUFFER_BIT) &&
             colorTargets[0] != nil) {
@@ -30020,7 +30086,30 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             ? static_cast<NSUInteger>(state.fboWidth) : sizeTarget.width;
         const NSUInteger rtHeight = (isFBODraw && state.fboHeight > 0)
             ? static_cast<NSUInteger>(state.fboHeight) : sizeTarget.height;
-        if (state.viewportWidth > 0 && state.viewportHeight > 0) {
+        // A mesh shader that writes the viewport index draws each primitive
+        // through the viewport and scissor rectangle it selects: every entry
+        // is bound, converted as the translated route converts its arrays.
+        const std::size_t viewportCount = meshWritesViewportIndex
+            ? std::min<std::size_t>(state.viewportArrayCount,
+                                    TranslatedDrawInfo::kMaxDrawViewports)
+            : 0;
+        if (viewportCount > 1) {
+            const bool flipY = state.clipOrigin != GL_UPPER_LEFT;
+            MTLViewport viewports[TranslatedDrawInfo::kMaxDrawViewports];
+            for (std::size_t i = 0; i < viewportCount; ++i) {
+                const auto& entry = state.viewportArray[i];
+                viewports[i].originX = static_cast<double>(entry.originX);
+                viewports[i].originY = flipY
+                    ? static_cast<double>(rtHeight) - static_cast<double>(entry.originY) -
+                          static_cast<double>(entry.height)
+                    : static_cast<double>(entry.originY);
+                viewports[i].width = static_cast<double>(entry.width);
+                viewports[i].height = static_cast<double>(entry.height);
+                viewports[i].znear = entry.depthNear;
+                viewports[i].zfar = entry.depthFar;
+            }
+            [renc setViewports:viewports count:viewportCount];
+        } else if (state.viewportWidth > 0 && state.viewportHeight > 0) {
             const GLint rtW = static_cast<GLint>(rtWidth);
             const GLint rtH = static_cast<GLint>(rtHeight);
             const GLint glX = std::max<GLint>(0, state.viewportX);
@@ -30043,7 +30132,46 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                 [renc setViewport:vp];
             }
         }
-        {
+        if (viewportCount > 1) {
+            // One scissor rectangle per viewport (GL 4.6 section 14.9.2),
+            // each converted as the single rectangle below.
+            MTLScissorRect scissors[TranslatedDrawInfo::kMaxDrawViewports];
+            for (std::size_t i = 0; i < viewportCount; ++i) {
+                const auto& entry = state.scissorArray[i];
+                const bool enabled = state.scissorTestEnabled && entry.enabled;
+                MTLScissorRect& sr = scissors[i];
+                if (cullsEveryTriangle ||
+                    (enabled && (entry.width <= 0 || entry.height <= 0))) {
+                    sr.x = 0; sr.y = 0; sr.width = 0; sr.height = 0;
+                } else if (!enabled) {
+                    sr.x = 0; sr.y = 0; sr.width = rtWidth; sr.height = rtHeight;
+                } else {
+                    GLsizei glH = entry.height;
+                    const GLint metalX = std::max<GLint>(0, entry.x);
+                    GLint metalY = static_cast<GLint>(rtHeight) -
+                        std::max<GLint>(0, entry.y) - glH;
+                    if (metalY < 0) {
+                        glH += metalY;
+                        metalY = 0;
+                    }
+                    const GLsizei finalW = std::min<GLsizei>(entry.width,
+                        std::max<GLsizei>(0, static_cast<GLsizei>(rtWidth) - metalX));
+                    const GLsizei finalH = std::min<GLsizei>(glH,
+                        std::max<GLsizei>(0, static_cast<GLsizei>(rtHeight) - metalY));
+                    if (finalW <= 0 || finalH <= 0) {
+                        sr.x = rtWidth > 0 ? rtWidth - 1 : 0;
+                        sr.y = rtHeight > 0 ? rtHeight - 1 : 0;
+                        sr.width = 1; sr.height = 1;
+                    } else {
+                        sr.x = static_cast<NSUInteger>(metalX);
+                        sr.y = static_cast<NSUInteger>(metalY);
+                        sr.width = static_cast<NSUInteger>(finalW);
+                        sr.height = static_cast<NSUInteger>(finalH);
+                    }
+                }
+            }
+            [renc setScissorRects:scissors count:viewportCount];
+        } else {
             MTLScissorRect sr;
             if (cullsEveryTriangle) {
                 sr.x = 0; sr.y = 0; sr.width = 0; sr.height = 0;

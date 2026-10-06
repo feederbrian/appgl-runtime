@@ -267,6 +267,41 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
         mesh.hasFragmentStage ? &fragmentProgram.fragmentReflection : nullptr;
     tdi.mode = mesh.outputType;
     tdi.program = programName;
+    // A mesh shader that writes the viewport index selects among every
+    // viewport and scissor rectangle; the frame graph binds the arrays when
+    // they hold more than one entry, so they are taken whole here even when
+    // the entries agree.
+    if (tdi.viewportArrayCount <= 1 &&
+        mesh.meshMSL.find("[[viewport_array_index]]") != std::string::npos) {
+        appgl::GLStateTracker::IndexedViewportEntry viewports[
+            TranslatedDrawInfo::kMaxDrawViewports];
+        std::size_t viewportCount = 0;
+        impl_->state->getViewportArray(
+            viewports, TranslatedDrawInfo::kMaxDrawViewports, &viewportCount);
+        if (viewportCount > 1) {
+            for (std::size_t i = 0; i < viewportCount; ++i) {
+                tdi.viewportArray[i].originX = viewports[i].x;
+                tdi.viewportArray[i].originY = viewports[i].y;
+                tdi.viewportArray[i].width = viewports[i].width;
+                tdi.viewportArray[i].height = viewports[i].height;
+                tdi.viewportArray[i].depthNear = viewports[i].depthNear;
+                tdi.viewportArray[i].depthFar = viewports[i].depthFar;
+            }
+            tdi.viewportArrayCount = viewportCount;
+            appgl::GLStateTracker::IndexedScissorEntry scissors[
+                TranslatedDrawInfo::kMaxDrawViewports];
+            std::size_t scissorCount = 0;
+            impl_->state->getScissorArray(
+                scissors, TranslatedDrawInfo::kMaxDrawViewports, &scissorCount);
+            for (std::size_t i = 0; i < std::min(viewportCount, scissorCount); ++i) {
+                tdi.scissorArray[i].x = scissors[i].x;
+                tdi.scissorArray[i].y = scissors[i].y;
+                tdi.scissorArray[i].width = scissors[i].width;
+                tdi.scissorArray[i].height = scissors[i].height;
+                tdi.scissorArray[i].enabled = scissors[i].enabled;
+            }
+        }
+    }
     impl_->prepareBindingConstructionUniformBuffers(
         fragmentProgram, programName, call.drawIndex, tdi, "mesh-tasks-draw");
     // The default uniform blocks of the task and mesh stages, each packed
@@ -513,6 +548,28 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
         : mesh.meshPayloadBytes;
     info.outputType = mesh.outputType;
     info.depthClampEnabled = impl_->state->isEnabled(GL_DEPTH_CLAMP);
+    // GL 4.6 section 9.8: a framebuffer is layered when every populated
+    // attachment is a whole layered texture level.
+    info.layeredFramebuffer = false;
+    if (drawFboName != 0) {
+        if (const GLFramebufferObject* drawFbo =
+                impl_->objects->framebuffers().get(drawFboName)) {
+            bool populated = false;
+            bool everyLayered = true;
+            for (const auto& kv : drawFbo->attachments) {
+                const GLFramebufferAttachment& attachment = kv.second;
+                if (attachment.kind == GLFramebufferAttachment::Kind::None ||
+                    attachment.object == 0) {
+                    continue;
+                }
+                populated = true;
+                everyLayered = everyLayered &&
+                    attachment.kind == GLFramebufferAttachment::Kind::Texture &&
+                    attachment.layered && !attachment.multiview;
+            }
+            info.layeredFramebuffer = populated && everyLayered;
+        }
+    }
     info.state = &tdi;
     info.pipelineStateCache = &mesh.pipelineStateCache;
     info.pipelineStateKeys = &mesh.pipelineStateKeys;
@@ -711,12 +768,19 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
     }
     const bool lowerLeftReadbackFlip =
         tdi.clipOrigin == GL_LOWER_LEFT && !fragmentSamplesColorAttachment;
+    // Primitives drawn through the viewport array under LOWER_LEFT mark the
+    // colour images as the translated route marks a draw that writes the
+    // viewport index: a renderbuffer's and a texture image's readback undo
+    // the row order.
+    const bool viewportArrayReadbackFlip =
+        tdi.clipOrigin == GL_LOWER_LEFT && tdi.viewportArrayCount > 1 &&
+        mesh.meshMSL.find("[[viewport_array_index]]") != std::string::npos;
     for (const auto& kv : fbo->attachments) {
         if (!isColorAttachment(kv.first)) {
             continue;
         }
         if (kv.second.kind == GLFramebufferAttachment::Kind::Renderbuffer) {
-            if (lowerLeftReadbackFlip) {
+            if (lowerLeftReadbackFlip || viewportArrayReadbackFlip) {
                 if (GLRenderbufferObject* rb =
                         impl_->objects->renderbuffers().get(kv.second.object)) {
                     rb->framebufferReadbackYFlip = true;
@@ -733,6 +797,9 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
             } else if (fragmentSamplesColorAttachment &&
                        tdi.clipOrigin == GL_LOWER_LEFT) {
                 tex->wasFramebufferRenderedTo = false;
+            }
+            if (viewportArrayReadbackFlip) {
+                tex->wasViewportRenderedTo = true;
             }
         }
     }
