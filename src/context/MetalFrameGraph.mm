@@ -29514,14 +29514,10 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                 layeredPassLength = layers;
             }
         }
-        // A layer written for a framebuffer that is not layered has no effect
-        // (GL 4.6 section 9.8). Metal is not relied on to ignore it until
-        // that is measured on this GPU family: such a draw is refused.
-        if (meshWritesLayer && layeredPassLength == 0) {
-            return refuse("layered-output-unlayered-target",
-                "the mesh shader writes gl_Layer and the draw framebuffer is "
-                "not layered or has one layer; that draw is not drawn yet");
-        }
+        // A layer written for a framebuffer that is not layered (or has one
+        // layer) has no effect (GL 4.6 section 9.8): the pass keeps no layer
+        // count and Metal reads a layer at or past the pass's layer count as
+        // layer zero, the attached image.
 
         // Deferred clears of framebuffer attachments, as the translated
         // route treats them: a clear that covers exactly what this pass
