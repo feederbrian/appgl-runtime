@@ -1085,7 +1085,7 @@ index 68e57e3..1eb2de0 100644
      TConstUnionArray unionArray(1);
      unionArray[0].setDConst(d);
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..1810da9 100644
+index 99771e1..a35169a 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -72,13 +72,21 @@ TParseContext::TParseContext(TSymbolTable& symbolTable, TIntermediate& interm, b
@@ -1536,16 +1536,26 @@ index 99771e1..1810da9 100644
  
      // now, any remaining error checking based on the object itself
  
-@@ -7722,7 +7883,7 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7721,8 +7882,16 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+         switch (qualifier.storage) {
          case EvqVaryingIn:
          case EvqVaryingOut:
-             if (type.getBasicType() == EbtBlock)
+-            if (type.getBasicType() == EbtBlock)
 -                profileRequires(loc, ECoreProfile | ECompatibilityProfile, 440, E_GL_ARB_enhanced_layouts, "location qualifier on in/out block");
++            // [appgl-local] A location on an input or output block came with GLSL 4.40 and
++            // GL_ARB_enhanced_layouts, which added it for interface matching by location between separate
++            // programs; the GL_ARB_separate_shader_objects text and GLSL 4.10 to 4.30 still forbid it.
++            // Programs written for separate shader objects place blocks this way, so the relaxed path
++            // accepts it when GL_ARB_separate_shader_objects is enabled or the desktop version is 4.10 or
++            // later. A location on a block member still needs GLSL 4.40 or GL_ARB_enhanced_layouts.
++            if (type.getBasicType() == EbtBlock &&
++                ! (spvVersion.vulkanRelaxed && ! isEsProfile() &&
++                   (version >= 410 || extensionTurnedOn(E_GL_ARB_separate_shader_objects))))
 +                profileRequires(loc, ~EEsProfile, 440, E_GL_ARB_enhanced_layouts, "location qualifier on in/out block");   // [appgl-local] a profile-less desktop source too
              if (type.getQualifier().isTaskMemory())
                  error(loc, "cannot apply to taskNV in/out blocks", "location", "");
              break;
-@@ -7813,10 +7974,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7813,10 +7982,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
                      }
                  }
              }
@@ -1585,7 +1595,7 @@ index 99771e1..1810da9 100644
              if (qualifier.layoutBinding >= (unsigned int)resources.maxAtomicCounterBindings) {
                  error(loc, "atomic_uint binding is too large; see gl_MaxAtomicCounterBindings", "binding", "");
                  return;
-@@ -8268,7 +8455,8 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
+@@ -8268,7 +8463,8 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
      else if (version < 400) {
          bool needfindFunction400 = extensionTurnedOn(E_GL_ARB_gpu_shader_fp64)
                                    || extensionTurnedOn(E_GL_ARB_gpu_shader5)
@@ -1595,7 +1605,7 @@ index 99771e1..1810da9 100644
          function = needfindFunction400 ? findFunction400(loc, call, builtIn) : findFunction120(loc, call, builtIn);
      }
      else if (explicitTypesEnabled)
-@@ -8818,6 +9006,30 @@ bool TParseContext::vkRelaxedRemapUniformVariable(const TSourceLoc& loc, TString
+@@ -8818,6 +9014,30 @@ bool TParseContext::vkRelaxedRemapUniformVariable(const TSourceLoc& loc, TString
      }
  
      if (initializer) {
@@ -1626,7 +1636,7 @@ index 99771e1..1810da9 100644
          warn(loc, "Ignoring initializer for uniform", identifier.c_str(), "");
          initializer = nullptr;
      }
-@@ -8948,14 +9160,56 @@ static void ForEachOpaque(const TType& type, const TString& path, Function callb
+@@ -8948,14 +9168,56 @@ static void ForEachOpaque(const TType& type, const TString& path, Function callb
      recursion(type, path, false, recursion);
  }
  
@@ -1685,7 +1695,7 @@ index 99771e1..1810da9 100644
                        TArraySizes arraySizes = {};
                        if (type.getArraySizes()) arraySizes = *type.getArraySizes();
                        TTypeParameters typeParameters = {};
-@@ -8979,11 +9233,148 @@ void TParseContext::vkRelaxedRemapUniformMembers(const TSourceLoc& loc, const TP
+@@ -8979,11 +9241,148 @@ void TParseContext::vkRelaxedRemapUniformMembers(const TSourceLoc& loc, const TP
                        memberType.qualifier.storage = publicType.qualifier.storage;
                        memberType.shaderQualifiers = publicType.shaderQualifiers;
  
@@ -1835,7 +1845,7 @@ index 99771e1..1810da9 100644
  void TParseContext::vkRelaxedRemapFunctionParameter(TFunction* function, TParameter& param, std::vector<int>* newParams)
  {
      function->addParameter(param);
-@@ -9062,6 +9453,19 @@ struct AccessChainTraverser : public TIntermTraverser {
+@@ -9062,6 +9461,19 @@ struct AccessChainTraverser : public TIntermTraverser {
  
  TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc, TFunction* function, TIntermTyped* intermTyped)
  {
@@ -1855,7 +1865,7 @@ index 99771e1..1810da9 100644
      AccessChainTraverser accessChainTraverser{};
      intermTyped->traverse(&accessChainTraverser);
  
-@@ -9084,10 +9488,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9084,10 +9496,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
      {
          TIntermNode* remappedArgument = intermTyped;
          {
@@ -1869,7 +1879,7 @@ index 99771e1..1810da9 100644
              else
              {
                  TVariable* variable = new TVariable(param.name, *param.type);
-@@ -9116,10 +9522,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9116,10 +9530,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
          for (int paramIndex : newParams)
          {
              TParameter& newParam = function->operator[](paramIndex);
@@ -1883,7 +1893,7 @@ index 99771e1..1810da9 100644
              else
              {
                  TVariable* variable = new TVariable(newParam.name, *newParam.type);
-@@ -9133,12 +9541,27 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9133,12 +9549,27 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
      }
  }
  
@@ -1912,7 +1922,7 @@ index 99771e1..1810da9 100644
      AccessChainTraverser traverser{};
      base.traverse(&traverser);
      if (!traverser.path.empty())
-@@ -10397,6 +10820,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10397,6 +10828,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
      blockQualifierCheck(loc, currentBlockQualifier, instanceName != nullptr);
      if (arraySizes != nullptr) {
          arraySizesCheck(loc, currentBlockQualifier, arraySizes, nullptr, false);
@@ -1925,7 +1935,7 @@ index 99771e1..1810da9 100644
          arrayOfArrayVersionCheck(loc, arraySizes);
          if (arraySizes->getNumDims() > 1)
              requireProfile(loc, ~EEsProfile, "array-of-array of block");
-@@ -10409,8 +10838,39 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10409,8 +10846,39 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          const TSourceLoc& memberLoc = typeList[member].loc;
          if (memberQualifier.storage != EvqTemporary && memberQualifier.storage != EvqGlobal && memberQualifier.storage != currentBlockQualifier.storage)
              error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
@@ -1965,7 +1975,7 @@ index 99771e1..1810da9 100644
          inheritMemoryQualifiers(currentBlockQualifier, memberQualifier);
          if (currentBlockQualifier.perPrimitiveNV)
              memberQualifier.perPrimitiveNV = currentBlockQualifier.perPrimitiveNV;
-@@ -10527,8 +10987,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10527,8 +10995,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              switch (currentBlockQualifier.storage) {
              case EvqVaryingIn:
              case EvqVaryingOut:
@@ -1976,7 +1986,7 @@ index 99771e1..1810da9 100644
                  profileRequires(memberLoc, EEsProfile, 320, Num_AEP_shader_io_blocks, AEP_shader_io_blocks, feature);
                  memberWithLocation = true;
                  break;
-@@ -10557,6 +11017,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10557,6 +11025,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          memberQualifier = newMemberQualification;
      }
  
@@ -1999,7 +2009,7 @@ index 99771e1..1810da9 100644
      layoutMemberLocationArrayCheck(loc, memberWithLocation, arraySizes);
  
      // Ensure that the block has an XfbBuffer assigned. This is needed
-@@ -10571,12 +11047,35 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10571,12 +11055,35 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
  
      // Process the members
      fixBlockLocations(loc, currentBlockQualifier, typeList, memberWithLocation, memberWithoutLocation);
@@ -2036,7 +2046,7 @@ index 99771e1..1810da9 100644
  
      if (memberWithPerViewQualifier) {
          for (unsigned int member = 0; member < typeList.size(); ++member) {
-@@ -10640,6 +11139,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10640,6 +11147,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          TVariable* blockNameVar = new TVariable(blockName, blockNameType);
          if (! symbolTable.insert(*blockNameVar)) {
              TSymbol* existingName = symbolTable.find(*blockName);
@@ -2049,7 +2059,7 @@ index 99771e1..1810da9 100644
              if (existingName->getType().getBasicType() == EbtBlock) {
                  if (existingName->getType().getQualifier().storage == blockType.getQualifier().storage) {
                      error(loc, "Cannot reuse block name within the same interface:", blockName->c_str(), blockType.getStorageQualifierString());
-@@ -10721,8 +11226,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
+@@ -10721,8 +11234,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
              requireExtensions(loc, 1, &E_GL_EXT_scalar_block_layout, "std430 requires the buffer storage qualifier");
          break;
      case EvqBuffer:
@@ -2060,7 +2070,7 @@ index 99771e1..1810da9 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "buffer block");
          break;
      case EvqVaryingIn:
-@@ -10953,7 +11458,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
+@@ -10953,7 +11466,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
  
              // GLSL: "It is a compile-time error to specify an offset that is smaller than the offset of the previous
              // member in the block or that lies within the previous member of the block"
@@ -2071,7 +2081,7 @@ index 99771e1..1810da9 100644
                  if (memberQualifier.layoutOffset < offset)
                      error(memberLoc, "cannot lie in previous members", "offset", "");
  
-@@ -11165,8 +11672,14 @@ void TParseContext::invariantCheck(const TSourceLoc& loc, const TQualifier& qual
+@@ -11165,8 +11680,14 @@ void TParseContext::invariantCheck(const TSourceLoc& loc, const TQualifier& qual
  
      bool pipeOut = qualifier.isPipeOutput();
      bool pipeIn = qualifier.isPipeInput();
@@ -2377,7 +2387,7 @@ index 8b56f4d..508e2ce 100644
  #line 7381 "MachineIndependent/glslang_tab.cpp"
      break;
 diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
-index 0879fa7..a638398 100644
+index 0879fa7..bb235b3 100644
 --- a/glslang/MachineIndependent/linkValidate.cpp
 +++ b/glslang/MachineIndependent/linkValidate.cpp
 @@ -97,6 +97,7 @@ void TIntermediate::warn(TInfoSink& infoSink, const TSourceLoc* loc, EShMessages
@@ -2431,7 +2441,99 @@ index 0879fa7..a638398 100644
  
      // The GLSL specification requires that at least one compilation unit
      // must declare the vertex spacing layout, but not all units need to do so.
-@@ -1135,9 +1161,11 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
+@@ -1054,6 +1080,79 @@ void TIntermediate::mergeBlockDefinitions(TInfoSink& infoSink, TIntermSymbol* bl
+ // Merge the linker objects from unitLinkerObjects into linkerObjects.
+ // Duplication is expected and filtered out, but contradictions are an error.
+ //
++// [appgl-local] The shape of two interface types for a match by location: basic type, vector and matrix
++// sizes, and for structures and blocks the members in order (names, shapes, array sizes). The names of the
++// structure or block types are not compared (GL 4.6 section 7.4.1 compares structures member by member).
++static bool sameShapeForLocationMatch(const TType& a, const TType& b)
++{
++    if (a.getBasicType() != b.getBasicType() || a.getVectorSize() != b.getVectorSize() ||
++        a.getMatrixCols() != b.getMatrixCols() || a.getMatrixRows() != b.getMatrixRows() ||
++        a.isStruct() != b.isStruct())
++        return false;
++    if (! a.isStruct())
++        return true;
++    const TTypeList& la = *a.getStruct();
++    const TTypeList& lb = *b.getStruct();
++    if (la.size() != lb.size())
++        return false;
++    for (size_t m = 0; m < la.size(); ++m) {
++        const TType& ma = *la[m].type;
++        const TType& mb = *lb[m].type;
++        if (ma.getFieldName() != mb.getFieldName() || ! ma.sameArrayness(mb) || ! sameShapeForLocationMatch(ma, mb))
++            return false;
++    }
++    return true;
++}
++
++// [appgl-local] The array sizes of two interface variables of two stages, the per-vertex dimension of an
++// arrayed input or output aside (as the cross-stage type check compares them).
++static bool sameArraysForLocationMatch(const TType& a, EShLanguage aStage, const TType& b, EShLanguage bStage)
++{
++    const unsigned int aFirst = TIntermediate::isIoResizeArray(a, aStage) ? 1 : 0;
++    const unsigned int bFirst = TIntermediate::isIoResizeArray(b, bStage) ? 1 : 0;
++    const unsigned int aDims = a.getArraySizes() != nullptr ? a.getArraySizes()->getNumDims() : 0;
++    const unsigned int bDims = b.getArraySizes() != nullptr ? b.getArraySizes()->getNumDims() : 0;
++    if (aDims < aFirst || bDims < bFirst || aDims - aFirst != bDims - bFirst)
++        return false;
++    for (unsigned int d = 0; d < aDims - aFirst; ++d) {
++        if (a.getArraySizes()->getDimSize(aFirst + d) != b.getArraySizes()->getDimSize(bFirst + d))
++            return false;
++    }
++    return true;
++}
++
++// [appgl-local] GL 4.6 section 7.4.1: an output and an input that both carry a location qualifier match by
++// location, and their names need not match. The matcher below pairs outputs and inputs by name (blocks by
++// block name), so an output and an input of one name placed at two different locations were compared as one
++// variable and failed on their locations. They are two variables when the producing stage declares another
++// output at the input's location and component whose type matches the input's: that output feeds the input.
++// True for that case only; without such an output the pair is compared as before, and an input left without
++// a match by location keeps its link error.
++static bool inputFedByLocationElsewhere(const TIntermSymbol& output, const TIntermSymbol& input,
++                                        const TIntermSequence& outputs, std::size_t count)
++{
++    const TQualifier& outputQualifier = output.getQualifier();
++    const TQualifier& inputQualifier = input.getQualifier();
++    if (output.getStage() == input.getStage() || outputQualifier.storage != EvqVaryingOut ||
++        inputQualifier.storage != EvqVaryingIn || ! outputQualifier.hasLocation() ||
++        ! inputQualifier.hasLocation() || outputQualifier.layoutLocation == inputQualifier.layoutLocation)
++        return false;
++    for (std::size_t k = 0; k < count; ++k) {
++        const TIntermSymbol* other = outputs[k]->getAsSymbolNode();
++        if (other == nullptr || other == &output)
++            continue;
++        const TQualifier& otherQualifier = other->getQualifier();
++        if (otherQualifier.storage != EvqVaryingOut || ! otherQualifier.hasLocation() ||
++            otherQualifier.layoutLocation != inputQualifier.layoutLocation ||
++            otherQualifier.layoutComponent != inputQualifier.layoutComponent)
++            continue;
++        if (sameArraysForLocationMatch(other->getType(), other->getStage(), input.getType(), input.getStage()) &&
++            sameShapeForLocationMatch(other->getType(), input.getType()))
++            return true;
++    }
++    return false;
++}
++
+ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& linkerObjects, const TIntermSequence& unitLinkerObjects, EShLanguage unitStage)
+ {
+     // Error check and merge the linker objects (duplicates should not be created)
+@@ -1065,7 +1164,10 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
+             TIntermSymbol* unitSymbol = unitLinkerObjects[unitLinkObj]->getAsSymbolNode();
+             assert(symbol && unitSymbol);
+ 
+-            if (isSameSymbol(symbol, unitSymbol)) {
++            // [appgl-local] a same-named output and input at two locations, the input fed by another output at
++            // its own location, are two variables (inputFedByLocationElsewhere above)
++            if (isSameSymbol(symbol, unitSymbol) &&
++                ! inputFedByLocationElsewhere(*symbol, *unitSymbol, linkerObjects, initialNumLinkerObjects)) {
+                 // filter out copy
+                 merge = false;
+ 
+@@ -1135,9 +1237,11 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
          if (language == EShLangGeometry && unitStage == EShLangGeometry)
          {
              TIntermSymbol* unitSymbol = unitLinkerObjects[unitLinkObj]->getAsSymbolNode();
@@ -2444,7 +2546,7 @@ index 0879fa7..a638398 100644
                      (! unitSymbol->getArraySizes()->isImplicitlySized() &&
                          unitSymbol->getArraySizes()->getDimSize(0) != TQualifier::mapGeometryToSize(getInputPrimitive())))
                      error(infoSink, "Not all array sizes match across all geometry shaders in the program");
-@@ -1682,6 +1710,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+@@ -1682,6 +1786,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
              error(infoSink, "At least one shader must specify an output layout primitive");
          if (vertices == TQualifier::layoutNotSet)
              error(infoSink, "At least one shader must specify a layout(max_vertices = value)");
@@ -2471,7 +2573,7 @@ index 0879fa7..a638398 100644
          break;
      case EShLangFragment:
          // for GL_ARB_post_depth_coverage, EarlyFragmentTest is set automatically in
-@@ -1815,6 +1863,149 @@ void TIntermediate::checkCallGraphCycles(TInfoSink& infoSink)
+@@ -1815,6 +1939,149 @@ void TIntermediate::checkCallGraphCycles(TInfoSink& infoSink)
      } while (newRoot);  // redundant loop check; should always exit via the 'break' above
  }
  
@@ -2621,7 +2723,7 @@ index 0879fa7..a638398 100644
  //
  // See which functions are reachable from the entry point and which have bodies.
  // Reachable ones with missing bodies are errors.
-@@ -1871,9 +2062,12 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
+@@ -1871,9 +2138,12 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
          }
      } while (changed);
  
@@ -2635,7 +2737,7 @@ index 0879fa7..a638398 100644
              if (call->calleeBodyPosition == -1) {
                  error(infoSink, "No function definition (body) found: ");
                  infoSink.info << "    " << call->callee << "\n";
-@@ -2035,31 +2229,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2035,31 +2305,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
              usedIoRT[set].push_back(range);
          return collision;
      }
@@ -2699,7 +2801,7 @@ index 0879fa7..a638398 100644
          }
          return collision;
      }
-@@ -2083,7 +2289,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2083,7 +2365,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
      TIoRange range(locationRange, componentRange, basicTy, qualifier.hasIndex() ? qualifier.getIndex() : 0, qualifier.centroid, qualifier.smooth, qualifier.flat, qualifier.sample, qualifier.patch);
  
      // check for collisions, except for vertex inputs on desktop targeting OpenGL
@@ -2712,7 +2814,7 @@ index 0879fa7..a638398 100644
          collision = checkLocationRange(set, range, type, typeCollision);
  
      if (collision < 0)
-@@ -2238,7 +2448,10 @@ int TIntermediate::computeTypeLocationSize(const TType& type, EShLanguage stage)
+@@ -2238,7 +2524,10 @@ int TIntermediate::computeTypeLocationSize(const TType& type, EShLanguage stage)
      if (type.isVector()) {
          if (stage == EShLangVertex && type.getQualifier().isPipeInput())
              return 1;
@@ -2724,7 +2826,7 @@ index 0879fa7..a638398 100644
              return 2;
          else
              return 1;
-@@ -2763,6 +2976,40 @@ int TIntermediate::getBlockSize(const TType& blockType)
+@@ -2763,6 +3052,40 @@ int TIntermediate::getBlockSize(const TType& blockType)
      return lastOffset + lastMemberSize;
  }
  
