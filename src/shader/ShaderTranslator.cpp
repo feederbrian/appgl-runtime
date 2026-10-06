@@ -14039,7 +14039,10 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         // for N in [0..15] (gl_MaxCullDistances + gl_MaxClipDistances
         // are each 8 per GL spec, but grow the window to 16 so any
         // vendor extension or test that crosses the floor still matches).
-        {
+        // Not in a mesh function: it keeps gl_CullDistance as an array member
+        // of its per-vertex output block, which its copy to the mesh reads by
+        // element, so there is no flattened member to rewrite to.
+        if (execModel != spv::ExecutionModelMeshEXT) {
             std::string out;
             out.reserve(msl.size());
             const auto rewriteOne = [&out](const std::string& s, const char* arrayName) {
