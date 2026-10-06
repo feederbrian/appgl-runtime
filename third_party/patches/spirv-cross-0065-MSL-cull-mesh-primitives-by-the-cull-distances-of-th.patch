@@ -1,0 +1,211 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Tue, 6 Oct 2026 06:26:29 -0700
+Subject: [PATCH 65/66] MSL: cull mesh primitives by the cull distances of
+ their vertices
+
+GL discards a primitive when one of its enabled cull distances is
+negative at every vertex of the primitive, and Metal has no cull
+distance attribute for mesh vertices. The copy to the mesh wrote the
+cull distances into a vertex member that does not exist, so the Metal
+compiler refused every mesh function that writes gl_CullDistance.
+
+The copy no longer writes that member. The distances stay in the
+vertex as user varyings, which the fragment stage reads as it does
+after a vertex function. The per-primitive type gets a member with
+the [[primitive_culled]] attribute, or keeps the shader's
+gl_CullPrimitiveEXT when it writes one, and the copy of each
+primitive ors into it, for every cull distance, whether the distance
+is negative at all the primitive's vertices, read from the outputs
+after the barrier. Mesh functions that write no cull distance are
+emitted as before. A cull distance held in an output array of its
+own rather than in the built-in block, which GLSL cannot declare,
+is still refused by the compiler.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 125 +++++++++++++++++++++++++++++++++++++++++++++++++-
+ spirv_msl.hpp |   3 ++
+ 2 files changed, 127 insertions(+), 1 deletion(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index fbadab30..86fd24d6 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -2260,6 +2260,8 @@ string CompilerMSL::compile()
+ 		mesh_out_per_primitive = add_meshlet_block(true);
+ 		// [appgl-local] See add_mesh_vertex_position().
+ 		add_mesh_vertex_position();
++		// [appgl-local] See add_mesh_primitive_cull().
++		add_mesh_primitive_cull();
+ 	}
+ 
+ 	// Metal vertex functions that define no output must disable rasterization and return void.
+@@ -27823,6 +27825,119 @@ void CompilerMSL::add_mesh_vertex_position()
+ 	active_output_builtins.set(BuiltInPosition);
+ }
+ 
++// [appgl-local] GL discards a primitive when one of its enabled cull
++// distances is negative at every vertex of the primitive (GL 4.6 core
++// 13.7), and Metal has no cull distance attribute for mesh vertices (MSL
++// Table 2.11). The distances stay in the per-vertex type as user varyings,
++// which the fragment stage can read; the per-primitive type gets a member
++// with the [[primitive_culled]] attribute unless the shader writes
++// gl_CullPrimitiveEXT, and emit_mesh_primitive_cull() sets it from the
++// distances of the primitive's vertices.
++void CompilerMSL::add_mesh_primitive_cull()
++{
++	if (get_execution_model() != ExecutionModelMeshEXT || mesh_out_per_vertex == 0)
++		return;
++	bool has_distances = false;
++	{
++		auto &type = get<SPIRType>(mesh_out_per_vertex);
++		for (uint32_t i = 0; i < uint32_t(type.member_types.size()); i++)
++		{
++			BuiltIn builtin = BuiltInMax;
++			if (is_member_builtin(type, i, &builtin) && builtin == BuiltInCullDistance &&
++			    has_member_decoration(type.self, i, DecorationIndex))
++				has_distances = true;
++		}
++	}
++	if (!has_distances)
++		return;
++	if (mesh_out_per_primitive != 0)
++	{
++		auto &type = get<SPIRType>(mesh_out_per_primitive);
++		for (uint32_t i = 0; i < uint32_t(type.member_types.size()); i++)
++		{
++			BuiltIn builtin = BuiltInMax;
++			if (is_member_builtin(type, i, &builtin) && builtin == BuiltInCullPrimitiveEXT)
++				return;
++		}
++	}
++
++	uint32_t ids = ir.increase_bound_by(mesh_out_per_primitive == 0 ? 2 : 1);
++	SPIRType bool_type { OpTypeBool };
++	bool_type.basetype = SPIRType::Boolean;
++	bool_type.width = 1;
++	set<SPIRType>(ids, bool_type);
++	if (mesh_out_per_primitive == 0)
++	{
++		auto &block = set<SPIRType>(ids + 1, SPIRType(OpTypeStruct));
++		block.basetype = SPIRType::Struct;
++		set_name(block.self, "spvPerPrimitive");
++		mesh_out_per_primitive = ids + 1;
++	}
++
++	auto &type = get<SPIRType>(mesh_out_per_primitive);
++	uint32_t index = uint32_t(type.member_types.size());
++	type.member_types.push_back(ids);
++	set_member_name(type.self, index, builtin_to_glsl(BuiltInCullPrimitiveEXT, StorageClassOutput));
++	set_member_decoration(type.self, index, DecorationBuiltIn, BuiltInCullPrimitiveEXT);
++	active_output_builtins.set(BuiltInCullPrimitiveEXT);
++}
++
++// [appgl-local] The [[primitive_culled]] value of the primitive spvPI: the
++// shader's own gl_CullPrimitiveEXT, or'ed with every cull distance that is
++// negative at each vertex of the primitive (add_mesh_primitive_cull()).
++void CompilerMSL::emit_mesh_primitive_cull(const SPIRType &type_prim)
++{
++	if (get_execution_model() != ExecutionModelMeshEXT || mesh_out_per_vertex == 0 ||
++	    builtin_mesh_primitive_indices_id == 0)
++		return;
++	uint32_t culled = ~0u;
++	for (uint32_t i = 0; i < uint32_t(type_prim.member_types.size()); i++)
++	{
++		BuiltIn builtin = BuiltInMax;
++		if (is_member_builtin(type_prim, i, &builtin) && builtin == BuiltInCullPrimitiveEXT)
++			culled = i;
++	}
++	if (culled == ~0u)
++		return;
++
++	auto &mode = get_entry_point();
++	SmallVector<string> vertices;
++	if (mode.flags.get(ExecutionModeOutputTrianglesEXT))
++	{
++		for (const char *c : { ".x", ".y", ".z" })
++			vertices.push_back(join("gl_PrimitiveTriangleIndicesEXT[spvPI]", c));
++	}
++	else if (mode.flags.get(ExecutionModeOutputLinesEXT))
++	{
++		for (const char *c : { ".x", ".y" })
++			vertices.push_back(join("gl_PrimitiveLineIndicesEXT[spvPI]", c));
++	}
++	else
++		vertices.push_back("gl_PrimitivePointIndicesEXT[spvPI]");
++
++	auto &type_vert = get<SPIRType>(mesh_out_per_vertex);
++	string planes;
++	for (uint32_t i = 0; i < uint32_t(type_vert.member_types.size()); i++)
++	{
++		BuiltIn builtin = BuiltInMax;
++		uint32_t orig_var = get_extended_member_decoration(type_vert.self, i, SPIRVCrossDecorationInterfaceOrigID);
++		if (!is_member_builtin(type_vert, i, &builtin) || builtin != BuiltInCullDistance ||
++		    !has_member_decoration(type_vert.self, i, DecorationIndex) || orig_var == 0 ||
++		    get_variable_element_type(get<SPIRVariable>(orig_var)).basetype != SPIRType::Struct)
++			continue;
++		string access = join(".", builtin_to_glsl(BuiltInCullDistance, StorageClassOutput), "[",
++		                     get_member_decoration(type_vert.self, i, DecorationIndex), "]");
++		string plane;
++		for (auto &v : vertices)
++			plane += join(plane.empty() ? "" : " && ", to_name(orig_var), "[", v, "]", access, " < 0.0");
++		planes += join(" || (", plane, ")");
++	}
++	if (planes.empty())
++		return;
++	string member = join("spvP.", to_member_name(type_prim, culled));
++	statement(member, " = ", member, planes, ";");
++}
++
+ // [appgl-local] emit_mesh_outputs() copies each member of the per-vertex and
+ // per-primitive blocks from its output variable, by the member index the
+ // interface records: an index into the variable's own structure. A member
+@@ -27941,7 +28056,10 @@ void CompilerMSL::emit_mesh_outputs()
+ 					// Declare the Clip/CullDistance as [[user(clip/cullN)]].
+ 					const uint32_t orig_index = get_member_decoration(type_vert.self, index, DecorationIndex);
+ 					access += "[" + to_string(orig_index) + "]";
+-					statement("spvV.", builtin_to_glsl(builtin, StorageClassOutput), "[", orig_index, "] = ", to_name(orig_var), "[spvVI]", access, ";");
++					// [appgl-local] Only clip distances have an array member with a
++					// Metal attribute; see add_mesh_primitive_cull() for cull distances.
++					if (builtin == BuiltInClipDistance)
++						statement("spvV.", builtin_to_glsl(builtin, StorageClassOutput), "[", orig_index, "] = ", to_name(orig_var), "[spvVI]", access, ";");
+ 				}
+ 			}
+ 
+@@ -28012,6 +28130,9 @@ void CompilerMSL::emit_mesh_outputs()
+ 						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceOrigID);
+ 				uint32_t orig_id =
+ 						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceMemberIndex);
++				// [appgl-local] A member no output feeds (add_mesh_primitive_cull()).
++				if (orig_var == 0 && orig_id == (~0u))
++					continue;
+ 				// [appgl-local] See record_mesh_output_member_access().
+ 				auto mesh_access = mesh_output_member_access.find((uint64_t(type_prim.self) << 32) | index);
+ 				if (mesh_access != mesh_output_member_access.end())
+@@ -28045,6 +28166,8 @@ void CompilerMSL::emit_mesh_outputs()
+ 				}
+ 				statement("spvP.", to_member_name(type_prim, index), " = ", to_name(orig_var), "[spvPI]", access, ";");
+ 			}
++			// [appgl-local] See add_mesh_primitive_cull().
++			emit_mesh_primitive_cull(type_prim);
+ 			statement("spvMesh.set_primitive(spvPI, spvP);");
+ 		}
+ 
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index aa15ce70..32e66cda 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1496,6 +1496,9 @@ protected:
+ 	bool mesh_outputs_in_thread_memory() const;
+ 	// [appgl-local] A position member for a mesh vertex type without one.
+ 	void add_mesh_vertex_position();
++	// [appgl-local] Primitives culled by the cull distances of mesh vertices.
++	void add_mesh_primitive_cull();
++	void emit_mesh_primitive_cull(const SPIRType &type_prim);
+ 	void add_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref, SPIRType &ib_type,
+ 	                                     SPIRVariable &var, InterfaceBlockMeta &meta);
+ 	void add_composite_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref,
+-- 
+2.50.1 (Apple Git-155)
+

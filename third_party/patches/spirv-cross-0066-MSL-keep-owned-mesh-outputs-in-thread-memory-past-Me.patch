@@ -1,0 +1,702 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Tue, 6 Oct 2026 06:26:29 -0700
+Subject: [PATCH 66/66] MSL: keep owned mesh outputs in thread memory past
+ Metal's limits
+
+Metal counts a mesh function's threadgroup memory against a limit of
+32,768 bytes, and that memory plus its mesh output against a second
+one of 61,440 bytes. Outputs staged in threadgroup memory next to
+large shared variables, or as large as the output itself, therefore
+failed at pipeline creation, although GL counts shared and output
+memory apart.
+
+When the staging of a work group of more than one invocation passes
+either limit, counted from the declared sizes of the outputs the
+shader stores to and of the shared variables it stores to and loads
+from, every output whose elements are accessed only at an index
+congruent to gl_LocalInvocationIndex modulo the work group size is
+kept in thread memory. Such an index is the invocation index itself,
+or it plus a multiple of the size, as a loop that starts at the
+invocation index and steps by the size writes, followed through
+variables, parameters and phis. Each such element is read and
+written by one invocation only, the one the copy to the mesh gives
+it, so each invocation keeps only its own elements: element i at
+slot i / size of a spvMeshOwnerArray. Other outputs keep the staging.
+
+The analysis takes work group sizes that are powers of two, fixed at
+translation, and leaves staged the output that holds cull distances,
+which the copy reads at every vertex of a primitive. Below both
+limits nothing changes. Above them, a work group whose outputs the
+analysis cannot tie to their invocations, or whose remaining staging
+still passes a limit, fails at pipeline creation as before.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 543 +++++++++++++++++++++++++++++++++++++++++++++++++-
+ spirv_msl.hpp |  12 ++
+ 2 files changed, 544 insertions(+), 11 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 86fd24d6..0786c5ee 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -2262,6 +2262,8 @@ string CompilerMSL::compile()
+ 		add_mesh_vertex_position();
+ 		// [appgl-local] See add_mesh_primitive_cull().
+ 		add_mesh_primitive_cull();
++		// [appgl-local] See analyze_mesh_output_owners().
++		analyze_mesh_output_owners();
+ 	}
+ 
+ 	// Metal vertex functions that define no output must disable rasterization and return void.
+@@ -8672,7 +8674,8 @@ void CompilerMSL::emit_header()
+ 		add_pragma_line("#pragma clang diagnostic ignored \"-Wsometimes-uninitialized\"", false);
+ 
+ 	// Disable warning about missing braces for array<T> template to make arrays a value type
+-	if (spv_function_implementations.count(SPVFuncImplUnsafeArray) != 0)
++	if (spv_function_implementations.count(SPVFuncImplUnsafeArray) != 0 ||
++	    spv_function_implementations.count(SPVFuncImplMeshOwnerArray) != 0)
+ 		add_pragma_line("#pragma clang diagnostic ignored \"-Wmissing-braces\"", false);
+ 
+ 	// Floating point fast math compile declarations
+@@ -8807,6 +8810,25 @@ void CompilerMSL::emit_custom_templates()
+ 			statement("");
+ 			break;
+ 
++		case SPVFuncImplMeshOwnerArray:
++			// [appgl-local] See analyze_mesh_output_owners().
++			statement("template<typename T, size_t Num, size_t Stride>");
++			statement("struct spvMeshOwnerArray");
++			begin_scope();
++			statement("T elements[Num ? Num : 1];");
++			statement("");
++			statement("thread T& operator [] (size_t pos) thread");
++			begin_scope();
++			statement("return elements[pos / Stride];");
++			end_scope();
++			statement("constexpr const thread T& operator [] (size_t pos) const thread");
++			begin_scope();
++			statement("return elements[pos / Stride];");
++			end_scope();
++			end_scope_decl();
++			statement("");
++			break;
++
+ 		case SPVFuncImplStorageMatrix:
+ 			statement("template<typename T, int Cols, int Rows=Cols>");
+ 			statement("struct spvStorageMatrix");
+@@ -19981,9 +20003,11 @@ string CompilerMSL::get_type_address_space(const SPIRType &type, uint32_t id, bo
+ 				addr_space = "device";
+ 		}
+ 
+-		// [appgl-local] See mesh_outputs_in_thread_memory().
++		// [appgl-local] See mesh_outputs_in_thread_memory() and
++		// analyze_mesh_output_owners().
+ 		if (is_mesh_shader())
+-			addr_space = mesh_outputs_in_thread_memory() ? "thread" : "threadgroup";
++			addr_space =
++			    mesh_outputs_in_thread_memory() || mesh_output_owner_stride(id) != 0 ? "thread" : "threadgroup";
+ 		break;
+ 
+ 	case StorageClassTaskPayloadWorkgroupEXT:
+@@ -23264,16 +23288,35 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
+ 	}
+ 	else
+ 	{
++		// [appgl-local] The outer dimension of a mesh output that its owners
++		// keep in thread memory holds one slot per element an invocation owns
++		// (analyze_mesh_output_owners()).
++		uint32_t owner_stride = 0;
++		if (!mesh_owner_outputs.empty())
++		{
++			auto *owner = maybe_get_backing_variable(id);
++			if (owner && owner->basevariable)
++				owner = maybe_get<SPIRVariable>(owner->basevariable);
++			if (owner && mesh_owner_outputs.count(owner->self) && &type == &get_variable_data_type(*owner))
++				owner_stride = mesh_owner_stride;
++		}
++
+ 		// Allow Metal to use the array<T> template to make arrays a value type
+-		add_spv_func_and_recompile(SPVFuncImplUnsafeArray);
++		if (owner_stride == 0 || type.array.size() > 1)
++			add_spv_func_and_recompile(SPVFuncImplUnsafeArray);
++		if (owner_stride != 0)
++			add_spv_func_and_recompile(SPVFuncImplMeshOwnerArray);
+ 		string res;
+ 		string sizes;
+ 
+ 		for (uint32_t i = 0; i < uint32_t(type.array.size()); i++)
+ 		{
+-			res += "spvUnsafeArray<";
++			res += owner_stride != 0 && i == 0 ? "spvMeshOwnerArray<" : "spvUnsafeArray<";
+ 			sizes += ", ";
+-			sizes += to_array_size(type, i);
++			if (owner_stride != 0 && i + 1 == uint32_t(type.array.size()))
++				sizes += join((type.array.back() + owner_stride - 1) / owner_stride, ", ", owner_stride);
++			else
++				sizes += to_array_size(type, i);
+ 			sizes += ">";
+ 		}
+ 
+@@ -23373,9 +23416,10 @@ bool CompilerMSL::variable_decl_is_remapped_storage(const SPIRVariable &variable
+ 		}
+ 
+ 		// [appgl-local] Not the outputs a mesh function keeps in thread memory
+-		// (mesh_outputs_in_thread_memory()).
++		// (mesh_outputs_in_thread_memory(), analyze_mesh_output_owners()).
+ 		if (is_mesh_shader())
+-			return variable.storage == StorageClassOutput && !mesh_outputs_in_thread_memory();
++			return variable.storage == StorageClassOutput && !mesh_outputs_in_thread_memory() &&
++			       mesh_owner_outputs.count(variable.basevariable ? uint32_t(variable.basevariable) : uint32_t(variable.self)) == 0;
+ 
+ 		return variable.storage == StorageClassOutput && is_tesc_shader() && is_stage_output_variable_masked(variable);
+ 	}
+@@ -27769,7 +27813,9 @@ void CompilerMSL::emit_mesh_entry_point()
+ // specialization constant can change) keeps its output variables in thread
+ // memory: that invocation is their only reader and writer, so every load
+ // returns what it would from threadgroup memory. Larger work groups keep the
+-// threadgroup staging. Such an output is declared where it is first used;
++// threadgroup staging unless it passes Metal's limits (see
++// analyze_mesh_output_owners()). Such an output is declared where it is
++// first used;
+ // emit_mesh_outputs() declares, with zeros, the ones the shader never uses.
+ bool CompilerMSL::mesh_outputs_in_thread_memory() const
+ {
+@@ -27938,6 +27984,480 @@ void CompilerMSL::emit_mesh_primitive_cull(const SPIRType &type_prim)
+ 	statement(member, " = ", member, planes, ";");
+ }
+ 
++// [appgl-local] Metal counts the threadgroup memory of a mesh function
++// against its threadgroup limit (32,768 bytes on these GPUs), and that memory
++// plus the mesh output against a second limit (61,440 bytes, measured), so
++// outputs staged in threadgroup memory next to large shared variables do not
++// fit where GL's limits, which count shared and output memory apart, allow
++// them. When the staging of a work group of more than one invocation passes
++// either limit, an output whose elements are only ever accessed at an index
++// congruent to gl_LocalInvocationIndex modulo the work group size (that
++// index, or it plus a multiple of the size, as in a loop that starts at
++// gl_LocalInvocationIndex and steps by the size) is kept in thread memory:
++// each of its elements is read and written by one invocation only, the one
++// the copy to the mesh gives it, so every invocation holds only the elements
++// it owns (spvMeshOwnerArray: element i at slot i / size). The other outputs
++// keep the staging. The size must be a power of two, so that index
++// arithmetic that wraps keeps its remainder; an index the analysis below
++// cannot follow keeps its output staged.
++void CompilerMSL::analyze_mesh_output_owners()
++{
++	mesh_owner_outputs.clear();
++	mesh_owner_stride = 0;
++	if (get_execution_model() != ExecutionModelMeshEXT || mesh_outputs_in_thread_memory())
++		return;
++
++	// A work group size fixed at translation, as the copy to the mesh reads it.
++	auto &mode = get_entry_point();
++	SpecializationConstant wg_x, wg_y, wg_z;
++	uint32_t wg_constant = get_work_group_size_specialization_constants(wg_x, wg_y, wg_z);
++	if (wg_x.id || wg_y.id || wg_z.id || mode.flags.get(ExecutionModeLocalSizeId) || mode.workgroup_size.id_x ||
++	    mode.workgroup_size.id_y || mode.workgroup_size.id_z)
++		return;
++	if (wg_constant != 0)
++	{
++		auto &c = get<SPIRConstant>(wg_constant);
++		if (c.scalar(0, 0) != mode.workgroup_size.x || c.scalar(0, 1) != mode.workgroup_size.y ||
++		    c.scalar(0, 2) != mode.workgroup_size.z)
++			return;
++	}
++	const uint64_t size = uint64_t(mode.workgroup_size.x) * mode.workgroup_size.y * mode.workgroup_size.z;
++	if (size < 2 || size > 1024 || (size & (size - 1)) != 0)
++		return;
++	const uint32_t n = uint32_t(size);
++	const bool one_dimensional = mode.workgroup_size.y == 1 && mode.workgroup_size.z == 1;
++
++	// The variables: outputs, shared variables, the invocation index built-ins,
++	// and the integer cells an index can pass through (function and private
++	// variables, parameters by pointer or by value, phis).
++	std::unordered_set<uint32_t> outputs, shared, invocation_index, invocation_id, value_cells;
++	std::unordered_map<uint32_t, bool> cell_ok;
++	ir.for_each_typed_id<SPIRVariable>([&](uint32_t id, SPIRVariable &var) {
++		if (var.storage == StorageClassOutput && !var.phi_variable)
++			outputs.insert(id);
++		else if (var.storage == StorageClassWorkgroup && id != builtin_mesh_sizes_id)
++			shared.insert(id);
++		else if (var.storage == StorageClassInput && has_decoration(id, DecorationBuiltIn))
++		{
++			auto builtin = BuiltIn(get_decoration(id, DecorationBuiltIn));
++			if (builtin == BuiltInLocalInvocationIndex)
++				invocation_index.insert(id);
++			else if (builtin == BuiltInLocalInvocationId && one_dimensional)
++				invocation_id.insert(id);
++		}
++		else if (var.storage == StorageClassFunction || var.storage == StorageClassPrivate)
++		{
++			auto &type = get<SPIRType>(var.basetype);
++			bool by_pointer = is_pointer(type) && !var.phi_variable;
++			auto &value_type = by_pointer ? get<SPIRType>(type.parent_type) : type;
++			if ((value_type.basetype == SPIRType::Int || value_type.basetype == SPIRType::UInt) &&
++			    value_type.width == 32 && value_type.vecsize == 1 && value_type.columns == 1 &&
++			    value_type.array.empty() && !is_pointer(value_type))
++			{
++				cell_ok[id] = var.initializer == 0;
++				if (!by_pointer)
++					value_cells.insert(id);
++			}
++		}
++	});
++
++	std::unordered_map<uint32_t, uint32_t> parent;
++	auto find = [&](uint32_t c) -> uint32_t {
++		for (auto p = parent.find(c); p != parent.end() && p->second != c; p = parent.find(c))
++			c = p->second;
++		return c;
++	};
++	auto unite = [&](uint32_t a, uint32_t b) {
++		a = find(a);
++		b = find(b);
++		if (a != b)
++			parent[a] = b;
++	};
++	auto is_memory_cell = [&](uint32_t id) { return cell_ok.count(id) != 0 && value_cells.count(id) == 0; };
++
++	// One pass over every function: the results, the variable each pointer
++	// points into, what each cell is given, the first index of every access
++	// chain that starts at an output. Any other appearance of an output or a
++	// pointer into one keeps that output staged, and of a cell's pointer stops
++	// following the cell (a literal operand equal to such an id only makes
++	// this more cautious).
++	struct Def
++	{
++		Op op;
++		const uint32_t *ops;
++		uint32_t length;
++	};
++	std::unordered_map<uint32_t, Def> defs;
++	std::unordered_map<uint32_t, uint32_t> root;
++	std::unordered_map<uint32_t, SmallVector<uint32_t>> cell_values, first_index;
++	std::unordered_set<uint32_t> loaded, stored, refused, id_loads, id_x_pointers;
++	auto root_of = [&](uint32_t id) -> uint32_t {
++		if (outputs.count(id) || shared.count(id))
++			return id;
++		auto r = root.find(id);
++		return r != root.end() ? r->second : 0;
++	};
++	auto other_use = [&](const uint32_t *ops, uint32_t begin, uint32_t end) {
++		for (uint32_t k = begin; k < end; k++)
++		{
++			uint32_t r = root_of(ops[k]);
++			if (r)
++			{
++				refused.insert(r);
++				loaded.insert(r);
++				stored.insert(r);
++			}
++			if (is_memory_cell(ops[k]))
++				cell_ok[ops[k]] = false;
++		}
++	};
++	auto is_zero = [&](uint32_t id) {
++		auto *c = maybe_get<SPIRConstant>(id);
++		return c && !c->specialization && c->scalar() == 0;
++	};
++	ir.for_each_typed_id<SPIRFunction>([&](uint32_t, SPIRFunction &func) {
++		for (auto block_id : func.blocks)
++		{
++			auto &block = get<SPIRBlock>(block_id);
++			for (auto &phi : block.phi_variables)
++				if (cell_ok.count(phi.function_variable))
++					cell_values[phi.function_variable].push_back(phi.local_variable);
++			for (auto &i : block.ops)
++			{
++				auto op = Op(i.op);
++				const uint32_t *ops = stream(i);
++				uint32_t length = i.length;
++				bool has_result = false, has_type = false;
++				HasResultAndType(op, &has_result, &has_type);
++				if (has_result && has_type && length >= 2)
++					defs[ops[1]] = { op, ops, length };
++				switch (op)
++				{
++				case OpAccessChain:
++				case OpInBoundsAccessChain:
++				{
++					if (length < 3)
++					{
++						other_use(ops, 0, length);
++						break;
++					}
++					uint32_t r = root_of(ops[2]);
++					if (r)
++					{
++						root[ops[1]] = r;
++						if (outputs.count(r) && ops[2] == r)
++						{
++							if (length > 3)
++								first_index[r].push_back(ops[3]);
++							else
++								refused.insert(r);
++						}
++					}
++					else if (invocation_id.count(ops[2]) && length == 4 && is_zero(ops[3]))
++						id_x_pointers.insert(ops[1]);
++					if (is_memory_cell(ops[2]))
++						cell_ok[ops[2]] = false;
++					other_use(ops, 3, length);
++					break;
++				}
++				case OpLoad:
++				{
++					if (length < 3)
++					{
++						other_use(ops, 0, length);
++						break;
++					}
++					uint32_t r = root_of(ops[2]);
++					if (r)
++					{
++						loaded.insert(r);
++						if (outputs.count(r) && ops[2] == r)
++							refused.insert(r);
++					}
++					else if (invocation_id.count(ops[2]))
++						id_loads.insert(ops[1]);
++					other_use(ops, 3, length);
++					break;
++				}
++				case OpStore:
++				{
++					if (length < 2)
++					{
++						other_use(ops, 0, length);
++						break;
++					}
++					uint32_t r = root_of(ops[0]);
++					if (r)
++					{
++						stored.insert(r);
++						if (outputs.count(r) && ops[0] == r)
++							refused.insert(r);
++					}
++					else if (is_memory_cell(ops[0]))
++						cell_values[ops[0]].push_back(ops[1]);
++					other_use(ops, 1, length);
++					break;
++				}
++				case OpFunctionCall:
++				{
++					auto *callee = length >= 3 ? maybe_get<SPIRFunction>(ops[2]) : nullptr;
++					for (uint32_t k = 3; k < length; k++)
++					{
++						uint32_t param = callee && k - 3 < callee->arguments.size() ? uint32_t(callee->arguments[k - 3].id) : 0;
++						if (param && value_cells.count(param))
++							cell_values[param].push_back(ops[k]);
++						else if (param && is_memory_cell(param) && is_memory_cell(ops[k]))
++							unite(param, ops[k]);
++						else
++						{
++							if (param && cell_ok.count(param))
++								cell_ok[param] = false;
++							other_use(ops, k, k + 1);
++						}
++					}
++					break;
++				}
++				default:
++					other_use(ops, (has_result ? 1u : 0u) + (has_type ? 1u : 0u), length);
++					break;
++				}
++			}
++		}
++	});
++	for (auto &c : cell_ok)
++		if (!c.second)
++			cell_ok[find(c.first)] = false;
++
++	// What the staging holds that Metal keeps: spvMeshSizes, every output the
++	// copy reads and the shader stores to, every shared variable the shader
++	// stores to and loads from, at their declared sizes; and the mesh output,
++	// its vertex and primitive types without the padding after their last
++	// member (Metal's own figures, as measured, for both). Below both limits,
++	// nothing changes.
++	std::unordered_set<uint32_t> copied;
++	for (uint32_t block_type : { mesh_out_per_vertex, mesh_out_per_primitive })
++	{
++		if (block_type == 0)
++			continue;
++		auto &type = get<SPIRType>(block_type);
++		for (uint32_t k = 0; k < uint32_t(type.member_types.size()); k++)
++		{
++			uint32_t v = get_extended_member_decoration(block_type, k, SPIRVCrossDecorationInterfaceOrigID);
++			if (v)
++				copied.insert(v);
++		}
++	}
++	if (builtin_mesh_primitive_indices_id)
++		copied.insert(builtin_mesh_primitive_indices_id);
++	uint64_t threadgroup_bytes = 2 * sizeof(uint32_t);
++	for (uint32_t v : outputs)
++		if (copied.count(v) && stored.count(v))
++			threadgroup_bytes += mesh_layout_size(get_variable_data_type(get<SPIRVariable>(v)), true);
++	for (uint32_t v : shared)
++		if (stored.count(v) && loaded.count(v))
++			threadgroup_bytes += mesh_layout_size(get_variable_data_type(get<SPIRVariable>(v)), true);
++	uint64_t mesh_bytes =
++	    uint64_t(mode.output_vertices) *
++	        (mesh_out_per_vertex ? mesh_layout_size(get<SPIRType>(mesh_out_per_vertex), false) : 16u) +
++	    uint64_t(mode.output_primitives) *
++	        (mesh_out_per_primitive ? mesh_layout_size(get<SPIRType>(mesh_out_per_primitive), false) : 0u);
++	if (threadgroup_bytes <= 32768 && threadgroup_bytes + mesh_bytes <= 61440)
++		return;
++
++	// Congruence to gl_LocalInvocationIndex modulo n, as a greatest fixed
++	// point: every candidate value and cell starts believed and is dropped as
++	// soon as one of its sources is not. An index a loop carries passes
++	// through a cell or a phi, whose first value comes from outside the loop
++	// and is checked as well. A multiple of n is a constant one, or a product,
++	// sum or shift that is one whatever the other operand.
++	std::function<bool(uint32_t, uint32_t)> multiple = [&](uint32_t id, uint32_t depth) -> bool {
++		if (auto *c = maybe_get<SPIRConstant>(id))
++		{
++			auto &type = get<SPIRType>(c->constant_type);
++			return !c->specialization && type.vecsize == 1 && type.columns == 1 && type.width == 32 &&
++			       (type.basetype == SPIRType::Int || type.basetype == SPIRType::UInt) && c->scalar() % n == 0;
++		}
++		auto d = defs.find(id);
++		if (d == defs.end() || depth > 16)
++			return false;
++		auto &def = d->second;
++		if (def.length < 4 && def.op != OpBitcast && def.op != OpCopyObject)
++			return false;
++		switch (def.op)
++		{
++		case OpIMul:
++			return multiple(def.ops[2], depth + 1) || multiple(def.ops[3], depth + 1);
++		case OpIAdd:
++		case OpISub:
++			return multiple(def.ops[2], depth + 1) && multiple(def.ops[3], depth + 1);
++		case OpShiftLeftLogical:
++		{
++			auto *s = maybe_get<SPIRConstant>(def.ops[3]);
++			if (s && !s->specialization && s->scalar() < 32 && (uint64_t(1) << s->scalar()) % n == 0)
++				return true;
++			return multiple(def.ops[2], depth + 1);
++		}
++		case OpBitcast:
++		case OpCopyObject:
++			return def.length >= 3 && multiple(def.ops[2], depth + 1);
++		default:
++			return false;
++		}
++	};
++	std::unordered_map<uint32_t, bool> value_ok;
++	for (auto &d : defs)
++	{
++		auto &type = get<SPIRType>(d.second.ops[0]);
++		if ((type.basetype == SPIRType::Int || type.basetype == SPIRType::UInt) && type.width == 32 &&
++		    type.vecsize == 1 && type.columns == 1 && type.array.empty() && !is_pointer(type))
++			value_ok[d.first] = true;
++	}
++	auto congruent = [&](uint32_t id) -> bool {
++		auto v = value_ok.find(id);
++		if (v != value_ok.end())
++			return v->second;
++		return value_cells.count(id) != 0 && cell_ok[find(id)];
++	};
++	auto evaluate = [&](const Def &d) -> bool {
++		switch (d.op)
++		{
++		case OpLoad:
++			if (invocation_index.count(d.ops[2]) || id_x_pointers.count(d.ops[2]))
++				return true;
++			return is_memory_cell(d.ops[2]) && cell_ok[find(d.ops[2])];
++		case OpCompositeExtract:
++			return d.length == 4 && d.ops[3] == 0 && id_loads.count(d.ops[2]) != 0;
++		case OpIAdd:
++			return d.length >= 4 && ((congruent(d.ops[2]) && multiple(d.ops[3], 0)) ||
++			                         (congruent(d.ops[3]) && multiple(d.ops[2], 0)));
++		case OpISub:
++			return d.length >= 4 && congruent(d.ops[2]) && multiple(d.ops[3], 0);
++		case OpBitcast:
++		case OpCopyObject:
++			return d.length >= 3 && congruent(d.ops[2]);
++		case OpSelect:
++			return d.length >= 5 && congruent(d.ops[3]) && congruent(d.ops[4]);
++		default:
++			return false;
++		}
++	};
++	bool changed = true;
++	while (changed)
++	{
++		changed = false;
++		for (auto &v : value_ok)
++		{
++			if (v.second && !evaluate(defs[v.first]))
++			{
++				v.second = false;
++				changed = true;
++			}
++		}
++		for (auto &c : cell_values)
++		{
++			uint32_t group = find(c.first);
++			if (!cell_ok[group])
++				continue;
++			for (uint32_t value : c.second)
++			{
++				if (!congruent(value))
++				{
++					cell_ok[group] = false;
++					changed = true;
++					break;
++				}
++			}
++		}
++	}
++
++	// The outputs. One the copy reads at other elements stays staged: a cull
++	// distance is read at every vertex of a primitive (add_mesh_primitive_cull()).
++	std::unordered_set<uint32_t> cross_reads;
++	if (mesh_out_per_vertex != 0)
++	{
++		auto &type = get<SPIRType>(mesh_out_per_vertex);
++		for (uint32_t k = 0; k < uint32_t(type.member_types.size()); k++)
++		{
++			BuiltIn builtin = BuiltInMax;
++			if (is_member_builtin(type, k, &builtin) && builtin == BuiltInCullDistance)
++				cross_reads.insert(get_extended_member_decoration(mesh_out_per_vertex, k, SPIRVCrossDecorationInterfaceOrigID));
++		}
++	}
++	for (uint32_t v : outputs)
++	{
++		auto &type = get_variable_data_type(get<SPIRVariable>(v));
++		if (refused.count(v) || cross_reads.count(v) || type.array.empty() || !type.array_size_literal.back() ||
++		    type.array.back() == 0)
++			continue;
++		bool owned = true;
++		for (uint32_t index : first_index[v])
++			owned = owned && congruent(index);
++		if (owned)
++			mesh_owner_outputs.insert(v);
++	}
++	if (!mesh_owner_outputs.empty())
++		mesh_owner_stride = n;
++}
++
++// [appgl-local] The work group size when id is, or reads from, a mesh output
++// kept in thread memory by its owners (analyze_mesh_output_owners()); 0
++// otherwise.
++uint32_t CompilerMSL::mesh_output_owner_stride(uint32_t id)
++{
++	if (mesh_owner_outputs.empty() || id == 0)
++		return 0;
++	auto *var = maybe_get_backing_variable(id);
++	if (var && var->basevariable)
++		var = maybe_get<SPIRVariable>(var->basevariable);
++	return var && mesh_owner_outputs.count(var->self) ? mesh_owner_stride : 0;
++}
++
++// [appgl-local] Bytes a type takes in a mesh function, in the natural Metal
++// layout: a vector of three takes four components, a structure places each
++// member at its alignment and, with tail_padding, rounds its size up to the
++// largest one (array elements always are). Built-in members a mesh function
++// leaves out of its declarations are not counted, nor dimensions that a
++// specialization constant sizes.
++uint32_t CompilerMSL::mesh_layout_size(const SPIRType &type, bool tail_padding, uint32_t *alignment) const
++{
++	uint64_t size = 0;
++	uint32_t align = 1;
++	if (!type.array.empty())
++	{
++		uint64_t count = type.array_size_literal.back() ? type.array.back() : 0;
++		size = count * mesh_layout_size(get<SPIRType>(type.parent_type), true, &align);
++	}
++	else if (type.basetype == SPIRType::Struct)
++	{
++		for (uint32_t i = 0; i < uint32_t(type.member_types.size()); i++)
++		{
++			BuiltIn builtin = BuiltInMax;
++			if (is_member_builtin(type, i, &builtin) && !has_active_builtin(builtin, StorageClassOutput) &&
++			    !has_active_builtin(builtin, StorageClassInput))
++				continue;
++			uint32_t member_align = 1;
++			uint64_t member_size = mesh_layout_size(get<SPIRType>(type.member_types[i]), true, &member_align);
++			size = (size + member_align - 1) / member_align * member_align + member_size;
++			align = std::max(align, member_align);
++		}
++		if (tail_padding)
++			size = (size + align - 1) / align * align;
++	}
++	else if (type.basetype == SPIRType::Boolean)
++		size = 1;
++	else if (!is_pointer(type) && type.width >= 8 && type.basetype != SPIRType::Image &&
++	         type.basetype != SPIRType::SampledImage && type.basetype != SPIRType::Sampler)
++	{
++		uint32_t component = type.width / 8;
++		uint32_t vecsize = type.vecsize == 3 ? 4 : type.vecsize;
++		size = uint64_t(component) * vecsize * type.columns;
++		align = component * vecsize;
++	}
++	if (alignment)
++		*alignment = align;
++	return uint32_t(std::min<uint64_t>(size, 0xffffffffu));
++}
++
+ // [appgl-local] emit_mesh_outputs() copies each member of the per-vertex and
+ // per-primitive blocks from its output variable, by the member index the
+ // interface records: an index into the variable's own structure. A member
+@@ -27964,12 +28484,13 @@ void CompilerMSL::emit_mesh_outputs()
+ 	// never uses is declared here, so that the copy below finds every output,
+ 	// and set to zeros, so that the copy reads no memory nothing wrote (GLSL
+ 	// leaves the value of an output never written undefined).
+-	if (mesh_outputs_in_thread_memory())
++	if (mesh_outputs_in_thread_memory() || !mesh_owner_outputs.empty())
+ 	{
+ 		for (auto &v : get<SPIRFunction>(ir.default_entry_point).local_variables)
+ 		{
+ 			auto &var = get<SPIRVariable>(v);
+-			if (var.storage == StorageClassOutput && var.deferred_declaration)
++			if (var.storage == StorageClassOutput && var.deferred_declaration &&
++			    (mesh_outputs_in_thread_memory() || mesh_owner_outputs.count(var.self) != 0))
+ 			{
+ 				statement(variable_decl_function_local(var), " = {};");
+ 				var.deferred_declaration = false;
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index 32e66cda..592ff917 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1285,6 +1285,8 @@ protected:
+ 		SPVFuncImplSubgroupScanLogical,
+ 		// [appgl-local] The arithmetic group operations on emulated doubles.
+ 		SPVFuncImplSubgroupArithmeticDf64,
++		// [appgl-local] A mesh output array holding the elements one invocation owns.
++		SPVFuncImplMeshOwnerArray,
+ 	};
+ 
+ 	// If the underlying resource has been used for comparison then duplicate loads of that resource must be too
+@@ -1499,6 +1501,11 @@ protected:
+ 	// [appgl-local] Primitives culled by the cull distances of mesh vertices.
+ 	void add_mesh_primitive_cull();
+ 	void emit_mesh_primitive_cull(const SPIRType &type_prim);
++	// [appgl-local] Mesh outputs kept in thread memory by the invocations that
++	// own their elements.
++	void analyze_mesh_output_owners();
++	uint32_t mesh_output_owner_stride(uint32_t id);
++	uint32_t mesh_layout_size(const SPIRType &type, bool tail_padding, uint32_t *alignment = nullptr) const;
+ 	void add_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref, SPIRType &ib_type,
+ 	                                     SPIRVariable &var, InterfaceBlockMeta &meta);
+ 	void add_composite_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref,
+@@ -1671,6 +1678,11 @@ protected:
+ 	// [appgl-local] (block type id << 32 | member index) -> the access after the
+ 	// variable name, for the mesh copy-out (record_mesh_output_member_access).
+ 	std::unordered_map<uint64_t, std::string> mesh_output_member_access;
++	// [appgl-local] The mesh outputs kept in thread memory by their owners, and
++	// the work group size that maps an element to its owner
++	// (analyze_mesh_output_owners()).
++	std::unordered_set<uint32_t> mesh_owner_outputs;
++	uint32_t mesh_owner_stride = 0;
+ 	uint32_t builtin_frag_depth_id = 0;
+ 	uint32_t swizzle_buffer_id = 0;
+ 	uint32_t buffer_size_buffer_id = 0;
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Tue, 6 Oct 2026 06:26:28 -0700
+Subject: [PATCH 64/66] MSL: give a mesh vertex type without a position a
+ position member
+
+Metal's mesh vertex type must hold a member with the [[position]]
+attribute. A mesh function that declares per-vertex outputs but never
+writes gl_Position had a vertex type without one, and the Metal
+compiler refused the function. GLSL leaves gl_Position undefined when
+a shader does not write it, so such a function now gets a position
+member that no output feeds: the copy to the mesh starts each vertex
+from zeros and leaves the position at zero. When the shader declares
+the built-in block with gl_Position and never writes it, the block's
+staging copy declares that member too, and nothing reads it. A mesh
+function that writes gl_Position, or declares no per-vertex output,
+is emitted as before.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 36 ++++++++++++++++++++++++++++++++++++
+ spirv_msl.hpp |  2 ++
+ 2 files changed, 38 insertions(+)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index e30fb5a4..fbadab30 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -2258,6 +2258,8 @@ string CompilerMSL::compile()
+ 	{
+ 		mesh_out_per_vertex = add_meshlet_block(false);
+ 		mesh_out_per_primitive = add_meshlet_block(true);
++		// [appgl-local] See add_mesh_vertex_position().
++		add_mesh_vertex_position();
+ 	}
+ 
+ 	// Metal vertex functions that define no output must disable rasterization and return void.
+@@ -27787,6 +27789,40 @@ bool CompilerMSL::mesh_outputs_in_thread_memory() const
+ 	return mode.workgroup_size.x == 1 && mode.workgroup_size.y == 1 && mode.workgroup_size.z == 1;
+ }
+ 
++// [appgl-local] Metal's mesh vertex type must hold a member with the
++// [[position]] attribute (MSL 2.20.2), and GLSL leaves gl_Position undefined
++// when the shader never writes it. A mesh function with per-vertex outputs
++// and no gl_Position written gets a position member that no output feeds:
++// the copy to the mesh starts every vertex from zeros and leaves it so.
++void CompilerMSL::add_mesh_vertex_position()
++{
++	if (get_execution_model() != ExecutionModelMeshEXT || mesh_out_per_vertex == 0)
++		return;
++	{
++		auto &type = get<SPIRType>(mesh_out_per_vertex);
++		for (uint32_t i = 0; i < uint32_t(type.member_types.size()); i++)
++		{
++			BuiltIn builtin = BuiltInMax;
++			if (is_member_builtin(type, i, &builtin) && builtin == BuiltInPosition)
++				return;
++		}
++	}
++
++	uint32_t type_id = ir.increase_bound_by(1);
++	SPIRType vec4_type { OpTypeVector };
++	vec4_type.basetype = SPIRType::Float;
++	vec4_type.width = 32;
++	vec4_type.vecsize = 4;
++	set<SPIRType>(type_id, vec4_type);
++
++	auto &type = get<SPIRType>(mesh_out_per_vertex);
++	uint32_t index = uint32_t(type.member_types.size());
++	type.member_types.push_back(type_id);
++	set_member_name(type.self, index, builtin_to_glsl(BuiltInPosition, StorageClassOutput));
++	set_member_decoration(type.self, index, DecorationBuiltIn, BuiltInPosition);
++	active_output_builtins.set(BuiltInPosition);
++}
++
+ // [appgl-local] emit_mesh_outputs() copies each member of the per-vertex and
+ // per-primitive blocks from its output variable, by the member index the
+ // interface records: an index into the variable's own structure. A member
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index acf68149..aa15ce70 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1494,6 +1494,8 @@ protected:
+ 	                                      const std::string &var_name, const std::string &chain);
+ 	// [appgl-local] Whether a mesh function keeps its outputs in thread memory.
+ 	bool mesh_outputs_in_thread_memory() const;
++	// [appgl-local] A position member for a mesh vertex type without one.
++	void add_mesh_vertex_position();
+ 	void add_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref, SPIRType &ib_type,
+ 	                                     SPIRVariable &var, InterfaceBlockMeta &meta);
+ 	void add_composite_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref,
+-- 
+2.50.1 (Apple Git-155)
+
