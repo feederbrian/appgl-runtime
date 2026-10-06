@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 5 Oct 2026 18:07:31 -0700
+Subject: [PATCH 62/62] MSL: map the clip-space depth of mesh vertices to
+ Metal's range
+
+GL's clip volume holds -w <= z <= w; Metal keeps 0 <= z <= w and clips
+primitives to that range. Under the option vertex.fixup_clipspace the
+translator maps z to (z + w) * 0.5 at the end of a vertex, tessellation
+or geometry function, and in the copy of each vertex of a geometry
+function emitted as a mesh function. A mesh function had no such step:
+Metal clipped away whatever lay at a negative GL clip z, and every
+other vertex not on the far plane reached the depth test with a depth
+other than GL's.
+
+The copy of the per-vertex outputs to the mesh after the barrier now
+applies the same expression, under the same option, to the position
+it copies, before the vertex.flip_vert_y step that copy already had.
+The output variable itself is not changed, so the shader's own reads
+of gl_Position return what it wrote. The copy is the same for outputs
+staged in threadgroup memory and for outputs kept in thread memory.
+Clip and cull distances, every other output, object functions, every
+other stage, and mesh functions translated without the option are
+emitted as before.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index af73dfed..a36e152e 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -27888,6 +27888,17 @@ void CompilerMSL::emit_mesh_outputs()
+ 			}
+ 
+ 			statement("spvV.", to_member_name(type_vert, index), " = ", to_name(orig_var), "[spvVI]", access, ";");
++			// [appgl-local] GL clips z to [-w, w] and Metal to [0, w]. Under this
++			// option emit_fixup() maps the position of a vertex-like function, and
++			// the geometry-as-mesh copy each vertex it copies; a mesh function's
++			// position is mapped here, in the copy to the mesh, so that the
++			// shader's own reads of gl_Position return what it wrote. The copy is
++			// the same for outputs in threadgroup or in thread memory.
++			if (options.vertex.fixup_clipspace && builtin == BuiltInPosition)
++			{
++				const std::string pos = "spvV." + to_member_name(type_vert, index);
++				statement(pos, ".z = (", pos, ".z + ", pos, ".w) * 0.5;       // Adjust clip-space for Metal");
++			}
+ 			if (options.vertex.flip_vert_y && builtin == BuiltInPosition)
+ 			{
+ 				statement("spvV.", to_member_name(type_vert, index), ".y = -(", "spvV.",
+-- 
+2.50.1 (Apple Git-155)
+

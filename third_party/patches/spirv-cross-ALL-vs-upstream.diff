@@ -1641,7 +1641,7 @@ index 349fb8d3..a36592e5 100644
  	std::string bitcast_glsl(const SPIRType &result_type, uint32_t arg);
  	virtual std::string bitcast_glsl_op(const SPIRType &result_type, const SPIRType &argument_type);
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 5f68dd06..af73dfed 100644
+index 5f68dd06..a36e152e 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
 @@ -26,6 +26,8 @@
@@ -10785,7 +10785,25 @@ index 5f68dd06..af73dfed 100644
  			auto &orig = get<SPIRVariable>(orig_var);
  			auto &orig_type = get<SPIRType>(orig.basetype);
  
-@@ -20834,6 +27943,14 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -20779,6 +27888,17 @@ void CompilerMSL::emit_mesh_outputs()
+ 			}
+ 
+ 			statement("spvV.", to_member_name(type_vert, index), " = ", to_name(orig_var), "[spvVI]", access, ";");
++			// [appgl-local] GL clips z to [-w, w] and Metal to [0, w]. Under this
++			// option emit_fixup() maps the position of a vertex-like function, and
++			// the geometry-as-mesh copy each vertex it copies; a mesh function's
++			// position is mapped here, in the copy to the mesh, so that the
++			// shader's own reads of gl_Position return what it wrote. The copy is
++			// the same for outputs in threadgroup or in thread memory.
++			if (options.vertex.fixup_clipspace && builtin == BuiltInPosition)
++			{
++				const std::string pos = "spvV." + to_member_name(type_vert, index);
++				statement(pos, ".z = (", pos, ".z + ", pos, ".w) * 0.5;       // Adjust clip-space for Metal");
++			}
+ 			if (options.vertex.flip_vert_y && builtin == BuiltInPosition)
+ 			{
+ 				statement("spvV.", to_member_name(type_vert, index), ".y = -(", "spvV.",
+@@ -20834,6 +27954,14 @@ void CompilerMSL::emit_mesh_outputs()
  						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceOrigID);
  				uint32_t orig_id =
  						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceMemberIndex);
