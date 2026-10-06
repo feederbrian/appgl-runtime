@@ -4,7 +4,7 @@ These source drops are vendored under `appgl-runtime/third_party/` so the runtim
 
 | Dependency | Upstream | Pinned commit | License |
 | --- | --- | --- | --- |
-| `glslang` | fork branch `appgl-main` (base: `https://github.com/KhronosGroup/glslang`) | base `dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961`, fork tip `4fbdbb31e4ecbf5c0e303821796a73c06f4761f9` | BSD-style Khronos license, see `glslang/LICENSE.txt` |
+| `glslang` | fork branch `appgl-main` (base: `https://github.com/KhronosGroup/glslang`) | base `dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961`, fork tip `e553710289eff5fb41c4104c5c069accd3e766be` | BSD-style Khronos license, see `glslang/LICENSE.txt` |
 | `SPIRV-Cross` | fork `https://github.com/feederbrian/SPIRV-Cross`, branch `appgl-int64` (off `appgl-block-member-location`, to be folded in at reconcile) | `a03afccc1663c61c4bfb461df20173a93e2d8ec3` (63 fork commits above the pinned merge-base `9c3c8e2cefdd`, one of them an upstream merge) | Apache-2.0 or MIT, see `SPIRV-Cross/LICENSE` and `SPIRV-Cross/LICENSES/` |
 | `stb_image` / `stb_image_write` | `https://github.com/nothings/stb` | `28d546d5eb77d4585506a20480f4de2e706dff4c` | MIT or public domain, see license footer in each header |
 
