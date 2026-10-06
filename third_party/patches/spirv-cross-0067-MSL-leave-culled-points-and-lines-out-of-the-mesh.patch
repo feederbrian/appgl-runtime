@@ -1,0 +1,189 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Tue, 6 Oct 2026 06:38:09 -0700
+Subject: [PATCH 67/67] MSL: leave culled points and lines out of the mesh
+
+Metal states that a mesh primitive whose [[primitive_culled]] value
+is true is not rendered. For triangles that is what happens. For
+points and lines the Apple GPU measured (M1 Max) takes the value at
+a third of the index position instead: the value of primitive k
+removes the points 3k to 3k + 2, and the lines with an index at
+positions 3k to 3k + 2, whatever those primitives' own values are,
+and the primitive that set it can stay drawn. Per-primitive
+attributes are read from the primitive's own slot in every topology.
+So a mesh shader with point or line output that set
+gl_CullPrimitiveEXT removed other primitives than the ones it named,
+and the cull distances of such a shader would do the same.
+
+A mesh function with point or line output whose primitives can be
+culled, by gl_CullPrimitiveEXT or by cull distances, no longer
+relies on the value. After the barrier invocation 0 copies the
+primitives that are not culled, in their order, to consecutive
+slots and sets the primitive count to their number; the other
+invocations copy vertices only. The member with the attribute stays
+in the per-primitive type and is false for every primitive copied.
+The index output and the per-primitive outputs of such a function
+stay in the threadgroup staging, since invocation 0 reads all of
+them. Triangle output, and point or line output that cannot cull,
+are emitted as before.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 89 ++++++++++++++++++++++++++++++++++++++++++++++++---
+ spirv_msl.hpp |  2 ++
+ 2 files changed, 87 insertions(+), 4 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 0786c5ee..0102e97e 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -27984,6 +27984,31 @@ void CompilerMSL::emit_mesh_primitive_cull(const SPIRType &type_prim)
+ 	statement(member, " = ", member, planes, ";");
+ }
+ 
++// [appgl-local] Metal states that a primitive whose [[primitive_culled]]
++// value is true is not rendered (MSL Table 2.12), and for triangles that is
++// what happens. For points and lines the GPUs measured take the value at a
++// third of the index position instead: the value of primitive k removes the
++// points 3k to 3k + 2, and the lines with an index at positions 3k to
++// 3k + 2, whatever those primitives' own values are. A mesh function with
++// point or line output whose primitives can be culled (the shader writes
++// gl_CullPrimitiveEXT, or cull distances: add_mesh_primitive_cull()) does
++// not rely on the value: emit_mesh_outputs() leaves the culled primitives
++// out of the mesh.
++bool CompilerMSL::mesh_culls_by_omission() const
++{
++	if (get_execution_model() != ExecutionModelMeshEXT || mesh_out_per_primitive == 0 ||
++	    builtin_mesh_primitive_indices_id == 0 || get_entry_point().flags.get(ExecutionModeOutputTrianglesEXT))
++		return false;
++	auto &type = get<SPIRType>(mesh_out_per_primitive);
++	for (uint32_t i = 0; i < uint32_t(type.member_types.size()); i++)
++	{
++		BuiltIn builtin = BuiltInMax;
++		if (is_member_builtin(type, i, &builtin) && builtin == BuiltInCullPrimitiveEXT)
++			return true;
++	}
++	return false;
++}
++
+ // [appgl-local] Metal counts the threadgroup memory of a mesh function
+ // against its threadgroup limit (32,768 bytes on these GPUs), and that memory
+ // plus the mesh output against a second limit (61,440 bytes, measured), so
+@@ -28383,6 +28408,15 @@ void CompilerMSL::analyze_mesh_output_owners()
+ 				cross_reads.insert(get_extended_member_decoration(mesh_out_per_vertex, k, SPIRVCrossDecorationInterfaceOrigID));
+ 		}
+ 	}
++	// So do the indices and the per-primitive outputs when invocation 0 copies
++	// every primitive (mesh_culls_by_omission()).
++	if (mesh_culls_by_omission())
++	{
++		cross_reads.insert(builtin_mesh_primitive_indices_id);
++		auto &type = get<SPIRType>(mesh_out_per_primitive);
++		for (uint32_t k = 0; k < uint32_t(type.member_types.size()); k++)
++			cross_reads.insert(get_extended_member_decoration(mesh_out_per_primitive, k, SPIRVCrossDecorationInterfaceOrigID));
++	}
+ 	for (uint32_t v : outputs)
+ 	{
+ 		auto &type = get_variable_data_type(get<SPIRVariable>(v));
+@@ -28508,7 +28542,11 @@ void CompilerMSL::emit_mesh_outputs()
+ 	begin_scope();
+ 	statement("return;");
+ 	end_scope();
+-	statement("spvMesh.set_primitive_count(spvMeshSizes.y);");
++	// [appgl-local] See mesh_culls_by_omission(): the count is then the number
++	// of primitives invocation 0 keeps, set below.
++	const bool cull_by_omission = mesh_culls_by_omission();
++	if (!cull_by_omission)
++		statement("spvMesh.set_primitive_count(spvMeshSizes.y);");
+ 
+ 	statement("const uint spvThreadCount [[maybe_unused]] = (gl_WorkGroupSize.x * gl_WorkGroupSize.y * gl_WorkGroupSize.z);");
+ 
+@@ -28608,7 +28646,17 @@ void CompilerMSL::emit_mesh_outputs()
+ 
+ 	if (mesh_out_per_primitive != 0 || builtin_mesh_primitive_indices_id != 0)
+ 	{
+-		if (num_invocations < mode.output_primitives)
++		// [appgl-local] See mesh_culls_by_omission(): invocation 0 copies the
++		// primitives that are not culled, in their order, to the slots spvPO,
++		// and sets the count. The other invocations copy vertices only.
++		if (cull_by_omission)
++		{
++			statement("if (gl_LocalInvocationIndex == 0)");
++			begin_scope();
++			statement("uint spvPO = 0u;");
++			statement("for (uint spvPI = 0u; spvPI < spvMeshSizes.y; spvPI++)");
++		}
++		else if (num_invocations < mode.output_primitives)
+ 		{
+ 			statement("for (uint spvPI = gl_LocalInvocationIndex; spvPI < spvMeshSizes.y; spvPI += spvThreadCount)");
+ 		}
+@@ -28622,7 +28670,7 @@ void CompilerMSL::emit_mesh_outputs()
+ 
+ 		begin_scope();
+ 
+-		if (builtin_mesh_primitive_indices_id != 0)
++		if (builtin_mesh_primitive_indices_id != 0 && !cull_by_omission)
+ 		{
+ 			if (mode.flags.get(ExecutionModeOutputTrianglesEXT))
+ 			{
+@@ -28689,10 +28737,43 @@ void CompilerMSL::emit_mesh_outputs()
+ 			}
+ 			// [appgl-local] See add_mesh_primitive_cull().
+ 			emit_mesh_primitive_cull(type_prim);
+-			statement("spvMesh.set_primitive(spvPI, spvP);");
++			if (cull_by_omission)
++			{
++				// [appgl-local] A kept primitive's value is false, which every
++				// topology renders.
++				for (uint32_t index = 0; index < uint32_t(type_prim.member_types.size()); ++index)
++				{
++					BuiltIn builtin = BuiltInMax;
++					if (is_member_builtin(type_prim, index, &builtin) && builtin == BuiltInCullPrimitiveEXT)
++					{
++						statement("if (spvP.", to_member_name(type_prim, index), ")");
++						begin_scope();
++						statement("continue;");
++						end_scope();
++					}
++				}
++				if (mode.flags.get(ExecutionModeOutputLinesEXT))
++				{
++					statement("spvMesh.set_index(spvPO * 2u + 0u, gl_PrimitiveLineIndicesEXT[spvPI].x);");
++					statement("spvMesh.set_index(spvPO * 2u + 1u, gl_PrimitiveLineIndicesEXT[spvPI].y);");
++				}
++				else
++				{
++					statement("spvMesh.set_index(spvPO, gl_PrimitivePointIndicesEXT[spvPI]);");
++				}
++				statement("spvMesh.set_primitive(spvPO, spvP);");
++				statement("spvPO++;");
++			}
++			else
++				statement("spvMesh.set_primitive(spvPI, spvP);");
+ 		}
+ 
+ 		end_scope();
++		if (cull_by_omission)
++		{
++			statement("spvMesh.set_primitive_count(spvPO);");
++			end_scope();
++		}
+ 	}
+ }
+ 
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index 592ff917..992e038d 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1501,6 +1501,8 @@ protected:
+ 	// [appgl-local] Primitives culled by the cull distances of mesh vertices.
+ 	void add_mesh_primitive_cull();
+ 	void emit_mesh_primitive_cull(const SPIRType &type_prim);
++	// [appgl-local] Point and line output whose culled primitives are left out.
++	bool mesh_culls_by_omission() const;
+ 	// [appgl-local] Mesh outputs kept in thread memory by the invocations that
+ 	// own their elements.
+ 	void analyze_mesh_output_owners();
+-- 
+2.50.1 (Apple Git-155)
+

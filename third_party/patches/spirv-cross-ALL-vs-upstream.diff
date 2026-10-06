@@ -1641,7 +1641,7 @@ index 349fb8d3..a36592e5 100644
  	std::string bitcast_glsl(const SPIRType &result_type, uint32_t arg);
  	virtual std::string bitcast_glsl_op(const SPIRType &result_type, const SPIRType &argument_type);
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 5f68dd06..0786c5ee 100644
+index 5f68dd06..0102e97e 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
 @@ -26,6 +26,8 @@
@@ -10841,7 +10841,7 @@ index 5f68dd06..0786c5ee 100644
  	else
  		return mbr_meta1.offset < mbr_meta2.offset;
  }
-@@ -20700,10 +27806,698 @@ void CompilerMSL::emit_mesh_entry_point()
+@@ -20700,10 +27806,732 @@ void CompilerMSL::emit_mesh_entry_point()
  	ir.default_entry_point = func_id;
  }
  
@@ -11021,6 +11021,31 @@ index 5f68dd06..0786c5ee 100644
 +		return;
 +	string member = join("spvP.", to_member_name(type_prim, culled));
 +	statement(member, " = ", member, planes, ";");
++}
++
++// [appgl-local] Metal states that a primitive whose [[primitive_culled]]
++// value is true is not rendered (MSL Table 2.12), and for triangles that is
++// what happens. For points and lines the GPUs measured take the value at a
++// third of the index position instead: the value of primitive k removes the
++// points 3k to 3k + 2, and the lines with an index at positions 3k to
++// 3k + 2, whatever those primitives' own values are. A mesh function with
++// point or line output whose primitives can be culled (the shader writes
++// gl_CullPrimitiveEXT, or cull distances: add_mesh_primitive_cull()) does
++// not rely on the value: emit_mesh_outputs() leaves the culled primitives
++// out of the mesh.
++bool CompilerMSL::mesh_culls_by_omission() const
++{
++	if (get_execution_model() != ExecutionModelMeshEXT || mesh_out_per_primitive == 0 ||
++	    builtin_mesh_primitive_indices_id == 0 || get_entry_point().flags.get(ExecutionModeOutputTrianglesEXT))
++		return false;
++	auto &type = get<SPIRType>(mesh_out_per_primitive);
++	for (uint32_t i = 0; i < uint32_t(type.member_types.size()); i++)
++	{
++		BuiltIn builtin = BuiltInMax;
++		if (is_member_builtin(type, i, &builtin) && builtin == BuiltInCullPrimitiveEXT)
++			return true;
++	}
++	return false;
 +}
 +
 +// [appgl-local] Metal counts the threadgroup memory of a mesh function
@@ -11422,6 +11447,15 @@ index 5f68dd06..0786c5ee 100644
 +				cross_reads.insert(get_extended_member_decoration(mesh_out_per_vertex, k, SPIRVCrossDecorationInterfaceOrigID));
 +		}
 +	}
++	// So do the indices and the per-primitive outputs when invocation 0 copies
++	// every primitive (mesh_culls_by_omission()).
++	if (mesh_culls_by_omission())
++	{
++		cross_reads.insert(builtin_mesh_primitive_indices_id);
++		auto &type = get<SPIRType>(mesh_out_per_primitive);
++		for (uint32_t k = 0; k < uint32_t(type.member_types.size()); k++)
++			cross_reads.insert(get_extended_member_decoration(mesh_out_per_primitive, k, SPIRVCrossDecorationInterfaceOrigID));
++	}
 +	for (uint32_t v : outputs)
 +	{
 +		auto &type = get_variable_data_type(get<SPIRVariable>(v));
@@ -11540,7 +11574,20 @@ index 5f68dd06..0786c5ee 100644
  	// predefined thread count or zero, if specialization constant is in use
  	uint32_t num_invocations = 0;
  	if (mode.workgroup_size.id_x == 0 && mode.workgroup_size.id_y == 0 && mode.workgroup_size.id_z == 0)
-@@ -20744,6 +28538,15 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -20714,7 +28542,11 @@ void CompilerMSL::emit_mesh_outputs()
+ 	begin_scope();
+ 	statement("return;");
+ 	end_scope();
+-	statement("spvMesh.set_primitive_count(spvMeshSizes.y);");
++	// [appgl-local] See mesh_culls_by_omission(): the count is then the number
++	// of primitives invocation 0 keeps, set below.
++	const bool cull_by_omission = mesh_culls_by_omission();
++	if (!cull_by_omission)
++		statement("spvMesh.set_primitive_count(spvMeshSizes.y);");
+ 
+ 	statement("const uint spvThreadCount [[maybe_unused]] = (gl_WorkGroupSize.x * gl_WorkGroupSize.y * gl_WorkGroupSize.z);");
+ 
+@@ -20744,6 +28576,15 @@ void CompilerMSL::emit_mesh_outputs()
  			if (orig_var == 0 && orig_id == (~0u))
  				continue;
  
@@ -11556,7 +11603,7 @@ index 5f68dd06..0786c5ee 100644
  			auto &orig = get<SPIRVariable>(orig_var);
  			auto &orig_type = get<SPIRType>(orig.basetype);
  
-@@ -20774,11 +28577,25 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -20774,11 +28615,25 @@ void CompilerMSL::emit_mesh_outputs()
  					// Declare the Clip/CullDistance as [[user(clip/cullN)]].
  					const uint32_t orig_index = get_member_decoration(type_vert.self, index, DecorationIndex);
  					access += "[" + to_string(orig_index) + "]";
@@ -11583,7 +11630,35 @@ index 5f68dd06..0786c5ee 100644
  			if (options.vertex.flip_vert_y && builtin == BuiltInPosition)
  			{
  				statement("spvV.", to_member_name(type_vert, index), ".y = -(", "spvV.",
-@@ -20834,6 +28651,17 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -20791,7 +28646,17 @@ void CompilerMSL::emit_mesh_outputs()
+ 
+ 	if (mesh_out_per_primitive != 0 || builtin_mesh_primitive_indices_id != 0)
+ 	{
+-		if (num_invocations < mode.output_primitives)
++		// [appgl-local] See mesh_culls_by_omission(): invocation 0 copies the
++		// primitives that are not culled, in their order, to the slots spvPO,
++		// and sets the count. The other invocations copy vertices only.
++		if (cull_by_omission)
++		{
++			statement("if (gl_LocalInvocationIndex == 0)");
++			begin_scope();
++			statement("uint spvPO = 0u;");
++			statement("for (uint spvPI = 0u; spvPI < spvMeshSizes.y; spvPI++)");
++		}
++		else if (num_invocations < mode.output_primitives)
+ 		{
+ 			statement("for (uint spvPI = gl_LocalInvocationIndex; spvPI < spvMeshSizes.y; spvPI += spvThreadCount)");
+ 		}
+@@ -20805,7 +28670,7 @@ void CompilerMSL::emit_mesh_outputs()
+ 
+ 		begin_scope();
+ 
+-		if (builtin_mesh_primitive_indices_id != 0)
++		if (builtin_mesh_primitive_indices_id != 0 && !cull_by_omission)
+ 		{
+ 			if (mode.flags.get(ExecutionModeOutputTrianglesEXT))
+ 			{
+@@ -20834,6 +28699,17 @@ void CompilerMSL::emit_mesh_outputs()
  						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceOrigID);
  				uint32_t orig_id =
  						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceMemberIndex);
@@ -11601,17 +11676,55 @@ index 5f68dd06..0786c5ee 100644
  				auto &orig = get<SPIRVariable>(orig_var);
  				auto &orig_type = get<SPIRType>(orig.basetype);
  
-@@ -20859,6 +28687,8 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -20859,10 +28735,45 @@ void CompilerMSL::emit_mesh_outputs()
  				}
  				statement("spvP.", to_member_name(type_prim, index), " = ", to_name(orig_var), "[spvPI]", access, ";");
  			}
+-			statement("spvMesh.set_primitive(spvPI, spvP);");
 +			// [appgl-local] See add_mesh_primitive_cull().
 +			emit_mesh_primitive_cull(type_prim);
- 			statement("spvMesh.set_primitive(spvPI, spvP);");
++			if (cull_by_omission)
++			{
++				// [appgl-local] A kept primitive's value is false, which every
++				// topology renders.
++				for (uint32_t index = 0; index < uint32_t(type_prim.member_types.size()); ++index)
++				{
++					BuiltIn builtin = BuiltInMax;
++					if (is_member_builtin(type_prim, index, &builtin) && builtin == BuiltInCullPrimitiveEXT)
++					{
++						statement("if (spvP.", to_member_name(type_prim, index), ")");
++						begin_scope();
++						statement("continue;");
++						end_scope();
++					}
++				}
++				if (mode.flags.get(ExecutionModeOutputLinesEXT))
++				{
++					statement("spvMesh.set_index(spvPO * 2u + 0u, gl_PrimitiveLineIndicesEXT[spvPI].x);");
++					statement("spvMesh.set_index(spvPO * 2u + 1u, gl_PrimitiveLineIndicesEXT[spvPI].y);");
++				}
++				else
++				{
++					statement("spvMesh.set_index(spvPO, gl_PrimitivePointIndicesEXT[spvPI]);");
++				}
++				statement("spvMesh.set_primitive(spvPO, spvP);");
++				statement("spvPO++;");
++			}
++			else
++				statement("spvMesh.set_primitive(spvPI, spvP);");
  		}
  
+ 		end_scope();
++		if (cull_by_omission)
++		{
++			statement("spvMesh.set_primitive_count(spvPO);");
++			end_scope();
++		}
+ 	}
+ }
+ 
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index de8608f6..592ff917 100644
+index de8608f6..992e038d 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
 @@ -82,6 +82,48 @@ struct MSLShaderInterfaceVariable
@@ -12175,7 +12288,7 @@ index de8608f6..592ff917 100644
  	struct InterfaceBlockMeta
  	{
  		struct LocationMeta
-@@ -1022,10 +1484,28 @@ protected:
+@@ -1022,10 +1484,30 @@ protected:
  		std::unordered_map<uint32_t, LocationMeta> location_meta;
  		bool strip_array = false;
  		bool allow_local_declaration = false;
@@ -12196,6 +12309,8 @@ index de8608f6..592ff917 100644
 +	// [appgl-local] Primitives culled by the cull distances of mesh vertices.
 +	void add_mesh_primitive_cull();
 +	void emit_mesh_primitive_cull(const SPIRType &type_prim);
++	// [appgl-local] Point and line output whose culled primitives are left out.
++	bool mesh_culls_by_omission() const;
 +	// [appgl-local] Mesh outputs kept in thread memory by the invocations that
 +	// own their elements.
 +	void analyze_mesh_output_owners();
@@ -12204,7 +12319,7 @@ index de8608f6..592ff917 100644
  	void add_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref, SPIRType &ib_type,
  	                                     SPIRVariable &var, InterfaceBlockMeta &meta);
  	void add_composite_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref,
-@@ -1074,6 +1554,14 @@ protected:
+@@ -1074,6 +1556,14 @@ protected:
  	void fix_up_shader_inputs_outputs();
  
  	bool entry_point_is_vertex() const;
@@ -12219,7 +12334,7 @@ index de8608f6..592ff917 100644
  	bool entry_point_returns_stage_output() const;
  	bool entry_point_requires_const_device_buffers() const;
  	std::string func_type_decl(SPIRType &type);
-@@ -1187,6 +1675,14 @@ protected:
+@@ -1187,6 +1677,14 @@ protected:
  	uint32_t builtin_mesh_primitive_indices_id = 0;
  	uint32_t builtin_mesh_sizes_id = 0;
  	uint32_t builtin_task_grid_id = 0;
@@ -12234,7 +12349,7 @@ index de8608f6..592ff917 100644
  	uint32_t builtin_frag_depth_id = 0;
  	uint32_t swizzle_buffer_id = 0;
  	uint32_t buffer_size_buffer_id = 0;
-@@ -1230,6 +1726,28 @@ protected:
+@@ -1230,6 +1728,28 @@ protected:
  	std::set<SPVFuncImpl> spv_function_implementations;
  	// Must be ordered to ensure declarations are in a specific order.
  	std::map<LocationComponentPair, MSLShaderInterfaceVariable> inputs_by_location;
@@ -12263,7 +12378,7 @@ index de8608f6..592ff917 100644
  	std::unordered_map<uint32_t, MSLShaderInterfaceVariable> inputs_by_builtin;
  	std::map<LocationComponentPair, MSLShaderInterfaceVariable> outputs_by_location;
  	std::unordered_map<uint32_t, MSLShaderInterfaceVariable> outputs_by_builtin;
-@@ -1237,6 +1755,16 @@ protected:
+@@ -1237,6 +1757,16 @@ protected:
  	std::unordered_set<uint32_t> location_inputs_in_use_fallback;
  	std::unordered_set<uint32_t> location_outputs_in_use;
  	std::unordered_set<uint32_t> location_outputs_in_use_fallback;
@@ -12280,7 +12395,7 @@ index de8608f6..592ff917 100644
  	std::unordered_map<uint32_t, uint32_t> fragment_output_components;
  	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_input_location;
  	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_output_location;
-@@ -1291,6 +1819,9 @@ protected:
+@@ -1291,6 +1821,9 @@ protected:
  	bool needs_local_invocation_index = false;
  	bool needs_subgroup_invocation_id = false;
  	bool needs_subgroup_size = false;
@@ -12290,7 +12405,7 @@ index de8608f6..592ff917 100644
  	bool needs_sample_id = false;
  	bool needs_helper_invocation = false;
  	bool needs_workgroup_zero_init = false;
-@@ -1350,6 +1881,15 @@ protected:
+@@ -1350,6 +1883,15 @@ protected:
  	                                             const SPIRVariable &base_var);
  
  	void analyze_argument_buffers();
@@ -12306,7 +12421,7 @@ index de8608f6..592ff917 100644
  	bool descriptor_set_is_argument_buffer(uint32_t desc_set) const;
  	const MSLResourceBinding &get_argument_buffer_resource(uint32_t desc_set, uint32_t arg_idx) const;
  	void add_argument_buffer_padding_buffer_type(SPIRType &struct_type, uint32_t &mbr_idx, uint32_t &arg_buff_index, MSLResourceBinding &rez_bind);
-@@ -1436,7 +1976,15 @@ protected:
+@@ -1436,7 +1978,15 @@ protected:
  		enum SortAspect
  		{
  			LocationThenBuiltInType,
@@ -12323,7 +12438,7 @@ index de8608f6..592ff917 100644
  		};
  
  		void sort();
-@@ -1446,6 +1994,11 @@ protected:
+@@ -1446,6 +1996,11 @@ protected:
  		SPIRType &type;
  		Meta &meta;
  		SortAspect sort_aspect;
