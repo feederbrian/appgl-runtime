@@ -1723,6 +1723,11 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
         return true;
     }
     const bool didSubRewrite = afterSubRewrite != subroutineRewriteInput;
+    if (didSubRewrite) {
+        object->subroutineRewrittenSource = afterSubRewrite;
+    } else {
+        object->subroutineRewrittenSource.clear();
+    }
     const std::string& baseCompileSource =
         didSubRewrite ? afterSubRewrite : subroutineRewriteInput;
     std::string afterDrawIDRewrite =

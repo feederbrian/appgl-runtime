@@ -49823,7 +49823,7 @@ static std::string subroutineDispatchKeyForReset(
 static void resetProgramSubroutineSelections(GLProgramObject& programObject,
                                              bool markDirty) {
     bool hasSubroutineUniformState = false;
-    for (int stage = 0; stage < 6; ++stage) {
+    for (int stage = 0; stage < GLProgramObject::kSubroutineStageCount; ++stage) {
         const auto& uniforms = programObject.resourceSubroutineUniforms[stage];
         hasSubroutineUniformState =
             hasSubroutineUniformState || !uniforms.empty();
@@ -59435,9 +59435,29 @@ bool isSubroutineResourceInterface(GLenum programInterface) {
         case GL_GEOMETRY_SUBROUTINE:
         case GL_FRAGMENT_SUBROUTINE:
         case GL_COMPUTE_SUBROUTINE:
+        case GL_TASK_SUBROUTINE_EXT:
+        case GL_MESH_SUBROUTINE_EXT:
             return true;
         default:
             return false;
+    }
+}
+
+// GL_EXT_mesh_shader adds the task and mesh subroutine interfaces (its 7.3.1
+// and 7.10). They are interfaces while those stages are available; otherwise
+// they stay unknown names, and every query receives them as the value zero,
+// which no query takes for an interface, so the error it reports is the one
+// it reports for any unknown name.
+GLenum programInterfaceKnownToContext(GLenum programInterface,
+                                      bool meshStagesAvailable) {
+    switch (programInterface) {
+        case GL_TASK_SUBROUTINE_EXT:
+        case GL_MESH_SUBROUTINE_EXT:
+        case GL_TASK_SUBROUTINE_UNIFORM_EXT:
+        case GL_MESH_SUBROUTINE_UNIFORM_EXT:
+            return meshStagesAvailable ? programInterface : 0u;
+        default:
+            return programInterface;
     }
 }
 
@@ -59537,6 +59557,10 @@ const std::vector<GLProgramResourceEntry>* getResourceTable(const GLProgramObjec
         case GL_GEOMETRY_SUBROUTINE_UNIFORM:     return &prog.resourceSubroutineUniforms[3];
         case GL_FRAGMENT_SUBROUTINE_UNIFORM:     return &prog.resourceSubroutineUniforms[4];
         case GL_COMPUTE_SUBROUTINE_UNIFORM:      return &prog.resourceSubroutineUniforms[5];
+        case GL_TASK_SUBROUTINE_EXT:             return &prog.resourceSubroutines[6];
+        case GL_MESH_SUBROUTINE_EXT:             return &prog.resourceSubroutines[7];
+        case GL_TASK_SUBROUTINE_UNIFORM_EXT:     return &prog.resourceSubroutineUniforms[6];
+        case GL_MESH_SUBROUTINE_UNIFORM_EXT:     return &prog.resourceSubroutineUniforms[7];
         default: return nullptr;
     }
 }

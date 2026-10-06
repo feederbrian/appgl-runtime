@@ -11293,6 +11293,18 @@ static int appglSubroutineStageIndex(GLenum shadertype) {
         case GL_GEOMETRY_SHADER:        return 3;
         case GL_FRAGMENT_SHADER:        return 4;
         case GL_COMPUTE_SHADER:         return 5;
+        // GL_EXT_mesh_shader adds the two shader types to table 7.1, which
+        // the subroutine commands take; while the stages are not available
+        // they stay unknown types (INVALID_ENUM, GL 4.6 section 7.10).
+        case GL_TASK_SHADER_EXT:
+        case GL_MESH_SHADER_EXT: {
+            GLContext* context = Runtime::shared().currentContext();
+            if (context == nullptr ||
+                !context->capabilities().meshShaderStagesAvailable()) {
+                return -1;
+            }
+            return shadertype == GL_TASK_SHADER_EXT ? 6 : 7;
+        }
         default:                        return -1;
     }
 }
@@ -11308,6 +11320,8 @@ static bool appglProgramHasShaderStage(GLContext* ctx,
         case GL_GEOMETRY_SHADER:        stageBit = GL_GEOMETRY_SHADER_BIT; break;
         case GL_FRAGMENT_SHADER:        stageBit = GL_FRAGMENT_SHADER_BIT; break;
         case GL_COMPUTE_SHADER:         stageBit = GL_COMPUTE_SHADER_BIT; break;
+        case GL_TASK_SHADER_EXT:        stageBit = GL_TASK_SHADER_BIT_EXT; break;
+        case GL_MESH_SHADER_EXT:        stageBit = GL_MESH_SHADER_BIT_EXT; break;
         default:                        stageBit = 0; break;
     }
     if (stageBit != 0 && (prog.linkedStageBits & stageBit) != 0) {
@@ -11364,7 +11378,7 @@ static std::string appglSubroutineDispatchKey(
 static void appglResetProgramSubroutineSelections(GLProgramObject& programObject,
                                                   bool markDirty) {
     bool hasSubroutineUniformState = false;
-    for (int stage = 0; stage < 6; ++stage) {
+    for (int stage = 0; stage < GLProgramObject::kSubroutineStageCount; ++stage) {
         const auto& uniforms = programObject.resourceSubroutineUniforms[stage];
         hasSubroutineUniformState =
             hasSubroutineUniformState || !uniforms.empty();

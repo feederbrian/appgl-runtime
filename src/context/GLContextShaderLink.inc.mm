@@ -2705,9 +2705,7 @@ bool GLContext::linkProgram(GLuint program) {
     // well, each with its reason, so that no program links that the
     // mesh-tasks draw path cannot draw: a separable program (program
     // pipelines do not take the task and mesh stages yet), a task or mesh
-    // shader loaded from a SPIR-V binary, and subroutines in any stage of
-    // such a program (the draw path does not select them for it yet). Every
-    // other such program links below
+    // shader loaded from a SPIR-V binary. Every other such program links below
     // (ProgramKind::MeshPipeline).
     if (taskStageShader != nullptr || meshStageShader != nullptr) {
         std::string meshLinkRefusal;
@@ -2728,17 +2726,6 @@ bool GLContext::linkProgram(GLuint program) {
                 "separable programs with task or mesh shaders are not linked yet: "
                 "program pipelines do not take these stages yet";
         } else {
-            auto declaresSubroutine = [](const std::string& source) {
-                const std::string clean = stripGlslCommentsForAppglValidation(source);
-                std::size_t at = 0;
-                while ((at = clean.find("subroutine", at)) != std::string::npos) {
-                    if (tokenAt(clean, at, "subroutine")) {
-                        return true;
-                    }
-                    at += 10;
-                }
-                return false;
-            };
             for (const GLShaderObject* unit : attachedShaderObjects) {
                 if (unit == nullptr) {
                     continue;
@@ -2749,14 +2736,6 @@ bool GLContext::linkProgram(GLuint program) {
                 if (unit->isSpirvBinary && unit->stage != GL_FRAGMENT_SHADER) {
                     meshLinkRefusal = std::string(unitStage) +
                         " shaders loaded from SPIR-V binaries are not linked yet";
-                    break;
-                }
-                if (meshLinkRefusal.empty() && !unit->isSpirvBinary &&
-                    declaresSubroutine(unit->source)) {
-                    meshLinkRefusal = std::string("subroutines in the ") + unitStage +
-                        " stage of a program with a mesh shader are not linked yet";
-                }
-                if (!meshLinkRefusal.empty()) {
                     break;
                 }
             }
@@ -7691,7 +7670,7 @@ bool GLContext::linkProgram(GLuint program) {
     programObject->resourceStorageBlocks.clear();
     programObject->resourceAtomicCounterBuffers.clear();
     programObject->resourceBufferVariables.clear();
-    for (int s = 0; s < 6; ++s) {
+    for (int s = 0; s < GLProgramObject::kSubroutineStageCount; ++s) {
         programObject->resourceSubroutines[s].clear();
         programObject->resourceSubroutineUniforms[s].clear();
         programObject->currentSubroutineSelections[s].clear();
@@ -8941,6 +8920,9 @@ bool GLContext::linkProgram(GLuint program) {
                 case GL_GEOMETRY_SHADER:        return 3;
                 case GL_FRAGMENT_SHADER:        return 4;
                 case GL_COMPUTE_SHADER:         return 5;
+                // GL_EXT_mesh_shader 7.10 (tables 7.9 and 7.10).
+                case GL_TASK_SHADER_EXT:        return 6;
+                case GL_MESH_SHADER_EXT:        return 7;
                 default:                        return -1;
             }
         };
@@ -10554,10 +10536,15 @@ bool GLContext::linkProgram(GLuint program) {
             fragmentShader != nullptr ? fragmentShader->spirv.size() : 0;
         LinkedStagePairSpirv pairedModules;
         if (fragmentShader != nullptr && fragmentShaderObjects.size() == 1) {
+            // A unit whose compile rewrote its subroutines is linked from the
+            // text that rewrite produced (the front end has no subroutines),
+            // so its outputs and inputs without a location still pair.
             auto linkSource = [](const GLShaderObject* unit, GLenum stage) {
                 const CompatShaderRewriteResult rewrite =
                     rewriteCompatShader(unit->source, stage);
-                std::string source = rewrite.didRewrite ? rewrite.source : unit->source;
+                std::string source = !unit->subroutineRewrittenSource.empty()
+                    ? unit->subroutineRewrittenSource
+                    : (rewrite.didRewrite ? rewrite.source : unit->source);
                 source = rewriteShaderDrawParametersForSpirv(source, stage);
                 return rewriteUnsizedUniformArrayInitializersForSpirv(source);
             };
@@ -14163,7 +14150,9 @@ bool GLContext::linkProgram(GLuint program) {
                 // glGetUniformLocation / glGetActiveUniform output.
                 {
                     bool isSubroutineStub = false;
-                    for (int sIdx = 0; sIdx < 6 && !isSubroutineStub; ++sIdx) {
+                    for (int sIdx = 0;
+                         sIdx < GLProgramObject::kSubroutineStageCount && !isSubroutineStub;
+                         ++sIdx) {
                         for (const auto& su : programObject->resourceSubroutineUniforms[sIdx]) {
                             if (su.name == member.name) { isSubroutineStub = true; break; }
                         }
@@ -14888,6 +14877,10 @@ bool GLContext::linkProgram(GLuint program) {
         processSubroutineDispatchUniforms(programObject->tessControlReflection);
         processSubroutineDispatchUniforms(programObject->tessEvalAsComputeReflection);
         processSubroutineDispatchUniforms(programObject->computeReflection);
+        if (programObject->isMeshPipelineProgram()) {
+            processSubroutineDispatchUniforms(programObject->meshPipeline.taskReflection);
+            processSubroutineDispatchUniforms(programObject->meshPipeline.meshReflection);
+        }
 
         // The uniforms standing in for a binary vertex module's BaseVertex
         // and DrawIndex inputs (lowerSpirvDrawParameterBuiltIns). Every

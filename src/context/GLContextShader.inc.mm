@@ -1353,6 +1353,9 @@ bool GLContext::getActiveAtomicCounterBufferiv(GLuint program, GLuint bufferInde
 
 #elif defined(APPGL_GLCONTEXT_SHADER_RESOURCE_QUERY)
 bool GLContext::getProgramInterfaceiv(GLuint program, GLenum programInterface, GLenum pname, GLint* params) {
+    programInterface = programInterfaceKnownToContext(
+        programInterface,
+        impl_->capabilities != nullptr && impl_->capabilities->meshShaderStagesAvailable());
     if (params == nullptr) {
         pushError(GL_INVALID_VALUE);
         return false;
@@ -1407,6 +1410,10 @@ bool GLContext::getProgramInterfaceiv(GLuint program, GLenum programInterface, G
             case GL_GEOMETRY_SUBROUTINE_UNIFORM:
             case GL_FRAGMENT_SUBROUTINE_UNIFORM:
             case GL_COMPUTE_SUBROUTINE_UNIFORM:
+            case GL_TASK_SUBROUTINE_EXT:
+            case GL_MESH_SUBROUTINE_EXT:
+            case GL_TASK_SUBROUTINE_UNIFORM_EXT:
+            case GL_MESH_SUBROUTINE_UNIFORM_EXT:
                 break;
             default:
                 pushError(GL_INVALID_ENUM);
@@ -1497,7 +1504,9 @@ bool GLContext::getProgramInterfaceiv(GLuint program, GLenum programInterface, G
                 case GL_TESS_EVALUATION_SUBROUTINE_UNIFORM:
                 case GL_GEOMETRY_SUBROUTINE_UNIFORM:
                 case GL_FRAGMENT_SUBROUTINE_UNIFORM:
-                case GL_COMPUTE_SUBROUTINE_UNIFORM: {
+                case GL_COMPUTE_SUBROUTINE_UNIFORM:
+                case GL_TASK_SUBROUTINE_UNIFORM_EXT:
+                case GL_MESH_SUBROUTINE_UNIFORM_EXT: {
                     GLint maxN = 0;
                     if (table != nullptr) {
                         for (const auto& e : *table) {
@@ -1519,6 +1528,9 @@ bool GLContext::getProgramInterfaceiv(GLuint program, GLenum programInterface, G
 }
 
 bool GLContext::getProgramResourceiv(GLuint program, GLenum programInterface, GLuint index, GLsizei propCount, const GLenum* props, GLsizei count, GLsizei* length, GLint* params) {
+    programInterface = programInterfaceKnownToContext(
+        programInterface,
+        impl_->capabilities != nullptr && impl_->capabilities->meshShaderStagesAvailable());
     // Always defensively-zero the caller's length output first. CTS tests
     // (e.g. program_interface_query.subroutines-vertex) declare
     // `GLsizei length` uninitialized on the stack, call us with the
@@ -1669,7 +1681,9 @@ bool GLContext::getProgramResourceiv(GLuint program, GLenum programInterface, GL
                     || iface == GL_TESS_EVALUATION_SUBROUTINE_UNIFORM
                     || iface == GL_GEOMETRY_SUBROUTINE_UNIFORM
                     || iface == GL_FRAGMENT_SUBROUTINE_UNIFORM
-                    || iface == GL_COMPUTE_SUBROUTINE_UNIFORM;
+                    || iface == GL_COMPUTE_SUBROUTINE_UNIFORM
+                    || iface == GL_TASK_SUBROUTINE_UNIFORM_EXT
+                    || iface == GL_MESH_SUBROUTINE_UNIFORM_EXT;
             case GL_NUM_COMPATIBLE_SUBROUTINES:
             case GL_COMPATIBLE_SUBROUTINES:
                 return iface == GL_VERTEX_SUBROUTINE_UNIFORM
@@ -1677,7 +1691,9 @@ bool GLContext::getProgramResourceiv(GLuint program, GLenum programInterface, GL
                     || iface == GL_TESS_EVALUATION_SUBROUTINE_UNIFORM
                     || iface == GL_GEOMETRY_SUBROUTINE_UNIFORM
                     || iface == GL_FRAGMENT_SUBROUTINE_UNIFORM
-                    || iface == GL_COMPUTE_SUBROUTINE_UNIFORM;
+                    || iface == GL_COMPUTE_SUBROUTINE_UNIFORM
+                    || iface == GL_TASK_SUBROUTINE_UNIFORM_EXT
+                    || iface == GL_MESH_SUBROUTINE_UNIFORM_EXT;
             default:
                 // GL_NAME_LENGTH / GL_TYPE / GL_ARRAY_SIZE /
                 // GL_REFERENCED_BY_* apply broadly — accept.
@@ -1731,6 +1747,9 @@ bool GLContext::getProgramResourceiv(GLuint program, GLenum programInterface, GL
 }
 
 bool GLContext::getProgramResourceName(GLuint program, GLenum programInterface, GLuint index, GLsizei bufSize, GLsizei* length, GLchar* name) {
+    programInterface = programInterfaceKnownToContext(
+        programInterface,
+        impl_->capabilities != nullptr && impl_->capabilities->meshShaderStagesAvailable());
     // Defensively zero length first (see getProgramResourceiv for rationale).
     if (length != nullptr) {
         *length = 0;
@@ -1792,6 +1811,9 @@ bool GLContext::getProgramResourceName(GLuint program, GLenum programInterface, 
 }
 
 GLuint GLContext::getProgramResourceIndex(GLuint program, GLenum programInterface, const GLchar* name) {
+    programInterface = programInterfaceKnownToContext(
+        programInterface,
+        impl_->capabilities != nullptr && impl_->capabilities->meshShaderStagesAvailable());
     if (name == nullptr) {
         return GL_INVALID_INDEX;
     }
@@ -1885,6 +1907,9 @@ GLuint GLContext::getProgramResourceIndex(GLuint program, GLenum programInterfac
 }
 
 GLint GLContext::getProgramResourceLocation(GLuint program, GLenum programInterface, const GLchar* name) {
+    programInterface = programInterfaceKnownToContext(
+        programInterface,
+        impl_->capabilities != nullptr && impl_->capabilities->meshShaderStagesAvailable());
     if (name == nullptr) {
         pushError(GL_INVALID_VALUE);
         return -1;
@@ -1901,7 +1926,9 @@ GLint GLContext::getProgramResourceLocation(GLuint program, GLenum programInterf
         programInterface != GL_TESS_EVALUATION_SUBROUTINE_UNIFORM &&
         programInterface != GL_GEOMETRY_SUBROUTINE_UNIFORM &&
         programInterface != GL_FRAGMENT_SUBROUTINE_UNIFORM &&
-        programInterface != GL_COMPUTE_SUBROUTINE_UNIFORM) {
+        programInterface != GL_COMPUTE_SUBROUTINE_UNIFORM &&
+        programInterface != GL_TASK_SUBROUTINE_UNIFORM_EXT &&
+        programInterface != GL_MESH_SUBROUTINE_UNIFORM_EXT) {
         pushError(GL_INVALID_ENUM);
         return -1;
     }

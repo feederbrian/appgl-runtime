@@ -906,6 +906,10 @@ struct GLShaderObject {
     std::vector<std::string> includeSearchPaths;
     std::vector<std::uint32_t> spirv;
     std::string compileLog;
+    // The text the last compile produced after rewriting subroutines into
+    // plain functions and selector uniforms; empty when the source declares
+    // none. The link of a mesh shader with its fragment shader reads it.
+    std::string subroutineRewrittenSource;
     bool compiled = false;
     // GL spec: glDeleteShader on a shader still attached to one or more
     // programs flags the object for deletion but does NOT remove it from the
@@ -2070,13 +2074,15 @@ struct GLProgramObject {
     std::vector<GLProgramResourceEntry> resourceTransformFeedbackBuffers;
     // GL 4.0 subroutine interfaces — per-stage lists of subroutine
     // implementations and subroutine-uniform bindings. Indexed by
-    // stage (VS=0, TCS=1, TES=2, GS=3, FS=4, CS=5). Populated by
+    // stage (VS=0, TCS=1, TES=2, GS=3, FS=4, CS=5, and the
+    // GL_EXT_mesh_shader task stage 6 and mesh stage 7). Populated by
     // the link-time subroutine scanner (see GLContext.mm). Each
     // subroutine uniform's `activeVariables` holds the indices of
     // its compatible subroutines (into resourceSubroutines[stage]),
     // driving GL_NUM_COMPATIBLE_SUBROUTINES / GL_COMPATIBLE_SUBROUTINES.
-    std::vector<GLProgramResourceEntry> resourceSubroutines[6];
-    std::vector<GLProgramResourceEntry> resourceSubroutineUniforms[6];
+    static constexpr int kSubroutineStageCount = 8;
+    std::vector<GLProgramResourceEntry> resourceSubroutines[kSubroutineStageCount];
+    std::vector<GLProgramResourceEntry> resourceSubroutineUniforms[kSubroutineStageCount];
     // Sprint 17 Day 3 (CKPT238) [Track 3A — shape-agnostic
     // foundational]: GL 4.0 subroutine selection state.
     //
@@ -2100,7 +2106,7 @@ struct GLProgramObject {
     // and consumed by the draw-encode path (Sub-task 3A.4 per
     // SPIRV-TW shape decision: table-lookup uniform-buffer pack OR
     // spec-constant pipeline rebuild). Cleared post-consumption.
-    std::vector<GLuint> currentSubroutineSelections[6];
+    std::vector<GLuint> currentSubroutineSelections[kSubroutineStageCount];
     bool subroutineSelectionsDirty = false;
 
     // Sprint 17 Day 7+ (Bank-Group-C re-engagement): synthetic
