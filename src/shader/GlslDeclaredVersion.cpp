@@ -580,6 +580,7 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
     }
     const bool vertexStage = stage == GlslDeclaredVersionStage::Vertex;
     const bool fragmentStage = stage == GlslDeclaredVersionStage::Fragment;
+    const bool geometryStage = stage == GlslDeclaredVersionStage::Geometry;
 
     Preprocessor pp(V);
     std::vector<Tok> toks;
@@ -795,6 +796,7 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
         int scope;
         bool isArray;
         bool isMatrix;
+        bool isConst;   // `const` among the qualifiers of its declaration
     };
     std::map<std::string, std::vector<DeclInfo>> decls;
     auto isSquareOrRectMatrix = [](const std::string& t) {
@@ -814,11 +816,16 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
         }
         if (nameIdx >= n || toks[nameIdx].kind != TokKind::Ident || isType(toks[nameIdx].text)) continue;
         if (T(static_cast<std::ptrdiff_t>(nameIdx) + 1) == "(") continue;   // a function
+        bool typeIsConst = false;
+        for (std::size_t q = j; q > 0 && toks[q - 1].kind == TokKind::Ident &&
+                                isQualifier(toks[q - 1].text); --q) {
+            if (toks[q - 1].text == "const") typeIsConst = true;
+        }
         const int basePar = toks[nameIdx].paren;
         std::size_t cur = nameIdx;
         while (cur < n) {
             const bool arr = typeIsArray || T(static_cast<std::ptrdiff_t>(cur) + 1) == "[";
-            decls[toks[cur].text].push_back({cur, scopeOf(cur), arr, isSquareOrRectMatrix(tname)});
+            decls[toks[cur].text].push_back({cur, scopeOf(cur), arr, isSquareOrRectMatrix(tname), typeIsConst});
             std::size_t q = cur + 1;
             int dp = 0;
             while (q < n) {
@@ -866,6 +873,46 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
             if (toks[k].text == "(" && toks[k].paren == depth - 1) return k > 0 && toks[k - 1].text == "layout";
         }
         return false;
+    };
+
+    // The first sized declaration of gl_TexCoord, a global redeclaration or a
+    // member of a redeclared block: `vec4 gl_TexCoord[N]`.
+    std::size_t firstSizedTexCoord = n;
+    for (std::size_t k = 0; k + 3 < n; ++k) {
+        if (toks[k].text == "vec4" && toks[k + 1].text == "gl_TexCoord" &&
+            toks[k + 2].text == "[" && toks[k + 3].text != "]") {
+            firstSizedTexCoord = k + 1;
+            break;
+        }
+    }
+    // The declaration a name refers to at a use: the closest one made before
+    // it whose block is still open there (a '}' between them that closes the
+    // declaring block hides it; a parameter or a for-loop variable belongs to
+    // the body that follows its parentheses, and to none after a prototype).
+    auto visibleDeclOf = [&](const std::string& name, std::size_t use) -> const DeclInfo* {
+        auto it = decls.find(name);
+        if (it == decls.end()) return nullptr;
+        auto visible = [&](const DeclInfo& d) {
+            const int base = toks[d.index].brace;
+            const bool headed = toks[d.index].paren > 0;
+            bool entered = false;
+            for (std::size_t q = d.index; q < use; ++q) {
+                const std::string& x = toks[q].text;
+                if (headed && !entered && x == ";" && toks[q].paren == 0 && toks[q].brace == base) return false;
+                if (x == "{" && toks[q].brace == base) entered = true;
+                if (x != "}") continue;
+                if (toks[q].brace == base) return false;
+                if (headed && entered && toks[q].brace == base + 1) return false;
+            }
+            return true;
+        };
+        const DeclInfo* best = nullptr;
+        const int useScope = toks[use].brace;
+        for (const DeclInfo& d : it->second) {
+            if (d.index >= use || d.scope > useScope || !visible(d)) continue;
+            if (best == nullptr || d.scope > best->scope || (d.scope == best->scope && d.index > best->index)) best = &d;
+        }
+        return best;
     };
 
     for (std::size_t j = 0; j < n; ++j) {
@@ -1069,6 +1116,41 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
         if (V == 130 && tk.kind == TokKind::Ident && isReservedWordAt130(t) && j < firstIncludeToken) {
             if (t == "row_major" && inLayoutQualifier(j)) hit("A17-reserved-130", j, {kExtUbo, kExtSsbo});
             else hit("A17-reserved-130", j);
+        }
+        // D3: gl_TexCoord is declared without a size. GLSL 1.10 section 7.6
+        // (the same text through the 4.60 compatibility profile): "indices
+        // used to subscript gl_TexCoord must either be an integral constant
+        // expressions, or this array must be re-declared by the shader with a
+        // size", and 4.1.9: an array indexed with a non-constant expression
+        // needs its size declared before that use. The runtime replaces
+        // gl_TexCoord with a sized array of its own, which takes any index.
+        // A subscript naming a variable declared without `const` is not a
+        // constant expression; a name the scan cannot resolve is left alone.
+        if ((vertexStage || fragmentStage || geometryStage) && t == "gl_TexCoord" &&
+            T(sj - 1) != "." && T(sj + 1) == "[" && j < firstSizedTexCoord &&
+            j < firstIncludeToken) {
+            int depth = 0;
+            for (std::size_t q = j + 1; q < n; ++q) {
+                const std::string& x = toks[q].text;
+                if (x == "[") {
+                    ++depth;
+                    continue;
+                }
+                if (x == "]") {
+                    if (--depth == 0) break;
+                    continue;
+                }
+                const std::ptrdiff_t sq = static_cast<std::ptrdiff_t>(q);
+                if (toks[q].kind != TokKind::Ident || T(sq - 1) == "." || T(sq + 1) == "(" ||
+                    macros.count(x)) {
+                    continue;
+                }
+                const DeclInfo* d = visibleDeclOf(x, q);
+                if (d != nullptr && !d->isConst) {
+                    hit("D3-texcoord-variable-index", j);
+                    break;
+                }
+            }
         }
         // B tier: 1.10 only.
         if (V == 110) {
@@ -1413,6 +1495,7 @@ std::string glslDeclaredVersionDiagnostic(std::string_view source, GlslDeclaredV
         {"D2-interpolation-varying", "interpolation qualifiers do not apply to 'varying' (GL_EXT_gpu_shader4 allows flat and noperspective)"},
         {"A16-fs-lod-<130", "texture*Lod in a fragment shader requires GLSL 1.30, GL_ARB_shader_texture_lod or GL_EXT_gpu_shader4"},
         {"A17-reserved-130", "reserved for future use in GLSL 1.30"},
+        {"D3-texcoord-variable-index", "a non-constant index into gl_TexCoord requires a sized redeclaration of gl_TexCoord before it"},
         {"B1-array-syntax-110", "array type syntax requires GLSL 1.20"},
         {"B2-length-110", "'.length()' requires GLSL 1.20"},
         {"B3-outparam-array-110", "array 'out'/'inout' parameters require GLSL 1.20"},
