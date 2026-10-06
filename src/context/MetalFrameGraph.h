@@ -1723,6 +1723,16 @@ public:
     // populates `outError` with the NSError description.
     void* compileMSLFunction(const std::string& msl, std::string* outError);
 
+    // GL_EXT_mesh_shader: the object function `msl` with every mesh grid its
+    // entry point launches kept within this device's limit on one mesh grid
+    // (a launch above it keeps the work groups nearest the origin) and the
+    // launches it cut counted in a buffer argument the mesh-tasks draw binds
+    // (MetalMeshTasksDrawInfo::taskGridReport). True with `clamped` empty
+    // when the function launches no mesh grid; false with the reason when
+    // its entry point is not of the expected form.
+    bool meshTaskGridClampMSL(const std::string& msl, std::string& clamped,
+                              std::string& why);
+
     // Metal-native tessellation pipeline probe (Phase 1 of the metal-tess
     // project). Given SPIRV-Cross-emitted MSL for a tess program's three
     // stages (TCS compute kernel, TES vertex function with `[[patch(...)]]`
@@ -2086,6 +2096,11 @@ public:
         void** gridSplitMeshFunction = nullptr;
         std::string* gridSplitMeshMSL = nullptr;
         std::string* gridSplitRefusal = nullptr;
+        // The program's buffer the object function counts its cut mesh grid
+        // launches in (retained, +1; made at the first draw that binds it,
+        // kept by the program), and the drawing command, named with them.
+        void** taskGridReport = nullptr;
+        const char* command = nullptr;
         // GL_EXT_mesh_shader X.7 and 13.Y: the mesh function counts for the
         // mesh-draw queries (it declares the argument _appgl_MeshQueryTotals);
         // the draw binds the running totals there.

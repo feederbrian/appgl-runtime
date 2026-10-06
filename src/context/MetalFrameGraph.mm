@@ -29505,6 +29505,236 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         return true;
     }
 
+    // Bytes of a program's report of cut mesh grid launches: [0] the object
+    // invocations that made a launch above the limit, [1..3] the largest x,
+    // y and z launched by them (both written by the object function), [4]
+    // the count already named on stderr (written by the draw path only).
+    static constexpr NSUInteger kTaskGridReportBytes = 32;
+
+    // The object function `msl` with every mesh grid launch of its entry
+    // point (the translator's spvMgp.set_threadgroups_per_grid) passed through
+    // spvAppglClampMeshGrid: a launch of more than `limit` work groups keeps
+    // min(x, limit) x min(y, limit / x') x min(z, limit / (x' y')) of them,
+    // the ones nearest the origin, and is counted in the buffer argument
+    // spvAppglGridReport. A launch with a zero dimension is left as it is.
+    // `clamped` stays empty when the function launches nothing; false with
+    // the reason when the entry point is not of the expected form or a
+    // launch is made outside it.
+    static bool meshTasksTaskGridClampMSL(const std::string& msl, std::uint64_t limit,
+                                          std::string& clamped, std::string& why) {
+        clamped.clear();
+        why.clear();
+        static const std::string kLaunch = "spvMgp.set_threadgroups_per_grid(";
+        static const std::string kHelper = "spvAppglClampMeshGrid";
+        std::size_t open = 0;
+        std::size_t close = 0;
+        std::vector<MeshTasksEntryParameter> parameters;
+        if (!meshTasksEntryParameters(msl, "[[object]] void main0(", open, close,
+                                      parameters, why)) {
+            why = "the object function's " + why;
+            return false;
+        }
+        const std::size_t brace = msl.find_first_not_of(" \t\r\n", close + 1);
+        if (brace == std::string::npos || msl[brace] != '{') {
+            why = "the object function's body does not follow its parameter list";
+            return false;
+        }
+        std::size_t end = std::string::npos;
+        int depth = 0;
+        for (std::size_t j = brace; j < msl.size(); ++j) {
+            if (msl[j] == '{') {
+                ++depth;
+            } else if (msl[j] == '}') {
+                --depth;
+                if (depth == 0) {
+                    end = j;
+                    break;
+                }
+            }
+        }
+        if (end == std::string::npos) {
+            why = "the object function's body is not closed";
+            return false;
+        }
+        auto countOf = [&msl](std::size_t from, std::size_t to) {
+            std::size_t n = 0;
+            for (std::size_t at = msl.find(kLaunch, from);
+                 at != std::string::npos && at < to;
+                 at = msl.find(kLaunch, at + kLaunch.size())) {
+                ++n;
+            }
+            return n;
+        };
+        const std::size_t total = countOf(0, msl.size());
+        if (total == 0) {
+            return true;
+        }
+        if (countOf(brace, end) != total) {
+            why = "the object function launches mesh work groups outside its entry point";
+            return false;
+        }
+        if (msl.find(kHelper) != std::string::npos ||
+            msl.find("spvAppglGridReport") != std::string::npos) {
+            why = "the object function already names the clamp";
+            return false;
+        }
+        std::array<bool, 31> slotUsed{};
+        for (const auto& p : parameters) {
+            const int slot = meshTasksBufferAttributeSlot(p.attribute);
+            if (slot >= 0 && slot <= 30) {
+                slotUsed[static_cast<std::size_t>(slot)] = true;
+            }
+        }
+        int reportSlot = -1;
+        for (int s = 30; s >= 0; --s) {
+            if (!slotUsed[static_cast<std::size_t>(s)]) {
+                reportSlot = s;
+                break;
+            }
+        }
+        if (reportSlot < 0) {
+            why = "the object function leaves no buffer slot free for the launch report";
+            return false;
+        }
+        // Each launch's argument, up to its matching ')', becomes the
+        // helper's first argument.
+        const std::string body = msl.substr(brace, end - brace);
+        std::string newBody;
+        std::size_t pos = 0;
+        while (true) {
+            const std::size_t k = body.find(kLaunch, pos);
+            if (k == std::string::npos) {
+                newBody += body.substr(pos);
+                break;
+            }
+            const std::size_t argumentStart = k + kLaunch.size();
+            int parens = 1;
+            std::size_t q = argumentStart;
+            while (q < body.size() && parens > 0) {
+                if (body[q] == '(') {
+                    ++parens;
+                } else if (body[q] == ')') {
+                    --parens;
+                }
+                ++q;
+            }
+            if (parens != 0) {
+                why = "a mesh grid launch's argument is not closed";
+                return false;
+            }
+            newBody += body.substr(pos, argumentStart - pos);
+            newBody += kHelper + "(" + body.substr(argumentStart, q - 1 - argumentStart) +
+                ", spvAppglGridReport))";
+            pos = q;
+        }
+        std::string list;
+        for (const auto& p : parameters) {
+            if (!list.empty()) {
+                list += ", ";
+            }
+            list += p.text;
+        }
+        if (!list.empty()) {
+            list += ", ";
+        }
+        list += "device atomic_uint* spvAppglGridReport [[buffer(" + std::to_string(reportSlot) + ")]]";
+        const std::string helper =
+            "// The mesh grid one object threadgroup launches, kept within the device's\n"
+            "// limit of mesh threadgroups per grid; a launch above it keeps the work\n"
+            "// groups nearest the origin and is counted for the runtime to name.\n"
+            "static inline __attribute__((always_inline))\n"
+            "uint3 spvAppglClampMeshGrid(uint3 grid, device atomic_uint* report)\n"
+            "{\n"
+            "    const uint limit = " + std::to_string(limit) + "u;\n"
+            "    if (grid.x == 0u || grid.y == 0u || grid.z == 0u)\n"
+            "    {\n"
+            "        return grid;\n"
+            "    }\n"
+            "    if (grid.x <= limit && grid.y <= limit / grid.x && grid.z <= limit / (grid.x * grid.y))\n"
+            "    {\n"
+            "        return grid;\n"
+            "    }\n"
+            "    atomic_fetch_add_explicit(&report[0], 1u, memory_order_relaxed);\n"
+            "    atomic_fetch_max_explicit(&report[1], grid.x, memory_order_relaxed);\n"
+            "    atomic_fetch_max_explicit(&report[2], grid.y, memory_order_relaxed);\n"
+            "    atomic_fetch_max_explicit(&report[3], grid.z, memory_order_relaxed);\n"
+            "    const uint x = min(grid.x, limit);\n"
+            "    const uint y = min(grid.y, limit / x);\n"
+            "    const uint z = min(grid.z, limit / (x * y));\n"
+            "    return uint3(x, y, z);\n"
+            "}\n"
+            "\n";
+        const std::size_t newline = msl.rfind('\n', open);
+        const std::size_t lineStart = newline == std::string::npos ? 0 : newline + 1;
+        clamped = msl.substr(0, lineStart) + helper + msl.substr(lineStart, open + 1 - lineStart) +
+            list + msl.substr(close, brace - close) + newBody + msl.substr(end);
+        return true;
+    }
+
+    // Names on stderr, once per increase, the mesh grid launches above the
+    // device's limit that a program's object function cut (their count is
+    // read when the command buffer of a draw that binds the report has
+    // completed; the line follows the refusal lines' form and rate).
+    static void reportCutTaskGridLaunches(id<MTLBuffer> report, GLuint program,
+                                          const std::string& command,
+                                          std::uint64_t limit) {
+        if (report == nil || report.contents == nullptr) {
+            return;
+        }
+        auto* words = static_cast<std::uint32_t*>(report.contents);
+        const std::uint32_t launched = __atomic_load_n(&words[0], __ATOMIC_ACQUIRE);
+        std::uint32_t named = __atomic_load_n(&words[4], __ATOMIC_ACQUIRE);
+        while (launched > named) {
+            if (__atomic_compare_exchange_n(&words[4], &named, launched, false,
+                                            __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                static std::atomic<std::uint64_t> lines{0};
+                const std::uint64_t count = lines.fetch_add(1) + 1;
+                if (count <= 8 || count % 256 == 0) {
+                    std::fprintf(stderr,
+                        "[APPGL mesh-draw-clamped] reason=task-grid-above-limit command=%s program=%u "
+                        "count=%llu detail=%u object invocations launched more than %llu mesh work "
+                        "groups (largest x %u, y %u, z %u); this GPU starts at most %llu from one task "
+                        "work group: each such launch kept the work groups nearest the origin\n",
+                        command.c_str(), program, static_cast<unsigned long long>(count),
+                        launched - named, static_cast<unsigned long long>(limit),
+                        __atomic_load_n(&words[1], __ATOMIC_ACQUIRE),
+                        __atomic_load_n(&words[2], __ATOMIC_ACQUIRE),
+                        __atomic_load_n(&words[3], __ATOMIC_ACQUIRE),
+                        static_cast<unsigned long long>(limit));
+                }
+                return;
+            }
+        }
+    }
+
+    // The report buffers whose count the current command buffer's
+    // completion reads, so that each is read once per command buffer.
+    std::uint64_t taskGridReportEpoch = 0;
+    std::unordered_set<const void*> taskGridReportsNoted;
+
+    void noteTaskGridReport(id<MTLBuffer> report, GLuint program, const char* command) {
+        if (currentCommandBuffer == nil || report == nil) {
+            return;
+        }
+        if (taskGridReportEpoch != cbEpoch) {
+            taskGridReportsNoted.clear();
+            taskGridReportEpoch = cbEpoch;
+        }
+        if (!taskGridReportsNoted.insert((__bridge const void*)report).second) {
+            return;
+        }
+        const std::string commandName = command != nullptr ? command : "(none)";
+        const std::uint64_t limit = meshTasksGridThreadgroupLimit();
+        [currentCommandBuffer addCompletedHandler:^(id<MTLCommandBuffer>) {
+            reportCutTaskGridLaunches(report, program, commandName, limit);
+        }];
+    }
+
+    bool meshTaskGridClampMSL(const std::string& msl, std::string& clamped,
+                              std::string& why) {
+        return meshTasksTaskGridClampMSL(msl, meshTasksGridThreadgroupLimit(), clamped, why);
+    }
+
     // The key of a mesh render pipeline state: every property of the
     // descriptor this encoder sets, read back from the descriptor itself,
     // and the fragment function's identity (the program's linked function,
@@ -30832,6 +31062,27 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                                                 info.groups[2], 0u};
             bindBytes(kMesh, firstDraw, sizeof(firstDraw),
                       static_cast<NSUInteger>(gridSplitSlot));
+        }
+        // The object function's count of the mesh grid launches it cut to
+        // the device's limit: one small buffer per program, bound to each of
+        // its draws and read when the command buffer completes.
+        const NSInteger gridReportSlot = hasObjectStage
+            ? meshTasksArgumentSlot(declared[kObject], "spvAppglGridReport") : -1;
+        if (gridReportSlot >= 0 && info.taskGridReport != nullptr) {
+            if (*info.taskGridReport == nullptr) {
+                id<MTLBuffer> made = [device newBufferWithLength:kTaskGridReportBytes
+                                                         options:MTLResourceStorageModeShared];
+                if (made != nil) {
+                    std::memset(made.contents, 0, kTaskGridReportBytes);
+                    *info.taskGridReport = (void*)CFBridgingRetain(made);
+                    releaseOwnedObjCObject(made);
+                }
+            }
+            if (*info.taskGridReport != nullptr) {
+                id<MTLBuffer> report = (__bridge id<MTLBuffer>)*info.taskGridReport;
+                bindBuffer(kObject, report, 0, static_cast<NSUInteger>(gridReportSlot));
+                noteTaskGridReport(report, info.program, info.command);
+            }
         }
         // GL_EXT_mesh_shader X.7 and 13.Y: a draw that counts binds the
         // running totals to the argument its counting mesh function declares:
@@ -36529,6 +36780,11 @@ void* MetalFrameGraph::compileMSLFunction(const std::string& msl, std::string* o
     @autoreleasepool {
         return impl_->compileMSLFunction(msl, outError);
     }
+}
+
+bool MetalFrameGraph::meshTaskGridClampMSL(const std::string& msl, std::string& clamped,
+                                           std::string& why) {
+    return impl_->meshTaskGridClampMSL(msl, clamped, why);
 }
 
 // Sprint 15 Q3-Option-B Phase 3a [metal-tf-vs]: dispatch a VS-as-

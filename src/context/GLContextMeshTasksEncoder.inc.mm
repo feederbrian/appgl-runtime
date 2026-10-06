@@ -576,6 +576,19 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
     info.gridSplitMeshFunction = &mesh.gridSplitMeshFunction;
     info.gridSplitMeshMSL = &mesh.gridSplitMeshMSL;
     info.gridSplitRefusal = &mesh.gridSplitRefusal;
+    info.taskGridReport = &mesh.taskGridReport;
+    info.command = call.command;
+    if (hasTaskStage && !mesh.taskGridClampRefusal.empty() &&
+        !mesh.taskGridClampRefusalNamed) {
+        // Drawn as linked: its task work groups' launches above the device's
+        // mesh grid limit are not kept within it (named once per program).
+        mesh.taskGridClampRefusalNamed = true;
+        std::fprintf(stderr,
+                     "[APPGL mesh-draw-clamped] reason=task-grid-not-checked command=%s program=%u "
+                     "count=1 detail=%s\n",
+                     call.command != nullptr ? call.command : "(none)", programName,
+                     mesh.taskGridClampRefusal.c_str());
+    }
 
     // EXT_mesh_shader X.7 and 13.Y: while a query whose counts mesh-tasks
     // draws make on the GPU is active, the draw takes the program's mesh

@@ -2278,6 +2278,16 @@ struct GLProgramObject {
         void* gridSplitMeshFunction = nullptr;
         std::string gridSplitMeshMSL;
         std::string gridSplitRefusal;
+        // The task stage's object function keeps each mesh grid it launches
+        // within the device's limit and counts the launches it cut in this
+        // buffer (retained, +1; made at the first draw that binds it), which
+        // the draw path reads when a command buffer completes. When the link
+        // could not add that (taskGridClampRefusal: the reason), the draws
+        // name it once (taskGridClampRefusalNamed) and launches are not
+        // checked.
+        void* taskGridReport = nullptr;
+        std::string taskGridClampRefusal;
+        bool taskGridClampRefusalNamed = false;
         // The same for a draw that counts for the queries of mesh-tasks draws:
         // made from the counting mesh function's text, so that a split grid
         // counts too, and kept apart from the one made from meshMSL.

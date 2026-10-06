@@ -1510,6 +1510,8 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     //    without a task stage that launches more is drawn as several Metal
     //    draws, and one task work group starts at most 1,024 mesh
     //    threadgroups, fewer than the 2^22 work groups reported;
+    //  - a task work group's launch above that limit keeps the mesh work
+    //    groups nearest the origin and is named on stderr;
     //  - a mesh function that reads the work group count loses 16 bytes of
     //    the 16,384-byte task payload;
     //  - a fragment function takes at most 124 input components, fewer than

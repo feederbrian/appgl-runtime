@@ -6419,6 +6419,8 @@ void releaseMeshPipelineMetalObjects(GLProgramObject::MeshPipelineExecutable& me
     mesh.fragmentFunction = nullptr;
     releaseRetainedMetalObject(mesh.gridSplitMeshFunction);
     mesh.gridSplitMeshFunction = nullptr;
+    releaseRetainedMetalObject(mesh.taskGridReport);
+    mesh.taskGridReport = nullptr;
     releaseRetainedMetalObject(mesh.gridSplitCountingMeshFunction);
     mesh.gridSplitCountingMeshFunction = nullptr;
     releaseRetainedMetalObject(mesh.countingMeshFunction);

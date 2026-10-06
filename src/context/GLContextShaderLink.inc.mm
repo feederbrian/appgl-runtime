@@ -10740,6 +10740,25 @@ bool GLContext::linkProgram(GLuint program) {
             return refuse(std::string("the ") + stage +
                           " stage's Metal function did not compile: " + error);
         };
+        // One task work group cannot start more mesh work groups than one
+        // Metal mesh grid holds (Metal feature set tables, "Maximum
+        // threadgroups per mesh shader grid": 1,024 on Apple7 and Apple8),
+        // fewer than the 2^22 GL reports. The object function keeps each
+        // launch within that limit, the work groups nearest the origin, and
+        // counts the launches it cut; the draw path names them on stderr.
+        // A function this cannot be added to is linked as it is, and its
+        // draws name that once.
+        if (taskStageShader != nullptr) {
+            std::string clamped;
+            std::string why;
+            if (impl_->frameGraph->meshTaskGridClampMSL(taskMSL, clamped, why)) {
+                if (!clamped.empty()) {
+                    taskMSL = std::move(clamped);
+                }
+            } else {
+                mesh.taskGridClampRefusal = why;
+            }
+        }
         if (taskStageShader != nullptr &&
             !compileFunction("task", taskMSL, mesh.taskFunction)) {
             return false;
