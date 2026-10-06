@@ -547,6 +547,11 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
     std::vector<Tok> toks;
     std::vector<ExtEvent> extEvents;
     std::set<std::string> macros;
+    // The first #include (GL_ARB_shading_language_include) of a region that is
+    // reached: the position of the next token. The text such a directive
+    // inserts is not part of this scan, so a rule that reads what that text
+    // could enable, declare or enclose stops there.
+    std::size_t firstIncludeToken = std::string::npos;
 
     // Logical lines: a trailing backslash joins the next physical line.
     std::vector<std::string> lines;
@@ -572,6 +577,10 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
         std::vector<RawTok> lt = lexLine(text);
         if (!lt.empty() && lt[0].text == "#") {
             Preprocessor::Result r = pp.directive(lt);
+            if (lt.size() > 1 && lt[1].text == "include" && pp.state() != Tri::False &&
+                firstIncludeToken == std::string::npos) {
+                firstIncludeToken = toks.size();
+            }
             if (r.kind == Preprocessor::Result::Kind::Define) {
                 macros.insert(r.name);
             } else if (r.kind == Preprocessor::Result::Kind::Extension) {
@@ -669,6 +678,58 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
         }
         return n;
     };
+
+    // The functions the source declares or defines: a name at file scope
+    // followed by a parenthesized list, and the body when a '{' follows the
+    // list. With each: whether the name follows a type (an identifier or
+    // ']'), whether a #define names it, and which parameters are 'out' or
+    // 'inout' ('()' and '(void)' have none). A rule that needs to know whether
+    // a token is inside a function body, or which arguments a call writes,
+    // reads this table.
+    struct FunctionInfo {
+        std::size_t name;
+        std::size_t bodyOpen;    // the body's '{', or n when the list ends a declaration
+        std::size_t bodyClose;   // the body's '}', or n when it is missing
+        bool afterType;
+        bool nameIsMacro;
+        std::vector<bool> outParams;
+    };
+    std::vector<FunctionInfo> functions;
+    for (std::size_t j = 0; j + 1 < n; ++j) {
+        if (toks[j].brace != 0 || toks[j].paren != 0 || toks[j].kind != TokKind::Ident ||
+            toks[j + 1].text != "(") {
+            continue;
+        }
+        FunctionInfo f{j, n, n, j > 0 && (toks[j - 1].kind == TokKind::Ident || toks[j - 1].text == "]"),
+                       macros.count(toks[j].text) != 0, {}};
+        bool cur = false;
+        std::size_t curCount = 0;
+        bool curVoid = false;
+        std::size_t q = j + 2;
+        for (; q < n && !(toks[q].text == ")" && toks[q].paren == 1); ++q) {
+            if (toks[q].paren == 1 && toks[q].text == ",") {
+                f.outParams.push_back(cur);
+                cur = false;
+                curCount = 0;
+                curVoid = false;
+                continue;
+            }
+            if (toks[q].paren == 1 && (toks[q].text == "out" || toks[q].text == "inout")) cur = true;
+            ++curCount;
+            curVoid = curCount == 1 && toks[q].text == "void";
+        }
+        if (curCount != 0 && !(f.outParams.empty() && curVoid)) f.outParams.push_back(cur);
+        if (q + 1 < n && toks[q + 1].text == "{") {
+            f.bodyOpen = q + 1;
+            for (std::size_t k = q + 2; k < n; ++k) {
+                if (toks[k].text == "}" && toks[k].brace == 1) {
+                    f.bodyClose = k;
+                    break;
+                }
+            }
+        }
+        functions.push_back(std::move(f));
+    }
 
     // Names declared with a type keyword, with the scope they were declared
     // in: a name inside a parameter list belongs to the body that follows.
@@ -890,6 +951,232 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
             }
         }
     }
+
+    // C1-C3: a fragment shader statically assigns at most one of
+    // gl_FragColor, gl_FragData and its user-defined outputs. GLSL 1.10
+    // section 7.2 forbids assigning both built-ins; GLSL 1.30 section 7.2
+    // adds the user-defined outputs and makes every such use a compile
+    // error, and GL_EXT_gpu_shader4 says the same of 'varying out'. A static
+    // assignment is a statement that would write the variable whether or
+    // not it can run (GLSL 1.30 section 3.8): a write under 'if (false)' or
+    // in a function nothing calls counts, text the preprocessor removes does
+    // not. The compatibility rewrite turns both built-ins into declared
+    // outputs before the front end sees the source, so only the original
+    // text shows the rule broken. A write is an assignment, an increment or
+    // a decrement, or an argument to an 'out' or 'inout' parameter, of the
+    // variable or of an element, a swizzle or a member of it. As for every
+    // rule here, a token under an undecided conditional or named by a
+    // #define counts for nothing, so a write that only macro expansion
+    // makes is not seen, and neither is a write after the first #include.
+    // Every hit needs a write of one of the two built-ins, so a shader that
+    // does not name one is left alone.
+    bool namesBuiltinOutput = false;
+    if (fragmentStage) {
+        for (const Tok& tk : toks) {
+            if (!tk.uncertain && (tk.text == "gl_FragColor" || tk.text == "gl_FragData")) {
+                namesBuiltinOutput = true;
+                break;
+            }
+        }
+    }
+    if (namesBuiltinOutput) {
+        static const std::set<std::string> kAssignOps = {
+            "=", "+=", "-=", "*=", "/=", "%=", "<<=", ">>=", "&=", "|=", "^="};
+        auto at = [&](std::size_t j) -> const std::string& {
+            return T(static_cast<std::ptrdiff_t>(j));
+        };
+        auto closeOf = [&](std::size_t open, const char* o, const char* c) {
+            int depth = 0;
+            for (std::size_t q = open; q < n; ++q) {
+                if (toks[q].text == o) {
+                    ++depth;
+                } else if (toks[q].text == c && --depth == 0) {
+                    return q;
+                }
+            }
+            return n;
+        };
+
+        // User-defined outputs: global 'out' or 'inout' declarations that are
+        // not blocks. A built-in redeclared with a layout (gl_FragDepth, say)
+        // is not user-defined.
+        std::map<std::string, std::size_t> userOutputs;
+        std::set<std::size_t> outputDeclTokens;
+        for (std::size_t j = 0; j < n; ++j) {
+            const Tok& tk = toks[j];
+            if (tk.brace != 0 || tk.paren != 0 || tk.uncertain || (tk.text != "out" && tk.text != "inout")) {
+                continue;
+            }
+            const std::size_t e = stmtEnd(j);
+            bool block = false;
+            for (std::size_t q = j + 1; q < e; ++q) {
+                if (toks[q].text == "{") { block = true; break; }
+            }
+            if (block) continue;
+            std::size_t q = j + 1;
+            while (q < e) {
+                if (toks[q].text == "layout" && at(q + 1) == "(") {
+                    q = closeOf(q + 1, "(", ")") + 1;
+                } else if (isQualifier(toks[q].text) || toks[q].text == "precise") {
+                    ++q;
+                } else {
+                    break;
+                }
+            }
+            if (q >= e || toks[q].kind != TokKind::Ident) continue;
+            if (toks[q].text == "unsigned" && at(q + 1) == "int") ++q;   // GL_EXT_gpu_shader4
+            ++q;
+            if (at(q) == "[") q = closeOf(q, "[", "]") + 1;
+            while (q < e && toks[q].kind == TokKind::Ident) {
+                const std::size_t nameIdx = q;
+                ++q;
+                if (at(q) == "(") break;
+                while (at(q) == "[") q = closeOf(q, "[", "]") + 1;
+                if (at(q) == "=") {
+                    int depth = 0;
+                    for (; q < e; ++q) {
+                        const std::string& x = toks[q].text;
+                        if (x == "(" || x == "[" || x == "{") ++depth;
+                        else if (x == ")" || x == "]" || x == "}") --depth;
+                        else if (x == "," && depth == 0) break;
+                    }
+                }
+                const std::string& name = toks[nameIdx].text;
+                if (name.compare(0, 3, "gl_") != 0 && !macros.count(name) && !toks[nameIdx].uncertain) {
+                    userOutputs.emplace(name, nameIdx);
+                    outputDeclTokens.insert(nameIdx);
+                }
+                if (at(q) != ",") break;
+                ++q;
+            }
+        }
+        // A name the shader also declares elsewhere (a local, a parameter, a
+        // member, another global) is left out: a use of it may not be the
+        // output.
+        for (auto it = userOutputs.begin(); it != userOutputs.end();) {
+            bool elsewhere = false;
+            const auto d = decls.find(it->first);
+            if (d != decls.end()) {
+                for (const DeclInfo& info : d->second) {
+                    if (!outputDeclTokens.count(info.index)) { elsewhere = true; break; }
+                }
+            }
+            for (std::size_t j = 0; j < n && !elsewhere; ++j) {
+                if (toks[j].text != it->first || outputDeclTokens.count(j)) continue;
+                const std::ptrdiff_t sj = static_cast<std::ptrdiff_t>(j);
+                const std::string& prev = T(sj - 1);
+                if ((K(sj - 1, TokKind::Ident) && prev != "return" && prev != "else" && prev != "do" &&
+                     prev != "case") || prev == "]") {
+                    elsewhere = true;
+                }
+            }
+            if (elsewhere) {
+                it = userOutputs.erase(it);
+            } else {
+                ++it;
+            }
+        }
+
+        // Built-in functions with 'out' parameters (GLSL 4.60 sections 8.3
+        // and 8.8): name, argument count, first and last position written.
+        struct BuiltinOut {
+            const char* name;
+            std::size_t arity;
+            std::size_t first;
+            std::size_t last;
+        };
+        static const BuiltinOut kBuiltinOut[] = {
+            {"modf", 2, 1, 1}, {"frexp", 2, 1, 1}, {"uaddCarry", 3, 2, 2}, {"usubBorrow", 3, 2, 2},
+            {"umulExtended", 4, 2, 3}, {"imulExtended", 4, 2, 3}};
+
+        // The end of the variable's own element, swizzle and member selectors.
+        auto postfixEnd = [&](std::size_t j) {
+            std::size_t k = j + 1;
+            while (k < n) {
+                if (toks[k].text == "[") {
+                    const std::size_t c = closeOf(k, "[", "]");
+                    if (c >= n) return n;
+                    k = c + 1;
+                } else if (toks[k].text == "." && k + 1 < n && toks[k + 1].kind == TokKind::Ident) {
+                    k += 2;
+                } else {
+                    break;
+                }
+            }
+            return k;
+        };
+        // The variable is a whole argument of a call whose parameter there is
+        // 'out' or 'inout'.
+        auto isOutArgument = [&](std::size_t j, std::size_t k) {
+            const std::ptrdiff_t sj = static_cast<std::ptrdiff_t>(j);
+            if (!((T(sj - 1) == "(" || T(sj - 1) == ",") && (at(k) == ")" || at(k) == ","))) return false;
+            const int d = toks[j].paren;
+            if (d == 0) return false;
+            std::ptrdiff_t p = sj - 1;
+            while (p >= 0 && !(toks[static_cast<std::size_t>(p)].text == "(" &&
+                               toks[static_cast<std::size_t>(p)].paren == d - 1)) {
+                --p;
+            }
+            if (p < 1 || !K(p - 1, TokKind::Ident)) return false;
+            const std::string& callee = T(p - 1);
+            const std::size_t open = static_cast<std::size_t>(p);
+            std::size_t arg = 0;
+            for (std::size_t q = open + 1; q < j; ++q) {
+                if (toks[q].text == "," && toks[q].paren == d) ++arg;
+            }
+            std::size_t arity = 1;
+            for (std::size_t q = open + 1; q < n && !(toks[q].text == ")" && toks[q].paren == d); ++q) {
+                if (toks[q].text == "," && toks[q].paren == d) ++arity;
+            }
+            // The shader's own functions of that name (the function table: a
+            // name that follows a type): every declaration with that many
+            // parameters must write the argument.
+            bool declared = false;
+            bool any = false;
+            for (const FunctionInfo& f : functions) {
+                if (!f.afterType || toks[f.name].text != callee) continue;
+                declared = true;
+                if (f.outParams.size() != arity) continue;
+                any = true;
+                if (!f.outParams[arg]) return false;
+            }
+            if (declared) return any;
+            for (const BuiltinOut& b : kBuiltinOut) {
+                if (callee == b.name) return b.arity == arity && arg >= b.first && arg <= b.last;
+            }
+            return false;
+        };
+
+        enum { kFragColor = 0, kFragData = 1, kUserOutput = 2 };
+        bool written[3] = {false, false, false};
+        int firstKind = -1;
+        for (std::size_t j = 0; j < n && j < firstIncludeToken; ++j) {
+            const Tok& tk = toks[j];
+            if (tk.kind != TokKind::Ident || tk.uncertain) continue;
+            int kind = -1;
+            if (tk.text == "gl_FragColor") kind = kFragColor;
+            else if (tk.text == "gl_FragData") kind = kFragData;
+            else if (userOutputs.count(tk.text)) kind = kUserOutput;
+            else continue;
+            const std::ptrdiff_t sj = static_cast<std::ptrdiff_t>(j);
+            if (T(sj - 1) == "." || macros.count(tk.text) || outputDeclTokens.count(j)) continue;
+            const std::size_t k = postfixEnd(j);
+            const bool write = kAssignOps.count(at(k)) != 0 || at(k) == "++" || at(k) == "--" ||
+                               T(sj - 1) == "++" || T(sj - 1) == "--" || isOutArgument(j, k);
+            if (!write || written[kind]) continue;
+            written[kind] = true;
+            if (firstKind < 0) {
+                firstKind = kind;
+                continue;
+            }
+            const int lo = std::min(firstKind, kind);
+            const int hi = std::max(firstKind, kind);
+            const char* rule = (lo == kFragColor && hi == kFragData) ? "C1-fragcolor-fragdata"
+                             : (lo == kFragColor) ? "C2-fragcolor-user-output"
+                             : "C3-fragdata-user-output";
+            hits.push_back({rule, tk.line, tk.text});
+        }
+    }
     return hits;
 }
 
@@ -923,6 +1210,11 @@ std::string glslDeclaredVersionDiagnostic(std::string_view source, GlslDeclaredV
         {"B4-matrix-from-matrix-110", "constructing a matrix from a matrix requires GLSL 1.20"},
         {"B5-array-op-110", "comparing, assigning or selecting whole arrays requires GLSL 1.20"},
         {"B6-const-call-110", "a const initializer must be a constant expression in GLSL 1.10"},
+        {"C1-fragcolor-fragdata", "a fragment shader may not statically assign both gl_FragColor and gl_FragData"},
+        {"C2-fragcolor-user-output",
+         "a fragment shader may not statically assign both gl_FragColor and a user-defined output"},
+        {"C3-fragdata-user-output",
+         "a fragment shader may not statically assign both gl_FragData and a user-defined output"},
     };
     auto it = kText.find(first->rule);
     std::string msg = "ERROR: 0:" + std::to_string(first->line) + ": '" + first->token + "' : " +
