@@ -1291,15 +1291,21 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     integerLimits_[GL_MAX_COMBINED_UNIFORM_BLOCKS] = std::max<GLint64>(uniformBindings * 6, 84);
 
     // GL_MAX_UNIFORM_LOCATIONS — the number of location slots a program's
-    // own uniforms can occupy. The spec floor is 1024 and we report the
-    // floor; the uniforms the implementation adds to a program are placed
-    // after the program's own at link and do not count against it.
-    // Two things stand in the way of a larger value: the front end stores
-    // a location in 12 bits, so `layout(location = 4095)` does not compile,
-    // and a stage's default-block bytes are handed to Metal inline
-    // (setVertexBytes / setFragmentBytes), where a float array sized by a
-    // limit of 4096 aborts in the driver.
-    integerLimits_[GL_MAX_UNIFORM_LOCATIONS] = 1024;
+    // own uniforms can occupy: GL 4.6 section 7.6 keeps both the explicit
+    // and the generated locations of the default-block uniforms in
+    // [0, MAX_UNIFORM_LOCATIONS - 1], and a program that needs more fails
+    // to link. The uniforms the implementation adds to a program are
+    // placed after the program's own at link and do not count against it.
+    // The floor of 1,024 is less than a program can use while each of its
+    // stages stays within its own default-block space (4,096 components in
+    // the vertex and in the fragment stage: a vec4 array filling each of
+    // the two takes more than 2,000 locations). 4,095 is the largest value
+    // the front end takes: it keeps a location in 12 bits with the
+    // all-ones value meaning "none", so 4,094 is the highest explicit
+    // location it compiles. The link checks each stage's default-block
+    // space itself, and a default block above Metal's 4 KB inline limit is
+    // bound from a buffer.
+    integerLimits_[GL_MAX_UNIFORM_LOCATIONS] = 4095;
 
     // GL_NUM_COMPRESSED_TEXTURE_FORMATS is served directly from
     // compressedTextureFormats_ in queryInteger/queryInteger64 rather
