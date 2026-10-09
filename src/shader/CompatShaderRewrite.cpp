@@ -2906,6 +2906,244 @@ static void ensurePerVertexOutBlockHasClipDistance(std::string& source) {
     }
 }
 
+// GLSL 1.50 section 7.1 under the compatibility profile (and GLSL 1.40 with
+// ARB_compatibility): the gl_PerVertex blocks also carry gl_ClipVertex,
+// gl_FrontColor, gl_BackColor, gl_FrontSecondaryColor, gl_BackSecondaryColor,
+// gl_TexCoord[] and gl_FogFragCoord, and a stage may redeclare a block that
+// lists them. True when `statement` (comments masked, the text before its
+// ';') declares one of these members with the built-in's type: the
+// invariant qualifier, an interpolation qualifier and a precision qualifier
+// may precede the type (GLSL 4.60 section 7.5 lets a redeclaration add the
+// first two), and gl_TexCoord takes one dimension that is empty,
+// gl_MaxTextureCoords, or a literal from 1 to 8 (the value of
+// gl_MaxTextureCoords here).
+bool isCompatibilityPerVertexMember(std::string_view statement) {
+    std::vector<std::string_view> tokens;
+    for (std::size_t i = 0; i < statement.size();) {
+        if (std::isspace(static_cast<unsigned char>(statement[i]))) {
+            ++i;
+            continue;
+        }
+        std::size_t j = i + 1;
+        if (isIdentChar(statement[i])) {
+            while (j < statement.size() && isIdentChar(statement[j])) {
+                ++j;
+            }
+        }
+        tokens.push_back(statement.substr(i, j - i));
+        i = j;
+    }
+    static constexpr std::string_view kQualifiers[] = {
+        "invariant", "flat", "smooth", "noperspective",
+        "highp", "mediump", "lowp"};
+    std::size_t t = 0;
+    for (bool qualifier = true; qualifier && t < tokens.size();) {
+        qualifier = false;
+        for (std::string_view q : kQualifiers) {
+            if (tokens[t] == q) {
+                qualifier = true;
+                ++t;
+                break;
+            }
+        }
+    }
+    if (t + 2 > tokens.size()) {
+        return false;
+    }
+    const std::string_view type = tokens[t];
+    const std::string_view name = tokens[t + 1];
+    const std::size_t rest = tokens.size() - (t + 2);
+    if (name == "gl_FogFragCoord") {
+        return type == "float" && rest == 0;
+    }
+    if (type != "vec4") {
+        return false;
+    }
+    if (name == "gl_ClipVertex" || name == "gl_FrontColor" ||
+        name == "gl_BackColor" || name == "gl_FrontSecondaryColor" ||
+        name == "gl_BackSecondaryColor") {
+        return rest == 0;
+    }
+    if (name != "gl_TexCoord") {
+        return false;
+    }
+    if (rest == 2) {
+        return tokens[t + 2] == "[" && tokens[t + 3] == "]";
+    }
+    if (rest != 3 || tokens[t + 2] != "[" || tokens[t + 4] != "]") {
+        return false;
+    }
+    const std::string_view size = tokens[t + 3];
+    if (size == "gl_MaxTextureCoords") {
+        return true;
+    }
+    return size.size() == 1 && size[0] >= '1' && size[0] <= '8';
+}
+
+// The extent of the redeclaration whose block name is at `namePos` and whose
+// body closes at `close` (comments masked), when it has the form the stage
+// may declare: `in gl_PerVertex { ... } gl_in[...];` in a geometry or
+// tessellation stage, `out gl_PerVertex { ... };` in a vertex, geometry or
+// tessellation evaluation stage, `out gl_PerVertex { ... } gl_out[...];` in
+// a tessellation control stage, with nothing before the storage word on its
+// statement.
+bool perVertexRedeclarationExtent(const std::string& masked,
+                                  std::size_t namePos, std::size_t close,
+                                  GLenum stage, std::size_t& declStart,
+                                  std::size_t& declEnd) {
+    auto isBlank = [](char c) {
+        return c == ' ' || c == '\t' || c == '\n' || c == '\r';
+    };
+    std::size_t q = namePos;
+    while (q > 0 && isBlank(masked[q - 1])) {
+        --q;
+    }
+    const std::size_t wordEnd = q;
+    while (q > 0 && isIdentChar(masked[q - 1])) {
+        --q;
+    }
+    const std::string_view storage(masked.data() + q, wordEnd - q);
+    if (storage != "in" && storage != "out") {
+        return false;
+    }
+    std::size_t before = q;
+    while (before > 0 &&
+           (masked[before - 1] == ' ' || masked[before - 1] == '\t')) {
+        --before;
+    }
+    if (before > 0 && masked[before - 1] != '\n' &&
+        masked[before - 1] != '\r' && masked[before - 1] != ';' &&
+        masked[before - 1] != '}' && masked[before - 1] != '{') {
+        return false;
+    }
+    std::size_t p = close + 1;
+    while (p < masked.size() && isBlank(masked[p])) {
+        ++p;
+    }
+    const std::size_t instanceStart = p;
+    while (p < masked.size() && isIdentChar(masked[p])) {
+        ++p;
+    }
+    const std::string_view instance(masked.data() + instanceStart,
+                                    p - instanceStart);
+    while (p < masked.size() && isBlank(masked[p])) {
+        ++p;
+    }
+    if (!instance.empty()) {
+        if (p >= masked.size() || masked[p] != '[') {
+            return false;
+        }
+        const std::size_t dimensionClose = masked.find(']', p);
+        if (dimensionClose == std::string::npos) {
+            return false;
+        }
+        p = dimensionClose + 1;
+        while (p < masked.size() && isBlank(masked[p])) {
+            ++p;
+        }
+    }
+    if (p >= masked.size() || masked[p] != ';') {
+        return false;
+    }
+    bool legal = false;
+    if (storage == "in") {
+        legal = instance == "gl_in" &&
+                (stage == GL_GEOMETRY_SHADER ||
+                 stage == GL_TESS_CONTROL_SHADER ||
+                 stage == GL_TESS_EVALUATION_SHADER);
+    } else if (stage == GL_TESS_CONTROL_SHADER) {
+        legal = instance == "gl_out";
+    } else {
+        legal = instance.empty() &&
+                (stage == GL_VERTEX_SHADER || stage == GL_GEOMETRY_SHADER ||
+                 stage == GL_TESS_EVALUATION_SHADER);
+    }
+    if (!legal) {
+        return false;
+    }
+    declStart = q;
+    declEnd = p + 1;
+    return true;
+}
+
+// The front end compiles these sources as core shaders, whose gl_PerVertex
+// has none of the compatibility members: it refuses them as extra members,
+// and a block left without members as a syntax error. The legacy bridges
+// carry the members instead, so every member isCompatibilityPerVertexMember
+// accepts is removed from a redeclared gl_PerVertex block, and a
+// redeclaration those removals leave without members is removed whole when
+// perVertexRedeclarationExtent accepts its form: the stage then keeps the
+// built-in block. A block of another form keeps all its members for the
+// front end to judge. Removed text becomes blanks, so line numbers hold.
+void stripCompatibilityPerVertexMembers(std::string& source, GLenum stage) {
+    const std::string masked = maskCommentsAndStrings(source);
+    auto blank = [&source](std::size_t begin, std::size_t end) {
+        for (std::size_t i = begin; i < end && i < source.size(); ++i) {
+            if (source[i] != '\n' && source[i] != '\r') {
+                source[i] = ' ';
+            }
+        }
+    };
+    constexpr std::string_view kBlockName = "gl_PerVertex";
+    std::size_t pos = 0;
+    while ((pos = masked.find(kBlockName, pos)) != std::string::npos) {
+        const std::size_t namePos = pos;
+        pos += kBlockName.size();
+        if (!sourceHasWordAt(masked, namePos, kBlockName)) {
+            continue;
+        }
+        std::size_t open = pos;
+        while (open < masked.size() &&
+               std::isspace(static_cast<unsigned char>(masked[open]))) {
+            ++open;
+        }
+        if (open >= masked.size() || masked[open] != '{') {
+            continue;
+        }
+        const std::size_t close = masked.find('}', open);
+        if (close == std::string::npos) {
+            return;
+        }
+        std::vector<std::pair<std::size_t, std::size_t>> compatMembers;
+        std::size_t memberCount = 0;
+        bool trailingText = false;
+        for (std::size_t start = open + 1; start < close;) {
+            const std::size_t semicolon = masked.find(';', start);
+            if (semicolon == std::string::npos || semicolon > close) {
+                for (std::size_t i = start; i < close; ++i) {
+                    if (!std::isspace(static_cast<unsigned char>(masked[i]))) {
+                        trailingText = true;
+                    }
+                }
+                break;
+            }
+            ++memberCount;
+            if (isCompatibilityPerVertexMember(std::string_view(masked).substr(
+                    start, semicolon - start))) {
+                compatMembers.emplace_back(start, semicolon + 1);
+            }
+            start = semicolon + 1;
+        }
+        pos = close + 1;
+        if (compatMembers.empty()) {
+            continue;
+        }
+        if (compatMembers.size() == memberCount && !trailingText) {
+            std::size_t declStart = 0;
+            std::size_t declEnd = 0;
+            if (perVertexRedeclarationExtent(masked, namePos, close, stage,
+                                             declStart, declEnd)) {
+                blank(declStart, declEnd);
+                pos = declEnd;
+            }
+            continue;
+        }
+        for (const auto& member : compatMembers) {
+            blank(member.first, member.second);
+        }
+    }
+}
+
 std::string legacyColorTransportName(std::string_view baseName,
                                      std::string_view destination) {
     std::string name(baseName);
@@ -5534,6 +5772,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     // under the same name; the redeclaration goes and the bridge carries
     // the slots. An illegal one stays, for the front end to reject.
     if (legacyColorBuiltinsLegal) {
+        stripCompatibilityPerVertexMembers(result.source, stage);
         while (eraseLegalTexCoordRedeclaration(result.source)) {
         }
         stripPerVertexBlockMember(result.source, "gl_TexCoord");
