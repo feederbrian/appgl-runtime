@@ -44,4 +44,20 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
 std::string glslDeclaredVersionDiagnostic(
     std::string_view source, GlslDeclaredVersionStage stage);
 
+// Whether a desktop fragment shader can still use the built-in colour outputs
+// gl_FragColor and gl_FragData once the preprocessor has run. A name the text
+// mentions only in comments, in a region a false conditional removes, or as a
+// macro (the name a #define defines, and its uses while that object-like
+// macro stands for other text) is not used. What this lexical view cannot
+// settle counts as a use: a mention under a conditional it cannot decide or
+// in a macro's replacement list, an ES source, an #include, token pasting,
+// and a conditional on a name the front end or the runtime may define (a gl_
+// name among them) or on a macro defined or undefined under an undecided
+// conditional.
+struct GlslFragmentBuiltinOutputUse {
+    bool fragColor = true;
+    bool fragData = true;
+};
+GlslFragmentBuiltinOutputUse scanGlslFragmentBuiltinOutputUse(std::string_view source);
+
 }  // namespace appgl

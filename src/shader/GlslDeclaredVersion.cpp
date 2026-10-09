@@ -1466,6 +1466,107 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
     return hits;
 }
 
+GlslFragmentBuiltinOutputUse scanGlslFragmentBuiltinOutputUse(std::string_view source)
+{
+    // GLSL 1.10 section 7.2 and GLSL 1.30 section 3.8: what a shader uses or
+    // assigns is judged after preprocessing, so text a false conditional
+    // removes is not part of the shader, and a name defined as a macro stands
+    // for its replacement. The answer stays 'may be used' wherever this
+    // lexical view cannot settle it.
+    GlslFragmentBuiltinOutputUse use;
+    std::string normalized;
+    normalized.reserve(source.size());
+    for (std::size_t i = 0; i < source.size(); ++i) {
+        if (source[i] == '\r' && i + 1 < source.size() && source[i + 1] == '\n') continue;
+        normalized.push_back(source[i]);
+    }
+    const std::string clean = stripComments(normalized);
+    const DeclaredVersion ver = declaredVersion(clean);
+    // An ES source has GL_ES defined, which the preprocessor model reads as 0.
+    if (ver.number == 100 || ver.profile == "es") return use;
+    // Names the front end defines while the source does not.
+    static const std::set<std::string> kFrontEndMacros = {"VULKAN", "__FILE__", "__LINE__"};
+    auto builtinOf = [](const std::string& t) {
+        return t == "gl_FragColor" ? 0 : (t == "gl_FragData" ? 1 : -1);
+    };
+    Preprocessor pp(ver.number);
+    // Macros defined or undefined under an undecided conditional: whether
+    // they are defined, and as what, is not known.
+    std::set<std::string> undecidedMacros;
+    bool used[2] = {false, false};
+    // An object-like macro of the built-in's name, defined in text that is
+    // certainly kept: its uses expand to other text.
+    bool isMacro[2] = {false, false};
+    std::vector<std::string> lines;
+    {
+        std::size_t pos = 0;
+        while (pos <= clean.size()) {
+            std::size_t eol = clean.find('\n', pos);
+            if (eol == std::string::npos) eol = clean.size();
+            lines.emplace_back(clean.substr(pos, eol - pos));
+            if (eol == clean.size()) break;
+            pos = eol + 1;
+        }
+    }
+    for (std::size_t i = 0; i < lines.size();) {
+        std::string text = lines[i];
+        while (!text.empty() && text.back() == '\\' && i + 1 < lines.size()) {
+            ++i;
+            text.pop_back();
+            text += lines[i];
+        }
+        ++i;
+        const std::vector<RawTok> lt = lexLine(text);
+        if (!lt.empty() && lt[0].text == "#") {
+            const Tri st = pp.state();
+            const std::string d = lt.size() > 1 ? lt[1].text : std::string();
+            if (d == "if" || d == "ifdef" || d == "ifndef" || d == "elif") {
+                // A test is not a use. A test of a name the front end or the
+                // runtime's rewrite may define (the gl_ names among them) is
+                // not decided here.
+                for (std::size_t k = 2; k < lt.size(); ++k) {
+                    const std::string& w = lt[k].text;
+                    if (kFrontEndMacros.count(w) || undecidedMacros.count(w) || w.compare(0, 3, "gl_") == 0) {
+                        return use;
+                    }
+                }
+            } else if (st != Tri::False) {
+                if (d == "include") return use;   // the text it inserts is not read here
+                if ((d == "define" || d == "undef") && lt.size() > 2) {
+                    const std::string& name = lt[2].text;
+                    if (st != Tri::True) undecidedMacros.insert(name);
+                    for (std::size_t k = 3; k < lt.size(); ++k) {
+                        if (lt[k].text == "#" && k + 1 < lt.size() && lt[k + 1].text == "#") return use;
+                        // A replacement list may expand into the built-in.
+                        const int bodyName = builtinOf(lt[k].text);
+                        if (bodyName >= 0) used[bodyName] = true;
+                    }
+                    const int macroName = builtinOf(name);
+                    if (macroName >= 0) {
+                        isMacro[macroName] = d == "define" && st == Tri::True &&
+                                             !(lt.size() > 3 && lt[3].text == "(");
+                    }
+                } else if (d != "else" && d != "endif") {
+                    for (std::size_t k = 1; k < lt.size(); ++k) {
+                        const int named = builtinOf(lt[k].text);
+                        if (named >= 0) used[named] = true;
+                    }
+                }
+            }
+            pp.directive(lt);
+            continue;
+        }
+        if (pp.state() == Tri::False) continue;
+        for (const RawTok& rt : lt) {
+            const int named = builtinOf(rt.text);
+            if (named >= 0 && !isMacro[named]) used[named] = true;
+        }
+    }
+    use.fragColor = used[0];
+    use.fragData = used[1];
+    return use;
+}
+
 std::string glslDeclaredVersionDiagnostic(std::string_view source, GlslDeclaredVersionStage stage)
 {
     std::vector<GlslDeclaredVersionHit> hits = scanGlslDeclaredVersion(source, stage);

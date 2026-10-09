@@ -1,4 +1,5 @@
 #include "CompatShaderRewrite.h"
+#include "GlslDeclaredVersion.h"
 
 #include "../runtime/AppGLProfile.h"
 
@@ -4391,9 +4392,31 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                 !writesClipDistance;
         }
     }
+    // Whether the text names the built-in colour outputs at all; the
+    // explicit-location version floor below keys on it.
+    bool namesFragmentBuiltinOutput = false;
     if (isFragment) {
         legacy.fragColor = containsCodeIdentifier(result.source, "gl_FragColor");
         legacy.fragDataMax = scanFragDataMax(source);
+        namesFragmentBuiltinOutput = legacy.fragColor || legacy.fragDataMax >= 0;
+        // GLSL 1.10 section 7.2 and 1.30 section 3.8: what a shader uses is
+        // judged after preprocessing. A built-in colour output the text names
+        // only in a comment, in a region a false conditional removes, or as a
+        // macro standing for another variable ('#define gl_FragColor
+        // out_Color') is neither declared nor renamed: its declaration at
+        // colour location 0 would push the shader's own output to the next
+        // location, where the link places it, or collide with an output the
+        // shader puts at location 0 itself.
+        if (namesFragmentBuiltinOutput) {
+            const GlslFragmentBuiltinOutputUse builtinOutputUse =
+                scanGlslFragmentBuiltinOutputUse(result.source);
+            if (!builtinOutputUse.fragColor) {
+                legacy.fragColor = false;
+            }
+            if (!builtinOutputUse.fragData) {
+                legacy.fragDataMax = -1;
+            }
+        }
         legacy.usesFragmentColor =
             legacyColorBuiltinsLegal &&
             containsCodeIdentifier(result.source, "gl_Color");
@@ -4611,7 +4634,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
           legacy.attrMultiTexCoord[2] || legacy.attrMultiTexCoord[3] ||
           legacy.attrMultiTexCoord[4] || legacy.attrMultiTexCoord[5] ||
           legacy.attrMultiTexCoord[6] || legacy.attrMultiTexCoord[7])) ||
-        (isFragment && (legacy.fragColor || legacy.fragDataMax >= 0));
+        (isFragment && namesFragmentBuiltinOutput);
 
     // ---- 2. Version line — compat/pre-140 → core 330 rewrite -------------
     std::size_t versionStart = std::string::npos;
