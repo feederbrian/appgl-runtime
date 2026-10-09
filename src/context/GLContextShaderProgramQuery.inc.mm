@@ -566,6 +566,14 @@ bool GLContext::bindAttribLocation(GLuint program, GLuint index, const GLchar* n
         pushError(GL_INVALID_VALUE);
         return false;
     }
+    // GL 4.6 section 11.1.1: an index greater than or equal to
+    // MAX_VERTEX_ATTRIBS is an INVALID_VALUE error. Like every command that
+    // generates an error (section 2.3.1), the call then has no effect: a
+    // binding the name had before stays.
+    if (index >= static_cast<GLuint>(impl_->objects->maxVertexAttribs())) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
     if (std::strncmp(name, "gl_", 3) == 0) {
         pushError(GL_INVALID_OPERATION);
         return false;
