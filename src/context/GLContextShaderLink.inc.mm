@@ -8282,25 +8282,68 @@ bool GLContext::linkProgram(GLuint program) {
             };
             const CompatShaderRewriteResult legacyVertexView =
                 rewriteCompatShader(src, GL_VERTEX_SHADER);
-            if (legacyVertexView.legacy.attrSecondaryColor) {
-                // The compat rewrite has already reflected its backend
-                // location-4 input as `appgl_SecondaryColor`. Retag that
-                // entry in place for the GL-facing active-attribute view;
-                // appending a second synthetic entry would double
-                // GL_ACTIVE_ATTRIBUTES and leak the internal name. Keep the
-                // backend location on the attribute record for vertex
-                // binding, while conventionalBuiltin makes
-                // glGetAttribLocation("gl_SecondaryColor") return -1.
+            // GL 2.1 section 2.15.3 (GL 4.6 compatibility section 11.1.1
+            // likewise): the conventional attributes a vertex shader reads
+            // (gl_Vertex, gl_Color, ...) are active attributes and program
+            // inputs under their own gl_* names, and GetAttribLocation
+            // returns -1 for them. The compatibility rewrite declares each
+            // one it bridges as an input of its own at a fixed backend
+            // location, and the scan of the rewritten source records that
+            // input under its internal name. Retag the entry in place:
+            // appending a second entry would double GL_ACTIVE_ATTRIBUTES and
+            // leak the internal name. The record keeps the backend location
+            // for vertex binding, and conventionalBuiltin makes
+            // GetAttribLocation return -1.
+            struct ConventionalAttribute {
+                bool used;
+                std::string internalName;
+                const char* glName;
+                GLenum type;
+                GLint backendLocation;
+            };
+            std::vector<ConventionalAttribute> conventionalAttributes = {
+                {legacyVertexView.legacy.attrVertex, "appgl_Vertex",
+                 "gl_Vertex", GL_FLOAT_VEC4, 0},
+                {legacyVertexView.legacy.attrNormal, "appgl_Normal",
+                 "gl_Normal", GL_FLOAT_VEC3, 2},
+                {legacyVertexView.legacy.attrColor, "appgl_Color",
+                 "gl_Color", GL_FLOAT_VEC4, 3},
+                {legacyVertexView.legacy.attrSecondaryColor,
+                 "appgl_SecondaryColor", "gl_SecondaryColor",
+                 GL_FLOAT_VEC4, 4},
+                {legacyVertexView.legacy.attrFogCoord, "appgl_FogCoord",
+                 "gl_FogCoord", GL_FLOAT, 5},
+            };
+            static const char* const kMultiTexCoordNames[8] = {
+                "gl_MultiTexCoord0", "gl_MultiTexCoord1",
+                "gl_MultiTexCoord2", "gl_MultiTexCoord3",
+                "gl_MultiTexCoord4", "gl_MultiTexCoord5",
+                "gl_MultiTexCoord6", "gl_MultiTexCoord7"};
+            for (unsigned int unit = 0; unit < 8; ++unit) {
+                conventionalAttributes.push_back(
+                    {legacyVertexView.legacy.attrMultiTexCoord[unit],
+                     std::string("appgl_") + (kMultiTexCoordNames[unit] + 3),
+                     kMultiTexCoordNames[unit], GL_FLOAT_VEC4,
+                     static_cast<GLint>(8 + unit)});
+            }
+            for (const ConventionalAttribute& conventional :
+                 conventionalAttributes) {
+                if (!conventional.used) {
+                    continue;
+                }
+                const std::string& internalName = conventional.internalName;
+                const std::string reflectedName = "_" + internalName;
+                const std::string glName = conventional.glName;
                 bool exposedAttribute = false;
                 for (auto& attrib : programObject->attributes) {
-                    if (attrib.name != "appgl_SecondaryColor" &&
-                        attrib.name != "_appgl_SecondaryColor" &&
-                        attrib.name != "gl_SecondaryColor") {
+                    if (attrib.name != internalName &&
+                        attrib.name != reflectedName &&
+                        attrib.name != glName) {
                         continue;
                     }
-                    attrib.name = "gl_SecondaryColor";
-                    attrib.type = GL_FLOAT_VEC4;
-                    attrib.location = 4;
+                    attrib.name = glName;
+                    attrib.type = conventional.type;
+                    attrib.location = conventional.backendLocation;
                     attrib.locationExplicit = true;
                     attrib.conventionalBuiltin = true;
                     exposedAttribute = true;
@@ -8308,18 +8351,19 @@ bool GLContext::linkProgram(GLuint program) {
                 }
                 if (!exposedAttribute) {
                     addActiveBuiltInAttribute(
-                        "gl_SecondaryColor", GL_FLOAT_VEC4, 4, true);
+                        glName, conventional.type,
+                        conventional.backendLocation, true);
                 }
 
                 bool exposedResource = false;
                 for (auto& input : programObject->resourceInputs) {
-                    if (input.name != "appgl_SecondaryColor" &&
-                        input.name != "_appgl_SecondaryColor" &&
-                        input.name != "gl_SecondaryColor") {
+                    if (input.name != internalName &&
+                        input.name != reflectedName &&
+                        input.name != glName) {
                         continue;
                     }
-                    input.name = "gl_SecondaryColor";
-                    input.type = GL_FLOAT_VEC4;
+                    input.name = glName;
+                    input.type = conventional.type;
                     input.location = -1;
                     input.arraySize = 1;
                     input.isArray = false;
@@ -8328,9 +8372,8 @@ bool GLContext::linkProgram(GLuint program) {
                     break;
                 }
                 if (!exposedResource) {
-                    addBuiltIn(programObject->resourceInputs,
-                        "gl_SecondaryColor", GL_FLOAT_VEC4,
-                        0x01 /*vertex*/);
+                    addBuiltIn(programObject->resourceInputs, glName,
+                               conventional.type, 0x01 /*vertex*/);
                 }
             }
             if (usesVertexBuiltIn("gl_VertexID")) {
