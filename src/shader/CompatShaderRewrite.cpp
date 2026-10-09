@@ -1044,7 +1044,7 @@ static const GpuShader4ShadowWrapper kShaderTextureLodShadowWrappers[] = {
         "    return vec4(vec3(textureLod(s, p, lod)), 1.0);\n"
         "}\n",
         nullptr,
-        false,
+        true,
     },
     {
         "shadow1DProjLod",
@@ -1053,7 +1053,7 @@ static const GpuShader4ShadowWrapper kShaderTextureLodShadowWrappers[] = {
         "    return vec4(vec3(textureProjLod(s, p, lod)), 1.0);\n"
         "}\n",
         nullptr,
-        false,
+        true,
     },
     {
         "shadow2DLod",
@@ -1062,7 +1062,7 @@ static const GpuShader4ShadowWrapper kShaderTextureLodShadowWrappers[] = {
         "    return vec4(vec3(textureLod(s, p, lod)), 1.0);\n"
         "}\n",
         nullptr,
-        false,
+        true,
     },
     {
         "shadow2DProjLod",
@@ -1071,7 +1071,7 @@ static const GpuShader4ShadowWrapper kShaderTextureLodShadowWrappers[] = {
         "    return vec4(vec3(textureProjLod(s, p, lod)), 1.0);\n"
         "}\n",
         nullptr,
-        false,
+        true,
     },
     {
         "shadow1DGradARB",
@@ -5904,6 +5904,31 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                                               alias.legacyName,
                                               alias.coreName) ||
                 didGpuShader4TextureAliasFixup;
+        }
+    }
+    // shadow1DLod, shadow2DLod and their Proj forms are also the language's
+    // own lookups (GLSL 1.10 section 8.7, in vertex shaders; in every stage
+    // from 1.30, deprecated, and in the compatibility profile; the
+    // declared-version check refuses them in a fragment shader below 1.30
+    // without an extension that allows them there), so the legacy view
+    // renames them through the same helpers without the directive.
+    if (!hasShaderTextureLodDirective && !hasGpuShader4Directive &&
+        (result.wasCompatProfile || legacy.upgradedVersion ||
+         versionEol == std::string::npos) &&
+        result.source.find("shadow") != std::string::npos) {
+        for (const auto& wrapper : kShaderTextureLodShadowWrappers) {
+            if (!wrapper.coreLegacyWithoutGpuShader4 ||
+                !containsIdentifier(result.source, wrapper.legacyName)) {
+                continue;
+            }
+            const bool inCode = replaceCodeIdentifier(
+                result.source, wrapper.legacyName, wrapper.helperName);
+            const bool inMacro = replaceDefineBodyIdentifier(
+                result.source, wrapper.legacyName, wrapper.helperName);
+            if (inCode || inMacro) {
+                gpuShader4ShadowPreamble.append(wrapper.commonSource);
+                didGpuShader4ShadowFixup = true;
+            }
         }
     }
     if (hasShaderTextureLodDirective) {
