@@ -1104,6 +1104,32 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
                 interpolationOnVarying(q);
             }
         }
+        // D5: under GL_EXT_gpu_shader4, "The flat keyword cannot be used
+        // together with either the noperspective or centroid keywords to
+        // further qualify a single varying variable" (its change to GLSL
+        // 1.10 section 4.3.6). The runtime rewrites a global `varying` to
+        // `in` or `out` before the front end runs, and from GLSL 1.30 on
+        // `flat centroid in` is legal there. Read where D2 reads; without the
+        // extension D2 refuses `flat` on a `varying` already.
+        if (V <= 140 && t == "varying" && global && j < firstIncludeToken &&
+            extsAt(j).count(kExtGpuShader4)) {
+            bool flat = false;
+            bool centroidOrNoperspective = false;
+            auto note = [&](const std::string& w) {
+                flat = flat || w == "flat";
+                centroidOrNoperspective =
+                    centroidOrNoperspective || w == "centroid" || w == "noperspective";
+            };
+            for (std::size_t q = j; q > 0 && toks[q - 1].kind == TokKind::Ident &&
+                                    isVaryingQualifierWord(toks[q - 1].text); --q) {
+                note(toks[q - 1].text);
+            }
+            for (std::size_t q = j + 1; q < n && toks[q].kind == TokKind::Ident &&
+                                        isVaryingQualifierWord(toks[q].text); ++q) {
+                note(toks[q].text);
+            }
+            if (flat && centroidOrNoperspective) hit("D5-flat-centroid-noperspective", j);
+        }
         // D4: in a fragment shader `varying out` declares an output only
         // under GL_EXT_gpu_shader4 (its changes to GLSL 1.10 sections 4.3 and
         // 4.3.6); no version of the language has the form otherwise. The
@@ -1617,6 +1643,7 @@ std::string glslDeclaredVersionDiagnostic(std::string_view source, GlslDeclaredV
         {"A16-fs-lod-<130", "texture*Lod in a fragment shader requires GLSL 1.30, GL_ARB_shader_texture_lod or GL_EXT_gpu_shader4"},
         {"A17-reserved-130", "reserved for future use in GLSL 1.30"},
         {"D3-texcoord-variable-index", "a non-constant index into gl_TexCoord requires a sized redeclaration of gl_TexCoord before it"},
+        {"D5-flat-centroid-noperspective", "'flat' cannot qualify a varying together with 'centroid' or 'noperspective' (GL_EXT_gpu_shader4)"},
         {"B1-array-syntax-110", "array type syntax requires GLSL 1.20"},
         {"B2-length-110", "'.length()' requires GLSL 1.20"},
         {"B3-outparam-array-110", "array 'out'/'inout' parameters require GLSL 1.20"},
