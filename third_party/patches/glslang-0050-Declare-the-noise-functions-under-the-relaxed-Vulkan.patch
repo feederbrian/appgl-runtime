@@ -1,0 +1,126 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 9 Oct 2026 08:17:06 -0700
+Subject: [PATCH 50/50] Declare the noise functions under the relaxed Vulkan
+ rules
+
+noise1, noise2, noise3 and noise4 are built-in functions of every
+desktop GLSL version. GLSL 4.40 deprecated them without removing
+them; they are "defined to return the value 0.0 or a vector whose
+components are all 0.0". Only GLSL written for SPIR-V lacks them:
+"When generating SPIR-V the noise functions are not declared and may
+not be used."
+
+A GL implementation that compiles OpenGL shaders under the relaxed
+Vulkan rules generates SPIR-V from them, but the shaders are not
+written for SPIR-V: the version each one declares has the noise
+functions. The front end declared them only when no SPIR-V was
+generated, so a desktop shader that called one failed with "no
+matching overloaded function found", at any version and in any
+stage.
+
+They are now declared for desktop shaders under the relaxed rules,
+and the SPIR-V back end gives each call 0.0, or a vector of 0.0, as
+an OpConstant or an OpConstantComposite. The argument is still
+evaluated, so a side effect in it happens. The front end keeps the
+call as an operation, so it is still not a constant expression: a
+const initializer below GLSL 4.20, a global const initializer or an
+array size that uses one is refused.
+
+A shader that declares its own function or global variable of one of
+these names keeps it. Its own function hides the built-in functions
+of that name, as the built-in functions are in a scope outside the
+global scope, so it is not checked against them as a second
+declaration: its return type and parameter qualifiers may differ.
+Such a shader compiled when the functions were not declared, and it
+keeps compiling. The front end still refuses a redeclaration of any
+other built-in function with another return type.
+
+The strict Vulkan rules, OpenGL SPIR-V generation and ES shaders are
+unchanged: the functions stay undeclared there. Below GLSL 4.40 the
+language describes noise with a random appearance and a range of
+values; the value given is 0.0 at every version, the one GLSL 4.40
+and later define.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ SPIRV/GlslangToSpv.cpp                     | 13 +++++++++++++
+ glslang/MachineIndependent/Initialize.cpp  |  6 +++++-
+ glslang/MachineIndependent/ParseHelper.cpp | 11 +++++++++--
+ 3 files changed, 27 insertions(+), 3 deletions(-)
+
+diff --git a/SPIRV/GlslangToSpv.cpp b/SPIRV/GlslangToSpv.cpp
+index 91126b9..33d1131 100644
+--- a/SPIRV/GlslangToSpv.cpp
++++ b/SPIRV/GlslangToSpv.cpp
+@@ -3126,6 +3126,19 @@ bool TGlslangToSpvTraverser::visitUnary(glslang::TVisit /* visit */, glslang::TI
+         builder.setAccessChainRValue(result);
+         return false;
+ 
++    case glslang::EOpNoise:
++        {
++            // [appgl-local] noise1, noise2, noise3 and noise4, declared for OpenGL shaders under the relaxed Vulkan
++            // rules: "defined to return the value 0.0 or a vector whose components are all 0.0" (GLSL 4.40 and
++            // later). The argument was evaluated above, so a side effect in it still happens.
++            const spv::Id typeId = convertGlslangToSpvType(node->getType());
++            const int vectorSize = builder.isVectorType(typeId) ? builder.getNumTypeComponents(typeId) : 0;
++            result = makeSmearedConstant(builder.makeFloatConstant(0.0F), vectorSize);
++            builder.clearAccessChain();
++            builder.setAccessChainRValue(result);
++        }
++        return false;
++
+     default:
+         logger->missingFunctionality("unknown glslang unary");
+         return true;  // pick up operand as placeholder result
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index 0039c20..e8fde59 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -1900,7 +1900,11 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+     //
+     // Noise functions.
+     //
+-    if (spvVersion.spv == 0 && profile != EEsProfile) {
++    // [appgl-local] A desktop shader compiled under the relaxed Vulkan rules is an OpenGL shader: the GLSL version
++    // it declares has the noise functions (deprecated from 4.40, not removed), whatever code is generated from it.
++    // Only GLSL written for SPIR-V lacks them. They are declared for it as without SPIR-V; the SPIR-V back end
++    // gives each call the value GLSL 4.40 and later define, 0.0 or a vector whose components are all 0.0.
++    if ((spvVersion.spv == 0 || spvVersion.vulkanRelaxed) && profile != EEsProfile) {
+         commonBuiltins.append(
+             "float noise1(float x);"
+             "float noise1(vec2  x);"
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 0eb1435..79a0f53 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -1248,9 +1248,16 @@ TFunction* TParseContext::handleFunctionDeclarator(const TSourceLoc& loc, TFunct
+             error(loc, "overloaded functions must have the same qualifiers", function.getName().c_str(),
+                   "spirv_instruction");
+         }
++        // [appgl-local] A desktop shader's own function with a noise function's parameter list hides the built-in noise
++        // functions (the built-in functions are in a scope outside the global scope, GLSL 1.20 and later): it is not a
++        // second declaration of the built-in one, so its return type and parameter qualifiers are its own. The noise
++        // functions were not declared under the relaxed Vulkan rules before, so such a shader compiled; it keeps
++        // compiling. Every other built-in function keeps the checks below.
++        const bool hidesBuiltInNoise = builtIn && ! isEsProfile() && prevDec->getBuiltInOp() == EOpNoise;
+         bool parameterTypesDiffer = false;
+         for (int i = 0; i < prevDec->getParamCount(); ++i) {
+-            if ((*prevDec)[i].type->getQualifier().storage != function[i].type->getQualifier().storage)
++            if (! hidesBuiltInNoise &&
++                (*prevDec)[i].type->getQualifier().storage != function[i].type->getQualifier().storage)
+                 error(loc, "overloaded functions must have the same parameter storage qualifiers for argument", function[i].type->getStorageQualifierString(), "%d", i+1);
+ 
+             // APPGL: AppGL parses desktop GLSL with the Vulkan client environment
+@@ -1275,7 +1282,7 @@ TFunction* TParseContext::handleFunctionDeclarator(const TSourceLoc& loc, TFunct
+             if (*(*prevDec)[i].type != *function[i].type)
+                 parameterTypesDiffer = true;
+         }
+-        if (!parameterTypesDiffer && prevDec->getType() != function.getType())
++        if (!parameterTypesDiffer && prevDec->getType() != function.getType() && ! hidesBuiltInNoise)
+             error(loc, "overloaded functions must have the same return type", function.getName().c_str(), "");
+     }
+ 
+-- 
+2.50.1 (Apple Git-155)
+
