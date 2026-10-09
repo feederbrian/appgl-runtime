@@ -43239,6 +43239,28 @@ void* GLContext::Impl::resolveImageMetalTextureImpl(GLTextureObject* texObj,
         }
         return nullptr;
     }
+    // Metal views a texture's storage in another pixel format only when both
+    // are color formats of the same size per pixel, and ends the process for
+    // any other pair instead of returning nil. A valid image unit's format
+    // has the texel size of the texture's internal format (GL 4.6 table
+    // 8.27); a storage format of another size, or one without a plain size
+    // per pixel such as a compressed format, gets no view, and the unit is
+    // bound as one with no texture.
+    if (imagePixelFormat != baseTex.pixelFormat) {
+        const int storageTexelBytes =
+            nativeFormatInfo(baseTex.pixelFormat).bytesPerPixel;
+        if (storageTexelBytes <= 0 ||
+            storageTexelBytes != nativeFormatInfo(imagePixelFormat).bytesPerPixel) {
+            if (trace) {
+                std::fprintf(stderr,
+                    "[IMG-VIEW] tex=%u level=%d fmt=0x%X base-pf=%lu view-pf=%lu skip=view-texel-size\n",
+                    texName, level, imageFormat,
+                    static_cast<unsigned long>(baseTex.pixelFormat),
+                    static_cast<unsigned long>(imagePixelFormat));
+            }
+            return nullptr;
+        }
+    }
     if (cachedView != nullptr) {
         releaseRetainedMetalObject(cachedView);
         cachedView = nullptr;
