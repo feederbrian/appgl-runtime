@@ -49,9 +49,14 @@ bool GLContext::getShaderiv(GLuint shader, GLenum pname, GLint* params) {
         case GL_INFO_LOG_LENGTH:
             *params = static_cast<GLint>(object->compileLog.size() + (object->compileLog.empty() ? 0 : 1));
             return true;
-        case GL_SHADER_SOURCE_LENGTH:
-            *params = static_cast<GLint>(object->source.size() + (object->source.empty() ? 0 : 1));
+        case GL_SHADER_SOURCE_LENGTH: {
+            // The strings passed to ShaderSource, also while a compile has
+            // not taken them yet (GL 4.6 section 7.14).
+            const std::string& text =
+                object->hasPendingSource ? object->pendingSource : object->source;
+            *params = static_cast<GLint>(text.size() + (text.empty() ? 0 : 1));
             return true;
+        }
         case 0x91B1:   // GL_COMPLETION_STATUS_KHR / _ARB
             // Our compile path is synchronous — every compile finishes
             // before glCompileShader returns, so completion is always
@@ -90,7 +95,10 @@ bool GLContext::getShaderSource(GLuint shader, GLsizei bufSize, GLsizei* length,
         pushError(GL_INVALID_VALUE);
         return false;
     }
-    copyStringToBuffer(object->source, bufSize, length, source);
+    // GL 4.6 section 7.14: the concatenation of the strings passed to
+    // ShaderSource, also while a compile has not taken them yet.
+    copyStringToBuffer(object->hasPendingSource ? object->pendingSource : object->source,
+                       bufSize, length, source);
     return true;
 }
 

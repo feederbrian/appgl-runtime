@@ -10503,7 +10503,11 @@ void APIENTRY glShaderBinary(GLsizei count, const GLuint* shaders, GLenum binary
         // `glSpecializeShader` validates the entry point and, if any,
         // applies specialization constants.
         obj->spirv.assign(words, words + wordCount);
+        // ARB_gl_spirv: "any existing source string (specified by
+        // ShaderSource) is removed", a pending one too.
         obj->source.clear();
+        obj->pendingSource.clear();
+        obj->hasPendingSource = false;
         obj->compiled = false;
         obj->compileLog.clear();
         obj->isSpirvBinary = true;

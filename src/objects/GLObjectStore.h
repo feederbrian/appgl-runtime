@@ -899,7 +899,21 @@ struct GLShaderDeclaration {
 
 struct GLShaderObject {
     GLenum stage = 0;
+    // The source text the compile and every link-time pass read. GL 4.6
+    // section 7.1: "Changing the source code of a shader object with
+    // ShaderSource does not change its compile status or the compiled shader
+    // code." Once a compile has succeeded, a ShaderSource keeps its text in
+    // pendingSource instead, and this text, the compile status, the info log
+    // and the compile's results stay until the next CompileShader compiles
+    // the pending text.
     std::string source;
+    // Text a ShaderSource loaded after a successful compile, which the next
+    // CompileShader compiles (hasPendingSource tells an empty text from
+    // none). GetShaderSource and SHADER_SOURCE_LENGTH report it while it is
+    // pending: they answer with the strings passed to ShaderSource (section
+    // 7.14).
+    std::string pendingSource;
+    bool hasPendingSource = false;
     // ARB_shading_language_include: the search points of the last
     // CompileShaderIncludeARB (empty after CompileShader); the link-time
     // re-parse of this source resolves #include with them.

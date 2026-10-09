@@ -42901,8 +42901,8 @@ GLContext::MetalResourceInventory GLContext::metalResourceInventory() const {
         addSampler(sampler.metalRectangleSampler);
     });
     store->shaders().forEach([&](GLuint shaderName, GLShaderObject& shader) {
-        const auto sourceBytes =
-            static_cast<std::uint64_t>(shader.source.size());
+        const auto sourceBytes = static_cast<std::uint64_t>(
+            shader.source.size() + shader.pendingSource.size());
         if (sourceBytes != 0) {
             inventory.hostCaches.shaderSourceBytes += sourceBytes;
             addHostCacheBytes(sourceBytes);

@@ -93,7 +93,21 @@ bool GLContext::shaderSource(GLuint shader, GLsizei count, const GLchar* const* 
             concatenated.append(strings[i]);
         }
     }
+    // GL 4.6 section 7.1: "Changing the source code of a shader object with
+    // ShaderSource does not change its compile status or the compiled shader
+    // code." After a successful compile the new text waits for the next
+    // CompileShader, and a link before then links the code compiled before
+    // it. A shader not compiled, or associated with a SPIR-V module (the
+    // same section: ShaderSource breaks that association), takes the text at
+    // once and keeps no compile state.
+    if (object->compiled && !object->isSpirvBinary) {
+        object->pendingSource = std::move(concatenated);
+        object->hasPendingSource = true;
+        return true;
+    }
     object->source = std::move(concatenated);
+    object->pendingSource.clear();
+    object->hasPendingSource = false;
     object->compiled = false;
     object->compileLog.clear();
     object->declaredUniforms.clear();
@@ -128,6 +142,14 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
     if (object->isSpirvBinary) {
         pushError(GL_INVALID_OPERATION);
         return false;
+    }
+
+    // Text a ShaderSource loaded after the previous successful compile is
+    // the text this compile compiles (GL 4.6 section 7.1).
+    if (object->hasPendingSource) {
+        object->source = std::move(object->pendingSource);
+        object->pendingSource.clear();
+        object->hasPendingSource = false;
     }
 
     // Clear any prior compile state so a re-compile of the same shader ID
