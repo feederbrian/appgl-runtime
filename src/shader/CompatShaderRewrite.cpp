@@ -1675,6 +1675,41 @@ bool effectiveArbCompatibilityEnabled(const std::string& source) {
     return enabled;
 }
 
+// The state an extension is left in by the source's #extension directives,
+// read as effectiveArbCompatibilityEnabled above reads GL_ARB_compatibility:
+// in order, enable, require and warn turn it on, disable turns it off, and
+// `all : disable` turns every extension off (GLSL 1.10 section 3.3).
+// Directives in comments and strings do not count. `enabledByDefault` is the
+// state before the first directive.
+bool effectiveExtensionEnabled(const std::string& source,
+                               std::string_view name,
+                               bool enabledByDefault) {
+    const std::string masked = maskCommentsAndStrings(source);
+    bool enabled = enabledByDefault;
+    std::size_t lineStart = 0;
+    while (lineStart < masked.size()) {
+        const std::size_t newline = masked.find('\n', lineStart);
+        const std::size_t lineEnd =
+            newline == std::string::npos ? masked.size() : newline;
+        std::string_view extension;
+        std::string_view behavior;
+        if (parseExtensionDirective(
+                std::string_view(masked).substr(
+                    lineStart, lineEnd - lineStart),
+                extension, behavior)) {
+            if (extension == "all" && behavior == "disable") {
+                enabled = false;
+            } else if (extension == name) {
+                enabled = behavior == "enable" || behavior == "require" ||
+                          behavior == "warn";
+            }
+        }
+        if (newline == std::string::npos) break;
+        lineStart = newline + 1;
+    }
+    return enabled;
+}
+
 // The conventional primary/secondary color built-ins have a narrower
 // language gate than several older compatibility shims in this file. Bare
 // GLSL 1.40+ only regains them through an effective GL_ARB_compatibility
@@ -3403,6 +3438,148 @@ bool replaceGeometryShader4VaryingStorage(std::string& source) {
     return changed;
 }
 
+// On a #define line, the offset where the replacement text starts (after
+// the macro name and a function-like macro's parameter list); npos on any
+// other line. `masked` is comment- and string-masked text.
+std::size_t defineReplacementStart(const std::string& masked,
+                                   std::size_t pos) {
+    std::size_t i = masked.rfind('\n', pos);
+    i = (i == std::string::npos) ? 0 : i + 1;
+    while (i < masked.size() &&
+           (masked[i] == ' ' || masked[i] == '\t' || masked[i] == '\r')) {
+        ++i;
+    }
+    if (i >= masked.size() || masked[i] != '#') {
+        return std::string::npos;
+    }
+    ++i;
+    while (i < masked.size() && (masked[i] == ' ' || masked[i] == '\t')) {
+        ++i;
+    }
+    if (!sourceHasWordAt(masked, i, "define")) {
+        return std::string::npos;
+    }
+    i += sizeof("define") - 1;
+    while (i < masked.size() && (masked[i] == ' ' || masked[i] == '\t')) {
+        ++i;
+    }
+    while (i < masked.size() && isIdentChar(masked[i])) {
+        ++i;
+    }
+    if (i < masked.size() && masked[i] == '(') {
+        while (i < masked.size() && masked[i] != ')' && masked[i] != '\n') {
+            ++i;
+        }
+        if (i < masked.size() && masked[i] == ')') {
+            ++i;
+        }
+    }
+    return i;
+}
+
+// GL_EXT_gpu_shader4 (its changes to GLSL 1.10 sections 4.3 and 4.3.6): a
+// fragment shader declares an output with `varying out`. The global
+// `varying` -> `in` rewrite would make the pair `in out`; blank the
+// `varying` of each pair first (same length, so offsets and line numbers
+// hold). Only at global scope, like that rewrite, in code and in #define
+// replacement text, never a macro's own name; on a directive line the pair
+// must sit on that line.
+bool blankVaryingBeforeOut(std::string& source) {
+    const std::string masked = maskCommentsAndStrings(source);
+    constexpr std::size_t kVaryingLen = sizeof("varying") - 1;
+    bool changed = false;
+    int depth = 0;
+    std::size_t pos = 0;
+    while (pos < masked.size()) {
+        const char c = masked[pos];
+        if (c == '{') {
+            ++depth;
+        } else if (c == '}') {
+            if (depth > 0) {
+                --depth;
+            }
+        } else if (depth == 0 && sourceHasWordAt(masked, pos, "varying")) {
+            bool usable = true;
+            std::size_t limit = masked.size();
+            if (isPreprocessorDirectiveLine(masked, pos)) {
+                const std::size_t body = defineReplacementStart(masked, pos);
+                usable = body != std::string::npos && pos >= body;
+                const std::size_t eol = masked.find('\n', pos);
+                limit = eol == std::string::npos ? masked.size() : eol;
+            }
+            std::size_t next = pos + kVaryingLen;
+            while (next < limit &&
+                   std::isspace(static_cast<unsigned char>(masked[next]))) {
+                ++next;
+            }
+            if (usable && next < limit &&
+                sourceHasWordAt(masked, next, "out")) {
+                source.replace(pos, kVaryingLen, kVaryingLen, ' ');
+                changed = true;
+            }
+            pos += kVaryingLen;
+            continue;
+        }
+        ++pos;
+    }
+    return changed;
+}
+
+// GL_EXT_gpu_shader4 lets `centroid` and `noperspective` stand in either
+// order before `varying` (its change to GLSL 1.10 section 4.3.6). The
+// front end compiles the source at a later version, where the
+// interpolation qualifier must precede `centroid in` / `centroid out` (GLSL
+// 1.30 and 1.40 sections 4.3 and 4.7; any order only from 4.20). Swap the
+// two words of a global `centroid noperspective varying` in code: the same
+// length, the text between them kept.
+bool putNoperspectiveBeforeCentroid(std::string& source) {
+    const std::string masked = maskCommentsAndStrings(source);
+    constexpr std::size_t kCentroidLen = sizeof("centroid") - 1;
+    constexpr std::size_t kNoperspectiveLen = sizeof("noperspective") - 1;
+    bool changed = false;
+    int depth = 0;
+    for (std::size_t pos = 0; pos < masked.size(); ++pos) {
+        const char c = masked[pos];
+        if (c == '{') {
+            ++depth;
+            continue;
+        }
+        if (c == '}') {
+            if (depth > 0) {
+                --depth;
+            }
+            continue;
+        }
+        if (depth != 0 || !sourceHasWordAt(masked, pos, "centroid") ||
+            isPreprocessorDirectiveLine(masked, pos)) {
+            continue;
+        }
+        std::size_t second = pos + kCentroidLen;
+        while (second < masked.size() &&
+               std::isspace(static_cast<unsigned char>(masked[second]))) {
+            ++second;
+        }
+        if (!sourceHasWordAt(masked, second, "noperspective")) {
+            continue;
+        }
+        std::size_t third = second + kNoperspectiveLen;
+        while (third < masked.size() &&
+               std::isspace(static_cast<unsigned char>(masked[third]))) {
+            ++third;
+        }
+        if (!sourceHasWordAt(masked, third, "varying")) {
+            continue;
+        }
+        const std::string between =
+            source.substr(pos + kCentroidLen, second - pos - kCentroidLen);
+        source.replace(pos, second + kNoperspectiveLen - pos,
+                       std::string("noperspective") + between + "centroid");
+        changed = true;
+        pos = second + kNoperspectiveLen - 1;
+    }
+    return changed;
+}
+
 bool findGlobalStorageDeclaration(const std::string& clean,
                                   std::size_t identifierPos,
                                   std::size_t& statementStart,
@@ -4687,6 +4864,12 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         isGeometry && !isArbGeometryShader4LinkView;
     const bool hasGpuShader4Directive =
         result.source.find("GL_EXT_gpu_shader4") != std::string::npos;
+    // GL_EXT_gpu_shader4 as the source's own #extension directives leave it,
+    // read on the text as handed over: step 2b below turns the directive
+    // into a comment, since the front end does not know the name.
+    const bool gpuShader4Enabled =
+        effectiveExtensionEnabled(std::string(source), "GL_EXT_gpu_shader4",
+                                  false);
     // The directive scan, not a substring test: a source that must fail to
     // compile can still spell the extension's name in a comment.
     const bool hasShaderTextureLodDirective =
@@ -5700,9 +5883,10 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     // front end sees the promoted version and refuses them as names. A
     // 1.10 source (declared, or by default) that names either keeps its
     // meaning under a private spelling. GL_EXT_gpu_shader4 makes
-    // `centroid` a qualifier at 1.10, so a source enabling it is left
-    // alone, and preprocessor lines (`#pragma STDGL invariant(all)`) are
-    // never touched.
+    // `centroid` a keyword at 1.10 and leaves `invariant` a name, so a
+    // source that enables it keeps `centroid` (its directive is read on the
+    // text as handed over: step 2b has turned it into a comment).
+    // Preprocessor lines (`#pragma STDGL invariant(all)`) are never touched.
     bool didLegacyIdentifierFixup = false;
     {
         const std::string declaredSource(source.begin(), source.end());
@@ -5718,9 +5902,11 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             declaredVersion = parseVersionNumber(versionLine);
             esProfile = containsIdentifier(versionLine, "es");
         }
-        if (declaredVersion == 110 && !esProfile &&
-            !hasExtensionDirective(result.source, "GL_EXT_gpu_shader4")) {
+        if (declaredVersion == 110 && !esProfile) {
             for (const char* word : {"centroid", "invariant"}) {
+                if (gpuShader4Enabled && std::strcmp(word, "centroid") == 0) {
+                    continue;
+                }
                 if (containsIdentifier(result.source, word)) {
                     didLegacyIdentifierFixup =
                         replaceCodeIdentifier(result.source, word,
@@ -5922,11 +6108,20 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     if (legacy.hadVarying) {
         // Only at global scope: a `varying` on an interface block member is
         // not allowed, and stays for the front end to refuse.
+        if (gpuShader4Enabled &&
+            (isVertex || isStandardGeometryStage || isFragment)) {
+            putNoperspectiveBeforeCentroid(result.source);
+        }
         if (isVertex || isStandardGeometryStage) {
             // A geometry stage's bare `varying` is an output, as in the
             // vertex stage.
             replaceIdentifierAtGlobalScope(result.source, "varying", "out");
         } else if (isFragment) {
+            // GL_EXT_gpu_shader4's `varying out` is an output: only its
+            // `out` is left for the front end.
+            if (gpuShader4Enabled) {
+                blankVaryingBeforeOut(result.source);
+            }
             replaceIdentifierAtGlobalScope(result.source, "varying", "in");
         }
     }
