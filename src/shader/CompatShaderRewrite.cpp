@@ -2660,6 +2660,125 @@ void rewriteLightSourceSubscripts(std::string& src) {
     }
 }
 
+// GLSL 1.10 section 7.5 (and the compatibility profiles after it):
+// gl_LightSource is a uniform array of gl_LightSourceParameters, so an
+// element may also be used whole -- passed to a function, assigned to a
+// variable of the structure type, compared. True when `source` (comments
+// masked) uses an element without selecting a member: `gl_LightSource[<expr>]`
+// not followed by `.`.
+bool containsLightSourceElementUse(std::string_view source) {
+    std::size_t pos = 0;
+    while ((pos = source.find("gl_LightSource", pos)) !=
+           std::string_view::npos) {
+        const std::size_t found = pos;
+        ++pos;
+        if (found > 0 && isIdentChar(source[found - 1])) {
+            continue;
+        }
+        std::size_t j = found + 14;  // length of "gl_LightSource"
+        while (j < source.size() &&
+               std::isspace(static_cast<unsigned char>(source[j]))) {
+            ++j;
+        }
+        if (j >= source.size() || source[j] != '[') {
+            continue;
+        }
+        int depth = 1;
+        ++j;
+        while (j < source.size() && depth > 0) {
+            if (source[j] == '[') {
+                ++depth;
+            } else if (source[j] == ']') {
+                --depth;
+            }
+            ++j;
+        }
+        if (depth != 0) {
+            return false;
+        }
+        while (j < source.size() &&
+               std::isspace(static_cast<unsigned char>(source[j]))) {
+            ++j;
+        }
+        if (j >= source.size() || source[j] != '.') {
+            return true;
+        }
+    }
+    return false;
+}
+
+// Rewrites each whole-element use `gl_LightSource[<expr>]` (not followed by
+// `.`: member selections were rewritten before this runs) to
+// `appgl_LightSourceElement(<expr>)`, the preamble function that assembles
+// the structure from the per-member uniform arrays. The subscript is copied
+// byte for byte and evaluated once.
+void rewriteLightSourceElements(std::string& src) {
+    std::size_t pos = 0;
+    while ((pos = src.find("gl_LightSource", pos)) != std::string::npos) {
+        const std::size_t found = pos;
+        ++pos;
+        if (found > 0 && isIdentChar(src[found - 1])) {
+            continue;
+        }
+        std::size_t j = found + 14;  // length of "gl_LightSource"
+        while (j < src.size() &&
+               std::isspace(static_cast<unsigned char>(src[j]))) {
+            ++j;
+        }
+        if (j >= src.size() || src[j] != '[') {
+            continue;
+        }
+        const std::size_t open = j;
+        int depth = 1;
+        ++j;
+        while (j < src.size() && depth > 0) {
+            if (src[j] == '[') {
+                ++depth;
+            } else if (src[j] == ']') {
+                --depth;
+            }
+            ++j;
+        }
+        if (depth != 0) {
+            return;
+        }
+        const std::size_t close = j;  // just past the matching `]`
+        std::size_t k = close;
+        while (k < src.size() &&
+               std::isspace(static_cast<unsigned char>(src[k]))) {
+            ++k;
+        }
+        if (k < src.size() && src[k] == '.') {
+            continue;
+        }
+        std::string replacement = "appgl_LightSourceElement(";
+        replacement.append(src, open + 1, close - 1 - (open + 1));
+        replacement.push_back(')');
+        src.replace(found, close - found, replacement);
+        pos = found + replacement.size();
+    }
+}
+
+// The structure gl_LightSource[i] names, assembled from the per-member
+// uniform arrays of the light-source bridge (the structure type and every
+// array are declared before it in the preamble). An unsigned index is
+// converted.
+constexpr const char* kLightSourceElementFunctions =
+    "gl_LightSourceParameters appgl_LightSourceElement(int i) {\n"
+    "    return gl_LightSourceParameters(appgl_LightSourceAmbient[i],\n"
+    "        appgl_LightSourceDiffuse[i], appgl_LightSourceSpecular[i],\n"
+    "        appgl_LightSourcePosition[i], appgl_LightSourceHalfVector[i],\n"
+    "        appgl_LightSourceSpotDirection[i],\n"
+    "        appgl_LightSourceSpotExponent[i], appgl_LightSourceSpotCutoff[i],\n"
+    "        appgl_LightSourceSpotCosCutoff[i],\n"
+    "        appgl_LightSourceConstantAttenuation[i],\n"
+    "        appgl_LightSourceLinearAttenuation[i],\n"
+    "        appgl_LightSourceQuadraticAttenuation[i]);\n"
+    "}\n"
+    "gl_LightSourceParameters appgl_LightSourceElement(uint i) {\n"
+    "    return appgl_LightSourceElement(int(i));\n"
+    "}\n";
+
 std::string maskCommentsAndStrings(std::string_view source) {
     std::string masked(source);
     bool lineComment = false;
@@ -4893,6 +5012,29 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     if (legacyColorBuiltinsLegal) {
         scanLightSourceFields(source, legacy);
     }
+    const bool usesLightSourceElement =
+        legacyColorBuiltinsLegal &&
+        containsLightSourceElementUse(maskCommentsAndStrings(source));
+    if (usesLightSourceElement) {
+        legacy.usesLightAmbient = true;
+        legacy.usesLightDiffuse = true;
+        legacy.usesLightSpecular = true;
+        legacy.usesLightPosition = true;
+        legacy.usesLightHalfVector = true;
+        legacy.usesLightSpotDirection = true;
+        legacy.usesLightSpotExponent = true;
+        legacy.usesLightSpotCutoff = true;
+        legacy.usesLightSpotCosCutoff = true;
+        legacy.usesLightConstantAttenuation = true;
+        legacy.usesLightLinearAttenuation = true;
+        legacy.usesLightQuadraticAttenuation = true;
+        for (std::size_t i = 0; i < kCompatStructTypeCount; ++i) {
+            if (std::strcmp(kCompatStructTypes[i].name,
+                            "gl_LightSourceParameters") == 0) {
+                legacy.compatStructTypes |= 1u << i;
+            }
+        }
+    }
     legacy.rewroteTexture2D = containsIdentifier(source, "texture2D");
     legacy.rewroteTextureCube = containsIdentifier(source, "textureCube");
     legacy.rewroteShadow2DProj = containsIdentifier(source, "shadow2DProj");
@@ -5996,6 +6138,9 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     }
     if (legacy.anyLight()) {
         rewriteLightSourceSubscripts(result.source);
+        if (usesLightSourceElement) {
+            rewriteLightSourceElements(result.source);
+        }
     }
     if (legacy.usesLightModelAmbient) {
         replaceLiteral(result.source,
@@ -6537,6 +6682,9 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     // the uniform table to keep the UBO compact.
     if (legacy.anyLight()) {
         emitLightSourceDecls(preamble, legacy);
+        if (usesLightSourceElement) {
+            preamble.append(kLightSourceElementFunctions);
+        }
     }
 
     // 5g. fw¹⁹ — gl_ClipVertex bridge. The VS assigns it (e.g.
