@@ -1104,6 +1104,24 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
                 interpolationOnVarying(q);
             }
         }
+        // D4: in a fragment shader `varying out` declares an output only
+        // under GL_EXT_gpu_shader4 (its changes to GLSL 1.10 sections 4.3 and
+        // 4.3.6); no version of the language has the form otherwise. The
+        // extension also says "Structures or arrays cannot be declared as
+        // varying out". The runtime rewrites the pair to `out` before the
+        // front end runs, and the front end takes an output array from GLSL
+        // 1.30 on (a structure is refused by A10 below 1.50 and by the front
+        // end), so the array is refused here.
+        if (fragmentStage && t == "varying" && global && T(sj + 1) == "out" &&
+            j < firstIncludeToken) {
+            hit("D4-varying-out", j, {kExtGpuShader4});
+            for (std::size_t q = j + 2; q < n && toks[q].text != ";" && toks[q].text != "="; ++q) {
+                if (toks[q].text == "[") {
+                    hit("D4b-varying-out-array", q);
+                    break;
+                }
+            }
+        }
         // A16: fragment-stage texture*Lod below 1.30.
         if (fragmentStage && V < 130 && isLodFunction(t) && T(sj + 1) == "(" && !userFunctions.count(t)) {
             hit("A16-fs-lod-<130", j, {kExtTextureLod, kExtGpuShader4});
@@ -1594,6 +1612,8 @@ std::string glslDeclaredVersionDiagnostic(std::string_view source, GlslDeclaredV
         {"D1-instanceidarb-extension", "'gl_InstanceIDARB' requires #extension GL_ARB_draw_instanced"},
         {"A15-rect-disabled", "rectangle samplers are not available after GL_ARB_texture_rectangle is disabled"},
         {"D2-interpolation-varying", "interpolation qualifiers do not apply to 'varying' (GL_EXT_gpu_shader4 allows flat and noperspective)"},
+        {"D4-varying-out", "'varying out' in a fragment shader requires GL_EXT_gpu_shader4"},
+        {"D4b-varying-out-array", "a 'varying out' variable cannot be an array"},
         {"A16-fs-lod-<130", "texture*Lod in a fragment shader requires GLSL 1.30, GL_ARB_shader_texture_lod or GL_EXT_gpu_shader4"},
         {"A17-reserved-130", "reserved for future use in GLSL 1.30"},
         {"D3-texcoord-variable-index", "a non-constant index into gl_TexCoord requires a sized redeclaration of gl_TexCoord before it"},
