@@ -3424,6 +3424,7 @@ bool GLContext::linkProgram(GLuint program) {
             legacyVertexView.legacy.attrNormal ||
             legacyVertexView.legacy.attrColor ||
             legacyVertexView.legacy.attrSecondaryColor ||
+            legacyVertexView.legacy.attrFogCoord ||
             std::any_of(
                 legacyVertexView.legacy.attrMultiTexCoord.begin(),
                 legacyVertexView.legacy.attrMultiTexCoord.end(),
@@ -3439,6 +3440,9 @@ bool GLContext::linkProgram(GLuint program) {
         }
         if (legacyVertexView.legacy.attrSecondaryColor) {
             reserveAttribLocationRange(4, 1);
+        }
+        if (legacyVertexView.legacy.attrFogCoord) {
+            reserveAttribLocationRange(5, 1);
         }
         for (unsigned int unit = 0; unit < 8; ++unit) {
             if (legacyVertexView.legacy.attrMultiTexCoord[unit]) {

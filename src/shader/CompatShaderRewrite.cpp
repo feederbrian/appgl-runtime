@@ -4361,6 +4361,12 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             legacy.attrSecondaryColor =
                 legacyColorBuiltinsLegal &&
                 containsCodeIdentifier(result.source, "gl_SecondaryColor");
+            // GLSL 1.10 section 7.3 (1.40 section 7.3 under
+            // ARB_compatibility, and the compatibility profile after it):
+            // the fog coordinate attribute, `attribute float gl_FogCoord`.
+            legacy.attrFogCoord =
+                legacyColorBuiltinsLegal &&
+                containsIdentifier(source, "gl_FogCoord");
             if (legacyColorBuiltinsLegal) {
                 scanMultiTexCoord(source, legacy.attrMultiTexCoord);
             }
@@ -4629,7 +4635,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     const bool needsExplicitLocationPreamble =
         (isVertex &&
          (legacy.attrVertex || legacy.attrNormal || legacy.attrColor ||
-          legacy.attrSecondaryColor ||
+          legacy.attrSecondaryColor || legacy.attrFogCoord ||
           legacy.attrMultiTexCoord[0] || legacy.attrMultiTexCoord[1] ||
           legacy.attrMultiTexCoord[2] || legacy.attrMultiTexCoord[3] ||
           legacy.attrMultiTexCoord[4] || legacy.attrMultiTexCoord[5] ||
@@ -5481,6 +5487,9 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                               "gl_SecondaryColor",
                               "appgl_SecondaryColor");
     }
+    if (legacy.attrFogCoord) {
+        replaceIdentifier(result.source, "gl_FogCoord", "appgl_FogCoord");
+    }
     for (unsigned int i = 0; i < 8; ++i) {
         if (legacy.attrMultiTexCoord[i]) {
             char from[24];
@@ -5811,7 +5820,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     // 5b. fw¹⁹ — legacy attribute declarations (vertex stage only).
     // Location indices follow the NVIDIA-era conventional attribute
     // aliasing: 0 = Vertex/position, 2 = Normal, 3 = primary Color,
-    // 4 = SecondaryColor, 8+N =
+    // 4 = SecondaryColor, 5 = FogCoord, 8+N =
     // MultiTexCoord[N]. Spring's compat shaders were written against
     // this convention, and Spring's own `glVertexAttribPointer` calls
     // bind data into matching numeric indices (the fw¹⁸-verification
@@ -5839,6 +5848,9 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         }
         if (legacy.attrSecondaryColor) {
             addLayoutAttrib(4, "vec4", "appgl_SecondaryColor");
+        }
+        if (legacy.attrFogCoord) {
+            addLayoutAttrib(5, "float", "appgl_FogCoord");
         }
         for (unsigned int i = 0; i < 8; ++i) {
             if (legacy.attrMultiTexCoord[i]) {

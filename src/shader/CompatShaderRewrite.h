@@ -112,6 +112,7 @@ struct LegacyCompatUsage {
     bool attrNormal = false;           // gl_Normal -> layout(loc=2) in vec3 appgl_Normal
     bool attrColor = false;            // gl_Color -> layout(loc=3) in vec4 appgl_Color
     bool attrSecondaryColor = false;   // gl_SecondaryColor -> layout(loc=4) in vec4 appgl_SecondaryColor
+    bool attrFogCoord = false;         // gl_FogCoord -> layout(loc=5) in float appgl_FogCoord
     std::array<bool, 8> attrMultiTexCoord = {};  // gl_MultiTexCoord[0..7] -> layout(loc=8+N)
     // Legacy vertex builtin. Lowered only for a callable `ftransform()`
     // in a legacy/compat source; plain identifiers in core GLSL are left
@@ -275,7 +276,8 @@ struct LegacyCompatUsage {
     bool usesNormalScale = false;
 
     bool anyAttribute() const {
-        if (attrVertex || attrNormal || attrColor || attrSecondaryColor) return true;
+        if (attrVertex || attrNormal || attrColor || attrSecondaryColor ||
+            attrFogCoord) return true;
         for (bool used : attrMultiTexCoord) {
             if (used) return true;
         }
