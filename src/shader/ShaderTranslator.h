@@ -816,6 +816,10 @@ public:
     std::string spirvToMSL(const std::uint32_t* spirv, std::size_t wordCount, const BindingMap& bindings, std::string* log, const TranslatorOptions& options) const;
     ShaderReflection reflect(const std::uint32_t* spirv, std::size_t wordCount, const BindingMap& bindings, std::string* log) const;
     ShaderReflection reflect(const std::uint32_t* spirv, std::size_t wordCount, const BindingMap& bindings, std::string* log, const TranslatorOptions& options) const;
+    // The members of the module's default uniform block that its entry
+    // point reads, counted as StageVariableComponents describes.
+    StageVariableComponents reflectDefaultUniformComponents(
+        const std::uint32_t* spirv, std::size_t wordCount) const;
     // Phase 3B.5: reflect the TES output struct layout under the same
     // MSL options used by the TES-as-compute translation. Returns
     // `structSize == 0` + empty `members` on failure (or when the

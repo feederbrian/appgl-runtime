@@ -4413,6 +4413,73 @@ bool GLContext::linkProgram(GLuint program) {
         }
     }
 
+    // GL 4.6 section 7.6: "A link error is generated if an attempt is made
+    // to utilize more than the space available for uniform variables in a
+    // shader stage", that space being the stage's
+    // MAX_<stage>_UNIFORM_COMPONENTS (table 7.4). A scalar takes one
+    // component, a vector or matrix one per component, an array element as
+    // many as its type, a double-precision component two. Counted per
+    // stage: the default-block uniforms the stage reads, each once however
+    // many of its shader objects declare it. Built-in uniform state and the
+    // uniforms the implementation declares in a program's source are not
+    // the program's own and are not counted; samplers, images, atomic
+    // counters and subroutine uniforms are not default-block storage. A
+    // shader object given as a SPIR-V binary, or one without a module of
+    // its own (a unit with no main), is not counted.
+    if (impl_->capabilities != nullptr) {
+        ShaderTranslator uniformReflector;
+        std::unordered_map<GLenum, std::unordered_map<std::string, std::uint64_t>>
+            readUniformComponentsByStage;
+        for (const GLShaderObject* unit : attachedShaderObjects) {
+            if (unit == nullptr || unit->isSpirvBinary || unit->spirv.empty()) {
+                continue;
+            }
+            const StageVariableComponents read =
+                uniformReflector.reflectDefaultUniformComponents(
+                    unit->spirv.data(), unit->spirv.size());
+            if (!read.valid) {
+                continue;
+            }
+            auto& byName = readUniformComponentsByStage[unit->stage];
+            for (const auto& uniform : read.variables) {
+                if (namedByImplementation(uniform.name) ||
+                    uniform.name.compare(0, 3, "gl_") == 0) {
+                    continue;
+                }
+                std::uint64_t& components = byName[uniform.name];
+                components = std::max(components, uniform.components);
+            }
+        }
+        for (const auto& [stage, byName] : readUniformComponentsByStage) {
+            const GLenum limitPname = defaultUniformComponentLimitPnameForStage(stage);
+            GLint limit = 0;
+            if (limitPname == 0 ||
+                !impl_->capabilities->queryInteger(limitPname, &limit) ||
+                limit <= 0) {
+                continue;
+            }
+            std::uint64_t total = 0;
+            for (const auto& entry : byName) {
+                total = entry.second > UINT64_MAX - total
+                    ? UINT64_MAX
+                    : total + entry.second;
+            }
+            if (total > static_cast<std::uint64_t>(limit)) {
+                programObject->linkLog =
+                    std::string("the ") + shaderStageNameForLinkLimit(stage) +
+                    " shader's default-block uniforms take " +
+                    std::to_string(total) + " components; the stage has " +
+                    std::to_string(limit);
+                programObject->linked = false;
+                Runtime::shared().recordShaderTranslation({
+                    programTag, "link", "", "", "", programObject->linkLog, "", false
+                });
+                restorePriorExecutableForFailedRelink();
+                return false;
+            }
+        }
+    }
+
     // GL 4.2 §7.6: for any sampler or image uniform declared with
     // `layout(binding = N)` in the GLSL source, seed its integer value
     // to N. Subsequent glUniform1i calls override this. For arrays,

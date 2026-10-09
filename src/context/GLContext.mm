@@ -48381,6 +48381,23 @@ GLenum uniformBlockLimitPnameForStage(GLenum stage) {
     }
 }
 
+// GL 4.6 table 7.4: the space for a stage's default-block uniforms, in
+// components. The task and mesh limits exist while those stages are
+// available, as do their shader objects.
+GLenum defaultUniformComponentLimitPnameForStage(GLenum stage) {
+    switch (stage) {
+        case GL_VERTEX_SHADER: return GL_MAX_VERTEX_UNIFORM_COMPONENTS;
+        case GL_FRAGMENT_SHADER: return GL_MAX_FRAGMENT_UNIFORM_COMPONENTS;
+        case GL_GEOMETRY_SHADER: return GL_MAX_GEOMETRY_UNIFORM_COMPONENTS;
+        case GL_TESS_CONTROL_SHADER: return GL_MAX_TESS_CONTROL_UNIFORM_COMPONENTS;
+        case GL_TESS_EVALUATION_SHADER: return GL_MAX_TESS_EVALUATION_UNIFORM_COMPONENTS;
+        case GL_COMPUTE_SHADER: return GL_MAX_COMPUTE_UNIFORM_COMPONENTS;
+        case GL_TASK_SHADER_EXT: return GL_MAX_TASK_UNIFORM_COMPONENTS_EXT;
+        case GL_MESH_SHADER_EXT: return GL_MAX_MESH_UNIFORM_COMPONENTS_EXT;
+        default: return 0;
+    }
+}
+
 bool validateLinkedUniformBlocks(const std::vector<GLShaderObject*>& shaders,
                                  std::string& error) {
     // GLSL 4.60 section 4.3.9: "Matching block names within an interface must

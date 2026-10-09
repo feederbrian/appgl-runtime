@@ -16425,6 +16425,41 @@ StageVariableComponents ShaderTranslator::reflectStageInputComponents(
     return out;
 }
 
+StageVariableComponents ShaderTranslator::reflectDefaultUniformComponents(
+    const std::uint32_t* spirv, std::size_t wordCount) const
+{
+    StageVariableComponents out;
+    if (spirv == nullptr || wordCount < 5) return out;
+    try {
+        spirv_cross::Compiler compiler(spirv, wordCount);
+        const auto resources = compiler.get_shader_resources();
+        for (const auto& block : resources.uniform_buffers) {
+            if (!isDefaultUniformBlockResource(compiler, block)) {
+                continue;
+            }
+            const spirv_cross::SPIRType& blockType =
+                compiler.get_type(block.base_type_id);
+            // One range per member some access chain of the entry point
+            // reaches; a member that is only declared takes no space.
+            for (const auto& range : compiler.get_active_buffer_ranges(block.id)) {
+                if (range.index >= blockType.member_types.size()) {
+                    continue;
+                }
+                out.variables.push_back(
+                    {compiler.get_member_name(blockType.self, range.index),
+                     interfaceTypeComponentCount(
+                         compiler, blockType.member_types[range.index])});
+            }
+        }
+        out.valid = true;
+    } catch (const std::exception&) {
+        out = {};
+    } catch (...) {
+        out = {};
+    }
+    return out;
+}
+
 // Phase 6 [metal-tess-TF]: reflect the TES output struct layout under
 // the same SPIRV-Cross options that the TES-as-compute MSL translation
 // uses. Returns member names + byte offsets so the transform-feedback
@@ -16662,6 +16697,12 @@ StageOutputComponentCount ShaderTranslator::reflectStageOutputComponentCount(
 
 StageVariableComponents ShaderTranslator::reflectStageInputComponents(
     const std::uint32_t*, std::size_t, const TranslatorOptions&) const
+{
+    return {};
+}
+
+StageVariableComponents ShaderTranslator::reflectDefaultUniformComponents(
+    const std::uint32_t*, std::size_t) const
 {
     return {};
 }
