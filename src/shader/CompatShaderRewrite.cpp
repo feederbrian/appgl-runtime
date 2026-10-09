@@ -1990,6 +1990,66 @@ bool sourceHasWordAt(std::string_view source,
     return leftOk && rightOk;
 }
 
+// GLSL 1.50 and later, section 3.3: a shader of the compatibility profile
+// sees `#define GL_compatibility_profile 1`. The front end compiles such a
+// source as a core shader, and its preprocessor refuses to define a name
+// that begins with GL_ in shader text, so the uses of the name are respelled
+// to a private macro the rewrite's preamble defines to 1. Comments are left
+// alone, and so are an #undef and the name a #define introduces: the front
+// end still refuses those.
+void respellCompatibilityProfileMacro(std::string& source) {
+    constexpr std::string_view kName = "GL_compatibility_profile";
+    const std::string masked = maskCommentsAndStrings(source);
+    std::vector<std::size_t> uses;
+    std::size_t lineStart = 0;
+    while (lineStart < masked.size()) {
+        std::size_t lineEnd = masked.find('\n', lineStart);
+        if (lineEnd == std::string::npos) {
+            lineEnd = masked.size();
+        }
+        const std::string_view line(masked.data() + lineStart,
+                                    lineEnd - lineStart);
+        std::size_t p = 0;
+        while (p < line.size() && (line[p] == ' ' || line[p] == '\t')) {
+            ++p;
+        }
+        bool undefines = false;
+        std::size_t definedName = std::string_view::npos;
+        if (p < line.size() && line[p] == '#') {
+            std::size_t d = p + 1;
+            while (d < line.size() && (line[d] == ' ' || line[d] == '\t')) {
+                ++d;
+            }
+            std::size_t e = d;
+            while (e < line.size() && isIdentChar(line[e])) {
+                ++e;
+            }
+            const std::string_view directive = line.substr(d, e - d);
+            if (directive == "undef") {
+                undefines = true;
+            } else if (directive == "define") {
+                while (e < line.size() && (line[e] == ' ' || line[e] == '\t')) {
+                    ++e;
+                }
+                definedName = e;
+            }
+        }
+        if (!undefines) {
+            std::size_t f = 0;
+            while ((f = line.find(kName, f)) != std::string_view::npos) {
+                if (sourceHasWordAt(line, f, kName) && f != definedName) {
+                    uses.push_back(lineStart + f);
+                }
+                f += kName.size();
+            }
+        }
+        lineStart = lineEnd + 1;
+    }
+    for (auto it = uses.rbegin(); it != uses.rend(); ++it) {
+        source.replace(*it, kName.size(), "appgl_GL_compatibility_profile");
+    }
+}
+
 bool consumeExtensionLine(std::string_view source, std::size_t& pos) {
     if (pos >= source.size() || source[pos] != '#') {
         return false;
@@ -4276,6 +4336,21 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         hasExtensionDirective(result.source, "GL_ARB_shader_texture_lod");
     const bool legacyColorBuiltinsLegal =
         isArbGeometryStage || usesLegacyColorBuiltinProfile(result.source);
+    // The version line as the application wrote it (section 2 below may
+    // replace it): `#version 150 compatibility` or later.
+    const bool respellsCompatibilityProfileMacro = [&]() {
+        std::size_t lineStart = std::string::npos;
+        const std::size_t lineEnd =
+            findVersionLineEnd(result.source, &lineStart);
+        if (lineEnd == std::string::npos) {
+            return false;
+        }
+        const std::string_view versionLine(result.source.data() + lineStart,
+                                           lineEnd - lineStart);
+        return parseVersionNumber(versionLine) >= 150 &&
+               containsIdentifier(versionLine, "compatibility") &&
+               containsIdentifier(result.source, "GL_compatibility_profile");
+    }();
 
     // ---- 1. Identifier scan (against the ORIGINAL, unrewritten source) ---
     // Scan the original source for matrix-family fixed-function builtins.
@@ -5330,6 +5405,10 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     }
     result.didRewrite = true;
 
+    if (respellsCompatibilityProfileMacro) {
+        respellCompatibilityProfileMacro(result.source);
+    }
+
     // ---- 4. Source-text rewrites -----------------------------------------
     // Order matters: each identifier replacement must not create text
     // that later passes would recognize as a rewrite target.
@@ -5714,6 +5793,9 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     // ---- 5. Build preamble -----------------------------------------------
     std::string preamble;
     preamble.reserve(2048);
+    if (respellsCompatibilityProfileMacro) {
+        preamble.append("#define appgl_GL_compatibility_profile 1\n");
+    }
     preamble.append(gpuShader4ShadowPreamble);
     for (std::size_t i = 0; i < kCompatStructTypeCount; ++i) {
         if (legacy.compatStructTypes & (1u << i)) {
