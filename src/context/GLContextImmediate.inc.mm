@@ -6817,10 +6817,23 @@ void GLContext::endImmediate() {
         const Impl::ImmediateModeVertex tri[3] = {a, b, c};
         return polygonIsFrontFacing(tri, 3);
     };
-    const bool fixedFunctionClampVertexColor =
-        impl_->state->currentProgram() == 0 &&
-        impl_->state->currentProgramPipeline() == 0 &&
-        impl_->vertexColorClampActive();
+    // Vertex processing is fixed-function with no program current and no
+    // program pipeline bound, and with a current program whose executable has
+    // no programmable stage (an empty program linked in the compatibility
+    // profile; a current program takes precedence over a bound pipeline). Its
+    // colours are clamped then (GL 4.6 compatibility section 13.1).
+    const bool fixedFunctionClampVertexColor = [&]() {
+        const GLuint clampProgramName = impl_->state->currentProgram();
+        if (clampProgramName == 0) {
+            return impl_->state->currentProgramPipeline() == 0 &&
+                   impl_->vertexColorClampActive();
+        }
+        const GLProgramObject* clampProgram =
+            impl_->objects->programs().get(clampProgramName);
+        return clampProgram != nullptr && clampProgram->linked &&
+               clampProgram->linkedStageBits == 0 &&
+               impl_->vertexColorClampActive();
+    }();
     auto applyCompatVertexState = [&](Impl::ImmediateModeVertex v,
                                       bool frontFacing,
                                       const Impl::ImmediateModeMaterialSnapshot* materialSnapshot,
@@ -11530,10 +11543,21 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         default:
             return false;
     }
-    const bool fixedFunctionClampVertexColor =
-        impl_->state->currentProgram() == 0 &&
-        impl_->state->currentProgramPipeline() == 0 &&
-        impl_->vertexColorClampActive();
+    // Fixed-function vertex processing, as in endImmediate: no program and no
+    // pipeline, or a current program whose executable has no programmable
+    // stage (GL 4.6 compatibility section 13.1).
+    const bool fixedFunctionClampVertexColor = [&]() {
+        const GLuint clampProgramName = impl_->state->currentProgram();
+        if (clampProgramName == 0) {
+            return impl_->state->currentProgramPipeline() == 0 &&
+                   impl_->vertexColorClampActive();
+        }
+        const GLProgramObject* clampProgram =
+            impl_->objects->programs().get(clampProgramName);
+        return clampProgram != nullptr && clampProgram->linked &&
+               clampProgram->linkedStageBits == 0 &&
+               impl_->vertexColorClampActive();
+    }();
     const bool needsCompatClientArrayState =
         fixedFunctionClampVertexColor ||
         impl_->state->isEnabled(GL_LIGHTING) ||

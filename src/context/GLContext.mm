@@ -52657,7 +52657,11 @@ SolidColorDrawSetup buildSolidColorDrawSetup(GLStateTracker& state,
         return setup;
     }
     GLProgramObject* program = objects.programs().get(programName);
-    if (program == nullptr || !program->linked) {
+    // This path stands in for a program's own stages. An executable with no
+    // programmable stage (an empty program linked in the compatibility
+    // profile) draws with fixed-function processing, as with no program
+    // current, so the stand-in does not draw for it either.
+    if (program == nullptr || !program->linked || program->linkedStageBits == 0) {
         return setup;
     }
 

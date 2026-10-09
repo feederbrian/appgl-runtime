@@ -2533,13 +2533,251 @@ bool GLContext::linkProgram(GLuint program) {
         return 0;
     };
 
+    // Every link resets the translated executable before it translates the
+    // attached stages (below); the link of a program with no shader objects
+    // resets it too.
+    auto resetTranslatedExecutable = [&]() {
+        programObject->hasTranslatedPipeline = false;
+        programObject->vertexMSL.clear();
+        programObject->fragmentMSL.clear();
+        programObject->vertexMslUsesArgumentBuffer = false;
+        programObject->fragmentMslUsesArgumentBuffer = false;
+        programObject->vertexMslWritesRenderTargetArrayIndex = false;
+        programObject->vertexMslWritesViewportArrayIndex = false;
+        programObject->vertexMslHasClipControlYSignParameter = false;
+        programObject->fragmentMslUsesFragCoordParams = false;
+        programObject->tessControlMSL.clear();
+        programObject->tessEvalMSL.clear();
+        programObject->tessVertexAsComputeMSL.clear();
+        programObject->tessEvalAsComputeMSL.clear();
+        programObject->computeMSL.clear();
+        programObject->computeReflection = ShaderReflection{};
+        // Zero default so glGetProgramiv(GL_COMPUTE_WORK_GROUP_SIZE) returns
+        // (0,0,0) for non-compute programs (matches native drivers).
+        // Overwritten by the Compute kind branch below with the shader's
+        // local_size_{x,y,z} execution mode.
+        programObject->computeLocalSizeX = 0;
+        programObject->computeLocalSizeY = 0;
+        programObject->computeLocalSizeZ = 0;
+        impl_->releaseProgramMetalResources(*programObject);
+        programObject->metalPipelineState = nullptr;
+        // Release the retained MTLComputePipelineState on relink.
+        releaseRetainedMetalObject(programObject->metalComputePipelineState);
+        programObject->metalComputePipelineState = nullptr;
+        // Step 7-3 compute follow-up: release the retained MTLFunction.
+        releaseRetainedMetalObject(programObject->metalComputeFunction);
+        programObject->metalComputeFunction = nullptr;
+        // Metal tess Phase 1: release the retained TCS-as-compute PSO built
+        // by probeTessellationPipeline on the previous link.
+        releaseRetainedMetalObject(programObject->metalTessControlPipelineState);
+        programObject->metalTessControlPipelineState = nullptr;
+        // Metal tess Phase 3: release the retained VS-as-compute PSO built
+        // by probeTessellationPipeline (when the VS has outputs).
+        releaseRetainedMetalObject(programObject->metalTessVertexPipelineState);
+        programObject->metalTessVertexPipelineState = nullptr;
+        // T4I [metal-tess-TF]: release per-VAO cached VS-compute PSOs.
+        for (auto& entry : programObject->metalTessVertexPSOCache) {
+            releaseRetainedMetalObject(entry.second);
+        }
+        programObject->metalTessVertexPSOCache.clear();
+        programObject->metalTessVertexNeedsDescriptor = false;
+        programObject->tessEvalFragmentNumbersDisagree = false;
+        // Phase 3B [metal-tess-TF] groundwork: release the retained TES-as-
+        // compute PSO (populated once the SPIRV-Cross fork patch lands).
+        releaseRetainedMetalObject(programObject->metalTessEvalComputePipelineState);
+        programObject->metalTessEvalComputePipelineState = nullptr;
+        // Sprint 15 Q3-Option-B Phase 1 [metal-tf-vs]: release the
+        // retained VS-as-compute PSO + clear the MSL/reflection/cache so a
+        // relink under different env settings re-evaluates the gate
+        // cleanly. Mirrors the metal-tess-TF VS-compute reset above.
+        programObject->vsTfAsComputeMSL.clear();
+        programObject->vsTfAsComputeReflection = ShaderReflection{};
+        releaseRetainedMetalObject(programObject->metalVsTfComputePipelineState);
+        programObject->metalVsTfComputePipelineState = nullptr;
+        for (auto& entry : programObject->metalVsTfComputePSOCache) {
+            releaseRetainedMetalObject(entry.second);
+        }
+        programObject->metalVsTfComputePSOCache.clear();
+        programObject->metalVsTfNeedsDescriptor = false;
+        programObject->metalVsTfTier = GLProgramObject::MetalVsTfTier::None;
+        // Sprint 15 Q3-Option-B Phase 2 [metal-tf-vs]: clear the reflected
+        // output struct layout + pre-resolved TF varying sources so the
+        // relink-time gate produces a fresh layout (TF varying names may
+        // have changed via glTransformFeedbackVaryings between links).
+        programObject->vsTfOutputLayout = appgl::StageOutputLayout{};
+        programObject->vsTfResolvedSources.clear();
+        // Step 7-4: release cached graphics-stage MTLFunctions on relink.
+        releaseRetainedMetalObject(programObject->metalVertexFunction);
+        programObject->metalVertexFunction = nullptr;
+        releaseRetainedMetalObject(programObject->metalFragmentFunction);
+        programObject->metalFragmentFunction = nullptr;
+        // Phase 8X Group 4d follow-up¹⁴ — release every cached pipeline
+        // on relink so the map doesn't hold stale id<MTLRenderPipelineState>
+        // pointers derived from the old MSL. The scalar `metalPipelineState`
+        // slot above is cleared by assignment (not CFRelease'd) to match
+        // the pre-follow-up¹⁴ leak-on-relink behavior; the map needs
+        // explicit CFRelease because we retained each entry on insert.
+        for (auto& entry : programObject->metalPipelineStateCache) {
+            if (entry.second != nullptr) {
+                CFRelease(entry.second);
+            }
+        }
+        programObject->metalPipelineStateCache.clear();
+        programObject->metalPipelineStateCacheLastUse.clear();
+        programObject->metalPipelineStateCacheHighWater = 0;
+        programObject->metalPipelineStateCacheHits = 0;
+        programObject->metalPipelineStateCacheMisses = 0;
+        programObject->metalPipelineStateCacheEvictions = 0;
+        programObject->metalPipelineStateCacheGlobalEvictions = 0;
+        programObject->metalPipelineColorFormat = 0;
+        // CPU GS emulation (docs/geometry-shader-emulation.md) — release
+        // the parallel pipeline-state cache so relink rebuilds the
+        // synthesised pass-through VS from the new GS SPIR-V instead of
+        // serving stale pipelines. geometryEmulated / gsInputTopology /
+        // etc. are recomputed by detectGeometryEmulatable a few lines
+        // later when the VGF branch runs.
+        for (auto& entry : programObject->gsPassThroughPipelineStateCache) {
+            if (entry.second != nullptr) {
+                CFRelease(entry.second);
+            }
+        }
+        programObject->gsPassThroughPipelineStateCache.clear();
+        programObject->gsPassThroughPipelineStateCacheLastUse.clear();
+        programObject->gsPassThroughPipelineStateCacheHighWater = 0;
+        programObject->gsPassThroughPipelineStateCacheHits = 0;
+        programObject->gsPassThroughPipelineStateCacheMisses = 0;
+        programObject->gsPassThroughPipelineStateCacheEvictions = 0;
+        programObject->gsPassThroughPipelineStateCacheGlobalEvictions = 0;
+        programObject->gsPassThroughPipelineState = nullptr;
+        programObject->gsPassThroughPipelineColorFormat = 0;
+        releaseRetainedMetalObject(programObject->gsPassThroughVertexFunction);
+        programObject->gsPassThroughVertexFunction = nullptr;
+        releaseRetainedMetalObject(programObject->gsPassThroughFragmentFunction);
+        programObject->gsPassThroughFragmentFunction = nullptr;
+        programObject->gsPassThroughVertexMSL.clear();
+        programObject->gsPassThroughFragmentMSL.clear();
+        programObject->gsPassThroughVertexMslUsesArgumentBuffer = false;
+        programObject->gsPassThroughFragmentMslUsesArgumentBuffer = false;
+        programObject->gsPassThroughFragmentMSLActive = false;
+        programObject->gsPassThroughFragmentMSLPrimIdLoc = 0;
+        programObject->gsPassThroughReflection = ShaderReflection{};
+        programObject->geometryShaderAsMeshMSL.clear();
+        programObject->metalGSVsComputeMSL.clear();
+        releaseRetainedMetalObject(programObject->metalGSVsComputePipelineState);
+        programObject->metalGSVsComputePipelineState = nullptr;
+        for (auto& entry : programObject->metalGSVsComputePSOCache) {
+            releaseRetainedMetalObject(entry.second);
+        }
+        programObject->metalGSVsComputePSOCache.clear();
+        programObject->metalGSVsComputeNeedsDescriptor = false;
+        releaseRetainedMetalObject(programObject->metalGSMeshPipelineState);
+        programObject->metalGSMeshPipelineState = nullptr;
+        releaseRetainedMetalObject(programObject->metalGSMeshFunction);
+        programObject->metalGSMeshFunction = nullptr;
+        releaseRetainedMetalObject(programObject->metalGSFragmentFunction);
+        programObject->metalGSFragmentFunction = nullptr;
+        releaseMeshPipelineMetalObjects(programObject->meshPipeline);
+        programObject->meshPipeline = GLProgramObject::MeshPipelineExecutable{};
+        programObject->geometryEmulated = false;
+        programObject->geometryEmulatedTransformFeedbackOnly = false;
+        programObject->geometrySpirv.clear();
+        programObject->vertexSpirv.clear();
+        programObject->vertexSpirvEntryPoint.clear();
+        programObject->vertexSpirvSpecializationConstants.clear();
+        programObject->compatVertexOnlyRasterReplaySpirv.clear();
+        programObject->gsPresent = false;
+        programObject->gsInputTopology = 0;
+        programObject->gsOutputTopology = 0;
+        programObject->gsMaxVertices = 0;
+        programObject->gsInvocations = 1;
+        // Sprint 17 Day 7+ Bank-Group-H Path B Component A1 — reset
+        // `needsCullDistancePrepass` at relink. Recomputed below post
+        // VS-stage SPIR-V availability + GS/tess-presence detection.
+        programObject->needsCullDistancePrepass = false;
+    };
+
+    // GL 4.6 core section 7.3 names "No shader objects are attached to
+    // program" among the reasons linking fails; the compatibility profile's
+    // section 7.3 does not. There an empty program links to an executable
+    // with no programmable stage, and drawing with it current uses
+    // fixed-function vertex and fragment processing (compatibility chapters
+    // 11 and 15). It does not link when transform feedback varyings were
+    // specified: it has no vertex, tessellation or geometry shader whose
+    // outputs could be recorded (compatibility section 11.1.2.1).
     if (programObject->attachedShaders.empty()) {
-        programObject->linkLog = "no shaders attached";
-        Runtime::shared().recordShaderTranslation({
-            programTag, "link", "", "", "", programObject->linkLog, "", false
-        });
-        restorePriorExecutableForFailedRelink();
-        return false;
+        const std::vector<std::string>& requestedFeedbackVaryings =
+            programObject->tfLayoutFromShader
+                ? programObject->tfApiVaryingNames
+                : programObject->transformFeedbackVaryingNames;
+        if (!appglCompatProfileEnabled() || !requestedFeedbackVaryings.empty()) {
+            programObject->linkLog = appglCompatProfileEnabled()
+                ? "transform feedback varyings were specified for a program "
+                  "with no vertex, tessellation or geometry shader"
+                : "no shaders attached";
+            Runtime::shared().recordShaderTranslation({
+                programTag, "link", "", "", "", programObject->linkLog, "", false
+            });
+            restorePriorExecutableForFailedRelink();
+            return false;
+        }
+        resetTranslatedExecutable();
+        // Nothing of a previous executable stays visible or runs: the stages'
+        // reflection and tessellation state, the fixed-function uniform
+        // slots, the placed interface locations and the subroutine tables go
+        // with it.
+        programObject->vertexReflection = ShaderReflection{};
+        programObject->fragmentReflection = ShaderReflection{};
+        programObject->geometryReflection = ShaderReflection{};
+        programObject->tessControlReflection = ShaderReflection{};
+        programObject->tessVertexAsComputeReflection = ShaderReflection{};
+        programObject->tessEvalAsComputeReflection = ShaderReflection{};
+        programObject->tessControlSpirv.clear();
+        programObject->tessEvalSpirv.clear();
+        programObject->hasTessellation = false;
+        programObject->tessellationEmulated = false;
+        programObject->tessellationInterpreted = false;
+        programObject->tessControlInterpreted = false;
+        programObject->tessControlSynthesized = false;
+        programObject->metalTessTier = GLProgramObject::MetalTessTier::None;
+        programObject->metalGSTier = GLProgramObject::MetalGSTier::None;
+        programObject->synthesizedMatrixSlots = GLSynthesizedMatrixSlots{};
+        programObject->placedVertexOutputLocations.clear();
+        programObject->placedFragmentInputLocations.clear();
+        for (int s = 0; s < GLProgramObject::kSubroutineStageCount; ++s) {
+            programObject->resourceSubroutines[s].clear();
+            programObject->resourceSubroutineUniforms[s].clear();
+            programObject->currentSubroutineSelections[s].clear();
+        }
+        programObject->subroutineDispatchUniformLocations.clear();
+        programObject->subroutineSelectionsDirty = false;
+        if (programObject->tfLayoutFromShader) {
+            programObject->transformFeedbackVaryingNames =
+                programObject->tfApiVaryingNames;
+            programObject->transformFeedbackBufferMode =
+                programObject->tfApiBufferMode;
+            programObject->tfLayoutFromShader = false;
+        }
+        programObject->tfShaderCaptures.clear();
+        programObject->linked = true;
+        programObject->linkLog = "ok";
+        programObject->separableLinked = programObject->separable;
+        ++programObject->executableGeneration;
+        if (programObject->executableGeneration == 0) {
+            programObject->executableGeneration = 1;
+        }
+        if (impl_->frameGraph != nullptr) {
+            impl_->frameGraph->invalidateMslHashMemoForStringObject(
+                &programObject->vertexMSL);
+            impl_->frameGraph->invalidateMslHashMemoForStringObject(
+                &programObject->fragmentMSL);
+            impl_->frameGraph->invalidateMslHashMemoForStringObject(
+                &programObject->gsPassThroughVertexMSL);
+            impl_->frameGraph->invalidateMslHashMemoForStringObject(
+                &programObject->gsPassThroughFragmentMSL);
+        }
+        programObject->lastLinkSucceeded = true;
+        failedRelinkGuard.release();
+        return true;
     }
 
     // Classify the attached stages. Pointers stay null when a stage isn't
@@ -9032,163 +9270,7 @@ bool GLContext::linkProgram(GLuint program) {
     // best-effort: if translation fails the program still links and falls
     // back to the hardcoded solid-color draw path, but the diagnostic
     // record captures the SPIRV-Cross error so BAR sees what happened.
-    programObject->hasTranslatedPipeline = false;
-    programObject->vertexMSL.clear();
-    programObject->fragmentMSL.clear();
-    programObject->vertexMslUsesArgumentBuffer = false;
-    programObject->fragmentMslUsesArgumentBuffer = false;
-    programObject->vertexMslWritesRenderTargetArrayIndex = false;
-    programObject->vertexMslWritesViewportArrayIndex = false;
-    programObject->vertexMslHasClipControlYSignParameter = false;
-    programObject->fragmentMslUsesFragCoordParams = false;
-    programObject->tessControlMSL.clear();
-    programObject->tessEvalMSL.clear();
-    programObject->tessVertexAsComputeMSL.clear();
-    programObject->tessEvalAsComputeMSL.clear();
-    programObject->computeMSL.clear();
-    programObject->computeReflection = ShaderReflection{};
-    // Zero default so glGetProgramiv(GL_COMPUTE_WORK_GROUP_SIZE) returns
-    // (0,0,0) for non-compute programs (matches native drivers).
-    // Overwritten by the Compute kind branch below with the shader's
-    // local_size_{x,y,z} execution mode.
-    programObject->computeLocalSizeX = 0;
-    programObject->computeLocalSizeY = 0;
-    programObject->computeLocalSizeZ = 0;
-    impl_->releaseProgramMetalResources(*programObject);
-    programObject->metalPipelineState = nullptr;
-    // Release the retained MTLComputePipelineState on relink.
-    releaseRetainedMetalObject(programObject->metalComputePipelineState);
-    programObject->metalComputePipelineState = nullptr;
-    // Step 7-3 compute follow-up: release the retained MTLFunction.
-    releaseRetainedMetalObject(programObject->metalComputeFunction);
-    programObject->metalComputeFunction = nullptr;
-    // Metal tess Phase 1: release the retained TCS-as-compute PSO built
-    // by probeTessellationPipeline on the previous link.
-    releaseRetainedMetalObject(programObject->metalTessControlPipelineState);
-    programObject->metalTessControlPipelineState = nullptr;
-    // Metal tess Phase 3: release the retained VS-as-compute PSO built
-    // by probeTessellationPipeline (when the VS has outputs).
-    releaseRetainedMetalObject(programObject->metalTessVertexPipelineState);
-    programObject->metalTessVertexPipelineState = nullptr;
-    // T4I [metal-tess-TF]: release per-VAO cached VS-compute PSOs.
-    for (auto& entry : programObject->metalTessVertexPSOCache) {
-        releaseRetainedMetalObject(entry.second);
-    }
-    programObject->metalTessVertexPSOCache.clear();
-    programObject->metalTessVertexNeedsDescriptor = false;
-    programObject->tessEvalFragmentNumbersDisagree = false;
-    // Phase 3B [metal-tess-TF] groundwork: release the retained TES-as-
-    // compute PSO (populated once the SPIRV-Cross fork patch lands).
-    releaseRetainedMetalObject(programObject->metalTessEvalComputePipelineState);
-    programObject->metalTessEvalComputePipelineState = nullptr;
-    // Sprint 15 Q3-Option-B Phase 1 [metal-tf-vs]: release the
-    // retained VS-as-compute PSO + clear the MSL/reflection/cache so a
-    // relink under different env settings re-evaluates the gate
-    // cleanly. Mirrors the metal-tess-TF VS-compute reset above.
-    programObject->vsTfAsComputeMSL.clear();
-    programObject->vsTfAsComputeReflection = ShaderReflection{};
-    releaseRetainedMetalObject(programObject->metalVsTfComputePipelineState);
-    programObject->metalVsTfComputePipelineState = nullptr;
-    for (auto& entry : programObject->metalVsTfComputePSOCache) {
-        releaseRetainedMetalObject(entry.second);
-    }
-    programObject->metalVsTfComputePSOCache.clear();
-    programObject->metalVsTfNeedsDescriptor = false;
-    programObject->metalVsTfTier = GLProgramObject::MetalVsTfTier::None;
-    // Sprint 15 Q3-Option-B Phase 2 [metal-tf-vs]: clear the reflected
-    // output struct layout + pre-resolved TF varying sources so the
-    // relink-time gate produces a fresh layout (TF varying names may
-    // have changed via glTransformFeedbackVaryings between links).
-    programObject->vsTfOutputLayout = appgl::StageOutputLayout{};
-    programObject->vsTfResolvedSources.clear();
-    // Step 7-4: release cached graphics-stage MTLFunctions on relink.
-    releaseRetainedMetalObject(programObject->metalVertexFunction);
-    programObject->metalVertexFunction = nullptr;
-    releaseRetainedMetalObject(programObject->metalFragmentFunction);
-    programObject->metalFragmentFunction = nullptr;
-    // Phase 8X Group 4d follow-up¹⁴ — release every cached pipeline
-    // on relink so the map doesn't hold stale id<MTLRenderPipelineState>
-    // pointers derived from the old MSL. The scalar `metalPipelineState`
-    // slot above is cleared by assignment (not CFRelease'd) to match
-    // the pre-follow-up¹⁴ leak-on-relink behavior; the map needs
-    // explicit CFRelease because we retained each entry on insert.
-    for (auto& entry : programObject->metalPipelineStateCache) {
-        if (entry.second != nullptr) {
-            CFRelease(entry.second);
-        }
-    }
-    programObject->metalPipelineStateCache.clear();
-    programObject->metalPipelineStateCacheLastUse.clear();
-    programObject->metalPipelineStateCacheHighWater = 0;
-    programObject->metalPipelineStateCacheHits = 0;
-    programObject->metalPipelineStateCacheMisses = 0;
-    programObject->metalPipelineStateCacheEvictions = 0;
-    programObject->metalPipelineStateCacheGlobalEvictions = 0;
-    programObject->metalPipelineColorFormat = 0;
-    // CPU GS emulation (docs/geometry-shader-emulation.md) — release
-    // the parallel pipeline-state cache so relink rebuilds the
-    // synthesised pass-through VS from the new GS SPIR-V instead of
-    // serving stale pipelines. geometryEmulated / gsInputTopology /
-    // etc. are recomputed by detectGeometryEmulatable a few lines
-    // later when the VGF branch runs.
-    for (auto& entry : programObject->gsPassThroughPipelineStateCache) {
-        if (entry.second != nullptr) {
-            CFRelease(entry.second);
-        }
-    }
-    programObject->gsPassThroughPipelineStateCache.clear();
-    programObject->gsPassThroughPipelineStateCacheLastUse.clear();
-    programObject->gsPassThroughPipelineStateCacheHighWater = 0;
-    programObject->gsPassThroughPipelineStateCacheHits = 0;
-    programObject->gsPassThroughPipelineStateCacheMisses = 0;
-    programObject->gsPassThroughPipelineStateCacheEvictions = 0;
-    programObject->gsPassThroughPipelineStateCacheGlobalEvictions = 0;
-    programObject->gsPassThroughPipelineState = nullptr;
-    programObject->gsPassThroughPipelineColorFormat = 0;
-    releaseRetainedMetalObject(programObject->gsPassThroughVertexFunction);
-    programObject->gsPassThroughVertexFunction = nullptr;
-    releaseRetainedMetalObject(programObject->gsPassThroughFragmentFunction);
-    programObject->gsPassThroughFragmentFunction = nullptr;
-    programObject->gsPassThroughVertexMSL.clear();
-    programObject->gsPassThroughFragmentMSL.clear();
-    programObject->gsPassThroughVertexMslUsesArgumentBuffer = false;
-    programObject->gsPassThroughFragmentMslUsesArgumentBuffer = false;
-    programObject->gsPassThroughFragmentMSLActive = false;
-    programObject->gsPassThroughFragmentMSLPrimIdLoc = 0;
-    programObject->gsPassThroughReflection = ShaderReflection{};
-    programObject->geometryShaderAsMeshMSL.clear();
-    programObject->metalGSVsComputeMSL.clear();
-    releaseRetainedMetalObject(programObject->metalGSVsComputePipelineState);
-    programObject->metalGSVsComputePipelineState = nullptr;
-    for (auto& entry : programObject->metalGSVsComputePSOCache) {
-        releaseRetainedMetalObject(entry.second);
-    }
-    programObject->metalGSVsComputePSOCache.clear();
-    programObject->metalGSVsComputeNeedsDescriptor = false;
-    releaseRetainedMetalObject(programObject->metalGSMeshPipelineState);
-    programObject->metalGSMeshPipelineState = nullptr;
-    releaseRetainedMetalObject(programObject->metalGSMeshFunction);
-    programObject->metalGSMeshFunction = nullptr;
-    releaseRetainedMetalObject(programObject->metalGSFragmentFunction);
-    programObject->metalGSFragmentFunction = nullptr;
-    releaseMeshPipelineMetalObjects(programObject->meshPipeline);
-    programObject->meshPipeline = GLProgramObject::MeshPipelineExecutable{};
-    programObject->geometryEmulated = false;
-    programObject->geometryEmulatedTransformFeedbackOnly = false;
-    programObject->geometrySpirv.clear();
-    programObject->vertexSpirv.clear();
-    programObject->vertexSpirvEntryPoint.clear();
-    programObject->vertexSpirvSpecializationConstants.clear();
-    programObject->compatVertexOnlyRasterReplaySpirv.clear();
-    programObject->gsPresent = false;
-    programObject->gsInputTopology = 0;
-    programObject->gsOutputTopology = 0;
-    programObject->gsMaxVertices = 0;
-    programObject->gsInvocations = 1;
-    // Sprint 17 Day 7+ Bank-Group-H Path B Component A1 — reset
-    // `needsCullDistancePrepass` at relink. Recomputed below post
-    // VS-stage SPIR-V availability + GS/tess-presence detection.
-    programObject->needsCullDistancePrepass = false;
+    resetTranslatedExecutable();
 
     ShaderTranslator translator;
     {
