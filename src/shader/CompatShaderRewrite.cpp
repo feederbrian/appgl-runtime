@@ -1129,6 +1129,52 @@ static const GpuShader4ShadowWrapper kShaderTextureLodShadowWrappers[] = {
     },
 };
 
+// The legacy lookups GL_ARB_texture_rectangle and GL_EXT_texture_array add to
+// the language (each extension's additions to section 8.7), with the extension
+// that declares each. The rewrite's legacy view renames every legacy lookup; a
+// later source -- a geometry shader is GLSL 1.50 at least -- calls these by
+// enabling the extension, so they are renamed while it is enabled. (The other
+// shadow forms of the two extensions are wrapped in every source already.)
+enum class LookupExtension { TextureRectangle, TextureArray };
+
+struct ExtensionLookupFunction {
+    const char* name;
+    LookupExtension extension;
+};
+
+static const ExtensionLookupFunction kExtensionLookupFunctions[] = {
+    {"texture2DRect", LookupExtension::TextureRectangle},
+    {"texture2DRectProj", LookupExtension::TextureRectangle},
+    {"texture1DArray", LookupExtension::TextureArray},
+    {"texture1DArrayLod", LookupExtension::TextureArray},
+    {"texture2DArray", LookupExtension::TextureArray},
+    {"texture2DArrayLod", LookupExtension::TextureArray},
+    {"shadow1DArrayLod", LookupExtension::TextureArray},
+};
+
+// Which legacy lookups the rewrite renames in one source.
+struct LegacyLookupScope {
+    // A compatibility profile, a version the rewrite promotes, or no #version.
+    bool legacyView = false;
+    bool textureRectangle = false;
+    bool textureArray = false;
+
+    bool extensionFunctionEnabled(std::string_view name) const {
+        for (const auto& function : kExtensionLookupFunctions) {
+            if (name == function.name) {
+                return function.extension == LookupExtension::TextureRectangle
+                           ? textureRectangle
+                           : textureArray;
+            }
+        }
+        return false;
+    }
+
+    bool renames(std::string_view name) const {
+        return legacyView || extensionFunctionEnabled(name);
+    }
+};
+
 bool startsWith(std::string_view text, std::string_view prefix) {
     return text.size() >= prefix.size() &&
            text.substr(0, prefix.size()) == prefix;
@@ -1169,10 +1215,12 @@ bool isLegacyDesktopTextureAlias(std::string_view legacyName) {
            startsWith(legacyName, "textureCube");
 }
 
-bool replaceLegacyDesktopTextureCalls(std::string& src) {
+bool replaceLegacyDesktopTextureCalls(std::string& src,
+                                      const LegacyLookupScope& scope) {
     bool didReplace = false;
     for (const auto& alias : kGpuShader4TextureAliases) {
         if (!isLegacyDesktopTextureAlias(alias.legacyName) ||
+            !scope.renames(alias.legacyName) ||
             !containsIdentifier(src, alias.legacyName)) {
             continue;
         }
@@ -1192,7 +1240,8 @@ const char* legacyTextureAliasCoreName(std::string_view legacyName) {
     return nullptr;
 }
 
-bool rewriteLegacyTextureAliasMacros(std::string& src) {
+bool rewriteLegacyTextureAliasMacros(std::string& src,
+                                     const LegacyLookupScope& scope) {
     bool didRewrite = false;
     std::size_t lineStart = 0;
     while (lineStart < src.size()) {
@@ -1260,15 +1309,21 @@ bool rewriteLegacyTextureAliasMacros(std::string& src) {
 
         const std::string_view value(src.data() + valueStart,
                                      valueEnd - valueStart);
-        const char* replacement = legacyTextureAliasCoreName(value);
-        if (!replacement) {
+        // The legacy view renames any legacy name; elsewhere only an enabled
+        // extension's own lookup.
+        const char* coreName =
+            (scope.legacyView || scope.extensionFunctionEnabled(value))
+                ? legacyTextureAliasCoreName(value)
+                : nullptr;
+        if (!coreName) {
             if (lineEnd == src.size()) break;
             lineStart = lineEnd + 1;
             continue;
         }
+        const std::string replacement = coreName;
 
         const std::size_t oldLen = valueEnd - valueStart;
-        const std::size_t newLen = std::strlen(replacement);
+        const std::size_t newLen = replacement.size();
         src.replace(valueStart, oldLen, replacement);
         didRewrite = true;
         if (newLen >= oldLen) {
@@ -5785,10 +5840,27 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     }
     bool didGpuShader4ShadowFixup = false;
     std::string gpuShader4ShadowPreamble;
+    // The legacy view renames every legacy lookup. Any other source calls the
+    // lookups of GL_ARB_texture_rectangle and GL_EXT_texture_array while it
+    // enables the extension; GL_ARB_texture_rectangle is enabled unless the
+    // source disables it (the extension specifies an implicit "#extension
+    // GL_ARB_texture_rectangle : require"). ES has neither extension.
+    const bool legacyTextureAliasPath =
+        result.wasCompatProfile || legacy.upgradedVersion ||
+        versionEol == std::string::npos;
+    LegacyLookupScope lookupScope;
+    lookupScope.legacyView = legacyTextureAliasPath;
+    if (!sourceUsesEsProfile(result.source)) {
+        lookupScope.textureRectangle = effectiveExtensionEnabled(
+            result.source, "GL_ARB_texture_rectangle", true);
+        lookupScope.textureArray = effectiveExtensionEnabled(
+            result.source, "GL_EXT_texture_array", false);
+    }
     if (result.source.find("shadow") != std::string::npos) {
         for (const auto& wrapper : kGpuShader4ShadowWrappers) {
             if (!hasGpuShader4Directive &&
-                !wrapper.coreLegacyWithoutGpuShader4) {
+                !wrapper.coreLegacyWithoutGpuShader4 &&
+                !lookupScope.extensionFunctionEnabled(wrapper.legacyName)) {
                 continue;
             }
             if (!containsIdentifier(result.source, wrapper.legacyName)) {
@@ -5862,20 +5934,21 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                 inCode || inMacro || didGpuShader4TextureAliasFixup;
         }
     }
-    const bool legacyTextureAliasPath =
-        result.wasCompatProfile || legacy.upgradedVersion ||
-        versionEol == std::string::npos;
+    const bool anyLegacyLookupRenamed =
+        lookupScope.legacyView || lookupScope.textureRectangle ||
+        lookupScope.textureArray;
     bool didLegacyDesktopTextureAliasFixup = false;
-    if (legacyTextureAliasPath && result.source.find("texture") != std::string::npos) {
+    if (anyLegacyLookupRenamed &&
+        result.source.find("texture") != std::string::npos) {
         didLegacyDesktopTextureAliasFixup =
-            replaceLegacyDesktopTextureCalls(result.source);
+            replaceLegacyDesktopTextureCalls(result.source, lookupScope);
     }
     bool didLegacyTextureAliasMacroFixup = false;
-    if (legacyTextureAliasPath &&
+    if (anyLegacyLookupRenamed &&
         result.source.find("#define") != std::string::npos &&
         result.source.find("texture") != std::string::npos) {
         didLegacyTextureAliasMacroFixup =
-            rewriteLegacyTextureAliasMacros(result.source);
+            rewriteLegacyTextureAliasMacros(result.source, lookupScope);
     }
 
     // ---- 3b. `centroid` / `invariant` as identifiers at GLSL 1.10 ------
