@@ -1180,6 +1180,166 @@ bool startsWith(std::string_view text, std::string_view prefix) {
            text.substr(0, prefix.size()) == prefix;
 }
 
+// A legacy lookup is renamed to its core function. A shader may give that core
+// name a meaning of its own -- `uniform sampler2D texture;` is legal GLSL 1.10,
+// which has no function of that name, and a declared name hides the built-in
+// function at the version the front end compiles -- and the renamed call would
+// then reach the shader's declaration. Such a call is renamed instead to a
+// forwarding function defined ahead of the shader's own declarations, where the
+// core name still means the built-in. The signatures are the legacy function's
+// (GLSL 1.20 section 8.7, GL_ARB_texture_rectangle, GL_EXT_texture_array);
+// GL_EXT_gpu_shader4 adds the integer-sampler overloads of every non-shadow
+// lookup, and a bias argument is accepted in fragment shaders only.
+enum class LookupTail { None, Bias, Lod };
+
+struct LegacyLookupForwarder {
+    const char* legacyName;
+    const char* coreName;
+    const char* samplerSuffix;  // sampler<suffix>, isampler<suffix>, ...
+    const char* coord;
+    const char* projCoord;      // the other coordinate of a Proj form
+    LookupTail tail;
+};
+
+static const LegacyLookupForwarder kLegacyLookupForwarders[] = {
+    {"texture1D", "texture", "1D", "float", nullptr, LookupTail::Bias},
+    {"texture1DProj", "textureProj", "1D", "vec2", "vec4", LookupTail::Bias},
+    {"texture1DLod", "textureLod", "1D", "float", nullptr, LookupTail::Lod},
+    {"texture1DProjLod", "textureProjLod", "1D", "vec2", "vec4", LookupTail::Lod},
+    {"texture2D", "texture", "2D", "vec2", nullptr, LookupTail::Bias},
+    {"texture2DProj", "textureProj", "2D", "vec3", "vec4", LookupTail::Bias},
+    {"texture2DLod", "textureLod", "2D", "vec2", nullptr, LookupTail::Lod},
+    {"texture2DProjLod", "textureProjLod", "2D", "vec3", "vec4", LookupTail::Lod},
+    {"texture3D", "texture", "3D", "vec3", nullptr, LookupTail::Bias},
+    {"texture3DProj", "textureProj", "3D", "vec4", nullptr, LookupTail::Bias},
+    {"texture3DLod", "textureLod", "3D", "vec3", nullptr, LookupTail::Lod},
+    {"texture3DProjLod", "textureProjLod", "3D", "vec4", nullptr, LookupTail::Lod},
+    {"textureCube", "texture", "Cube", "vec3", nullptr, LookupTail::Bias},
+    {"textureCubeLod", "textureLod", "Cube", "vec3", nullptr, LookupTail::Lod},
+    {"texture2DRect", "texture", "2DRect", "vec2", nullptr, LookupTail::None},
+    {"texture2DRectProj", "textureProj", "2DRect", "vec3", "vec4", LookupTail::None},
+    {"texture1DArray", "texture", "1DArray", "vec2", nullptr, LookupTail::Bias},
+    {"texture1DArrayLod", "textureLod", "1DArray", "vec2", nullptr, LookupTail::Lod},
+    {"texture2DArray", "texture", "2DArray", "vec3", nullptr, LookupTail::Bias},
+    {"texture2DArrayLod", "textureLod", "2DArray", "vec3", nullptr, LookupTail::Lod},
+};
+
+std::string legacyLookupForwarderName(std::string_view legacyName) {
+    return std::string("appgl_legacy_").append(legacyName);
+}
+
+void appendLegacyLookupForwarder(std::string& out,
+                                 const LegacyLookupForwarder& forwarder,
+                                 bool fragment,
+                                 bool integerSamplers) {
+    static const char* const kSamplerPrefixes[] = {"", "i", "u"};
+    static const char* const kResultTypes[] = {"vec4", "ivec4", "uvec4"};
+    const std::string name = legacyLookupForwarderName(forwarder.legacyName);
+    const int variants = integerSamplers ? 3 : 1;
+    for (int variant = 0; variant < variants; ++variant) {
+        for (const char* coord : {forwarder.coord, forwarder.projCoord}) {
+            if (coord == nullptr) {
+                continue;
+            }
+            const std::string head =
+                std::string(kResultTypes[variant]) + " " + name + "(" +
+                kSamplerPrefixes[variant] + "sampler" + forwarder.samplerSuffix +
+                " s, " + coord + " p";
+            if (forwarder.tail == LookupTail::Lod) {
+                out += head + ", float lod) { return " + forwarder.coreName +
+                       "(s, p, lod); }\n";
+                continue;
+            }
+            out += head + ") { return " + forwarder.coreName + "(s, p); }\n";
+            if (forwarder.tail == LookupTail::Bias && fragment) {
+                out += head + ", float bias) { return " + forwarder.coreName +
+                       "(s, p, bias); }\n";
+            }
+        }
+    }
+}
+
+// True when the shader's own text gives `name` a meaning: a variable,
+// parameter, struct, block or member name (a use that is neither a call nor a
+// member selection), a function it declares or defines (a type name before
+// `name(`), or an object-like macro. A call of the built-in function is no
+// declaration. Neither is a function-like macro: its common form, `#define
+// texture(s, c) texture2D(s, c)`, maps the name onto itself once texture2D is
+// renamed in its body.
+bool sourceDeclaresName(const std::string& source, std::string_view name) {
+    const std::string masked = maskCommentsAndStrings(source);
+    std::size_t pos = 0;
+    while (pos < masked.size()) {
+        if (isPreprocessorDirectiveLine(masked, pos)) {
+            const std::size_t end = skipPreprocessorDirective(masked, pos);
+            std::size_t p = masked.find('#', pos);
+            if (p != std::string::npos && p < end) {
+                ++p;
+                while (p < end && (masked[p] == ' ' || masked[p] == '\t')) {
+                    ++p;
+                }
+                if (masked.compare(p, 6, "define") == 0) {
+                    p += 6;
+                    const std::size_t blanks = p;
+                    while (p < end && (masked[p] == ' ' || masked[p] == '\t')) {
+                        ++p;
+                    }
+                    const std::size_t after = p + name.size();
+                    if (p > blanks && after <= end &&
+                        masked.compare(p, name.size(), name) == 0 &&
+                        (after >= masked.size() ||
+                         (!isIdentChar(masked[after]) && masked[after] != '('))) {
+                        return true;
+                    }
+                }
+            }
+            pos = end;
+            continue;
+        }
+        if (masked.compare(pos, name.size(), name) != 0 ||
+            (pos > 0 && isIdentChar(masked[pos - 1]))) {
+            ++pos;
+            continue;
+        }
+        const std::size_t after = pos + name.size();
+        if (after < masked.size() && isIdentChar(masked[after])) {
+            ++pos;
+            continue;
+        }
+        std::size_t before = pos;
+        while (before > 0 &&
+               std::isspace(static_cast<unsigned char>(masked[before - 1]))) {
+            --before;
+        }
+        std::size_t next = after;
+        while (next < masked.size() &&
+               std::isspace(static_cast<unsigned char>(masked[next]))) {
+            ++next;
+        }
+        const bool memberSelection = before > 0 && masked[before - 1] == '.';
+        if (!memberSelection) {
+            if (next >= masked.size() || masked[next] != '(') {
+                return true;
+            }
+            std::size_t wordStart = before;
+            while (wordStart > 0 && isIdentChar(masked[wordStart - 1])) {
+                --wordStart;
+            }
+            if (wordStart < before) {
+                const std::string_view word(masked.data() + wordStart,
+                                            before - wordStart);
+                if (!std::isdigit(static_cast<unsigned char>(word.front())) &&
+                    word != "return" && word != "else" && word != "do" &&
+                    word != "case") {
+                    return true;
+                }
+            }
+        }
+        pos = after;
+    }
+    return false;
+}
+
 // This list is exactly the set of legacy texture builtins whose spelling
 // collides with a glslang *type* keyword once the front end is driven with
 // Vulkan client semantics, which is how we drive it
@@ -5891,6 +6051,28 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             }
         }
     }
+    // A legacy lookup this rewrite renames onto a core name the shader
+    // declares itself is renamed to its forwarding function instead, here,
+    // before the renames below, which then find nothing left of it.
+    std::string legacyLookupForwarders;
+    {
+        const std::string original(source.begin(), source.end());
+        for (const auto& forwarder : kLegacyLookupForwarders) {
+            const std::string_view name = forwarder.legacyName;
+            const bool renamedHere =
+                hasGpuShader4Directive || lookupScope.renames(name) ||
+                (name == "texture2D" && legacy.rewroteTexture2D) ||
+                (name == "textureCube" && legacy.rewroteTextureCube);
+            if (!renamedHere || !containsIdentifier(result.source, name) ||
+                !sourceDeclaresName(original, forwarder.coreName)) {
+                continue;
+            }
+            replaceIdentifier(result.source, name,
+                              legacyLookupForwarderName(name));
+            appendLegacyLookupForwarder(legacyLookupForwarders, forwarder,
+                                        isFragment, hasGpuShader4Directive);
+        }
+    }
     bool didGpuShader4TextureAliasFixup = false;
     if (hasGpuShader4Directive &&
         (result.source.find("texture") != std::string::npos ||
@@ -6064,7 +6246,8 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         !didGpuShader4TextureAliasFixup &&
         !didLegacyDesktopTextureAliasFixup &&
         !didLegacyTextureAliasMacroFixup &&
-        !didVersionMacroFixup && !didLegacyIdentifierFixup) {
+        !didVersionMacroFixup && !didLegacyIdentifierFixup &&
+        legacyLookupForwarders.empty()) {
         return result;
     }
     result.didRewrite = true;
@@ -6474,6 +6657,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         preamble.append("#define appgl_GL_compatibility_profile 1\n");
     }
     preamble.append(gpuShader4ShadowPreamble);
+    preamble.append(legacyLookupForwarders);
     for (std::size_t i = 0; i < kCompatStructTypeCount; ++i) {
         if (legacy.compatStructTypes & (1u << i)) {
             preamble.append(kCompatStructTypes[i].definition);
