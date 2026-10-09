@@ -787,7 +787,9 @@ bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint
                 (void)impl_->refreshBufferTextureView(*texObj);
             }
             if (texObj == nullptr || texObj->metalTexture == nullptr) continue;
-            if (!impl_->imageBindingLevelAvailable(ib, texObj)) continue;
+            // An invalid unit (GL 4.6 section 8.26) is bound as one with no
+            // texture.
+            if (!impl_->imageBindingAccessValid(ib, texObj)) continue;
             const bool textureBufferImage =
                 texObj->target == GL_TEXTURE_BUFFER &&
                 texObj->desc.sourceBuffer != 0;
@@ -1499,7 +1501,9 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
                 (void)impl_->rebuildReleasedTextureStorage(*texObj, ib.texture);
             }
             if (texObj == nullptr || texObj->metalTexture == nullptr) continue;
-            if (!impl_->imageBindingLevelAvailable(ib, texObj)) continue;
+            // An invalid unit (GL 4.6 section 8.26) is bound as one with no
+            // texture, as in the direct dispatch.
+            if (!impl_->imageBindingAccessValid(ib, texObj)) continue;
             const bool textureBufferImage =
                 texObj->target == GL_TEXTURE_BUFFER &&
                 texObj->desc.sourceBuffer != 0;

@@ -23847,11 +23847,13 @@ struct GLContext::Impl {
                 }
                 if (texObj == nullptr ||
                     texObj->metalTexture == nullptr) continue;
-                if (!imageBindingLevelAvailable(ib, texObj)) {
+                // An invalid unit (GL 4.6 section 8.26) reads as one with no
+                // texture: its loads return zero and its stores are dropped.
+                if (!imageBindingAccessValid(ib, texObj)) {
                     if (trace) std::fprintf(stderr,
                         "[GS-img]   element %d unit=%u tex=%u level=%d "
-                        "SKIP=incomplete_level\n",
-                        i, effUnit, ib.texture, ib.level);
+                        "fmt=0x%X SKIP=invalid_access\n",
+                        i, effUnit, ib.texture, ib.level, ib.format);
                     continue;
                 }
                 id<MTLTexture> mtlTex =
@@ -24235,10 +24237,12 @@ struct GLContext::Impl {
                         if (trace) std::fprintf(stderr, " SKIP=metalTexture_null tex=%u\n", ib.texture);
                         continue;
                     }
-                    if (!imageBindingLevelAvailable(ib, texObj)) {
+                    // An invalid unit (GL 4.6 section 8.26) is bound as one
+                    // with no texture.
+                    if (!imageBindingAccessValid(ib, texObj)) {
                         if (trace) std::fprintf(stderr,
-                            " SKIP=incomplete_level tex=%u level=%d\n",
-                            ib.texture, ib.level);
+                            " SKIP=invalid_access tex=%u level=%d fmt=0x%X\n",
+                            ib.texture, ib.level, ib.format);
                         continue;
                     }
                     if (ib.access != GL_WRITE_ONLY) {
@@ -40037,6 +40041,13 @@ fragment float4 appgl_bptc_readback_fs(
                static_cast<NSUInteger>(ib.level) <
                    nonZeroMipLevelCount(baseTex.mipmapLevelCount);
     }
+    // False when GL 4.6 core section 8.26 makes an access through the unit
+    // invalid (its loads return zero, its stores and atomics change
+    // nothing): every path that binds image units then binds this one as a
+    // unit with no texture. Defined after the internal-format query tables,
+    // whose table of image unit formats it reads.
+    bool imageBindingAccessValid(const ImageBinding& ib,
+                                 const GLTextureObject* texObj) const;
     static constexpr std::size_t kMaxImageUnits = 16;
     std::array<ImageBinding, kMaxImageUnits> imageBindings{};
     std::array<GLfloat, 4> pixelTransferColorScale{{1.0f, 1.0f, 1.0f, 1.0f}};
@@ -44715,6 +44726,8 @@ void GLContext::Impl::flushPendingImageWritesForStage(
         if (ib.texture == 0) continue;
         GLTextureObject* texObj = objects->textures().get(ib.texture);
         if (texObj == nullptr || texObj->metalTexture == nullptr) continue;
+        // A store through an invalid unit (GL 4.6 section 8.26) has no effect.
+        if (!imageBindingAccessValid(ib, texObj)) continue;
         void* resolvedMetalTexture =
             resolveImageMetalTexture(ib, texObj, imgRefl->storageImageTarget);
         if (resolvedMetalTexture == nullptr) continue;
@@ -60062,6 +60075,108 @@ static GLenum classifyInvalidateAttachment(GLenum attachment, bool isDefaultFb) 
 // ---------------------------------------------------------------------------
 
 #include "GLContextInternalFormatQuery.inc.mm"
+
+// GL 4.6 core section 8.26: an image load, store or atomic through a unit is
+// invalid (a load returns zero, a store or an atomic changes nothing) when no
+// texture is bound, when the bound level is not a level of the texture
+// (imageBindingLevelAvailable) or is below the texture's base level or above
+// its maximum level, when the internal format of the bound level is not one
+// of the image unit formats (table 8.26), when that format and the unit's
+// format differ in texel size (table 8.27: a texture the GL allocates is
+// compatible with a unit format of the same size), or when a texture with
+// layers is bound without layering and the selected layer or cube map face
+// does not exist. Every path that binds an image unit binds an invalid one
+// as it binds a unit with no texture, so a Metal view of the texture in a
+// format of another size is never requested for it.
+bool GLContext::Impl::imageBindingAccessValid(const ImageBinding& ib,
+                                              const GLTextureObject* texObj) const {
+    if (!imageBindingLevelAvailable(ib, texObj)) {
+        return false;
+    }
+    const GLenum target = texObj->target;
+    const bool multisample = target == GL_TEXTURE_2D_MULTISAMPLE ||
+                             target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY;
+    if (target != GL_TEXTURE_BUFFER && !multisample) {
+        GLint baseLevel = texObj->params.baseLevel;
+        GLint maxLevel = texObj->params.maxLevel;
+        if (texObj->desc.immutable) {
+            // Section 8.14.3: the base level of an immutable-format texture
+            // is clamped to its levels, and its maximum level to the range
+            // from the base level to its last level.
+            const GLint lastLevel = std::max<GLint>(texObj->desc.levels, 1) - 1;
+            baseLevel = std::clamp<GLint>(baseLevel, 0, lastLevel);
+            maxLevel = std::clamp<GLint>(maxLevel, baseLevel, lastLevel);
+        }
+        if (ib.level < baseLevel || ib.level > maxLevel) {
+            return false;
+        }
+    }
+
+    // The internal format of the bound level: for a cube map, the face a
+    // binding without layering selects (else the +X face); then the level's
+    // own record; else the texture's.
+    GLenum levelTarget = target;
+    if (target == GL_TEXTURE_CUBE_MAP) {
+        const GLint face =
+            (ib.layered == GL_FALSE && ib.layer >= 0 && ib.layer < 6) ? ib.layer : 0;
+        levelTarget = GL_TEXTURE_CUBE_MAP_POSITIVE_X + static_cast<GLenum>(face);
+    }
+    const GLTextureImageLevel* levelImage =
+        texObj->levelForQuery(levelTarget, ib.level);
+    GLenum internalFormat =
+        (levelImage != nullptr && levelImage->desc.internalFormat != 0)
+            ? levelImage->desc.internalFormat
+            : texObj->desc.internalFormat;
+    // Section 8.5: a texture specified with a base internal format stores the
+    // effective internal format the GL chooses; this runtime stores RED, RG
+    // and RGBA with 8-bit unsigned normalized components.
+    switch (internalFormat) {
+        case GL_RED: internalFormat = GL_R8; break;
+        case GL_RG: internalFormat = GL_RG8; break;
+        case GL_RGBA: internalFormat = GL_RGBA8; break;
+        default: break;
+    }
+    const IfqImageFormat* textureFormat = ifqImageFormat(internalFormat);
+    const IfqImageFormat* unitFormat = ifqImageFormat(ib.format);
+    if (textureFormat == nullptr || unitFormat == nullptr ||
+        textureFormat->texelBits != unitFormat->texelBits) {
+        return false;
+    }
+
+    // A texture without layers is bound whole whatever the layer says. For
+    // one with layers bound without layering the layer must exist: an element
+    // of an array, a face of a cube map, a layer-face of a cube map array, a
+    // slice of the bound level of a 3D texture.
+    if (ib.layered == GL_FALSE) {
+        id<MTLTexture> storage = (__bridge id<MTLTexture>)texObj->metalTexture;
+        NSUInteger layers = 0;
+        switch (target) {
+            case GL_TEXTURE_1D_ARRAY:
+            case GL_TEXTURE_2D_ARRAY:
+            case GL_TEXTURE_2D_MULTISAMPLE_ARRAY:
+                layers = std::max<NSUInteger>(storage.arrayLength, 1);
+                break;
+            case GL_TEXTURE_CUBE_MAP:
+                layers = 6;
+                break;
+            case GL_TEXTURE_CUBE_MAP_ARRAY:
+                layers = std::max<NSUInteger>(storage.arrayLength, 1) *
+                         (storage.textureType == MTLTextureTypeCubeArray ? 6 : 1);
+                break;
+            case GL_TEXTURE_3D:
+                layers = std::max<NSUInteger>(
+                    storage.depth >> static_cast<NSUInteger>(ib.level), 1);
+                break;
+            default:
+                break;
+        }
+        if (layers != 0 &&
+            (ib.layer < 0 || static_cast<NSUInteger>(ib.layer) >= layers)) {
+            return false;
+        }
+    }
+    return true;
+}
 
 // ---------------------------------------------------------------------------
 // GL 4.4 — Immutable buffer storage.
