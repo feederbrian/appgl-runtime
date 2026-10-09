@@ -16425,6 +16425,37 @@ StageVariableComponents ShaderTranslator::reflectStageInputComponents(
     return out;
 }
 
+StageVariableComponents ShaderTranslator::reflectStageOutputComponents(
+    const std::uint32_t* spirv, std::size_t wordCount,
+    const TranslatorOptions& options) const
+{
+    StageVariableComponents out;
+    if (spirv == nullptr || wordCount < 5) return out;
+    try {
+        spirv_cross::Compiler compiler(spirv, wordCount);
+        applySpirvModuleOptions(compiler, options);
+        // Only the outputs some instruction of the entry point reaches: an
+        // output that is declared and never written is not active.
+        const auto written = compiler.get_active_interface_variables();
+        const auto resources = compiler.get_shader_resources(written);
+        for (const auto& resource : resources.stage_outputs) {
+            if (compiler.has_decoration(resource.id,
+                                        spv::DecorationBuiltIn)) {
+                continue;
+            }
+            out.variables.push_back(
+                {resource.name,
+                 interfaceTypeComponentCount(compiler, resource.type_id)});
+        }
+        out.valid = true;
+    } catch (const std::exception&) {
+        out = {};
+    } catch (...) {
+        out = {};
+    }
+    return out;
+}
+
 StageVariableComponents ShaderTranslator::reflectDefaultUniformComponents(
     const std::uint32_t* spirv, std::size_t wordCount) const
 {
@@ -16696,6 +16727,12 @@ StageOutputComponentCount ShaderTranslator::reflectStageOutputComponentCount(
 }
 
 StageVariableComponents ShaderTranslator::reflectStageInputComponents(
+    const std::uint32_t*, std::size_t, const TranslatorOptions&) const
+{
+    return {};
+}
+
+StageVariableComponents ShaderTranslator::reflectStageOutputComponents(
     const std::uint32_t*, std::size_t, const TranslatorOptions&) const
 {
     return {};

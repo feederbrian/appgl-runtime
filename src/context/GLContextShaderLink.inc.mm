@@ -8435,6 +8435,86 @@ bool GLContext::linkProgram(GLuint program) {
                 }
             }
         }
+        // GL 4.6 core and compatibility section 15.2.3: output binding
+        // assignments make LinkProgram fail "if the program has an active
+        // output assigned to a location greater than or equal to the value of
+        // MAX_DUAL_SOURCE_DRAW_BUFFERS and has an active output assigned an
+        // index greater than or equal to one". ARB_blend_func_extended (issue
+        // 5) states it for the whole program: once an output feeds the second
+        // input of the blend equation, no output may use a colour number at
+        // or past that limit. An output is active when a fragment shader's
+        // module writes it; its colour number and index are the ones assigned
+        // above, and an array takes one colour number per element. The
+        // modules are read only when some output has index one. Shader
+        // objects given as SPIR-V binaries are not checked here.
+        {
+            GLint maxDualSourceDrawBuffers = 0;
+            if (impl_->capabilities != nullptr) {
+                (void)impl_->capabilities->queryInteger(
+                    GL_MAX_DUAL_SOURCE_DRAW_BUFFERS, &maxDualSourceDrawBuffers);
+            }
+            const bool anySecondSource = std::any_of(
+                programObject->resourceOutputs.begin(),
+                programObject->resourceOutputs.end(),
+                [](const GLProgramResourceEntry& entry) {
+                    return (entry.referencedBy & 0x02) != 0 &&
+                           entry.locationIndex >= 1;
+                });
+            std::unordered_set<std::string> writtenOutputs;
+            if (maxDualSourceDrawBuffers > 0 && anySecondSource) {
+                ShaderTranslator outputReflector;
+                for (const GLShaderObject* unit : fragmentShaderObjects) {
+                    if (unit == nullptr || unit->isSpirvBinary ||
+                        unit->spirv.empty()) {
+                        continue;
+                    }
+                    const StageVariableComponents written =
+                        outputReflector.reflectStageOutputComponents(
+                            unit->spirv.data(), unit->spirv.size(),
+                            TranslatorOptions{});
+                    for (const auto& output : written.variables) {
+                        writtenOutputs.insert(output.name);
+                    }
+                }
+            }
+            const GLProgramResourceEntry* secondSource = nullptr;
+            const GLProgramResourceEntry* pastLimit = nullptr;
+            std::unordered_set<std::string> seenOutputs;
+            for (const auto& entry : programObject->resourceOutputs) {
+                if ((entry.referencedBy & 0x02) == 0 || entry.location < 0) {
+                    continue;
+                }
+                std::string baseName = entry.name;
+                if (entry.isArray && baseName.size() > 3 &&
+                    baseName.compare(baseName.size() - 3, 3, "[0]") == 0) {
+                    baseName.erase(baseName.size() - 3);
+                }
+                if (writtenOutputs.count(baseName) == 0 ||
+                    !seenOutputs.insert(baseName).second) {
+                    continue;
+                }
+                if (secondSource == nullptr && entry.locationIndex >= 1) {
+                    secondSource = &entry;
+                }
+                const std::int64_t lastColour =
+                    static_cast<std::int64_t>(entry.location) +
+                    std::max<GLint>(1, entry.arraySize) - 1;
+                if (pastLimit == nullptr &&
+                    lastColour >= maxDualSourceDrawBuffers) {
+                    pastLimit = &entry;
+                }
+            }
+            if (secondSource != nullptr && pastLimit != nullptr) {
+                return failFragOutputLink(
+                    "fragment output '" + secondSource->name +
+                    "' has blend index 1 and fragment output '" +
+                    pastLimit->name + "' uses colour number " +
+                    std::to_string(std::max<GLint>(pastLimit->location,
+                                                   maxDualSourceDrawBuffers)) +
+                    "; GL_MAX_DUAL_SOURCE_DRAW_BUFFERS is " +
+                    std::to_string(maxDualSourceDrawBuffers));
+            }
+        }
     }
 
     // Built-in program input/output entries. GL 4.6 §7.3.1.1

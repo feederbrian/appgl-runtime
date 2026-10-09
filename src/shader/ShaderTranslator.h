@@ -833,6 +833,13 @@ public:
     StageVariableComponents reflectStageInputComponents(
         const std::uint32_t* spirv, std::size_t wordCount,
         const TranslatorOptions& options) const;
+    // The output variables the module's entry point writes, built-ins left
+    // out: an output that is only declared is not active. The options select
+    // the entry point and the specialization constants of a module given as a
+    // SPIR-V binary.
+    StageVariableComponents reflectStageOutputComponents(
+        const std::uint32_t* spirv, std::size_t wordCount,
+        const TranslatorOptions& options) const;
 
     // Phase 8X Group 4d follow-up⁵ — link-time co-compile entry point.
     // Re-parses both vertex and fragment GLSL into a single
