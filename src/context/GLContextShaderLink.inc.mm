@@ -11071,6 +11071,62 @@ bool GLContext::linkProgram(GLuint program) {
             applyShaderSpirvOptions(vsOptions, vertexShader);
             applyShaderSpirvOptions(fsOptions, fragmentShader);
 
+            // GL 4.6 section 11.1.2.1: when a program's only stages are a
+            // vertex and a fragment shader, the components of the vertex
+            // shader's outputs and the fragment shader's inputs, gl_Position
+            // aside, count against MAX_VARYING_COMPONENTS, and a program
+            // over that limit may fail to link. A vector or matrix counts
+            // each of its components, an array each element, a
+            // double-precision component two. A Metal fragment function takes
+            // at most 124 input components, the value this limit reports: a
+            // program over it would link and then draw nothing. Counted here:
+            // the inputs the fragment shader reads, built-ins aside. The
+            // inputs the implementation declares in the program's source to
+            // carry the built-in colours, texture coordinates and fog
+            // coordinate are not the program's and are not counted, so a
+            // program that reads those built-ins is held to less than the
+            // limit's full count.
+            {
+                GLint maxVaryingComponents = 0;
+                if (impl_->capabilities != nullptr) {
+                    impl_->capabilities->queryInteger(
+                        GL_MAX_VARYING_COMPONENTS, &maxVaryingComponents);
+                }
+                const StageVariableComponents fragmentInputs =
+                    maxVaryingComponents > 0
+                        ? translator.reflectStageInputComponents(
+                              fsSpirvData, fsSpirvWords, fsOptions)
+                        : StageVariableComponents{};
+                std::uint64_t readComponents = 0;
+                for (const auto& input : fragmentInputs.variables) {
+                    if (namedByImplementation(input.name) ||
+                        input.name.compare(0, 3, "gl_") == 0) {
+                        continue;
+                    }
+                    readComponents =
+                        input.components > UINT64_MAX - readComponents
+                            ? UINT64_MAX
+                            : readComponents + input.components;
+                }
+                if (fragmentInputs.valid &&
+                    readComponents >
+                        static_cast<std::uint64_t>(maxVaryingComponents)) {
+                    programObject->linkLog =
+                        "the fragment shader reads " +
+                        std::to_string(readComponents) +
+                        " components of varying variables; "
+                        "GL_MAX_VARYING_COMPONENTS is " +
+                        std::to_string(maxVaryingComponents);
+                    programObject->linked = false;
+                    Runtime::shared().recordShaderTranslation({
+                        programTag, "link", "", "", "",
+                        programObject->linkLog, "", false
+                    });
+                    restorePriorExecutableForFailedRelink();
+                    return false;
+                }
+            }
+
             ShaderReflection vsRefl, fsRefl;
             const bool vsOk = translateStage(
                 "vertex", vsSpirvData, vsSpirvWords, vertexShader->source,

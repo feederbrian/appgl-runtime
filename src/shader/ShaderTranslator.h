@@ -659,6 +659,21 @@ struct StageOutputComponentCount {
     bool valid = false;
 };
 
+// The components of the variables of one stage interface, or of the
+// uniforms of one default uniform block, one entry per variable, as the
+// link's component limits count them (GL 4.6 sections 7.6 and 11.1.2.1):
+// a vector or matrix counts each of its components, an array each of its
+// elements, a structure or block each of its members, and a 64-bit
+// component counts two.
+struct StageVariableComponents {
+    struct Variable {
+        std::string name;
+        std::uint64_t components = 0;
+    };
+    std::vector<Variable> variables;
+    bool valid = false;
+};
+
 // ── Geometry-stage layout presence, for the glslang front end ──────────
 //
 // GL 4.6 §11.3.4.1 and GLSL 1.50 §4.3.8.1/§4.3.8.2 place a geometry
@@ -808,6 +823,12 @@ public:
     StageOutputLayout reflectStageOutputLayout(const std::uint32_t* spirv, std::size_t wordCount, const TranslatorOptions& options) const;
     StageOutputComponentCount reflectStageOutputComponentCount(
         const std::uint32_t* spirv, std::size_t wordCount) const;
+    // The input variables the module's entry point reads, built-ins left
+    // out. The options select the entry point and the specialization
+    // constants of a module given as a SPIR-V binary.
+    StageVariableComponents reflectStageInputComponents(
+        const std::uint32_t* spirv, std::size_t wordCount,
+        const TranslatorOptions& options) const;
 
     // Phase 8X Group 4d follow-up⁵ — link-time co-compile entry point.
     // Re-parses both vertex and fragment GLSL into a single

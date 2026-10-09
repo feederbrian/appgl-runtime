@@ -16309,6 +16309,65 @@ TessellationModes extractTessellationModes(const std::uint32_t* spirv, std::size
     return modes;
 }
 
+namespace {
+
+constexpr std::uint64_t kSaturatedComponentCount =
+    std::numeric_limits<std::uint64_t>::max();
+
+std::uint64_t saturatingComponentProduct(std::uint64_t lhs, std::uint64_t rhs) {
+    if (lhs == 0 || rhs == 0) return 0;
+    if (lhs > kSaturatedComponentCount / rhs) return kSaturatedComponentCount;
+    return lhs * rhs;
+}
+
+std::uint64_t saturatingComponentSum(std::uint64_t lhs, std::uint64_t rhs) {
+    if (lhs > kSaturatedComponentCount - rhs) return kSaturatedComponentCount;
+    return lhs + rhs;
+}
+
+// The components a variable of this type takes in a stage interface or in a
+// default uniform block: one per component of a scalar, vector or matrix,
+// two for a 64-bit component, times the elements of each array dimension (a
+// dimension sized by a specialization constant takes the constant's value),
+// summed over the members of a structure or block, built-in members left
+// out. Saturates instead of wrapping.
+std::uint64_t interfaceTypeComponentCount(const spirv_cross::Compiler& compiler,
+                                          std::uint32_t typeId) {
+    const spirv_cross::SPIRType& type = compiler.get_type(typeId);
+    std::uint64_t elements = 1;
+    for (std::size_t i = 0; i < type.array.size(); ++i) {
+        std::uint64_t extent = type.array[i];
+        if (i < type.array_size_literal.size() &&
+            !type.array_size_literal[i]) {
+            extent = compiler.get_constant(type.array[i]).scalar();
+        }
+        elements = saturatingComponentProduct(elements, extent);
+    }
+
+    std::uint64_t components = 0;
+    if (type.basetype == spirv_cross::SPIRType::Struct) {
+        for (std::uint32_t i = 0; i < type.member_types.size(); ++i) {
+            if (compiler.has_member_decoration(
+                    type.self, i, spv::DecorationBuiltIn)) {
+                continue;
+            }
+            components = saturatingComponentSum(
+                components,
+                interfaceTypeComponentCount(compiler, type.member_types[i]));
+        }
+    } else {
+        const std::uint64_t scalarSlots =
+            std::max<std::uint64_t>(1, (type.width + 31u) / 32u);
+        components = saturatingComponentProduct(
+            scalarSlots, std::max<std::uint64_t>(1, type.vecsize));
+        components = saturatingComponentProduct(
+            components, std::max<std::uint64_t>(1, type.columns));
+    }
+    return saturatingComponentProduct(components, elements);
+}
+
+}  // namespace
+
 StageOutputComponentCount ShaderTranslator::reflectStageOutputComponentCount(
     const std::uint32_t* spirv, std::size_t wordCount) const
 {
@@ -16317,63 +16376,45 @@ StageOutputComponentCount ShaderTranslator::reflectStageOutputComponentCount(
     try {
         spirv_cross::Compiler compiler(spirv, wordCount);
         const auto resources = compiler.get_shader_resources();
-        constexpr std::uint64_t kMax =
-            std::numeric_limits<std::uint64_t>::max();
-        auto multiply = [=](std::uint64_t lhs,
-                            std::uint64_t rhs) -> std::uint64_t {
-            if (lhs == 0 || rhs == 0) return 0;
-            if (lhs > kMax / rhs) return kMax;
-            return lhs * rhs;
-        };
-        auto add = [=](std::uint64_t lhs,
-                       std::uint64_t rhs) -> std::uint64_t {
-            if (lhs > kMax - rhs) return kMax;
-            return lhs + rhs;
-        };
-
-        std::function<std::uint64_t(std::uint32_t)> countType;
-        countType = [&](std::uint32_t typeId) -> std::uint64_t {
-            const spirv_cross::SPIRType& type = compiler.get_type(typeId);
-            std::uint64_t elements = 1;
-            for (std::size_t i = 0; i < type.array.size(); ++i) {
-                std::uint64_t extent = type.array[i];
-                if (i < type.array_size_literal.size() &&
-                    !type.array_size_literal[i]) {
-                    extent = compiler.get_constant(type.array[i]).scalar();
-                }
-                elements = multiply(elements, extent);
-            }
-
-            std::uint64_t components = 0;
-            if (type.basetype == spirv_cross::SPIRType::Struct) {
-                for (std::uint32_t i = 0; i < type.member_types.size(); ++i) {
-                    if (compiler.has_member_decoration(
-                            type.self, i, spv::DecorationBuiltIn)) {
-                        continue;
-                    }
-                    components = add(
-                        components, countType(type.member_types[i]));
-                }
-            } else {
-                const std::uint64_t scalarSlots =
-                    std::max<std::uint64_t>(1, (type.width + 31u) / 32u);
-                components = multiply(
-                    scalarSlots,
-                    std::max<std::uint64_t>(1, type.vecsize));
-                components = multiply(
-                    components,
-                    std::max<std::uint64_t>(1, type.columns));
-            }
-            return multiply(components, elements);
-        };
-
         for (const auto& resource : resources.stage_outputs) {
             if (compiler.has_decoration(resource.id,
                                         spv::DecorationBuiltIn)) {
                 continue;
             }
-            out.userComponents = add(
-                out.userComponents, countType(resource.type_id));
+            out.userComponents = saturatingComponentSum(
+                out.userComponents,
+                interfaceTypeComponentCount(compiler, resource.type_id));
+        }
+        out.valid = true;
+    } catch (const std::exception&) {
+        out = {};
+    } catch (...) {
+        out = {};
+    }
+    return out;
+}
+
+StageVariableComponents ShaderTranslator::reflectStageInputComponents(
+    const std::uint32_t* spirv, std::size_t wordCount,
+    const TranslatorOptions& options) const
+{
+    StageVariableComponents out;
+    if (spirv == nullptr || wordCount < 5) return out;
+    try {
+        spirv_cross::Compiler compiler(spirv, wordCount);
+        applySpirvModuleOptions(compiler, options);
+        // Only the inputs some instruction of the entry point reaches: an
+        // input that is declared and never read takes nothing.
+        const auto read = compiler.get_active_interface_variables();
+        const auto resources = compiler.get_shader_resources(read);
+        for (const auto& resource : resources.stage_inputs) {
+            if (compiler.has_decoration(resource.id,
+                                        spv::DecorationBuiltIn)) {
+                continue;
+            }
+            out.variables.push_back(
+                {resource.name,
+                 interfaceTypeComponentCount(compiler, resource.type_id)});
         }
         out.valid = true;
     } catch (const std::exception&) {
@@ -16615,6 +16656,12 @@ StageOutputLayout ShaderTranslator::reflectStageOutputLayout(
 
 StageOutputComponentCount ShaderTranslator::reflectStageOutputComponentCount(
     const std::uint32_t*, std::size_t) const
+{
+    return {};
+}
+
+StageVariableComponents ShaderTranslator::reflectStageInputComponents(
+    const std::uint32_t*, std::size_t, const TranslatorOptions&) const
 {
     return {};
 }
