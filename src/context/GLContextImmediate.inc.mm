@@ -5782,6 +5782,26 @@ void GLContext::beginImmediate(GLenum mode) {
     impl_->immediate.genericAttribSnapshots.clear();
     impl_->immediate.normalSnapshots.clear();
     impl_->immediate.edgeFlags.clear();
+    // GL 4.6 compatibility section 12.2.2: Material may be called between
+    // Begin and End, but "when a vertex shader is active such property
+    // changes are not guaranteed to update material parameters ... until the
+    // following End command" (section 12.2.3 says the same of ColorMaterial
+    // changes). With a vertex shader current, the primitive's translated
+    // draw reads the material current here; the changes made before End
+    // stay in the material state, for the draws after End. Fixed-function
+    // lighting keeps its material per vertex.
+    {
+        const GLuint programName = impl_->state->currentProgram();
+        const GLProgramObject* program = programName != 0
+            ? impl_->objects->programs().get(programName)
+            : nullptr;
+        impl_->beginMaterialCaptured =
+            program != nullptr && program->linked &&
+            (program->linkedStageBits & GL_VERTEX_SHADER_BIT) != 0;
+        if (impl_->beginMaterialCaptured) {
+            impl_->beginMaterial = impl_->material;
+        }
+    }
 }
 
 void GLContext::immediateVertex(float x, float y, float z, float w) {
@@ -5994,6 +6014,17 @@ void GLContext::endImmediate() {
         return;
     }
     impl_->immediate.active = false;
+    // The primitive's draws below read the material captured at Begin when
+    // a vertex shader was current then (beginImmediate); every return of
+    // this function clears the flag.
+    struct BeginMaterialScope {
+        bool& flag;
+        BeginMaterialScope(bool& target, bool on) : flag(target) { flag = on; }
+        ~BeginMaterialScope() { flag = false; }
+        BeginMaterialScope(const BeginMaterialScope&) = delete;
+        BeginMaterialScope& operator=(const BeginMaterialScope&) = delete;
+    } beginMaterialScope(impl_->drawWithBeginMaterial,
+                         impl_->beginMaterialCaptured);
     if (!impl_->validateCurrentProgramPipelineForDraw()) {
         impl_->immediate.vertices.clear();
         impl_->immediate.materialSnapshots.clear();

@@ -39411,6 +39411,12 @@ fragment float4 appgl_bptc_readback_fs(
         GLenum colorMaterialMode = GL_AMBIENT_AND_DIFFUSE;
     };
     FixedFunctionMaterialState material;
+    // The material current at the Begin of the primitive being drawn, taken
+    // when a vertex shader is current (beginImmediate), and the flag that
+    // makes the primitive's translated draw read it (endImmediate).
+    FixedFunctionMaterialState beginMaterial;
+    bool beginMaterialCaptured = false;
+    bool drawWithBeginMaterial = false;
     struct FixedFunctionFogState {
         GLenum mode = GL_EXP;
         float density = 1.0f;
@@ -39462,7 +39468,10 @@ fragment float4 appgl_bptc_readback_fs(
     void fillSynthesizedFixedFunctionState(
         ::SynthesizedFixedFunctionState& out) const
     {
-        const auto& mat = material;
+        // While the primitive of a Begin/End pair is drawn under a vertex
+        // shader, gl_FrontMaterial, gl_BackMaterial and the products built
+        // from them read the material current at Begin (see beginImmediate).
+        const auto& mat = drawWithBeginMaterial ? beginMaterial : material;
         auto copy4 = [](float* dst, const float* src) {
             dst[0] = src[0]; dst[1] = src[1]; dst[2] = src[2]; dst[3] = src[3];
         };
