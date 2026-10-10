@@ -25021,6 +25021,31 @@ struct GLContext::Impl {
         return object.shadowBytes.empty() ? nullptr : object.shadowBytes.data();
     }
 
+    // The bytes a CPU-side reader of a buffer's data store takes when it
+    // serves a drawing command. A range mapped with MAP_PERSISTENT_BIT and
+    // MAP_WRITE_BIT stays mapped while the GL reads the buffer, and the client
+    // writes through the mapping pointer, which addresses the Metal storage;
+    // the CPU shadow is brought up to date only by an unmap or an explicit
+    // flush. GL 4.6 section 6.2 makes writes through a coherent mapping
+    // visible to the commands that follow them, and the GPU reads the storage
+    // itself for every mapping, so the storage is read here, once any GPU
+    // write still pending into it has landed. Any other buffer is read
+    // through its shadow, as before. The caller bounds its reads by the
+    // shadow's size, which is the buffer's size.
+    const std::uint8_t* bufferBytesForCpuRead(GLBufferObject& object) const {
+        if (object.mapped &&
+            (object.mapAccessFlags & GL_MAP_PERSISTENT_BIT) != 0 &&
+            mapAccessWrites(object.mapAccessFlags)) {
+            drainPendingGpuProducers(object);
+            id<MTLBuffer> metalBuffer = metalBufferFromRaw(object.metalBuffer);
+            if (metalBuffer != nil &&
+                [metalBuffer length] >= object.shadowBytes.size()) {
+                return static_cast<const std::uint8_t*>([metalBuffer contents]);
+            }
+        }
+        return object.shadowBytes.data();
+    }
+
     // A buffer the GPU has written since the CPU last touched it (an imageStore through a
     // buffer texture, an SSBO or atomic-counter write) has a stale shadow. Every CPU-side
     // reader of the shadow, and every CPU write that a GPU write could otherwise land on

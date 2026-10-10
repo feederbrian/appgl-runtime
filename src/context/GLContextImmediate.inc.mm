@@ -10791,7 +10791,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             const GLuint elementBufferName =
                 vao != nullptr ? vao->elementArrayBuffer : 0;
             if (elementBufferName != 0) {
-                const GLBufferObject* elementBuffer =
+                GLBufferObject* elementBuffer =
                     impl_->objects->buffers().get(elementBufferName);
                 if (elementBuffer == nullptr ||
                     elementBuffer->shadowBytes.empty()) {
@@ -10805,7 +10805,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                               "element array buffer offset is outside buffer storage");
                     return false;
                 }
-                indexBase = elementBuffer->shadowBytes.data() +
+                // The storage of a persistent write mapping, else the shadow.
+                indexBase = impl_->bufferBytesForCpuRead(*elementBuffer) +
                     static_cast<std::size_t>(offset);
                 indexAvailableBytes =
                     elementBuffer->shadowBytes.size() -
@@ -10923,7 +10924,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                                   const std::uint8_t*& base,
                                   std::size_t& availableBytes) -> bool {
         if (array.bufferName != 0) {
-            const GLBufferObject* buffer =
+            GLBufferObject* buffer =
                 impl_->objects->buffers().get(array.bufferName);
             if (buffer == nullptr || buffer->shadowBytes.empty()) {
                 return false;
@@ -10934,7 +10935,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 pushError(GL_INVALID_OPERATION, label, "legacy client array VBO offset is outside buffer storage");
                 return false;
             }
-            base = buffer->shadowBytes.data() + static_cast<std::size_t>(offset);
+            // The storage of a persistent write mapping, else the shadow.
+            base = impl_->bufferBytesForCpuRead(*buffer) + static_cast<std::size_t>(offset);
             availableBytes = buffer->shadowBytes.size() - static_cast<std::size_t>(offset);
             return true;
         }
