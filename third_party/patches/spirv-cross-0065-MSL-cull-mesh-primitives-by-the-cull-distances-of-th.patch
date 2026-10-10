@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 06:26:29 -0700
-Subject: [PATCH 65/67] MSL: cull mesh primitives by the cull distances of
+Subject: [PATCH 65/68] MSL: cull mesh primitives by the cull distances of
  their vertices
 
 GL discards a primitive when one of its enabled cull distances is

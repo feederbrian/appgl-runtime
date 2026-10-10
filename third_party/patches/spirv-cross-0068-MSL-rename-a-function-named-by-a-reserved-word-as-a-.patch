@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 9 Oct 2026 20:44:01 -0700
+Subject: [PATCH 68/68] MSL: rename a function named by a reserved word, as a
+ variable is
+
+The MSL backend renames a variable or a struct member whose name is in
+its reserved set: the C++ keywords and alternative operator tokens
+(and, or, not_eq, bitand ...), Metal's address spaces and stage words
+(constant, device, thread, threadgroup), the sampling options (bias,
+level, gradient2d ...) and the numeric macro names. A function was
+checked only against the names of Metal standard library functions,
+so a GLSL function named `and`, which GLSL allows, was emitted as
+
+    float4 and(thread const float4& v0, thread const float4& v1)
+
+which the Metal compiler reads as the && token ("expected
+unqualified-id"): the library of that stage did not compile.
+
+A function whose name is in the reserved set now takes the same "0"
+suffix. Calls follow the function's name, overloads keep sharing it,
+and a function already named with the suffix is told apart by the
+existing name deduplication. A function whose name is in neither set
+is emitted as before, and the other backends keep their output.
+
+Not changed: a struct type named by a reserved word (struct and) keeps
+its name, and its declaration still does not compile.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 0102e97e..02ecd666 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -22931,8 +22931,12 @@ void CompilerMSL::replace_illegal_names()
+ 		if (!meta)
+ 			return;
+ 
++		// [appgl-local] A function is named by an identifier as a variable is: a reserved word (a C++ keyword
++		// or alternative operator token such as `and`, a Metal address space, a sampling option) cannot name
++		// one either, so a function takes the same suffix against the same set.
+ 		auto &dec = meta->decoration;
+-		if (illegal_func_names.find(dec.alias) != end(illegal_func_names))
++		if (illegal_func_names.find(dec.alias) != end(illegal_func_names) ||
++		    keywords.find(dec.alias) != end(keywords))
+ 			dec.alias += "0";
+ 	});
+ 
+-- 
+2.50.1 (Apple Git-155)
+
