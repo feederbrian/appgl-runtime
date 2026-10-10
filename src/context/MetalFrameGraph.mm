@@ -8101,7 +8101,94 @@ struct MetalFrameGraph::Impl {
         if (offscreenColorTexture != nil) {
             ++drawableResizeOffscreenTextureReleases;
         }
+        // The window system owns the size of the default framebuffer, and a
+        // viewport is only a transformation into it: no viewport change
+        // writes a pixel, and a readback returns what the last write left.
+        // An offscreen target follows the viewport extent here, so the
+        // pixels both sizes cover are carried into the new texture.
+        id<MTLTexture> previousOffscreenColor =
+            detachOffscreenColorForResizeCopy();
         releaseDefaultFramebufferTextures();
+        copyOffscreenColorAcrossResize(previousOffscreenColor);
+    }
+
+    // Takes the offscreen colour texture out of its slot without releasing
+    // it, so releaseDefaultFramebufferTextures does not discard its
+    // contents. Nil when there is nothing to carry: no offscreen target, no
+    // texture yet, no device, or a multisample default framebuffer (its
+    // samples are not carried). The caller owns the returned reference.
+    id<MTLTexture> detachOffscreenColorForResizeCopy() {
+        if (!usesOffscreenTarget || offscreenColorTexture == nil ||
+            device == nil || defaultFramebufferMsaaEnabled()) {
+            return nil;
+        }
+        id<MTLTexture> previous = offscreenColorTexture;
+        offscreenColorTexture = nil;
+        ++offscreenColorTextureReleases;
+        if (readbackSourceTexture == previous) {
+            readbackSourceTexture = nil;
+        }
+        return previous;
+    }
+
+    // Copies the region both sizes cover from `previous` into the new
+    // offscreen colour texture, then releases `previous` once the copy has
+    // run. GL row r of the default framebuffer is Metal row (height - 1 - r)
+    // of its texture (the viewport flip and the readback in copyPixels use
+    // that mapping), so rows are aligned from the bottom of both textures
+    // and columns from the left. The caller has committed and waited for
+    // the work that wrote `previous`; the copy runs on a command buffer of
+    // its own, committed before any later work. Depth and stencil are not
+    // carried.
+    void copyOffscreenColorAcrossResize(id<MTLTexture> previous) {
+        if (previous == nil) {
+            return;
+        }
+        ScopedOwnedObjCObject previousOwner(previous);
+        ensureDrawableResources();
+        id<MTLTexture> next = offscreenColorTexture;
+        if (next == nil || next.pixelFormat != previous.pixelFormat ||
+            next.sampleCount != previous.sampleCount) {
+            return;
+        }
+        const NSUInteger copyWidth = std::min(previous.width, next.width);
+        const NSUInteger copyHeight = std::min(previous.height, next.height);
+        if (copyWidth == 0 || copyHeight == 0) {
+            return;
+        }
+        MetalCommandBufferLease copyLease =
+            makeCommandBuffer(AppGLCommandReason::CopyTextureSubImage);
+        id<MTLCommandBuffer> copyCommandBuffer = copyLease.get();
+        if (copyCommandBuffer == nil) {
+            return;
+        }
+        attachErrorHandler(copyCommandBuffer,
+                           @"defaultFramebufferResizeCopy");
+        bool encoded = false;
+        @autoreleasepool {
+            id<MTLBlitCommandEncoder> blit =
+                [copyCommandBuffer blitCommandEncoder];
+            if (blit != nil) {
+                [blit copyFromTexture:previous
+                          sourceSlice:0
+                          sourceLevel:0
+                         sourceOrigin:MTLOriginMake(
+                                          0, previous.height - copyHeight, 0)
+                           sourceSize:MTLSizeMake(copyWidth, copyHeight, 1)
+                            toTexture:next
+                     destinationSlice:0
+                     destinationLevel:0
+                    destinationOrigin:MTLOriginMake(
+                                          0, next.height - copyHeight, 0)];
+                [blit endEncoding];
+                encoded = true;
+            }
+        }
+        if (!encoded) {
+            return;
+        }
+        copyLease.retainObjectUntilCompleted(previous);
+        copyLease.commit(AppGLCommandReason::CopyTextureSubImage);
     }
 
     void ensureSizeAtLeast(GLsizei width, GLsizei height) {
