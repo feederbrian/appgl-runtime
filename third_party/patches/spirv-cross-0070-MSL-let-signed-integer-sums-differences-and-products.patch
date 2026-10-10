@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 9 Oct 2026 21:13:28 -0700
+Subject: [PATCH 70/70] MSL: let signed integer sums, differences and products
+ wrap
+
+GLSL defines a signed integer sum, difference or product that
+overflows as the low-order bits of the exact result. In MSL, as in
+C++, signed overflow is undefined, and the Metal compiler simplifies
+on that assumption: it compiles 1 + x <= 0 as x < 0, which is false
+for the largest int, whose wrapped sum with 1 is the smallest int.
+
+OpIAdd, OpISub, OpIMul and OpSNegate with a signed 32- or 64-bit
+result are now emitted in the unsigned type of the same width, whose
+arithmetic is modulo 2^n, and reinterpreted with as_type. Unsigned
+results, results narrower than 32 bits (MSL promotes them to int)
+and specialization-constant expressions are emitted as before.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 44 ++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 44 insertions(+)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 148df628..5d2bd20b 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -13847,6 +13847,50 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 		break;
+ 	}
+ 
++	// [appgl-local] A GLSL signed integer sum, difference or product that overflows is the
++	// low-order bits of the exact result. In MSL, as in C++, signed overflow is undefined and the
++	// Metal compiler simplifies on that assumption (1 + x <= 0 becomes x < 0, false for the
++	// largest int). A signed 32- or 64-bit result is computed in the unsigned type of the same
++	// width, whose arithmetic is modulo 2^n, and reinterpreted with as_type. Narrower results
++	// promote to int in MSL and cannot overflow there; unsigned results are emitted as before.
++	case OpIAdd:
++	case OpISub:
++	case OpIMul:
++	case OpSNegate:
++	{
++		auto &restype = get<SPIRType>(ops[0]);
++		if (restype.basetype != SPIRType::Int && restype.basetype != SPIRType::Int64)
++		{
++			CompilerGLSL::emit_instruction(instruction);
++			break;
++		}
++		auto utype = restype;
++		utype.basetype = to_unsigned_basetype(restype.width);
++		auto as_unsigned = [&](uint32_t operand) -> string {
++			if (expression_type(operand).basetype == utype.basetype)
++				return to_enclosed_unpacked_expression(operand);
++			return join("as_type<", type_to_glsl(utype), ">(", to_unpacked_expression(operand), ")");
++		};
++		string expr;
++		bool forward;
++		if (opcode == OpSNegate)
++		{
++			expr = join("as_type<", type_to_glsl(restype), ">(-", as_unsigned(ops[2]), ")");
++			forward = should_forward(ops[2]);
++		}
++		else
++		{
++			const char *op = opcode == OpIAdd ? " + " : (opcode == OpISub ? " - " : " * ");
++			expr = join("as_type<", type_to_glsl(restype), ">(", as_unsigned(ops[2]), op, as_unsigned(ops[3]), ")");
++			forward = should_forward(ops[2]) && should_forward(ops[3]);
++		}
++		emit_op(ops[0], ops[1], expr, forward);
++		inherit_expression_dependencies(ops[1], ops[2]);
++		if (opcode != OpSNegate)
++			inherit_expression_dependencies(ops[1], ops[3]);
++		break;
++	}
++
+ 	case OpSMod:
+ 		MSL_BFOP(spvSMod);
+ 		break;
+-- 
+2.50.1 (Apple Git-155)
+
