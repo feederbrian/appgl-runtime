@@ -904,6 +904,30 @@ bool GLContext::setVertexAttribImmediate(GLuint index, GLint count, const GLdoub
         pushError(GL_INVALID_VALUE);
         return false;
     }
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
+        // GL 4.6 compatibility section 21.4: a VertexAttrib* command issued
+        // while a display list is compiled is placed in the list (section
+        // 21.4.1 does not name it among the commands executed immediately).
+        // GL_COMPILE leaves the current value alone. GL_COMPILE_AND_EXECUTE
+        // also executes the command, as its replay would: marked as a
+        // replay, so the vertex that generic attribute 0 specifies between
+        // Begin and End is not recorded a second time. The list keeps its
+        // own copy of the components.
+        std::array<GLdouble, 4> captured{0.0, 0.0, 0.0, 1.0};
+        for (GLint k = 0; k < count && k < 4; ++k) {
+            captured[static_cast<std::size_t>(k)] = values[k];
+        }
+        if (recordDisplayListCallback([index, count, captured](GLContext& replayContext) {
+                (void)replayContext.setVertexAttribImmediate(index, count, captured.data());
+            })) {
+            return true;
+        }
+        const bool previousReplaying = impl_->displayLists.replaying;
+        impl_->displayLists.replaying = true;
+        const bool executed = setVertexAttribImmediate(index, count, captured.data());
+        impl_->displayLists.replaying = previousReplaying;
+        return executed;
+    }
     if (impl_->immediate.active && index != 0) {
         impl_->ensureImmediateGenericAttribCapture();
     }
