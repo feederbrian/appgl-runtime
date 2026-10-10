@@ -55865,7 +55865,7 @@ bool GLContext::Impl::materializeLegacyCompatClientVertexArray(
                                   const std::uint8_t*& base,
                                   std::size_t& availableBytes) -> bool {
         if (array.bufferName != 0) {
-            const GLBufferObject* buffer = objects->buffers().get(array.bufferName);
+            GLBufferObject* buffer = objects->buffers().get(array.bufferName);
             if (buffer == nullptr || buffer->shadowBytes.empty()) {
                 return false;
             }
@@ -55874,7 +55874,8 @@ bool GLContext::Impl::materializeLegacyCompatClientVertexArray(
             if (offset > buffer->shadowBytes.size()) {
                 return false;
             }
-            base = buffer->shadowBytes.data() + static_cast<std::size_t>(offset);
+            // The storage of a persistent write mapping, else the shadow.
+            base = bufferBytesForCpuRead(*buffer) + static_cast<std::size_t>(offset);
             availableBytes = buffer->shadowBytes.size() -
                 static_cast<std::size_t>(offset);
             return true;
@@ -56485,7 +56486,7 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
                                   const std::uint8_t*& base,
                                   std::size_t& availableBytes) -> bool {
         if (array.bufferName != 0) {
-            const GLBufferObject* buffer = objects->buffers().get(array.bufferName);
+            GLBufferObject* buffer = objects->buffers().get(array.bufferName);
             if (buffer == nullptr || buffer->shadowBytes.empty()) {
                 return false;
             }
@@ -56494,7 +56495,8 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
             if (offset > buffer->shadowBytes.size()) {
                 return false;
             }
-            base = buffer->shadowBytes.data() + static_cast<std::size_t>(offset);
+            // The storage of a persistent write mapping, else the shadow.
+            base = bufferBytesForCpuRead(*buffer) + static_cast<std::size_t>(offset);
             availableBytes = buffer->shadowBytes.size() -
                 static_cast<std::size_t>(offset);
             return true;

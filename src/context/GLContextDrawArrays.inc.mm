@@ -1684,7 +1684,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                                                 const std::uint8_t*& base,
                                                 std::size_t& availableBytes) -> bool {
                 if (array.bufferName != 0) {
-                    const GLBufferObject* buffer =
+                    GLBufferObject* buffer =
                         impl_->objects->buffers().get(array.bufferName);
                     if (buffer == nullptr || buffer->shadowBytes.empty()) {
                         return false;
@@ -1696,7 +1696,9 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                                   "legacy client array VBO offset is outside buffer storage");
                         return false;
                     }
-                    base = buffer->shadowBytes.data() +
+                    // The storage of a persistent write mapping, else the
+                    // shadow.
+                    base = impl_->bufferBytesForCpuRead(*buffer) +
                         static_cast<std::size_t>(offset);
                     availableBytes = buffer->shadowBytes.size() -
                         static_cast<std::size_t>(offset);
