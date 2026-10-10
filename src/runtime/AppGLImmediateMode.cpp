@@ -3917,6 +3917,210 @@ extern "C" void APIENTRY glColor4ubv(const GLubyte* v) {
     ctx->immediateColor(v[0] * kInv, v[1] * kInv, v[2] * kInv, v[3] * kInv);
 }
 
+// The Color commands with the other component types. GL 4.6 compatibility
+// section 12.2: R, G, B and A given to the unsigned and signed integer
+// versions of Color are converted to floating-point with equations 2.1 and
+// 2.2 (section 2.3.5.1): c / (2^b - 1) for an unsigned b-bit value and
+// max(c / (2^(b-1) - 1), -1) for a signed one. The double versions take
+// their values as given and the three-component versions set A to 1
+// (section 10.2). Each one sets the current color through glColor4f's path,
+// so capture between Begin and End, display-list compilation and the color
+// material follow it as they follow glColor4f.
+namespace {
+
+float appglColorUnsignedComponent(double value, double maxValue) {
+    return static_cast<float>(value / maxValue);
+}
+
+float appglColorSignedComponent(double value, double maxPositive) {
+    const double normalized = value / maxPositive;
+    return static_cast<float>(normalized < -1.0 ? -1.0 : normalized);
+}
+
+void appglSetCurrentColor(float r, float g, float b, float a) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->immediateColor(r, g, b, a);
+}
+
+constexpr double kColorByteMax = 127.0;
+constexpr double kColorShortMax = 32767.0;
+constexpr double kColorIntMax = 2147483647.0;
+constexpr double kColorUShortMax = 65535.0;
+constexpr double kColorUIntMax = 4294967295.0;
+
+}  // namespace
+
+extern "C" void APIENTRY glColor3b(GLbyte red, GLbyte green, GLbyte blue) {
+    appglSetCurrentColor(appglColorSignedComponent(red, kColorByteMax),
+                         appglColorSignedComponent(green, kColorByteMax),
+                         appglColorSignedComponent(blue, kColorByteMax),
+                         1.0f);
+}
+
+extern "C" void APIENTRY glColor3bv(const GLbyte* v) {
+    if (v == nullptr) {
+        return;
+    }
+    glColor3b(v[0], v[1], v[2]);
+}
+
+extern "C" void APIENTRY glColor3d(GLdouble red, GLdouble green, GLdouble blue) {
+    appglSetCurrentColor(static_cast<float>(red),
+                         static_cast<float>(green),
+                         static_cast<float>(blue),
+                         1.0f);
+}
+
+extern "C" void APIENTRY glColor3dv(const GLdouble* v) {
+    if (v == nullptr) {
+        return;
+    }
+    glColor3d(v[0], v[1], v[2]);
+}
+
+extern "C" void APIENTRY glColor3i(GLint red, GLint green, GLint blue) {
+    appglSetCurrentColor(appglColorSignedComponent(red, kColorIntMax),
+                         appglColorSignedComponent(green, kColorIntMax),
+                         appglColorSignedComponent(blue, kColorIntMax),
+                         1.0f);
+}
+
+extern "C" void APIENTRY glColor3iv(const GLint* v) {
+    if (v == nullptr) {
+        return;
+    }
+    glColor3i(v[0], v[1], v[2]);
+}
+
+extern "C" void APIENTRY glColor3s(GLshort red, GLshort green, GLshort blue) {
+    appglSetCurrentColor(appglColorSignedComponent(red, kColorShortMax),
+                         appglColorSignedComponent(green, kColorShortMax),
+                         appglColorSignedComponent(blue, kColorShortMax),
+                         1.0f);
+}
+
+extern "C" void APIENTRY glColor3sv(const GLshort* v) {
+    if (v == nullptr) {
+        return;
+    }
+    glColor3s(v[0], v[1], v[2]);
+}
+
+extern "C" void APIENTRY glColor3ui(GLuint red, GLuint green, GLuint blue) {
+    appglSetCurrentColor(appglColorUnsignedComponent(red, kColorUIntMax),
+                         appglColorUnsignedComponent(green, kColorUIntMax),
+                         appglColorUnsignedComponent(blue, kColorUIntMax),
+                         1.0f);
+}
+
+extern "C" void APIENTRY glColor3uiv(const GLuint* v) {
+    if (v == nullptr) {
+        return;
+    }
+    glColor3ui(v[0], v[1], v[2]);
+}
+
+extern "C" void APIENTRY glColor3us(GLushort red, GLushort green, GLushort blue) {
+    appglSetCurrentColor(appglColorUnsignedComponent(red, kColorUShortMax),
+                         appglColorUnsignedComponent(green, kColorUShortMax),
+                         appglColorUnsignedComponent(blue, kColorUShortMax),
+                         1.0f);
+}
+
+extern "C" void APIENTRY glColor3usv(const GLushort* v) {
+    if (v == nullptr) {
+        return;
+    }
+    glColor3us(v[0], v[1], v[2]);
+}
+
+extern "C" void APIENTRY glColor4b(GLbyte red, GLbyte green, GLbyte blue, GLbyte alpha) {
+    appglSetCurrentColor(appglColorSignedComponent(red, kColorByteMax),
+                         appglColorSignedComponent(green, kColorByteMax),
+                         appglColorSignedComponent(blue, kColorByteMax),
+                         appglColorSignedComponent(alpha, kColorByteMax));
+}
+
+extern "C" void APIENTRY glColor4bv(const GLbyte* v) {
+    if (v == nullptr) {
+        return;
+    }
+    glColor4b(v[0], v[1], v[2], v[3]);
+}
+
+extern "C" void APIENTRY glColor4d(GLdouble red, GLdouble green, GLdouble blue, GLdouble alpha) {
+    appglSetCurrentColor(static_cast<float>(red),
+                         static_cast<float>(green),
+                         static_cast<float>(blue),
+                         static_cast<float>(alpha));
+}
+
+extern "C" void APIENTRY glColor4dv(const GLdouble* v) {
+    if (v == nullptr) {
+        return;
+    }
+    glColor4d(v[0], v[1], v[2], v[3]);
+}
+
+extern "C" void APIENTRY glColor4i(GLint red, GLint green, GLint blue, GLint alpha) {
+    appglSetCurrentColor(appglColorSignedComponent(red, kColorIntMax),
+                         appglColorSignedComponent(green, kColorIntMax),
+                         appglColorSignedComponent(blue, kColorIntMax),
+                         appglColorSignedComponent(alpha, kColorIntMax));
+}
+
+extern "C" void APIENTRY glColor4iv(const GLint* v) {
+    if (v == nullptr) {
+        return;
+    }
+    glColor4i(v[0], v[1], v[2], v[3]);
+}
+
+extern "C" void APIENTRY glColor4s(GLshort red, GLshort green, GLshort blue, GLshort alpha) {
+    appglSetCurrentColor(appglColorSignedComponent(red, kColorShortMax),
+                         appglColorSignedComponent(green, kColorShortMax),
+                         appglColorSignedComponent(blue, kColorShortMax),
+                         appglColorSignedComponent(alpha, kColorShortMax));
+}
+
+extern "C" void APIENTRY glColor4sv(const GLshort* v) {
+    if (v == nullptr) {
+        return;
+    }
+    glColor4s(v[0], v[1], v[2], v[3]);
+}
+
+extern "C" void APIENTRY glColor4ui(GLuint red, GLuint green, GLuint blue, GLuint alpha) {
+    appglSetCurrentColor(appglColorUnsignedComponent(red, kColorUIntMax),
+                         appglColorUnsignedComponent(green, kColorUIntMax),
+                         appglColorUnsignedComponent(blue, kColorUIntMax),
+                         appglColorUnsignedComponent(alpha, kColorUIntMax));
+}
+
+extern "C" void APIENTRY glColor4uiv(const GLuint* v) {
+    if (v == nullptr) {
+        return;
+    }
+    glColor4ui(v[0], v[1], v[2], v[3]);
+}
+
+extern "C" void APIENTRY glColor4us(GLushort red, GLushort green, GLushort blue, GLushort alpha) {
+    appglSetCurrentColor(appglColorUnsignedComponent(red, kColorUShortMax),
+                         appglColorUnsignedComponent(green, kColorUShortMax),
+                         appglColorUnsignedComponent(blue, kColorUShortMax),
+                         appglColorUnsignedComponent(alpha, kColorUShortMax));
+}
+
+extern "C" void APIENTRY glColor4usv(const GLushort* v) {
+    if (v == nullptr) {
+        return;
+    }
+    glColor4us(v[0], v[1], v[2], v[3]);
+}
+
 // ── glTexCoord* (single-unit convenience — routes to unit 0) ─────────
 
 extern "C" void APIENTRY glTexCoord1f(GLfloat s) {

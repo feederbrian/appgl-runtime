@@ -293,6 +293,33 @@ void setCurrentUIntAttrib(GLuint index, GLuint x, GLuint y, GLuint z, GLuint w) 
     context->setVertexAttribIImmediate(index, values, true);
 }
 
+// GL 4.6 section 10.2.1 (core and compatibility profiles): the
+// VertexAttrib4N* commands give fixed-point values that are normalized with
+// equation 2.1 (unsigned: c / (2^b - 1)) or equation 2.2 (signed:
+// max(c / (2^(b-1) - 1), -1)); every other VertexAttrib* command converts its
+// values directly to floating-point. Either way the four values become the
+// generic attribute's current value, as glVertexAttrib4f's would.
+template <typename T>
+void setCurrentAttrib4Normalized(GLuint index, const T* v, GLdouble maxValue,
+                                 bool isSigned) {
+    if (v == nullptr) return;
+    GLdouble values[4];
+    for (int k = 0; k < 4; ++k) {
+        const GLdouble normalized = static_cast<GLdouble>(v[k]) / maxValue;
+        values[k] = isSigned && normalized < -1.0 ? -1.0 : normalized;
+    }
+    setCurrentFloatAttrib(index, values[0], values[1], values[2], values[3], 4);
+}
+
+template <typename T>
+void setCurrentAttrib4Direct(GLuint index, const T* v) {
+    if (v == nullptr) return;
+    setCurrentFloatAttrib(index, static_cast<GLdouble>(v[0]),
+                          static_cast<GLdouble>(v[1]),
+                          static_cast<GLdouble>(v[2]),
+                          static_cast<GLdouble>(v[3]), 4);
+}
+
 GLint bufferTextureBytesPerTexel(GLenum fmt) {
     switch (fmt) {
         case GL_R8: case GL_R8I: case GL_R8UI:
@@ -1500,46 +1527,36 @@ static void APIENTRY glVertexAttrib3sv(GLuint index, const GLshort *v) {
 }
 
 static void APIENTRY glVertexAttrib4Nbv(GLuint index, const GLbyte *v) {
-    (void)index;
-    (void)v;
+    setCurrentAttrib4Normalized(index, v, 127.0, true);
 }
 
 static void APIENTRY glVertexAttrib4Niv(GLuint index, const GLint *v) {
-    (void)index;
-    (void)v;
+    setCurrentAttrib4Normalized(index, v, 2147483647.0, true);
 }
 
 static void APIENTRY glVertexAttrib4Nsv(GLuint index, const GLshort *v) {
-    (void)index;
-    (void)v;
+    setCurrentAttrib4Normalized(index, v, 32767.0, true);
 }
 
 static void APIENTRY glVertexAttrib4Nub(GLuint index, GLubyte x, GLubyte y, GLubyte z, GLubyte w) {
-    (void)index;
-    (void)x;
-    (void)y;
-    (void)z;
-    (void)w;
+    const GLubyte v[4] = {x, y, z, w};
+    setCurrentAttrib4Normalized(index, v, 255.0, false);
 }
 
 static void APIENTRY glVertexAttrib4Nubv(GLuint index, const GLubyte *v) {
-    (void)index;
-    (void)v;
+    setCurrentAttrib4Normalized(index, v, 255.0, false);
 }
 
 static void APIENTRY glVertexAttrib4Nuiv(GLuint index, const GLuint *v) {
-    (void)index;
-    (void)v;
+    setCurrentAttrib4Normalized(index, v, 4294967295.0, false);
 }
 
 static void APIENTRY glVertexAttrib4Nusv(GLuint index, const GLushort *v) {
-    (void)index;
-    (void)v;
+    setCurrentAttrib4Normalized(index, v, 65535.0, false);
 }
 
 static void APIENTRY glVertexAttrib4bv(GLuint index, const GLbyte *v) {
-    (void)index;
-    (void)v;
+    setCurrentAttrib4Direct(index, v);
 }
 
 static void APIENTRY glVertexAttrib4d(GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w) {
@@ -1575,18 +1592,15 @@ static void APIENTRY glVertexAttrib4sv(GLuint index, const GLshort *v) {
 }
 
 static void APIENTRY glVertexAttrib4ubv(GLuint index, const GLubyte *v) {
-    (void)index;
-    (void)v;
+    setCurrentAttrib4Direct(index, v);
 }
 
 static void APIENTRY glVertexAttrib4uiv(GLuint index, const GLuint *v) {
-    (void)index;
-    (void)v;
+    setCurrentAttrib4Direct(index, v);
 }
 
 static void APIENTRY glVertexAttrib4usv(GLuint index, const GLushort *v) {
-    (void)index;
-    (void)v;
+    setCurrentAttrib4Direct(index, v);
 }
 
 // Non-square matrix uniform setters (GL 2.1 §5.4). The `CxR` suffix
