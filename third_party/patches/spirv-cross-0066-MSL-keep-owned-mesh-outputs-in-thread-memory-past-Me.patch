@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 06:26:29 -0700
-Subject: [PATCH 66/68] MSL: keep owned mesh outputs in thread memory past
+Subject: [PATCH 66/69] MSL: keep owned mesh outputs in thread memory past
  Metal's limits
 
 Metal counts a mesh function's threadgroup memory against a limit of
