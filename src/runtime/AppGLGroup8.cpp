@@ -2064,22 +2064,23 @@ static void APIENTRY glGetVertexAttribIuiv(GLuint index, GLenum pname, GLuint *p
     (void)params;
 }
 
+// The VertexAttribI* commands store pure integers, signed or unsigned, with
+// their bits unchanged (GL 4.6 section 10.2.1). A one-, two- or
+// three-component form sets the components it names and fills the others
+// with 0 for y and z and 1 for w; the byte and short forms extend each
+// component to a full signed or unsigned integer. Every form goes through
+// setVertexAttribIImmediate, which raises INVALID_VALUE for an index of
+// MAX_VERTEX_ATTRIBS or more.
 static void APIENTRY glVertexAttribI1i(GLuint index, GLint x) {
-    (void)index;
-    (void)x;
+    setCurrentIntAttrib(index, x, 0, 0, 1);
 }
 
 static void APIENTRY glVertexAttribI2i(GLuint index, GLint x, GLint y) {
-    (void)index;
-    (void)x;
-    (void)y;
+    setCurrentIntAttrib(index, x, y, 0, 1);
 }
 
 static void APIENTRY glVertexAttribI3i(GLuint index, GLint x, GLint y, GLint z) {
-    (void)index;
-    (void)x;
-    (void)y;
-    (void)z;
+    setCurrentIntAttrib(index, x, y, z, 1);
 }
 
 static void APIENTRY glVertexAttribI4i(GLuint index, GLint x, GLint y, GLint z, GLint w) {
@@ -2087,21 +2088,15 @@ static void APIENTRY glVertexAttribI4i(GLuint index, GLint x, GLint y, GLint z, 
 }
 
 static void APIENTRY glVertexAttribI1ui(GLuint index, GLuint x) {
-    (void)index;
-    (void)x;
+    setCurrentUIntAttrib(index, x, 0u, 0u, 1u);
 }
 
 static void APIENTRY glVertexAttribI2ui(GLuint index, GLuint x, GLuint y) {
-    (void)index;
-    (void)x;
-    (void)y;
+    setCurrentUIntAttrib(index, x, y, 0u, 1u);
 }
 
 static void APIENTRY glVertexAttribI3ui(GLuint index, GLuint x, GLuint y, GLuint z) {
-    (void)index;
-    (void)x;
-    (void)y;
-    (void)z;
+    setCurrentUIntAttrib(index, x, y, z, 1u);
 }
 
 static void APIENTRY glVertexAttribI4ui(GLuint index, GLuint x, GLuint y, GLuint z, GLuint w) {
@@ -2109,18 +2104,18 @@ static void APIENTRY glVertexAttribI4ui(GLuint index, GLuint x, GLuint y, GLuint
 }
 
 static void APIENTRY glVertexAttribI1iv(GLuint index, const GLint *v) {
-    (void)index;
-    (void)v;
+    if (v == nullptr) return;
+    setCurrentIntAttrib(index, v[0], 0, 0, 1);
 }
 
 static void APIENTRY glVertexAttribI2iv(GLuint index, const GLint *v) {
-    (void)index;
-    (void)v;
+    if (v == nullptr) return;
+    setCurrentIntAttrib(index, v[0], v[1], 0, 1);
 }
 
 static void APIENTRY glVertexAttribI3iv(GLuint index, const GLint *v) {
-    (void)index;
-    (void)v;
+    if (v == nullptr) return;
+    setCurrentIntAttrib(index, v[0], v[1], v[2], 1);
 }
 
 static void APIENTRY glVertexAttribI4iv(GLuint index, const GLint *v) {
@@ -2129,18 +2124,18 @@ static void APIENTRY glVertexAttribI4iv(GLuint index, const GLint *v) {
 }
 
 static void APIENTRY glVertexAttribI1uiv(GLuint index, const GLuint *v) {
-    (void)index;
-    (void)v;
+    if (v == nullptr) return;
+    setCurrentUIntAttrib(index, v[0], 0u, 0u, 1u);
 }
 
 static void APIENTRY glVertexAttribI2uiv(GLuint index, const GLuint *v) {
-    (void)index;
-    (void)v;
+    if (v == nullptr) return;
+    setCurrentUIntAttrib(index, v[0], v[1], 0u, 1u);
 }
 
 static void APIENTRY glVertexAttribI3uiv(GLuint index, const GLuint *v) {
-    (void)index;
-    (void)v;
+    if (v == nullptr) return;
+    setCurrentUIntAttrib(index, v[0], v[1], v[2], 1u);
 }
 
 static void APIENTRY glVertexAttribI4uiv(GLuint index, const GLuint *v) {
@@ -2148,24 +2143,26 @@ static void APIENTRY glVertexAttribI4uiv(GLuint index, const GLuint *v) {
     setCurrentUIntAttrib(index, v[0], v[1], v[2], v[3]);
 }
 
+// The byte and short forms widen each component: a signed component
+// sign-extends to a full signed integer, an unsigned one zero-extends.
 static void APIENTRY glVertexAttribI4bv(GLuint index, const GLbyte *v) {
-    (void)index;
-    (void)v;
+    if (v == nullptr) return;
+    setCurrentIntAttrib(index, v[0], v[1], v[2], v[3]);
 }
 
 static void APIENTRY glVertexAttribI4sv(GLuint index, const GLshort *v) {
-    (void)index;
-    (void)v;
+    if (v == nullptr) return;
+    setCurrentIntAttrib(index, v[0], v[1], v[2], v[3]);
 }
 
 static void APIENTRY glVertexAttribI4ubv(GLuint index, const GLubyte *v) {
-    (void)index;
-    (void)v;
+    if (v == nullptr) return;
+    setCurrentUIntAttrib(index, v[0], v[1], v[2], v[3]);
 }
 
 static void APIENTRY glVertexAttribI4usv(GLuint index, const GLushort *v) {
-    (void)index;
-    (void)v;
+    if (v == nullptr) return;
+    setCurrentUIntAttrib(index, v[0], v[1], v[2], v[3]);
 }
 
 static GLProgramObject* validateFragDataLocationBinding(
