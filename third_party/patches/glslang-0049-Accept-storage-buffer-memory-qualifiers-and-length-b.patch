@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 15:41:13 -0700
-Subject: [PATCH 49/50] Accept storage-buffer memory qualifiers and length()
+Subject: [PATCH 49/51] Accept storage-buffer memory qualifiers and length()
  below 4.30
 
 GL_ARB_shader_storage_buffer_object lets buffer variables and shader
