@@ -3808,6 +3808,75 @@ bool GLContext::linkProgram(GLuint program) {
         std::fflush(stderr);
     }
 
+    // GL 4.6 core and compatibility section 11.1.1: "LinkProgram will fail
+    // if the assigned binding of an active attribute variable would cause the
+    // GL to reference a non-existent generic attribute (one greater than or
+    // equal to the value of MAX_VERTEX_ATTRIBS)"; ARB_explicit_attrib_location
+    // (issue 1) applies it to a location written in the shader text. Checked
+    // here: each vertex input whose location the shader text gives or
+    // BindAttribLocation requested and that a vertex shader's module reads; a
+    // matrix takes one generic attribute per column and an array one per
+    // element. The modules are read only when such a location reaches past
+    // the limit. An input the link places itself, and a vertex shader given
+    // as a SPIR-V binary, are not checked here.
+    if (vertexShader != nullptr && !programObject->attributes.empty()) {
+        const GLint maxVertexAttribs =
+            static_cast<GLint>(impl_->objects->maxVertexAttribs());
+        struct PastLimit {
+            const GLProgramAttributeInfo* attrib;
+            std::int64_t last;
+        };
+        std::vector<PastLimit> pastLimit;
+        for (const auto& attrib : programObject->attributes) {
+            if (maxVertexAttribs <= 0 || !attrib.locationExplicit ||
+                attrib.location < 0) {
+                continue;
+            }
+            const GLint locationArraySize =
+                arrayElementCount(attrib.arrayDimensions, attrib.arraySize);
+            const std::int64_t slots = std::max<GLuint>(
+                1u, vertexInputLocationSlotCount(attrib.type, locationArraySize));
+            const std::int64_t last =
+                static_cast<std::int64_t>(attrib.location) + slots - 1;
+            if (last >= maxVertexAttribs) {
+                pastLimit.push_back({&attrib, last});
+            }
+        }
+        std::unordered_set<std::string> readInputs;
+        if (!pastLimit.empty()) {
+            ShaderTranslator inputReflector;
+            for (const GLShaderObject* unit : vertexShaderObjects) {
+                if (unit == nullptr || unit->isSpirvBinary || unit->spirv.empty()) {
+                    continue;
+                }
+                const StageVariableComponents read =
+                    inputReflector.reflectStageInputComponents(
+                        unit->spirv.data(), unit->spirv.size(),
+                        TranslatorOptions{});
+                for (const auto& input : read.variables) {
+                    readInputs.insert(input.name);
+                }
+            }
+        }
+        for (const PastLimit& input : pastLimit) {
+            if (readInputs.count(input.attrib->name) == 0) {
+                continue;
+            }
+            programObject->linkLog =
+                "vertex shader input '" + input.attrib->name +
+                "' takes generic attributes " +
+                std::to_string(input.attrib->location) + " to " +
+                std::to_string(input.last) + "; GL_MAX_VERTEX_ATTRIBS is " +
+                std::to_string(maxVertexAttribs);
+            programObject->linked = false;
+            Runtime::shared().recordShaderTranslation({
+                programTag, "link", "", "", "", programObject->linkLog, "", false
+            });
+            restorePriorExecutableForFailedRelink();
+            return false;
+        }
+    }
+
     // Stage combination must be one of:
     //   - Compute-only                          (one or more GL_COMPUTE_SHADER objects)
     //   - Vertex + Fragment                     (standard raster pipeline)
