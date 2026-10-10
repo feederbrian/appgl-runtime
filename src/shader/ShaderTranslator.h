@@ -659,6 +659,21 @@ struct StageOutputComponentCount {
     bool valid = false;
 };
 
+// The vertex stream of each output of a module (GLSL 4.60 section 4.4.2.3),
+// by the name an application gives TransformFeedbackVaryings: a variable by
+// its own name, a block member as "Block.member" and, when the block has no
+// instance name, by its own name as well. Built-in outputs are not listed:
+// they are always in stream zero. An output with no stream decoration is in
+// stream zero.
+struct StageOutputStreams {
+    struct Output {
+        std::string name;
+        std::uint32_t stream = 0;
+    };
+    std::vector<Output> outputs;
+    bool valid = false;
+};
+
 // The components of the variables of one stage interface, or of the
 // uniforms of one default uniform block, one entry per variable, as the
 // link's component limits count them (GL 4.6 sections 7.6 and 11.1.2.1):
@@ -843,6 +858,10 @@ public:
     // stage has no outputs to reflect).
     StageOutputLayout reflectStageOutputLayout(const std::uint32_t* spirv, std::size_t wordCount, const TranslatorOptions& options) const;
     StageOutputComponentCount reflectStageOutputComponentCount(
+        const std::uint32_t* spirv, std::size_t wordCount) const;
+    // The vertex stream of each output of the module, as StageOutputStreams
+    // describes.
+    StageOutputStreams reflectOutputStreams(
         const std::uint32_t* spirv, std::size_t wordCount) const;
     // The input variables the module's entry point reads, built-ins left
     // out. The options select the entry point and the specialization

@@ -16394,6 +16394,64 @@ StageOutputComponentCount ShaderTranslator::reflectStageOutputComponentCount(
     return out;
 }
 
+StageOutputStreams ShaderTranslator::reflectOutputStreams(
+    const std::uint32_t* spirv, std::size_t wordCount) const
+{
+    StageOutputStreams out;
+    if (spirv == nullptr || wordCount < 5) return out;
+    try {
+        spirv_cross::Compiler compiler(spirv, wordCount);
+        const auto resources = compiler.get_shader_resources();
+        auto add = [&](const std::string& name, std::uint32_t stream) {
+            if (!name.empty()) {
+                out.outputs.push_back({name, stream});
+            }
+        };
+        for (const auto& resource : resources.stage_outputs) {
+            const std::uint32_t variableStream =
+                compiler.has_decoration(resource.id, spv::DecorationStream)
+                    ? compiler.get_decoration(resource.id, spv::DecorationStream)
+                    : 0u;
+            const std::string& variableName = compiler.get_name(resource.id);
+            const spirv_cross::SPIRType& type =
+                compiler.get_type(resource.base_type_id);
+            if (type.basetype != spirv_cross::SPIRType::Struct ||
+                !compiler.has_decoration(type.self, spv::DecorationBlock)) {
+                add(variableName, variableStream);
+                continue;
+            }
+            const std::string& blockName = compiler.get_name(type.self);
+            for (std::uint32_t member = 0;
+                 member < static_cast<std::uint32_t>(type.member_types.size());
+                 ++member) {
+                const std::uint32_t stream =
+                    compiler.has_member_decoration(type.self, member,
+                                                   spv::DecorationStream)
+                        ? compiler.get_member_decoration(type.self, member,
+                                                         spv::DecorationStream)
+                        : variableStream;
+                const std::string& memberName =
+                    compiler.get_member_name(type.self, member);
+                if (memberName.empty()) {
+                    continue;
+                }
+                if (!blockName.empty()) {
+                    add(blockName + "." + memberName, stream);
+                }
+                if (variableName.empty()) {
+                    add(memberName, stream);
+                }
+            }
+        }
+        out.valid = true;
+    } catch (const std::exception&) {
+        out = {};
+    } catch (...) {
+        out = {};
+    }
+    return out;
+}
+
 StageVariableComponents ShaderTranslator::reflectStageInputComponents(
     const std::uint32_t* spirv, std::size_t wordCount,
     const TranslatorOptions& options) const
@@ -16774,6 +16832,12 @@ StageOutputLayout ShaderTranslator::reflectStageOutputLayout(
 }
 
 StageOutputComponentCount ShaderTranslator::reflectStageOutputComponentCount(
+    const std::uint32_t*, std::size_t) const
+{
+    return {};
+}
+
+StageOutputStreams ShaderTranslator::reflectOutputStreams(
     const std::uint32_t*, std::size_t) const
 {
     return {};

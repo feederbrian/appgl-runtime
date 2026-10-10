@@ -5860,6 +5860,99 @@ bool GLContext::linkProgram(GLuint program) {
                     offset = 0;
                 }
             }
+            // GL 4.6 core and compatibility section 11.1.2.1: with the outputs
+            // named by TransformFeedbackVaryings a program fails to link if
+            // "the set of outputs to capture to any single binding point
+            // includes outputs from more than one vertex stream". Only a
+            // geometry shader writes more than one stream, and with
+            // SEPARATE_ATTRIBS every output has a binding point of its own.
+            // An output's stream is the one its module records for it; an
+            // array element or a structure member is in the stream of the
+            // output that holds it, and a built-in output is in stream zero
+            // (GLSL 4.60 section 4.4.2.3). An output whose stream the modules
+            // do not give is not checked.
+            if (bufMode == GL_INTERLEAVED_ATTRIBS &&
+                xfbStage->stage == GL_GEOMETRY_SHADER &&
+                xfbStageObjects != nullptr) {
+                std::unordered_map<std::string, std::uint32_t> streamOfOutput;
+                ShaderTranslator streamReflector;
+                for (const GLShaderObject* unit : *xfbStageObjects) {
+                    if (unit == nullptr || unit->spirv.empty()) {
+                        continue;
+                    }
+                    const StageOutputStreams streams =
+                        streamReflector.reflectOutputStreams(
+                            unit->spirv.data(), unit->spirv.size());
+                    for (const auto& output : streams.outputs) {
+                        streamOfOutput.emplace(output.name, output.stream);
+                    }
+                }
+                auto streamOfCapture = [&](const std::string& name,
+                                           std::uint32_t& stream) -> bool {
+                    std::string whole = name;
+                    while (!whole.empty() && whole.back() == ']') {
+                        const std::size_t open = whole.rfind('[');
+                        if (open == std::string::npos) {
+                            break;
+                        }
+                        whole.erase(open);
+                    }
+                    if (auto it = streamOfOutput.find(whole);
+                        it != streamOfOutput.end()) {
+                        stream = it->second;
+                        return true;
+                    }
+                    const std::string head =
+                        whole.substr(0, whole.find_first_of(".["));
+                    if (auto it = streamOfOutput.find(head);
+                        it != streamOfOutput.end()) {
+                        stream = it->second;
+                        return true;
+                    }
+                    if (name.compare(0, 3, "gl_") == 0) {
+                        stream = 0;
+                        return true;
+                    }
+                    return false;
+                };
+                std::vector<std::int64_t> streamOfBinding(strideOf.size(), -1);
+                std::vector<std::size_t> firstCaptureOfBinding(strideOf.size(), 0);
+                for (std::size_t i = 0; i < varyings.size(); ++i) {
+                    if (bindingOf[i] < 0 ||
+                        static_cast<std::size_t>(bindingOf[i]) >= strideOf.size()) {
+                        continue;
+                    }
+                    std::uint32_t stream = 0;
+                    if (!streamOfCapture(varyings[i].name, stream)) {
+                        continue;
+                    }
+                    const std::size_t b = static_cast<std::size_t>(bindingOf[i]);
+                    if (streamOfBinding[b] < 0) {
+                        streamOfBinding[b] = stream;
+                        firstCaptureOfBinding[b] = i;
+                        continue;
+                    }
+                    if (streamOfBinding[b] != static_cast<std::int64_t>(stream)) {
+                        programObject->linkLog =
+                            "transform feedback binding point " +
+                            std::to_string(b) + " captures '" +
+                            varyings[firstCaptureOfBinding[b]].name +
+                            "' of vertex stream " +
+                            std::to_string(streamOfBinding[b]) + " and '" +
+                            varyings[i].name + "' of vertex stream " +
+                            std::to_string(stream);
+                        programObject->linked = false;
+                        varyings.clear();
+                        buffers.clear();
+                        Runtime::shared().recordShaderTranslation({
+                            programTag, "link", "", "", "",
+                            programObject->linkLog, "", false
+                        });
+                        restorePriorExecutableForFailedRelink();
+                        return false;
+                    }
+                }
+            }
             std::vector<GLint> bufferIndexOf(strideOf.size(), -1);
             for (std::size_t i = 0; i < varyings.size(); ++i) {
                 if (bindingOf[i] < 0) {
