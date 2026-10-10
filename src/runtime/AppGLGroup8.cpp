@@ -1409,10 +1409,13 @@ static void APIENTRY glPointParameteriv(GLenum pname, const GLint *params) {
     glPointParameteri(pname, params[0]);
 }
 
+// GetVertexAttribdv returns the current value as four double-precision
+// values and every other pname's vertex array state widened to double
+// (GL 4.6 section 10.5): what the double-precision query answers.
 static void APIENTRY glGetVertexAttribdv(GLuint index, GLenum pname, GLdouble *params) {
-    (void)index;
-    (void)pname;
-    (void)params;
+    auto* context = currentContextOrNull();
+    if (context == nullptr) return;
+    (void)context->getVertexAttribLdv(index, pname, params);
 }
 
 static void APIENTRY glVertexAttrib1d(GLuint index, GLdouble x) {
@@ -2053,15 +2056,15 @@ static void APIENTRY glEndConditionalRender(void) {
 }
 
 static void APIENTRY glGetVertexAttribIiv(GLuint index, GLenum pname, GLint *params) {
-    (void)index;
-    (void)pname;
-    (void)params;
+    auto* context = currentContextOrNull();
+    if (context == nullptr) return;
+    (void)context->getVertexAttribIiv(index, pname, params);
 }
 
 static void APIENTRY glGetVertexAttribIuiv(GLuint index, GLenum pname, GLuint *params) {
-    (void)index;
-    (void)pname;
-    (void)params;
+    auto* context = currentContextOrNull();
+    if (context == nullptr) return;
+    (void)context->getVertexAttribIuiv(index, pname, params);
 }
 
 // The VertexAttribI* commands store pure integers, signed or unsigned, with

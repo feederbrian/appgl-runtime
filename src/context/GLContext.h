@@ -227,6 +227,11 @@ public:
     static void unpackPacked2101010(GLenum type, GLuint packed, bool normalized, GLfloat out[4]);
     bool setVertexAttribLImmediate(GLuint index, GLint count, const GLdouble* values);
     bool getVertexAttribLdv(GLuint index, GLenum pname, GLdouble* params);
+    // GetVertexAttribIiv / GetVertexAttribIuiv: CURRENT_VERTEX_ATTRIB as four
+    // signed or four unsigned integers, every other pname as
+    // getVertexAttribInteger answers it.
+    bool getVertexAttribIiv(GLuint index, GLenum pname, GLint* params);
+    bool getVertexAttribIuiv(GLuint index, GLenum pname, GLuint* params);
     bool activeTexture(GLenum texture);
     bool genTextures(GLsizei count, GLuint* textures);
     bool deleteTextures(GLsizei count, const GLuint* textures);

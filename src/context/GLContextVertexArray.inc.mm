@@ -664,6 +664,28 @@ bool GLContext::vertexBindingDivisor(GLuint bindingindex, GLuint divisor) {
 }
 
 #elif defined(APPGL_GLCONTEXT_VERTEX_ATTRIB_QUERY)
+// Rounds a current-attribute component, which is stored as a double, to the
+// nearest int for an integer query of a floating-point value (GL 4.6 section
+// 2.2.2). A magnitude beyond the range of int returns the nearest
+// representable value; NaN, which has no nearest integer, returns 0.
+static GLint currentVertexAttribRoundedToInt(GLdouble value) {
+    constexpr GLdouble kIntMax =
+        static_cast<GLdouble>(std::numeric_limits<GLint>::max());
+    constexpr GLdouble kIntMin =
+        static_cast<GLdouble>(std::numeric_limits<GLint>::min());
+    if (std::isnan(value)) {
+        return 0;
+    }
+    const GLdouble rounded = std::round(value);
+    if (rounded >= kIntMax) {
+        return std::numeric_limits<GLint>::max();
+    }
+    if (rounded <= kIntMin) {
+        return std::numeric_limits<GLint>::min();
+    }
+    return static_cast<GLint>(rounded);
+}
+
 bool GLContext::getVertexAttribInteger(GLuint index, GLenum pname, GLint* params) {
     if (params == nullptr) {
         pushError(GL_INVALID_VALUE);
@@ -733,10 +755,18 @@ bool GLContext::getVertexAttribInteger(GLuint index, GLenum pname, GLint* params
             params[0] = static_cast<GLint>(attribute.relativeOffset);
             return true;
         case GL_CURRENT_VERTEX_ATTRIB:
-            params[0] = 0;
-            params[1] = 0;
-            params[2] = 0;
-            params[3] = 1;
+            // Current attribute values are per-context state, held as doubles.
+            // GetVertexAttribiv reads them as floating-point values and
+            // converts them to four integers (GL 4.6 section 10.5), rounding
+            // each to the nearest integer (section 2.2.2).
+            if (index >= impl_->kMaxImmediateDoubleAttribs) {
+                pushError(GL_INVALID_VALUE);
+                return false;
+            }
+            for (std::size_t k = 0; k < 4; ++k) {
+                params[k] = currentVertexAttribRoundedToInt(
+                    impl_->immediateDoubleAttribs[index][k]);
+            }
             return true;
         default:
             pushError(GL_INVALID_ENUM);
@@ -1063,6 +1093,67 @@ bool GLContext::getVertexAttribLdv(GLuint index, GLenum pname, GLdouble* params)
         return false;
     }
     params[0] = static_cast<GLdouble>(values[0]);
+    return true;
+}
+
+// GetVertexAttribIiv and GetVertexAttribIuiv (GL 4.6 section 10.5).
+// CURRENT_VERTEX_ATTRIB returns the current value as four signed or four
+// unsigned integers; a value specified with VertexAttribI* comes back with
+// its bits unchanged. GL leaves the result undefined when the value was
+// specified with a different data type than the query reads: this
+// implementation then converts the stored value toward zero, a value the
+// returned type cannot hold giving the nearest one it can. Every other pname
+// returns the vertex array state GetVertexAttribiv returns.
+bool GLContext::getVertexAttribIiv(GLuint index, GLenum pname, GLint* params) {
+    if (params == nullptr) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
+    if (pname != GL_CURRENT_VERTEX_ATTRIB) {
+        return getVertexAttribInteger(index, pname, params);
+    }
+    if (index >= impl_->kMaxImmediateDoubleAttribs) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
+    const auto kind = impl_->immediateAttribKinds[index];
+    const bool pureInteger =
+        kind == GLVertexAttributeState::ImmediateKind::Int ||
+        kind == GLVertexAttributeState::ImmediateKind::UInt;
+    for (std::size_t k = 0; k < 4; ++k) {
+        params[k] = pureInteger
+            ? impl_->immediateIntAttribs[index][k]
+            : currentVertexAttribToInt(impl_->immediateDoubleAttribs[index][k]);
+    }
+    return true;
+}
+
+bool GLContext::getVertexAttribIuiv(GLuint index, GLenum pname, GLuint* params) {
+    if (params == nullptr) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
+    if (pname != GL_CURRENT_VERTEX_ATTRIB) {
+        GLint values[4] = {};
+        if (!getVertexAttribInteger(index, pname, values)) {
+            return false;
+        }
+        params[0] = static_cast<GLuint>(values[0]);
+        return true;
+    }
+    if (index >= impl_->kMaxImmediateDoubleAttribs) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
+    const auto kind = impl_->immediateAttribKinds[index];
+    const bool pureInteger =
+        kind == GLVertexAttributeState::ImmediateKind::Int ||
+        kind == GLVertexAttributeState::ImmediateKind::UInt;
+    for (std::size_t k = 0; k < 4; ++k) {
+        params[k] = pureInteger
+            ? impl_->immediateUIntAttribs[index][k]
+            : currentVertexAttribToUInt(impl_->immediateDoubleAttribs[index][k]);
+    }
     return true;
 }
 
