@@ -1117,12 +1117,23 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
             vertexArray.size < 2 || vertexArray.size > 4) {
             return false;
         }
+        // An input whose generic array is enabled reads that array at any
+        // location (GL 4.6 compatibility profile, section 10.4); the encoder
+        // refuses the draw when it cannot copy the array, and the draw then
+        // keeps the routes below.
+        const GLVertexArrayObject* currentVao =
+            impl_->currentVertexArrayOrDefault();
         bool hasPositionInput = false;
         for (const auto& input :
              currentProgramForLegacyDraw->vertexReflection.vertexInputs) {
             const GLuint location = input.location;
             const GLuint sourceLocation = input.sourceLocation;
+            const bool readsGenericArray =
+                currentVao != nullptr &&
+                sourceLocation < currentVao->attributes.size() &&
+                currentVao->attributes[sourceLocation].enabled;
             const bool supportedLocation =
+                readsGenericArray ||
                 location == 0 || location == 1 || location == 3 ||
                 location == 4 || location == 8 ||
                 sourceLocation == 0 || sourceLocation == 1 ||
@@ -1136,17 +1147,6 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
         }
         if (!hasPositionInput) {
             return false;
-        }
-        const GLVertexArrayObject* currentVao =
-            impl_->currentVertexArrayOrDefault();
-        if (currentVao != nullptr) {
-            for (const auto& input :
-                 currentProgramForLegacyDraw->vertexReflection.vertexInputs) {
-                if (input.sourceLocation < currentVao->attributes.size() &&
-                    currentVao->attributes[input.sourceLocation].enabled) {
-                    return false;
-                }
-            }
         }
         const auto& raster = impl_->state->rasterState();
         return raster.polygonModeFront == GL_FILL &&
@@ -1167,7 +1167,8 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
         impl_->encodeLegacyClientArrayTranslatedProgramDraw(
             mode, legacyRebasedIndices.data(), count, GL_UNSIGNED_INT,
             "drawElementsInstancedBaseVertex-legacy-logical-vertex-id",
-            instancecount, baseinstance, basevertex)) {
+            instancecount, baseinstance, basevertex,
+            /*feedEnabledGenericArrays=*/true)) {
         return true;
     }
     if (!suppressLegacyFixedFunctionForTf &&
