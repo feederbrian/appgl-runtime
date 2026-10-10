@@ -2455,6 +2455,59 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
             }
         }
     }
+    // GLSL 4.60 section 7.1 (and ARB_cull_distance): "It is a compile-time or
+    // link-time error for the set of shaders forming a program to have the
+    // sum of the sizes of the gl_ClipDistance and gl_CullDistance arrays to
+    // be larger than gl_MaxCombinedClipAndCullDistances". The front end holds
+    // each array to its own limit only. A shader whose input or output
+    // arrays hold more elements together than
+    // MAX_COMBINED_CLIP_AND_CULL_DISTANCES fails to compile. The clip
+    // distances the compatibility rewrite writes for the user clip planes of
+    // a shader that writes none of its own are not the shader's and are not
+    // counted. The module is read only when the source names
+    // gl_CullDistance: without it the clip distances alone are held to
+    // MAX_CLIP_DISTANCES, which is not above the combined limit here.
+    if (object->stage != GL_COMPUTE_SHADER && impl_->capabilities != nullptr &&
+        object->source.find("gl_CullDistance") != std::string::npos) {
+        GLint maxCombinedClipAndCull = 0;
+        if (impl_->capabilities->queryInteger(
+                GL_MAX_COMBINED_CLIP_AND_CULL_DISTANCES,
+                &maxCombinedClipAndCull) &&
+            maxCombinedClipAndCull > 0) {
+            const ClipCullDistanceCounts distances =
+                translator.reflectClipCullDistances(
+                    object->spirv.data(), object->spirv.size());
+            const std::uint32_t outputClip =
+                rewrite.legacy.synthesizesLegacyClipPlanes
+                    ? 0u : distances.outputClip;
+            const bool inputsOver =
+                static_cast<std::uint64_t>(distances.inputClip) +
+                    distances.inputCull >
+                static_cast<std::uint64_t>(maxCombinedClipAndCull);
+            const bool outputsOver =
+                static_cast<std::uint64_t>(outputClip) + distances.outputCull >
+                static_cast<std::uint64_t>(maxCombinedClipAndCull);
+            if (distances.valid && (inputsOver || outputsOver)) {
+                const std::uint32_t clip =
+                    outputsOver ? outputClip : distances.inputClip;
+                const std::uint32_t cull =
+                    outputsOver ? distances.outputCull : distances.inputCull;
+                object->compileLog =
+                    std::string("ERROR: the ") +
+                    (outputsOver ? "output" : "input") +
+                    " gl_ClipDistance and gl_CullDistance arrays hold " +
+                    std::to_string(clip) + " + " + std::to_string(cull) +
+                    " elements; GL_MAX_COMBINED_CLIP_AND_CULL_DISTANCES is " +
+                    std::to_string(maxCombinedClipAndCull) + "\n";
+                object->compiled = false;
+                object->spirv.clear();
+                Runtime::shared().recordShaderTranslation({
+                    shaderTag, "compile", sourceHash, "", "", object->compileLog, "", false
+                });
+                return true;
+            }
+        }
+    }
     // A uniform array whose declared size the source scan could not read (a
     // constant expression, a macro, another array's length, or an implicit
     // size) takes the outermost length the compiled module carries for it.

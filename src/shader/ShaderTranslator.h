@@ -674,6 +674,19 @@ struct StageVariableComponents {
     bool valid = false;
 };
 
+// The elements of a module's gl_ClipDistance and gl_CullDistance arrays, for
+// its input and its output interface, as the combined limit counts them
+// (GLSL 4.60 section 7.1): the size of each array. The front end gives an
+// array the shader neither sizes nor indexes one element in the module, so
+// an array of one element that no instruction reaches is not counted.
+struct ClipCullDistanceCounts {
+    std::uint32_t inputClip = 0;
+    std::uint32_t inputCull = 0;
+    std::uint32_t outputClip = 0;
+    std::uint32_t outputCull = 0;
+    bool valid = false;
+};
+
 // ── Geometry-stage layout presence, for the glslang front end ──────────
 //
 // GL 4.6 §11.3.4.1 and GLSL 1.50 §4.3.8.1/§4.3.8.2 place a geometry
@@ -819,6 +832,10 @@ public:
     // The members of the module's default uniform block that its entry
     // point reads, counted as StageVariableComponents describes.
     StageVariableComponents reflectDefaultUniformComponents(
+        const std::uint32_t* spirv, std::size_t wordCount) const;
+    // The gl_ClipDistance and gl_CullDistance arrays of the module, counted
+    // as ClipCullDistanceCounts describes.
+    ClipCullDistanceCounts reflectClipCullDistances(
         const std::uint32_t* spirv, std::size_t wordCount) const;
     // Phase 3B.5: reflect the TES output struct layout under the same
     // MSL options used by the TES-as-compute translation. Returns

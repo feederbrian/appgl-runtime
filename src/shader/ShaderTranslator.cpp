@@ -16491,6 +16491,59 @@ StageVariableComponents ShaderTranslator::reflectDefaultUniformComponents(
     return out;
 }
 
+ClipCullDistanceCounts ShaderTranslator::reflectClipCullDistances(
+    const std::uint32_t* spirv, std::size_t wordCount) const
+{
+    ClipCullDistanceCounts out;
+    if (spirv == nullptr || wordCount < 5) return out;
+    try {
+        spirv_cross::Compiler compiler(spirv, wordCount);
+        compiler.update_active_builtins();
+        const auto resources = compiler.get_shader_resources();
+        // The elements of one array: a variable's, or a block member's (the
+        // per-vertex array of a gl_in or gl_out block is not the member's).
+        auto elements = [&](const spirv_cross::BuiltInResource& builtin,
+                            spv::StorageClass storage) -> std::uint32_t {
+            const spirv_cross::SPIRType& type =
+                compiler.get_type(builtin.value_type_id);
+            if (type.array.empty() || type.array_size_literal.empty() ||
+                !type.array_size_literal.back()) {
+                return 0;
+            }
+            const std::uint32_t length = type.array.back();
+            if (length > 1 ||
+                compiler.has_active_builtin(builtin.builtin, storage)) {
+                return length;
+            }
+            return 0;
+        };
+        for (const auto& builtin : resources.builtin_inputs) {
+            if (builtin.builtin == spv::BuiltInClipDistance) {
+                out.inputClip = std::max(
+                    out.inputClip, elements(builtin, spv::StorageClassInput));
+            } else if (builtin.builtin == spv::BuiltInCullDistance) {
+                out.inputCull = std::max(
+                    out.inputCull, elements(builtin, spv::StorageClassInput));
+            }
+        }
+        for (const auto& builtin : resources.builtin_outputs) {
+            if (builtin.builtin == spv::BuiltInClipDistance) {
+                out.outputClip = std::max(
+                    out.outputClip, elements(builtin, spv::StorageClassOutput));
+            } else if (builtin.builtin == spv::BuiltInCullDistance) {
+                out.outputCull = std::max(
+                    out.outputCull, elements(builtin, spv::StorageClassOutput));
+            }
+        }
+        out.valid = true;
+    } catch (const std::exception&) {
+        out = {};
+    } catch (...) {
+        out = {};
+    }
+    return out;
+}
+
 // Phase 6 [metal-tess-TF]: reflect the TES output struct layout under
 // the same SPIRV-Cross options that the TES-as-compute MSL translation
 // uses. Returns member names + byte offsets so the transform-feedback
@@ -16739,6 +16792,12 @@ StageVariableComponents ShaderTranslator::reflectStageOutputComponents(
 }
 
 StageVariableComponents ShaderTranslator::reflectDefaultUniformComponents(
+    const std::uint32_t*, std::size_t) const
+{
+    return {};
+}
+
+ClipCullDistanceCounts ShaderTranslator::reflectClipCullDistances(
     const std::uint32_t*, std::size_t) const
 {
     return {};
