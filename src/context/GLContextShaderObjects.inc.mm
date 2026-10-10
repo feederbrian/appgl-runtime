@@ -2418,6 +2418,43 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
 
     object->spirv = std::move(spirv);
     object->compiled = true;
+    // GL 4.6 chapter 19 (and ARB_compute_shader) gives
+    // MAX_COMPUTE_WORK_GROUP_INVOCATIONS as the maximum number of
+    // invocations in one workgroup, the product of its three sizes. The
+    // front end checks each size against MAX_COMPUTE_WORK_GROUP_SIZE only. A
+    // compute shader whose declared workgroup holds more invocations than
+    // that maximum fails to compile, as a size over its dimension's maximum
+    // does (GLSL 4.60 section 4.4.1.4).
+    if (object->stage == GL_COMPUTE_SHADER && impl_->capabilities != nullptr) {
+        GLint maxWorkGroupInvocations = 0;
+        if (impl_->capabilities->queryInteger(
+                GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS,
+                &maxWorkGroupInvocations) &&
+            maxWorkGroupInvocations > 0) {
+            const ComputeExecutionModes modes = extractComputeModes(
+                object->spirv.data(), object->spirv.size());
+            const std::uint64_t invocations =
+                static_cast<std::uint64_t>(modes.localSizeX) *
+                modes.localSizeY * modes.localSizeZ;
+            if (invocations >
+                static_cast<std::uint64_t>(maxWorkGroupInvocations)) {
+                object->compileLog =
+                    "ERROR: the workgroup size " +
+                    std::to_string(modes.localSizeX) + " x " +
+                    std::to_string(modes.localSizeY) + " x " +
+                    std::to_string(modes.localSizeZ) + " is " +
+                    std::to_string(invocations) +
+                    " invocations; GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS is " +
+                    std::to_string(maxWorkGroupInvocations) + "\n";
+                object->compiled = false;
+                object->spirv.clear();
+                Runtime::shared().recordShaderTranslation({
+                    shaderTag, "compile", sourceHash, "", "", object->compileLog, "", false
+                });
+                return true;
+            }
+        }
+    }
     // A uniform array whose declared size the source scan could not read (a
     // constant expression, a macro, another array's length, or an implicit
     // size) takes the outermost length the compiled module carries for it.

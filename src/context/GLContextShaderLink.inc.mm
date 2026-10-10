@@ -12092,6 +12092,44 @@ bool GLContext::linkProgram(GLuint program) {
                 computeSpirvWords = linkedComputeSpirv.size();
                 computeSourceForTranslation = &linkedComputeSource;
             }
+            // The workgroup of the linked program holds no more than
+            // MAX_COMPUTE_WORK_GROUP_INVOCATIONS invocations, as each compute
+            // shader's compile checks (GL 4.6 chapter 19); a size declared
+            // only in a shader object without a main of its own, or in a
+            // SPIR-V binary, is first known here.
+            if (computeSpirvData != nullptr && computeSpirvWords > 0 &&
+                impl_->capabilities != nullptr) {
+                GLint maxWorkGroupInvocations = 0;
+                if (impl_->capabilities->queryInteger(
+                        GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS,
+                        &maxWorkGroupInvocations) &&
+                    maxWorkGroupInvocations > 0) {
+                    const ComputeExecutionModes modes =
+                        extractComputeModes(computeSpirvData, computeSpirvWords);
+                    const std::uint64_t invocations =
+                        static_cast<std::uint64_t>(modes.localSizeX) *
+                        modes.localSizeY * modes.localSizeZ;
+                    if (invocations >
+                        static_cast<std::uint64_t>(maxWorkGroupInvocations)) {
+                        bindings = savedBindings;
+                        programObject->linkLog =
+                            "the workgroup size " +
+                            std::to_string(modes.localSizeX) + " x " +
+                            std::to_string(modes.localSizeY) + " x " +
+                            std::to_string(modes.localSizeZ) + " is " +
+                            std::to_string(invocations) +
+                            " invocations; GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS is " +
+                            std::to_string(maxWorkGroupInvocations);
+                        programObject->linked = false;
+                        Runtime::shared().recordShaderTranslation({
+                            programTag, "link", "", "", "",
+                            programObject->linkLog, "", false
+                        });
+                        restorePriorExecutableForFailedRelink();
+                        return false;
+                    }
+                }
+            }
             ShaderReflection csRefl;
             const bool csOk = translateStage(
                 "compute", computeSpirvData, computeSpirvWords,
