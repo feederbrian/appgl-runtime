@@ -937,6 +937,24 @@ bool GLContext::setVertexAttribIImmediate(GLuint index, const GLint* values, boo
         pushError(GL_INVALID_VALUE);
         return false;
     }
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
+        // glVertexAttribI* is a display-list command: the compatibility
+        // profile's section 21.4.1 does not name it among the commands a list
+        // under construction executes at once. The list keeps its own copy of
+        // the four components. GL_COMPILE records and leaves the current
+        // value alone (section 21.4); GL_COMPILE_AND_EXECUTE records and then
+        // falls through to execute. Replay runs this same method and cannot
+        // record again.
+        std::array<GLint, 4> captured{};
+        for (std::size_t k = 0; k < captured.size(); ++k) {
+            captured[k] = values[k];
+        }
+        if (recordDisplayListCallback([index, captured, isUnsigned](GLContext& replayContext) {
+                (void)replayContext.setVertexAttribIImmediate(index, captured.data(), isUnsigned);
+            })) {
+            return true;
+        }
+    }
     auto& si = impl_->immediateIntAttribs[index];
     auto& ui = impl_->immediateUIntAttribs[index];
     auto& fd = impl_->immediateDoubleAttribs[index];
