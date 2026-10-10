@@ -36716,7 +36716,11 @@ fragment float4 appgl_bptc_readback_fs(
                                               const void* genericAttribSnapshots = nullptr,
                                               std::size_t genericAttribSnapshotStride = 0,
                                               std::size_t genericAttribSnapshotCount = 0,
-                                              const Matrix4* modelViewProjectionOverride = nullptr);
+                                              const Matrix4* modelViewProjectionOverride = nullptr,
+                                              bool feedEnabledGenericArrays = false);
+    // feedEnabledGenericArrays: the enabled generic arrays the program reads
+    // are copied beside the fixed-function record, stepped per vertex or per
+    // instance by their divisors; without it they are not consulted.
     bool encodeLegacyClientArrayTranslatedProgramDraw(
         GLenum mode,
         const void* indices,
@@ -36725,7 +36729,8 @@ fragment float4 appgl_bptc_readback_fs(
         const char* label,
         GLsizei instanceCount = 1,
         GLuint baseInstance = 0,
-        GLint shaderBaseVertex = 0);
+        GLint shaderBaseVertex = 0,
+        bool feedEnabledGenericArrays = false);
     // Draw-local compatibility-array staging tuple. The 48-byte prefix
     // matches ImmediateModeVertex; secondary colour is appended so the
     // established immediate-mode ABI stays unchanged.
@@ -56070,6 +56075,239 @@ bool GLContext::Impl::materializeLegacyCompatClientVertexArray(
     return true;
 }
 
+// GL 4.6 compatibility profile, section 10.4: a drawing command transfers
+// element i of every enabled non-instanced array and element
+// floor(instance / divisor) + baseinstance of every enabled instanced array,
+// and an attribute whose array is disabled takes its current value.
+// Fixed-function and generic attributes are separate state (sections 10.2
+// and 11.1.1), so a draw of the fixed-function client arrays through a
+// translated program also feeds the generic arrays the program reads. They
+// are copied into vertex buffers of their own beside the fixed-function
+// record: one buffer stepped per vertex, indexed by the same vertex numbers
+// as that record, and one buffer per divisor stepped per instance, holding
+// the array from element zero so that the draw's base instance selects
+// element floor(instance / divisor) + baseinstance, as it does for the
+// arrays of a vertex array object.
+//
+// A buffer's bytes are read through bufferBytes, the reader every legacy
+// array of the draw uses: a buffer mapped for persistent writing is read
+// through the storage the mapping addresses, any other through its CPU copy.
+//
+// Float arrays read by float inputs are copied. Another array type, an
+// input at a location the fixed-function record already feeds, an input the
+// vertex function numbers apart from its attribute location, a copy above
+// the size limit or more vertex buffers than the slots below the uniform
+// buffers refuses the draw (false), and the caller keeps its other routes.
+// Inputs whose arrays are disabled are left to the current-value pass.
+static bool appendEnabledGenericArrayBuffers(
+    TranslatedDrawInfo& tdi,
+    const GLProgramObject& program,
+    const GLVertexArrayObject& vao,
+    GLObjectStore& objects,
+    const std::function<const std::uint8_t*(GLBufferObject&)>& bufferBytes,
+    const void* indices,
+    GLsizei indexCount,
+    GLenum indexType,
+    std::size_t vertexSlots,
+    GLsizei instanceCount,
+    GLuint baseInstance)
+{
+    struct Source {
+        GLuint location = 0;
+        GLint size = 0;
+        GLuint divisor = 0;
+        std::size_t elementBytes = 0;
+        std::size_t stride = 0;
+        const std::uint8_t* base = nullptr;
+        std::size_t availableBytes = 0;
+    };
+    std::vector<Source> sources;
+    for (const auto& input : program.vertexReflection.vertexInputs) {
+        if (input.sourceLocation >= vao.attributes.size()) {
+            continue;
+        }
+        const GLVertexAttributeState& attr =
+            vao.attributes[input.sourceLocation];
+        if (!attr.enabled) {
+            continue;
+        }
+        const bool floatInput =
+            input.type == GL_FLOAT || input.type == GL_FLOAT_VEC2 ||
+            input.type == GL_FLOAT_VEC3 || input.type == GL_FLOAT_VEC4;
+        if (input.containsFp64 || !floatInput ||
+            input.location != input.sourceLocation ||
+            attr.type != GL_FLOAT || attr.integer || attr.longData ||
+            attr.size < 1 || attr.size > 4 ||
+            translatedDrawHasVertexLayoutAt(tdi, input.location)) {
+            return false;
+        }
+        // Two inputs bound to one generic attribute (aliasing, GL 4.6
+        // compatibility profile, section 11.1.1) are left to the other
+        // routes.
+        for (const auto& previous : sources) {
+            if (previous.location == input.location) {
+                return false;
+            }
+        }
+        const ResolvedVertexAttrib resolved = resolveVertexAttrib(attr, vao);
+        Source source;
+        source.location = input.location;
+        source.size = attr.size;
+        source.divisor = effectiveVertexAttribDivisor(attr, vao);
+        source.elementBytes =
+            static_cast<std::size_t>(attr.size) * sizeof(GLfloat);
+        source.stride = resolved.stride;
+        if (source.stride == 0) {
+            return false;
+        }
+        if (resolved.bufferName != 0) {
+            GLBufferObject* buffer =
+                objects.buffers().get(resolved.bufferName);
+            if (buffer == nullptr || buffer->shadowBytes.empty() ||
+                resolved.offset > buffer->shadowBytes.size()) {
+                return false;
+            }
+            source.base = bufferBytes(*buffer) + resolved.offset;
+            source.availableBytes =
+                buffer->shadowBytes.size() - resolved.offset;
+        } else {
+            // A client array is a bare pointer with no length: only the
+            // address arithmetic is guarded.
+            if (attr.useSeparatedFormat || resolved.offset == 0) {
+                return false;
+            }
+            source.base = reinterpret_cast<const std::uint8_t*>(
+                static_cast<std::uintptr_t>(resolved.offset));
+            source.availableBytes =
+                static_cast<std::size_t>(
+                    std::numeric_limits<std::uintptr_t>::max() -
+                    static_cast<std::uintptr_t>(resolved.offset));
+        }
+        sources.push_back(source);
+    }
+    if (sources.empty()) {
+        return true;
+    }
+
+    auto elementAt = [](const Source& source,
+                        std::uint64_t index) -> const std::uint8_t* {
+        if (index > std::numeric_limits<std::size_t>::max() / source.stride) {
+            return nullptr;
+        }
+        const std::size_t offset =
+            static_cast<std::size_t>(index) * source.stride;
+        if (offset > source.availableBytes ||
+            source.elementBytes > source.availableBytes - offset) {
+            return nullptr;
+        }
+        return source.base + offset;
+    };
+
+    std::vector<GLuint> divisors;
+    for (const auto& source : sources) {
+        if (std::find(divisors.begin(), divisors.end(), source.divisor) ==
+            divisors.end()) {
+            divisors.push_back(source.divisor);
+        }
+    }
+    // Vertex buffer 0 holds the fixed-function record and the current-value
+    // pass may add one more buffer; every vertex buffer stays below the
+    // first uniform-buffer slot of the translated functions.
+    if (tdi.extraVertexBuffers.size() + divisors.size() + 2u >
+        static_cast<std::size_t>(BindingMap{}.uniformBufferBase)) {
+        return false;
+    }
+
+    constexpr std::size_t kMaxCopiedBytes = 16u * 1024u * 1024u;
+    std::size_t copiedBytes = 0;
+    std::vector<TranslatedDrawInfo::ExtraVertexBuffer> buffers;
+    buffers.reserve(divisors.size());
+    for (const GLuint divisor : divisors) {
+        TranslatedDrawInfo::ExtraVertexBuffer buffer;
+        buffer.divisor = divisor;
+        buffer.constantStep = false;
+        std::size_t recordBytes = 0;
+        for (const auto& source : sources) {
+            if (source.divisor != divisor) {
+                continue;
+            }
+            TranslatedDrawInfo::VertexAttributeLayout layout;
+            layout.location = source.location;
+            layout.offset = recordBytes;
+            layout.glType = GL_FLOAT;
+            layout.glComponentCount = source.size;
+            layout.glNormalized = GL_FALSE;
+            layout.glIsInteger = false;
+            buffer.attributes.push_back(layout);
+            recordBytes += source.elementBytes;
+        }
+        // Per vertex: a record for every vertex number of the draw. Per
+        // instance: records 0 .. baseinstance + (instancecount - 1) / divisor;
+        // the ones below baseinstance are never fetched and stay zero.
+        const std::uint64_t records = divisor == 0
+            ? static_cast<std::uint64_t>(vertexSlots)
+            : static_cast<std::uint64_t>(baseInstance) +
+                  static_cast<std::uint64_t>(instanceCount - 1) / divisor +
+                  1u;
+        if (records == 0 ||
+            records > (kMaxCopiedBytes - copiedBytes) / recordBytes) {
+            return false;
+        }
+        buffer.stride = recordBytes;
+        buffer.byteCount = static_cast<std::size_t>(records) * recordBytes;
+        buffer.ownedData.assign(buffer.byteCount, 0u);
+        copiedBytes += buffer.byteCount;
+        auto copyRecord = [&](std::uint64_t index) -> bool {
+            std::uint8_t* record = buffer.ownedData.data() +
+                static_cast<std::size_t>(index) * recordBytes;
+            for (const auto& source : sources) {
+                if (source.divisor != divisor) {
+                    continue;
+                }
+                const std::uint8_t* element = elementAt(source, index);
+                if (element == nullptr) {
+                    return false;
+                }
+                std::memcpy(record, element, source.elementBytes);
+                record += source.elementBytes;
+            }
+            return true;
+        };
+        if (divisor != 0) {
+            for (std::uint64_t index = baseInstance; index < records;
+                 ++index) {
+                if (!copyRecord(index)) {
+                    return false;
+                }
+            }
+        } else if (indices == nullptr) {
+            for (std::size_t index = 0; index < vertexSlots; ++index) {
+                if (!copyRecord(index)) {
+                    return false;
+                }
+            }
+        } else {
+            for (GLsizei i = 0; i < indexCount; ++i) {
+                const std::uint64_t index = indexType == GL_UNSIGNED_SHORT
+                    ? static_cast<std::uint64_t>(
+                          static_cast<const GLushort*>(indices)[i])
+                    : static_cast<std::uint64_t>(
+                          static_cast<const GLuint*>(indices)[i]);
+                if (index >= vertexSlots || !copyRecord(index)) {
+                    return false;
+                }
+            }
+        }
+        buffer.data = buffer.ownedData.data();
+        buffers.push_back(std::move(buffer));
+    }
+    for (auto& buffer : buffers) {
+        tdi.extraVertexBuffers.push_back(std::move(buffer));
+    }
+    phase2PlanInvalidateVaoLayoutSegmentHash(tdi);
+    return true;
+}
+
 bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     GLenum mode,
     const void* vertices,
@@ -56086,7 +56324,8 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     const void* genericAttribSnapshots,
     std::size_t genericAttribSnapshotStride,
     std::size_t genericAttribSnapshotCount,
-    const Matrix4* modelViewProjectionOverride)
+    const Matrix4* modelViewProjectionOverride,
+    bool feedEnabledGenericArrays)
 {
     const bool hasSecondaryColorData =
         secondaryColorOffset != std::numeric_limits<std::size_t>::max() &&
@@ -56320,6 +56559,16 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
             tdi.extraVertexBuffers.push_back(std::move(genericBuffer));
         }
     }
+    if (feedEnabledGenericArrays && vao != nullptr &&
+        !appendEnabledGenericArrayBuffers(
+            tdi, *program, *vao, *objects,
+            [this](GLBufferObject& buffer) {
+                return bufferBytesForCpuRead(buffer);
+            },
+            indices, indexCount, indexType,
+            vertexCount, instanceCount, baseInstance)) {
+        return false;
+    }
 
     populateTranslatedDrawFixedFunctionState(
         tdi,
@@ -56412,7 +56661,8 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
     const char* label,
     GLsizei instanceCount,
     GLuint baseInstance,
-    GLint shaderBaseVertex)
+    GLint shaderBaseVertex,
+    bool feedEnabledGenericArrays)
 {
     if (indices == nullptr || indexCount <= 0 ||
         (indexType != GL_UNSIGNED_SHORT && indexType != GL_UNSIGNED_INT)) {
@@ -56641,7 +56891,12 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
         sizeof(LegacyTranslatedClientVertex),
         label, indices, indexCount, indexType,
         offsetof(LegacyTranslatedClientVertex, secondaryColor),
-        instanceCount, baseInstance, shaderBaseVertex);
+        instanceCount, baseInstance, shaderBaseVertex,
+        /*genericAttribSnapshots=*/nullptr,
+        /*genericAttribSnapshotStride=*/0,
+        /*genericAttribSnapshotCount=*/0,
+        /*modelViewProjectionOverride=*/nullptr,
+        feedEnabledGenericArrays);
 }
 
 bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,

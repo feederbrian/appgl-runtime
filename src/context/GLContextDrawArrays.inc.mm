@@ -3588,13 +3588,15 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
         }
     }
 
-    // With no generic array feeding the program, a compatibility context
-    // draws from the fixed-function client arrays (glVertexPointer,
-    // glColorPointer, ...). DrawArraysInstanced draws the elements
-    // first .. first + count - 1 once per instance (GL 4.6 section 10.4), so
-    // it takes the translated client-array route of the instanced indexed
+    // A compatibility context draws from the fixed-function client arrays
+    // (glVertexPointer, glColorPointer, ...) beside the generic arrays the
+    // program reads; the two are separate state (GL 4.6 compatibility
+    // profile, sections 10.2 and 11.1.1). DrawArraysInstanced draws the
+    // elements first .. first + count - 1 once per instance (section 10.4),
+    // so it takes the translated client-array route of the instanced indexed
     // draws with those sequential indices; gl_VertexID keeps the element
-    // index.
+    // index. The route copies the enabled generic arrays the program reads,
+    // stepped per vertex or per instance by their divisors.
     if (appglCompatProfileEnabled() && impl_->legacyVertexArray.enabled) {
         const GLProgramObject* legacyProgram = programName != 0
             ? impl_->objects->programs().get(programName)
@@ -3619,12 +3621,22 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                 vertexArray.size < 2 || vertexArray.size > 4) {
                 return false;
             }
+            // An input whose generic array is enabled reads that array at
+            // any location; the encoder refuses the draw when it cannot copy
+            // the array, and the draw then keeps the routes below.
+            const GLVertexArrayObject* currentVao =
+                impl_->currentVertexArrayOrDefault();
             bool hasPositionInput = false;
             for (const auto& input :
                  legacyProgram->vertexReflection.vertexInputs) {
                 const GLuint location = input.location;
                 const GLuint sourceLocation = input.sourceLocation;
+                const bool readsGenericArray =
+                    currentVao != nullptr &&
+                    sourceLocation < currentVao->attributes.size() &&
+                    currentVao->attributes[sourceLocation].enabled;
                 const bool supportedLocation =
+                    readsGenericArray ||
                     location == 0 || location == 1 || location == 3 ||
                     location == 4 || location == 8 ||
                     sourceLocation == 0 || sourceLocation == 1 ||
@@ -3638,17 +3650,6 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
             }
             if (!hasPositionInput) {
                 return false;
-            }
-            const GLVertexArrayObject* currentVao =
-                impl_->currentVertexArrayOrDefault();
-            if (currentVao != nullptr) {
-                for (const auto& input :
-                     legacyProgram->vertexReflection.vertexInputs) {
-                    if (input.sourceLocation < currentVao->attributes.size() &&
-                        currentVao->attributes[input.sourceLocation].enabled) {
-                        return false;
-                    }
-                }
             }
             const auto& raster = impl_->state->rasterState();
             return raster.polygonModeFront == GL_FILL &&
@@ -3665,7 +3666,9 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
             if (impl_->encodeLegacyClientArrayTranslatedProgramDraw(
                     mode, sequentialIndices.data(), count, GL_UNSIGNED_INT,
                     "drawArraysInstanced-legacy-client-vertex",
-                    instancecount, baseinstance)) {
+                    instancecount, baseinstance,
+                    /*shaderBaseVertex=*/0,
+                    /*feedEnabledGenericArrays=*/true)) {
                 return true;
             }
         }
