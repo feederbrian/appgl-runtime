@@ -27629,8 +27629,14 @@ struct GLContext::Impl {
             return false;
         }
         const GLsizei sourceWidth = std::max<GLsizei>(image.desc.width, 1);
-        const GLsizei sourceHeight = texture->target == GL_TEXTURE_1D
-            ? 1 : std::max<GLsizei>(image.desc.height, 1);
+        // A layer of a one-dimensional array texture is one row of
+        // texels; the level's height counts the layers and is
+        // sourceDepth below (as in clearColorAttachment). The native
+        // copy keeps layer z at row z, where the upload reads it.
+        const GLsizei sourceHeight =
+            (texture->target == GL_TEXTURE_1D ||
+             texture->target == GL_TEXTURE_1D_ARRAY)
+                ? 1 : std::max<GLsizei>(image.desc.height, 1);
         const GLsizei sourceDepth =
             textureFramebufferLayerCount(*texture, image);
         const GLsizei firstLayer = attachment.layered
