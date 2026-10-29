@@ -33431,13 +33431,13 @@ fragment float4 appgl_bptc_readback_fs(
         if (copyWidth <= 0 || copyHeight <= 0) {
             return true;  // empty blit is a no-op success per spec
         }
-        // GL 4.6 §18.3.2 "Blitting Pixel Rectangles":
-        //
-        //   "If the source and destination rectangles [...] extend beyond
-        //    the bounds of the corresponding buffer, the blit is clipped:
-        //    only the portion of the source rectangle that lies within the
-        //    read framebuffer is read, and the destination rectangle is
-        //    reduced by the corresponding proportional amount."
+        // GL 4.6 core section 18.3.1 (compatibility section 18.3.2),
+        // "Blitting Pixel Rectangles": "The actual region taken from the read
+        // framebuffer is limited to the intersection of the source buffers
+        // being transferred [...] Whether or not the source or destination
+        // regions are altered due to these limits, the scaling and offset
+        // applied to pixels being transferred is performed as though no such
+        // limits were present."
         //
         // The source and destination sides both need explicit clipping
         // before staging buffers are sized below.  Without source clipping,
@@ -33453,6 +33453,16 @@ fragment float4 appgl_bptc_readback_fs(
         // source texels still land where they belong.  This is the identity
         // transform whenever the source rectangle is inside the source
         // framebuffer, so it cannot perturb an in-bounds blit.
+        //
+        // An axis is reversed when exactly one of the two rectangles has a
+        // negative extent on it (same section: "If both the source and
+        // destination rectangles specify a negative width or height for the
+        // same direction, no reversal is performed"). On a reversed axis the
+        // low end of the source maps to the high end of the destination, so
+        // the part of the destination that a cut at the source's low end
+        // removes is at the destination's high end, and the reverse.
+        const bool blitForwardX = (srcX1 >= srcX0) == (dstX1 >= dstX0);
+        const bool blitForwardY = (srcY1 >= srcY0) == (dstY1 >= dstY0);
         bool haveSourceLimits = false;
         GLsizei srcLimitWidth = 0;
         GLsizei srcLimitHeight = 0;
@@ -33470,7 +33480,8 @@ fragment float4 appgl_bptc_readback_fs(
                                        GLsizei& srcExtent,
                                        GLint& dstOrigin,
                                        GLsizei& dstExtent,
-                                       GLsizei srcLimit) {
+                                       GLsizei srcLimit,
+                                       bool forward) {
                     const GLsizei originalExtent = srcExtent;
                     if (originalExtent <= 0) {
                         return;
@@ -33510,7 +33521,9 @@ fragment float4 appgl_bptc_readback_fs(
                         originalExtent);
                     srcOrigin += lowCut;
                     srcExtent = originalExtent - lowCut - highCut;
-                    dstOrigin += dstLowCut;
+                    // The destination's low end matches the source's low end
+                    // on a forward axis and its high end on a reversed one.
+                    dstOrigin += forward ? dstLowCut : dstHighCut;
                     dstExtent = static_cast<GLsizei>(
                         std::max<std::int64_t>(
                             static_cast<std::int64_t>(dstExtent) -
@@ -33519,9 +33532,9 @@ fragment float4 appgl_bptc_readback_fs(
                             0));
                 };
             clipAxisToSource(srcX, copyWidth, dstX, dstWidth,
-                             srcLimitWidth);
+                             srcLimitWidth, blitForwardX);
             clipAxisToSource(srcY, copyHeight, dstY, dstHeight,
-                             srcLimitHeight);
+                             srcLimitHeight, blitForwardY);
             if (copyWidth <= 0 || copyHeight <= 0 ||
                 dstWidth <= 0 || dstHeight <= 0) {
                 return true;  // clipped away entirely
@@ -33534,8 +33547,6 @@ fragment float4 appgl_bptc_readback_fs(
         // bilinear interpolation (implemented for color only; GL
         // requires DEPTH/STENCIL blits to use NEAREST).
         const bool needsScale = (dstWidth != copyWidth || dstHeight != copyHeight);
-        const bool blitForwardX = (srcX1 >= srcX0) == (dstX1 >= dstX0);
-        const bool blitForwardY = (srcY1 >= srcY0) == (dstY1 >= dstY0);
         const bool needsCoordinateTransform =
             needsScale || !blitForwardX || !blitForwardY;
         const bool needsColorResample =
