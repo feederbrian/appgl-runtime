@@ -2198,13 +2198,22 @@ bool GLContext::bitmapMaskCompat(GLsizei width,
                         continue;
                     }
                     GLTextureImageLevel& image = levelIt->second;
+                    // GL 4.6 core section 9.2.8: an attached layer of a
+                    // one-dimensional array texture is a one-dimensional
+                    // image. The array keeps its layer count in `height`
+                    // and each layer is one row: the layer's image is that
+                    // row, one texel high.
+                    const bool layerRows =
+                        texture->target == GL_TEXTURE_1D_ARRAY;
                     const GLsizei targetWidth = std::max<GLsizei>(image.desc.width, 1);
                     const GLsizei targetHeight =
-                        texture->target == GL_TEXTURE_1D
+                        (texture->target == GL_TEXTURE_1D || layerRows)
                             ? 1
                             : std::max<GLsizei>(image.desc.height, 1);
                     const GLint layer = std::max<GLint>(resolved.layer, 0);
-                    const GLsizei depth = std::max<GLsizei>(image.desc.depth, 1);
+                    const GLsizei depth = layerRows
+                        ? std::max<GLsizei>(image.desc.height, 1)
+                        : std::max<GLsizei>(image.desc.depth, 1);
                     if (layer >= depth) {
                         continue;
                     }
@@ -3292,15 +3301,23 @@ bool GLContext::drawPixelsCompat(GLsizei width,
                     continue;
                 }
                 GLTextureImageLevel& image = levelIt->second;
+                // GL 4.6 core section 9.2.8: an attached layer of a
+                // one-dimensional array texture is a one-dimensional image.
+                // The array keeps its layer count in `height` and each
+                // layer is one row: the layer's image is that row, one
+                // texel high.
+                const bool layerRows =
+                    texture->target == GL_TEXTURE_1D_ARRAY;
                 const GLsizei targetWidth =
                     std::max<GLsizei>(image.desc.width, 1);
                 const GLsizei targetHeight =
-                    texture->target == GL_TEXTURE_1D
+                    (texture->target == GL_TEXTURE_1D || layerRows)
                         ? 1
                         : std::max<GLsizei>(image.desc.height, 1);
                 const GLint layer = std::max<GLint>(resolved.layer, 0);
-                const GLsizei depth =
-                    std::max<GLsizei>(image.desc.depth, 1);
+                const GLsizei depth = layerRows
+                    ? std::max<GLsizei>(image.desc.height, 1)
+                    : std::max<GLsizei>(image.desc.depth, 1);
                 if (layer >= depth) {
                     continue;
                 }
@@ -8723,12 +8740,22 @@ void GLContext::endImmediate() {
                     continue;
                 }
                 GLTextureImageLevel& image = level->second;
+                // GL 4.6 core section 9.2.8: an attached layer of a
+                // one-dimensional array texture is a one-dimensional image.
+                // The array keeps its layer count in `height` and each
+                // layer is one row: the layer's image is that row, one
+                // texel high.
+                const bool layerRows =
+                    texture->target == GL_TEXTURE_1D_ARRAY;
                 const GLsizei tw = std::max<GLsizei>(image.desc.width, 1);
-                const GLsizei th = texture->target == GL_TEXTURE_1D
+                const GLsizei th =
+                    (texture->target == GL_TEXTURE_1D || layerRows)
                     ? 1
                     : std::max<GLsizei>(image.desc.height, 1);
                 const GLint layer = std::max<GLint>(resolved.layer, 0);
-                const GLsizei depth = std::max<GLsizei>(image.desc.depth, 1);
+                const GLsizei depth = layerRows
+                    ? std::max<GLsizei>(image.desc.height, 1)
+                    : std::max<GLsizei>(image.desc.depth, 1);
                 if (layer >= depth) {
                     continue;
                 }
@@ -12660,8 +12687,16 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 }
                 GLTextureImageLevel& image = level->second;
                 GLTextureObject* attachedTexture = resolved.attachedTexture;
+                // GL 4.6 core section 9.2.8: an attached layer of a
+                // one-dimensional array texture is a one-dimensional image.
+                // The array keeps its layer count in `height` and each
+                // layer is one row: the layer's image is that row, one
+                // texel high.
+                const bool layerRows =
+                    texture->target == GL_TEXTURE_1D_ARRAY;
                 const GLsizei tw = std::max<GLsizei>(image.desc.width, 1);
-                const GLsizei th = texture->target == GL_TEXTURE_1D
+                const GLsizei th =
+                    (texture->target == GL_TEXTURE_1D || layerRows)
                     ? 1
                     : std::max<GLsizei>(image.desc.height, 1);
                 const GLint px0 = std::max<GLint>(0, x0);
@@ -12672,7 +12707,9 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                     continue;
                 }
                 const GLint layer = std::max<GLint>(resolved.layer, 0);
-                const GLsizei depth = std::max<GLsizei>(image.desc.depth, 1);
+                const GLsizei depth = layerRows
+                    ? std::max<GLsizei>(image.desc.height, 1)
+                    : std::max<GLsizei>(image.desc.depth, 1);
                 if (layer >= depth) {
                     continue;
                 }
