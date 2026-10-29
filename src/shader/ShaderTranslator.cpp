@@ -6999,6 +6999,9 @@ enum class TextureReductionTextureKind {
     Texture2DArray,
     Texture3D,
     TextureCube,
+    // Recognised by the LOD-bias pass; the min / max reduction helpers do not
+    // cover cube-map arrays, and that pass leaves the kind alone.
+    TextureCubeArray,
 };
 
 struct TextureReductionParam {
@@ -7034,6 +7037,9 @@ TextureReductionTextureKind textureReductionKindForType(const std::string& type)
     }
     if (isFloatTexture("texturecube")) {
         return TextureReductionTextureKind::TextureCube;
+    }
+    if (isFloatTexture("texturecube_array")) {
+        return TextureReductionTextureKind::TextureCubeArray;
     }
     return TextureReductionTextureKind::Unsupported;
 }
@@ -8369,9 +8375,13 @@ bool injectTextureLodBiases(std::string& msl,
             if (!hasExplicitLodControl &&
                 applyImplicitLodBias &&
                 supportsMetalBias) {
+                // An array texture's layer follows the coordinate, so the
+                // bias option comes after it: sample(sampler, coord, layer,
+                // bias) for 2D and cube-map arrays.
                 const std::size_t insertIndex =
                     param.kind == TextureReductionTextureKind::Texture1DArray ||
-                    param.kind == TextureReductionTextureKind::Texture2DArray
+                    param.kind == TextureReductionTextureKind::Texture2DArray ||
+                    param.kind == TextureReductionTextureKind::TextureCubeArray
                         ? 3u
                         : 2u;
                 if (args.size() >= insertIndex) {
