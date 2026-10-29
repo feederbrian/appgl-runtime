@@ -28132,7 +28132,17 @@ struct GLContext::Impl {
             }
             GLTextureImageLevel& image = level->second;
             const GLsizei sourceWidth = std::max<GLsizei>(image.desc.width, 1);
-            const GLsizei sourceHeight = texture->target == GL_TEXTURE_1D ? 1 : std::max<GLsizei>(image.desc.height, 1);
+            // A layer of a one-dimensional array texture is a
+            // one-dimensional image, one row of texels (GL 4.6 core
+            // section 9.2.8); the level's height counts the layers
+            // (sections 8.11.4 and 8.21) and is sourceDepth below. The
+            // CPU copy keeps layer z at row z, which is where the upload
+            // into the Metal slice and the attachment readback read it:
+            // a cleared layer is one row, and a scissor selects within it.
+            const GLsizei sourceHeight =
+                (texture->target == GL_TEXTURE_1D ||
+                 texture->target == GL_TEXTURE_1D_ARRAY)
+                    ? 1 : std::max<GLsizei>(image.desc.height, 1);
             // Sprint 16 Day 20 (CKPT229) — array targets store layers in
             // `image.desc.depth` (texStorage3D bumps it to the layer
             // count). Treating only `GL_TEXTURE_3D` as having depth left
