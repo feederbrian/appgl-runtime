@@ -3222,7 +3222,11 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
                 !isCompressedInternalFormat(image->desc.internalFormat) ||
                 !isDecompressibleS3TCInternalFormat(image->desc.internalFormat) ||
                 image->compressedData.empty() ||
-                !image->rgba8.empty() ||
+                // An immutable level's kept image is only the zero-filled
+                // placeholder glTexStorage* allocates for every level; the
+                // blocks glCompressedTexSubImage* wrote into it are the
+                // data, so such a level decodes whenever it has blocks.
+                (!image->rgba8.empty() && !image->immutableStorageLevel) ||
                 obj->target == GL_TEXTURE_RECTANGLE ||
                 format == GL_DEPTH_COMPONENT ||
                 format == GL_DEPTH_STENCIL ||
