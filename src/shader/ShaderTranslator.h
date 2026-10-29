@@ -814,6 +814,17 @@ struct LayoutQualifierFormResult {
 LayoutQualifierFormResult validateLayoutQualifierDeclarationForm(
     std::string_view source);
 
+// The sample counts every compiled shader reads as the built-in constants
+// gl_MaxSamples and gl_MaxImageSamples. GL_ARB_ES3_1_compatibility defines
+// gl_MaxSamples as the value of MAX_SAMPLES, and gl_MaxImageSamples is the
+// shader's view of MAX_IMAGE_SAMPLES (GL_ARB_shader_image_load_store, GLSL
+// 4.60 section 7.3). GLCapabilities calls this with the two values its
+// queries answer once it has sized the limits of a context's Metal device.
+// Every context of a process is created on the system default device, so
+// one pair of values serves all of them. A compile that runs before any
+// context published its values reads 4 for both.
+void setShaderBuiltInSampleLimits(int maxSamples, int maxImageSamples);
+
 // ARB_shading_language_include: the named-string tree lives in the GL
 // context. The translator receives a resolver over it plus the ordered
 // search points of the compile in flight and answers the preprocessor's

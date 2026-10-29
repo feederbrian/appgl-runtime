@@ -9017,7 +9017,8 @@ static TBuiltInResource makeAppGLBuiltInResources() {
     r.maxVaryingComponents = 124;
     r.maxVaryingVectors = 31;
     r.maxImageUnits = 16;
-    r.maxImageSamples = 4;
+    // maxSamples and maxImageSamples follow the device: see
+    // appglBuiltInResources below.
     r.maxCombinedImageUniforms = 48;
     r.maxCombinedImageUnitsAndFragmentOutputs = 48;
     r.maxCombinedShaderOutputResources = 48;
@@ -9082,6 +9083,26 @@ static TBuiltInResource makeAppGLBuiltInResources() {
     r.maxTaskWorkGroupSizeX_EXT = 128;
     r.maxTaskWorkGroupSizeY_EXT = 128;
     r.maxTaskWorkGroupSizeZ_EXT = 128;
+    return r;
+}
+
+// The sample counts GLCapabilities published (setShaderBuiltInSampleLimits).
+// Both start at 4, the value the table above carried for them before they
+// followed the device.
+std::atomic<int> publishedMaxSamples{4};
+std::atomic<int> publishedMaxImageSamples{4};
+
+// The built-in resources of one compile: the fixed table above with the two
+// published sample counts, read at every compile, so that no compile keeps
+// values from before a context published its device's limits. The front end
+// declares gl_MaxSamples and gl_MaxImageSamples with them; it also bounds a
+// constant index into gl_SampleMask by (maxSamples + 31) / 32, which is 1 for
+// every count up to 32.
+TBuiltInResource appglBuiltInResources() {
+    static const TBuiltInResource base = makeAppGLBuiltInResources();
+    TBuiltInResource r = base;
+    r.maxSamples = publishedMaxSamples.load();
+    r.maxImageSamples = publishedMaxImageSamples.load();
     return r;
 }
 
@@ -10011,8 +10032,7 @@ std::string preprocessSourceForLayoutScan(std::string_view source) {
     const char* sourcePtr = source.data();
     int sourceLen = static_cast<int>(source.size());
     shader.setStringsWithLengths(&sourcePtr, &sourceLen, 1);
-    static const TBuiltInResource appglResources =
-        makeAppGLBuiltInResources();
+    const TBuiltInResource appglResources = appglBuiltInResources();
     std::string expanded;
     glslang::TShader::ForbidIncluder includer;
     if (!shader.preprocess(&appglResources, 110, ENoProfile,
@@ -10030,8 +10050,7 @@ std::string preprocessGeometrySourceForLayoutScan(std::string_view source) {
     const char* sourcePtr = source.data();
     int sourceLen = static_cast<int>(source.size());
     shader.setStringsWithLengths(&sourcePtr, &sourceLen, 1);
-    static const TBuiltInResource appglResources =
-        makeAppGLBuiltInResources();
+    const TBuiltInResource appglResources = appglBuiltInResources();
     std::string expanded;
     glslang::TShader::ForbidIncluder includer;
     if (!shader.preprocess(&appglResources, 110, ENoProfile,
@@ -11059,6 +11078,11 @@ private:
 
 }  // namespace
 
+void setShaderBuiltInSampleLimits(int maxSamples, int maxImageSamples) {
+    publishedMaxSamples.store(maxSamples);
+    publishedMaxImageSamples.store(maxImageSamples);
+}
+
 void ShaderTranslator::setIncludeEnvironment(const ShaderIncludeResolver* resolver,
                                              std::vector<std::string> searchPaths) {
     includeResolver_ = resolver;
@@ -11136,7 +11160,7 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source
     // AppGL built-in-resource overrides: match the CPU-side caps
     // reported by GLCapabilities.mm so CTS limits tests (which
     // compare GLSL gl_Max* constants against glGetIntegerv) pass.
-    static const TBuiltInResource appglResources = makeAppGLBuiltInResources();
+    const TBuiltInResource appglResources = appglBuiltInResources();
     EShMessages messages = static_cast<EShMessages>(EShMsgSpvRules | EShMsgVulkanRules);
 
     AppGLIncluder includer(includeResolver_, includeSearchPaths_);
@@ -11241,7 +11265,7 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSLStageProgram(
         shaders.push_back(std::move(shader));
     }
 
-    static const TBuiltInResource appglResources = makeAppGLBuiltInResources();
+    const TBuiltInResource appglResources = appglBuiltInResources();
     const TBuiltInResource* resources = &appglResources;
     const EShMessages messages =
         static_cast<EShMessages>(EShMsgSpvRules | EShMsgVulkanRules);
@@ -11352,7 +11376,7 @@ bool ShaderTranslator::validateGLSLStagePair(
     consumerShader.setGlobalUniformBlockName("_DefaultUniforms");
     consumerShader.setGlobalUniformSet(0);
     consumerShader.setGlobalUniformBinding(0);
-    static const TBuiltInResource appglResources = makeAppGLBuiltInResources();
+    const TBuiltInResource appglResources = appglBuiltInResources();
     const EShMessages messages =
         static_cast<EShMessages>(EShMsgSpvRules | EShMsgVulkanRules);
 
@@ -11962,7 +11986,7 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     // AppGL built-in-resource overrides: match the CPU-side caps
     // reported by GLCapabilities.mm so CTS limits tests (which
     // compare GLSL gl_Max* constants against glGetIntegerv) pass.
-    static const TBuiltInResource appglResources = makeAppGLBuiltInResources();
+    const TBuiltInResource appglResources = appglBuiltInResources();
     const TBuiltInResource* resources = &appglResources;
     EShMessages messages = static_cast<EShMessages>(EShMsgSpvRules | EShMsgVulkanRules);
 
@@ -17020,6 +17044,12 @@ StageOutputLayout ShaderTranslator::reflectStageOutputLayout(
 #else  // !APPGL_HAS_SHADER_COMPILER
 
 namespace appgl {
+
+void setShaderBuiltInSampleLimits(int maxSamples, int maxImageSamples) {
+    // Without the front end no shader is compiled, so none reads them.
+    (void)maxSamples;
+    (void)maxImageSamples;
+}
 
 void ShaderTranslator::setIncludeEnvironment(const ShaderIncludeResolver* resolver,
                                              std::vector<std::string> searchPaths) {

@@ -1415,6 +1415,11 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     integerLimits_[GL_MAX_INTEGER_SAMPLES] = maxSamples;
     integerLimits_[GL_MAX_DUAL_SOURCE_DRAW_BUFFERS] = 1;
     integerLimits_[GL_MAX_IMAGE_SAMPLES] = maxSamples;
+    // The shader built-in constants gl_MaxSamples and gl_MaxImageSamples
+    // read the values these two queries answer.
+    setShaderBuiltInSampleLimits(
+        static_cast<int>(integerLimits_[GL_MAX_SAMPLES]),
+        static_cast<int>(integerLimits_[GL_MAX_IMAGE_SAMPLES]));
 
     // Atomic counters — per-stage and combined.
     // GL 4.6 §20.4 lists MAX_ATOMIC_COUNTER_BUFFER_BINDINGS minimum as
