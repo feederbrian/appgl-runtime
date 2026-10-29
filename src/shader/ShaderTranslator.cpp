@@ -5531,6 +5531,7 @@ void skipWhitespace(const std::string& text,
 bool collapseOversizedDirectSamplerArrays(std::string& msl) {
     struct SamplerArray {
         std::string name;
+        std::uint32_t size = 0;
     };
     std::vector<SamplerArray> collapsed;
     bool changed = false;
@@ -5585,7 +5586,7 @@ bool collapseOversizedDirectSamplerArrays(std::string& msl) {
 
         const std::string name = msl.substr(nameBegin, nameEnd - nameBegin);
         msl.replace(pos, typeEnd - pos, "sampler");
-        collapsed.push_back({name});
+        collapsed.push_back({name, arraySize});
         pos += std::strlen("sampler");
         changed = true;
     }
@@ -5600,6 +5601,54 @@ bool collapseOversizedDirectSamplerArrays(std::string& msl) {
                         return a.name == b.name;
                     }),
         collapsed.end());
+
+    // A helper function that reads the array receives it as a reference
+    // parameter of the array's own name and size, `thread const
+    // array<sampler, N>& name`: SPIRV-Cross passes a resource that a helper
+    // reads to it under the resource's name. The entry point passes the one
+    // sampler declared above, and the indices on the name are dropped below
+    // in every function, so the parameter takes the element type, `thread
+    // const sampler& name`. A parameter of another size is another variable
+    // and keeps its type.
+    for (const auto& sampler : collapsed) {
+        pos = 0;
+        while ((pos = msl.find(kNeedle, pos)) != std::string::npos) {
+            std::size_t cursor = pos + kNeedleLen;
+            skipWhitespace(msl, cursor);
+            std::uint32_t arraySize = 0;
+            if (!parseDecimalUInt(msl, cursor, arraySize)) {
+                pos += kNeedleLen;
+                continue;
+            }
+            skipWhitespace(msl, cursor);
+            if (cursor >= msl.size() || msl[cursor] != '>') {
+                pos += kNeedleLen;
+                continue;
+            }
+            const std::size_t typeEnd = cursor + 1;
+            std::size_t nameBegin = typeEnd;
+            skipWhitespace(msl, nameBegin);
+            if (nameBegin >= msl.size() || msl[nameBegin] != '&') {
+                pos = typeEnd;
+                continue;
+            }
+            ++nameBegin;
+            skipWhitespace(msl, nameBegin);
+            std::size_t nameEnd = nameBegin;
+            while (nameEnd < msl.size() && isIdentifierChar(msl[nameEnd])) {
+                ++nameEnd;
+            }
+            if (arraySize != sampler.size ||
+                msl.compare(nameBegin, nameEnd - nameBegin,
+                            sampler.name) != 0) {
+                pos = typeEnd;
+                continue;
+            }
+            msl.replace(pos, typeEnd - pos, "sampler");
+            pos += std::strlen("sampler");
+            changed = true;
+        }
+    }
 
     for (const auto& sampler : collapsed) {
         pos = 0;
