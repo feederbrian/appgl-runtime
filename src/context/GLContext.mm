@@ -17236,32 +17236,50 @@ struct GLContext::Impl {
                     chainBase.desc.internalFormat == GL_INTENSITY16 ||
                     chainBase.desc.internalFormat == GL_INTENSITY16F_ARB ||
                     chainBase.desc.internalFormat == GL_INTENSITY32F_ARB;
+                // GL 4.6 core section 8.14.4: for array textures "each layer
+                // is filtered independently". A one-dimensional array keeps
+                // its layer count in `height` (stored layer by layer, one
+                // row each), so the filter sees it as a stack of one-row
+                // images, as the depth argument stacks the layers of the
+                // other arrays; the 2 x 2 footprint then never reaches into
+                // the next layer.
+                const bool layerRows = object.target == GL_TEXTURE_1D_ARRAY;
+                const GLsizei previousRows =
+                    layerRows ? 1 : previousLevel.desc.height;
+                const GLsizei previousSlices = layerRows
+                    ? previousLevel.desc.height
+                    : previousLevel.desc.depth;
+                const GLsizei generatedRows =
+                    layerRows ? 1 : generated.desc.height;
+                const GLsizei generatedSlices = layerRows
+                    ? generated.desc.height
+                    : generated.desc.depth;
                 generated.rgba8 = legacyIntensityHighPrecision
                     ? downsampleRGBA8NearestHigh(
                           previousLevel.rgba8,
                           previousLevel.desc.width,
-                          previousLevel.desc.height,
-                          previousLevel.desc.depth,
+                          previousRows,
+                          previousSlices,
                           generated.desc.width,
-                          generated.desc.height,
-                          generated.desc.depth)
+                          generatedRows,
+                          generatedSlices)
                     : downsampleRGBA8(
                           previousLevel.rgba8,
                           previousLevel.desc.width,
-                          previousLevel.desc.height,
-                          previousLevel.desc.depth,
+                          previousRows,
+                          previousSlices,
                           generated.desc.width,
-                          generated.desc.height,
-                          generated.desc.depth);
+                          generatedRows,
+                          generatedSlices);
                 if (hasNativeBase && nativeFmt.channels > 0) {
                     generated.nativeData = downsampleNative(
                         previousLevel.nativeData,
                         previousLevel.desc.width,
-                        previousLevel.desc.height,
-                        previousLevel.desc.depth,
+                        previousRows,
+                        previousSlices,
                         generated.desc.width,
-                        generated.desc.height,
-                        generated.desc.depth,
+                        generatedRows,
+                        generatedSlices,
                         nativeFmt);
                     generated.nativeBpp = chainBase.nativeBpp;
                     if (useGenerationInternalFormat &&
