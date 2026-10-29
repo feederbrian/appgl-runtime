@@ -513,10 +513,14 @@ bool GLContext::framebufferTexture(
     //   entry point (FramebufferTexture / FramebufferTexture2D /
     //   FramebufferTextureLayer).
     // - The single-layer variant (FramebufferTextureLayer and
-    //   NamedFramebufferTextureLayer) additionally rejects non-layered
-    //   targets: TEXTURE_RECTANGLE, TEXTURE_2D, TEXTURE_CUBE_MAP, etc.
-    //   — layer indexing is only meaningful for 3D / array /
-    //   multisample-array.
+    //   NamedFramebufferTextureLayer) additionally rejects targets
+    //   without layers: TEXTURE_RECTANGLE, TEXTURE_2D, etc. It takes
+    //   three-dimensional, array and multisample-array textures, and
+    //   cube map textures, whose layer selects a face in the order of
+    //   table 9.3 (GL 4.6 core section 9.2.8). A cube map layer past the
+    //   six faces names no image: the attach succeeds and the attachment
+    //   is incomplete (section 9.4.1), which the layer range test of the
+    //   completeness check reports.
     // - TEXTURE_2D_MULTISAMPLE is accepted by FramebufferTexture
     //   (layered attachment; sample-level layering) but not by
     //   FramebufferTextureLayer because there's no "layer" concept on
@@ -537,6 +541,7 @@ bool GLContext::framebufferTexture(
             textureObject->target == GL_TEXTURE_3D ||
             textureObject->target == GL_TEXTURE_2D_ARRAY ||
             textureObject->target == GL_TEXTURE_1D_ARRAY ||
+            textureObject->target == GL_TEXTURE_CUBE_MAP ||
             textureObject->target == GL_TEXTURE_CUBE_MAP_ARRAY ||
             textureObject->target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY;
         if (!isLayerAttachableTarget) {
