@@ -2684,6 +2684,9 @@ bool injectDepthCompareControl(std::string& msl) {
         bool cube = false;
         bool cubeArray = false;
         std::string helperControlExpr;
+        // The function whose bodies hold the receiver's compares: main0
+        // for an entry-point texture, the helper for its depth parameter.
+        std::string scope;
     };
     std::vector<CompareReceiver> receivers;
     struct CompareReceiverType {
@@ -2724,6 +2727,7 @@ bool injectDepthCompareControl(std::string& msl) {
                     receiverType.cube,
                     receiverType.cubeArray,
                     {},
+                    "main0",
                 });
             }
             search = nameEnd;
@@ -2843,10 +2847,70 @@ bool injectDepthCompareControl(std::string& msl) {
                 cube,
                 cubeArray,
                 kHelperControlName,
+                helperName,
             });
         }
         helperScan = receiverEnd;
     }
+
+    // A compare call belongs to the function whose body holds it. A helper's
+    // depth parameter can carry the name of an entry-point texture
+    // (SPIRV-Cross passes a global sampler to the functions that read it
+    // under the global's own name; every GLSL 1.20 shadow wrapper names its
+    // sampler parameter s), and two helpers can share a parameter name. So a
+    // receiver is matched only inside the bodies of its own function, the
+    // entry point's textures in main0 and a helper's parameter in every
+    // definition of that helper, with the control record that function can
+    // see; matching by name alone rewrote such a call once per receiver of
+    // that name.
+    const auto functionBodies = [&](const std::string& name) {
+        std::vector<std::pair<std::size_t, std::size_t>> bodies;
+        const std::string needle = name + "(";
+        std::size_t at = 0;
+        while ((at = working.find(needle, at)) != std::string::npos) {
+            if (at > 0 && isIdentifierChar(working[at - 1])) {
+                at += needle.size();
+                continue;
+            }
+            std::size_t close = 0;
+            if (!findMatchingParen(working, at + name.size(), close)) {
+                break;
+            }
+            std::size_t open = close + 1;
+            while (open < working.size() &&
+                   std::isspace(static_cast<unsigned char>(working[open]))) {
+                ++open;
+            }
+            if (open >= working.size() || working[open] != '{') {
+                at = close + 1;
+                continue;
+            }
+            std::size_t depth = 0;
+            std::size_t end = open;
+            for (; end < working.size(); ++end) {
+                if (working[end] == '{') {
+                    ++depth;
+                } else if (working[end] == '}' && --depth == 0) {
+                    break;
+                }
+            }
+            if (end >= working.size()) {
+                break;
+            }
+            bodies.emplace_back(open, end);
+            at = end;
+        }
+        return bodies;
+    };
+    const auto insideFunction = [&](const std::string& name,
+                                     std::size_t at) {
+        for (const auto& body : functionBodies(name)) {
+            if (at > body.first && at < body.second) {
+                return true;
+            }
+        }
+        return false;
+    };
 
     struct ArgumentSpan {
         std::size_t start = 0;
@@ -2989,6 +3053,11 @@ bool injectDepthCompareControl(std::string& msl) {
             const std::string needle = receiver.name + call;
             std::size_t pos = 0;
             while ((pos = working.find(needle, pos)) != std::string::npos) {
+                if ((pos > 0 && isIdentifierChar(working[pos - 1])) ||
+                    !insideFunction(receiver.scope, pos)) {
+                    pos += needle.size();
+                    continue;
+                }
                 const std::size_t argsStart = pos + needle.size();
                 std::size_t cursor = argsStart;
                 std::size_t depth = 1;
@@ -3436,9 +3505,27 @@ bool injectDepthCompareControl(std::string& msl) {
                     const std::string callArgs = working.substr(
                         pos + needle.size(),
                         closeParen - (pos + needle.size()));
+                    // The texture a call passes on is a receiver of the
+                    // function the call stands in: an entry-point texture in
+                    // main0, the helper's own depth parameter in a helper.
+                    std::string callerScope;
+                    if (insideFunction("main0", pos)) {
+                        callerScope = "main0";
+                    } else {
+                        for (const std::string& helper : helperNames) {
+                            if (insideFunction(helper, pos)) {
+                                callerScope = helper;
+                                break;
+                            }
+                        }
+                    }
                     std::string controlArg;
                     std::string mipArrayArg;
                     for (const auto& receiver : receivers) {
+                        if (!callerScope.empty() &&
+                            receiver.scope != callerScope) {
+                            continue;
+                        }
                         std::size_t argPos = 0;
                         while ((argPos = callArgs.find(receiver.name, argPos)) !=
                                std::string::npos) {
