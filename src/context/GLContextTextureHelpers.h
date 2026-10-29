@@ -113,6 +113,13 @@
 #ifndef GL_SLUMINANCE8_ALPHA8
 #define GL_SLUMINANCE8_ALPHA8 0x8C45
 #endif
+// EXT_texture_sRGB's generic compressed sRGB luminance formats.
+#ifndef GL_COMPRESSED_SLUMINANCE
+#define GL_COMPRESSED_SLUMINANCE 0x8C4A
+#endif
+#ifndef GL_COMPRESSED_SLUMINANCE_ALPHA
+#define GL_COMPRESSED_SLUMINANCE_ALPHA 0x8C4B
+#endif
 
 namespace appgl {
 

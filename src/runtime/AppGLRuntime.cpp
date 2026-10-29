@@ -224,6 +224,13 @@
 #ifndef GL_SLUMINANCE8_ALPHA8
 #define GL_SLUMINANCE8_ALPHA8 0x8C45
 #endif
+// EXT_texture_sRGB's generic compressed sRGB luminance formats.
+#ifndef GL_COMPRESSED_SLUMINANCE
+#define GL_COMPRESSED_SLUMINANCE 0x8C4A
+#endif
+#ifndef GL_COMPRESSED_SLUMINANCE_ALPHA
+#define GL_COMPRESSED_SLUMINANCE_ALPHA 0x8C4B
+#endif
 #ifndef GL_ALPHA32F_ARB
 #define GL_ALPHA32F_ARB 0x8816
 #endif
@@ -1354,6 +1361,10 @@ bool isValidLegacyUploadInternalFormat(GLenum internalFormat) {
         case GL_COMPRESSED_LUMINANCE:
         case GL_COMPRESSED_LUMINANCE_ALPHA:
         case GL_COMPRESSED_INTENSITY:
+        // EXT_texture_sRGB's generic sRGB luminance formats belong to the
+        // compatibility profile, as the generic luminance formats do.
+        case GL_COMPRESSED_SLUMINANCE:
+        case GL_COMPRESSED_SLUMINANCE_ALPHA:
             return appglCompatProfileEnabled();
         // Generic "compressed" internal formats — GL 4.6 §8.5.3 allows
         // the driver to keep uncompressed, so treat them as aliases to
@@ -1453,6 +1464,8 @@ bool isSizedStorageInternalFormat(GLenum internalFormat) {
         case GL_COMPRESSED_RGBA:
         case GL_COMPRESSED_SRGB:
         case GL_COMPRESSED_SRGB_ALPHA:
+        case GL_COMPRESSED_SLUMINANCE:
+        case GL_COMPRESSED_SLUMINANCE_ALPHA:
             return false;
         default:
             return true;

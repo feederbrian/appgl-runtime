@@ -213,7 +213,7 @@ struct GLTextureDesc {
     GLenum internalFormat = 0;
     // The internalformat the application actually passed to TexImage*/
     // TexStorage*, before appglGenericCompressedFallbackInternalFormat
-    // rewrote a generic GL_COMPRESSED_* request into its uncompressed base
+    // rewrote a generic GL_COMPRESSED_* request into an uncompressed
     // format. GL 4.6 §8.20 forbids ClearTexImage/ClearTexSubImage on a
     // texture whose internal format is compressed, and the application
     // asks that question about the format it requested. 0 until set.

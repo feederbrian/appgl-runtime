@@ -278,7 +278,7 @@ bool GLContext::clearTexImage(GLuint texture, GLint level, GLenum format, GLenum
     const GLenum internalFormat = it->second.desc.internalFormat;
     // GL 4.6 §8.20: ClearTexImage/ClearTexSubImage on a compressed texture
     // is INVALID_OPERATION. A generic GL_COMPRESSED_* request is stored
-    // under its uncompressed base format (see
+    // in an uncompressed format (see
     // appglGenericCompressedFallbackInternalFormat), so the stored format
     // alone answers "not compressed" for a texture the application asked to
     // have compressed — which is the texture CTS clear_tex_image.
@@ -385,7 +385,7 @@ bool GLContext::clearTexSubImage(GLuint texture, GLint level,
     const GLenum internalFormat = it->second.desc.internalFormat;
     // GL 4.6 §8.20: ClearTexImage/ClearTexSubImage on a compressed texture
     // is INVALID_OPERATION. A generic GL_COMPRESSED_* request is stored
-    // under its uncompressed base format (see
+    // in an uncompressed format (see
     // appglGenericCompressedFallbackInternalFormat), so the stored format
     // alone answers "not compressed" for a texture the application asked to
     // have compressed — which is the texture CTS clear_tex_image.
@@ -2133,7 +2133,7 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
         case GL_TEXTURE_WIDTH:           *params = isBufferTexture ? textureBufferWidth() : (hasMip ? desc.width : 0); return true;
         case GL_TEXTURE_HEIGHT:          *params = hasMip ? desc.height : 0; return true;
         case GL_TEXTURE_DEPTH:           *params = hasMip ? desc.depth  : 0; return true;
-        case GL_TEXTURE_INTERNAL_FORMAT: *params = (hasMip || isBufferTexture) ? static_cast<GLint>(desc.internalFormat) : static_cast<GLint>(GL_RGBA8); return true;
+        case GL_TEXTURE_INTERNAL_FORMAT: *params = (hasMip || isBufferTexture) ? static_cast<GLint>(reportedTextureInternalFormat(desc.internalFormat, desc.requestedInternalFormat)) : static_cast<GLint>(GL_RGBA8); return true;
         case GL_TEXTURE_RED_SIZE:
         case GL_TEXTURE_GREEN_SIZE:
         case GL_TEXTURE_BLUE_SIZE:

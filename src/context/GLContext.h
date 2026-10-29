@@ -261,6 +261,12 @@ public:
     bool compressedLevelImageSize(GLenum internalFormat,
                                   GLsizei width, GLsizei height, GLsizei depth,
                                   GLint* outCompressed, GLint* outImageSize) const;
+    // GL_TEXTURE_INTERNAL_FORMAT of a level from its stored and requested
+    // internal formats: a generic compressed request stored uncompressed
+    // reports the generic's base internal format (GL 4.6 section 8.5).
+    // Exposed to the same plain-C++ callers as compressedLevelImageSize.
+    GLenum reportedTextureInternalFormat(GLenum storageInternalFormat,
+                                         GLenum requestedInternalFormat) const;
     // normalizedBorderColor: the *iv entry points (equation 2.2 / 2.3 for
     // GL_TEXTURE_BORDER_COLOR); the I*iv entry points pass false.
     bool texParameterInteger(GLenum target, GLenum pname, const GLint* params, bool normalizedBorderColor = false);

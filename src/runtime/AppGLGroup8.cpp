@@ -545,10 +545,14 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
             // textures don't have per-level descs but DO have a
             // valid desc.internalFormat — falling back to GL_RGBA8
             // would lie for those.
+            // A generic compressed request stored uncompressed reports its
+            // base internal format (GL 4.6 section 8.5).
             if (hasMip) {
-                *params = static_cast<GLint>(desc.internalFormat);
+                *params = static_cast<GLint>(context->reportedTextureInternalFormat(
+                    desc.internalFormat, desc.requestedInternalFormat));
             } else if (tex->desc.internalFormat != 0) {
-                *params = static_cast<GLint>(tex->desc.internalFormat);
+                *params = static_cast<GLint>(context->reportedTextureInternalFormat(
+                    tex->desc.internalFormat, tex->desc.requestedInternalFormat));
             } else {
                 *params = static_cast<GLint>(GL_RGBA8);
             }

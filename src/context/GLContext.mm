@@ -7107,6 +7107,8 @@ bool isCompressedInternalFormat(GLenum internalFormat) {
         case GL_COMPRESSED_LUMINANCE:
         case GL_COMPRESSED_LUMINANCE_ALPHA:
         case GL_COMPRESSED_INTENSITY:
+        case GL_COMPRESSED_SLUMINANCE:
+        case GL_COMPRESSED_SLUMINANCE_ALPHA:
         case GL_COMPRESSED_RED:
         case GL_COMPRESSED_RG:
         case GL_COMPRESSED_RGB:
@@ -7258,6 +7260,8 @@ bool isLegacyCompatTextureInternalFormat(GLenum internalFormat) {
         case GL_COMPRESSED_LUMINANCE:
         case GL_COMPRESSED_LUMINANCE_ALPHA:
         case GL_COMPRESSED_INTENSITY:
+        case GL_COMPRESSED_SLUMINANCE:
+        case GL_COMPRESSED_SLUMINANCE_ALPHA:
             return true;
         default:
             return false;
@@ -7306,6 +7310,7 @@ std::size_t compatTextureInternalBaseComponentCount(GLenum internalFormat) {
         case GL_INTENSITY32UI_EXT:
         case GL_COMPRESSED_ALPHA:
         case GL_COMPRESSED_LUMINANCE:
+        case GL_COMPRESSED_SLUMINANCE:
         case GL_ALPHA_SNORM:
         case GL_LUMINANCE_SNORM:
         case GL_INTENSITY_SNORM:
@@ -7344,6 +7349,7 @@ std::size_t compatTextureInternalBaseComponentCount(GLenum internalFormat) {
         case GL_LUMINANCE16_ALPHA16_SNORM:
         case GL_RG_SNORM:
         case GL_COMPRESSED_LUMINANCE_ALPHA:
+        case GL_COMPRESSED_SLUMINANCE_ALPHA:
             return 2;
         case 3:
         case GL_RGB:
@@ -7716,6 +7722,8 @@ bool isSupportedInternalTextureFormat(const GLCapabilities& caps, GLenum interna
         case GL_COMPRESSED_LUMINANCE:
         case GL_COMPRESSED_LUMINANCE_ALPHA:
         case GL_COMPRESSED_INTENSITY:
+        case GL_COMPRESSED_SLUMINANCE:
+        case GL_COMPRESSED_SLUMINANCE_ALPHA:
             return appglCompatProfileEnabled();
         // Generic "please compress this however you like" formats: GL 4.6
         // §8.5.3 permits the driver to choose any compression scheme *or
@@ -13024,6 +13032,7 @@ struct GLContext::Impl {
             case GL_LUMINANCE8_SNORM:
             case GL_LUMINANCE16_SNORM:
             case GL_COMPRESSED_LUMINANCE:
+            case GL_COMPRESSED_SLUMINANCE:
                 return CompatUploadBase::Luminance;
             case GL_LUMINANCE_ALPHA:
             case GL_LUMINANCE4_ALPHA4:
@@ -13046,6 +13055,7 @@ struct GLContext::Impl {
             case GL_LUMINANCE8_ALPHA8_SNORM:
             case GL_LUMINANCE16_ALPHA16_SNORM:
             case GL_COMPRESSED_LUMINANCE_ALPHA:
+            case GL_COMPRESSED_SLUMINANCE_ALPHA:
                 return CompatUploadBase::LuminanceAlpha;
             case GL_INTENSITY:
             case GL_INTENSITY4:

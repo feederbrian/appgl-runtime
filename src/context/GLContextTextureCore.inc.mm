@@ -344,6 +344,14 @@ static GLenum appglGenericCompressedFallbackInternalFormat(GLenum internalFormat
     // formats are never stored directly. If the implementation does not
     // choose a specific compressed format, it stores the corresponding base
     // internal format and GL_TEXTURE_COMPRESSED reports false.
+    //
+    // The generic sRGB formats keep their sRGB encoding when they are stored
+    // uncompressed: the sRGB conversion of section 8.24 applies to a texture
+    // specified with any of them (GL 4.6 compatibility table 8.32), and
+    // EXT_texture_sRGB (issue 8) lets an implementation use the uncompressed
+    // sRGB formats for them. They are stored in the 8-bit sRGB formats;
+    // GL_TEXTURE_INTERNAL_FORMAT still reports the base internal format
+    // (reportedTextureInternalFormat below).
     switch (internalFormat) {
         case GL_COMPRESSED_ALPHA:
             return GL_ALPHA;
@@ -358,14 +366,70 @@ static GLenum appglGenericCompressedFallbackInternalFormat(GLenum internalFormat
         case GL_COMPRESSED_RG:
             return GL_RG;
         case GL_COMPRESSED_RGB:
+            return GL_RGB;
+        case GL_COMPRESSED_RGBA:
+            return GL_RGBA;
+        case GL_COMPRESSED_SRGB:
+            return GL_SRGB8;
+        case GL_COMPRESSED_SRGB_ALPHA:
+            return GL_SRGB8_ALPHA8;
+        case GL_COMPRESSED_SLUMINANCE:
+            return GL_SLUMINANCE8;
+        case GL_COMPRESSED_SLUMINANCE_ALPHA:
+            return GL_SLUMINANCE8_ALPHA8;
+        default:
+            return internalFormat;
+    }
+}
+
+// The base internal format of each generic compressed internal format
+// (GL 4.6 compatibility table 8.22); 0 for every other format.
+static GLenum appglGenericCompressedBaseInternalFormat(GLenum internalFormat) {
+    switch (internalFormat) {
+        case GL_COMPRESSED_ALPHA:
+            return GL_ALPHA;
+        case GL_COMPRESSED_LUMINANCE:
+        case GL_COMPRESSED_SLUMINANCE:
+            return GL_LUMINANCE;
+        case GL_COMPRESSED_LUMINANCE_ALPHA:
+        case GL_COMPRESSED_SLUMINANCE_ALPHA:
+            return GL_LUMINANCE_ALPHA;
+        case GL_COMPRESSED_INTENSITY:
+            return GL_INTENSITY;
+        case GL_COMPRESSED_RED:
+            return GL_RED;
+        case GL_COMPRESSED_RG:
+            return GL_RG;
+        case GL_COMPRESSED_RGB:
         case GL_COMPRESSED_SRGB:
             return GL_RGB;
         case GL_COMPRESSED_RGBA:
         case GL_COMPRESSED_SRGB_ALPHA:
             return GL_RGBA;
         default:
-            return internalFormat;
+            return 0;
     }
+}
+
+// GL 4.6 section 8.5: a generic compressed internal format is replaced by a
+// specific compressed format or, when the image is not compressed, by the
+// corresponding base internal format, and GL_TEXTURE_INTERNAL_FORMAT reports
+// the format it was replaced by. A level specified with a generic format
+// and stored uncompressed (its stored format is the generic's fallback
+// above) reports the generic's base internal format, whichever storage
+// format holds it; every other level reports its stored format.
+GLenum GLContext::reportedTextureInternalFormat(
+    GLenum storageInternalFormat,
+    GLenum requestedInternalFormat) const {
+    const GLenum base =
+        appglGenericCompressedBaseInternalFormat(requestedInternalFormat);
+    if (base != 0 &&
+        requestedInternalFormat != storageInternalFormat &&
+        appglGenericCompressedFallbackInternalFormat(requestedInternalFormat) ==
+            storageInternalFormat) {
+        return base;
+    }
+    return storageInternalFormat;
 }
 
 bool GLContext::texImage(
@@ -3041,6 +3105,8 @@ static bool appglIsTextureStorageSizedInternalFormat(GLenum format) {
         case GL_COMPRESSED_RGBA:
         case GL_COMPRESSED_SRGB:
         case GL_COMPRESSED_SRGB_ALPHA:
+        case GL_COMPRESSED_SLUMINANCE:
+        case GL_COMPRESSED_SLUMINANCE_ALPHA:
             return false;
         default:
             return true;
