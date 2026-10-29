@@ -30009,6 +30009,59 @@ struct GLContext::Impl {
         }
     }
 
+    // A cube map texture keeps one CPU image per face (cubeFaceLevels), and
+    // that is the image an upload of the texture reads for each face
+    // (replaceMetalTexture). The level record the depth clear below writes
+    // is, for a cube map, a mirror with one layer per face that the upload
+    // does not read. So a depth clear of a face attachment writes the face's
+    // own image too, over the same region, and an upload after the clear
+    // carries the cleared depth rather than the depth the face held before
+    // it (GL 4.6 core section 17.4.3: a clear writes the attached image).
+    void storeDepthClearInCubeFaces(GLTextureObject& texture,
+                                    const GLFramebufferAttachment& attachment,
+                                    GLsizei firstFace,
+                                    GLsizei lastFace,
+                                    GLint minX,
+                                    GLint maxX,
+                                    GLint minY,
+                                    GLint maxY,
+                                    bool lowerLeft,
+                                    GLfloat depth) const {
+        if (texture.target != GL_TEXTURE_CUBE_MAP || attachment.level < 0) {
+            return;
+        }
+        for (GLsizei face = std::max<GLsizei>(firstFace, 0);
+             face < lastFace && face < 6; ++face) {
+            auto& faceLevels =
+                texture.cubeFaceLevels[static_cast<std::size_t>(face)];
+            const auto faceIt = faceLevels.find(attachment.level);
+            if (faceIt == faceLevels.end() || !faceIt->second.defined) {
+                continue;
+            }
+            GLTextureImageLevel& faceImage = faceIt->second;
+            const GLsizei width = std::max<GLsizei>(faceImage.desc.width, 1);
+            const GLsizei height =
+                std::max<GLsizei>(faceImage.desc.height, 1);
+            if (!ensureDepthStencilNativeShadow(faceImage, width, height, 1)) {
+                continue;
+            }
+            const GLint x0 = std::max<GLint>(minX, 0);
+            const GLint x1 = std::min<GLint>(maxX, width);
+            const GLint y0 = std::max<GLint>(minY, 0);
+            const GLint y1 = std::min<GLint>(maxY, height);
+            for (GLint glY = y0; glY < y1; ++glY) {
+                const GLint storageY = lowerLeft ? (height - 1 - glY) : glY;
+                for (GLint x = x0; x < x1; ++x) {
+                    storeNativeDepth(
+                        faceImage,
+                        nativeShadowOffset(faceImage, width, height, 0, x,
+                                           storageY),
+                        depth);
+                }
+            }
+        }
+    }
+
     bool clearDepthAttachment(const GLFramebufferAttachment& attachment, GLdouble value) {
         const auto depth = static_cast<GLfloat>(std::clamp(value, 0.0, 1.0));
         if (attachment.kind == GLFramebufferAttachment::Kind::Texture) {
@@ -30114,6 +30167,9 @@ struct GLContext::Impl {
                         }
                     }
                 }
+                storeDepthClearInCubeFaces(*texture, attachment, firstLayer,
+                                           lastLayer, minX, maxX, minY, maxY,
+                                           lowerLeft, depth);
                 setTextureLevelFramebufferYFlipped(
                     *texture, attachment.level, lowerLeft);
                 if (lowerLeft) {
@@ -30159,6 +30215,9 @@ struct GLContext::Impl {
                             }
                         }
                     }
+                    storeDepthClearInCubeFaces(*texture, attachment,
+                                               firstLayer, lastLayer, 0,
+                                               width, 0, height, false, depth);
                     texture->depthStencilShadowAuthoritative =
                         shadowWasAuthoritative ||
                         !isStencilFormat(image.desc.internalFormat);
