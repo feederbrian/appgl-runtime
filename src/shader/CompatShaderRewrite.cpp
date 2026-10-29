@@ -6268,7 +6268,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     //     follow-up²¹). fw¹⁹ flat-renamed `shadow2DProj` to the core
     //     `textureProj`, which silently broke the return-type contract:
     //     legacy `shadow2DProj(sampler2DShadow, vec4)` returns `vec4`
-    //     (the hardware compare result replicated across channels),
+    //     (the comparison result expanded by GL_DEPTH_TEXTURE_MODE),
     //     but core-3.30 `textureProj(sampler2DShadow, vec4)` returns a
     //     plain `float`. Any chained `.r`/`.x`/`.a` access after the
     //     rename then gets rejected by glslang as "scalar swizzle :
@@ -7187,26 +7187,28 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     //
     // Spring's `ModelFragProg.glsl` (ShadowedStandard / ShadowedDeferred
     // variants) calls `shadow2DProj(shadowTex, shadowVertexPos).r` on
-    // a `sampler2DShadow`. Legacy `shadow2DProj` returns a `vec4` —
-    // the hardware depth-compare result replicated across all four
-    // channels — so the `.r` swizzle is legal under `#version 120`.
+    // a `sampler2DShadow`. Legacy `shadow2DProj` returns a `vec4`, so
+    // the `.r` swizzle is legal under `#version 120`.
     // Core-3.30 `textureProj` on `sampler2DShadow` returns a scalar
     // `float` instead, so after fw¹⁹'s flat `shadow2DProj → textureProj`
     // rename, glslang hit `ERROR: 0:34: 'scalar swizzle' : not supported
     // for this version or the enabled extensions` on the two Shadowed*
     // variants (fw²⁰-verification §4).
     //
-    // The fix is a thin preamble wrapper with the legacy return type:
-    //
-    //     vec4 appgl_shadow2DProj(sampler2DShadow s, vec4 p) {
-    //         float v = textureProj(s, p);
-    //         return vec4(v, v, v, v);
-    //     }
-    //
+    // The fix is a thin preamble wrapper with the legacy return type.
     // Call sites rewritten by section 4 now resolve to a genuine vec4,
-    // so chained `.r`/`.x`/`.a` accesses continue to type-check. The
-    // hardware depth compare still runs once per call — broadcasting a
-    // scalar through a vec4 constructor is a no-op on Metal.
+    // so chained `.r`/`.x`/`.a` accesses continue to type-check.
+    //
+    // The legacy lookup returns the texture unit's value for a depth
+    // texture: the comparison result r assigned to luminance,
+    // intensity, alpha or red by GL_DEPTH_TEXTURE_MODE (GL 2.1 section
+    // 3.8.14; GLSL 1.10 section 8.7 defines the shadow lookups by it).
+    // The wrapper returns vec4(vec3(r), 1.0), the LUMINANCE shape of the
+    // initial mode, written as one expression around the compare: the
+    // translator's compare pass replaces exactly that shape with the
+    // mode of the bound texture at each draw, as it does for the
+    // shadow1D / shadow2D wrappers. A temporary between the compare and
+    // the vec4 would hide the shape and leave one mode for every texture.
     //
     // The sibling legacy shadow overloads (`shadow2D` / `shadow2DLod` /
     // `shadow2DProjLod` / `shadowCube`) have the identical return-type
@@ -7228,15 +7230,13 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     if (legacy.rewroteShadow2DProj) {
         preamble.append(
             "vec4 appgl_shadow2DProj(sampler2DShadow s, vec4 p) {\n"
-            "    float v = textureProj(s, p);\n"
-            "    return vec4(v, v, v, v);\n"
+            "    return vec4(vec3(textureProj(s, p)), 1.0);\n"
             "}\n");
         if (isFragment) {
             preamble.append(
                 "vec4 appgl_shadow2DProj(sampler2DShadow s, vec4 p, "
                 "float b) {\n"
-                "    float v = textureProj(s, p, b);\n"
-                "    return vec4(v, v, v, v);\n"
+                "    return vec4(vec3(textureProj(s, p, b)), 1.0);\n"
                 "}\n");
         }
     }
@@ -7249,15 +7249,13 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
         containsIdentifier(result.source, "appgl_shadow1DProj")) {
         preamble.append(
             "vec4 appgl_shadow1DProj(sampler1DShadow s, vec4 p) {\n"
-            "    float v = textureProj(s, p);\n"
-            "    return vec4(v, v, v, v);\n"
+            "    return vec4(vec3(textureProj(s, p)), 1.0);\n"
             "}\n");
         if (isFragment) {
             preamble.append(
                 "vec4 appgl_shadow1DProj(sampler1DShadow s, vec4 p, "
                 "float b) {\n"
-                "    float v = textureProj(s, p, b);\n"
-                "    return vec4(v, v, v, v);\n"
+                "    return vec4(vec3(textureProj(s, p, b)), 1.0);\n"
                 "}\n");
         }
     }
