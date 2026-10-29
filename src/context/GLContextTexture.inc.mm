@@ -1771,7 +1771,13 @@ bool GLContext::copyTextureSubImage1D(GLuint texture, GLint level, GLint xoffset
                                           xoffset, 0, 0,
                                           x, y, width, 1,
                                           GL_COLOR_ATTACHMENT0)) {
-            warnBypassOnce("copyTextureSubImage1D", texture);
+            // The blit copies between Metal textures of a framebuffer
+            // object. A read from the default framebuffer, or a texture
+            // without a Metal texture yet, takes the route of
+            // CopyTexSubImage1D on the named texture: the two commands
+            // differ only in how the texture is named (GL 4.6 core
+            // section 8.6).
+            return copyTexSubImage1D(_target, level, xoffset, x, y, width);
         }
         return true;
     })
@@ -1786,6 +1792,17 @@ bool GLContext::copyTextureSubImage2D(GLuint texture, GLint level, GLint xoffset
                                           xoffset, yoffset, 0,
                                           x, y, width, height,
                                           GL_COLOR_ATTACHMENT0)) {
+            // The blit copies between Metal textures of a framebuffer
+            // object. A read from the default framebuffer, or a texture
+            // without a Metal texture yet, takes the route of
+            // CopyTexSubImage2D on the named texture: the two commands
+            // differ only in how the texture is named (GL 4.6 core
+            // section 8.6). A cube map is not a target of
+            // CopyTexSubImage2D and keeps the path it had.
+            if (_target != GL_TEXTURE_CUBE_MAP) {
+                return copyTexSubImage2D(_target, level, xoffset, yoffset,
+                                         x, y, width, height);
+            }
             warnBypassOnce("copyTextureSubImage2D", texture);
         }
         return true;
@@ -1806,7 +1823,14 @@ bool GLContext::copyTextureSubImage3D(GLuint texture, GLint level, GLint xoffset
                                           xoffset, yoffset, zoffset,
                                           x, y, width, height,
                                           GL_COLOR_ATTACHMENT0 + zoffset)) {
-            warnBypassOnce("copyTextureSubImage3D", texture);
+            // The blit copies between Metal textures of a framebuffer
+            // object. A read from the default framebuffer, or a texture
+            // without a Metal texture yet, takes the route of
+            // CopyTexSubImage3D on the named texture: the two commands
+            // differ only in how the texture is named (GL 4.6 core
+            // section 8.6).
+            return copyTexSubImage3D(_target, level, xoffset, yoffset,
+                                     zoffset, x, y, width, height);
         }
         return true;
     })
