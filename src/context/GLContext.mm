@@ -18335,6 +18335,11 @@ struct GLContext::Impl {
         id<MTLBuffer> stencilBuf =
             [device newBufferWithLength:stencilImageBytes
                                 options:MTLResourceStorageModeShared];
+        // A buffer made by a new... call is owned by its maker under manual
+        // reference counting: release it once the readback has copied it
+        // out (nothing to do under automatic reference counting).
+        ScopedOwnedMetalObject depthBufRelease(depthBuf);
+        ScopedOwnedMetalObject stencilBufRelease(stencilBuf);
         if (depthBuf == nil || stencilBuf == nil) return nil;
 
         auto readLease = makeCommandBuffer(AppGLCommandReason::DepthStencilFlip);
@@ -31107,6 +31112,8 @@ struct GLContext::Impl {
             id<MTLBuffer> staging = [mtlDevice newBufferWithLength:stagingSize
                                                           options:MTLResourceStorageModeShared];
             if (staging == nil) return false;
+            // Owned here under manual reference counting: released once read.
+            ScopedOwnedMetalObject stagingRelease(staging);
             recordDepthReadbackStaging(
                 static_cast<std::uint64_t>(stagingSize));
             auto readbackLease = makeCommandBuffer(AppGLCommandReason::FlushForReadback);
@@ -31268,6 +31275,10 @@ struct GLContext::Impl {
         if (staging == nil) {
             return false;
         }
+        // A buffer made by a new... call is owned by its maker under manual
+        // reference counting: release it once the readback has copied it
+        // out (nothing to do under automatic reference counting).
+        ScopedOwnedMetalObject stagingRelease(staging);
         auto lease = makeCommandBuffer(AppGLCommandReason::FlushForReadback);
         id<MTLCommandBuffer> cmd = lease.get();
         id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
@@ -31729,6 +31740,10 @@ struct GLContext::Impl {
         if (staging == nil) {
             return false;
         }
+        // A buffer made by a new... call is owned by its maker under manual
+        // reference counting: release it once the readback has copied it
+        // out (nothing to do under automatic reference counting).
+        ScopedOwnedMetalObject stagingRelease(staging);
         auto readbackLease = makeCommandBuffer(AppGLCommandReason::FlushForReadback);
         id<MTLCommandBuffer> cmd = readbackLease.get();
         if (cmd == nil) {
