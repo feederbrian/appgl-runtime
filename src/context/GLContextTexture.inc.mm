@@ -2546,10 +2546,15 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
         pushError(GL_INVALID_OPERATION);
         return false;
     }
-    // GL 4.6 §8.11.4: cube target must be cube-complete. All six faces
-    // at level 0 with matching size/format. Tracked by cubeFacesDefined
+    // GL 4.6 core section 8.11.4: GetTextureImage returns all six faces
+    // of a cube map texture, which must then be cube complete
+    // (INVALID_OPERATION). GetTexImage and GetnTexImage name one face
+    // through a face target and return that face's image alone: the rule
+    // is not theirs. Cube completeness is tracked by the cubeFacesDefined
     // bitmask (0x3F == all six).
-    if (obj->target == GL_TEXTURE_CUBE_MAP && (obj->cubeFacesDefined & 0x3F) != 0x3F) {
+    if (obj->target == GL_TEXTURE_CUBE_MAP &&
+        Impl::cubeFaceIndexForTarget(requestTarget) < 0 &&
+        (obj->cubeFacesDefined & 0x3F) != 0x3F) {
         pushError(GL_INVALID_OPERATION);
         return false;
     }
