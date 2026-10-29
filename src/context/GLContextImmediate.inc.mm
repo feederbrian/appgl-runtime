@@ -259,6 +259,16 @@ std::uint32_t appglImmediateTextureBaseClass(
         case GL_ALPHA16F_ARB:
         case GL_ALPHA32F_ARB:
         case GL_COMPRESSED_ALPHA:
+        // EXT_texture_snorm's signed alpha, luminance, luminance-alpha and
+        // intensity formats have these base internal formats (the
+        // extension's table of sized formats gives them alpha, luminance,
+        // luminance and alpha, and intensity bits), so the texture
+        // functions of GL 4.6 compatibility tables 16.1 to 16.3 apply to
+        // them as to the unsigned rows. A format missing from this switch
+        // loses its texture environment: the draw modulates instead.
+        case GL_ALPHA_SNORM:
+        case GL_ALPHA8_SNORM:
+        case GL_ALPHA16_SNORM:
             return kAppGLImmediateTextureBaseAlpha;
         case GL_LUMINANCE:
         case GL_LUMINANCE4:
@@ -270,6 +280,9 @@ std::uint32_t appglImmediateTextureBaseClass(
         case GL_SLUMINANCE:
         case GL_SLUMINANCE8:
         case GL_COMPRESSED_LUMINANCE:
+        case GL_LUMINANCE_SNORM:
+        case GL_LUMINANCE8_SNORM:
+        case GL_LUMINANCE16_SNORM:
             return kAppGLImmediateTextureBaseLuminance;
         case GL_LUMINANCE_ALPHA:
         case GL_LUMINANCE4_ALPHA4:
@@ -283,6 +296,9 @@ std::uint32_t appglImmediateTextureBaseClass(
         case GL_SLUMINANCE_ALPHA:
         case GL_SLUMINANCE8_ALPHA8:
         case GL_COMPRESSED_LUMINANCE_ALPHA:
+        case GL_LUMINANCE_ALPHA_SNORM:
+        case GL_LUMINANCE8_ALPHA8_SNORM:
+        case GL_LUMINANCE16_ALPHA16_SNORM:
             return kAppGLImmediateTextureBaseLuminanceAlpha;
         case GL_INTENSITY:
         case GL_INTENSITY4:
@@ -292,6 +308,9 @@ std::uint32_t appglImmediateTextureBaseClass(
         case GL_INTENSITY16F_ARB:
         case GL_INTENSITY32F_ARB:
         case GL_COMPRESSED_INTENSITY:
+        case GL_INTENSITY_SNORM:
+        case GL_INTENSITY8_SNORM:
+        case GL_INTENSITY16_SNORM:
             return kAppGLImmediateTextureBaseIntensity;
         // ARB_texture_rg's RED and RG base formats. GL treats them as RGB for
         // texture-environment purposes -- green and blue read 0, alpha reads 1
@@ -309,6 +328,9 @@ std::uint32_t appglImmediateTextureBaseClass(
         // fixed-function texture-environment path.
         case GL_RED:
         case GL_R8:
+        // The unsized signed spellings are base internal formats of
+        // EXT_texture_snorm and take the class of their sized members.
+        case GL_RED_SNORM:
         case GL_R8_SNORM:
         case GL_R16:
         case GL_R16_SNORM:
@@ -316,6 +338,7 @@ std::uint32_t appglImmediateTextureBaseClass(
         case GL_R32F:
         case GL_RG:
         case GL_RG8:
+        case GL_RG_SNORM:
         case GL_RG8_SNORM:
         case GL_RG16:
         case GL_RG16_SNORM:
@@ -330,6 +353,7 @@ std::uint32_t appglImmediateTextureBaseClass(
         case GL_RGB12:
         case GL_RGB16:
         case GL_RGB565:
+        case GL_RGB_SNORM:
         case GL_RGB8_SNORM:
         case GL_RGB16_SNORM:
         case GL_RGB16F:
@@ -345,6 +369,7 @@ std::uint32_t appglImmediateTextureBaseClass(
         case GL_RGB10_A2:
         case GL_RGBA12:
         case GL_RGBA16:
+        case GL_RGBA_SNORM:
         case GL_RGBA8_SNORM:
         case GL_RGBA16_SNORM:
         case GL_RGBA16F:
