@@ -451,7 +451,18 @@ std::array<GLfloat, 4> appglImmediateBaseBorderColor(
         case GL_ALPHA16:
         case GL_ALPHA16F_ARB:
         case GL_ALPHA32F_ARB:
+        // GL 4.6 compatibility section 8.14.2: the border values are taken
+        // as an RGBA colour matched to the internal format as in table
+        // 8.18, so the signed alpha, luminance, luminance-alpha and
+        // intensity formats of EXT_texture_snorm expand the border like
+        // their unsigned namesakes.
+        case GL_ALPHA_SNORM:
+        case GL_ALPHA8_SNORM:
+        case GL_ALPHA16_SNORM:
             return {0.0f, 0.0f, 0.0f, border[3]};
+        case GL_LUMINANCE_SNORM:
+        case GL_LUMINANCE8_SNORM:
+        case GL_LUMINANCE16_SNORM:
         case GL_LUMINANCE:
         case GL_LUMINANCE4:
         case GL_LUMINANCE8:
@@ -460,6 +471,9 @@ std::array<GLfloat, 4> appglImmediateBaseBorderColor(
         case GL_LUMINANCE16F_ARB:
         case GL_LUMINANCE32F_ARB:
             return {border[0], border[0], border[0], 1.0f};
+        case GL_LUMINANCE_ALPHA_SNORM:
+        case GL_LUMINANCE8_ALPHA8_SNORM:
+        case GL_LUMINANCE16_ALPHA16_SNORM:
         case GL_LUMINANCE_ALPHA:
         case GL_LUMINANCE4_ALPHA4:
         case GL_LUMINANCE6_ALPHA2:
@@ -477,12 +491,16 @@ std::array<GLfloat, 4> appglImmediateBaseBorderColor(
         case GL_INTENSITY16:
         case GL_INTENSITY16F_ARB:
         case GL_INTENSITY32F_ARB:
+        case GL_INTENSITY_SNORM:
+        case GL_INTENSITY8_SNORM:
+        case GL_INTENSITY16_SNORM:
             return {border[0], border[0], border[0], border[0]};
         case GL_RED:
         case GL_R8:
         case GL_R16:
         case GL_R16F:
         case GL_R32F:
+        case GL_RED_SNORM:
         case GL_R8_SNORM:
         case GL_R16_SNORM:
             return {border[0], 0.0f, 0.0f, 1.0f};
@@ -491,6 +509,7 @@ std::array<GLfloat, 4> appglImmediateBaseBorderColor(
         case GL_RG16:
         case GL_RG16F:
         case GL_RG32F:
+        case GL_RG_SNORM:
         case GL_RG8_SNORM:
         case GL_RG16_SNORM:
             return {border[0], border[1], 0.0f, 1.0f};
