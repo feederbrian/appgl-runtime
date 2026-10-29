@@ -7871,6 +7871,11 @@ void GLContext::endImmediate() {
         // and a rectangle texture on unit 1 over a rectangle texture on
         // unit 0; with any other texture on unit 1 only the GPU draw holds
         // the right result.
+        // A cube map enabled on unit 0 textures the fragment ahead of every
+        // other target (GL 4.6 compatibility section 16.2), which this
+        // mirror does not model: only the GPU draw holds that result.
+        const bool textureCube =
+            impl_->state->isTextureEnableIndexed(GL_TEXTURE_CUBE_MAP, 0);
         const bool texture1D =
             impl_->state->isTextureEnableIndexed(GL_TEXTURE_1D, 0);
         const bool texture3D =
@@ -7945,7 +7950,8 @@ void GLContext::endImmediate() {
                    samplerParams.magFilter == GL_NEAREST &&
                    identitySwizzle;
         };
-        if (texture1D ||
+        if (textureCube ||
+            texture1D ||
             texture3D ||
             (textureRectEnabled && texture2DEnabled) ||
             (texture2DEnabled && !texture2DShadowPaintSafe())) {
