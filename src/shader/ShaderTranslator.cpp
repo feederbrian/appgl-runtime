@@ -3368,6 +3368,46 @@ bool injectDepthCompareControl(std::string& msl) {
                             option.clear();
                         }
                     }
+                    // An implicit or biased compare is replaced whole: its
+                    // level of detail comes from the unclamped direction
+                    // while the face clamp moves the coordinate
+                    // (_appgl_cmpSampleCube). The call keeps its texture,
+                    // sampler, coordinate, layer and reference; the bias
+                    // option and the texture's LOD bias become one sum. A
+                    // gradient or level option, a gather and any other shape
+                    // take the coordinate helper below.
+                    std::string optionBias;
+                    if (sampleCompare && option.rfind("bias(", 0) == 0 &&
+                        args.size() == optionIndex + 1u) {
+                        const std::size_t biasOpen = option.find('(');
+                        std::size_t biasClose = 0;
+                        if (findMatchingParen(option, biasOpen, biasClose) &&
+                            biasClose + 1u == option.size()) {
+                            optionBias = trimmed(option.substr(
+                                biasOpen + 1u, biasClose - biasOpen - 1u));
+                        }
+                    }
+                    if (sampleCompare &&
+                        (args.size() == optionIndex || !optionBias.empty())) {
+                        std::string wholeCall =
+                            "_appgl_cmpSampleCube(" + receiver.name;
+                        for (std::size_t argIndex = 0;
+                             argIndex < optionIndex; ++argIndex) {
+                            wholeCall += ", " + trimmed(working.substr(
+                                args[argIndex].start,
+                                args[argIndex].end - args[argIndex].start));
+                        }
+                        wholeCall += ", " +
+                            (optionBias.empty()
+                                 ? controlExpr + ".lodBias"
+                                 : "(" + optionBias + ") + " + controlExpr +
+                                       ".lodBias") +
+                            ", " + controlExpr + ")";
+                        working.replace(pos, cursor - pos, wholeCall);
+                        wrapped = true;
+                        pos += wholeCall.size();
+                        continue;
+                    }
                     replacement = " " + helper + "(" + receiver.name +
                         ", " + coordExpr;
                     if (!option.empty()) {
@@ -4164,6 +4204,57 @@ static inline float3 _appgl_cmpClampCubeLevelCoord(
     uint selectedLevel = _appgl_cmpCubeLevel(tex, options.lod, control);
     return _appgl_cmpClampCubeCoord(
         c, float(tex.get_width(selectedLevel)), control.flags);
+}
+
+// An implicit or biased compare on a cube map. GL computes the level of
+// detail from the derivatives of the face coordinates of the unclamped
+// direction and applies the wrap mode to the texel coordinates afterwards
+// (GL 4.6 core sections 8.13.1, 8.14.1 and 8.14.2), so while seamless
+// filtering is disabled (flags bit 1) the compare reads the clamped
+// coordinate with explicit gradients of the unclamped direction, scaled by
+// two to the power of the bias, which add the bias to the level of detail.
+// An implicit level taken from the clamped coordinate stops varying near a
+// face edge and reads a lower level. With seamless filtering enabled the
+// compare keeps the implicit level and the bias option.
+static inline float _appgl_cmpSampleCube(
+    depthcube<float> tex, sampler smp, float3 c, float ref, float lodBias,
+    constant _appgl_CmpControl& control)
+{
+    if ((control.flags & 2u) == 0u) {
+        return tex.sample_compare(smp, c, ref, bias(lodBias));
+    }
+    gradientcube gradients(dfdx(c), dfdy(c));
+    float lod = _appgl_cmpCubeRawLod(
+        c, gradients, float(tex.get_width())) + lodBias;
+    uint level = _appgl_cmpCubeLevel(tex, lod, control);
+    float scale = exp2(lodBias);
+    return tex.sample_compare(
+        smp,
+        _appgl_cmpClampCubeCoord(
+            c, float(tex.get_width(level)), control.flags),
+        ref,
+        gradientcube(gradients.dPdx * scale, gradients.dPdy * scale));
+}
+
+static inline float _appgl_cmpSampleCube(
+    depthcube_array<float> tex, sampler smp, float3 c, uint layer,
+    float ref, float lodBias, constant _appgl_CmpControl& control)
+{
+    if ((control.flags & 2u) == 0u) {
+        return tex.sample_compare(smp, c, layer, ref, bias(lodBias));
+    }
+    gradientcube gradients(dfdx(c), dfdy(c));
+    float lod = _appgl_cmpCubeRawLod(
+        c, gradients, float(tex.get_width())) + lodBias;
+    uint level = _appgl_cmpCubeLevel(tex, lod, control);
+    float scale = exp2(lodBias);
+    return tex.sample_compare(
+        smp,
+        _appgl_cmpClampCubeCoord(
+            c, float(tex.get_width(level)), control.flags),
+        layer,
+        ref,
+        gradientcube(gradients.dPdx * scale, gradients.dPdy * scale));
 }
 )APPGL";
     std::string helperSource = std::string(
