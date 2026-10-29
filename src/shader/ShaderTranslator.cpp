@@ -2977,16 +2977,18 @@ bool injectDepthCompareControl(std::string& msl) {
                         args[0].start, args[0].end - args[0].start));
                     const std::string compareExpr = trimmed(working.substr(
                         args[2].start, args[2].end - args[2].start));
-                    // SPIRV-Cross lowers projected 1D shadow calls by dividing
-                    // both the promoted coordinate and compare reference.
-                    // Keep those calls on the direct Metal compare path until
-                    // the manual mip atlas can preserve projective semantics.
-                    const bool projectedOneDCompare =
-                        normalizedCoord.find(") / ") != std::string::npos &&
-                        compareExpr.find(" / ") != std::string::npos;
+                    // SPIRV-Cross lowers a projected 1D shadow call by
+                    // dividing the promoted coordinate and the compare
+                    // reference by q before the call. The helpers take those
+                    // values as they come: they read the coordinate's first
+                    // component and compute the level of detail from it, or
+                    // from the gradients, which a projective gradient lookup
+                    // supplies already projected (GLSL 4.60 section 8.9.2).
+                    // So the projective forms take the same helpers as the
+                    // others.
                     std::string helper;
                     bool recognized = false;
-                    if (sampleCompare && !projectedOneDCompare) {
+                    if (sampleCompare) {
                         if (args.size() == 3u) {
                             helper = "_appgl_cmpSample1DImplicit";
                             recognized = true;
@@ -3613,7 +3615,8 @@ static inline float _appgl_cmpSample1DImplicit(
 {
     if ((control.flags & 4u) == 0u) {
         return tex.sample_compare(
-            smp, _appgl_cmpFlip2DCoord(c, control.flags), ref);
+            smp, _appgl_cmpFlip2DCoord(c, control.flags), ref,
+            bias(control.lodBias));
     }
     return _appgl_cmp1DSampleLod(
         APPGL_CMP1D_MIP_ARGS, smp, c, ref,
@@ -3626,7 +3629,8 @@ static inline float _appgl_cmpSample1DImplicitOffset(
 {
     if ((control.flags & 4u) == 0u) {
         return tex.sample_compare(
-            smp, _appgl_cmpFlip2DCoord(c, control.flags), ref, offset);
+            smp, _appgl_cmpFlip2DCoord(c, control.flags), ref,
+            bias(control.lodBias), offset);
     }
     return _appgl_cmp1DSampleLodOffset(
         APPGL_CMP1D_MIP_ARGS, smp, c, ref,
