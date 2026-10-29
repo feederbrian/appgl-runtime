@@ -2191,7 +2191,8 @@ bool GLContext::clearNamedFramebufferfv(GLuint framebuffer, GLenum buffer, GLint
         }
         GLFramebufferAttachment* att = impl_->framebufferAttachment(*fbo, attachmentEnum);
         if (att == nullptr) return true;
-        const bool ok = impl_->clearColorAttachment(*att, value, false);
+        const bool ok = impl_->clearColorAttachment(
+            *att, value, false, impl_->drawBufferColorWriteMask(drawbuffer));
         if (ok) {
             impl_->markFramebufferAttachmentWrite(*att,
                                                   kProducerClearWrite |
@@ -2243,7 +2244,9 @@ bool GLContext::clearNamedFramebufferiv(GLuint framebuffer, GLenum buffer, GLint
         // `geometry_shader.layered_framebuffer.clear_call_support`
         // CLEAR_BUFFERIV subcase targets RGBA32I where the raw
         // int must survive.
-        if (impl_->clearColorAttachmentInt(*att, value)) {
+        const std::array<GLboolean, 4> colorWriteMask =
+            impl_->drawBufferColorWriteMask(drawbuffer);
+        if (impl_->clearColorAttachmentInt(*att, value, colorWriteMask)) {
             impl_->markFramebufferAttachmentWrite(*att,
                                                   kProducerClearWrite |
                                                   kProducerFboColorWrite);
@@ -2255,7 +2258,11 @@ bool GLContext::clearNamedFramebufferiv(GLuint framebuffer, GLenum buffer, GLint
             static_cast<float>(value[2]),
             static_cast<float>(value[3]),
         };
-        const bool ok = impl_->clearColorAttachment(*att, fv, false);
+        const std::int64_t integerColor[4] = {
+            value[0], value[1], value[2], value[3],
+        };
+        const bool ok = impl_->clearColorAttachment(
+            *att, fv, false, colorWriteMask, integerColor);
         if (ok) {
             impl_->markFramebufferAttachmentWrite(*att,
                                                   kProducerClearWrite |
@@ -2300,7 +2307,9 @@ bool GLContext::clearNamedFramebufferuiv(GLuint framebuffer, GLenum buffer, GLin
     GLFramebufferAttachment* att = impl_->framebufferAttachment(*fbo, attachmentEnum);
     if (att == nullptr) return true;
     // Unsigned-integer fast path — raw uint into nativeData.
-    if (impl_->clearColorAttachmentUInt(*att, value)) {
+    const std::array<GLboolean, 4> colorWriteMask =
+        impl_->drawBufferColorWriteMask(drawbuffer);
+    if (impl_->clearColorAttachmentUInt(*att, value, colorWriteMask)) {
         impl_->markFramebufferAttachmentWrite(*att,
                                               kProducerClearWrite |
                                               kProducerFboColorWrite);
@@ -2312,7 +2321,11 @@ bool GLContext::clearNamedFramebufferuiv(GLuint framebuffer, GLenum buffer, GLin
         static_cast<float>(value[2]),
         static_cast<float>(value[3]),
     };
-    const bool ok = impl_->clearColorAttachment(*att, fv, false);
+    const std::int64_t integerColor[4] = {
+        value[0], value[1], value[2], value[3],
+    };
+    const bool ok = impl_->clearColorAttachment(
+        *att, fv, false, colorWriteMask, integerColor);
     if (ok) {
         impl_->markFramebufferAttachmentWrite(*att,
                                               kProducerClearWrite |

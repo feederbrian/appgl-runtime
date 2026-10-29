@@ -497,9 +497,12 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
         // aliases of the indexed core commands) and colour write masks are
         // set per draw buffer (glColorMaskIndexedEXT); both reach the Metal
         // colour attachment of the same index, and glGetIntegerIndexedvEXT /
-        // glGetBooleanIndexedvEXT return them. Known holes: fixed-function
-        // draws reach draw buffers 0 and 1 only, and framebuffer-object
-        // colour clears ignore the colour write mask.
+        // glGetBooleanIndexedvEXT return them; a framebuffer-object colour
+        // clear takes the mask of the draw buffer it clears. Known holes:
+        // fixed-function draws reach draw buffers 0 and 1 only, and a clear
+        // of a cube-map face or of a legacy integer format (ALPHA,
+        // LUMINANCE, LUMINANCE_ALPHA, INTENSITY) still writes every
+        // component.
         resolveAdvertisingFlag(
             "GL_EXT_draw_buffers2",
             "advertise-ext-draw-buffers2",

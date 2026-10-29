@@ -7780,6 +7780,15 @@ struct MetalFrameGraph::Impl {
             releaseOwnedObjCObject(entry.second);
         }
         multisampleColorRegionClearPSOCache.clear();
+        releaseOwnedObjCObject(attachmentColorClearLibrary);
+        releaseOwnedObjCObject(attachmentColorClearVertexFn);
+        releaseOwnedObjCObject(attachmentColorClearFloatFn);
+        releaseOwnedObjCObject(attachmentColorClearIntFn);
+        releaseOwnedObjCObject(attachmentColorClearUintFn);
+        for (auto& entry : attachmentColorClearPSOCache) {
+            releaseOwnedObjCObject(entry.second);
+        }
+        attachmentColorClearPSOCache.clear();
         releaseOwnedObjCObject(reusablePassDescriptor);
         releaseOwnedObjCObject(pipelineArchive);
         releaseOwnedObjCObject(layer);
@@ -22680,6 +22689,256 @@ fragment float4 appgl_ms_color_region_clear_fs(
         return completed;
     }
 
+    // The functions of the drawn colour clear: a triangle that covers the
+    // target, and one fragment function per output type, which returns the
+    // colour it is handed. Metal refuses a pipeline whose fragment output
+    // type does not match the pixel format of the attachment, so a
+    // floating-point or normalized format takes the float4 function, a
+    // signed integer format the int4 one, an unsigned one the uint4 one.
+    bool ensureAttachmentColorClearLibrary() {
+        if (attachmentColorClearLibrary == nil) {
+            NSString* source = @R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+
+struct AppGLAttachmentColorClearVSOut {
+    float4 position [[position]];
+};
+
+vertex AppGLAttachmentColorClearVSOut appgl_attachment_color_clear_vs(
+    uint vertexID [[vertex_id]]) {
+    constexpr float2 positions[3] = {
+        float2(-1.0, -1.0),
+        float2( 3.0, -1.0),
+        float2(-1.0,  3.0)
+    };
+    AppGLAttachmentColorClearVSOut out;
+    out.position = float4(positions[vertexID], 0.0, 1.0);
+    return out;
+}
+
+fragment float4 appgl_attachment_color_clear_float(
+    constant float4& color [[buffer(0)]]) {
+    return color;
+}
+
+fragment int4 appgl_attachment_color_clear_int(
+    constant int4& color [[buffer(0)]]) {
+    return color;
+}
+
+fragment uint4 appgl_attachment_color_clear_uint(
+    constant uint4& color [[buffer(0)]]) {
+    return color;
+}
+)MSL";
+            NSError* error = nil;
+            attachmentColorClearLibrary =
+                [device newLibraryWithSource:source options:nil error:&error];
+            if (attachmentColorClearLibrary == nil) {
+                NSLog(@"[AppGL] colour clear library build failed: %@", error);
+                return false;
+            }
+            attachmentColorClearVertexFn = [attachmentColorClearLibrary
+                newFunctionWithName:@"appgl_attachment_color_clear_vs"];
+            attachmentColorClearFloatFn = [attachmentColorClearLibrary
+                newFunctionWithName:@"appgl_attachment_color_clear_float"];
+            attachmentColorClearIntFn = [attachmentColorClearLibrary
+                newFunctionWithName:@"appgl_attachment_color_clear_int"];
+            attachmentColorClearUintFn = [attachmentColorClearLibrary
+                newFunctionWithName:@"appgl_attachment_color_clear_uint"];
+        }
+        return attachmentColorClearVertexFn != nil &&
+               attachmentColorClearFloatFn != nil &&
+               attachmentColorClearIntFn != nil &&
+               attachmentColorClearUintFn != nil;
+    }
+
+    // `kind` selects the fragment output: 0 float4, 1 int4, 2 uint4.
+    id<MTLRenderPipelineState> attachmentColorClearPipelineState(
+        MTLPixelFormat format,
+        NSUInteger sampleCount,
+        MTLColorWriteMask writeMask,
+        int kind) {
+        if (!ensureAttachmentColorClearLibrary()) {
+            return nil;
+        }
+        const std::uint64_t key =
+            static_cast<std::uint64_t>(format) |
+            (static_cast<std::uint64_t>(sampleCount & 0xFFu) << 32) |
+            (static_cast<std::uint64_t>(writeMask & MTLColorWriteMaskAll)
+                << 40) |
+            (static_cast<std::uint64_t>(kind & 0x3) << 44);
+        auto it = attachmentColorClearPSOCache.find(key);
+        if (it != attachmentColorClearPSOCache.end()) {
+            return it->second;
+        }
+        MTLRenderPipelineDescriptor* desc =
+            [[MTLRenderPipelineDescriptor alloc] init];
+        ScopedOwnedObjCObject descRelease(desc);
+        desc.vertexFunction = attachmentColorClearVertexFn;
+        desc.fragmentFunction = kind == 1
+            ? attachmentColorClearIntFn
+            : (kind == 2 ? attachmentColorClearUintFn
+                         : attachmentColorClearFloatFn);
+        desc.rasterSampleCount = sampleCount;
+        desc.colorAttachments[0].pixelFormat = format;
+        desc.colorAttachments[0].writeMask = writeMask;
+        NSError* error = nil;
+        id<MTLRenderPipelineState> state =
+            [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (state == nil) {
+            NSLog(@"[AppGL] colour clear pipeline build failed: %@", error);
+            return nil;
+        }
+        attachmentColorClearPSOCache[key] = state;
+        return state;
+    }
+
+    bool drawTextureColorClear(void* texVoid,
+                               std::uint32_t level,
+                               std::uint32_t slice,
+                               GLint x,
+                               GLint y,
+                               GLsizei width,
+                               GLsizei height,
+                               const float rgbaF[4],
+                               const std::int64_t rgbaI[4],
+                               MTLColorWriteMask writeMask) {
+        if (texVoid == nullptr || rgbaF == nullptr || rgbaI == nullptr ||
+            device == nil || commandQueue == nil ||
+            width <= 0 || height <= 0 || x < 0 || y < 0) {
+            return false;
+        }
+        id<MTLTexture> tex = (__bridge id<MTLTexture>)texVoid;
+        const MTLTextureType type = tex.textureType;
+        const bool volume = type == MTLTextureType3D;
+        if (type != MTLTextureType2D &&
+            type != MTLTextureType2DArray &&
+            type != MTLTextureType2DMultisample &&
+            type != MTLTextureType2DMultisampleArray &&
+            !volume) {
+            return false;
+        }
+        if (level >= std::max<NSUInteger>(tex.mipmapLevelCount, 1u)) {
+            return false;
+        }
+        const NSUInteger levelWidth =
+            std::max<NSUInteger>(tex.width >> level, 1u);
+        const NSUInteger levelHeight =
+            std::max<NSUInteger>(tex.height >> level, 1u);
+        const NSUInteger slices = volume
+            ? std::max<NSUInteger>(tex.depth >> level, 1u)
+            : std::max<NSUInteger>(tex.arrayLength, 1u);
+        if (slice >= slices ||
+            static_cast<NSUInteger>(x) + static_cast<NSUInteger>(width) >
+                levelWidth ||
+            static_cast<NSUInteger>(y) + static_cast<NSUInteger>(height) >
+                levelHeight) {
+            return false;
+        }
+        if (writeMask == MTLColorWriteMaskNone) {
+            return true;
+        }
+        const MTLPixelFormat format = tex.pixelFormat;
+        int kind = 0;
+        std::uint32_t words[4] = {0u, 0u, 0u, 0u};
+        if (isIntegerColorFormat(format)) {
+            // An integer value is written clamped to the range of the
+            // component it lands in, so that every value reaches the
+            // texel as the nearest one the format holds.
+            const bool unsignedFormat = isUnsignedIntegerColorFormat(format);
+            kind = unsignedFormat ? 2 : 1;
+            for (int c = 0; c < 4; ++c) {
+                int bits = 32;
+                switch (format) {
+                    case MTLPixelFormatR8Uint: case MTLPixelFormatR8Sint:
+                    case MTLPixelFormatRG8Uint: case MTLPixelFormatRG8Sint:
+                    case MTLPixelFormatRGBA8Uint: case MTLPixelFormatRGBA8Sint:
+                        bits = 8;
+                        break;
+                    case MTLPixelFormatR16Uint: case MTLPixelFormatR16Sint:
+                    case MTLPixelFormatRG16Uint: case MTLPixelFormatRG16Sint:
+                    case MTLPixelFormatRGBA16Uint: case MTLPixelFormatRGBA16Sint:
+                        bits = 16;
+                        break;
+                    case MTLPixelFormatRGB10A2Uint:
+                        bits = c == 3 ? 2 : 10;
+                        break;
+                    default:
+                        break;
+                }
+                const std::int64_t low = unsignedFormat
+                    ? 0
+                    : -(static_cast<std::int64_t>(1) << (bits - 1));
+                const std::int64_t high = unsignedFormat
+                    ? (static_cast<std::int64_t>(1) << bits) - 1
+                    : (static_cast<std::int64_t>(1) << (bits - 1)) - 1;
+                words[c] = static_cast<std::uint32_t>(
+                    std::clamp(rgbaI[c], low, high));
+            }
+        } else {
+            std::memcpy(words, rgbaF, sizeof(words));
+        }
+        id<MTLRenderPipelineState> pso = attachmentColorClearPipelineState(
+            format, std::max<NSUInteger>(tex.sampleCount, 1u), writeMask,
+            kind);
+        if (pso == nil) {
+            return false;
+        }
+        materializePendingFboClearsForTexture(texVoid);
+        flushForReadback();
+        auto lease = makeCommandBufferDrainingAutorelease(
+            AppGLCommandReason::LayeredClear);
+        id<MTLCommandBuffer> cmd = lease.get();
+        if (cmd == nil) {
+            return false;
+        }
+        attachErrorHandler(cmd, @"colorClearDraw");
+
+        MTLRenderPassDescriptor* pass = getReusablePassDescriptor();
+        pass.colorAttachments[0].texture = tex;
+        pass.colorAttachments[0].level = static_cast<NSUInteger>(level);
+        if (volume) {
+            pass.colorAttachments[0].depthPlane =
+                static_cast<NSUInteger>(slice);
+        } else {
+            pass.colorAttachments[0].slice = static_cast<NSUInteger>(slice);
+        }
+        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+
+        id<MTLRenderCommandEncoder> enc =
+            [cmd renderCommandEncoderWithDescriptor:pass];
+        if (enc == nil) {
+            return false;
+        }
+        [enc setRenderPipelineState:pso];
+        [enc setViewport:(MTLViewport){
+            0.0, 0.0,
+            static_cast<double>(levelWidth),
+            static_cast<double>(levelHeight),
+            0.0, 1.0
+        }];
+        [enc setScissorRect:(MTLScissorRect){
+            static_cast<NSUInteger>(x),
+            static_cast<NSUInteger>(y),
+            static_cast<NSUInteger>(width),
+            static_cast<NSUInteger>(height)
+        }];
+        [enc setFragmentBytes:words length:sizeof(words) atIndex:0];
+        [enc setCullMode:MTLCullModeNone];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle
+                vertexStart:0
+                vertexCount:3];
+        [enc endEncoding];
+
+        const bool completed =
+            lease.commitAndWait(AppGLCommandReason::LayeredClear);
+        resetCachedEncoderState();
+        return completed;
+    }
+
     bool ensureDepthStencilUploadLibrary() {
         if (depthStencilUploadLibrary != nil) {
             return true;
@@ -32453,6 +32712,13 @@ private:
     id<MTLFunction> multisampleColorRegionClearFragmentFn = nil;
     std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
         multisampleColorRegionClearPSOCache;
+    id<MTLLibrary> attachmentColorClearLibrary = nil;
+    id<MTLFunction> attachmentColorClearVertexFn = nil;
+    id<MTLFunction> attachmentColorClearFloatFn = nil;
+    id<MTLFunction> attachmentColorClearIntFn = nil;
+    id<MTLFunction> attachmentColorClearUintFn = nil;
+    std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
+        attachmentColorClearPSOCache;
     std::vector<std::uint8_t> headlessReadbackRGBA;
     GLsizei drawableWidth = 1;
     GLsizei drawableHeight = 1;
@@ -36742,6 +37008,29 @@ bool MetalFrameGraph::clearMultisampleTextureColorRegion(
     const float rgba[4]) {
     return impl_->clearMultisampleTextureColorRegion(
         tex, level, slice, x, y, width, height, rgba);
+}
+
+bool MetalFrameGraph::drawTextureColorClear(
+    void* tex,
+    std::uint32_t level,
+    std::uint32_t slice,
+    GLint x,
+    GLint y,
+    GLsizei width,
+    GLsizei height,
+    const float rgbaF[4],
+    const std::int64_t rgbaI[4],
+    bool writeRed,
+    bool writeGreen,
+    bool writeBlue,
+    bool writeAlpha) {
+    MTLColorWriteMask writeMask = MTLColorWriteMaskNone;
+    if (writeRed) writeMask |= MTLColorWriteMaskRed;
+    if (writeGreen) writeMask |= MTLColorWriteMaskGreen;
+    if (writeBlue) writeMask |= MTLColorWriteMaskBlue;
+    if (writeAlpha) writeMask |= MTLColorWriteMaskAlpha;
+    return impl_->drawTextureColorClear(
+        tex, level, slice, x, y, width, height, rgbaF, rgbaI, writeMask);
 }
 
 bool MetalFrameGraph::clearTextureDepth(void* tex, std::uint32_t level, std::uint32_t slice,

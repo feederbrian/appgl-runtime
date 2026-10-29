@@ -27545,7 +27545,15 @@ struct GLContext::Impl {
     // raw int pattern to the Metal texture.
     template <typename IntT>
     bool clearColorAttachmentIntImpl(const GLFramebufferAttachment& attachment,
-                                      const IntT value[4]) {
+                                      const IntT value[4],
+                                      const std::array<GLboolean, 4>& colorWriteMask) {
+        // The CPU copies below take every component. A mask that leaves a
+        // component out is left to clearColorAttachment, which draws the
+        // clear under the mask (GL 4.6 core sections 17.4.2 and 17.4.3).
+        if (colorWriteMask[0] == GL_FALSE || colorWriteMask[1] == GL_FALSE ||
+            colorWriteMask[2] == GL_FALSE || colorWriteMask[3] == GL_FALSE) {
+            return false;
+        }
         auto rgbIntegerFormatUsesRgbaNativeStorage =
             [](GLenum internalFormat, std::size_t nativeBpp) -> bool {
             switch (internalFormat) {
@@ -27796,12 +27804,16 @@ struct GLContext::Impl {
         return replaced;
     }
     bool clearColorAttachmentInt(const GLFramebufferAttachment& attachment,
-                                  const GLint value[4]) {
-        return clearColorAttachmentIntImpl<GLint>(attachment, value);
+                                  const GLint value[4],
+                                  const std::array<GLboolean, 4>& colorWriteMask) {
+        return clearColorAttachmentIntImpl<GLint>(attachment, value,
+                                                  colorWriteMask);
     }
     bool clearColorAttachmentUInt(const GLFramebufferAttachment& attachment,
-                                   const GLuint value[4]) {
-        return clearColorAttachmentIntImpl<GLuint>(attachment, value);
+                                   const GLuint value[4],
+                                   const std::array<GLboolean, 4>& colorWriteMask) {
+        return clearColorAttachmentIntImpl<GLuint>(attachment, value,
+                                                   colorWriteMask);
     }
 
     void materializeRenderbufferRGBA8Clear(GLRenderbufferObject& renderbuffer) {
@@ -27926,9 +27938,207 @@ struct GLContext::Impl {
         }
     }
 
+    // The colour write mask of draw buffer `drawBuffer`. ColorMaski sets
+    // the mask of one draw buffer and ColorMask those of all of them (GL 4.6
+    // core section 17.4.2); a clear of the draw buffer writes only the
+    // components its mask enables (section 17.4.3).
+    std::array<GLboolean, 4> drawBufferColorWriteMask(GLint drawBuffer) const {
+        const GLBlendState& blend = state->blendState();
+        if (drawBuffer >= 0 &&
+            static_cast<std::size_t>(drawBuffer) <
+                blend.indexedColorMasks.size()) {
+            return blend.indexedColorMasks[static_cast<std::size_t>(drawBuffer)];
+        }
+        return blend.colorMask;
+    }
+
+    // A floating-point clear colour as the integers an integer attachment
+    // takes: rounded toward zero and saturated, a NaN as zero. GL leaves a
+    // floating-point clear of an integer buffer undefined (GL 4.6 core
+    // sections 17.4.3 and 17.4.3.1).
+    static void integerClearValueFromFloat(const GLfloat in[4],
+                                           std::int64_t out[4]) {
+        for (int c = 0; c < 4; ++c) {
+            const double v = static_cast<double>(in[c]);
+            if (std::isnan(v)) {
+                out[c] = 0;
+            } else if (v >= 4294967295.0) {
+                out[c] = 4294967295LL;
+            } else if (v <= -2147483648.0) {
+                out[c] = -2147483648LL;
+            } else {
+                out[c] = static_cast<std::int64_t>(v);
+            }
+        }
+    }
+
+    // A colour clear drawn into the Metal texture of a texture attachment:
+    // one triangle per attached layer of the level, inside the box, with
+    // the colour write mask of the draw buffer on the pipeline. It is the
+    // route of a clear whose mask leaves a component out (GL 4.6 core
+    // sections 17.4.2 and 17.4.3 apply the mask to Clear and to
+    // ClearBuffer*): the clear keeps the components the mask leaves out,
+    // and once the GPU has drawn into the texture its CPU copy no longer
+    // holds them. The box is given in the texture's rows, which hold the
+    // framebuffer's rows top-down, as the CPU clear below writes them; the
+    // value is `color` for a floating-point or normalized format and
+    // `integerColor` for an integer one. Cube-map storage, a legacy
+    // integer format and a texture without a Metal texture keep the CPU
+    // clear. False when the clear could not be drawn; layers drawn before
+    // then are written again by the CPU clear.
+    bool drawTextureAttachmentColorClear(
+        const ResolvedTextureAttachment& resolved,
+        GLsizei firstLayer,
+        GLsizei lastLayer,
+        GLsizei minX,
+        GLsizei minY,
+        GLsizei maxX,
+        GLsizei maxY,
+        const GLfloat color[4],
+        const std::int64_t integerColor[4],
+        const std::array<GLboolean, 4>& colorWriteMask) {
+        GLTextureObject* storage = resolved.storageTexture;
+        GLTextureObject* attached = resolved.attachedTexture;
+        if (frameGraph == nullptr || !resolved.valid ||
+            storage == nullptr || attached == nullptr) {
+            return false;
+        }
+        const GLenum storageTarget =
+            storage->target != 0 ? storage->target : storage->desc.target;
+        if (storageTarget == GL_TEXTURE_CUBE_MAP ||
+            storageTarget == GL_TEXTURE_CUBE_MAP_ARRAY) {
+            return false;
+        }
+        const GLenum attachedFormat =
+            attached->desc.internalFormat != 0
+                ? attached->desc.internalFormat
+                : storage->desc.internalFormat;
+        // The ALPHA, LUMINANCE, LUMINANCE_ALPHA and INTENSITY integer
+        // formats keep their components in other lanes of the Metal
+        // texture than the colour's own, which a write mask on the
+        // pipeline would not follow: their clear keeps the CPU clear.
+        GLfloat legacyLanes[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        if (packLegacyIntegerBaseStorageLanes(attachedFormat, legacyLanes)) {
+            return false;
+        }
+        // The texture is prepared as the render pass of a draw prepares
+        // it: a view's Metal texture is made from the storage's current
+        // one, and a texture whose Metal texture a copy released is rebuilt
+        // from its CPU copies. A view draws into its own Metal texture,
+        // whose levels and slices start at the view's first level and
+        // layer; an sRGB texture is drawn through the linear view a draw
+        // uses while FRAMEBUFFER_SRGB is disabled.
+        GLTextureObject* drawn = resolved.throughView ? attached : storage;
+        if (resolved.throughView) {
+            (void)materializeTextureView(*attached);
+        } else {
+            (void)rebuildReleasedTextureStorage(*storage,
+                                                resolved.storageName);
+        }
+        void* metalTexture = linearRenderTargetViewForSRGBAttachment(
+            drawn->metalLinearRenderView, drawn->metalTexture);
+        GLint level = resolved.level;
+        GLsizei sliceBase = 0;
+        if (resolved.throughView) {
+            level = resolved.level - attached->viewMinLevel;
+            sliceBase = attached->viewMinLayer;
+        }
+        if (metalTexture == nullptr || level < 0 ||
+            firstLayer < sliceBase || lastLayer <= firstLayer ||
+            maxX <= minX || maxY <= minY) {
+            return false;
+        }
+        // Deferred clears of the storage and its views land first; the CPU
+        // copies stop being the current copies, as after a draw.
+        prepareLazyFboCanonicalClearForTextureGpuWrite(
+            resolved.storageName, "color-clear-draw");
+        float drawColor[4];
+        metalClearColorForStorage(metalTexture, attachedFormat, color,
+                                  drawColor);
+        for (GLsizei layer = firstLayer; layer < lastLayer; ++layer) {
+            if (!frameGraph->drawTextureColorClear(
+                    metalTexture,
+                    static_cast<std::uint32_t>(level),
+                    static_cast<std::uint32_t>(layer - sliceBase),
+                    minX, minY, maxX - minX, maxY - minY,
+                    drawColor, integerColor,
+                    colorWriteMask[0] != GL_FALSE,
+                    colorWriteMask[1] != GL_FALSE,
+                    colorWriteMask[2] != GL_FALSE,
+                    colorWriteMask[3] != GL_FALSE)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    // The renderbuffer form of the drawn clear above. The box is in GL
+    // window coordinates; its rows are placed as the renderbuffer's CPU
+    // clear below places them.
+    bool drawRenderbufferColorClear(
+        GLRenderbufferObject& renderbuffer,
+        GLint minX,
+        GLint minY,
+        GLint maxX,
+        GLint maxY,
+        const GLfloat color[4],
+        const std::int64_t integerColor[4],
+        const std::array<GLboolean, 4>& colorWriteMask) {
+        if (frameGraph == nullptr || renderbuffer.metalTexture == nullptr ||
+            maxX <= minX || maxY <= minY) {
+            return false;
+        }
+        GLfloat legacyLanes[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+        if (packLegacyIntegerBaseStorageLanes(renderbuffer.internalFormat,
+                                              legacyLanes)) {
+            return false;
+        }
+        const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
+        const GLint storageMinY =
+            lowerLeft ? (renderbuffer.height - maxY) : minY;
+        void* metalTexture = linearRenderTargetViewForSRGBAttachment(
+            renderbuffer.metalLinearRenderView, renderbuffer.metalTexture);
+        float drawColor[4];
+        metalClearColorForStorage(metalTexture,
+                                  renderbuffer.internalFormat, color,
+                                  drawColor);
+        if (!frameGraph->drawTextureColorClear(
+                metalTexture, 0, 0,
+                minX, storageMinY, maxX - minX, maxY - minY,
+                drawColor, integerColor,
+                colorWriteMask[0] != GL_FALSE,
+                colorWriteMask[1] != GL_FALSE,
+                colorWriteMask[2] != GL_FALSE,
+                colorWriteMask[3] != GL_FALSE)) {
+            return false;
+        }
+        invalidateRenderbufferColorShadow(renderbuffer);
+        renderbuffer.framebufferReadbackYFlip = lowerLeft;
+        return true;
+    }
+
+    // `colorWriteMask` is the colour write mask of the draw buffer the
+    // attachment is cleared as; `integerColor`, when given, is the value
+    // of an integer clear (ClearBufferiv / uiv, or a clear colour set as
+    // integers), which an integer attachment takes as is.
     bool clearColorAttachment(const GLFramebufferAttachment& attachment,
                               const GLfloat color[4],
-                              bool allowNativeRenderbufferClear) {
+                              bool allowNativeRenderbufferClear,
+                              const std::array<GLboolean, 4>& colorWriteMask,
+                              const std::int64_t* integerColor = nullptr) {
+        // A mask that enables no component leaves the buffer as it is.
+        if (colorWriteMask[0] == GL_FALSE && colorWriteMask[1] == GL_FALSE &&
+            colorWriteMask[2] == GL_FALSE && colorWriteMask[3] == GL_FALSE) {
+            return true;
+        }
+        std::int64_t drawIntegerColor[4] = {0, 0, 0, 0};
+        if (integerColor != nullptr) {
+            for (int c = 0; c < 4; ++c) {
+                drawIntegerColor[c] = integerColor[c];
+            }
+        } else {
+            integerClearValueFromFloat(color, drawIntegerColor);
+        }
         const bool clearSizing = clearColorAttachmentSizingProfile.enabled;
         bool clearSizingRecordedCall = false;
         bool clearSizingCpuSideObserved = false;
@@ -28156,12 +28366,11 @@ struct GLContext::Impl {
             const bool clearScissorActive =
                 scgot > 0 &&
                 (scarr[0].enabled || state->isEnabled(GL_SCISSOR_TEST));
-            const GLBlendState& blendForMask = state->blendState();
             const bool fullColorMask =
-                blendForMask.colorMask[0] != GL_FALSE &&
-                blendForMask.colorMask[1] != GL_FALSE &&
-                blendForMask.colorMask[2] != GL_FALSE &&
-                blendForMask.colorMask[3] != GL_FALSE;
+                colorWriteMask[0] != GL_FALSE &&
+                colorWriteMask[1] != GL_FALSE &&
+                colorWriteMask[2] != GL_FALSE &&
+                colorWriteMask[3] != GL_FALSE;
             const bool isMSColorTexture =
                 texture->target == GL_TEXTURE_2D_MULTISAMPLE ||
                 texture->target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY;
@@ -28184,7 +28393,7 @@ struct GLContext::Impl {
             // and the verifier expects green for the cleared-and-not-overwritten
             // samples. Pre-fix: undefined / red / random. Post-fix: cleared
             // green.
-            if (isMSColorTexture && !clearScissorActive &&
+            if (isMSColorTexture && !clearScissorActive && fullColorMask &&
                 texture->metalTexture != nullptr && frameGraph != nullptr) {
                 float rgbaF[4];
                 metalClearColorForStorage(texture->metalTexture, texture->desc.internalFormat, textureColor, rgbaF);
@@ -28436,6 +28645,30 @@ struct GLContext::Impl {
                     ? clearRegionPixels *
                           static_cast<std::uint64_t>(image.nativeBpp)
                     : 0u);
+            // A mask that leaves a component out is drawn: the texels in
+            // the box keep the components the mask leaves out.
+            bool drawTextureClear = !fullColorMask;
+            if (drawTextureClear &&
+                drawTextureAttachmentColorClear(
+                    resolved, firstLayer, lastLayer,
+                    scissorMinX, scissorMinY, scissorMaxX, scissorMaxY,
+                    textureColor, drawIntegerColor, colorWriteMask)) {
+                // As after the full clear drawn on the GPU above: a CPU copy
+                // that can be read back from Metal is marked for that, so a
+                // later CPU write of part of the level starts from what the
+                // clear wrote; any other copy stays marked as not current.
+                if (texture->metalTexture != nullptr &&
+                    mipShadowEvictionTargetSupported(texture->target) &&
+                    mipShadowEvictionFormatSupported(
+                        image,
+                        ((__bridge id<MTLTexture>)texture->metalTexture)
+                            .pixelFormat)) {
+                    markTextureMipShadowNeedsMetalMaterialize(*texture, image);
+                }
+                recordClearCallOnce(textureClearBytes);
+                finalizeClearSizingPartition();
+                return true;
+            }
             if (isMSColorTexture &&
                 clearScissorActive &&
                 fullColorMask &&
@@ -28764,12 +28997,11 @@ struct GLContext::Impl {
                 minY = std::max<GLint>(0, s.y);
                 maxY = std::min<GLint>(renderbuffer->height, s.y + s.height);
             }
-            const GLBlendState& blend = state->blendState();
             const bool fullColorMask =
-                blend.colorMask[0] != GL_FALSE &&
-                blend.colorMask[1] != GL_FALSE &&
-                blend.colorMask[2] != GL_FALSE &&
-                blend.colorMask[3] != GL_FALSE;
+                colorWriteMask[0] != GL_FALSE &&
+                colorWriteMask[1] != GL_FALSE &&
+                colorWriteMask[2] != GL_FALSE &&
+                colorWriteMask[3] != GL_FALSE;
             bool renderbufferMultisample = false;
             if (renderbuffer->metalTexture != nullptr) {
                 id<MTLTexture> classifierMetalTex =
@@ -28846,6 +29078,17 @@ struct GLContext::Impl {
                 renderbufferFormatSupported,
                 renderbuffer->nativeBpp != 0,
                 /*zeroArea=*/false);
+            // A mask that leaves a component out is drawn: the pixels in
+            // the box keep the components the mask leaves out.
+            if (!fullColorMask &&
+                drawRenderbufferColorClear(*renderbuffer, minX, minY, maxX,
+                                           maxY, renderbufferColor,
+                                           drawIntegerColor,
+                                           colorWriteMask)) {
+                recordClearCallOnce(renderbufferClearBytes);
+                finalizeClearSizingPartition();
+                return true;
+            }
             // Multisample renderbuffers cannot be updated with replaceRegion;
             // clear through Metal so later MS resolves see the clear value.
             if (!clearScissorActive &&
@@ -30257,7 +30500,10 @@ struct GLContext::Impl {
                 clearColorAttachmentSizingProfile.recordFramebufferColorClear(
                     activeColorSlots);
             }
-            for (GLenum buffer : framebuffer->drawBuffers) {
+            for (std::size_t drawIndex = 0;
+                 drawIndex < framebuffer->drawBuffers.size();
+                 ++drawIndex) {
+                const GLenum buffer = framebuffer->drawBuffers[drawIndex];
                 if (buffer == GL_NONE) {
                     continue;
                 }
@@ -30265,6 +30511,11 @@ struct GLContext::Impl {
                 if (attachment != nullptr) {
                     const GLClearState& clear = state->clearState();
                     bool cleared = false;
+                    // Each draw buffer is cleared under its own colour
+                    // write mask (GL 4.6 core sections 17.4.2 and 17.4.3).
+                    const std::array<GLboolean, 4> colorWriteMask =
+                        drawBufferColorWriteMask(
+                            static_cast<GLint>(drawIndex));
                     appgl::GLStateTracker::IndexedScissorEntry scarr[
                         appgl::TranslatedDrawInfo::kMaxDrawViewports];
                     std::size_t scgot = 0;
@@ -30276,27 +30527,38 @@ struct GLContext::Impl {
                         scgot > 0 &&
                         (scarr[0].enabled ||
                          state->isEnabled(GL_SCISSOR_TEST));
-                    const GLBlendState& blendForMask =
-                        state->blendState();
-                    const bool fullColorMask =
-                        blendForMask.colorMask[0] != GL_FALSE &&
-                        blendForMask.colorMask[1] != GL_FALSE &&
-                        blendForMask.colorMask[2] != GL_FALSE &&
-                        blendForMask.colorMask[3] != GL_FALSE;
                     const AttachmentInfo attachmentInfo =
                         framebufferAttachmentInfo(*attachment);
+                    // A clear colour set as integers is handed on as
+                    // integers, for the drawn clear of an integer
+                    // attachment.
+                    std::int64_t integerColor[4] = {0, 0, 0, 0};
+                    const std::int64_t* integerColorArg = nullptr;
+                    if (clear.colorType == GLClearColorType::SignedInteger) {
+                        for (int c = 0; c < 4; ++c) {
+                            integerColor[c] = clear.colorI[c];
+                        }
+                        integerColorArg = integerColor;
+                    } else if (clear.colorType ==
+                               GLClearColorType::UnsignedInteger) {
+                        for (int c = 0; c < 4; ++c) {
+                            integerColor[c] = clear.colorUI[c];
+                        }
+                        integerColorArg = integerColor;
+                    }
                     if (attachmentInfo.complete &&
                         !clearScissorActive &&
-                        fullColorMask &&
                         isIntegerInternalFormat(attachmentInfo.internalFormat)) {
                         switch (clear.colorType) {
                             case GLClearColorType::SignedInteger:
                                 cleared = clearColorAttachmentInt(
-                                    *attachment, clear.colorI);
+                                    *attachment, clear.colorI,
+                                    colorWriteMask);
                                 break;
                             case GLClearColorType::UnsignedInteger:
                                 cleared = clearColorAttachmentUInt(
-                                    *attachment, clear.colorUI);
+                                    *attachment, clear.colorUI,
+                                    colorWriteMask);
                                 break;
                             case GLClearColorType::Float:
                                 break;
@@ -30305,7 +30567,9 @@ struct GLContext::Impl {
                     if (!cleared &&
                         !clearColorAttachment(*attachment,
                                               clear.color,
-                                              true)) {
+                                              true,
+                                              colorWriteMask,
+                                              integerColorArg)) {
                         return false;
                     }
                 }

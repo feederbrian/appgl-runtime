@@ -1561,6 +1561,23 @@ public:
                                             GLint x, GLint y,
                                             GLsizei width, GLsizei height,
                                             const float rgba[4]);
+    // Draws a colour clear into one level and slice of `tex` (a depth plane
+    // for a 3D texture): a triangle over the level, limited to the box
+    // `x/y/width/height` (Metal texel coordinates, top-left origin), with
+    // the colour write mask on the pipeline. The fragment writes `rgbaF`
+    // to a floating-point or normalized pixel format, and `rgbaI` clamped
+    // to the range of each component to an integer format. Deferred clears
+    // land and earlier work is submitted first; the draw is complete on
+    // return. False when the clear could not be drawn (a one-dimensional
+    // or cube texture, a box outside the level, a pipeline Metal refused).
+    bool drawTextureColorClear(void* tex, std::uint32_t level,
+                               std::uint32_t slice,
+                               GLint x, GLint y,
+                               GLsizei width, GLsizei height,
+                               const float rgbaF[4],
+                               const std::int64_t rgbaI[4],
+                               bool writeRed, bool writeGreen,
+                               bool writeBlue, bool writeAlpha);
     bool clearTextureDepth(void* tex, std::uint32_t level, std::uint32_t slice,
                            std::uint32_t arrayLength, float depth);
     bool clearTextureStencil(void* tex, std::uint32_t level, std::uint32_t slice,
