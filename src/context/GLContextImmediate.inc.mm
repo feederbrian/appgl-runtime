@@ -470,6 +470,11 @@ std::array<GLfloat, 4> appglImmediateBaseBorderColor(
         case GL_LUMINANCE16:
         case GL_LUMINANCE16F_ARB:
         case GL_LUMINANCE32F_ARB:
+        // The sRGB luminance formats have the LUMINANCE and LUMINANCE_ALPHA
+        // base formats (EXT_texture_sRGB), so their border colour takes the
+        // same components as the linear ones.
+        case GL_SLUMINANCE:
+        case GL_SLUMINANCE8:
             return {border[0], border[0], border[0], 1.0f};
         case GL_LUMINANCE_ALPHA_SNORM:
         case GL_LUMINANCE8_ALPHA8_SNORM:
@@ -483,6 +488,8 @@ std::array<GLfloat, 4> appglImmediateBaseBorderColor(
         case GL_LUMINANCE16_ALPHA16:
         case GL_LUMINANCE_ALPHA16F_ARB:
         case GL_LUMINANCE_ALPHA32F_ARB:
+        case GL_SLUMINANCE_ALPHA:
+        case GL_SLUMINANCE8_ALPHA8:
             return {border[0], border[0], border[0], border[3]};
         case GL_INTENSITY:
         case GL_INTENSITY4:
