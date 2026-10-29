@@ -3238,6 +3238,67 @@ bool injectDepthCompareControl(std::string& msl) {
                         replacement += ", " + option;
                     }
                     replacement += ", " + controlExpr + ")";
+                    // The texture's LOD bias (the bound sampler object's when
+                    // there is one) is added to the level of detail of every
+                    // lookup (GL 4.6 section 8.14.1). The face-clamp helper
+                    // adds it to the level it estimates from the original
+                    // option; the compare takes it here, in the text after the
+                    // coordinate, before the coordinate is replaced: an
+                    // implicit compare gains a bias option, a bias option adds
+                    // it, and both explicit derivatives are scaled by two to
+                    // its power, which raises the level computed from them by
+                    // the bias. An explicit level option is left as it is.
+                    if (sampleCompare) {
+                        const std::string lodBias = controlExpr + ".lodBias";
+                        const std::size_t optionOpen = option.find('(');
+                        std::size_t optionClose = 0;
+                        const bool optionWhole =
+                            optionOpen != std::string::npos &&
+                            findMatchingParen(option, optionOpen, optionClose) &&
+                            optionClose + 1u == option.size();
+                        const std::string optionInner = optionWhole
+                            ? option.substr(optionOpen + 1u,
+                                            optionClose - optionOpen - 1u)
+                            : std::string();
+                        if (args.size() == optionIndex) {
+                            working.insert(args.back().end,
+                                           ", bias(" + lodBias + ")");
+                        } else if (optionWhole &&
+                                   option.rfind("bias(", 0) == 0) {
+                            working.replace(
+                                args[optionIndex].start,
+                                args[optionIndex].end - args[optionIndex].start,
+                                " bias((" + optionInner + ") + " + lodBias + ")");
+                        } else if (optionWhole &&
+                                   option.rfind("gradientcube(", 0) == 0) {
+                            std::size_t comma = std::string::npos;
+                            std::size_t commas = 0;
+                            int nesting = 0;
+                            for (std::size_t i = 0; i < optionInner.size(); ++i) {
+                                const char c = optionInner[i];
+                                if (c == '(' || c == '[') {
+                                    ++nesting;
+                                } else if (c == ')' || c == ']') {
+                                    --nesting;
+                                } else if (c == ',' && nesting == 0) {
+                                    comma = i;
+                                    ++commas;
+                                }
+                            }
+                            if (commas == 1u) {
+                                const std::string scale =
+                                    " * exp2(" + lodBias + ")";
+                                working.replace(
+                                    args[optionIndex].start,
+                                    args[optionIndex].end - args[optionIndex].start,
+                                    " gradientcube((" +
+                                        trimmed(optionInner.substr(0, comma)) +
+                                        ")" + scale + ", (" +
+                                        trimmed(optionInner.substr(comma + 1u)) +
+                                        ")" + scale + ")");
+                            }
+                        }
+                    }
                 }
                 working.replace(coordStart, coordEnd - coordStart, replacement);
                 wrapped = true;
