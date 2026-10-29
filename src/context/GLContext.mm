@@ -18053,6 +18053,33 @@ struct GLContext::Impl {
                proxyFormat == MTLPixelFormatR8Uint;
     }
 
+    // The pixel format of a view that reads the stencil of a single-sample
+    // combined depth-stencil texture from a shader, or Invalid. Metal reads
+    // the stencil of such a texture only through a view of it in the
+    // matching stencil-only format; the view shares the texture's storage.
+    static MTLPixelFormat stencilAspectSamplingFormat(id<MTLTexture> tex) {
+        if (tex == nil || tex.sampleCount > 1) {
+            return MTLPixelFormatInvalid;
+        }
+        switch (tex.textureType) {
+            case MTLTextureType2D:
+            case MTLTextureType2DArray:
+            case MTLTextureTypeCube:
+            case MTLTextureTypeCubeArray:
+                break;
+            default:
+                return MTLPixelFormatInvalid;
+        }
+        switch (tex.pixelFormat) {
+            case MTLPixelFormatDepth32Float_Stencil8:
+                return MTLPixelFormatX32_Stencil8;
+            case MTLPixelFormatDepth24Unorm_Stencil8:
+                return MTLPixelFormatX24_Stencil8;
+            default:
+                return MTLPixelFormatInvalid;
+        }
+    }
+
     static float depthSampleProxyValue(const GLTextureImageLevel& image,
                                        std::size_t pixelIndex) {
         if (image.nativeBpp >= 4 && !image.nativeData.empty()) {
@@ -19319,6 +19346,79 @@ struct GLContext::Impl {
             depthStencilNeedsSamplingFlip ||
             depthStencilNeedsSwizzleProxy ||
             needsMipRangeView;
+
+        // GL 4.6 core section 8.23.1: with DEPTH_STENCIL_TEXTURE_MODE set to
+        // STENCIL_INDEX, a lookup on a texture whose base internal format is
+        // DEPTH_STENCIL returns the stencil index as its red component, read
+        // as an unsigned integer (section 11.1.3.5); green, blue and alpha
+        // read 0, 0 and 1 (the one-component conversion of section 15.2.1,
+        // which the copy this replaces also returned), then the texture
+        // swizzle applies. Metal reads the stencil of a combined
+        // depth-stencil texture through a view of it in the stencil-only
+        // pixel format. The view shares the texture's storage, so a lookup
+        // sees every clear, draw, exported stencil value and upload of every
+        // layer as it is, with no copy to rebuild and no readback. Metal
+        // leaves the other components of a stencil read undefined, so the
+        // view's swizzle carries 0, 0 and 1 together with the texture
+        // swizzle. A two-dimensional texture drawn into with a lower-left
+        // origin is still read through its reflected copy below; when no
+        // view can be made, the paths below are taken as before.
+        const MTLPixelFormat stencilAspectFormat =
+            stencilAspectSamplingFormat(baseTex);
+        if (stencilAspectFormat != MTLPixelFormatInvalid &&
+            isPackedDepthStencilInternalFormat(texObj.desc.internalFormat) &&
+            texObj.params.depthStencilTextureMode == GL_STENCIL_INDEX &&
+            !(depthStencilNeedsSamplingFlip &&
+              baseTex.textureType == MTLTextureType2D)) {
+            if (!texObj.swizzleDirty && texObj.metalSwizzledView != nullptr) {
+                touchR5SwizzledTextureView(texObj);
+                return texObj.metalSwizzledView;
+            }
+            releaseRetainedMetalObject(texObj.metalSwizzledView);
+            texObj.metalSwizzledView = nullptr;
+            const std::array<GLint, 4> stencilBase = {
+                GL_RED, GL_ZERO, GL_ZERO, GL_ONE
+            };
+            MTLTextureSwizzleChannels stencilChannels;
+            stencilChannels.red = metalTextureSwizzle(
+                composeLegacyCompatSamplingSwizzle(effectiveSwizzle[0],
+                                                   stencilBase),
+                false);
+            stencilChannels.green = metalTextureSwizzle(
+                composeLegacyCompatSamplingSwizzle(effectiveSwizzle[1],
+                                                   stencilBase),
+                false);
+            stencilChannels.blue = metalTextureSwizzle(
+                composeLegacyCompatSamplingSwizzle(effectiveSwizzle[2],
+                                                   stencilBase),
+                false);
+            stencilChannels.alpha = metalTextureSwizzle(
+                composeLegacyCompatSamplingSwizzle(effectiveSwizzle[3],
+                                                   stencilBase),
+                false);
+            NSUInteger stencilSlices =
+                std::max<NSUInteger>(baseTex.arrayLength, 1);
+            if (baseTex.textureType == MTLTextureTypeCube) {
+                stencilSlices = 6;
+            } else if (baseTex.textureType == MTLTextureTypeCubeArray) {
+                stencilSlices =
+                    6 * std::max<NSUInteger>(baseTex.arrayLength, 1);
+            }
+            id<MTLTexture> stencilView =
+                [baseTex newTextureViewWithPixelFormat:stencilAspectFormat
+                                           textureType:baseTex.textureType
+                                                levels:viewLevels
+                                                slices:NSMakeRange(0, stencilSlices)
+                                               swizzle:stencilChannels];
+            if (stencilView != nil) {
+                texObj.metalSwizzledView =
+                    transferRetainedMetalObject(stencilView);
+                texObj.swizzleDirty = false;
+                touchR5SwizzledTextureView(texObj);
+                noteR5SwizzledViewRebuilt(texObj);
+                return texObj.metalSwizzledView;
+            }
+        }
 
         // Fast path: default swizzle and no sampling-format override —
         // use the base texture, release any stale view.
