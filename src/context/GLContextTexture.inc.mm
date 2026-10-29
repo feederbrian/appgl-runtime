@@ -805,6 +805,96 @@ bool GLContext::textureSubImage3D(GLuint texture, GLint level, GLint xoffset, GL
             pushError(GL_INVALID_OPERATION);
             return false;
         }
+        if (_target == GL_TEXTURE_CUBE_MAP) {
+            // GL 4.6 core section 8.6 and table 8.15: TextureSubImage3D
+            // takes a cube map texture. zoffset is then the first face, in
+            // the layer order of table 9.3, and depth the number of
+            // successive faces. The texture must be cube complete, and the
+            // faces must lie within the six (equation 8.6 with a depth of
+            // six).
+            if ((_obj->cubeFacesDefined & 0x3F) != 0x3F) {
+                pushError(GL_INVALID_OPERATION);
+                return false;
+            }
+            if (zoffset < 0 || depth < 0 || zoffset > 6 ||
+                depth > 6 - zoffset) {
+                pushError(GL_INVALID_VALUE);
+                return false;
+            }
+            if (depth == 0) {
+                // Nothing is written; the other arguments are checked as
+                // for one face.
+                return texSubImage(
+                    static_cast<GLenum>(GL_TEXTURE_CUBE_MAP_POSITIVE_X +
+                                        std::min<GLint>(zoffset, 5)),
+                    level, xoffset, yoffset, 0, width, height, 0,
+                    format, type, pixels);
+            }
+            // Each face is written as the two-dimensional image it is. Its
+            // source is where the three-dimensional image layout of section
+            // 8.5, which section 8.6 applies to this command, places image
+            // k of the region: UNPACK_SKIP_IMAGES plus k image strides from
+            // the start, an image stride being UNPACK_IMAGE_HEIGHT rows, or
+            // the region's height when that is zero. The skipped images are
+            // counted here, so the per-face writes run with
+            // UNPACK_SKIP_IMAGES at zero and its value is put back
+            // afterwards.
+            const GLPixelStoreState store = impl_->state->pixelStore();
+            const std::size_t groupBytes = bytesPerPixel(format, type);
+            const std::size_t rowPixels = static_cast<std::size_t>(
+                store.unpackRowLength > 0 ? store.unpackRowLength
+                                          : std::max<GLsizei>(width, 0));
+            const std::size_t imageRows = static_cast<std::size_t>(
+                store.unpackImageHeight > 0 ? store.unpackImageHeight
+                                            : std::max<GLsizei>(height, 0));
+            const std::size_t imageStride =
+                alignByteCount(rowPixels * groupBytes, store.unpackAlignment) *
+                imageRows;
+            const std::size_t skipImages = static_cast<std::size_t>(
+                std::max<GLint>(store.unpackSkipImages, 0));
+            const bool unpackBufferBound =
+                impl_->state->boundBuffer(GL_PIXEL_UNPACK_BUFFER) != 0;
+            const auto faceSource = [&](GLsizei k) -> const void* {
+                if (pixels == nullptr && !unpackBufferBound) {
+                    return nullptr;
+                }
+                return reinterpret_cast<const void*>(
+                    reinterpret_cast<std::uintptr_t>(pixels) +
+                    (skipImages + static_cast<std::size_t>(k)) * imageStride);
+            };
+            if (unpackBufferBound && groupBytes > 0) {
+                // The last face's source must lie in the buffer before any
+                // face is written: the command has no effect when it fails.
+                const std::size_t typeBytes = isPackedPixelType(type)
+                    ? groupBytes : bytesPerComponent(type);
+                const bool lastFaceInBuffer =
+                    impl_->resolveUnpackPBO(
+                        faceSource(depth - 1),
+                        static_cast<std::size_t>(width) *
+                            static_cast<std::size_t>(height) * groupBytes,
+                        typeBytes > 0 ? typeBytes : 1).second;
+                if (!lastFaceInBuffer) {
+                    pushError(GL_INVALID_OPERATION);
+                    return false;
+                }
+            }
+            if (store.unpackSkipImages != 0) {
+                impl_->state->setPixelStore(GL_UNPACK_SKIP_IMAGES, 0);
+            }
+            bool facesWritten = true;
+            for (GLsizei k = 0; k < depth && facesWritten; ++k) {
+                facesWritten = texSubImage(
+                    static_cast<GLenum>(GL_TEXTURE_CUBE_MAP_POSITIVE_X +
+                                        zoffset + k),
+                    level, xoffset, yoffset, 0, width, height, 1,
+                    format, type, faceSource(k));
+            }
+            if (store.unpackSkipImages != 0) {
+                impl_->state->setPixelStore(GL_UNPACK_SKIP_IMAGES,
+                                            store.unpackSkipImages);
+            }
+            return facesWritten;
+        }
         bool ok = texSubImage(_target, level, xoffset, yoffset, zoffset, width, height, depth, format, type, pixels);
         return ok;
     })
