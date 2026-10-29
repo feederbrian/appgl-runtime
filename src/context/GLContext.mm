@@ -61341,6 +61341,13 @@ static void canonicalizeSimpleTextureReadbackRGBA8(GLenum internalFormat,
             rgba[2] = quantizeSimpleTextureReadbackUNorm(rgba[2], 4);
             rgba[3] = quantizeSimpleTextureReadbackUNorm(rgba[3], 4);
             return;
+        // GL_SRGB has an RGB base internal format: GL 4.6 compatibility
+        // table 8.26 returns alpha 1 for it, whatever alpha a draw wrote
+        // into the shadow. The sized SRGB8 gets the same value through the
+        // component count below, which does not list the unsized name.
+        case GL_SRGB:
+            rgba[3] = 255u;
+            return;
         case 1:
         case GL_LUMINANCE:
         case GL_LUMINANCE4:
