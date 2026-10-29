@@ -11977,6 +11977,7 @@ bool GLContext::linkProgram(GLuint program) {
                 bool hasShadowSampler = false;
                 bool hasOneDShadowSampler = false;
                 bool hasTwoDShadowSampler = false;
+                bool shadowLookupReadsRQ = false;
                 for (const auto& uniform : fragmentShader->declaredUniforms) {
                     switch (uniform.type) {
                         case GL_SAMPLER_CUBE_MAP_ARRAY:
@@ -11998,8 +11999,15 @@ bool GLContext::linkProgram(GLuint program) {
                             hasTwoDShadowSampler = true;
                             break;
                         case GL_SAMPLER_CUBE_SHADOW:
-                        case GL_SAMPLER_1D_ARRAY_SHADOW:
                         case GL_SAMPLER_2D_ARRAY_SHADOW:
+                            // A lookup on these takes its depth reference from
+                            // the fourth coordinate component (q), and the
+                            // array form its layer from the third (r): GLSL
+                            // 4.60 section 8.9.2.
+                            hasShadowSampler = true;
+                            shadowLookupReadsRQ = true;
+                            break;
+                        case GL_SAMPLER_1D_ARRAY_SHADOW:
                         case GL_SAMPLER_2D_RECT_SHADOW:
                             hasShadowSampler = true;
                             break;
@@ -12044,10 +12052,18 @@ bool GLContext::linkProgram(GLuint program) {
                           ? 2u
                           : inferredCompatTexcoordWidth(
                                 fragmentShader->source)));
+                // The fixed-function vertex stage associates all four
+                // texture coordinates, s, t, r and q, with a vertex (GL 4.6
+                // compatibility section 12.1.1) and a fragment shader's
+                // gl_TexCoord[] receives them (GLSL 4.60 section 7.1.7). A
+                // program whose shadow lookups read r and q gets all four;
+                // the width chosen above stands for the others.
+                const std::uint32_t stageTexcoordWidth =
+                    shadowLookupReadsRQ ? 4u : compatTexcoordWidth;
                 const char* compatTexcoordType =
-                    compatTexcoordWidth >= 4
+                    stageTexcoordWidth >= 4
                     ? "vec4"
-                    : (compatTexcoordWidth == 3 ? "vec3" : "vec2");
+                    : (stageTexcoordWidth == 3 ? "vec3" : "vec2");
                 static constexpr const char* kCompatFragmentOnlyVertexPrefix =
                     "#version 330 core\n"
                     "layout(location = 0) in vec4 piglit_vertex;\n"
@@ -12065,10 +12081,10 @@ bool GLContext::linkProgram(GLuint program) {
                     std::string(kCompatFragmentOnlyVertexPrefix) +
                     compatTexcoordType +
                     kCompatFragmentOnlyVertexSuffix;
-                if (compatTexcoordWidth >= 4) {
+                if (stageTexcoordWidth >= 4) {
                     compatFragmentOnlyVertexSource +=
                         "    appgl_TexCoord[0] = piglit_texcoord;\n";
-                } else if (compatTexcoordWidth == 3) {
+                } else if (stageTexcoordWidth == 3) {
                     compatFragmentOnlyVertexSource +=
                         "    appgl_TexCoord[0] = vec4(piglit_texcoord, 1.0);\n";
                 } else {
