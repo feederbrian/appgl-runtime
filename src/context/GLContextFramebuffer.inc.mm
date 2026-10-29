@@ -1446,7 +1446,6 @@ bool GLContext::drawBuffer(GLenum buffer) {
             }
             framebuffer->drawBuffers = incoming;
         }
-        framebuffer->drawBuffersExplicit = true;
         return true;
     }
     if (isColorAttachmentEnum(buffer)) {
@@ -1590,7 +1589,6 @@ bool GLContext::drawBuffers(GLsizei count, const GLenum* buffers) {
         }
         framebuffer->drawBuffers = incoming;
     }
-    framebuffer->drawBuffersExplicit = true;
     return true;
 }
 
@@ -1629,7 +1627,6 @@ bool GLContext::readBuffer(GLenum buffer) {
     // User FBO: NONE or COLOR_ATTACHMENTi (where i < MAX).
     if (buffer == GL_NONE) {
         framebuffer->readBuffer = buffer;
-        framebuffer->readBufferExplicit = true;
         return true;
     }
     if (isColorAttachmentEnum(buffer)) {
@@ -1638,7 +1635,6 @@ bool GLContext::readBuffer(GLenum buffer) {
             return false;
         }
         framebuffer->readBuffer = buffer;
-        framebuffer->readBufferExplicit = true;
         return true;
     }
     if (isDefaultFramebufferBuffer(buffer)) {

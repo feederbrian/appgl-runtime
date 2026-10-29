@@ -26821,49 +26821,24 @@ struct GLContext::Impl {
             }
         }
 
-        // Per GL 4.6 §9.4.1 the DRAW_BUFFER / READ_BUFFER incomplete
-        // classifications are interpreted leniently by real drivers:
-        // writes to a draw buffer that references an unattached point
-        // are treated as write-to-discard rather than incompleteness.
-        // CTS agrees on two fronts:
-        //   - framebuffers_clear creates a depth-only FB and expects
-        //     GL_FRAMEBUFFER_COMPLETE even though DRAW_BUFFER0 defaults
-        //     to COLOR_ATTACHMENT0 (which is unattached).
-        //   - framebuffers_renderbuffer_attachment attaches a single RB
-        //     at COLOR_ATTACHMENTn (n>0) and checks completeness; the
-        //     default drawBuffer still points at ATTACHMENT0 which is
-        //     unattached, but the FB should still be COMPLETE.
-        // The stricter INCOMPLETE_DRAW_BUFFER check only fires when an
-        // attachment point is explicitly referenced via glDrawBuffers
-        // AND the attachment itself is incomplete (not just missing).
+        // No completeness rule names the draw buffers or the read buffer.
+        // GL 3.0 made a framebuffer object incomplete when a draw buffer, or
+        // a read buffer other than NONE, selected a colour attachment point
+        // with no image (FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER and
+        // FRAMEBUFFER_INCOMPLETE_READ_BUFFER). ARB_ES2_compatibility removed
+        // both rules from the core and the compatibility profile, GL 4.1
+        // took the extension into core, and section 9.4.2 of GL 4.6 lists
+        // neither rule in either profile. A draw buffer that selects an
+        // attachment point with no image receives no fragment colour
+        // (section 17.4.1); a read through a read buffer that selects one is
+        // an INVALID_OPERATION error of the reading command (sections 8.6
+        // and 18.2.3), and a blit then ignores the colour buffer (core
+        // section 18.3.1, compatibility section 18.3.2). An image that a
+        // draw or read buffer selects and that is not complete fails the
+        // attachment rule above. Known limit: a compatibility context
+        // requested at a version below 4.1 with the ARB_ES2_compatibility
+        // name switched off would have the two GL 3.0 rules, and does not.
         (void)hasColorAttachment;
-        for (GLenum buffer : framebuffer.drawBuffers) {
-            if (buffer == GL_NONE) {
-                continue;
-            }
-            const auto attachment = framebuffer.attachments.find(buffer);
-            if (attachment != framebuffer.attachments.end()) {
-                const auto info = framebufferAttachmentInfo(attachment->second);
-                if (info.present && !info.complete) {
-                    return GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER;
-                }
-            } else if (framebuffer.drawBuffersExplicit &&
-                       appglCompatProfileEnabled()) {
-                return GL_FRAMEBUFFER_INCOMPLETE_DRAW_BUFFER;
-            }
-        }
-        if (framebuffer.readBuffer != GL_NONE) {
-            const auto attachment = framebuffer.attachments.find(framebuffer.readBuffer);
-            if (attachment != framebuffer.attachments.end()) {
-                const auto info = framebufferAttachmentInfo(attachment->second);
-                if (info.present && !info.complete) {
-                    return GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER;
-                }
-            } else if (framebuffer.readBufferExplicit &&
-                       appglCompatProfileEnabled()) {
-                return GL_FRAMEBUFFER_INCOMPLETE_READ_BUFFER;
-            }
-        }
         return GL_FRAMEBUFFER_COMPLETE;
     }
 
