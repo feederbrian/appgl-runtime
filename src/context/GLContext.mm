@@ -35080,11 +35080,28 @@ fragment float4 appgl_bptc_readback_fs(
                 dstCopyY + writeWindow.height > dstView.height) {
                 return dsBlitBail("copy:out-of-bounds");
             }
+            // The copy below moves stored rows as they are. After it, a
+            // texture destination is marked as holding rows in framebuffer
+            // order (top row stored first) when the clip origin is
+            // LOWER_LEFT (markMetalAttachmentBlitDestination), whatever it
+            // held before, so the rows are written in that order; a
+            // renderbuffer keeps the order it is read back with. A level
+            // filled by an upload stores its bottom row first, so when the
+            // source's order differs from the destination's the rows are
+            // copied one at a time in reverse: window row y of the source
+            // lands on window row y of the destination at the attached levels
+            // (GL 4.6 core sections 9.5 and 18.3.1). Multisample images have
+            // no upload path, so only single-sample copies reverse.
+            const bool dstRowsFlipped = dstView.textureObject != nullptr
+                ? state->clipOrigin() != GL_UPPER_LEFT
+                : dstView.yFlip;
+            const bool reverseRows = srcView.yFlip != dstRowsFlipped &&
+                srcView.texture.sampleCount == 1;
             const NSUInteger srcMetalY = srcView.yFlip
                 ? static_cast<NSUInteger>(
                     srcView.height - srcCopyY - writeWindow.height)
                 : static_cast<NSUInteger>(srcCopyY);
-            const NSUInteger dstMetalY = dstView.yFlip
+            const NSUInteger dstMetalY = dstRowsFlipped
                 ? static_cast<NSUInteger>(
                     dstView.height - dstCopyY - writeWindow.height)
                 : static_cast<NSUInteger>(dstCopyY);
@@ -35107,30 +35124,56 @@ fragment float4 appgl_bptc_readback_fs(
             if (blit == nil) {
                 return dsBlitBail("copy:encoder-nil");
             }
-            [blit copyFromTexture:srcView.texture
-                      sourceSlice:srcView.slice
-                      sourceLevel:srcView.level
-                     sourceOrigin:MTLOriginMake(
-                         static_cast<NSUInteger>(srcCopyX),
-                         srcMetalY,
-                         0)
-                       sourceSize:MTLSizeMake(
-                         static_cast<NSUInteger>(writeWindow.width),
-                         static_cast<NSUInteger>(writeWindow.height),
-                         1)
-                        toTexture:dstView.texture
-                 destinationSlice:dstView.slice
-                 destinationLevel:dstView.level
-                destinationOrigin:MTLOriginMake(
-                         static_cast<NSUInteger>(dstCopyX),
-                         dstMetalY,
-                         0)];
+            if (reverseRows) {
+                for (GLsizei row = 0; row < writeWindow.height; ++row) {
+                    [blit copyFromTexture:srcView.texture
+                              sourceSlice:srcView.slice
+                              sourceLevel:srcView.level
+                             sourceOrigin:MTLOriginMake(
+                                 static_cast<NSUInteger>(srcCopyX),
+                                 srcMetalY + static_cast<NSUInteger>(row),
+                                 0)
+                               sourceSize:MTLSizeMake(
+                                 static_cast<NSUInteger>(writeWindow.width),
+                                 1,
+                                 1)
+                                toTexture:dstView.texture
+                         destinationSlice:dstView.slice
+                         destinationLevel:dstView.level
+                        destinationOrigin:MTLOriginMake(
+                                 static_cast<NSUInteger>(dstCopyX),
+                                 dstMetalY + static_cast<NSUInteger>(
+                                     writeWindow.height - 1 - row),
+                                 0)];
+                }
+            } else {
+                [blit copyFromTexture:srcView.texture
+                          sourceSlice:srcView.slice
+                          sourceLevel:srcView.level
+                         sourceOrigin:MTLOriginMake(
+                             static_cast<NSUInteger>(srcCopyX),
+                             srcMetalY,
+                             0)
+                           sourceSize:MTLSizeMake(
+                             static_cast<NSUInteger>(writeWindow.width),
+                             static_cast<NSUInteger>(writeWindow.height),
+                             1)
+                            toTexture:dstView.texture
+                     destinationSlice:dstView.slice
+                     destinationLevel:dstView.level
+                    destinationOrigin:MTLOriginMake(
+                             static_cast<NSUInteger>(dstCopyX),
+                             dstMetalY,
+                             0)];
+            }
             [blit endEncoding];
             if (!lease.commitAndWait(AppGLCommandReason::CopyImageBlit)) {
                 return dsBlitBail("copy:commit-failed");
             }
             markMetalAttachmentBlitDestination(dstAttachment, aspects, dstView);
-            dsBlitLog("TOOK copy aspects=0x%x", aspects); return true;
+            dsBlitLog("TOOK copy aspects=0x%x rowsReversed=%d", aspects,
+                      reverseRows ? 1 : 0);
+            return true;
         };
         bool metalCopiedDepth = false;
         bool metalCopiedStencil = false;
