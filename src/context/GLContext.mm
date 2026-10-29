@@ -36654,7 +36654,16 @@ fragment float4 appgl_bptc_readback_fs(
                 case GL_LUMINANCE16F_ARB:
                 case GL_LUMINANCE32F_ARB:
                 case GL_SLUMINANCE:
-                case GL_SLUMINANCE8: {
+                case GL_SLUMINANCE8:
+                // EXT_texture_snorm's signed luminance, luminance-alpha,
+                // intensity and alpha formats are stored with four signed
+                // components in the lanes the unsigned rows use; GL 4.6
+                // compatibility section 18.2.3 takes the components of
+                // the buffer's base internal format (table 8.18) and reads
+                // absent G, B and A as 0, 0 and 1, as for those rows.
+                case GL_LUMINANCE_SNORM:
+                case GL_LUMINANCE8_SNORM:
+                case GL_LUMINANCE16_SNORM: {
                     const double l = vals[0];
                     vals[0] = l;
                     vals[1] = 0.0;
@@ -36672,7 +36681,10 @@ fragment float4 appgl_bptc_readback_fs(
                 case GL_LUMINANCE_ALPHA16F_ARB:
                 case GL_LUMINANCE_ALPHA32F_ARB:
                 case GL_SLUMINANCE_ALPHA:
-                case GL_SLUMINANCE8_ALPHA8: {
+                case GL_SLUMINANCE8_ALPHA8:
+                case GL_LUMINANCE_ALPHA_SNORM:
+                case GL_LUMINANCE8_ALPHA8_SNORM:
+                case GL_LUMINANCE16_ALPHA16_SNORM: {
                     const double l = vals[0];
                     const double a = vals[3];
                     vals[0] = l;
@@ -36687,7 +36699,10 @@ fragment float4 appgl_bptc_readback_fs(
                 case GL_INTENSITY12:
                 case GL_INTENSITY16:
                 case GL_INTENSITY16F_ARB:
-                case GL_INTENSITY32F_ARB: {
+                case GL_INTENSITY32F_ARB:
+                case GL_INTENSITY_SNORM:
+                case GL_INTENSITY8_SNORM:
+                case GL_INTENSITY16_SNORM: {
                     const double i = vals[0];
                     vals[0] = i;
                     vals[1] = 0.0;
@@ -36701,7 +36716,10 @@ fragment float4 appgl_bptc_readback_fs(
                 case GL_ALPHA12:
                 case GL_ALPHA16:
                 case GL_ALPHA16F_ARB:
-                case GL_ALPHA32F_ARB: {
+                case GL_ALPHA32F_ARB:
+                case GL_ALPHA_SNORM:
+                case GL_ALPHA8_SNORM:
+                case GL_ALPHA16_SNORM: {
                     const double a = vals[3];
                     vals[0] = 0.0;
                     vals[1] = 0.0;
