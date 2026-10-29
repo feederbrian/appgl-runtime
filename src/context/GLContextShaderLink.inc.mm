@@ -12007,28 +12007,39 @@ bool GLContext::linkProgram(GLuint program) {
                             break;
                     }
                 }
-                const bool hasProjectiveOneDShadowLookup =
+                // A depth comparison on a 1D or 2D shadow sampler takes its
+                // reference from the third component of the coordinate, and
+                // the projective forms divide the coordinate and the
+                // reference by the fourth (GLSL 4.60 section 8.9.2), in
+                // every level-of-detail form: implicit, bias, explicit level
+                // and gradients. Such a program's stage therefore passes
+                // three components, and all four when its source names a
+                // projective lookup. A source that also names a texel-offset
+                // lookup keeps the narrower input it had before this rule
+                // (any 2D shadow sampler; a 1D one when the source names a
+                // projective lookup as well): those lookups are not changed
+                // here.
+                const bool namesProjectiveLookup =
                     fragmentShader->source.find("Proj") !=
                     std::string::npos;
-                const bool needsOneDShadowReference =
-                    hasOneDShadowSampler &&
-                    !hasProjectiveOneDShadowLookup;
-                const bool needsTwoDShadowReference =
-                    hasTwoDShadowSampler &&
-                    fragmentShader->source.find("Offset") ==
-                        std::string::npos &&
-                    fragmentShader->source.find("Lod") ==
-                        std::string::npos &&
-                    fragmentShader->source.find("Grad") ==
-                        std::string::npos &&
-                    fragmentShader->source.find("Proj") ==
-                        std::string::npos;
+                const bool namesOffsetLookup =
+                    fragmentShader->source.find("Offset") !=
+                    std::string::npos;
+                const std::uint32_t shadowReferenceWidth =
+                    namesProjectiveLookup ? 4u : 3u;
+                std::uint32_t shadowCoordinateWidth = 0u;
+                if (hasOneDShadowSampler &&
+                    !(namesProjectiveLookup && namesOffsetLookup)) {
+                    shadowCoordinateWidth = shadowReferenceWidth;
+                }
+                if (hasTwoDShadowSampler && !namesOffsetLookup) {
+                    shadowCoordinateWidth = shadowReferenceWidth;
+                }
                 const std::uint32_t compatTexcoordWidth =
                     needsCubeArrayTexcoord
                     ? 4u
-                    : (needsOneDShadowReference ||
-                       needsTwoDShadowReference
-                       ? 3u
+                    : (shadowCoordinateWidth != 0u
+                       ? shadowCoordinateWidth
                        : (hasShadowSampler
                           ? 2u
                           : inferredCompatTexcoordWidth(
