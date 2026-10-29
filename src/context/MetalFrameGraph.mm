@@ -8669,6 +8669,50 @@ struct MetalFrameGraph::Impl {
         return true;
     }
 
+    // The resources an immediate-mode draw binds: the texture each enabled
+    // unit samples (the texture itself, or a view made for its swizzle or
+    // its mip range) and the render targets.
+    void noteImmediateDrawResources(const ImmediateDrawInfo& info) {
+        noteCbResource(info.metalTexture);
+        noteCbResource(info.metalTexture1);
+        noteCbResource(info.fboColorTexture);
+        noteCbResource(info.fboDepthStencilTexture);
+        noteCbResource(info.fboStencilTexture);
+        for (void* texture : info.fboExtraColorTextures) {
+            noteCbResource(texture);
+        }
+    }
+
+    // The immediate-mode route opens a render pass for every draw, and binds
+    // a new texture view whenever the base level, the maximum level, the
+    // swizzle or the depth mode was set since the previous draw. With no
+    // readback, flush or clear between them, a long run of such draws went
+    // into one command buffer, which then held as many passes and views.
+    // Account the draw's resources as the serial translated route does and,
+    // past the same limit, commit the preceding work early (a pressure
+    // commit, not a frame boundary: the drawable, a pending clear and the
+    // other frame state carry over), then encode the draw into a fresh
+    // command buffer that has its own ring slot.
+    bool rotateImmediateCommandBufferForResourcePressure(
+        const ImmediateDrawInfo& info) {
+        const std::size_t limit = commandBufferResourcePressureLimit();
+        const std::size_t priorCount = cbDistinctResources.size();
+        noteImmediateDrawResources(info);
+        if (limit == 0 || priorCount == 0 ||
+            cbDistinctResources.size() <= limit) {
+            return true;
+        }
+        if (!commitCurrentAsync(AppGLCommandReason::PressureFlush)) {
+            return false;
+        }
+        acquireRingSlot();
+        if (!ensureCurrentCommandBuffer(AppGLCommandReason::ImmediateModeDraw)) {
+            return false;
+        }
+        noteImmediateDrawResources(info);
+        return true;
+    }
+
     // S25 W2.1 TARGET-PROBE (obs-only, env APPGL_W2_TARGET_PROBE default-OFF):
     // resolves the SOURCE-says-drawable vs GROUND-TRUTH-says-tex-53 contradiction
     // (the main-3D pass renders to an offscreen app-FBO instead of the drawable).
@@ -23788,6 +23832,9 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             if (currentCommandBuffer == nil) {
                 return false;
             }
+        }
+        if (!rotateImmediateCommandBufferForResourcePressure(info)) {
+            return false;
         }
 
         id<MTLTexture> passDepthStencil = isFBODraw
