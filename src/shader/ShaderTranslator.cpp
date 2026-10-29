@@ -8090,10 +8090,18 @@ bool rewriteTextureSampleGradientArg(
     std::string& replacement) {
     const std::string trimmed = trimCopy(arg);
     const char* intrinsic = nullptr;
+    // Scaling both derivatives by two to the power b raises the level of
+    // detail computed from them by b (GL 4.6 section 8.14.1: the scale factor
+    // grows linearly with the derivatives). For a cube map the face is chosen
+    // by the coordinate alone, and the derivatives of the face coordinates
+    // are linear in the derivatives of the direction (section 8.13), so the
+    // rule holds for gradientcube as for gradient2d and gradient3d.
     if (trimmed.rfind("gradient2d", 0) == 0) {
         intrinsic = "gradient2d";
     } else if (trimmed.rfind("gradient3d", 0) == 0) {
         intrinsic = "gradient3d";
+    } else if (trimmed.rfind("gradientcube", 0) == 0) {
+        intrinsic = "gradientcube";
     } else {
         return false;
     }
