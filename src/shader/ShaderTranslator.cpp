@@ -2858,6 +2858,67 @@ bool injectDepthCompareControl(std::string& msl) {
         const std::size_t end = value.find_last_not_of(" \t\r\n");
         return value.substr(begin, end - begin + 1);
     };
+    // The texture's LOD bias added to an explicit option of a 2D compare.
+    // GL 4.6 core section 8.14.1 (equation 8.8) adds the bias of the texture
+    // or sampler object to the level of detail of every lookup; the lod
+    // argument of the explicit-level functions is the base level of detail,
+    // and the gradients of the gradient functions give its scale factor
+    // (GLSL 4.60 section 8.9.2). So a level gets the bias added (kept at or
+    // above zero, as the colour path keeps its levels), a fragment bias gets
+    // the sum, and both gradients are scaled by two to the power of the
+    // bias, which adds the bias to the logarithm of the scale factor. An
+    // option of another shape comes back unchanged.
+    const auto withTextureLodBias = [&](const std::string& option,
+                                        const std::string& lodBias) {
+        const std::size_t open = option.find('(');
+        std::size_t close = 0;
+        if (open == std::string::npos ||
+            !findMatchingParen(option, open, close) ||
+            close + 1 != option.size()) {
+            return option;
+        }
+        const std::string name = trimmed(option.substr(0, open));
+        const std::string body =
+            trimmed(option.substr(open + 1, close - open - 1));
+        if (body.empty()) {
+            return option;
+        }
+        if (name == "level") {
+            return "level(max(0.0, (" + body + ") + " + lodBias + "))";
+        }
+        if (name == "bias") {
+            return "bias((" + body + ") + " + lodBias + ")";
+        }
+        if (name != "gradient2d") {
+            return option;
+        }
+        std::size_t depth = 0;
+        std::size_t comma = std::string::npos;
+        for (std::size_t i = 0; i < body.size(); ++i) {
+            const char c = body[i];
+            if (c == '(' || c == '[') {
+                ++depth;
+            } else if ((c == ')' || c == ']') && depth > 0) {
+                --depth;
+            } else if (c == ',' && depth == 0) {
+                if (comma != std::string::npos) {
+                    return option;
+                }
+                comma = i;
+            }
+        }
+        if (comma == std::string::npos) {
+            return option;
+        }
+        const std::string dPdx = trimmed(body.substr(0, comma));
+        const std::string dPdy = trimmed(body.substr(comma + 1));
+        if (dPdx.empty() || dPdy.empty()) {
+            return option;
+        }
+        const std::string scale = "exp2(" + lodBias + ")";
+        return "gradient2d((" + dPdx + ") * " + scale + ", (" + dPdy +
+            ") * " + scale + ")";
+    };
 
     // Wrap the coordinate argument (first arg after the sampler) of every
     // compare call. Cube receivers select an overload that computes the
@@ -3037,14 +3098,16 @@ bool injectDepthCompareControl(std::string& msl) {
                     }
                 }
                 if (!receiver.cube) {
-                    // The implicit compare shape carries the texture's LOD
-                    // bias; an explicit shape -- `level(...)` from the *Lod
-                    // shims, `gradient2d(...)` from the *GradARB shims,
-                    // `bias(...)` from the biased legacy forms -- keeps its
-                    // option verbatim. Both take the coordinate flip and the
-                    // GL_DEPTH_TEXTURE_MODE widening below; while only the
-                    // implicit shape did, a shim's float4 wrapper around an
-                    // explicit one baked a single mode for every texture.
+                    // The texture's LOD bias joins every shape: the implicit
+                    // one takes it as its bias option, and an explicit one --
+                    // `level(...)` from textureLod and the *Lod shims,
+                    // `gradient2d(...)` from textureGrad and the *GradARB
+                    // shims, `bias(...)` from the biased forms -- gets it
+                    // added to its option (withTextureLodBias above). Both
+                    // take the coordinate flip and the GL_DEPTH_TEXTURE_MODE
+                    // widening below; while only the implicit shape did, a
+                    // shim's float4 wrapper around an explicit one baked a
+                    // single mode for every texture.
                     std::string explicitOption;
                     if (sampleCompare && args.size() == 4u) {
                         const std::string option = trimmed(working.substr(
@@ -3070,7 +3133,9 @@ bool injectDepthCompareControl(std::string& msl) {
                             compareExpr + ", " +
                             (explicitOption.empty()
                                  ? "bias(" + controlExpr + ".lodBias)"
-                                 : explicitOption) +
+                                 : withTextureLodBias(
+                                       explicitOption,
+                                       controlExpr + ".lodBias")) +
                             ")";
                         // If this compare is immediately wrapped in float4(...)
                         // -- which is exactly what every legacy shadow shim emits
