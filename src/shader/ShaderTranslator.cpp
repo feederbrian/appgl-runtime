@@ -3482,6 +3482,139 @@ bool injectDepthCompareControl(std::string& msl) {
         }
     }
 
+    // Array compares take the texture's level-of-detail bias, and their
+    // texel offset follows a reflected coordinate. GL 4.6 core section
+    // 8.14.1 adds the TEXTURE_LOD_BIAS of the texture, or of the sampler
+    // object bound with it, to the level of detail of every lookup (equation
+    // 8.8), and the Metal sampler's own bias is not relied on: an implicit
+    // array compare gains it as a bias option, an explicit level or bias
+    // gets it added, and both gradients are scaled by two to its power,
+    // which adds it to the logarithm of the scale factor. The implicit 2D
+    // shape above takes it the same way. The offset is added once the
+    // coordinate is scaled to texels (equation 8.10), so when the wrap
+    // reflects the coordinate in y, the offset's y is reflected with it, as
+    // the colour lookups do. An array compare is recognised by its shape
+    // after the coordinate wrap above: the wrapped coordinate, then the layer
+    // that SPIRV-Cross emits as uint(...). Its control record is read back
+    // from the wrap, so a call inside a helper function keeps the helper's
+    // control parameter. A call with an option of another kind, or one that
+    // already carries the bias, is left as it is.
+    {
+        const auto splitCompareArgs = [&](const std::string& text) {
+            std::vector<std::string> parts;
+            int depth = 0;
+            std::size_t begin = 0;
+            for (std::size_t i = 0; i < text.size(); ++i) {
+                const char c = text[i];
+                if (c == '(' || c == '[') {
+                    ++depth;
+                } else if ((c == ')' || c == ']') && depth > 0) {
+                    --depth;
+                } else if (c == ',' && depth == 0) {
+                    parts.push_back(trimmed(text.substr(begin, i - begin)));
+                    begin = i + 1;
+                }
+            }
+            parts.push_back(trimmed(text.substr(begin)));
+            return parts;
+        };
+        // The arguments of a call `name(...)` that spans the whole text.
+        const auto wholeCallArgs = [&](const std::string& text,
+                                       const std::string& name) {
+            std::vector<std::string> parts;
+            std::size_t close = 0;
+            if (text.size() > name.size() &&
+                text.compare(0, name.size(), name) == 0 &&
+                text[name.size()] == '(' &&
+                findMatchingParen(text, name.size(), close) &&
+                close + 1 == text.size()) {
+                parts = splitCompareArgs(
+                    text.substr(name.size() + 1, close - name.size() - 1));
+            }
+            return parts;
+        };
+        const auto withLodBias = [&](const std::string& option,
+                                     const std::string& lodBias) {
+            std::vector<std::string> parts = wholeCallArgs(option, "level");
+            if (parts.size() == 1u && !parts[0].empty()) {
+                return "level(max(0.0, (" + parts[0] + ") + " + lodBias +
+                    "))";
+            }
+            parts = wholeCallArgs(option, "bias");
+            if (parts.size() == 1u && !parts[0].empty()) {
+                return "bias((" + parts[0] + ") + " + lodBias + ")";
+            }
+            parts = wholeCallArgs(option, "gradient2d");
+            if (parts.size() == 2u && !parts[0].empty() &&
+                !parts[1].empty()) {
+                const std::string scale = "exp2(" + lodBias + ")";
+                return "gradient2d((" + parts[0] + ") * " + scale + ", (" +
+                    parts[1] + ") * " + scale + ")";
+            }
+            return std::string();
+        };
+        static constexpr const char kCompareCall[] = ".sample_compare(";
+        static constexpr const char kFlagsSuffix[] = ".flags";
+        const std::size_t flagsLength = sizeof(kFlagsSuffix) - 1u;
+        std::size_t pos = 0;
+        while ((pos = working.find(kCompareCall, pos)) != std::string::npos) {
+            const std::size_t open = pos + sizeof(kCompareCall) - 2u;
+            std::size_t close = 0;
+            if (!findMatchingParen(working, open, close)) {
+                break;
+            }
+            const std::vector<std::string> args = splitCompareArgs(
+                working.substr(open + 1, close - open - 1));
+            pos = close + 1;
+            if (args.size() < 4u || args[2].rfind("uint(", 0) != 0) {
+                continue;
+            }
+            const std::vector<std::string> flip =
+                wholeCallArgs(args[1], "_appgl_cmpFlip2DCoord");
+            if (flip.size() != 2u || flip[1].size() <= flagsLength ||
+                flip[1].compare(flip[1].size() - flagsLength, flagsLength,
+                                kFlagsSuffix) != 0) {
+                continue;
+            }
+            const std::string control =
+                flip[1].substr(0, flip[1].size() - flagsLength);
+            const std::string lodBias = control + ".lodBias";
+            // After the reference: at most one level-of-detail option, then
+            // at most one texel offset.
+            std::size_t next = 4u;
+            std::string option;
+            if (next < args.size() && args[next].rfind("int2(", 0) != 0) {
+                if (args[next].find(lodBias) != std::string::npos) {
+                    continue;
+                }
+                option = withLodBias(args[next], lodBias);
+                if (option.empty()) {
+                    continue;
+                }
+                ++next;
+            }
+            std::string offset;
+            if (next < args.size() && args[next].rfind("int2(", 0) == 0) {
+                offset = "_appgl_cmpFlip2DOffset(" + args[next] + ", " +
+                    control + ".flags)";
+                ++next;
+            }
+            if (next != args.size()) {
+                continue;
+            }
+            std::string rewritten;
+            for (std::size_t i = 0; i < 4u; ++i) {
+                rewritten += args[i] + ", ";
+            }
+            rewritten += option.empty() ? "bias(" + lodBias + ")" : option;
+            if (!offset.empty()) {
+                rewritten += ", " + offset;
+            }
+            working.replace(open + 1, close - open - 1, rewritten);
+            pos = open + 1 + rewritten.size() + 1;
+        }
+    }
+
     if (!findMain0ParameterEnd(working, paramEnd)) {
         return abandonRewrite("main0-signature");
     }
@@ -3573,6 +3706,13 @@ static inline float _appgl_cmp1DCompare(
 static inline float2 _appgl_cmpFlip2DCoord(float2 c, uint flags)
 {
     return (flags & 1u) != 0u ? float2(c.x, 1.0f - c.y) : c;
+}
+
+// The texel offset of a compare whose coordinate _appgl_cmpFlip2DCoord
+// reflects in y (flags bit 0) is reflected with it.
+static inline int2 _appgl_cmpFlip2DOffset(int2 offset, uint flags)
+{
+    return (flags & 1u) != 0u ? int2(offset.x, -offset.y) : offset;
 }
 
 static inline float _appgl_cmp1DRawLod(depth2d<float> tex, float2 c)
