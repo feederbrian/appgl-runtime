@@ -16489,6 +16489,22 @@ struct GLContext::Impl {
                 usage |= MTLTextureUsagePixelFormatView;
             }
         }
+        // A packed depth-stencil texture sampled with
+        // DEPTH_STENCIL_TEXTURE_MODE STENCIL_INDEX is read through a
+        // view of the same storage in the stencil-only pixel format
+        // (X32_Stencil8 / X24_Stencil8). Metal permits a texture view
+        // in another pixel format only on a texture created with
+        // MTLTextureUsagePixelFormatView; without it the view is
+        // outside the API contract and the validation layer refuses
+        // it ("texture usage (0x05) doesn't specify
+        // MTLTextureUsagePixelFormatView (0x10)"). Multisample
+        // textures are never viewed this way.
+        const bool isPackedDepthStencilFormat =
+            chosenFormat == MTLPixelFormatDepth32Float_Stencil8 ||
+            chosenFormat == MTLPixelFormatDepth24Unorm_Stencil8;
+        if (!isMSAA && isPackedDepthStencilFormat) {
+            usage |= MTLTextureUsagePixelFormatView;
+        }
         descriptor.usage = usage;
         descriptor.storageMode = isDepthStencilFormat
             ? MTLStorageModePrivate
