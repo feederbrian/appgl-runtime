@@ -8055,6 +8055,13 @@ void GLContext::endImmediate() {
             if (texture == nullptr) {
                 return false;
             }
+            // An sRGB texture's texels are decoded when they are sampled (GL
+            // 4.6 compatibility section 8.24); the shadow paint copies the
+            // level's stored bytes as they are, so such a texture takes the
+            // GPU draw. The generic compressed sRGB formats are sRGB too.
+            if (isSRGBTextureFormat(texture->desc.internalFormat)) {
+                return false;
+            }
             const auto& textureParams = texture->params;
             const auto& samplerParams = effectiveSamplerParams(0, *texture);
             const bool identitySwizzle =
