@@ -61352,6 +61352,15 @@ static void canonicalizeSimpleTextureReadbackRGBA8(GLenum internalFormat,
         case GL_SLUMINANCE:
         case GL_SLUMINANCE8:
         case GL_COMPRESSED_LUMINANCE:
+        // EXT_texture_snorm's signed alpha, luminance, luminance-alpha and
+        // intensity formats return the components of GL 4.6 compatibility
+        // table 8.26 (section 8.11.4) like their unsigned namesakes;
+        // without these arms they fell to the component count below,
+        // which kept red and green for a luminance-alpha image and red
+        // for an alpha image.
+        case GL_LUMINANCE_SNORM:
+        case GL_LUMINANCE8_SNORM:
+        case GL_LUMINANCE16_SNORM:
             rgba[1] = 0u;
             rgba[2] = 0u;
             rgba[3] = 255u;
@@ -61369,6 +61378,9 @@ static void canonicalizeSimpleTextureReadbackRGBA8(GLenum internalFormat,
         case GL_SLUMINANCE_ALPHA:
         case GL_SLUMINANCE8_ALPHA8:
         case GL_COMPRESSED_LUMINANCE_ALPHA:
+        case GL_LUMINANCE_ALPHA_SNORM:
+        case GL_LUMINANCE8_ALPHA8_SNORM:
+        case GL_LUMINANCE16_ALPHA16_SNORM:
             rgba[1] = 0u;
             rgba[2] = 0u;
             return;
@@ -61380,6 +61392,9 @@ static void canonicalizeSimpleTextureReadbackRGBA8(GLenum internalFormat,
         case GL_ALPHA16F_ARB:
         case GL_ALPHA32F_ARB:
         case GL_COMPRESSED_ALPHA:
+        case GL_ALPHA_SNORM:
+        case GL_ALPHA8_SNORM:
+        case GL_ALPHA16_SNORM:
             rgba[0] = 0u;
             rgba[1] = 0u;
             rgba[2] = 0u;
@@ -61395,6 +61410,17 @@ static void canonicalizeSimpleTextureReadbackRGBA8(GLenum internalFormat,
             rgba[1] = 0u;
             rgba[2] = 0u;
             rgba[3] = rgba[0];
+            return;
+        // Table 8.26 gives an INTENSITY image no alpha component, so alpha
+        // reads as the constant 1. (The unsigned intensity rows above
+        // return the intensity in alpha, a difference from the table that
+        // predates this arm.)
+        case GL_INTENSITY_SNORM:
+        case GL_INTENSITY8_SNORM:
+        case GL_INTENSITY16_SNORM:
+            rgba[1] = 0u;
+            rgba[2] = 0u;
+            rgba[3] = 255u;
             return;
         default:
             break;

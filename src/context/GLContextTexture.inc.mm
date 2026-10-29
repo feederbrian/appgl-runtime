@@ -4931,7 +4931,15 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
             case GL_ALPHA16UI_EXT:
             case GL_ALPHA32I_EXT:
             case GL_ALPHA32UI_EXT:
-            case GL_COMPRESSED_ALPHA: {
+            case GL_COMPRESSED_ALPHA:
+            // EXT_texture_snorm's signed alpha, luminance, luminance-alpha
+            // and intensity formats are stored with four signed components
+            // in the lanes of their unsigned namesakes; GL 4.6
+            // compatibility table 8.26 (section 8.11.4) gives the
+            // components an image of each base internal format returns.
+            case GL_ALPHA_SNORM:
+            case GL_ALPHA8_SNORM:
+            case GL_ALPHA16_SNORM: {
                 const double a = readbackInternalIsInteger ? vals[0] : vals[3];
                 vals[0] = 0.0;
                 vals[1] = 0.0;
@@ -4954,7 +4962,10 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
             case GL_LUMINANCE16UI_EXT:
             case GL_LUMINANCE32I_EXT:
             case GL_LUMINANCE32UI_EXT:
-            case GL_COMPRESSED_LUMINANCE: {
+            case GL_COMPRESSED_LUMINANCE:
+            case GL_LUMINANCE_SNORM:
+            case GL_LUMINANCE8_SNORM:
+            case GL_LUMINANCE16_SNORM: {
                 const double l = vals[0];
                 vals[0] = l;
                 vals[1] = 0.0;
@@ -4979,7 +4990,10 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
             case GL_LUMINANCE_ALPHA16UI_EXT:
             case GL_LUMINANCE_ALPHA32I_EXT:
             case GL_LUMINANCE_ALPHA32UI_EXT:
-            case GL_COMPRESSED_LUMINANCE_ALPHA: {
+            case GL_COMPRESSED_LUMINANCE_ALPHA:
+            case GL_LUMINANCE_ALPHA_SNORM:
+            case GL_LUMINANCE8_ALPHA8_SNORM:
+            case GL_LUMINANCE16_ALPHA16_SNORM: {
                 const double l = vals[0];
                 const double a = readbackInternalIsInteger ? vals[1] : vals[3];
                 vals[0] = l;
@@ -5007,6 +5021,20 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
                 vals[1] = 0.0;
                 vals[2] = 0.0;
                 vals[3] = readbackInternalIsInteger ? 1.0 : i;
+                break;
+            }
+            // Table 8.26 gives an INTENSITY image no alpha component, so
+            // alpha reads as the constant 1. (The unsigned intensity rows
+            // above return the intensity in alpha, a difference from the
+            // table that predates this arm.)
+            case GL_INTENSITY_SNORM:
+            case GL_INTENSITY8_SNORM:
+            case GL_INTENSITY16_SNORM: {
+                const double i = vals[0];
+                vals[0] = i;
+                vals[1] = 0.0;
+                vals[2] = 0.0;
+                vals[3] = 1.0;
                 break;
             }
             case GL_RGB5_A1:
@@ -5429,6 +5457,12 @@ static void canonicalizeTextureReadbackRGBA8ForInternalFormat(GLenum internalFor
         case GL_LUMINANCE32F_ARB:
         case GL_SLUMINANCE:
         case GL_SLUMINANCE8:
+        // EXT_texture_snorm's signed formats take the components of their
+        // base internal format (GL 4.6 compatibility table 8.26), as in
+        // the whole-image readbacks.
+        case GL_LUMINANCE_SNORM:
+        case GL_LUMINANCE8_SNORM:
+        case GL_LUMINANCE16_SNORM:
             rgba[1] = 0u;
             rgba[2] = 0u;
             rgba[3] = 255u;
@@ -5445,6 +5479,9 @@ static void canonicalizeTextureReadbackRGBA8ForInternalFormat(GLenum internalFor
         case GL_LUMINANCE_ALPHA32F_ARB:
         case GL_SLUMINANCE_ALPHA:
         case GL_SLUMINANCE8_ALPHA8:
+        case GL_LUMINANCE_ALPHA_SNORM:
+        case GL_LUMINANCE8_ALPHA8_SNORM:
+        case GL_LUMINANCE16_ALPHA16_SNORM:
             rgba[1] = 0u;
             rgba[2] = 0u;
             break;
@@ -5484,6 +5521,9 @@ static void canonicalizeTextureReadbackRGBA8ForInternalFormat(GLenum internalFor
         case GL_ALPHA16:
         case GL_ALPHA16F_ARB:
         case GL_ALPHA32F_ARB:
+        case GL_ALPHA_SNORM:
+        case GL_ALPHA8_SNORM:
+        case GL_ALPHA16_SNORM:
             rgba[0] = 0u;
             rgba[1] = 0u;
             rgba[2] = 0u;
@@ -5495,6 +5535,9 @@ static void canonicalizeTextureReadbackRGBA8ForInternalFormat(GLenum internalFor
         case GL_INTENSITY16:
         case GL_INTENSITY16F_ARB:
         case GL_INTENSITY32F_ARB:
+        case GL_INTENSITY_SNORM:
+        case GL_INTENSITY8_SNORM:
+        case GL_INTENSITY16_SNORM:
             rgba[1] = 0u;
             rgba[2] = 0u;
             rgba[3] = 255u;
