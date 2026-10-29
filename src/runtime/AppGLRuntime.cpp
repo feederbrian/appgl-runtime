@@ -2144,6 +2144,20 @@ bool isValidRenderbufferFormat(GLenum internalFormat) {
         case GL_INTENSITY8:
         case GL_INTENSITY12:
         case GL_INTENSITY16:
+        // ARB_texture_float's luminance, alpha and intensity formats, the
+        // same way: the context stores them as RGBA16F / RGBA32F in a
+        // compatibility context and refuses them in a core one
+        // (metalRenderbufferFormat). The strict letter makes no luminance
+        // format colour-renderable; Mesa and Apple's own GL accept the
+        // tokens, as this table already does for the GL 1.x formats above.
+        case GL_ALPHA16F_ARB:
+        case GL_ALPHA32F_ARB:
+        case GL_LUMINANCE16F_ARB:
+        case GL_LUMINANCE32F_ARB:
+        case GL_LUMINANCE_ALPHA16F_ARB:
+        case GL_LUMINANCE_ALPHA32F_ARB:
+        case GL_INTENSITY16F_ARB:
+        case GL_INTENSITY32F_ARB:
         case GL_ALPHA_SNORM:
         case GL_LUMINANCE_SNORM:
         case GL_LUMINANCE_ALPHA_SNORM:
