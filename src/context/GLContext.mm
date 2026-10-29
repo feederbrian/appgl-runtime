@@ -52639,10 +52639,18 @@ static void expandAliasedVertexAttributeLayouts(
     }
 }
 
+// GL 4.6 compatibility sections 10.2.1, 10.2.2 and 10.4: an input whose
+// generic array is disabled takes its current value, and conventional
+// attributes do not alias generic ones. The compatibility rewrite reads
+// gl_Color through an input of its own at location 3: that input takes the
+// current colour (conventionalColor), not the current value of generic
+// attribute 3. An enabled colour array is not read on this route; every
+// vertex takes the current colour.
 static void appendCurrentGenericVertexAttributes(
     TranslatedDrawInfo& tdi,
     const GLVertexArrayObject* vao,
-    ColdPathDiagnosticProfile* coldProfile = nullptr)
+    ColdPathDiagnosticProfile* coldProfile = nullptr,
+    const GLfloat* conventionalColor = nullptr)
 {
     ColdPathDiagnosticScope coldScope(
         coldProfile, ColdPathDiagnosticBucket::ProgramVaoFboGenericAttributes);
@@ -52703,8 +52711,14 @@ static void appendCurrentGenericVertexAttributes(
             layout.glType = GL_FLOAT;
             layout.glIsInteger = false;
             auto* values = reinterpret_cast<float*>(dst);
+            const bool readsConventionalColor =
+                conventionalColor != nullptr &&
+                (input.location == 3 || input.sourceLocation == 3) &&
+                (input.name == "appgl_Color" || input.name == "_appgl_Color");
             for (int i = 0; i < 4; ++i) {
-                values[i] = static_cast<float>(attr.immediateDouble[i]);
+                values[i] = readsConventionalColor
+                    ? conventionalColor[i]
+                    : static_cast<float>(attr.immediateDouble[i]);
             }
         }
         currentBuffer->attributes.push_back(layout);
@@ -58545,7 +58559,7 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
         if (preflight == nullptr ||
             !preflight->genericVertexAttributesPrepared) {
             appendCurrentGenericVertexAttributes(
-                tdi, currentVao, &coldPathProfile);
+                tdi, currentVao, &coldPathProfile, immediate.currentColor);
         }
         {
             ColdPathDiagnosticScope cold(

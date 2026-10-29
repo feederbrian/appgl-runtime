@@ -3184,7 +3184,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 tdi.pipelineEmulationFragmentProgram =
                     program->pipelineEmulationFragmentProgram;
                 appendCurrentGenericVertexAttributes(
-                    tdi, vao, &impl_->coldPathProfile);
+                    tdi, vao, &impl_->coldPathProfile,
+                    impl_->immediate.currentColor);
 
                 logStateResolveCostClass(
                     "drawArrays-generic-attrs", programName, vaoName,
@@ -3347,7 +3348,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                         canRebaseSingleArrayDraw, true, &impl_->coldPathProfile,
                         impl_->frameGraph.get());
                     appendCurrentGenericVertexAttributes(
-                        tdi, vao, &impl_->coldPathProfile);
+                        tdi, vao, &impl_->coldPathProfile,
+                        impl_->immediate.currentColor);
                     drawProfile.mark(GLDrawProfileBucket::VertexLayout);
 
                     logStateResolveCostClass(

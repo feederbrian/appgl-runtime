@@ -12092,7 +12092,47 @@ bool GLContext::linkProgram(GLuint program) {
                         "    appgl_TexCoord[0] = "
                         "vec4(piglit_texcoord, 0.0, 1.0);\n";
                 }
+                // GL 4.6 compatibility sections 12.2, 13.1 and 15.2.2: with
+                // no vertex shader, fixed-function vertex processing gives the
+                // fragment shader's gl_Color the current colour, or the colour
+                // array's element, when lighting is disabled, clamped to
+                // [0, 1] while vertex colour clamping is enabled; without
+                // lighting the back colour is the front colour. The colour
+                // enters through the input the compatibility rewrite gives a
+                // vertex shader's gl_Color (location 3): immediate-mode and
+                // client-array draws feed it per vertex, a draw of generic
+                // arrays with the current colour. The clamp follows the
+                // uniform that names the stage whose colour outputs clamp
+                // (1, the vertex stage, the only one here).
+                const bool fixedFunctionColorToFragment =
+                    fsRewrite.legacy.usesFragmentColor;
+                if (fixedFunctionColorToFragment) {
+                    compatFragmentOnlyVertexSource +=
+                        std::string(
+                            "    vec4 appgl_FixedFunctionColor = appgl_Color;\n"
+                            "    if (") +
+                        SynthesizedUniformNames::kClampVertexColor +
+                        " == 1) {\n"
+                        "        appgl_FixedFunctionColor =\n"
+                        "            clamp(appgl_FixedFunctionColor, 0.0, 1.0);\n"
+                        "    }\n"
+                        "    appgl_FrontColor = appgl_FixedFunctionColor;\n"
+                        "    appgl_BackColor = appgl_FixedFunctionColor;\n";
+                }
                 compatFragmentOnlyVertexSource += "}\n";
+                if (fixedFunctionColorToFragment) {
+                    const std::size_t versionLineEnd =
+                        compatFragmentOnlyVertexSource.find('\n');
+                    if (versionLineEnd != std::string::npos) {
+                        compatFragmentOnlyVertexSource.insert(
+                            versionLineEnd + 1,
+                            std::string(
+                                "layout(location = 3) in vec4 appgl_Color;\n"
+                                "uniform int ") +
+                                SynthesizedUniformNames::kClampVertexColor +
+                                ";\n");
+                    }
+                }
                 ensureCompatColorProducerOutputs(
                     compatFragmentOnlyVertexSource,
                     fsRewrite.legacy.usesFragmentColor,
