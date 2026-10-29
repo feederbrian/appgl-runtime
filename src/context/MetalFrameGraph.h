@@ -980,6 +980,10 @@ struct ImmediateDrawInfo {
     GLint textureMinFilter = GL_NEAREST_MIPMAP_LINEAR;
     GLint textureMagFilter = GL_LINEAR;
     std::array<GLfloat, 4> textureBorderColor = {0.0f, 0.0f, 0.0f, 0.0f};
+    // The level-of-detail bias of slot 0's lookups: the texture's (or the
+    // bound sampler object's) TEXTURE_LOD_BIAS plus its unit's, clamped
+    // (GL 4.6 compatibility section 8.14.1). textureLodBias1 is slot 1's.
+    GLfloat textureLodBias = 0.0f;
     // The GL texture unit each texture slot serves: slot 0 holds the lowest
     // unit with a texture to apply, slot 1 the next one. Every unit has its
     // own texture environment and its texture its own sampling state
@@ -1002,6 +1006,7 @@ struct ImmediateDrawInfo {
     GLint textureMinFilter1 = GL_NEAREST_MIPMAP_LINEAR;
     GLint textureMagFilter1 = GL_LINEAR;
     std::array<GLfloat, 4> textureBorderColor1 = {0.0f, 0.0f, 0.0f, 0.0f};
+    GLfloat textureLodBias1 = 0.0f;
     GLenum fragmentShadingRate = GL_SHADING_RATE_1X1_PIXELS_EXT;
     void* fboColorTexture = nullptr;        // id<MTLTexture> or nullptr
     void* fboDepthStencilTexture = nullptr; // id<MTLTexture> or nullptr

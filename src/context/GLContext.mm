@@ -39090,6 +39090,26 @@ fragment float4 appgl_bptc_readback_fs(
         return params;
     }
 
+    // The bias added to the level of detail of a fixed-function lookup on
+    // `unit` (GL 4.6 compatibility section 8.14.1, equation 8.9): the
+    // TEXTURE_LOD_BIAS of `params` (the texture's, or the bound sampler
+    // object's, whose state supersedes the texture's: section 8.2) plus
+    // the texture unit's (TexEnv with TEXTURE_FILTER_CONTROL, section
+    // 16.1), the sum clamped to [-MAX_TEXTURE_LOD_BIAS,
+    // MAX_TEXTURE_LOD_BIAS].
+    float fixedFunctionLodBias(GLuint unit,
+                               const GLTextureParameters& params) const {
+        float bias = params.lodBias;
+        if (unit < texEnvUnits.size()) {
+            bias += texEnvUnits[unit].lodBias;
+        }
+        GLfloat biasMax = std::numeric_limits<GLfloat>::max();
+        if (capabilities != nullptr) {
+            (void)capabilities->queryFloat(GL_MAX_TEXTURE_LOD_BIAS, &biasMax);
+        }
+        return std::clamp(bias, -biasMax, biasMax);
+    }
+
     // `unit` is the texture unit that samples `texture`: its sampler and
     // its coordinate set decide the levels the draw reads.
     TextureSampleMipRange fixedFunctionSampleMipRange(
@@ -39184,7 +39204,7 @@ fragment float4 appgl_bptc_readback_fs(
         if (!std::isfinite(lambda)) {
             lambda = 0.0f;
         }
-        lambda += samplerParams.lodBias;
+        lambda += fixedFunctionLodBias(unit, samplerParams);
         lambda = std::clamp(
             lambda, samplerParams.minLod, samplerParams.maxLod);
         lambda = std::max(lambda, 0.0f);

@@ -8935,6 +8935,8 @@ void GLContext::endImmediate() {
         info.textureBorderColor = appglImmediateResolvedBorderColor(
             fixedFunctionTextureInternalFormat,
             fixedFunctionTextureParams);
+        info.textureLodBias = impl_->fixedFunctionLodBias(
+            info.textureUnit, fixedFunctionTextureParams);
     }
     if (fixedFunctionTextureParamsValid1) {
         info.textureWrapS1 = fixedFunctionTextureParams1.wrapS;
@@ -8944,6 +8946,8 @@ void GLContext::endImmediate() {
         info.textureBorderColor1 = appglImmediateResolvedBorderColor(
             fixedFunctionTextureInternalFormat1,
             fixedFunctionTextureParams1);
+        info.textureLodBias1 = impl_->fixedFunctionLodBias(
+            info.textureUnit1, fixedFunctionTextureParams1);
     }
     if (appglCompatProfileEnabled()) {
         // Each texture unit is paired with its own texture environment
@@ -11904,6 +11908,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             info.textureBorderColor = appglImmediateResolvedBorderColor(
                 fixedFunctionTextureInternalFormat,
                 fixedFunctionTextureParams);
+            info.textureLodBias = impl_->fixedFunctionLodBias(
+                info.textureUnit, fixedFunctionTextureParams);
         }
         if (fixedFunctionTextureParamsValid1) {
             info.textureWrapS1 = fixedFunctionTextureParams1.wrapS;
@@ -11913,6 +11919,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             info.textureBorderColor1 = appglImmediateResolvedBorderColor(
                 fixedFunctionTextureInternalFormat1,
                 fixedFunctionTextureParams1);
+            info.textureLodBias1 = impl_->fixedFunctionLodBias(
+                info.textureUnit1, fixedFunctionTextureParams1);
         }
         if (appglCompatProfileEnabled()) {
             // Each texture unit is paired with its own texture environment

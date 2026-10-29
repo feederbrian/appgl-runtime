@@ -20822,7 +20822,9 @@ struct AppGLImmediateStage {
     uint magFilter;
     uint sampleYFlip;
     uint sampleIsDepth;
-    uint _stagePad0;
+    // The level-of-detail bias the slot's lookups add (the bias option),
+    // in what was a padding word: same size and offset.
+    float lodBias;
     float4 borderColor;
     float4 envColor;
     uint combineRGB;
@@ -21282,7 +21284,7 @@ static float4 appgl_immediate_sample_2d_texture(
         coord.y = 1.0f - coord.y;
     }
     return appgl_immediate_apply_border(
-        tex.sample(samp, coord),
+        tex.sample(samp, coord, bias(stage.lodBias)),
         coord,
         target != kTargetTexture1D,
         stage);
@@ -21437,7 +21439,7 @@ fragment float4 appgl_immediate_textured_3d_fs(
         coord.y = 1.0f - coord.y;
     }
     const float4 sample = appgl_immediate_apply_border(
-        tex.sample(samp, coord),
+        tex.sample(samp, coord, bias(stage0.lodBias)),
         coord.xy,
         true,
         stage0);
@@ -21460,7 +21462,7 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_3d_mrt2_fs(
         coord.y = 1.0f - coord.y;
     }
     const float4 sample = appgl_immediate_apply_border(
-        tex.sample(samp, coord),
+        tex.sample(samp, coord, bias(stage0.lodBias)),
         coord.xy,
         true,
         stage0);
@@ -21478,7 +21480,8 @@ fragment float4 appgl_immediate_textured_cube_fs(
 ) {
     const float3 coord = appgl_immediate_projected_str(
         appgl_immediate_stage_texcoord(in, textureState.stage[0]));
-    const float4 sample = tex.sample(samp, coord);
+    const float4 sample =
+        tex.sample(samp, coord, bias(textureState.stage[0].lodBias));
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
@@ -21494,7 +21497,8 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
 ) {
     const float3 coord = appgl_immediate_projected_str(
         appgl_immediate_stage_texcoord(in, textureState.stage[0]));
-    const float4 sample = tex.sample(samp, coord);
+    const float4 sample =
+        tex.sample(samp, coord, bias(textureState.stage[0].lodBias));
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
@@ -24228,7 +24232,7 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             std::uint32_t magFilter;
             std::uint32_t sampleYFlip;
             std::uint32_t sampleIsDepth;
-            std::uint32_t stagePad0;
+            float lodBias;
             float borderColor[4];
             float envColor[4];
             std::uint32_t combineRGB;
@@ -24379,6 +24383,11 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                   info.textureSourceAlpha1,
                   info.textureOperandRGB1,
                   info.textureOperandAlpha1);
+        // Metal applies a sampler descriptor's LOD bias only on some GPU
+        // families (the feature set tables list it from Apple10), so the
+        // fragment functions add each slot's bias to their lookups.
+        textureState.stage[0].lodBias = info.textureLodBias;
+        textureState.stage[1].lodBias = info.textureLodBias1;
         textureState.alphaTestEnabled = compatAlphaTestState ? 1u : 0u;
         textureState.alphaTestFunc =
             static_cast<std::uint32_t>(info.alphaTestFunc);
