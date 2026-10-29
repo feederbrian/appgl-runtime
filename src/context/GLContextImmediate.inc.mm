@@ -18,6 +18,20 @@
 #ifndef GL_ADD
 #define GL_ADD 0x0104
 #endif
+// EXT_texture_sRGB's S3TC tokens are not in the generated enum header; the
+// context's other fragments name them with the same guarded definitions.
+#ifndef GL_COMPRESSED_SRGB_S3TC_DXT1_EXT
+#define GL_COMPRESSED_SRGB_S3TC_DXT1_EXT 0x8C4C
+#endif
+#ifndef GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT 0x8C4D
+#endif
+#ifndef GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT 0x8C4E
+#endif
+#ifndef GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT 0x8C4F
+#endif
 
 namespace {
 
@@ -338,6 +352,48 @@ std::uint32_t appglImmediateTextureBaseClass(
         case GL_SRGB_ALPHA:
         case GL_SRGB8_ALPHA8:
             return kAppGLImmediateTextureBaseRGBA;
+        default:
+            break;
+    }
+    // The block-compressed colour formats and the two packed float formats
+    // take the texture functions of their base internal format (GL 4.6
+    // compatibility tables 8.12 and 8.14; EXT_texture_compression_s3tc and
+    // EXT_texture_sRGB for the S3TC rows): RGB or RGBA. They were missing
+    // from the switch above, which returned 0 for them, and the callers'
+    // `baseClass != 0` gate then copied no texture-environment state into
+    // the draw: REPLACE, DECAL, BLEND, ADD and COMBINE all fell to the
+    // hard-coded MODULATE. The LATC, RGTC and BPTC formats are listed with
+    // the commits that bring them in. (The RGB arm comes last so that the
+    // text of this switch does not repeat the end of the one above.)
+    switch (internalFormat) {
+        case GL_COMPRESSED_RGBA:
+        case GL_COMPRESSED_SRGB_ALPHA:
+        case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
+        case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT:
+        case GL_COMPRESSED_RGB8_PUNCHTHROUGH_ALPHA1_ETC2:
+        case GL_COMPRESSED_SRGB8_PUNCHTHROUGH_ALPHA1_ETC2:
+        case GL_COMPRESSED_RGBA8_ETC2_EAC:
+        case GL_COMPRESSED_SRGB8_ALPHA8_ETC2_EAC:
+            return kAppGLImmediateTextureBaseRGBA;
+        case GL_COMPRESSED_RED:
+        case GL_COMPRESSED_RG:
+        case GL_COMPRESSED_RGB:
+        case GL_COMPRESSED_SRGB:
+        case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_RGB8_ETC2:
+        case GL_COMPRESSED_SRGB8_ETC2:
+        case GL_COMPRESSED_R11_EAC:
+        case GL_COMPRESSED_SIGNED_R11_EAC:
+        case GL_COMPRESSED_RG11_EAC:
+        case GL_COMPRESSED_SIGNED_RG11_EAC:
+        case GL_R11F_G11F_B10F:
+        case GL_RGB9_E5:
+            return kAppGLImmediateTextureBaseRGB;
         default:
             return 0u;
     }
