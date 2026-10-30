@@ -1112,6 +1112,10 @@ static GLenum framebufferAttachmentComponentTypeForFormat(GLenum fmt) {
         case GL_RGBA32UI:
         case GL_RGB10_A2UI:
             return GL_UNSIGNED_INT;
+        // Every signed normalized format of EXT_texture_snorm: the sized
+        // and unsized RED, RG, RGB and RGBA forms and the ALPHA,
+        // LUMINANCE, LUMINANCE_ALPHA and INTENSITY ones store signed
+        // normalized components (GL 4.6 core section 9.2.3).
         case GL_R8_SNORM:
         case GL_RG8_SNORM:
         case GL_RGB8_SNORM:
@@ -1120,6 +1124,22 @@ static GLenum framebufferAttachmentComponentTypeForFormat(GLenum fmt) {
         case GL_RG16_SNORM:
         case GL_RGB16_SNORM:
         case GL_RGBA16_SNORM:
+        case GL_RED_SNORM:
+        case GL_RG_SNORM:
+        case GL_RGB_SNORM:
+        case GL_RGBA_SNORM:
+        case GL_ALPHA_SNORM:
+        case GL_ALPHA8_SNORM:
+        case GL_ALPHA16_SNORM:
+        case GL_LUMINANCE_SNORM:
+        case GL_LUMINANCE8_SNORM:
+        case GL_LUMINANCE16_SNORM:
+        case GL_LUMINANCE_ALPHA_SNORM:
+        case GL_LUMINANCE8_ALPHA8_SNORM:
+        case GL_LUMINANCE16_ALPHA16_SNORM:
+        case GL_INTENSITY_SNORM:
+        case GL_INTENSITY8_SNORM:
+        case GL_INTENSITY16_SNORM:
             return GL_SIGNED_NORMALIZED;
         default:
             return GL_UNSIGNED_NORMALIZED;
