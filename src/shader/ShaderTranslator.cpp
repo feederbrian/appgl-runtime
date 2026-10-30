@@ -15484,6 +15484,83 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
                         flattenMembers(memberType, childPrefix, memberOffset);
                         continue;
                     }
+                    // An array of arrays of structures (`S s[3][2]`, or
+                    // `S[3][2] s`), in a named uniform block or in the
+                    // default uniform block (the loose uniforms the front end
+                    // gathers into one block, whose leaves are the uniforms
+                    // glGetUniformLocation finds): GL 4.6 core section
+                    // 7.3.1.1 lists one entry per element of every dimension,
+                    // named with every subscript ("s[2][1].m"), and GLSL 4.60
+                    // section 4.1.9 lays the elements out with the innermost
+                    // (right-most) dimension varying fastest. SPIRV-Cross
+                    // lists the dimensions innermost first, and each
+                    // dimension's array type carries its own ArrayStride, read
+                    // here from the member's outermost array type inward.
+                    // (The walk below names one subscript and divides the
+                    // member by its innermost size: right for one dimension
+                    // only.)
+                    if (memberType.basetype == spirv_cross::SPIRType::Struct &&
+                        memberType.array.size() > 1) {
+                        std::vector<std::uint32_t> dims;   // outermost first
+                        bool literalDims = true;
+                        for (std::size_t d = memberType.array.size(); d > 0; --d) {
+                            if (d - 1 >= memberType.array_size_literal.size() ||
+                                !memberType.array_size_literal[d - 1] ||
+                                memberType.array[d - 1] == 0) {
+                                literalDims = false;
+                                break;
+                            }
+                            dims.push_back(memberType.array[d - 1]);
+                        }
+                        if (literalDims) {
+                            std::vector<std::size_t> strides(dims.size(), 0);
+                            spirv_cross::TypeID level = parentType.member_types[mi];
+                            for (std::size_t d = 0; d < dims.size(); ++d) {
+                                if (compiler.has_decoration(level, spv::DecorationArrayStride)) {
+                                    strides[d] = compiler.get_decoration(
+                                        level, spv::DecorationArrayStride);
+                                }
+                                level = compiler.get_type(level).parent_type;
+                            }
+                            // Without the decoration, a dimension's stride is
+                            // the span of the dimension outside it divided by
+                            // its own size.
+                            std::size_t span = 0;
+                            try {
+                                span = compiler.get_declared_struct_member_size(parentType, mi);
+                            } catch (...) {
+                            }
+                            for (std::size_t d = 0; d < dims.size(); ++d) {
+                                if (strides[d] == 0) {
+                                    strides[d] = span / dims[d];
+                                }
+                                span = strides[d];
+                            }
+                            const auto& elementType = compiler.get_type(memberType.self);
+                            const std::string arrayName = prefix.empty()
+                                ? memberName : (prefix + "." + memberName);
+                            std::size_t elementCount = 1;
+                            for (std::uint32_t dim : dims) {
+                                elementCount *= dim;
+                            }
+                            std::vector<std::uint32_t> index(dims.size(), 0);
+                            for (std::size_t flat = 0; flat < elementCount; ++flat) {
+                                std::size_t rest = flat;
+                                for (std::size_t d = dims.size(); d > 0; --d) {
+                                    index[d - 1] = static_cast<std::uint32_t>(rest % dims[d - 1]);
+                                    rest /= dims[d - 1];
+                                }
+                                std::string elementName = arrayName;
+                                std::size_t elementOffset = memberOffset;
+                                for (std::size_t d = 0; d < dims.size(); ++d) {
+                                    elementName += "[" + std::to_string(index[d]) + "]";
+                                    elementOffset += index[d] * strides[d];
+                                }
+                                flattenMembers(elementType, elementName, elementOffset);
+                            }
+                            continue;
+                        }
+                    }
                     // Recurse into arrays of structs.
                     if (memberType.basetype == spirv_cross::SPIRType::Struct &&
                         !memberType.array.empty() && memberType.array[0] > 0) {
