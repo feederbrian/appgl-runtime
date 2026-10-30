@@ -294,6 +294,9 @@ public:
     bool isRenderbuffer(GLuint renderbuffer) const;
     bool bindRenderbuffer(GLenum target, GLuint renderbuffer);
     bool renderbufferStorage(GLenum target, GLenum internalformat, GLsizei width, GLsizei height, GLsizei samples);
+    // Renderbuffer storage (section 9.2.4): whether a renderbuffer can take
+    // internalformat, the one table of every storage entry point.
+    static bool acceptsRenderbufferFormat(GLenum internalformat);
     bool getRenderbufferParameterInteger(GLenum target, GLenum pname, GLint* params);
     bool genFramebuffers(GLsizei count, GLuint* framebuffers);
     bool deleteFramebuffers(GLsizei count, const GLuint* framebuffers);

@@ -7157,16 +7157,60 @@ static int metalIntegerColorComponentCount(MTLPixelFormat format) {
     }
 }
 
+bool isCompressedInternalFormat(GLenum internalFormat);
+
+// The one table of renderbuffer internal formats: glRenderbufferStorage,
+// glRenderbufferStorageMultisample, the named-renderbuffer entry points
+// (through GLContext::acceptsRenderbufferFormat) and the internal-format
+// query for RENDERBUFFER all decide with it.
 bool isSupportedRenderbufferFormat(GLenum internalFormat) {
     // A renderbuffer takes a color-, depth- or stencil-renderable format
-    // (GL 4.6 section 9.2.4); a block-compressed format is none of them.
-    // The mapping above gives the sRGB S3TC formats the uncompressed sRGB
-    // storage their textures sample, not a renderbuffer format.
+    // (GL 4.6 sections 9.2.4 and 9.4). No compressed internal format is one
+    // of them, generic or specific, although the texture mapping above
+    // gives some of them an uncompressed storage.
+    if (isCompressedInternalFormat(internalFormat)) {
+        return false;
+    }
     switch (internalFormat) {
-        case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
-        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT:
-        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT:
-        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT:
+        // Section 9.4 names RED, RG, RGB, RGBA and, in the compatibility
+        // profile, ALPHA as the unsized color-renderable formats; the
+        // unsized sRGB and sRGB luminance formats are not among them.
+        case GL_SRGB:
+        case GL_SRGB_ALPHA:
+        case GL_SLUMINANCE:
+        case GL_SLUMINANCE_ALPHA:
+        // The sized sRGB luminance formats are rows of the compatibility
+        // profile's luminance and intensity table, which has no
+        // color-renderable column.
+        case GL_SLUMINANCE8:
+        case GL_SLUMINANCE8_ALPHA8:
+        // The integer luminance and intensity formats of EXT_texture_integer
+        // are not formats of GL 4.6.
+        case GL_LUMINANCE8I_EXT:
+        case GL_LUMINANCE8UI_EXT:
+        case GL_LUMINANCE16I_EXT:
+        case GL_LUMINANCE16UI_EXT:
+        case GL_LUMINANCE32I_EXT:
+        case GL_LUMINANCE32UI_EXT:
+        case GL_INTENSITY8I_EXT:
+        case GL_INTENSITY8UI_EXT:
+        case GL_INTENSITY16I_EXT:
+        case GL_INTENSITY16UI_EXT:
+        case GL_INTENSITY32I_EXT:
+        case GL_INTENSITY32UI_EXT:
+        // Nor are its alpha and luminance-alpha formats.
+        case GL_ALPHA8I_EXT:
+        case GL_ALPHA8UI_EXT:
+        case GL_ALPHA16I_EXT:
+        case GL_ALPHA16UI_EXT:
+        case GL_ALPHA32I_EXT:
+        case GL_ALPHA32UI_EXT:
+        case GL_LUMINANCE_ALPHA8I_EXT:
+        case GL_LUMINANCE_ALPHA8UI_EXT:
+        case GL_LUMINANCE_ALPHA16I_EXT:
+        case GL_LUMINANCE_ALPHA16UI_EXT:
+        case GL_LUMINANCE_ALPHA32I_EXT:
+        case GL_LUMINANCE_ALPHA32UI_EXT:
             return false;
         default:
             break;

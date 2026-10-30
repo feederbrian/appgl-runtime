@@ -68,6 +68,13 @@ bool GLContext::bindRenderbuffer(GLenum target, GLuint renderbuffer) {
     return true;
 }
 
+// GL 4.6 section 9.2.4: the internal formats a renderbuffer takes are those
+// of isSupportedRenderbufferFormat, one table for every storage entry point.
+// The entry points outside this file ask through this.
+bool GLContext::acceptsRenderbufferFormat(GLenum internalformat) {
+    return isSupportedRenderbufferFormat(internalformat);
+}
+
 bool GLContext::renderbufferStorage(GLenum target, GLenum internalformat, GLsizei width, GLsizei height, GLsizei samples) {
     if (target != GL_RENDERBUFFER) {
         pushError(GL_INVALID_ENUM);
