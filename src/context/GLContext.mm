@@ -37271,15 +37271,10 @@ fragment float4 appgl_bptc_readback_fs(
                     vals[c] = readSrcComponent(srcPixel, readComp);
                 }
                 remapLegacyAttachmentReadback(vals);
-                if ((srcType == SrcType::SNorm8 ||
-                     srcType == SrcType::SNorm16) &&
-                    srcComponents == 1 &&
-                    format == GL_RED &&
-                    type == GL_FLOAT) {
-                    for (double& v : vals) {
-                        v = std::clamp(v, 0.0, 1.0);
-                    }
-                }
+                // A signed normalized source is clamped to [0, 1] only by
+                // the read colour clamp below (GL 4.6 core section 18.2.8),
+                // whatever the read format and the number of components:
+                // under CLAMP_READ_COLOR FALSE it keeps [-1, 1].
                 if (isRGBFamilyWithoutAlpha(sourceInternalFormat)) {
                     vals[3] = 1.0;
                 }
