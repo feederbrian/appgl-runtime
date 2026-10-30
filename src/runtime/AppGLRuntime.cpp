@@ -2078,163 +2078,9 @@ bool isValidRenderbufferTarget(GLenum target) {
 }
 
 bool isValidRenderbufferFormat(GLenum internalFormat) {
-    switch (internalFormat) {
-        // Unsized color
-        case GL_RED:
-        case GL_RG:
-        case GL_RGB:
-        case GL_RGBA:
-        // Sized color (8-bit)
-        case GL_RGB8:
-        case GL_RGBA8:
-        case GL_R8:
-        case GL_R8_SNORM:
-        case GL_R8I:
-        case GL_R8UI:
-        case GL_RG8:
-        case GL_RG8_SNORM:
-        case GL_RG8I:
-        case GL_RG8UI:
-        case GL_RGBA8_SNORM:
-        case GL_RGBA8I:
-        case GL_RGBA8UI:
-        case GL_SRGB8_ALPHA8:
-        // Sized color (16-bit)
-        case GL_R16:
-        case GL_R16_SNORM:
-        case GL_R16F:
-        case GL_R16I:
-        case GL_R16UI:
-        case GL_RG16:
-        case GL_RG16_SNORM:
-        case GL_RG16F:
-        case GL_RG16I:
-        case GL_RG16UI:
-        case GL_RGBA16:
-        case GL_RGBA16_SNORM:
-        case GL_RGBA16F:
-        case GL_RGBA16I:
-        case GL_RGBA16UI:
-        // Sized color (32-bit)
-        case GL_R32F:
-        case GL_R32I:
-        case GL_R32UI:
-        case GL_RG32F:
-        case GL_RG32I:
-        case GL_RG32UI:
-        case GL_RGBA32F:
-        case GL_RGBA32I:
-        case GL_RGBA32UI:
-        // Packed color
-        case GL_RGB10_A2:
-        case GL_RGB10_A2UI:
-        case GL_R11F_G11F_B10F:
-        case GL_RGB9_E5:
-        case GL_RGB565:
-        // sRGB
-        case GL_SRGB8:
-        // RGB-only sized (no explicit alpha). Not strictly color-renderable
-        // in GL 4.6 core, but CTS copy_image exercises these against
-        // glRenderbufferStorage and expects no API-level error. Backing
-        // store falls back to the nearest Metal renderable format.
-        case GL_RGB8_SNORM:
-        case GL_RGB16:
-        case GL_RGB16_SNORM:
-        case GL_RGB16F:
-        case GL_RGB16I:
-        case GL_RGB16UI:
-        case GL_RGB32F:
-        case GL_RGB32I:
-        case GL_RGB32UI:
-        case GL_RGB8I:
-        case GL_RGB8UI:
-        // Legacy low-precision / packed sized color formats. Same rationale
-        // as the RGB-only block above.
-        case GL_R3_G3_B2:
-        case GL_RGB4:
-        case GL_RGB5:
-        case GL_RGB10:
-        case GL_RGB12:
-        case GL_RGBA2:
-        case GL_RGBA4:
-        case GL_RGB5_A1:
-        case GL_RGBA12:
-        // Depth
-        case GL_DEPTH_COMPONENT:
-        case GL_DEPTH_COMPONENT16:
-        case GL_DEPTH_COMPONENT24:
-        case GL_DEPTH_COMPONENT32:
-        case GL_DEPTH_COMPONENT32F:
-        // Stencil
-        case GL_STENCIL_INDEX:
-        case GL_STENCIL_INDEX1:
-        case GL_STENCIL_INDEX4:
-        case GL_STENCIL_INDEX8:
-        case GL_STENCIL_INDEX16:
-        // Depth-stencil
-        case GL_DEPTH_STENCIL:
-        case GL_DEPTH24_STENCIL8:
-        case GL_DEPTH32F_STENCIL8:
-        // Compatibility-profile legacy renderbuffer formats. Context storage
-        // accepts these as metadata-backed formats even when Metal has no exact
-        // renderbuffer pixel format, which Piglit's GL 3.0 required-format
-        // sweep expects to reach without an API-level enum rejection.
-        case GL_ALPHA:
-        case GL_ALPHA4:
-        case GL_ALPHA8:
-        case GL_ALPHA12:
-        case GL_ALPHA16:
-        case GL_LUMINANCE:
-        case GL_LUMINANCE4:
-        case GL_LUMINANCE8:
-        case GL_LUMINANCE12:
-        case GL_LUMINANCE16:
-        case GL_LUMINANCE_ALPHA:
-        case GL_LUMINANCE4_ALPHA4:
-        case GL_LUMINANCE6_ALPHA2:
-        case GL_LUMINANCE8_ALPHA8:
-        case GL_LUMINANCE12_ALPHA4:
-        case GL_LUMINANCE12_ALPHA12:
-        case GL_LUMINANCE16_ALPHA16:
-        case GL_INTENSITY:
-        case GL_INTENSITY4:
-        case GL_INTENSITY8:
-        case GL_INTENSITY12:
-        case GL_INTENSITY16:
-        // ARB_texture_float's luminance, alpha and intensity formats, the
-        // same way: the context stores them as RGBA16F / RGBA32F in a
-        // compatibility context and refuses them in a core one
-        // (metalRenderbufferFormat). The strict letter makes no luminance
-        // format colour-renderable; Mesa and Apple's own GL accept the
-        // tokens, as this table already does for the GL 1.x formats above.
-        case GL_ALPHA16F_ARB:
-        case GL_ALPHA32F_ARB:
-        case GL_LUMINANCE16F_ARB:
-        case GL_LUMINANCE32F_ARB:
-        case GL_LUMINANCE_ALPHA16F_ARB:
-        case GL_LUMINANCE_ALPHA32F_ARB:
-        case GL_INTENSITY16F_ARB:
-        case GL_INTENSITY32F_ARB:
-        case GL_ALPHA_SNORM:
-        case GL_LUMINANCE_SNORM:
-        case GL_LUMINANCE_ALPHA_SNORM:
-        case GL_INTENSITY_SNORM:
-        case GL_ALPHA8_SNORM:
-        case GL_LUMINANCE8_SNORM:
-        case GL_LUMINANCE8_ALPHA8_SNORM:
-        case GL_INTENSITY8_SNORM:
-        case GL_ALPHA16_SNORM:
-        case GL_LUMINANCE16_SNORM:
-        case GL_LUMINANCE16_ALPHA16_SNORM:
-        case GL_INTENSITY16_SNORM:
-        case GL_RED_SNORM:
-        case GL_RG_SNORM:
-        case GL_RGB_SNORM:
-        case GL_RGBA_SNORM:
-            return true;
-        default:
-            return false;
-    }
+    // GL 4.6 section 9.2.4: the context's table decides, the one the
+    // named-renderbuffer entry points and the internal-format query use.
+    return GLContext::acceptsRenderbufferFormat(internalFormat);
 }
 
 bool isValidRenderbufferParameterPname(GLenum pname) {
@@ -7329,7 +7175,7 @@ void APIENTRY glRenderbufferStorage(GLenum target, GLenum internalformat, GLsize
         return;
     }
     if (!isValidRenderbufferFormat(internalformat)) {
-        recordValidationError(context, "glRenderbufferStorage", GL_INVALID_ENUM, "internal format is outside the Phase A renderbuffer set");
+        recordValidationError(context, "glRenderbufferStorage", GL_INVALID_ENUM, "internal format is not color-, depth- or stencil-renderable");
         return;
     }
     if (context->renderbufferStorage(target, internalformat, width, height, 0)) {
@@ -7348,7 +7194,7 @@ void APIENTRY glRenderbufferStorageMultisample(GLenum target, GLsizei samples, G
         return;
     }
     if (!isValidRenderbufferFormat(internalformat)) {
-        recordValidationError(context, "glRenderbufferStorageMultisample", GL_INVALID_ENUM, "internal format is outside the Phase A renderbuffer set");
+        recordValidationError(context, "glRenderbufferStorageMultisample", GL_INVALID_ENUM, "internal format is not color-, depth- or stencil-renderable");
         return;
     }
     if (context->renderbufferStorage(target, internalformat, width, height, samples)) {
