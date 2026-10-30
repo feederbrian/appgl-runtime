@@ -13747,6 +13747,8 @@ struct GLContext::Impl {
         Float16x1, Float16x2, Float16x4,
         Float32x1, Float32x2, Float32x4,
         UNorm16x1, UNorm16x2, UNorm16x4,
+        SNorm8x1, SNorm8x2, SNorm8x4,
+        SNorm16x1, SNorm16x2, SNorm16x4,
         PackedRG11B10Float,
         PackedRGB10A2Unorm,
     };
@@ -13770,6 +13772,17 @@ struct GLContext::Impl {
             case MTLPixelFormatR16Unorm:       bpp = 2;  kind = FboReadbackDecode::UNorm16x1; return;
             case MTLPixelFormatRG16Unorm:      bpp = 4;  kind = FboReadbackDecode::UNorm16x2; return;
             case MTLPixelFormatRGBA16Unorm:    bpp = 8;  kind = FboReadbackDecode::UNorm16x4; return;
+            // Signed normalized storage is read at its own byte width: at
+            // the 4-byte default a row of 1- or 2-byte pixels filled only
+            // the start of each 4-byte-per-pixel row (the rest read as
+            // zero), 4-byte codes were taken as unsigned bytes, and the
+            // 8-byte format asked for a row pitch below its own rows.
+            case MTLPixelFormatR8Snorm:        bpp = 1;  kind = FboReadbackDecode::SNorm8x1; return;
+            case MTLPixelFormatRG8Snorm:       bpp = 2;  kind = FboReadbackDecode::SNorm8x2; return;
+            case MTLPixelFormatRGBA8Snorm:     bpp = 4;  kind = FboReadbackDecode::SNorm8x4; return;
+            case MTLPixelFormatR16Snorm:       bpp = 2;  kind = FboReadbackDecode::SNorm16x1; return;
+            case MTLPixelFormatRG16Snorm:      bpp = 4;  kind = FboReadbackDecode::SNorm16x2; return;
+            case MTLPixelFormatRGBA16Snorm:    bpp = 8;  kind = FboReadbackDecode::SNorm16x4; return;
             case MTLPixelFormatRG11B10Float:   bpp = 4;  kind = FboReadbackDecode::PackedRG11B10Float; return;
             case MTLPixelFormatRGB10A2Unorm:   bpp = 4;  kind = FboReadbackDecode::PackedRGB10A2Unorm; return;
             default:                           bpp = 4;  kind = FboReadbackDecode::RawRGBA8; return;
@@ -13824,6 +13837,21 @@ struct GLContext::Impl {
             std::memcpy(&v, src + i * 2u, 2);
             return static_cast<float>(v) / 65535.0f;
         };
+        // Signed normalized components convert with GL 4.6 core equation
+        // 2.2. The bytes written here hold unsigned 8-bit values, so put()
+        // stores a negative component as 0, which is the converted value
+        // for an unsigned normalized destination (core section 18.3.1); a
+        // signed destination does not get its negative range back here.
+        auto s8 = [&](NSUInteger i) {
+            std::int8_t v;
+            std::memcpy(&v, src + i, 1);
+            return std::max(static_cast<float>(v) / 127.0f, -1.0f);
+        };
+        auto s16 = [&](NSUInteger i) {
+            std::int16_t v;
+            std::memcpy(&v, src + i * 2u, 2);
+            return std::max(static_cast<float>(v) / 32767.0f, -1.0f);
+        };
         switch (kind) {
             case FboReadbackDecode::RawRGBA8:
                 std::memcpy(dst, src, 4);
@@ -13843,6 +13871,12 @@ struct GLContext::Impl {
             case FboReadbackDecode::UNorm16x1: put(u16(0), 0.0f, 0.0f, 1.0f); return;
             case FboReadbackDecode::UNorm16x2: put(u16(0), u16(1), 0.0f, 1.0f); return;
             case FboReadbackDecode::UNorm16x4: put(u16(0), u16(1), u16(2), u16(3)); return;
+            case FboReadbackDecode::SNorm8x1: put(s8(0), 0.0f, 0.0f, 1.0f); return;
+            case FboReadbackDecode::SNorm8x2: put(s8(0), s8(1), 0.0f, 1.0f); return;
+            case FboReadbackDecode::SNorm8x4: put(s8(0), s8(1), s8(2), s8(3)); return;
+            case FboReadbackDecode::SNorm16x1: put(s16(0), 0.0f, 0.0f, 1.0f); return;
+            case FboReadbackDecode::SNorm16x2: put(s16(0), s16(1), 0.0f, 1.0f); return;
+            case FboReadbackDecode::SNorm16x4: put(s16(0), s16(1), s16(2), s16(3)); return;
             case FboReadbackDecode::PackedRG11B10Float: {
                 // 11f + 11f + 10f, low bits first. No sign bit; the exponent
                 // bias is 15 as for half-float, and the mantissas are 6/6/5.
