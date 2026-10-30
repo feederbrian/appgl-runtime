@@ -3000,7 +3000,25 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
         static_cast<NSUInteger>(allocationWidth),
         static_cast<NSUInteger>(allocationHeight),
         1u);
-    bool needAlloc = (existing == nil) ||
+    // LATC and the 3DC format keep luminance in the red channel of their
+    // blocks and alpha in green (LATC2, 3DC); the texture's swizzle expands
+    // them to their base formats, (L, L, L, 1) and (L, L, L, A).
+    const MTLTextureSwizzleChannels blockSwizzle =
+        isCompressedLuminanceBlockFormat(internalformat)
+            ? MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed, MTLTextureSwizzleRed,
+                                            MTLTextureSwizzleRed, MTLTextureSwizzleOne)
+            : (isCompressedLuminanceAlphaBlockFormat(internalformat)
+                   ? MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed, MTLTextureSwizzleRed,
+                                                   MTLTextureSwizzleRed, MTLTextureSwizzleGreen)
+                   : MTLTextureSwizzleChannelsMake(MTLTextureSwizzleRed, MTLTextureSwizzleGreen,
+                                                   MTLTextureSwizzleBlue, MTLTextureSwizzleAlpha));
+    const bool blockSwizzleChanged =
+        existing != nil &&
+        (existing.swizzle.red != blockSwizzle.red ||
+         existing.swizzle.green != blockSwizzle.green ||
+         existing.swizzle.blue != blockSwizzle.blue ||
+         existing.swizzle.alpha != blockSwizzle.alpha);
+    bool needAlloc = (existing == nil) || blockSwizzleChanged ||
                      existing.textureType != textureType ||
                      existing.pixelFormat != pf ||
                      existing.width != static_cast<NSUInteger>(allocationWidth) ||
@@ -3020,6 +3038,7 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
         desc.mipmapLevelCount = allocationMipCount;
         desc.usage = MTLTextureUsageShaderRead;
         desc.storageMode = MTLStorageModeShared;
+        desc.swizzle = blockSwizzle;
         id<MTLTexture> newTex = [mtlDevice newTextureWithDescriptor:desc];
         if (newTex == nil) {
             pushError(GL_OUT_OF_MEMORY);

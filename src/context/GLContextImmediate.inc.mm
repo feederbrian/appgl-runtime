@@ -251,6 +251,15 @@ std::uint32_t appglImmediateTextureBaseClass(
             params != nullptr ? params->depthTextureMode : GL_LUMINANCE);
     }
     switch (internalFormat) {
+        // The texture functions of the LUMINANCE and LUMINANCE_ALPHA base
+        // formats apply to LATC1, and to LATC2 and 3DC.
+        case GL_COMPRESSED_LUMINANCE_LATC1_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT:
+            return kAppGLImmediateTextureBaseLuminance;
+        case GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI:
+            return kAppGLImmediateTextureBaseLuminanceAlpha;
         case GL_ALPHA:
         case GL_ALPHA4:
         case GL_ALPHA8:
@@ -444,6 +453,15 @@ std::array<GLfloat, 4> appglImmediateBaseBorderColor(
     const std::array<GLfloat, 4>& border
 ) {
     switch (internalFormat) {
+        // The border colour is taken as a colour of the texture's base format:
+        // LUMINANCE for LATC1, LUMINANCE_ALPHA for LATC2 and 3DC.
+        case GL_COMPRESSED_LUMINANCE_LATC1_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT:
+            return {border[0], border[0], border[0], 1.0f};
+        case GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI:
+            return {border[0], border[0], border[0], border[3]};
         case GL_ALPHA:
         case GL_ALPHA4:
         case GL_ALPHA8:

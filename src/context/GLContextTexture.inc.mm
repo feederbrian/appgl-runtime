@@ -2101,7 +2101,9 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
             || fmt == GL_LUMINANCE_SNORM || fmt == GL_LUMINANCE8_SNORM || fmt == GL_LUMINANCE16_SNORM
             || fmt == GL_LUMINANCE_ALPHA_SNORM || fmt == GL_LUMINANCE8_ALPHA8_SNORM || fmt == GL_LUMINANCE16_ALPHA16_SNORM
             || fmt == GL_INTENSITY_SNORM || fmt == GL_INTENSITY8_SNORM || fmt == GL_INTENSITY16_SNORM
-            || fmt == GL_COMPRESSED_SIGNED_RED_RGTC1 || fmt == GL_COMPRESSED_SIGNED_RG_RGTC2) {
+            || fmt == GL_COMPRESSED_SIGNED_RED_RGTC1 || fmt == GL_COMPRESSED_SIGNED_RG_RGTC2
+            || fmt == GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT
+            || fmt == GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT) {
             return GL_SIGNED_NORMALIZED;
         }
         return GL_UNSIGNED_NORMALIZED;
@@ -2191,6 +2193,11 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                     case GL_LUMINANCE8_ALPHA8_SNORM:
                     case GL_COMPRESSED_LUMINANCE:
                     case GL_COMPRESSED_LUMINANCE_ALPHA:
+                    case GL_COMPRESSED_LUMINANCE_LATC1_EXT:
+                    case GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT:
+                    case GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT:
+                    case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+                    case GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI:
                         return 8;
                     case GL_LUMINANCE4:
                     case GL_LUMINANCE4_ALPHA4:
@@ -2298,6 +2305,9 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                             case GL_LUMINANCE_ALPHA_SNORM:
                             case GL_LUMINANCE8_ALPHA8_SNORM:
                             case GL_COMPRESSED_LUMINANCE_ALPHA:
+                            case GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT:
+                            case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+                            case GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI:
                                 return 8;
                             case GL_SLUMINANCE_ALPHA:
                             case GL_SLUMINANCE8_ALPHA8:
@@ -4909,6 +4919,19 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
         const bool readbackInternalIsInteger =
             Impl::isIntegerInternalFormat(readbackInternalFormat);
         switch (readbackInternalFormat) {
+            // LATC1: (L, 0, 0, 1). LATC2 and 3DC: (L, 0, 0, A).
+            case GL_COMPRESSED_LUMINANCE_LATC1_EXT:
+            case GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT:
+                vals[1] = 0.0;
+                vals[2] = 0.0;
+                vals[3] = 1.0;
+                break;
+            case GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT:
+            case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+            case GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI:
+                vals[1] = 0.0;
+                vals[2] = 0.0;
+                break;
             case GL_ALPHA:
             case GL_ALPHA4:
             case GL_ALPHA8:
@@ -5438,6 +5461,19 @@ static GLsizei getTextureSubImagePixelBytes(GLenum format, GLenum type) {
 static void canonicalizeTextureReadbackRGBA8ForInternalFormat(GLenum internalFormat,
                                                               std::uint8_t rgba[4]) {
     switch (internalFormat) {
+        // LATC1: (L, 0, 0, 1). LATC2 and 3DC: (L, 0, 0, A).
+        case GL_COMPRESSED_LUMINANCE_LATC1_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT:
+            rgba[1] = 0u;
+            rgba[2] = 0u;
+            rgba[3] = 255u;
+            return;
+        case GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI:
+            rgba[1] = 0u;
+            rgba[2] = 0u;
+            return;
         case 1:
         case GL_LUMINANCE:
         case GL_LUMINANCE4:

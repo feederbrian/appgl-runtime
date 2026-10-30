@@ -134,6 +134,22 @@
 #ifndef GL_LUMINANCE_ALPHA16F_ARB
 #define GL_LUMINANCE_ALPHA16F_ARB 0x881F
 #endif
+// EXT_texture_compression_latc and ATI_texture_compression_3dc.
+#ifndef GL_COMPRESSED_LUMINANCE_LATC1_EXT
+#define GL_COMPRESSED_LUMINANCE_LATC1_EXT 0x8C70
+#endif
+#ifndef GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT
+#define GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT 0x8C71
+#endif
+#ifndef GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT
+#define GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT 0x8C72
+#endif
+#ifndef GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT
+#define GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT 0x8C73
+#endif
+#ifndef GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI
+#define GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI 0x8837
+#endif
 
 // Phase 8X Group 4d follow-up⁶ — fixed-function pname aliases. These are
 // compat-profile scalar queries (GL 1.x–2.x era) that have been removed
@@ -757,6 +773,19 @@ void GLCapabilities::initializeFormatTable(void* rawMetalDevice) {
         add(GL_COMPRESSED_SIGNED_RED_RGTC1, MTLPixelFormatBC4_RSnorm, false, true, false, false, true);
         add(GL_COMPRESSED_RG_RGTC2, MTLPixelFormatBC5_RGUnorm, false, true, false, false, true);
         add(GL_COMPRESSED_SIGNED_RG_RGTC2, MTLPixelFormatBC5_RGSnorm, false, true, false, false, true);
+
+        // LATC (EXT_texture_compression_latc) and the LUMINANCE_ALPHA 3DC
+        // format (ATI_texture_compression_3dc) have the RGTC blocks: LATC1 one
+        // BC4 block of luminance, LATC2 and 3DC a BC5 block, luminance in red
+        // and alpha in green. Luminance base formats exist only in the
+        // compatibility profile.
+        if (appglCompatProfileEnabled()) {
+            add(GL_COMPRESSED_LUMINANCE_LATC1_EXT, MTLPixelFormatBC4_RUnorm, false, true, false, false, true);
+            add(GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT, MTLPixelFormatBC4_RSnorm, false, true, false, false, true);
+            add(GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT, MTLPixelFormatBC5_RGUnorm, false, true, false, false, true);
+            add(GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT, MTLPixelFormatBC5_RGSnorm, false, true, false, false, true);
+            add(GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI, MTLPixelFormatBC5_RGUnorm, false, true, false, false, true);
+        }
 
         // S3TC / DXT (BC1/BC2/BC3), exposed only when the device reports
         // BC texture compression support.

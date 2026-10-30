@@ -79,6 +79,9 @@ CompressedBlockInfo compressedBlockInfoForInternalFormat(GLenum internalFormat) 
         case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT:
         case GL_COMPRESSED_RED_RGTC1:
         case GL_COMPRESSED_SIGNED_RED_RGTC1:
+        // LATC1: one RGTC1 block of luminance.
+        case GL_COMPRESSED_LUMINANCE_LATC1_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT:
             return {4, 4, 1, 8};
         case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
         case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
@@ -86,6 +89,10 @@ CompressedBlockInfo compressedBlockInfoForInternalFormat(GLenum internalFormat) 
         case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT:
         case GL_COMPRESSED_RG_RGTC2:
         case GL_COMPRESSED_SIGNED_RG_RGTC2:
+        // LATC2 and 3DC: two RGTC1 blocks, luminance then alpha.
+        case GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI:
         case GL_COMPRESSED_RGBA_BPTC_UNORM:
         case GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM:
         case GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT:

@@ -438,6 +438,37 @@ static void APIENTRY glGetTexImage(GLenum target, GLint level, GLenum format, GL
     context->getTextureImage(texName, level, format, type, 0, pixels, target);
 }
 
+// EXT_texture_compression_latc and ATI_texture_compression_3dc: compressed
+// luminance formats of the compatibility profile, with the RGTC blocks.
+#ifndef GL_COMPRESSED_LUMINANCE_LATC1_EXT
+#define GL_COMPRESSED_LUMINANCE_LATC1_EXT 0x8C70
+#endif
+#ifndef GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT
+#define GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT 0x8C71
+#endif
+#ifndef GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT
+#define GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT 0x8C72
+#endif
+#ifndef GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT
+#define GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT 0x8C73
+#endif
+#ifndef GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI
+#define GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI 0x8837
+#endif
+namespace {
+// LATC1 has the LUMINANCE base format; LATC2 and the 3DC format the
+// LUMINANCE_ALPHA base format.
+bool isLuminanceBlockCompressedFormat(GLenum internalFormat) {
+    return internalFormat == GL_COMPRESSED_LUMINANCE_LATC1_EXT ||
+           internalFormat == GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT;
+}
+bool isLuminanceAlphaBlockCompressedFormat(GLenum internalFormat) {
+    return internalFormat == GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT ||
+           internalFormat == GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT ||
+           internalFormat == GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI;
+}
+}  // namespace
+
 static void APIENTRY glGetTexLevelParameterfv(GLenum target, GLint level, GLenum pname, GLfloat *params) {
     // Route through the integer path and convert
     GLint intVal = 0;
@@ -627,6 +658,11 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
                     case GL_LUMINANCE8_ALPHA8_SNORM:
                     case GL_COMPRESSED_LUMINANCE:
                     case GL_COMPRESSED_LUMINANCE_ALPHA:
+                    case GL_COMPRESSED_LUMINANCE_LATC1_EXT:
+                    case GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT:
+                    case GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT:
+                    case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+                    case GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI:
                         return 8;
                     case GL_LUMINANCE4:
                     case GL_LUMINANCE4_ALPHA4:
@@ -729,6 +765,9 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
                             case GL_LUMINANCE_ALPHA_SNORM:
                             case GL_LUMINANCE8_ALPHA8_SNORM:
                             case GL_COMPRESSED_LUMINANCE_ALPHA:
+                            case GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT:
+                            case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+                            case GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI:
                                 return 8;
                             case GL_SLUMINANCE_ALPHA:
                             case GL_SLUMINANCE8_ALPHA8:
@@ -949,6 +988,11 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
                 *params = GL_NONE;
                 break;
             }
+            // The signed LATC2 format: its one sized component here is alpha.
+            if (fmt == GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT) {
+                *params = GL_SIGNED_NORMALIZED;
+                break;
+            }
             int nChannels = 4;
             if (match({GL_R8, GL_R8_SNORM, GL_R16, GL_R16_SNORM, GL_R16F, GL_R32F,
                        GL_R8I, GL_R8UI, GL_R16I, GL_R16UI, GL_R32I, GL_R32UI,
@@ -1023,6 +1067,11 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
                 break;
             }
             const GLenum fmt = desc.internalFormat;
+            if (fmt == GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT ||
+                fmt == GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT) {
+                *params = GL_SIGNED_NORMALIZED;
+                break;
+            }
             if (fmt == GL_R32F || fmt == GL_RG32F || fmt == GL_RGB32F || fmt == GL_RGBA32F
                 || fmt == GL_R16F || fmt == GL_RG16F || fmt == GL_RGB16F || fmt == GL_RGBA16F
                 || fmt == GL_R11F_G11F_B10F || fmt == GL_RGB9_E5
@@ -1213,6 +1262,14 @@ static void APIENTRY glCompressedTexImage3D(GLenum target, GLint level, GLenum i
     (void)border;
     auto* ctx = currentContextOrNull();
     if (ctx == nullptr) return;
+    // EXT_texture_compression_latc: LATC images are two-dimensional, and
+    // CompressedTexImage3D refuses the LATC formats with INVALID_ENUM; the
+    // 3DC format has the same blocks and the same rule.
+    if (isLuminanceBlockCompressedFormat(internalformat) ||
+        isLuminanceAlphaBlockCompressedFormat(internalformat)) {
+        ctx->pushError(GL_INVALID_ENUM);
+        return;
+    }
     if (level >= 0 && width > 0 && height > 0 && depth > 0) {
         if (ctx->compressedTexImage(target, level, internalformat,
                                     width, height, depth,
@@ -1243,6 +1300,20 @@ static void APIENTRY glCompressedTexImage2D(GLenum target, GLint level, GLenum i
     (void)border;
     auto* ctx = currentContextOrNull();
     if (ctx == nullptr) return;
+    // The LATC formats and the 3DC format are compatibility-profile enums;
+    // with them a non-zero border is INVALID_OPERATION
+    // (EXT_texture_compression_latc).
+    if (isLuminanceBlockCompressedFormat(internalformat) ||
+        isLuminanceAlphaBlockCompressedFormat(internalformat)) {
+        if (!appglCompatProfileEnabled()) {
+            ctx->pushError(GL_INVALID_ENUM);
+            return;
+        }
+        if (border != 0) {
+            ctx->pushError(GL_INVALID_OPERATION);
+            return;
+        }
+    }
     // Sprint 17 Day 7+ Bank-Group-E: actual compressed-texture upload
     // for native Metal compressed formats. The
     // `compressedTexImage` helper allocates a Metal texture with the
@@ -1277,6 +1348,15 @@ static void APIENTRY glCompressedTexImage2D(GLenum target, GLint level, GLenum i
 }
 
 static void APIENTRY glCompressedTexImage1D(GLenum target, GLint level, GLenum internalformat, GLsizei width, GLint border, GLsizei imageSize, const void *data) {
+    // EXT_texture_compression_latc: CompressedTexImage1D refuses the LATC
+    // formats (and the 3DC format, the same blocks) with INVALID_ENUM.
+    if (isLuminanceBlockCompressedFormat(internalformat) ||
+        isLuminanceAlphaBlockCompressedFormat(internalformat)) {
+        if (auto* ctx = currentContextOrNull()) {
+            ctx->pushError(GL_INVALID_ENUM);
+        }
+        return;
+    }
     (void)target;
     (void)level;
     (void)internalformat;
@@ -1320,6 +1400,12 @@ static GLuint compressedBoundTexture(appgl::GLContext* ctx, GLenum target) {
 static void APIENTRY glCompressedTexSubImage3D(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLsizei imageSize, const void *data) {
     auto* ctx = currentContextOrNull();
     if (ctx == nullptr) return;
+    // EXT_texture_compression_latc: INVALID_ENUM for an LATC (or 3DC) format.
+    if (isLuminanceBlockCompressedFormat(format) ||
+        isLuminanceAlphaBlockCompressedFormat(format)) {
+        ctx->pushError(GL_INVALID_ENUM);
+        return;
+    }
     const GLuint texture = compressedBoundTexture(ctx, target);
     if (texture == 0) {
         ctx->pushError(GL_INVALID_OPERATION);
@@ -1346,6 +1432,12 @@ static void APIENTRY glCompressedTexSubImage2D(GLenum target, GLint level, GLint
 static void APIENTRY glCompressedTexSubImage1D(GLenum target, GLint level, GLint xoffset, GLsizei width, GLenum format, GLsizei imageSize, const void *data) {
     auto* ctx = currentContextOrNull();
     if (ctx == nullptr) return;
+    // EXT_texture_compression_latc: INVALID_ENUM for an LATC (or 3DC) format.
+    if (isLuminanceBlockCompressedFormat(format) ||
+        isLuminanceAlphaBlockCompressedFormat(format)) {
+        ctx->pushError(GL_INVALID_ENUM);
+        return;
+    }
     const GLuint texture = compressedBoundTexture(ctx, target);
     if (texture == 0) {
         ctx->pushError(GL_INVALID_OPERATION);

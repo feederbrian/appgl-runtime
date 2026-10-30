@@ -1172,11 +1172,36 @@ bool isValidTargetForGetTexParameter(GLenum target) {
     }
 }
 
+// EXT_texture_compression_latc and ATI_texture_compression_3dc.
+#ifndef GL_COMPRESSED_LUMINANCE_LATC1_EXT
+#define GL_COMPRESSED_LUMINANCE_LATC1_EXT 0x8C70
+#endif
+#ifndef GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT
+#define GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT 0x8C71
+#endif
+#ifndef GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT
+#define GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT 0x8C72
+#endif
+#ifndef GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT
+#define GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT 0x8C73
+#endif
+#ifndef GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI
+#define GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI 0x8837
+#endif
+
 bool isValidLegacyUploadInternalFormat(GLenum internalFormat) {
     // Accept all sized internal formats that GL 4.6 allows for glTexImage*.
     // The legacy validator previously restricted this to 8-bit unorm only;
     // widened now so CTS format/type coverage tests can reach the upload path.
     switch (internalFormat) {
+        // The LATC formats and the LUMINANCE_ALPHA 3DC format are compressed
+        // luminance formats, which exist only in the compatibility profile.
+        case GL_COMPRESSED_LUMINANCE_LATC1_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT:
+        case GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI:
+            return appglCompatProfileEnabled();
         // Legacy component-count internal formats accepted by
         // compatibility-profile TexImage entry points.
         case 1:

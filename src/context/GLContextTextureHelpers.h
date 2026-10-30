@@ -6,6 +6,24 @@
 
 #include <cstddef>
 
+// EXT_texture_compression_latc and ATI_texture_compression_3dc: compressed
+// luminance formats of the compatibility profile.
+#ifndef GL_COMPRESSED_LUMINANCE_LATC1_EXT
+#define GL_COMPRESSED_LUMINANCE_LATC1_EXT 0x8C70
+#endif
+#ifndef GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT
+#define GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT 0x8C71
+#endif
+#ifndef GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT
+#define GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT 0x8C72
+#endif
+#ifndef GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT
+#define GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT 0x8C73
+#endif
+#ifndef GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI
+#define GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI 0x8837
+#endif
+
 // Compat-profile upload-format enums removed from the core glcorearb.h
 // surface in GL 3.2. AppGL still accepts them as upload aliases via
 // componentCountForFormat + buildRGBA8Upload; defining them here with
@@ -159,6 +177,19 @@ enum class TextureViewClass {
     BptcUnorm,
     BptcFloat,
 };
+
+// The compressed luminance formats. LATC1 has the LUMINANCE base format;
+// LATC2 and the 3DC format have the LUMINANCE_ALPHA base format. Their blocks
+// are those of RGTC: luminance in the first (red) block, alpha in the second.
+inline bool isCompressedLuminanceBlockFormat(GLenum internalFormat) {
+    return internalFormat == GL_COMPRESSED_LUMINANCE_LATC1_EXT ||
+           internalFormat == GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT;
+}
+inline bool isCompressedLuminanceAlphaBlockFormat(GLenum internalFormat) {
+    return internalFormat == GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT ||
+           internalFormat == GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT ||
+           internalFormat == GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI;
+}
 
 bool isDepthFormat(GLenum internalFormat);
 bool isStencilFormat(GLenum internalFormat);

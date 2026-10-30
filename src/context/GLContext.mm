@@ -7399,6 +7399,12 @@ bool isLegacyCompatTextureInternalFormat(GLenum internalFormat) {
         case GL_LUMINANCE_ALPHA16UI_EXT:
         case GL_LUMINANCE_ALPHA32I_EXT:
         case GL_LUMINANCE_ALPHA32UI_EXT:
+        // The compressed luminance formats (LATC, 3DC).
+        case GL_COMPRESSED_LUMINANCE_LATC1_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT:
+        case GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI:
         case GL_COMPRESSED_ALPHA:
         case GL_COMPRESSED_LUMINANCE:
         case GL_COMPRESSED_LUMINANCE_ALPHA:
@@ -7418,6 +7424,14 @@ bool isLegacyCompatTextureFormatCombo(GLenum internalFormat, GLenum format) {
 
 std::size_t compatTextureInternalBaseComponentCount(GLenum internalFormat) {
     switch (internalFormat) {
+        // LATC1: LUMINANCE. LATC2 and 3DC: LUMINANCE_ALPHA.
+        case GL_COMPRESSED_LUMINANCE_LATC1_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT:
+            return 1;
+        case GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI:
+            return 2;
         case 1:
         case GL_RED:
         case GL_RED_INTEGER:
@@ -13158,6 +13172,13 @@ struct GLContext::Impl {
 
     static CompatUploadBase compatUploadBaseForInternalFormat(GLenum internalFormat) {
         switch (internalFormat) {
+            case GL_COMPRESSED_LUMINANCE_LATC1_EXT:
+            case GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT:
+                return CompatUploadBase::Luminance;
+            case GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT:
+            case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+            case GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI:
+                return CompatUploadBase::LuminanceAlpha;
             case 1:
                 return CompatUploadBase::Luminance;
             case 2:
@@ -61687,6 +61708,20 @@ static std::uint8_t quantizeSimpleTextureReadbackUNorm(std::uint8_t value,
 static void canonicalizeSimpleTextureReadbackRGBA8(GLenum internalFormat,
                                                    std::uint8_t rgba[4]) {
     switch (internalFormat) {
+        // A LUMINANCE image reads back as (L, 0, 0, 1) and a LUMINANCE_ALPHA
+        // image as (L, 0, 0, A): LATC1, and LATC2 and 3DC.
+        case GL_COMPRESSED_LUMINANCE_LATC1_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT:
+            rgba[1] = 0u;
+            rgba[2] = 0u;
+            rgba[3] = 255u;
+            return;
+        case GL_COMPRESSED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+        case GL_COMPRESSED_LUMINANCE_ALPHA_3DC_ATI:
+            rgba[1] = 0u;
+            rgba[2] = 0u;
+            return;
         case GL_RGB5_A1:
             rgba[0] = quantizeSimpleTextureReadbackUNorm(rgba[0], 5);
             rgba[1] = quantizeSimpleTextureReadbackUNorm(rgba[1], 5);
