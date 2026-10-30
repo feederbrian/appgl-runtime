@@ -27837,6 +27837,25 @@ struct GLContext::Impl {
             colorWriteMask[2] == GL_FALSE || colorWriteMask[3] == GL_FALSE) {
             return false;
         }
+        // So is a clear through a texture view whose internal format is not
+        // the storage's: the integers are written in the view's format
+        // (GL 4.6 core section 8.18), not stamped into the storage's copy.
+        if (attachment.kind == GLFramebufferAttachment::Kind::Texture) {
+            const ResolvedTextureAttachment resolved =
+                resolveTextureAttachmentStorage(attachment);
+            if (resolved.valid && resolved.throughView &&
+                resolved.storageTexture != nullptr &&
+                resolved.attachedTexture != nullptr) {
+                const auto storageLevel =
+                    resolved.storageTexture->levels.find(resolved.level);
+                if (storageLevel != resolved.storageTexture->levels.end() &&
+                    resolved.attachedTexture->desc.internalFormat != 0 &&
+                    resolved.attachedTexture->desc.internalFormat !=
+                        storageLevel->second.desc.internalFormat) {
+                    return false;
+                }
+            }
+        }
         auto rgbIntegerFormatUsesRgbaNativeStorage =
             [](GLenum internalFormat, std::size_t nativeBpp) -> bool {
             switch (internalFormat) {
@@ -28931,6 +28950,34 @@ struct GLContext::Impl {
             // A mask that leaves a component out is drawn: the texels in
             // the box keep the components the mask leaves out.
             bool drawTextureClear = !fullColorMask;
+            // So is a clear through a texture view whose internal format is
+            // not the format of the storage: the view's format interprets
+            // the shared texels (GL 4.6 core section 8.18), and the draw
+            // into the view's own Metal texture, whose pixel format is the
+            // view's, converts the value with it. The CPU clear below
+            // encodes the value with the storage's format. A view whose
+            // format differs from the storage's only in the colour
+            // encoding, an sRGB format and its linear counterpart laid out
+            // alike, keeps the CPU clear: it stores the bytes the view's
+            // encoding and FRAMEBUFFER_SRGB give (GL 4.6 core sections
+            // 9.2.3 and 17.3.7) in every copy of the level, and a draw
+            // would leave the copies of an sRGB storage out of date for a
+            // later CPU write of part of the level.
+            const MTLPixelFormat clearViewPixelFormat =
+                metalRenderbufferFormat(clearInternalFormat);
+            const MTLPixelFormat clearStoragePixelFormat =
+                metalRenderbufferFormat(image.desc.internalFormat);
+            const bool viewDiffersOnlyInColorEncoding =
+                clearViewPixelFormat != MTLPixelFormatInvalid &&
+                clearStoragePixelFormat != MTLPixelFormatInvalid &&
+                (linearCounterpartForSRGBFormat(clearViewPixelFormat) ==
+                     clearStoragePixelFormat ||
+                 linearCounterpartForSRGBFormat(clearStoragePixelFormat) ==
+                     clearViewPixelFormat);
+            if (resolved.throughView && !textureViewFormatMatchesStorage &&
+                !isMSColorTexture && !viewDiffersOnlyInColorEncoding) {
+                drawTextureClear = true;
+            }
             if (drawTextureClear &&
                 drawTextureAttachmentColorClear(
                     resolved, firstLayer, lastLayer,
