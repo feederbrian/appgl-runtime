@@ -17728,9 +17728,11 @@ struct GLContext::Impl {
         // collapses to [0, 1000], which is still effectively unbounded.
         descriptor.lodMinClamp = std::max(0.0f, object.params.minLod);
         descriptor.lodMaxClamp = std::max(descriptor.lodMinClamp, object.params.maxLod);
-        if (@available(macOS 26.0, *)) {
-            descriptor.lodBias = object.params.lodBias;
-        }
+        // The GL LOD bias is not given to the Metal sampler. Metal applies a
+        // descriptor's lodBias only on GPUs of the Apple10 family, and the
+        // shaders the runtime generates add the bias (GL 4.6 section 8.14.1)
+        // to the lookups they rewrite, so on those GPUs a lookup would take
+        // it twice.
         descriptor.compareFunction = object.params.compareMode == GL_COMPARE_REF_TO_TEXTURE
             ? metalCompareFunction(object.params.compareFunc)
             : MTLCompareFunctionNever;
@@ -17843,9 +17845,8 @@ struct GLContext::Impl {
         // collapses to [0, 1000], which is still effectively unbounded.
         descriptor.lodMinClamp = std::max(0.0f, object.params.minLod);
         descriptor.lodMaxClamp = std::max(descriptor.lodMinClamp, object.params.maxLod);
-        if (@available(macOS 26.0, *)) {
-            descriptor.lodBias = object.params.lodBias;
-        }
+        // The GL LOD bias is not given to the Metal sampler (see
+        // rebuildSamplerState).
         descriptor.compareFunction = object.params.compareMode == GL_COMPARE_REF_TO_TEXTURE
             ? metalCompareFunction(object.params.compareFunc)
             : MTLCompareFunctionNever;
@@ -17978,9 +17979,6 @@ struct GLContext::Impl {
             }
             descriptor.lodMinClamp = 0.0f;
             descriptor.lodMaxClamp = 0.25f;
-            if (@available(macOS 26.0, *)) {
-                descriptor.lodBias = 0.0f;
-            }
             descriptor.compareFunction = MTLCompareFunctionNever;
         }
         // Step 7-3: argument-buffer compatibility (see
