@@ -36,13 +36,49 @@
 #include <cstdint>
 #include <vector>
 
+// EXT_texture_sRGB's S3TC formats (with EXT_texture_compression_s3tc).
+#ifndef GL_COMPRESSED_SRGB_S3TC_DXT1_EXT
+#define GL_COMPRESSED_SRGB_S3TC_DXT1_EXT 0x8C4C
+#endif
+#ifndef GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT 0x8C4D
+#endif
+#ifndef GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT 0x8C4E
+#endif
+#ifndef GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT 0x8C4F
+#endif
+
 namespace appgl {
 namespace s3tc {
+
+// EXT_texture_sRGB: an sRGB S3TC format stores exactly the blocks of its
+// linear sibling and decodes them the same way (issue 10); only the decoded
+// colour is read as sRGB. Every block rule below is the linear format's.
+inline GLenum linearFormat(GLenum internalFormat) {
+    switch (internalFormat) {
+        case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
+            return GL_COMPRESSED_RGB_S3TC_DXT1_EXT;
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT:
+            return GL_COMPRESSED_RGBA_S3TC_DXT1_EXT;
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT:
+            return GL_COMPRESSED_RGBA_S3TC_DXT3_EXT;
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT:
+            return GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
+        default:
+            return internalFormat;
+    }
+}
+
+inline bool isSRGBFormat(GLenum internalFormat) {
+    return linearFormat(internalFormat) != internalFormat;
+}
 
 // The four S3TC internal formats this encoder handles. Anything else returns
 // false from encodeImage and the caller keeps its existing behaviour.
 inline bool isEncodableFormat(GLenum internalFormat) {
-    switch (internalFormat) {
+    switch (linearFormat(internalFormat)) {
         case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
         case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
         case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
@@ -54,7 +90,7 @@ inline bool isEncodableFormat(GLenum internalFormat) {
 }
 
 inline std::size_t blockBytesForFormat(GLenum internalFormat) {
-    switch (internalFormat) {
+    switch (linearFormat(internalFormat)) {
         case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
         case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
             return 8u;
@@ -265,10 +301,11 @@ inline bool encodeImage(GLenum internalFormat,
     if (blockBytes == 0u) return false;
 
     const bool dxt1 = blockBytes == 8u;
-    const bool dxt3 = internalFormat == GL_COMPRESSED_RGBA_S3TC_DXT3_EXT;
-    const bool dxt5 = internalFormat == GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
+    const GLenum blockFormat = linearFormat(internalFormat);
+    const bool dxt3 = blockFormat == GL_COMPRESSED_RGBA_S3TC_DXT3_EXT;
+    const bool dxt5 = blockFormat == GL_COMPRESSED_RGBA_S3TC_DXT5_EXT;
     const bool alphaCapableDXT1 =
-        internalFormat == GL_COMPRESSED_RGBA_S3TC_DXT1_EXT;
+        blockFormat == GL_COMPRESSED_RGBA_S3TC_DXT1_EXT;
 
     const std::size_t blocksX = (width + 3u) / 4u;
     const std::size_t blocksY = (height + 3u) / 4u;
@@ -355,7 +392,7 @@ inline bool encodeImage(GLenum internalFormat,
 inline void applyDXT1PunchThrough(GLenum internalFormat,
                                   std::uint8_t* rgba8,
                                   std::size_t texelCount) {
-    if (internalFormat != GL_COMPRESSED_RGBA_S3TC_DXT1_EXT) return;
+    if (linearFormat(internalFormat) != GL_COMPRESSED_RGBA_S3TC_DXT1_EXT) return;
     if (rgba8 == nullptr) return;
     for (std::size_t i = 0; i < texelCount; ++i) {
         std::uint8_t* t = rgba8 + i * 4u;

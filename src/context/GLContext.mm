@@ -6778,6 +6778,16 @@ MTLPixelFormat metalRenderbufferFormat(GLenum internalFormat) {
         case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT: return MTLPixelFormatBC1_RGBA;
         case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT: return MTLPixelFormatBC2_RGBA;
         case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT: return MTLPixelFormatBC3_RGBA;
+        // A glTexImage* level of an sRGB S3TC format samples, as its linear
+        // sibling does, the uncompressed image its blocks were encoded from,
+        // here in the 8-bit sRGB pixel format so that sampling decodes it
+        // (EXT_texture_sRGB). A glCompressedTexImage* image samples its
+        // blocks in the BC sRGB format of the format table.
+        case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT:
+            return MTLPixelFormatRGBA8Unorm_sRGB;
         case GL_COMPRESSED_RGBA_ASTC_4x4_KHR:  return MTLPixelFormatASTC_4x4_LDR;
         case GL_COMPRESSED_RGBA_ASTC_5x4_KHR:  return MTLPixelFormatASTC_5x4_LDR;
         case GL_COMPRESSED_RGBA_ASTC_5x5_KHR:  return MTLPixelFormatASTC_5x5_LDR;
@@ -6976,6 +6986,19 @@ static int metalIntegerColorComponentCount(MTLPixelFormat format) {
 }
 
 bool isSupportedRenderbufferFormat(GLenum internalFormat) {
+    // A renderbuffer takes a color-, depth- or stencil-renderable format
+    // (GL 4.6 section 9.2.4); a block-compressed format is none of them.
+    // The mapping above gives the sRGB S3TC formats the uncompressed sRGB
+    // storage their textures sample, not a renderbuffer format.
+    switch (internalFormat) {
+        case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT:
+            return false;
+        default:
+            break;
+    }
     if (metalRenderbufferFormat(internalFormat) != MTLPixelFormatInvalid) {
         return true;
     }
@@ -7379,6 +7402,7 @@ std::size_t compatTextureInternalBaseComponentCount(GLenum internalFormat) {
             case GL_COMPRESSED_RGB:
             case GL_COMPRESSED_SRGB:
             case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
+            case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
                 return 3;
         case 4:
         default:
@@ -7431,6 +7455,7 @@ bool isRGBFamilyWithoutAlpha(GLenum internalFormat) {
         case GL_COMPRESSED_RGB:
         case GL_COMPRESSED_SRGB:
         case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
             return true;
         default:
             return false;
@@ -12994,6 +13019,7 @@ struct GLContext::Impl {
             case GL_COMPRESSED_RGB:
             case GL_COMPRESSED_SRGB:
             case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
+            case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
                 return CompatUploadBase::Rgb;
             case GL_ALPHA:
             case GL_ALPHA4:

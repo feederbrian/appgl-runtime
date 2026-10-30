@@ -137,6 +137,19 @@
 #ifndef GL_SLUMINANCE8_ALPHA8
 #define GL_SLUMINANCE8_ALPHA8 0x8C45
 #endif
+// EXT_texture_sRGB's S3TC formats (with EXT_texture_compression_s3tc).
+#ifndef GL_COMPRESSED_SRGB_S3TC_DXT1_EXT
+#define GL_COMPRESSED_SRGB_S3TC_DXT1_EXT 0x8C4C
+#endif
+#ifndef GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT 0x8C4D
+#endif
+#ifndef GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT 0x8C4E
+#endif
+#ifndef GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT 0x8C4F
+#endif
 #ifndef GL_ALPHA32F_ARB
 #define GL_ALPHA32F_ARB 0x8816
 #endif
@@ -814,7 +827,8 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
                     return channel < 2 ? 8 : 0;
                 }
                 if (match({GL_RGB8, GL_RGB8_SNORM, GL_RGB_SNORM, GL_RGB8I, GL_RGB8UI, GL_SRGB, GL_SRGB8, GL_RGB,
-                           GL_COMPRESSED_RGB, GL_COMPRESSED_RGB_S3TC_DXT1_EXT})) {
+                           GL_COMPRESSED_RGB, GL_COMPRESSED_RGB_S3TC_DXT1_EXT,
+                           GL_COMPRESSED_SRGB_S3TC_DXT1_EXT})) {
                     return (channel < 3) ? 8 : 0;
                 }
                 if (match({GL_RGB16, GL_RGB16_SNORM, GL_RGB16I, GL_RGB16UI, GL_RGB16F})) {
@@ -827,7 +841,10 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
                            GL_SRGB8_ALPHA8, GL_SRGB_ALPHA, GL_RGBA,
                            GL_COMPRESSED_RGBA, GL_COMPRESSED_RGBA_S3TC_DXT1_EXT,
                            GL_COMPRESSED_RGBA_S3TC_DXT3_EXT,
-                           GL_COMPRESSED_RGBA_S3TC_DXT5_EXT})) {
+                           GL_COMPRESSED_RGBA_S3TC_DXT5_EXT,
+                           GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT,
+                           GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT,
+                           GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT})) {
                     return 8;
                 }
                 if (match({GL_RGBA16, GL_RGBA16_SNORM, GL_RGBA16I, GL_RGBA16UI, GL_RGBA16F})) {

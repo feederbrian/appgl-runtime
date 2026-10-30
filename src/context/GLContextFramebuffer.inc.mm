@@ -989,6 +989,7 @@ static GLint framebufferAttachmentColorChannelSize(GLenum fmt, int channel) {
         case GL_SRGB8:
         case GL_COMPRESSED_RGB:
         case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
             return channelIn(3) ? 8 : 0;
         case GL_RGB16:
         case GL_RGB16_SNORM:
@@ -1011,6 +1012,9 @@ static GLint framebufferAttachmentColorChannelSize(GLenum fmt, int channel) {
         case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
         case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
         case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT:
             return channelIn(4) ? 8 : 0;
         case GL_RGBA16:
         case GL_RGBA16_SNORM:

@@ -2392,7 +2392,8 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                 }
                 // R+G+B formats.
                 if (match({GL_RGB8, GL_RGB8_SNORM, GL_RGB_SNORM, GL_RGB8I, GL_RGB8UI, GL_SRGB, GL_SRGB8, GL_RGB,
-                           GL_COMPRESSED_RGB, GL_COMPRESSED_RGB_S3TC_DXT1_EXT})) {
+                           GL_COMPRESSED_RGB, GL_COMPRESSED_RGB_S3TC_DXT1_EXT,
+                           GL_COMPRESSED_SRGB_S3TC_DXT1_EXT})) {
                     return (channel < 3) ? 8 : 0;
                 }
                 if (match({GL_RGB16, GL_RGB16_SNORM, GL_RGB16I, GL_RGB16UI, GL_RGB16F})) {
@@ -2406,7 +2407,10 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                            GL_SRGB8_ALPHA8, GL_SRGB_ALPHA, GL_RGBA,
                            GL_COMPRESSED_RGBA, GL_COMPRESSED_RGBA_S3TC_DXT1_EXT,
                            GL_COMPRESSED_RGBA_S3TC_DXT3_EXT,
-                           GL_COMPRESSED_RGBA_S3TC_DXT5_EXT})) {
+                           GL_COMPRESSED_RGBA_S3TC_DXT5_EXT,
+                           GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT,
+                           GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT,
+                           GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT})) {
                     return 8;
                 }
                 if (match({GL_RGBA16, GL_RGBA16_SNORM, GL_RGBA16I, GL_RGBA16UI, GL_RGBA16F})) {
@@ -2802,7 +2806,7 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
         return nullptr;
     };
     const auto isDecompressibleS3TCInternalFormat = [](GLenum internalFormat) -> bool {
-        switch (internalFormat) {
+        switch (appgl::s3tc::linearFormat(internalFormat)) {
             case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
             case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
             case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
@@ -2840,6 +2844,10 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
                 image.compressedData.empty()) {
                 return false;
             }
+            // An sRGB S3TC level holds its linear sibling's blocks; the
+            // stored (sRGB-encoded) values are returned without conversion.
+            const GLenum s3tcFormat =
+                appgl::s3tc::linearFormat(image.desc.internalFormat);
             const CompressedBlockInfo block =
                 compressedBlockInfoForInternalFormat(image.desc.internalFormat);
             if (block.width != 4u || block.height != 4u ||
@@ -2983,11 +2991,11 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
                         for (std::size_t i = 0; i < 16u; ++i) {
                             alphas[i] = 255u;
                         }
-                        if (image.desc.internalFormat ==
+                        if (s3tcFormat ==
                             GL_COMPRESSED_RGBA_S3TC_DXT3_EXT) {
                             decodeExplicitAlphaDXT3(blockBytes, alphas);
                             colorBlock = blockBytes + 8u;
-                        } else if (image.desc.internalFormat ==
+                        } else if (s3tcFormat ==
                                    GL_COMPRESSED_RGBA_S3TC_DXT5_EXT) {
                             decodeInterpolatedAlphaDXT5(blockBytes, alphas);
                             colorBlock = blockBytes + 8u;
@@ -2995,7 +3003,7 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
 
                         std::uint8_t colors[4][4] = {};
                         buildColorTable(
-                            colorBlock, image.desc.internalFormat, colors);
+                            colorBlock, s3tcFormat, colors);
                         const std::uint32_t colorBits =
                             static_cast<std::uint32_t>(colorBlock[4]) |
                             (static_cast<std::uint32_t>(colorBlock[5]) << 8u) |
@@ -3022,9 +3030,9 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
                                 dst[1] = colors[colorIndex][1];
                                 dst[2] = colors[colorIndex][2];
                                 dst[3] =
-                                    (image.desc.internalFormat ==
+                                    (s3tcFormat ==
                                          GL_COMPRESSED_RGBA_S3TC_DXT3_EXT ||
-                                     image.desc.internalFormat ==
+                                     s3tcFormat ==
                                          GL_COMPRESSED_RGBA_S3TC_DXT5_EXT)
                                     ? alphas[localIndex]
                                     : colors[colorIndex][3];
@@ -3375,7 +3383,7 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
             if (textureTarget != GL_TEXTURE_RECTANGLE) {
                 return false;
             }
-            switch (internalFormat) {
+            switch (appgl::s3tc::linearFormat(internalFormat)) {
                 case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
                 case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
                 case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
@@ -5512,6 +5520,7 @@ static void canonicalizeTextureReadbackRGBA8ForInternalFormat(GLenum internalFor
         case GL_COMPRESSED_RGB:
         case GL_COMPRESSED_SRGB:
         case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
             rgba[3] = 255u;
             break;
         case GL_ALPHA:

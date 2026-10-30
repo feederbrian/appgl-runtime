@@ -75,11 +75,15 @@ CompressedBlockInfo compressedBlockInfoForInternalFormat(GLenum internalFormat) 
     switch (internalFormat) {
         case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
         case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT:
         case GL_COMPRESSED_RED_RGTC1:
         case GL_COMPRESSED_SIGNED_RED_RGTC1:
             return {4, 4, 1, 8};
         case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
         case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT:
+        case GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT:
         case GL_COMPRESSED_RG_RGTC2:
         case GL_COMPRESSED_SIGNED_RG_RGTC2:
         case GL_COMPRESSED_RGBA_BPTC_UNORM:
@@ -159,6 +163,10 @@ bool isSRGBTextureFormat(GLenum internalFormat) {
            internalFormat == GL_COMPRESSED_SRGB_ALPHA ||
            internalFormat == GL_COMPRESSED_SLUMINANCE ||
            internalFormat == GL_COMPRESSED_SLUMINANCE_ALPHA ||
+           internalFormat == GL_COMPRESSED_SRGB_S3TC_DXT1_EXT ||
+           internalFormat == GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT ||
+           internalFormat == GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT ||
+           internalFormat == GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT ||
            internalFormat == GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR ||
            internalFormat == GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x4_KHR ||
            internalFormat == GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x5_KHR ||

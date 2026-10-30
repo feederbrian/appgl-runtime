@@ -914,6 +914,16 @@ bool GLContext::texImage(
         format, type, resolvedPixels, image.nativeData, image.nativeBpp,
         normalizeCompatUpload,
         ignoreUnpackSkipImages);
+    // An sRGB S3TC level samples the RGBA8 image its blocks were encoded
+    // from (after the DXT1 punch-through), as the linear S3TC levels do;
+    // its storage is the 8-bit sRGB pixel format, so that image is the
+    // level's native data.
+    if (nativeUploadBuilt &&
+        appgl::s3tc::isSRGBFormat(storageInternalFormatEnum) &&
+        image.nativeBpp == 4u &&
+        image.nativeData.size() == image.rgba8.size()) {
+        image.nativeData = image.rgba8;
+    }
     const bool nativeDepthStencilUploadBuilt =
         resolvedPixels != nullptr &&
         nativeUploadBuilt &&

@@ -97,6 +97,19 @@
 #ifndef GL_SLUMINANCE8_ALPHA8
 #define GL_SLUMINANCE8_ALPHA8 0x8C45
 #endif
+// EXT_texture_sRGB's S3TC formats (with EXT_texture_compression_s3tc).
+#ifndef GL_COMPRESSED_SRGB_S3TC_DXT1_EXT
+#define GL_COMPRESSED_SRGB_S3TC_DXT1_EXT 0x8C4C
+#endif
+#ifndef GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT 0x8C4D
+#endif
+#ifndef GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT 0x8C4E
+#endif
+#ifndef GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT
+#define GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT 0x8C4F
+#endif
 #ifndef GL_ALPHA32F_ARB
 #define GL_ALPHA32F_ARB 0x8816
 #endif
@@ -751,6 +764,13 @@ void GLCapabilities::initializeFormatTable(void* rawMetalDevice) {
         add(GL_COMPRESSED_RGBA_S3TC_DXT1_EXT, MTLPixelFormatBC1_RGBA, false, true, false, false, true);
         add(GL_COMPRESSED_RGBA_S3TC_DXT3_EXT, MTLPixelFormatBC2_RGBA, false, true, false, false, true);
         add(GL_COMPRESSED_RGBA_S3TC_DXT5_EXT, MTLPixelFormatBC3_RGBA, false, true, false, false, true);
+        // EXT_texture_sRGB's S3TC formats: the same blocks, read through the
+        // sRGB decode. They stay off the general-purpose list below
+        // (EXT_texture_sRGB issue 22).
+        add(GL_COMPRESSED_SRGB_S3TC_DXT1_EXT, MTLPixelFormatBC1_RGBA_sRGB, false, true, false, true, true);
+        add(GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT, MTLPixelFormatBC1_RGBA_sRGB, false, true, false, true, true);
+        add(GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT, MTLPixelFormatBC2_RGBA_sRGB, false, true, false, true, true);
+        add(GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT, MTLPixelFormatBC3_RGBA_sRGB, false, true, false, true, true);
     }
 
     if (supportsApple) {

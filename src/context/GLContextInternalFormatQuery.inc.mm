@@ -160,7 +160,7 @@ const IfqDescriptor kIfqDescriptors[] = {
     {GL_COMPRESSED_RGBA_S3TC_DXT1_EXT,        8, 8, 8, 8, 0, 0, 0, kUN, GL_NONE, true, false},
     {GL_COMPRESSED_RGBA_S3TC_DXT3_EXT,        8, 8, 8, 8, 0, 0, 0, kUN, GL_NONE, true, false},
     {GL_COMPRESSED_RGBA_S3TC_DXT5_EXT,        8, 8, 8, 8, 0, 0, 0, kUN, GL_NONE, true, false},
-    {GL_COMPRESSED_SRGB_S3TC_DXT1_EXT,        8, 8, 8, 8, 0, 0, 0, kUN, GL_NONE, true, true},
+    {GL_COMPRESSED_SRGB_S3TC_DXT1_EXT,        8, 8, 8, 0, 0, 0, 0, kUN, GL_NONE, true, true},
     {GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT,  8, 8, 8, 8, 0, 0, 0, kUN, GL_NONE, true, true},
     {GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT,  8, 8, 8, 8, 0, 0, 0, kUN, GL_NONE, true, true},
     {GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT,  8, 8, 8, 8, 0, 0, 0, kUN, GL_NONE, true, true},
