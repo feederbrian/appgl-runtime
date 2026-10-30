@@ -29139,8 +29139,27 @@ struct GLContext::Impl {
                 const MTLPixelFormat mtlFormat =
                     metalRenderbufferFormat(image.desc.internalFormat);
                 std::vector<std::uint8_t> pattern(image.nativeBpp, 0);
+                // sRGB conversion applies to a clear (GL 4.6 core sections
+                // 17.4.3 and 17.3.7): with FRAMEBUFFER_SRGB enabled and an
+                // attachment whose colour encoding is sRGB (section 9.2.3),
+                // R, G and B are stored encoded, as the RGBA8 copy above
+                // stores them. The native copy of sRGB storage holds the
+                // texels as the Metal texture does and is what an upload
+                // sends to it, so it takes the encoded values too.
+                GLfloat nativeColor[4] = {
+                    textureColor[0], textureColor[1], textureColor[2],
+                    textureColor[3]
+                };
+                if (state->isEnabled(GL_FRAMEBUFFER_SRGB) &&
+                    isSRGBTextureFormat(clearInternalFormat) &&
+                    linearCounterpartForSRGBFormat(mtlFormat) !=
+                        MTLPixelFormatInvalid) {
+                    for (int c = 0; c < 3; ++c) {
+                        nativeColor[c] = linearToSRGBValue(textureColor[c]);
+                    }
+                }
                 if (encodeColorNativePixelFromRGBAF(
-                        mtlFormat, textureColor, pattern.data(), pattern.size())) {
+                        mtlFormat, nativeColor, pattern.data(), pattern.size())) {
                     const std::size_t pixelsPerLayer =
                         static_cast<std::size_t>(sourceWidth) *
                         static_cast<std::size_t>(sourceHeight);
