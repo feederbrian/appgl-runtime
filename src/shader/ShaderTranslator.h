@@ -18,7 +18,14 @@ inline constexpr std::uint32_t kTextureReductionModeSampleYFlipBit = 0x80000000u
 // reflection in absolute texel space, `H - y`, which is what this second
 // bit selects. See kMsFetchFlipYHelper for the multisample analogue.
 inline constexpr std::uint32_t kTextureReductionModeSampleYFlipRectBit = 0x40000000u;
-inline constexpr std::uint32_t kTextureReductionModeMask = 0x3fffffffu;
+// A texel fetch (texelFetch: the MSL read of a sampled texture) addresses
+// integer rows, which neither reflection above expresses. This third bit
+// makes the fetches of a binding read row h - 1 - y of the fetched level,
+// h being that level's height. The draw sets it with the sampling bits for
+// a level that a framebuffer write stored in the render orientation, so the
+// mode itself is the word below the three flag bits.
+inline constexpr std::uint32_t kTextureReductionModeFetchYFlipBit = 0x20000000u;
+inline constexpr std::uint32_t kTextureReductionModeMask = 0x1fffffffu;
 
 // Metal exposes 31 buffer slots per shader stage (indices 0..30). Vertex
 // buffers must live in the low half so they fit MTLVertexDescriptor's
