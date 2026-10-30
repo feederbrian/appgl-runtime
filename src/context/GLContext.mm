@@ -7595,6 +7595,8 @@ std::size_t compatTextureInternalBaseComponentCount(GLenum internalFormat) {
             case GL_COMPRESSED_SRGB:
             case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
             case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
+            case GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT:
+            case GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT:
                 return 3;
         case 4:
         default:
@@ -7648,6 +7650,11 @@ bool isRGBFamilyWithoutAlpha(GLenum internalFormat) {
         case GL_COMPRESSED_SRGB:
         case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
         case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
+        // The BPTC float formats have the RGB base format: their blocks hold
+        // red, green and blue, and a decoded texel's alpha is 1
+        // (ARB_texture_compression_bptc).
+        case GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT:
+        case GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT:
             return true;
         default:
             return false;
@@ -13309,6 +13316,8 @@ struct GLContext::Impl {
             case GL_COMPRESSED_SRGB:
             case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
             case GL_COMPRESSED_SRGB_S3TC_DXT1_EXT:
+            case GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT:
+            case GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT:
                 return CompatUploadBase::Rgb;
             case GL_ALPHA:
             case GL_ALPHA4:

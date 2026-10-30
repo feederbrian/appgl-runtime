@@ -842,6 +842,11 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
                            GL_COMPRESSED_SIGNED_RG_RGTC2})) {
                     return channel < 2 ? 8 : 0;
                 }
+                // The BPTC float formats have the RGB base format: no alpha.
+                if (match({GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT,
+                           GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT})) {
+                    return channel < 3 ? 8 : 0;
+                }
                 if (match({GL_RGB8, GL_RGB8_SNORM, GL_RGB_SNORM, GL_RGB8I, GL_RGB8UI, GL_SRGB, GL_SRGB8, GL_RGB,
                            GL_COMPRESSED_RGB, GL_COMPRESSED_RGB_S3TC_DXT1_EXT,
                            GL_COMPRESSED_SRGB_S3TC_DXT1_EXT})) {
@@ -1011,6 +1016,14 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
             }
             if (channelIdx >= nChannels) {
                 *params = 0;
+                break;
+            }
+            // A compressed format reports how its components are interpreted
+            // after decompression (GL 4.6 core section 8.11.3): BPTC float
+            // blocks decode to half floats.
+            if (fmt == GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT ||
+                fmt == GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT) {
+                *params = GL_FLOAT;
                 break;
             }
             if (fmt == GL_R32F || fmt == GL_RG32F || fmt == GL_RGB32F || fmt == GL_RGBA32F
