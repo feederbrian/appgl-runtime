@@ -8682,6 +8682,92 @@ std::vector<std::uint8_t> downsampleNative(
     return dest;
 }
 
+// Box filter for GL_R11F_G11F_B10F texel words. GL 4.6 core section
+// 8.14.4: each derived level is a filtered reduction of the level above
+// it, a box filter recommended. A texel is one 32-bit word of unsigned
+// floats, two 11-bit channels and one 10-bit channel with a 5-bit
+// exponent each (sections 2.3.4.3 and 2.3.4.4), so the per-channel
+// averaging of downsampleNative does not apply to it. Each word of the
+// footprint of downsampleNative (2 x 2, 2 x 2 x 2 when a
+// three-dimensional level halves its depth, clamped at the edges) is
+// decoded, the channels are averaged, and the averages are encoded with
+// the encoder the uploads use, so values above 1.0 keep their range. A
+// source shorter than its dimensions yields no words.
+std::vector<std::uint8_t> downsampleUF10F11F11F(
+    const std::vector<std::uint8_t>& source,
+    GLsizei sourceWidth,
+    GLsizei sourceHeight,
+    GLsizei sourceDepth,
+    GLsizei destWidth,
+    GLsizei destHeight,
+    GLsizei destDepth
+) {
+    if (sourceWidth <= 0 || sourceHeight <= 0 || sourceDepth <= 0 ||
+        destWidth <= 0 || destHeight <= 0 || destDepth <= 0) {
+        return {};
+    }
+    const std::size_t sourceTexels =
+        static_cast<std::size_t>(sourceWidth) *
+        static_cast<std::size_t>(sourceHeight) *
+        static_cast<std::size_t>(sourceDepth);
+    if (source.size() < sourceTexels * sizeof(std::uint32_t)) {
+        return {};
+    }
+    std::vector<std::uint8_t> dest(
+        static_cast<std::size_t>(destWidth) *
+            static_cast<std::size_t>(destHeight) *
+            static_cast<std::size_t>(destDepth) * sizeof(std::uint32_t),
+        0);
+    const bool reduceDepth = destDepth < sourceDepth;
+    const GLsizei depthSamples = reduceDepth ? 2 : 1;
+    for (GLsizei z = 0; z < destDepth; ++z) {
+        for (GLsizei y = 0; y < destHeight; ++y) {
+            for (GLsizei x = 0; x < destWidth; ++x) {
+                double sums[3] = {0.0, 0.0, 0.0};
+                int samples = 0;
+                for (GLsizei dz = 0; dz < depthSamples; ++dz) {
+                    const GLsizei sz = reduceDepth
+                        ? std::min<GLsizei>(z * 2 + dz, sourceDepth - 1)
+                        : std::min<GLsizei>(z, sourceDepth - 1);
+                    for (GLsizei dy = 0; dy < 2; ++dy) {
+                        const GLsizei sy = std::min<GLsizei>(y * 2 + dy, sourceHeight - 1);
+                        for (GLsizei dx = 0; dx < 2; ++dx) {
+                            const GLsizei sx = std::min<GLsizei>(x * 2 + dx, sourceWidth - 1);
+                            const std::size_t texel =
+                                (static_cast<std::size_t>(sz) * static_cast<std::size_t>(sourceHeight)
+                                    + static_cast<std::size_t>(sy))
+                                * static_cast<std::size_t>(sourceWidth)
+                                + static_cast<std::size_t>(sx);
+                            std::uint32_t word = 0;
+                            std::memcpy(&word,
+                                        source.data() + texel * sizeof(word),
+                                        sizeof(word));
+                            double r = 0.0;
+                            double g = 0.0;
+                            double b = 0.0;
+                            unpackUF_10F11F11F_REV(word, r, g, b);
+                            sums[0] += r;
+                            sums[1] += g;
+                            sums[2] += b;
+                            ++samples;
+                        }
+                    }
+                }
+                const double count = static_cast<double>(samples);
+                const std::uint32_t word = packUF_10F11F11F_REV(
+                    sums[0] / count, sums[1] / count, sums[2] / count);
+                const std::size_t texel =
+                    (static_cast<std::size_t>(z) * static_cast<std::size_t>(destHeight)
+                        + static_cast<std::size_t>(y))
+                    * static_cast<std::size_t>(destWidth)
+                    + static_cast<std::size_t>(x);
+                std::memcpy(dest.data() + texel * sizeof(word), &word, sizeof(word));
+            }
+        }
+    }
+    return dest;
+}
+
 std::vector<std::uint8_t> downsampleRGBA8(
     const std::vector<std::uint8_t>& source,
     GLsizei sourceWidth,
@@ -17498,6 +17584,37 @@ struct GLContext::Impl {
                             sizeof(word));
                     }
                     generated.nativeBpp = 4;
+                } else if (hasNativeBase &&
+                           chainBase.nativeBpp == 4 &&
+                           chainBase.desc.internalFormat == GL_R11F_G11F_B10F) {
+                    // The derived level is filtered from the words of the
+                    // level above it: the RGBA8 copy holds the channels
+                    // clamped to [0, 1] at eight bits. A level without
+                    // words is skipped by the upload of a texture stored
+                    // in its Metal layout, and the Metal level kept what it
+                    // held before; GL 4.6 core section 8.14.4 replaces
+                    // levels base + 1 through q regardless of their
+                    // previous contents. Through a texture view of another
+                    // 32-bit format the words are the storage's raw texel
+                    // data, as in the downsampleNative branch above.
+                    generated.nativeData = downsampleUF10F11F11F(
+                        previousLevel.nativeData,
+                        previousLevel.desc.width,
+                        previousRows,
+                        previousSlices,
+                        generated.desc.width,
+                        generatedRows,
+                        generatedSlices);
+                    if (!generated.nativeData.empty()) {
+                        generated.nativeBpp = 4;
+                        if (useGenerationInternalFormat &&
+                            generationClassBytes == 4u) {
+                            generated.rawUploadBpp = 4u;
+                            generated.rawUploadData = generated.nativeData;
+                            generated.desc.internalFormat =
+                                object.desc.internalFormat;
+                        }
+                    }
                 }
                 levels[levelIndex] = std::move(generated);
                 previousLevel = levels.at(levelIndex);
