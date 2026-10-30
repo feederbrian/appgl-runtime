@@ -2923,6 +2923,17 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
         // dimension-recording path until their uploads get native backing.
         return true;
     }
+    // GL 4.6 core section 8.7 and ARB_texture_compression_bptc: a BPTC image
+    // can be three-dimensional, compressed as one slice of two-dimensional
+    // blocks per image of the level. Such a TEXTURE_3D image is kept in a
+    // three-dimensional texture of the format's block pixel format; the
+    // other block formats here are two-dimensional only.
+    const bool volumeTexture =
+        effectiveTarget == GL_TEXTURE_3D &&
+        (internalformat == GL_COMPRESSED_RGBA_BPTC_UNORM ||
+         internalformat == GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM ||
+         internalformat == GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT ||
+         internalformat == GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT);
     if (effectiveTarget == GL_TEXTURE_CUBE_MAP_ARRAY) {
         if (width != height || (depth % 6) != 0) {
             pushError(GL_INVALID_VALUE);
@@ -2934,7 +2945,8 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
             return false;
         }
     } else if (effectiveTarget != GL_TEXTURE_2D &&
-               effectiveTarget != GL_TEXTURE_2D_ARRAY) {
+               effectiveTarget != GL_TEXTURE_2D_ARRAY &&
+               !volumeTexture) {
         return false;
     }
     const MTLPixelFormat pf = static_cast<MTLPixelFormat>(fmtCap->metalPixelFormat);
@@ -3033,15 +3045,18 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
     const NSUInteger arrayLength = cubeArrayTexture
         ? static_cast<NSUInteger>(std::max<GLsizei>(allocationDepth, 6) / 6)
         : (arrayTexture ? static_cast<NSUInteger>(allocationDepth) : 1u);
-    const MTLTextureType textureType = cubeArrayTexture
-        ? MTLTextureTypeCubeArray
-        : (arrayTexture ? MTLTextureType2DArray : MTLTextureType2D);
+    const MTLTextureType textureType = volumeTexture
+        ? MTLTextureType3D
+        : (cubeArrayTexture
+               ? MTLTextureTypeCubeArray
+               : (arrayTexture ? MTLTextureType2DArray : MTLTextureType2D));
+    // The mipmap chain of a three-dimensional image also halves its depth.
     const NSUInteger allocationMipCount = metalNaturalMipLevelCountForTexture(
         effectiveTarget,
         /*use2DFor1D=*/false,
         static_cast<NSUInteger>(allocationWidth),
         static_cast<NSUInteger>(allocationHeight),
-        1u);
+        volumeTexture ? static_cast<NSUInteger>(allocationDepth) : 1u);
     // LATC and the 3DC format keep luminance in the red channel of their
     // blocks and alpha in green (LATC2, 3DC); the texture's swizzle expands
     // them to their base formats, (L, L, L, 1) and (L, L, L, A).
@@ -3066,6 +3081,8 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
                      existing.width != static_cast<NSUInteger>(allocationWidth) ||
                      existing.height != static_cast<NSUInteger>(allocationHeight) ||
                      existing.arrayLength != arrayLength ||
+                     (volumeTexture &&
+                      existing.depth != static_cast<NSUInteger>(allocationDepth)) ||
                      nonZeroMipLevelCount(existing.mipmapLevelCount) !=
                          allocationMipCount;
     if (needAlloc) {
@@ -3075,7 +3092,7 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
         desc.pixelFormat = pf;
         desc.width = static_cast<NSUInteger>(allocationWidth);
         desc.height = static_cast<NSUInteger>(allocationHeight);
-        desc.depth = 1;
+        desc.depth = volumeTexture ? static_cast<NSUInteger>(allocationDepth) : 1u;
         desc.arrayLength = arrayLength;
         desc.mipmapLevelCount = allocationMipCount;
         desc.usage = MTLTextureUsageShaderRead;
@@ -3146,7 +3163,35 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
         if (region.size.width == 0 || region.size.height == 0) {
             return true;
         }
-        if (slicedTexture) {
+        if (volumeTexture) {
+            // One replace per image of the level, each a slice of
+            // two-dimensional blocks; an image the imageSize bytes do not
+            // reach is not read.
+            const NSUInteger mipDepth =
+                mipDimensionAtLevel(existing.depth, mipLevel);
+            const NSUInteger volumeSlices = std::min<NSUInteger>(
+                static_cast<NSUInteger>(depth), mipDepth);
+            const NSUInteger regionBlocksX =
+                ceilDivBlocks(region.size.width, layoutBlockW);
+            const NSUInteger regionBlocksY =
+                ceilDivBlocks(region.size.height, layoutBlockH);
+            const NSUInteger sliceExtent =
+                (regionBlocksY - 1u) * srcRowBytes + regionBlocksX * layoutBlockBytes;
+            const NSUInteger firstOffset = static_cast<NSUInteger>(
+                baseBytes - static_cast<const std::uint8_t*>(data));
+            for (NSUInteger slice = 0; slice < volumeSlices; ++slice) {
+                const NSUInteger offset = firstOffset + slice * srcImageBytes;
+                if (offset + sliceExtent > static_cast<NSUInteger>(imageSize)) {
+                    break;
+                }
+                [existing replaceRegion:MTLRegionMake3D(0, 0, slice,
+                                                        region.size.width,
+                                                        region.size.height, 1u)
+                            mipmapLevel:mipLevel
+                              withBytes:static_cast<const std::uint8_t*>(data) + offset
+                            bytesPerRow:srcRowBytes];
+            }
+        } else if (slicedTexture) {
             for (NSUInteger slice = 0; slice < uploadSlices; ++slice) {
                 const std::uint8_t* sliceBytes = baseBytes + slice * srcImageBytes;
                 [existing replaceRegion:region
