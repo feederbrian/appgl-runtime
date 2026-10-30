@@ -7032,6 +7032,57 @@ MTLPixelFormat metalRenderbufferFormat(GLenum internalFormat) {
     }
 }
 
+// The Metal format a texture image keeps its own texels in when they are not
+// held in 8-bit RGBA: the mapping above, except for the block-compressed
+// formats whose glTexImage* image carries values 8-bit unsigned storage cannot
+// hold. Such a level samples the image it was specified with (its blocks are
+// encoded for glGetCompressedTexImage), so that image keeps the values the
+// format has: the components of a signed RGTC or LATC image are clamped to
+// [-1, 1] and converted as signed normalized values (GL 4.6 core sections 8.5
+// and 8.5.3), and BPTC float blocks decode to 16-bit half floats
+// (ARB_texture_compression_bptc). The mapping above is unchanged for these
+// formats: immutable storage, texture views and renderbuffers keep using it.
+static MTLPixelFormat metalTextureImageFormat(GLenum internalFormat) {
+    switch (internalFormat) {
+        case GL_COMPRESSED_SIGNED_RED_RGTC1:
+            return MTLPixelFormatR8Snorm;
+        case GL_COMPRESSED_SIGNED_RG_RGTC2:
+            return MTLPixelFormatRG8Snorm;
+        // Luminance base formats exist in the compatibility profile only. As
+        // for EXT_texture_snorm's luminance formats, the four signed
+        // components lie in the lanes the upload's base-format expansion
+        // fills: (L, L, L, 1) and (L, L, L, A).
+        case GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+            return appglCompatProfileEnabled() ? MTLPixelFormatRGBA8Snorm
+                                               : MTLPixelFormatInvalid;
+        case GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT:
+        case GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT:
+            return MTLPixelFormatRGBA16Float;
+        default:
+            return metalRenderbufferFormat(internalFormat);
+    }
+}
+
+// A floating-point internal format clamps each component to the
+// representable range of its internal component (GL 4.6 core section 8.5.3).
+// BPTC float blocks hold half floats of magnitude at most 65504, the unsigned
+// format none below zero, and no NaN, which is stored as zero
+// (ARB_texture_compression_bptc). Only the red, green and blue components are
+// the format's.
+static void clampToBptcFloatRange(GLenum internalFormat, double rgba[4]) {
+    const bool unsignedFloat =
+        internalFormat == GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT;
+    if (!unsignedFloat &&
+        internalFormat != GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT) {
+        return;
+    }
+    for (int c = 0; c < 3; ++c) {
+        const double value = std::isnan(rgba[c]) ? 0.0 : rgba[c];
+        rgba[c] = std::clamp(value, unsignedFloat ? 0.0 : -65504.0, 65504.0);
+    }
+}
+
 static bool metalPixelFormatIsIntegerColor(MTLPixelFormat format) {
     switch (format) {
         case MTLPixelFormatR8Sint:
@@ -14168,7 +14219,7 @@ struct GLContext::Impl {
             return ignoreUnpackSkipImages ? 0u
                 : static_cast<std::size_t>(store.unpackSkipImages);
         };
-        MTLPixelFormat mtlFmt = metalRenderbufferFormat(internalFormat);
+        MTLPixelFormat mtlFmt = metalTextureImageFormat(internalFormat);
         if (mtlFmt == MTLPixelFormatInvalid) return false;
 
         if ((internalFormat == GL_STENCIL_INDEX ||
@@ -14803,6 +14854,7 @@ struct GLContext::Impl {
                     if (isRGBFamilyWithoutAlpha(internalFormat)) {
                         comps[3] = 1.0;
                     }
+                    clampToBptcFloatRange(internalFormat, comps);
                     // A / L / LA / I integer textures are backed by R* / RG*
                     // Metal formats: move the stored components into the
                     // leading lanes the writer below consumes.
@@ -16277,7 +16329,7 @@ struct GLContext::Impl {
             //      is the canonical witness.
             MTLPixelFormat wantFormat = MTLPixelFormatRGBA8Unorm;
             {
-                MTLPixelFormat native = metalRenderbufferFormat(baseLevel.desc.internalFormat);
+                MTLPixelFormat native = metalTextureImageFormat(baseLevel.desc.internalFormat);
                 if (native != MTLPixelFormatInvalid) {
                     const bool isDepthStencil =
                         native == MTLPixelFormatDepth16Unorm ||
@@ -16654,7 +16706,7 @@ struct GLContext::Impl {
         const bool use2DFor1D = uses2DBackingFor1DTextures();
         MTLPixelFormat chosenFormat = MTLPixelFormatRGBA8Unorm;
         {
-            MTLPixelFormat nativeFmt = metalRenderbufferFormat(baseLevel.desc.internalFormat);
+            MTLPixelFormat nativeFmt = metalTextureImageFormat(baseLevel.desc.internalFormat);
             if (nativeFmt != MTLPixelFormatInvalid) {
                 const bool isDepthStencil =
                     nativeFmt == MTLPixelFormatDepth16Unorm ||
@@ -17462,7 +17514,7 @@ struct GLContext::Impl {
                     ? generationInternalFormat
                     : chainBase.desc.internalFormat;
                 const MTLPixelFormat mtlFmt =
-                    metalRenderbufferFormat(nativeInternalFormat);
+                    metalTextureImageFormat(nativeInternalFormat);
                 const auto info = nativeFormatInfo(mtlFmt);
                 nativeFmt.channels = info.channels;
                 nativeFmt.channelBytes = info.bytesPerChannel;
