@@ -6534,7 +6534,75 @@ bool textureBufferFormatNeedsRGB32Expansion(GLenum internalFormat) {
     }
 }
 
+// The ALPHA, LUMINANCE, LUMINANCE_ALPHA and INTENSITY rows of the buffer
+// texture format table of ARB_texture_buffer_object and
+// EXT_texture_buffer_object (table X.1), which a compatibility context keeps
+// beside the rows of GL 4.6 core table 8.16 (compatibility table 8.24). A
+// texel is one element of the row's base type, or two for LUMINANCE_ALPHA
+// (L, then A), read in place from the buffer: the elements sit in the
+// leading channels of a one- or two-channel Metal format.
+enum class LegacyBufferTextureBase { None, Alpha, Luminance, LuminanceAlpha, Intensity };
+
+struct LegacyBufferTextureLayout {
+    LegacyBufferTextureBase base = LegacyBufferTextureBase::None;
+    MTLPixelFormat pixelFormat = MTLPixelFormatInvalid;
+    GLint bytesPerTexel = 0;
+};
+
+LegacyBufferTextureLayout legacyBufferTextureLayout(GLenum fmt) {
+    using Base = LegacyBufferTextureBase;
+    switch (fmt) {
+        case GL_ALPHA8:                  return {Base::Alpha, MTLPixelFormatR8Unorm, 1};
+        case GL_ALPHA16:                 return {Base::Alpha, MTLPixelFormatR16Unorm, 2};
+        case GL_ALPHA16F_ARB:            return {Base::Alpha, MTLPixelFormatR16Float, 2};
+        case GL_ALPHA32F_ARB:            return {Base::Alpha, MTLPixelFormatR32Float, 4};
+        case GL_ALPHA8I_EXT:             return {Base::Alpha, MTLPixelFormatR8Sint, 1};
+        case GL_ALPHA16I_EXT:            return {Base::Alpha, MTLPixelFormatR16Sint, 2};
+        case GL_ALPHA32I_EXT:            return {Base::Alpha, MTLPixelFormatR32Sint, 4};
+        case GL_ALPHA8UI_EXT:            return {Base::Alpha, MTLPixelFormatR8Uint, 1};
+        case GL_ALPHA16UI_EXT:           return {Base::Alpha, MTLPixelFormatR16Uint, 2};
+        case GL_ALPHA32UI_EXT:           return {Base::Alpha, MTLPixelFormatR32Uint, 4};
+        case GL_LUMINANCE8:              return {Base::Luminance, MTLPixelFormatR8Unorm, 1};
+        case GL_LUMINANCE16:             return {Base::Luminance, MTLPixelFormatR16Unorm, 2};
+        case GL_LUMINANCE16F_ARB:        return {Base::Luminance, MTLPixelFormatR16Float, 2};
+        case GL_LUMINANCE32F_ARB:        return {Base::Luminance, MTLPixelFormatR32Float, 4};
+        case GL_LUMINANCE8I_EXT:         return {Base::Luminance, MTLPixelFormatR8Sint, 1};
+        case GL_LUMINANCE16I_EXT:        return {Base::Luminance, MTLPixelFormatR16Sint, 2};
+        case GL_LUMINANCE32I_EXT:        return {Base::Luminance, MTLPixelFormatR32Sint, 4};
+        case GL_LUMINANCE8UI_EXT:        return {Base::Luminance, MTLPixelFormatR8Uint, 1};
+        case GL_LUMINANCE16UI_EXT:       return {Base::Luminance, MTLPixelFormatR16Uint, 2};
+        case GL_LUMINANCE32UI_EXT:       return {Base::Luminance, MTLPixelFormatR32Uint, 4};
+        case GL_LUMINANCE8_ALPHA8:       return {Base::LuminanceAlpha, MTLPixelFormatRG8Unorm, 2};
+        case GL_LUMINANCE16_ALPHA16:     return {Base::LuminanceAlpha, MTLPixelFormatRG16Unorm, 4};
+        case GL_LUMINANCE_ALPHA16F_ARB:  return {Base::LuminanceAlpha, MTLPixelFormatRG16Float, 4};
+        case GL_LUMINANCE_ALPHA32F_ARB:  return {Base::LuminanceAlpha, MTLPixelFormatRG32Float, 8};
+        case GL_LUMINANCE_ALPHA8I_EXT:   return {Base::LuminanceAlpha, MTLPixelFormatRG8Sint, 2};
+        case GL_LUMINANCE_ALPHA16I_EXT:  return {Base::LuminanceAlpha, MTLPixelFormatRG16Sint, 4};
+        case GL_LUMINANCE_ALPHA32I_EXT:  return {Base::LuminanceAlpha, MTLPixelFormatRG32Sint, 8};
+        case GL_LUMINANCE_ALPHA8UI_EXT:  return {Base::LuminanceAlpha, MTLPixelFormatRG8Uint, 2};
+        case GL_LUMINANCE_ALPHA16UI_EXT: return {Base::LuminanceAlpha, MTLPixelFormatRG16Uint, 4};
+        case GL_LUMINANCE_ALPHA32UI_EXT: return {Base::LuminanceAlpha, MTLPixelFormatRG32Uint, 8};
+        case GL_INTENSITY8:              return {Base::Intensity, MTLPixelFormatR8Unorm, 1};
+        case GL_INTENSITY16:             return {Base::Intensity, MTLPixelFormatR16Unorm, 2};
+        case GL_INTENSITY16F_ARB:        return {Base::Intensity, MTLPixelFormatR16Float, 2};
+        case GL_INTENSITY32F_ARB:        return {Base::Intensity, MTLPixelFormatR32Float, 4};
+        case GL_INTENSITY8I_EXT:         return {Base::Intensity, MTLPixelFormatR8Sint, 1};
+        case GL_INTENSITY16I_EXT:        return {Base::Intensity, MTLPixelFormatR16Sint, 2};
+        case GL_INTENSITY32I_EXT:        return {Base::Intensity, MTLPixelFormatR32Sint, 4};
+        case GL_INTENSITY8UI_EXT:        return {Base::Intensity, MTLPixelFormatR8Uint, 1};
+        case GL_INTENSITY16UI_EXT:       return {Base::Intensity, MTLPixelFormatR16Uint, 2};
+        case GL_INTENSITY32UI_EXT:       return {Base::Intensity, MTLPixelFormatR32Uint, 4};
+        default:
+            return {};
+    }
+}
+
 GLint textureBufferBytesPerTexelForFormat(GLenum fmt) {
+    // The legacy rows exist in a compatibility context only.
+    if (const LegacyBufferTextureLayout legacy = legacyBufferTextureLayout(fmt);
+        legacy.base != LegacyBufferTextureBase::None) {
+        return appglCompatProfileEnabled() ? legacy.bytesPerTexel : 0;
+    }
     switch (fmt) {
         case GL_R8: case GL_R8I: case GL_R8UI:
             return 1;
@@ -6564,6 +6632,49 @@ GLint textureBufferBytesPerTexelForFormat(GLenum fmt) {
 // table 8.16. An unsized format or any other raises INVALID_ENUM.
 bool isBufferTextureInternalFormat(GLenum fmt) {
     return textureBufferBytesPerTexelForFormat(fmt) > 0;
+}
+
+// A shader reads a legacy row's texel expanded by its base format (GL 4.6
+// compatibility section 11.1.3.5 and table 16.1): ALPHA (0, 0, 0, A),
+// LUMINANCE (L, L, L, 1), LUMINANCE_ALPHA (L, L, L, A), INTENSITY
+// (I, I, I, I), the 1 an integer for an integer format. Spelled against the
+// channels the elements are stored in: A, L and I in red, the A of
+// LUMINANCE_ALPHA in green. Table X.1 names A for five of the integer
+// INTENSITY rows; EXT_texture_integer gives those formats the base format
+// INTENSITY, so they expand as INTENSITY.
+bool legacyBufferTextureSamplingSwizzle(GLenum fmt, std::array<GLint, 4>& swizzle) {
+    if (!appglCompatProfileEnabled()) {
+        return false;
+    }
+    switch (legacyBufferTextureLayout(fmt).base) {
+        case LegacyBufferTextureBase::Alpha:
+            swizzle = {GL_ZERO, GL_ZERO, GL_ZERO, GL_RED};
+            return true;
+        case LegacyBufferTextureBase::Luminance:
+            swizzle = {GL_RED, GL_RED, GL_RED, GL_ONE};
+            return true;
+        case LegacyBufferTextureBase::LuminanceAlpha:
+            swizzle = {GL_RED, GL_RED, GL_RED, GL_GREEN};
+            return true;
+        case LegacyBufferTextureBase::Intensity:
+            swizzle = {GL_RED, GL_RED, GL_RED, GL_RED};
+            return true;
+        case LegacyBufferTextureBase::None:
+            break;
+    }
+    return false;
+}
+
+MTLPixelFormat metalRenderbufferFormat(GLenum internalFormat);
+
+// The Metal format a buffer texture reads its buffer in place with: a legacy
+// row's one- or two-channel layout, otherwise the colour format table's.
+MTLPixelFormat bufferTextureMetalPixelFormat(GLenum fmt) {
+    const LegacyBufferTextureLayout legacy = legacyBufferTextureLayout(fmt);
+    if (legacy.base != LegacyBufferTextureBase::None) {
+        return legacy.pixelFormat;
+    }
+    return metalRenderbufferFormat(fmt);
 }
 
 bool uses2DBackingFor1DTextures() {
@@ -19319,9 +19430,16 @@ struct GLContext::Impl {
         std::array<GLint, 4> legacyBaseSwizzle = {
             GL_RED, GL_GREEN, GL_BLUE, GL_ALPHA
         };
+        // A buffer texture reads its texels in place from the buffer, one or
+        // two elements in the leading channels, so its legacy base swizzle is
+        // spelled against those channels and not against the four-channel
+        // storage the other targets give these formats.
         const bool hasLegacyBaseSwizzle =
-            legacyCompatBaseSamplingSwizzle(texObj.desc.internalFormat,
-                                            legacyBaseSwizzle) ||
+            (texObj.target == GL_TEXTURE_BUFFER
+                 ? legacyBufferTextureSamplingSwizzle(texObj.desc.internalFormat,
+                                                      legacyBaseSwizzle)
+                 : legacyCompatBaseSamplingSwizzle(texObj.desc.internalFormat,
+                                                   legacyBaseSwizzle)) ||
             depthTextureModeBaseSamplingSwizzle(texObj, legacyBaseSwizzle);
         std::array<GLint, 4> effectiveSwizzle = sw;
         if (hasLegacyBaseSwizzle) {
@@ -25798,7 +25916,10 @@ struct GLContext::Impl {
             return true;
         }
 
-        MTLPixelFormat pf = metalRenderbufferFormat(object.desc.internalFormat);
+        // The view reads the buffer in place, so its format has the GL texel
+        // layout: a legacy row of a compatibility context is one or two
+        // channels wide, not the four-channel storage of its 2D form.
+        MTLPixelFormat pf = bufferTextureMetalPixelFormat(object.desc.internalFormat);
         if (pf == MTLPixelFormatInvalid) {
             releaseTextureBufferMaterializedView(object);
             return false;
