@@ -1338,6 +1338,112 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
         }
         return false;
     };
+    // Writes the blocks a copy put in a compressed destination level into
+    // the level's Metal texture when that texture has the compressed pixel
+    // format itself (the storage a compressed upload makes): one tight
+    // region of block rows per layer, ordered behind encoded work that
+    // reads the texture. Returns false when the texture is not of that
+    // format, and the caller then releases it as for any other copy.
+    auto uploadCopiedBlocks = [&]() -> bool {
+        if (dstTex == nullptr || dstImg == nullptr ||
+            impl_->capabilities == nullptr) {
+            return false;
+        }
+        id<MTLTexture> metalTex = (__bridge id<MTLTexture>)dstTex->metalTexture;
+        if (metalTex == nil) {
+            return false;
+        }
+        const GLenum storageFormat = dstImg->desc.internalFormat != 0
+            ? dstImg->desc.internalFormat
+            : dstTex->desc.internalFormat;
+        const auto fmtCap = impl_->capabilities->format(storageFormat);
+        if (!fmtCap.has_value() ||
+            static_cast<MTLPixelFormat>(fmtCap->metalPixelFormat) !=
+                metalTex.pixelFormat ||
+            dstCopyLevel < 0 ||
+            static_cast<NSUInteger>(dstCopyLevel) >=
+                nonZeroMipLevelCount(metalTex.mipmapLevelCount) ||
+            srcWidth <= 0 || srcHeight <= 0) {
+            return false;
+        }
+        const NSUInteger mip = static_cast<NSUInteger>(dstCopyLevel);
+        const NSUInteger mipW = mipDimensionAtLevel(metalTex.width, mip);
+        const NSUInteger mipH = mipDimensionAtLevel(metalTex.height, mip);
+        const NSUInteger x = static_cast<NSUInteger>(dstX) * dstBlock.width;
+        const NSUInteger y = static_cast<NSUInteger>(dstY) * dstBlock.height;
+        if (x >= mipW || y >= mipH) {
+            return false;
+        }
+        const NSUInteger w = std::min<NSUInteger>(
+            static_cast<NSUInteger>(srcWidth) * dstBlock.width, mipW - x);
+        const NSUInteger h = std::min<NSUInteger>(
+            static_cast<NSUInteger>(srcHeight) * dstBlock.height, mipH - y);
+        const bool layered = metalTex.textureType == MTLTextureType2DArray ||
+                             metalTex.textureType == MTLTextureTypeCubeArray;
+        const NSUInteger layers = metalTex.textureType == MTLTextureTypeCubeArray
+            ? metalTex.arrayLength * 6u
+            : (layered ? metalTex.arrayLength : 1u);
+        const std::size_t levelRowBytes =
+            static_cast<std::size_t>(dstImgW) * dstBlock.bytes;
+        const std::size_t layerBytes =
+            levelRowBytes * static_cast<std::size_t>(dstImgH);
+        const std::size_t rowBytes =
+            static_cast<std::size_t>(srcWidth) * dstBlock.bytes;
+        std::vector<std::uint8_t> region(
+            rowBytes * static_cast<std::size_t>(srcHeight));
+        for (GLsizei z = 0; z < srcDepth; ++z) {
+            const GLint layer = dstCopyZBase + dstZ + z;
+            if (layer < 0 || static_cast<NSUInteger>(layer) >= layers) {
+                return false;
+            }
+            for (GLsizei row = 0; row < srcHeight; ++row) {
+                const std::size_t from =
+                    static_cast<std::size_t>(layer) * layerBytes +
+                    static_cast<std::size_t>(dstY + row) * levelRowBytes +
+                    static_cast<std::size_t>(dstX) * dstBlock.bytes;
+                if (from + rowBytes > dstImg->compressedData.size()) {
+                    return false;
+                }
+                std::memcpy(region.data() + static_cast<std::size_t>(row) * rowBytes,
+                            dstImg->compressedData.data() + from, rowBytes);
+            }
+            const bool ordered =
+                metalTex.storageMode == MTLStorageModePrivate ||
+                (impl_->frameGraph != nullptr &&
+                 impl_->frameGraph->currentCommandBufferMayReadTexture(
+                     dstTex->metalTexture));
+            if (ordered) {
+                if (impl_->frameGraph == nullptr ||
+                    !impl_->frameGraph->encodeOrderedTextureUpload(
+                        dstTex->metalTexture, region.data(), rowBytes,
+                        region.size(),
+                        static_cast<std::uint32_t>(x),
+                        static_cast<std::uint32_t>(y),
+                        static_cast<std::uint32_t>(w),
+                        static_cast<std::uint32_t>(h),
+                        static_cast<std::uint32_t>(mip),
+                        static_cast<std::uint32_t>(layer))) {
+                    return false;
+                }
+            } else if (layered) {
+                [metalTex replaceRegion:MTLRegionMake2D(x, y, w, h)
+                            mipmapLevel:mip
+                                  slice:static_cast<NSUInteger>(layer)
+                              withBytes:region.data()
+                            bytesPerRow:rowBytes
+                          bytesPerImage:region.size()];
+            } else {
+                [metalTex replaceRegion:MTLRegionMake2D(x, y, w, h)
+                            mipmapLevel:mip
+                              withBytes:region.data()
+                            bytesPerRow:rowBytes];
+            }
+        }
+        if (dstTex->metalSwizzledView != nullptr) {
+            dstTex->swizzleDirty = true;
+        }
+        return true;
+    };
     if (dstTex) {
         // Rows above were written in the destination's own declared
         // orientation; inheriting the source's flag would re-mirror them.
@@ -1347,12 +1453,17 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
             writtenTextureName, "copy-image-sub-data");
         impl_->releaseDepthCompareTextureView(*dstTex);
         dstTex->r5DepthCompareViewEvicted = false;
-        releaseRetainedMetalObject(dstTex->metalTexture);
-        dstTex->metalTexture = nullptr;
-        // Every view of the written storage holds a Metal view of the
-        // released texture, whichever name the copy was given; release them
-        // too, so that each is made again from the copied texels on its next
-        // use. Only immutable-format textures have views.
+        // A Metal texture of the compressed format itself keeps its blocks
+        // only there: one made again from the level's other records would
+        // not hold them, so it takes the copied blocks in place.
+        if (!(copyBlocks && dstIsCompressed && uploadCopiedBlocks())) {
+            releaseRetainedMetalObject(dstTex->metalTexture);
+            dstTex->metalTexture = nullptr;
+        }
+        // Every view of the written storage holds a Metal view made before
+        // the copy, whichever name the copy was given; release them too, so
+        // that each is made again from the storage on its next use. Only
+        // immutable-format textures have views.
         if ((dstOperand.throughView || dstTex->desc.immutable) &&
             impl_->objects != nullptr) {
             impl_->objects->textures().forEach(
