@@ -174,6 +174,7 @@ bool isSRGBTextureFormat(GLenum internalFormat) {
            internalFormat == GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT1_EXT ||
            internalFormat == GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT3_EXT ||
            internalFormat == GL_COMPRESSED_SRGB_ALPHA_S3TC_DXT5_EXT ||
+           internalFormat == GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM ||
            internalFormat == GL_COMPRESSED_SRGB8_ALPHA8_ASTC_4x4_KHR ||
            internalFormat == GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x4_KHR ||
            internalFormat == GL_COMPRESSED_SRGB8_ALPHA8_ASTC_5x5_KHR ||

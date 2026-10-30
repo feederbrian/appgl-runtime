@@ -19630,7 +19630,16 @@ struct GLContext::Impl {
             isMSTarget &&
             isSRGBTextureFormat(texObj.desc.internalFormat) &&
             baseTex.pixelFormat == MTLPixelFormatRGBA8Unorm;
-        const MTLPixelFormat samplingPixelFormat = msSRGBSamplingView
+        // A texture of the sRGB BPTC format whose storage is 8-bit RGBA (a
+        // glTexImage* level keeps the uncompressed image it was specified
+        // with) holds sRGB-encoded texels; GL decodes them to linear before
+        // filtering (GL 4.6 section 8.24), so that storage is sampled through
+        // its sRGB view.
+        const bool bptcSRGBSamplingView =
+            texObj.desc.internalFormat == GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM &&
+            baseTex.pixelFormat == MTLPixelFormatRGBA8Unorm;
+        const MTLPixelFormat samplingPixelFormat =
+            (msSRGBSamplingView || bptcSRGBSamplingView)
             ? MTLPixelFormatRGBA8Unorm_sRGB
             : baseTex.pixelFormat;
         const bool depthStencilNeedsSamplingFlip =
