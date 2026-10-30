@@ -67,6 +67,28 @@ GLint programUniformActiveExtent(
     return std::min<GLint>(declared, it->second);
 }
 
+// One entry of the UNIFORM interface's resource list as GetActiveUniform
+// reports it. Inactive default-block uniforms were already dropped from
+// the list at link, so the enumeration is verbatim; what is left to apply
+// is the active *extent* of an array uniform, which GetActiveUniform
+// reports as `size`.
+ActiveUniformQueryEntry activeUniformQueryEntryForResource(
+    const GLProgramObject& program,
+    const GLProgramResourceEntry& resource) {
+    bool active = true;
+    const GLint extent = programUniformActiveExtent(
+        program,
+        strippedUniformResourceName(resource.name),
+        resource.arraySize,
+        active);
+    return {
+        resource.name,
+        resource.type,
+        active ? std::max<GLint>(extent, 1)
+               : std::max<GLint>(resource.arraySize, 1)
+    };
+}
+
 std::vector<ActiveUniformQueryEntry> activeUniformQueryEntries(
     const GLProgramObject& program,
     GLObjectStore& objects) {
@@ -94,22 +116,8 @@ std::vector<ActiveUniformQueryEntry> activeUniformQueryEntries(
     if (!program.resourceUniforms.empty()) {
         entries.reserve(program.resourceUniforms.size());
         for (const auto& resource : program.resourceUniforms) {
-            // Inactive default-block uniforms were already dropped from
-            // this list at link, so the enumeration is verbatim; what is
-            // left to apply is the active *extent* of an array uniform,
-            // which GetActiveUniform reports as `size`.
-            bool active = true;
-            const GLint extent = programUniformActiveExtent(
-                program,
-                strippedUniformResourceName(resource.name),
-                resource.arraySize,
-                active);
-            entries.push_back({
-                resource.name,
-                resource.type,
-                active ? std::max<GLint>(extent, 1)
-                       : std::max<GLint>(resource.arraySize, 1)
-            });
+            entries.push_back(
+                activeUniformQueryEntryForResource(program, resource));
         }
         return entries;
     }
@@ -134,6 +142,32 @@ std::vector<ActiveUniformQueryEntry> activeUniformQueryEntries(
         });
     }
     return entries;
+}
+
+// The entry `index` of activeUniformQueryEntries. A program with a
+// resource list answers from that one resource instead of building the
+// whole list: GetActiveUniform is called once per index, and a list built
+// per call made reading every active uniform cost the square of their
+// number (and a search by name through GetActiveUniform, as programs do,
+// the cube).
+bool activeUniformQueryEntryAt(const GLProgramObject& program,
+                               GLObjectStore& objects,
+                               std::size_t index,
+                               ActiveUniformQueryEntry& out) {
+    if (!program.resourceUniforms.empty()) {
+        if (index >= program.resourceUniforms.size()) {
+            return false;
+        }
+        out = activeUniformQueryEntryForResource(
+            program, program.resourceUniforms[index]);
+        return true;
+    }
+    const auto entries = activeUniformQueryEntries(program, objects);
+    if (index >= entries.size()) {
+        return false;
+    }
+    out = entries[index];
+    return true;
 }
 
 bool isImplementationInternalUniformLocation(
@@ -913,13 +947,12 @@ bool GLContext::getActiveUniform(GLuint program, GLuint index, GLsizei bufSize, 
         pushError(GL_INVALID_VALUE);
         return false;
     }
-    const auto activeEntries =
-        activeUniformQueryEntries(*object, *impl_->objects);
-    if (index >= static_cast<GLuint>(activeEntries.size())) {
+    ActiveUniformQueryEntry uniform;
+    if (!activeUniformQueryEntryAt(*object, *impl_->objects,
+                                   static_cast<std::size_t>(index), uniform)) {
         pushError(GL_INVALID_VALUE);
         return false;
     }
-    const auto& uniform = activeEntries[index];
     if (size != nullptr) {
         *size = std::max<GLint>(uniform.size, 1);
     }
