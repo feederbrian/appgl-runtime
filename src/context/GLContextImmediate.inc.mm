@@ -335,6 +335,20 @@ std::uint32_t appglImmediateTextureBaseClass(
         //
         // Integer R/RG are deliberately NOT added: they do not go through the
         // fixed-function texture-environment path.
+        //
+        // RGTC1 and RGTC2 have the RED and RG base formats, and the BPTC
+        // float formats the RGB base format.
+        case GL_COMPRESSED_RED_RGTC1:
+        case GL_COMPRESSED_SIGNED_RED_RGTC1:
+        case GL_COMPRESSED_RG_RGTC2:
+        case GL_COMPRESSED_SIGNED_RG_RGTC2:
+        case GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT:
+        case GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT:
+            return kAppGLImmediateTextureBaseRGB;
+        // The BPTC unorm formats have the RGBA base format.
+        case GL_COMPRESSED_RGBA_BPTC_UNORM:
+        case GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM:
+            return kAppGLImmediateTextureBaseRGBA;
         case GL_RED:
         case GL_R8:
         // The unsized signed spellings are base internal formats of
@@ -538,6 +552,21 @@ std::array<GLfloat, 4> appglImmediateBaseBorderColor(
         case GL_RG8_SNORM:
         case GL_RG16_SNORM:
             return {border[0], border[1], 0.0f, 1.0f};
+        default:
+            break;
+    }
+    // The border colour is taken as a colour of the texture's base format:
+    // RED for RGTC1, RG for RGTC2, RGB for the BPTC float formats.
+    switch (internalFormat) {
+        case GL_COMPRESSED_RED_RGTC1:
+        case GL_COMPRESSED_SIGNED_RED_RGTC1:
+            return {border[0], 0.0f, 0.0f, 1.0f};
+        case GL_COMPRESSED_RG_RGTC2:
+        case GL_COMPRESSED_SIGNED_RG_RGTC2:
+            return {border[0], border[1], 0.0f, 1.0f};
+        case GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT:
+        case GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT:
+            return {border[0], border[1], border[2], 1.0f};
         default:
             break;
     }

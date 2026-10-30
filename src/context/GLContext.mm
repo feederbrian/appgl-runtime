@@ -7479,10 +7479,16 @@ std::size_t compatTextureInternalBaseComponentCount(GLenum internalFormat) {
         case GL_INTENSITY16_SNORM:
         case GL_RED_SNORM:
         case GL_COMPRESSED_INTENSITY:
+        // RGTC1 has the RED base format (ARB_texture_compression_rgtc).
+        case GL_COMPRESSED_RED_RGTC1:
+        case GL_COMPRESSED_SIGNED_RED_RGTC1:
             return 1;
         case 2:
         case GL_RG:
         case GL_RG_INTEGER:
+        // RGTC2 has the RG base format.
+        case GL_COMPRESSED_RG_RGTC2:
+        case GL_COMPRESSED_SIGNED_RG_RGTC2:
         case GL_RG8:
         case GL_RG8_SNORM:
         case GL_RG16:
@@ -13202,6 +13208,8 @@ struct GLContext::Impl {
             case GL_R32I:
             case GL_R32UI:
             case GL_RED_SNORM:
+            case GL_COMPRESSED_RED_RGTC1:
+            case GL_COMPRESSED_SIGNED_RED_RGTC1:
                 return CompatUploadBase::Red;
             case GL_RG:
             case GL_RG_INTEGER:
@@ -13218,6 +13226,8 @@ struct GLContext::Impl {
             case GL_RG32I:
             case GL_RG32UI:
             case GL_RG_SNORM:
+            case GL_COMPRESSED_RG_RGTC2:
+            case GL_COMPRESSED_SIGNED_RG_RGTC2:
                 return CompatUploadBase::Rg;
             case GL_RGB:
             case GL_RGB_SNORM:

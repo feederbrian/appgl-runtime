@@ -5584,6 +5584,8 @@ static void canonicalizeTextureReadbackRGBA8ForInternalFormat(GLenum internalFor
         case GL_R16UI:
         case GL_R32I:
         case GL_R32UI:
+        case GL_COMPRESSED_RED_RGTC1:
+        case GL_COMPRESSED_SIGNED_RED_RGTC1:
             rgba[1] = 0u;
             rgba[2] = 0u;
             rgba[3] = 255u;
@@ -5602,6 +5604,8 @@ static void canonicalizeTextureReadbackRGBA8ForInternalFormat(GLenum internalFor
         case GL_RG16UI:
         case GL_RG32I:
         case GL_RG32UI:
+        case GL_COMPRESSED_RG_RGTC2:
+        case GL_COMPRESSED_SIGNED_RG_RGTC2:
             rgba[2] = 0u;
             rgba[3] = 255u;
             break;
