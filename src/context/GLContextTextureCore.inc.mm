@@ -1024,7 +1024,24 @@ bool GLContext::texImage(
                 exactFormat = GL_LUMINANCE_ALPHA;
                 break;
             case Impl::CompatUploadBase::Intensity:
-                exactFormat = GL_INTENSITY;
+                // No pixel transfer format names intensity. An intensity
+                // texel takes the R component of the source (GL 4.6
+                // compatibility profile, table 8.18) and GetTexImage
+                // returns it as R (table 8.26), so the unsigned normalized
+                // intensity formats keep a GL_RED upload exactly, as the
+                // alpha and luminance formats keep theirs.
+                switch (internalFormatEnum) {
+                    case GL_INTENSITY:
+                    case GL_INTENSITY4:
+                    case GL_INTENSITY8:
+                    case GL_INTENSITY12:
+                    case GL_INTENSITY16:
+                        exactFormat = GL_RED;
+                        break;
+                    default:
+                        exactFormat = GL_INTENSITY;
+                        break;
+                }
                 break;
             default:
                 break;

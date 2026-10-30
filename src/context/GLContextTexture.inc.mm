@@ -3551,6 +3551,11 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
                     case GL_LUMINANCE16_ALPHA16:
                     case GL_SLUMINANCE_ALPHA:
                     case GL_SLUMINANCE8_ALPHA8:
+                    case GL_INTENSITY:
+                    case GL_INTENSITY4:
+                    case GL_INTENSITY8:
+                    case GL_INTENSITY12:
+                    case GL_INTENSITY16:
                         return true;
                     default:
                         return false;
