@@ -946,6 +946,26 @@ bool GLContext::texImage(
         image.nativeData.size() == image.rgba8.size()) {
         image.nativeData = image.rgba8;
     }
+    // A level of a signed RGTC or LATC format or of a BPTC float format keeps
+    // its image in signed or floating-point storage, the native data built
+    // above. Its blocks are encoded from that stored image, which holds the
+    // negative and the out-of-range values the RGBA8 image the blocks above
+    // were encoded from cannot hold. A null-data call gets no blocks.
+    if (!proxyTextureTarget && nativeUploadBuilt &&
+        resolvedPixels != nullptr && !image.nativeData.empty() &&
+        image.desc.width > 0 && image.desc.height > 0 &&
+        image.desc.depth > 0) {
+        std::vector<std::uint8_t> storedImageBlocks;
+        if (appgl::bcn::encodeStoredImage(
+                internalFormatEnum, image.nativeData.data(), image.nativeBpp,
+                image.nativeData.size(),
+                static_cast<std::size_t>(image.desc.width),
+                static_cast<std::size_t>(image.desc.height),
+                static_cast<std::size_t>(image.desc.depth),
+                storedImageBlocks)) {
+            image.compressedData = std::move(storedImageBlocks);
+        }
+    }
     const bool nativeDepthStencilUploadBuilt =
         resolvedPixels != nullptr &&
         nativeUploadBuilt &&

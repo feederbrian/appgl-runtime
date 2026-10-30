@@ -9,7 +9,8 @@
 // compressed encoding to the implementation (GL 4.6 section 8.5), and
 // glGetCompressedTexImage returns the image in that encoding (section
 // 8.11.4). As for the S3TC formats (S3TCEncode.h), the level keeps sampling
-// the uncompressed RGBA8 image it was specified with; these encoders produce
+// the uncompressed image it was specified with (in 8-bit RGBA, or in the
+// signed or floating-point storage described below); these encoders produce
 // the blocks that query returns, from that same image.
 //
 // Block layouts, from the extension specifications:
@@ -50,9 +51,16 @@
 // texels as the endpoints, oriented along the channel with the widest
 // range, and gives each texel the nearest palette entry.
 //
-// The signed formats are encoded from the same RGBA8 image, whose values
-// are never negative: a component c becomes the signed value
-// (127 * c + 127) / 255, rounded down.
+// A level of a signed RGTC or LATC format or of a BPTC float format keeps its
+// image in signed or floating-point storage, 8-bit signed codes or half
+// floats, and its blocks are encoded from that stored image
+// (encodeStoredImage): a code is a signed BC4 endpoint as it is, except -128,
+// which decodes as -127 does and is written as -127, so that no block holds
+// the endpoint pair -127, -128 whose order the RGTC text leaves undefined;
+// a half float is the value BC6H mode 3 encodes. Where that storage is not
+// built (a pixel type the native upload does not convert), the signed formats
+// are encoded from the RGBA8 image, whose values are never negative: a
+// component c becomes the signed value (127 * c + 127) / 255, rounded down.
 
 #include "../../include/AppGL/glcorearb.h"
 
@@ -729,6 +737,100 @@ inline bool encodeImage(GLenum internalFormat,
             }
         }
     }
+    return true;
+}
+
+// The bytes per texel of the stored image a format's blocks are encoded from
+// when it is not the RGBA8 image: one or two 8-bit signed codes (red, green)
+// for the signed RGTC formats, four in the lanes of the luminance expansion
+// (L, L, L, A) for the signed LATC formats, four half floats (red, green,
+// blue, alpha) for the BPTC float formats; zero for every other format.
+inline std::size_t storedTexelBytes(GLenum internalFormat) {
+    switch (internalFormat) {
+        case GL_COMPRESSED_SIGNED_RED_RGTC1:
+            return 1u;
+        case GL_COMPRESSED_SIGNED_RG_RGTC2:
+            return 2u;
+        case GL_COMPRESSED_SIGNED_LUMINANCE_LATC1_EXT:
+        case GL_COMPRESSED_SIGNED_LUMINANCE_ALPHA_LATC2_EXT:
+            return 4u;
+        case GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT:
+        case GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT:
+            return 8u;
+        default:
+            return 0u;
+    }
+}
+
+// Compresses a tightly packed stored image (texelBytes bytes per texel, as
+// storedTexelBytes gives them, imageBytes in all) into the blocks of
+// internalFormat, laid out as encodeImage lays them out. False for a format
+// without such storage or an image of another layout.
+inline bool encodeStoredImage(GLenum internalFormat,
+                              const std::uint8_t* image,
+                              std::size_t texelBytes,
+                              std::size_t imageBytes,
+                              std::size_t width,
+                              std::size_t height,
+                              std::size_t depth,
+                              std::vector<std::uint8_t>& out) {
+    const EncodableFormat format = encodableFormat(internalFormat);
+    const std::size_t expected = storedTexelBytes(internalFormat);
+    if (image == nullptr || expected == 0u || texelBytes != expected) {
+        return false;
+    }
+    if (width == 0u || height == 0u || depth == 0u ||
+        imageBytes < width * height * depth * texelBytes) {
+        return false;
+    }
+    const unsigned lanes[2] = {format.firstLane, format.secondLane};
+    if (format.layout != BlockLayout::BptcFloat &&
+        (lanes[0] >= texelBytes || lanes[1] >= texelBytes)) {
+        return false;
+    }
+
+    const std::size_t blocksX = (width + 3u) / 4u;
+    const std::size_t blocksY = (height + 3u) / 4u;
+    std::vector<std::uint8_t> blocks(blocksX * blocksY * depth * format.blockBytes, 0u);
+    for (std::size_t z = 0; z < depth; ++z) {
+        const std::uint8_t* slice = image + z * width * height * texelBytes;
+        std::uint8_t* dstSlice =
+            blocks.data() + z * blocksX * blocksY * format.blockBytes;
+        for (std::size_t by = 0; by < blocksY; ++by) {
+            for (std::size_t bx = 0; bx < blocksX; ++bx) {
+                const std::uint8_t* texels[16];
+                for (std::size_t ty = 0; ty < 4u; ++ty) {
+                    const std::size_t sy = std::min(by * 4u + ty, height - 1u);
+                    for (std::size_t tx = 0; tx < 4u; ++tx) {
+                        const std::size_t sx = std::min(bx * 4u + tx, width - 1u);
+                        texels[ty * 4u + tx] = slice + (sy * width + sx) * texelBytes;
+                    }
+                }
+                std::uint8_t* dst =
+                    dstSlice + (by * blocksX + bx) * format.blockBytes;
+                if (format.layout == BlockLayout::BptcFloat) {
+                    std::uint16_t halves[16][3];
+                    for (int i = 0; i < 16; ++i) {
+                        std::memcpy(halves[i], texels[i], sizeof(halves[i]));
+                    }
+                    detail::encodeFloatBlock(halves, format.isSigned, dst);
+                    continue;
+                }
+                const int channelBlocks =
+                    format.layout == BlockLayout::TwoChannel ? 2 : 1;
+                for (int b = 0; b < channelBlocks; ++b) {
+                    int values[16];
+                    for (int i = 0; i < 16; ++i) {
+                        std::int8_t code = 0;
+                        std::memcpy(&code, texels[i] + lanes[b], 1u);
+                        values[i] = std::max<int>(code, -127);
+                    }
+                    detail::encodeChannelBlock(values, true, dst + 8 * b);
+                }
+            }
+        }
+    }
+    out = std::move(blocks);
     return true;
 }
 
