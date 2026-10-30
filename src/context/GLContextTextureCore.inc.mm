@@ -3862,52 +3862,16 @@ bool GLContext::texturePageCommitment(GLuint texture,
     return ok;
 }
 
-// GL 4.6 Table 8.12 — sized internal formats allowed for
-// GL_TEXTURE_BUFFER. Unsized formats (GL_RGBA, GL_RED, etc.) are
-// rejected with INVALID_ENUM per §8.9.
-static bool isValidBufferTextureSizedFormat(GLenum fmt) {
-    switch (fmt) {
-        // R
-        case GL_R8: case GL_R8I: case GL_R8UI:
-        case GL_R16: case GL_R16I: case GL_R16UI: case GL_R16F:
-        case GL_R32I: case GL_R32UI: case GL_R32F:
-        // RG
-        case GL_RG8: case GL_RG8I: case GL_RG8UI:
-        case GL_RG16: case GL_RG16I: case GL_RG16UI: case GL_RG16F:
-        case GL_RG32I: case GL_RG32UI: case GL_RG32F:
-        // RGB (only 32-bit variants)
-        case GL_RGB32I: case GL_RGB32UI: case GL_RGB32F:
-        // RGBA
-        case GL_RGBA8: case GL_RGBA8I: case GL_RGBA8UI:
-        case GL_RGBA16: case GL_RGBA16I: case GL_RGBA16UI: case GL_RGBA16F:
-        case GL_RGBA32I: case GL_RGBA32UI: case GL_RGBA32F:
-            return true;
-        default:
-            return false;
-    }
+// GL 4.6 section 8.9: a buffer texture takes the formats of
+// isBufferTextureInternalFormat, a texel of each taking
+// textureBufferBytesPerTexelForFormat bytes of the buffer: one table for
+// every entry point. The entry points outside this file ask through these.
+bool GLContext::acceptsBufferTextureFormat(GLenum internalformat) {
+    return isBufferTextureInternalFormat(internalformat);
 }
 
-static GLint bufferTextureBytesPerTexel(GLenum fmt) {
-    switch (fmt) {
-        case GL_R8: case GL_R8I: case GL_R8UI:
-            return 1;
-        case GL_R16: case GL_R16I: case GL_R16UI: case GL_R16F:
-        case GL_RG8: case GL_RG8I: case GL_RG8UI:
-            return 2;
-        case GL_R32I: case GL_R32UI: case GL_R32F:
-        case GL_RG16: case GL_RG16I: case GL_RG16UI: case GL_RG16F:
-        case GL_RGBA8: case GL_RGBA8I: case GL_RGBA8UI:
-            return 4;
-        case GL_RG32I: case GL_RG32UI: case GL_RG32F:
-        case GL_RGBA16: case GL_RGBA16I: case GL_RGBA16UI: case GL_RGBA16F:
-            return 8;
-        case GL_RGB32I: case GL_RGB32UI: case GL_RGB32F:
-            return 12;
-        case GL_RGBA32I: case GL_RGBA32UI: case GL_RGBA32F:
-            return 16;
-        default:
-            return 0;
-    }
+GLint GLContext::bufferTextureTexelSize(GLenum internalformat) {
+    return textureBufferBytesPerTexelForFormat(internalformat);
 }
 
 bool GLContext::texBufferRange(
@@ -3922,10 +3886,10 @@ bool GLContext::texBufferRange(
         pushError(GL_INVALID_ENUM);
         return false;
     }
-    // GL 4.6 §8.9: buffer-texture internalformat must be a sized
-    // internal format from Table 8.12. Unsized base formats (e.g.
-    // GL_RED) and others raise INVALID_ENUM.
-    if (!isValidBufferTextureSizedFormat(internalformat)) {
+    // GL 4.6 section 8.9: internalformat must be a buffer-texture format
+    // (isBufferTextureInternalFormat); unsized base formats (e.g. GL_RED)
+    // and every other format raise INVALID_ENUM.
+    if (!isBufferTextureInternalFormat(internalformat)) {
         pushError(GL_INVALID_ENUM);
         return false;
     }
@@ -3994,7 +3958,7 @@ bool GLContext::texBufferRange(
         if (impl_->capabilities != nullptr) {
             impl_->capabilities->queryInteger64(GL_MAX_TEXTURE_BUFFER_SIZE, &maxTexels);
         }
-        const GLint bytesPerTexel = bufferTextureBytesPerTexel(internalformat);
+        const GLint bytesPerTexel = textureBufferBytesPerTexelForFormat(internalformat);
         const GLint64 texels = bytesPerTexel > 0
             ? static_cast<GLint64>(size) / bytesPerTexel
             : 0;

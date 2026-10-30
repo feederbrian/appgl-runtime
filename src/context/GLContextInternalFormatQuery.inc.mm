@@ -301,7 +301,7 @@ bool ifqSupported(const GLCapabilities* caps, GLenum target, GLenum format, cons
     if (target == GL_RENDERBUFFER) return isSupportedRenderbufferFormat(format) && !compressed;
     if (!isSupportedInternalTextureFormat(*caps, format)) return false;
     switch (target) {
-        case GL_TEXTURE_BUFFER: return isValidBufferTextureSizedFormat(format);
+        case GL_TEXTURE_BUFFER: return isBufferTextureInternalFormat(format);
         case GL_TEXTURE_3D: return !(isDepthFormat(format) || isStencilFormat(format) || isTexture3DRGTCFormat(format));
         case GL_TEXTURE_1D: case GL_TEXTURE_RECTANGLE:
             return !compressed;

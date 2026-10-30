@@ -6557,6 +6557,15 @@ GLint textureBufferBytesPerTexelForFormat(GLenum fmt) {
     }
 }
 
+// What a buffer texture can take, one table for every path that decides it
+// (TexBuffer, TexBufferRange, TextureBuffer, TextureBufferRange and the
+// EXT_direct_state_access form, the internal-format query): the formats
+// with a texel size above, the sized formats of GL 4.6 core section 8.9 and
+// table 8.16. An unsized format or any other raises INVALID_ENUM.
+bool isBufferTextureInternalFormat(GLenum fmt) {
+    return textureBufferBytesPerTexelForFormat(fmt) > 0;
+}
+
 bool uses2DBackingFor1DTextures() {
     return extensions::ExtensionRegistry::isExtensionActive("GL_ARB_sparse_texture_clamp") ||
            extensions::ExtensionRegistry::isExtensionActive("GL_ARB_texture_query_levels");

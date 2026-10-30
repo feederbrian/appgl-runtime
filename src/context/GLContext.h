@@ -284,6 +284,10 @@ public:
     bool texPageCommitment(GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLboolean commit);
     bool texturePageCommitment(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLboolean commit);
     bool texBufferRange(GLenum target, GLenum internalformat, GLuint buffer, GLintptr offset, GLsizeiptr size, bool wholeBuffer = false);
+    // Buffer textures (section 8.9): whether one can take internalformat,
+    // and the bytes one texel of it takes in the buffer (0 when it cannot).
+    static bool acceptsBufferTextureFormat(GLenum internalformat);
+    static GLint bufferTextureTexelSize(GLenum internalformat);
     bool pixelStore(GLenum pname, GLint value);
     bool genRenderbuffers(GLsizei count, GLuint* renderbuffers);
     bool deleteRenderbuffers(GLsizei count, const GLuint* renderbuffers);

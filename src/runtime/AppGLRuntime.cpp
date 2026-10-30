@@ -7150,8 +7150,8 @@ void APIENTRY glTexBufferRange(GLenum target, GLenum internalformat, GLuint buff
         recordValidationError(context, "glTexBufferRange", GL_INVALID_ENUM, "target must be GL_TEXTURE_BUFFER");
         return;
     }
-    if (!isValidStorageInternalFormat(context, internalformat)) {
-        recordValidationError(context, "glTexBufferRange", GL_INVALID_ENUM, "internalformat is not a supported texture format");
+    if (!GLContext::acceptsBufferTextureFormat(internalformat)) {
+        recordValidationError(context, "glTexBufferRange", GL_INVALID_ENUM, "internalformat is not a buffer texture format");
         return;
     }
     if (context->texBufferRange(target, internalformat, buffer, offset, size)) {

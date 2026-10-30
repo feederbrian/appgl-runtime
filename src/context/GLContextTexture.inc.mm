@@ -900,28 +900,6 @@ bool GLContext::textureSubImage3D(GLuint texture, GLint level, GLint xoffset, GL
     })
 }
 
-// GL 4.6 §8.9 Table 8.16 — allowed internal formats for texture
-// buffers. Restricted set that maps to Metal texture-buffer
-// views. CTS `direct_state_access.textures_buffer_errors` and
-// sibling tests plant invalid formats and assert INVALID_ENUM.
-static bool isValidTextureBufferInternalFormat(GLenum fmt) {
-    switch (fmt) {
-        case GL_R8: case GL_R16: case GL_R16F: case GL_R32F:
-        case GL_R8I: case GL_R16I: case GL_R32I:
-        case GL_R8UI: case GL_R16UI: case GL_R32UI:
-        case GL_RG8: case GL_RG16: case GL_RG16F: case GL_RG32F:
-        case GL_RG8I: case GL_RG16I: case GL_RG32I:
-        case GL_RG8UI: case GL_RG16UI: case GL_RG32UI:
-        case GL_RGB32F: case GL_RGB32I: case GL_RGB32UI:
-        case GL_RGBA8: case GL_RGBA16: case GL_RGBA16F: case GL_RGBA32F:
-        case GL_RGBA8I: case GL_RGBA16I: case GL_RGBA32I:
-        case GL_RGBA8UI: case GL_RGBA16UI: case GL_RGBA32UI:
-            return true;
-        default:
-            return false;
-    }
-}
-
 bool GLContext::textureBuffer(GLuint texture, GLenum internalformat, GLuint buffer) {
     DSA_TEX_WRAP(texture, {
         // GL 4.6 §8.9: texture's effective target must be GL_TEXTURE_BUFFER.
@@ -929,9 +907,9 @@ bool GLContext::textureBuffer(GLuint texture, GLenum internalformat, GLuint buff
             pushError(GL_INVALID_OPERATION);
             return false;
         }
-        // GL 4.6 §8.9 Table 8.16: internalformat must be one of the
-        // sized formats the spec lists for texture buffers.
-        if (!isValidTextureBufferInternalFormat(internalformat)) {
+        // GL 4.6 section 8.9: internalformat must be a buffer-texture
+        // format, the same table TexBuffer decides with.
+        if (!isBufferTextureInternalFormat(internalformat)) {
             pushError(GL_INVALID_ENUM);
             return false;
         }
@@ -959,7 +937,7 @@ bool GLContext::textureBufferRange(GLuint texture, GLenum internalformat, GLuint
             pushError(GL_INVALID_OPERATION);
             return false;
         }
-        if (!isValidTextureBufferInternalFormat(internalformat)) {
+        if (!isBufferTextureInternalFormat(internalformat)) {
             pushError(GL_INVALID_ENUM);
             return false;
         }
@@ -2078,7 +2056,7 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
         if (impl_->capabilities != nullptr) {
             impl_->capabilities->queryInteger64(GL_MAX_TEXTURE_BUFFER_SIZE, &maxTexels);
         }
-        const GLint bytesPerTexel = bufferTextureBytesPerTexel(desc.internalFormat);
+        const GLint bytesPerTexel = textureBufferBytesPerTexelForFormat(desc.internalFormat);
         if (bytesPerTexel <= 0 || desc.bufferSize <= 0 || maxTexels <= 0) {
             return 0;
         }

@@ -333,29 +333,6 @@ void setCurrentAttrib4Direct(GLuint index, const T* v) {
                           static_cast<GLdouble>(v[3]), 4);
 }
 
-GLint bufferTextureBytesPerTexel(GLenum fmt) {
-    switch (fmt) {
-        case GL_R8: case GL_R8I: case GL_R8UI:
-            return 1;
-        case GL_R16: case GL_R16I: case GL_R16UI: case GL_R16F:
-        case GL_RG8: case GL_RG8I: case GL_RG8UI:
-            return 2;
-        case GL_R32I: case GL_R32UI: case GL_R32F:
-        case GL_RG16: case GL_RG16I: case GL_RG16UI: case GL_RG16F:
-        case GL_RGBA8: case GL_RGBA8I: case GL_RGBA8UI:
-            return 4;
-        case GL_RG32I: case GL_RG32UI: case GL_RG32F:
-        case GL_RGBA16: case GL_RGBA16I: case GL_RGBA16UI: case GL_RGBA16F:
-            return 8;
-        case GL_RGB32I: case GL_RGB32UI: case GL_RGB32F:
-            return 12;
-        case GL_RGBA32I: case GL_RGBA32UI: case GL_RGBA32F:
-            return 16;
-        default:
-            return 0;
-    }
-}
-
 // Phase 8X Group 4d follow-up¹¹ — §Tertiary chokepoint-bypass
 // warning helper. Many 3.3 texture-upload entry points in this file
 // are still pass-through no-op stubs (`(void)data;`) from the
@@ -532,7 +509,7 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
         if (!isBufferTexture) return 0;
         GLint64 maxTexels = 0;
         context->queryInteger64(GL_MAX_TEXTURE_BUFFER_SIZE, &maxTexels);
-        const GLint bytesPerTexel = bufferTextureBytesPerTexel(desc.internalFormat);
+        const GLint bytesPerTexel = GLContext::bufferTextureTexelSize(desc.internalFormat);
         if (bytesPerTexel <= 0 || desc.bufferSize <= 0 || maxTexels <= 0) {
             return 0;
         }
