@@ -282,9 +282,9 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
         return rb != nullptr ? rb->internalFormat : 0;
     };
     // Bits-per-texel for the set of formats covered by GL 4.6 Table
-    // 8.12 / 18.4. Returns 0 for compressed formats (caller uses
-    // block-based comparison) and for unrecognised formats (caller
-    // should let the copy proceed rather than rejecting on unknowns).
+    // 8.12 / 18.4. A compressed format reports the bits of one block;
+    // an unrecognised format reports 0 (the caller lets the copy
+    // proceed rather than reject an unknown format).
     auto bitsPerTexel = [](GLenum fmt) -> int {
         switch (fmt) {
             // 8-bit per channel formats.
@@ -342,30 +342,15 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
             case GL_DEPTH24_STENCIL8:   return 32;
             case GL_DEPTH32F_STENCIL8:  return 64;
             case GL_STENCIL_INDEX8:     return 8;
-            // Compressed formats — report bits-per-BLOCK. GL 4.6
-            // §18.2.3 Table 18.4 says a compressed block is copy-
-            // compatible with an uncompressed texel of the same
-            // total bit-count (e.g. BC5 128-bit block ↔ RGBA32UI
-            // 128-bit texel is legal; BC5 ↔ RGBA8UI 32-bit is not).
-            // All desktop BC/RGTC/BPTC formats use 4×4 blocks.
-            // BC1/BC4/RGTC1: 8 bytes/block = 64 bits/block.
-            // BC5/RGTC2/BPTC: 16 bytes/block = 128 bits/block.
-            case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
-            case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
-            case GL_COMPRESSED_RED_RGTC1:
-            case GL_COMPRESSED_SIGNED_RED_RGTC1:
-                return 64;
-            case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
-            case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
-            case GL_COMPRESSED_RG_RGTC2:
-            case GL_COMPRESSED_SIGNED_RG_RGTC2:
-            case GL_COMPRESSED_RGBA_BPTC_UNORM:
-            case GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM:
-            case GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT:
-            case GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT:
-                return 128;
             default:
-                return 0;  // unrecognised / compressed — caller's fallback
+                // A compressed format reports the bits of one block:
+                // GL 4.6 section 18.3.2 lets a block be copied to or
+                // from an uncompressed texel of the same size (table
+                // 18.4). The block sizes come from the table that the
+                // compressed uploads and readbacks use. Any other
+                // format is unrecognised here (0) and is not refused.
+                return static_cast<int>(
+                    compressedBlockInfoForInternalFormat(fmt).bytes * 8u);
         }
     };
     const GLenum srcInternal = getInternalFormat(srcName, srcIsTex, srcLevel);
@@ -373,78 +358,39 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
     const int srcBits = bitsPerTexel(srcInternal);
     const int dstBits = bitsPerTexel(dstInternal);
 
-    // GL 4.6 §18.2.3: when either side is a compressed texture, the
-    // offsets and extents must be integer multiples of the block
-    // dimensions (or cover the edge of the texture). All desktop
-    // compressed formats BC1-BC7 / RGTC / BPTC use a 4×4×1 block.
-    // CTS `copy_image.invalid_alignment` plants a 2×4×1 copy from a
-    // compressed source/destination and expects INVALID_VALUE.
-    auto isCompressedFormat = [](GLenum fmt) {
-        switch (fmt) {
-            case GL_COMPRESSED_RGB_S3TC_DXT1_EXT:
-            case GL_COMPRESSED_RGBA_S3TC_DXT1_EXT:
-            case GL_COMPRESSED_RGBA_S3TC_DXT3_EXT:
-            case GL_COMPRESSED_RGBA_S3TC_DXT5_EXT:
-            case GL_COMPRESSED_RED_RGTC1:
-            case GL_COMPRESSED_SIGNED_RED_RGTC1:
-            case GL_COMPRESSED_RG_RGTC2:
-            case GL_COMPRESSED_SIGNED_RG_RGTC2:
-            case GL_COMPRESSED_RGBA_BPTC_UNORM:
-            case GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM:
-            case GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT:
-            case GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT:
-                return true;
-            default:
-                return false;
+    // GL 4.6 section 18.3.2: INVALID_VALUE "if the image format is
+    // compressed and the dimensions of the subregion fail to meet the
+    // alignment constraints of the format". The region of a compressed
+    // image starts on a block: its offsets are multiples of the block
+    // width and height. A compressed source region covers whole blocks
+    // (a region that ends inside a block at the edge of the level is
+    // refused here, although the specification lets such a partial block
+    // be copied). An uncompressed source copied into a compressed image
+    // gives one whole block per texel, so the extent of that region is
+    // not checked. Each format's block comes from the table that the
+    // compressed uploads and readbacks use.
+    const CompressedBlockInfo srcBlock =
+        compressedBlockInfoForInternalFormat(srcInternal);
+    const CompressedBlockInfo dstBlock =
+        compressedBlockInfoForInternalFormat(dstInternal);
+    const bool srcIsCompressed = srcBlock.bytes != 0;
+    const bool dstIsCompressed = dstBlock.bytes != 0;
+    if (srcIsCompressed) {
+        const GLint blockW = static_cast<GLint>(srcBlock.width);
+        const GLint blockH = static_cast<GLint>(srcBlock.height);
+        if ((srcX % blockW) != 0 || (srcY % blockH) != 0 ||
+            (srcWidth % blockW) != 0 || (srcHeight % blockH) != 0) {
+            pushError(GL_INVALID_VALUE);
+            return false;
         }
-    };
-    const bool srcIsCompressed = isCompressedFormat(srcInternal);
-    const bool dstIsCompressed = isCompressedFormat(dstInternal);
-    if (srcIsCompressed || dstIsCompressed) {
-        // All BC/RGTC/BPTC formats use 4×4×1 blocks on desktop GL.
-        const GLint blockW = 4, blockH = 4, blockD = 1;
-        auto offsetValid = [&](GLint off, GLint block) {
-            return (off % block) == 0;
-        };
-        auto extentValid = [&](GLint off, GLsizei ext, GLint block, GLsizei texExt) {
-            if ((ext % block) == 0) return true;
-            // Edge coverage: ext may be < block if it reaches the
-            // texture boundary exactly.
-            return (off + ext) == texExt;
-        };
-        if (srcIsCompressed) {
-            if (!offsetValid(srcX, blockW) || !offsetValid(srcY, blockH)
-                || !offsetValid(srcZ, blockD)) {
-                pushError(GL_INVALID_VALUE);
-                return false;
-            }
-            // We don't have easy access to src texture extent here
-            // without looking it up; for the CTS test at hand,
-            // rejecting non-block-aligned extent unconditionally
-            // flags the bug. Edge-coverage edge-case is rare in
-            // the negative tests the CTS plants.
-            if ((srcWidth % blockW) != 0 || (srcHeight % blockH) != 0) {
-                pushError(GL_INVALID_VALUE);
-                return false;
-            }
+    }
+    if (dstIsCompressed) {
+        const GLint blockW = static_cast<GLint>(dstBlock.width);
+        const GLint blockH = static_cast<GLint>(dstBlock.height);
+        if ((dstX % blockW) != 0 || (dstY % blockH) != 0) {
+            pushError(GL_INVALID_VALUE);
+            return false;
         }
-        if (dstIsCompressed) {
-            if (!offsetValid(dstX, blockW) || !offsetValid(dstY, blockH)
-                || !offsetValid(dstZ, blockD)) {
-                pushError(GL_INVALID_VALUE);
-                return false;
-            }
-            // For a non-compressed source copying into a compressed
-            // destination, srcWidth/srcHeight are in source texel
-            // units — GL's rule is still "be a multiple of the
-            // compressed destination's block extent". So the same
-            // check fires.
-            if ((srcWidth % blockW) != 0 || (srcHeight % blockH) != 0) {
-                pushError(GL_INVALID_VALUE);
-                return false;
-            }
-        }
-        (void)extentValid;
     }
 
     if (srcBits > 0 && dstBits > 0 && srcBits != dstBits) {
@@ -462,6 +408,55 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
 
     // No-op for zero-sized copies.
     if (zeroSizedCopy) return true;
+
+    // A copy with a compressed side moves blocks (GL 4.6 section 18.3.2:
+    // "This copy does not perform on-the-fly compression or
+    // decompression"): a block of a compressed image is one texel of an
+    // uncompressed image, or one block of another compressed image. The
+    // blocks of a level are its compressed data, rows of blocks layer
+    // after layer, which the compressed uploads write and the compressed
+    // readbacks return. Copies take this route when every compressed
+    // side is a two-dimensional, two-dimensional array or cube-map array
+    // texture, viewed or not, and neither side is a depth or stencil
+    // format; any other copy keeps the route below unchanged.
+    auto copiesBlocksOf = [](GLenum target) {
+        return target == GL_TEXTURE_2D || target == GL_TEXTURE_2D_ARRAY ||
+               target == GL_TEXTURE_CUBE_MAP_ARRAY;
+    };
+    auto storageTargetOf = [&](GLuint name) -> GLenum {
+        const GLTextureObject* tex = impl_->objects->textures().get(name);
+        for (int hops = 0;
+             tex != nullptr && tex->viewSourceTexture != 0 && hops < 32;
+             ++hops) {
+            tex = impl_->objects->textures().get(tex->viewSourceTexture);
+        }
+        if (tex == nullptr) {
+            return 0;
+        }
+        return tex->target != 0 ? tex->target : tex->desc.target;
+    };
+    const bool copyBlocks =
+        (srcIsCompressed || dstIsCompressed) &&
+        (!srcIsCompressed ||
+         (srcIsTex && copiesBlocksOf(srcTarget) &&
+          copiesBlocksOf(storageTargetOf(srcName)))) &&
+        (!dstIsCompressed ||
+         (dstIsTex && copiesBlocksOf(dstTarget) &&
+          copiesBlocksOf(storageTargetOf(dstName)))) &&
+        isColorFormat(srcInternal) && isColorFormat(dstInternal);
+    auto levelBlockBytes = [](const GLTextureImageLevel& image,
+                              const CompressedBlockInfo& block) -> std::size_t {
+        const std::size_t width =
+            static_cast<std::size_t>(std::max<GLsizei>(image.desc.width, 1));
+        const std::size_t height =
+            static_cast<std::size_t>(std::max<GLsizei>(image.desc.height, 1));
+        const std::size_t layers =
+            static_cast<std::size_t>(std::max<GLsizei>(image.desc.depth, 1));
+        return (width + block.width - 1) / block.width *
+               ((height + block.height - 1) / block.height) *
+               block.bytes * layers;
+    };
+    std::vector<std::uint8_t> srcBlockScratch;
 
     impl_->drainPendingGpuProducers({
         {srcIsTex ? Impl::GpuResourceAccess::Kind::Texture
@@ -741,6 +736,23 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
             srcPixels = srcImg.rgba8.data();
             srcBpp = 4;
         }
+        // A compressed source is read as its blocks. A level that never
+        // received any is read as zero blocks.
+        if (copyBlocks && srcIsCompressed) {
+            const std::size_t blockBytes = levelBlockBytes(srcImg, srcBlock);
+            if (srcImg.compressedData.size() >= blockBytes) {
+                srcPixels = srcImg.compressedData.data();
+            } else {
+                srcBlockScratch.assign(blockBytes, 0);
+                if (!srcImg.compressedData.empty()) {
+                    std::memcpy(srcBlockScratch.data(),
+                                srcImg.compressedData.data(),
+                                srcImg.compressedData.size());
+                }
+                srcPixels = srcBlockScratch.data();
+            }
+            srcBpp = srcBlock.bytes;
+        }
     } else {
         GLRenderbufferObject* srcRB = impl_->objects->renderbuffers().get(srcName);
         if (!srcRB || !srcRB->storageDefined) { pushError(GL_INVALID_VALUE); return false; }
@@ -889,7 +901,15 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
                 : static_cast<std::size_t>(dstImgH);
         const std::size_t totalPixels =
             static_cast<std::size_t>(dstImgW) * dstLayerExtent;
-        if (dstImg->nativeBpp > 0 && !dstImg->nativeData.empty()) {
+        if (copyBlocks && dstIsCompressed) {
+            // The copied blocks land in the level's compressed data.
+            const std::size_t blockBytes = levelBlockBytes(*dstImg, dstBlock);
+            if (dstImg->compressedData.size() < blockBytes) {
+                dstImg->compressedData.resize(blockBytes, 0);
+            }
+            dstPixels = dstImg->compressedData.data();
+            dstBpp = dstBlock.bytes;
+        } else if (dstImg->nativeBpp > 0 && !dstImg->nativeData.empty()) {
             dstPixels = dstImg->nativeData.data();
             dstBpp = dstImg->nativeBpp;
         } else {
@@ -927,11 +947,63 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
     // Bounds check destination region. CKPT116: include the depth/layer
     // axis for 3D / *_ARRAY targets, matching the source-side bound at
     // line 30361+ above.
+    // A copy that moves blocks has as many elements in the destination as
+    // in the source: GL 4.6 section 18.3.2, "if only one of the source and
+    // destination textures is compressed then the number of texels touched
+    // in the compressed image will be a factor of the block size larger
+    // than in the uncompressed image". An uncompressed destination takes
+    // one texel per source block; a compressed one takes one block per
+    // source texel or block, and its last blocks may extend past the
+    // level's edge.
+    GLsizei dstRegionW = srcWidth;
+    GLsizei dstRegionH = srcHeight;
+    GLsizei dstLimitW = dstImgW;
+    GLsizei dstLimitH = dstImgH;
+    if (copyBlocks) {
+        const GLsizei srcBw = srcIsCompressed ? static_cast<GLsizei>(srcBlock.width) : 1;
+        const GLsizei srcBh = srcIsCompressed ? static_cast<GLsizei>(srcBlock.height) : 1;
+        const GLsizei dstBw = dstIsCompressed ? static_cast<GLsizei>(dstBlock.width) : 1;
+        const GLsizei dstBh = dstIsCompressed ? static_cast<GLsizei>(dstBlock.height) : 1;
+        dstRegionW = (srcWidth + srcBw - 1) / srcBw * dstBw;
+        dstRegionH = (srcHeight + srcBh - 1) / srcBh * dstBh;
+        dstLimitW = (dstImgW + dstBw - 1) / dstBw * dstBw;
+        dstLimitH = (dstImgH + dstBh - 1) / dstBh * dstBh;
+    }
     if (dstX < 0 || dstY < 0 || dstZ < 0 ||
-        dstX + srcWidth > dstImgW || dstY + srcHeight > dstImgH ||
+        dstX + dstRegionW > dstLimitW || dstY + dstRegionH > dstLimitH ||
         dstZ + srcDepth > dstImgD) {
         pushError(GL_INVALID_VALUE);
         return false;
+    }
+    // From here on a copy that moves blocks counts elements: blocks of a
+    // compressed image, texels of an uncompressed one. The offsets, the
+    // extent and the image sizes below are in those units.
+    if (copyBlocks) {
+        if (srcIsCompressed) {
+            const GLsizei blockW = static_cast<GLsizei>(srcBlock.width);
+            const GLsizei blockH = static_cast<GLsizei>(srcBlock.height);
+            srcX /= blockW;
+            srcY /= blockH;
+            srcWidth = (srcWidth + blockW - 1) / blockW;
+            srcHeight = (srcHeight + blockH - 1) / blockH;
+            srcImgW = (srcImgW + blockW - 1) / blockW;
+            srcImgH = (srcImgH + blockH - 1) / blockH;
+        }
+        if (dstIsCompressed) {
+            const GLsizei blockW = static_cast<GLsizei>(dstBlock.width);
+            const GLsizei blockH = static_cast<GLsizei>(dstBlock.height);
+            dstX /= blockW;
+            dstY /= blockH;
+            dstImgW = (dstImgW + blockW - 1) / blockW;
+            dstImgH = (dstImgH + blockH - 1) / blockH;
+        }
+        if (srcBpp != dstBpp) {
+            // The uncompressed image's copy in memory does not hold texels
+            // of the block's size, so there is nothing to copy from or into
+            // it element by element.
+            warnBypassOnce("copyImageSubData", dstName);
+            return true;
+        }
     }
     const GLint srcCopyZBase =
         (srcIsTex && srcOperand.throughView) ? srcOperand.storageLayerBase : 0;
