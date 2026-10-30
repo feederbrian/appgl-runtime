@@ -144,6 +144,98 @@ struct CompressionExtensionRegistrar {
 
 const CompressionExtensionRegistrar kCompressionExtensionRegistrar;
 
+// The BC block-format family: RGTC (BC4, BC5) and BPTC (BC6H, BC7), and in
+// the compatibility profile the compressed luminance formats with RGTC's
+// blocks, LATC and the LUMINANCE_ALPHA 3DC format. Each format is sampled
+// through the device's BC pixel formats, which exist where the S3TC
+// formats' do; glTexImage* with one of them keeps the uncompressed image and
+// attaches encoded blocks. True unless APPGL_ADVERTISE_BC_FAMILY=0.
+bool bcFamilyNamesRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-bc-family", {}, {"APPGL_ADVERTISE_BC_FAMILY"}, true);
+    return enabled;
+}
+
+bool isBCFamilyAvailable(ExtensionContext& ctx) {
+    return bcFamilyNamesRequested() && isS3TCAvailable(ctx);
+}
+
+bool isCompressedLuminanceFamilyAvailable(ExtensionContext& ctx) {
+    return appglCompatProfileEnabled() && isBCFamilyAvailable(ctx);
+}
+
+const char* arbRgtcExtensionString() {
+    return "GL_ARB_texture_compression_rgtc";
+}
+
+const char* extRgtcExtensionString() {
+    return "GL_EXT_texture_compression_rgtc";
+}
+
+const char* bptcExtensionString() {
+    return "GL_ARB_texture_compression_bptc";
+}
+
+const char* latcExtensionString() {
+    return "GL_EXT_texture_compression_latc";
+}
+
+const char* threeDcExtensionString() {
+    return "GL_ATI_texture_compression_3dc";
+}
+
+struct BCFamilyExtensionRegistrar {
+    BCFamilyExtensionRegistrar() {
+        ExtensionRegistry::registerModule({
+            "texture_compression_rgtc",
+            arbRgtcExtensionString,
+            isBCFamilyAvailable,
+            nullptr,
+            nullptr,
+            {},
+            {},
+        });
+        ExtensionRegistry::registerModule({
+            "texture_compression_rgtc_ext",
+            extRgtcExtensionString,
+            isBCFamilyAvailable,
+            nullptr,
+            nullptr,
+            {},
+            {},
+        });
+        ExtensionRegistry::registerModule({
+            "texture_compression_bptc",
+            bptcExtensionString,
+            isBCFamilyAvailable,
+            nullptr,
+            nullptr,
+            {},
+            {},
+        });
+        ExtensionRegistry::registerModule({
+            "texture_compression_latc",
+            latcExtensionString,
+            isCompressedLuminanceFamilyAvailable,
+            nullptr,
+            nullptr,
+            {},
+            {},
+        });
+        ExtensionRegistry::registerModule({
+            "texture_compression_3dc",
+            threeDcExtensionString,
+            isCompressedLuminanceFamilyAvailable,
+            nullptr,
+            nullptr,
+            {},
+            {},
+        });
+    }
+};
+
+const BCFamilyExtensionRegistrar kBCFamilyExtensionRegistrar;
+
 // GL_EXT_mesh_shader is advertised where its task and mesh stages are
 // available: on a device with Metal object and mesh functions, unless the
 // stages are switched off at launch (APPGL_EXT_MESH_SHADER=0).
