@@ -3558,6 +3558,421 @@ extern "C" void APIENTRY glGetMultiTexLevelParameterivEXT(GLenum texunit,
     });
 }
 
+// ── EXT_direct_state_access: compressed texture images ──────────────
+//
+// The extension's compressed commands are CompressedTexImage*,
+// CompressedTexSubImage* and GetCompressedTexImage applied to a texture
+// other than the one bound to the active texture unit:
+//  * the Texture forms act on the texture object named by `texture`, bound
+//    to the binding point of `target` for the call. An unused name becomes
+//    a texture of that target; a name whose texture has another target is
+//    INVALID_OPERATION. A proxy target goes with texture zero only, since a
+//    named texture never has a proxy target. The extension reads texture
+//    zero with any other target as that target's default texture; here,
+//    as in the other Texture commands of this file, it is refused.
+//  * the MultiTex forms are ActiveTexture(texunit), the command, and
+//    ActiveTexture(saved).
+// The binding or the active unit a call changed is put back, also when the
+// command fails, and the formats, targets, pixel-store modes and errors are
+// those of the core command each form calls. The image commands are
+// compiled into display lists with their bytes copied at compile time
+// (GL 4.6 compatibility profile, section 21.4); the two queries execute
+// immediately, as every Get command does.
+namespace {
+
+// The bytes a display list keeps for a compressed image command. Without a
+// pixel unpack buffer the list keeps a copy of the imageSize bytes at
+// `data`. With one, `data` is an offset into it and the list keeps the
+// offset, which the execution reads from the pixel unpack buffer bound
+// then (the letter reads the buffer at compile time).
+struct ExtDsaCompressedBytes {
+    std::vector<std::uint8_t> copy;
+    const void* offset = nullptr;
+    bool copied = false;
+};
+
+ExtDsaCompressedBytes appglExtDsaCaptureCompressed(appgl::GLContext& context,
+                                                   GLsizei imageSize,
+                                                   const void* data) {
+    ExtDsaCompressedBytes bytes;
+    if (context.state().boundBuffer(GL_PIXEL_UNPACK_BUFFER) != 0) {
+        bytes.offset = data;
+        return bytes;
+    }
+    bytes.copied = true;
+    if (data != nullptr && imageSize > 0) {
+        const auto* first = static_cast<const std::uint8_t*>(data);
+        bytes.copy.assign(first, first + imageSize);
+    }
+    return bytes;
+}
+
+// Runs a recorded compressed command. Copied bytes are client memory to the
+// command, whichever pixel unpack buffer is bound when the list runs.
+template <typename Fn>
+void appglExtDsaReplayCompressed(appgl::GLContext& context,
+                                 const ExtDsaCompressedBytes& bytes,
+                                 Fn&& fn) {
+    if (!bytes.copied) {
+        fn(bytes.offset);
+        return;
+    }
+    const GLuint unpackBuffer =
+        context.state().boundBuffer(GL_PIXEL_UNPACK_BUFFER);
+    if (unpackBuffer != 0) {
+        (void)context.bindBuffer(GL_PIXEL_UNPACK_BUFFER, 0);
+    }
+    fn(bytes.copy.empty() ? nullptr
+                          : static_cast<const void*>(bytes.copy.data()));
+    if (unpackBuffer != 0) {
+        (void)context.bindBuffer(GL_PIXEL_UNPACK_BUFFER, unpackBuffer);
+    }
+}
+
+// Records a compressed image command in the display list being compiled.
+// True when the list only records it (COMPILE); otherwise the caller runs
+// it now (no list is being compiled, or COMPILE_AND_EXECUTE).
+template <typename Run>
+bool appglExtDsaRecordCompressed(appgl::GLContext& context,
+                                 GLsizei imageSize,
+                                 const void* data,
+                                 Run run) {
+    ExtDsaCompressedBytes bytes =
+        appglExtDsaCaptureCompressed(context, imageSize, data);
+    return context.recordDisplayListCallback(
+        [bytes = std::move(bytes), run](appgl::GLContext& replayContext) {
+            appglExtDsaReplayCompressed(
+                replayContext, bytes, [&](const void* replayData) {
+                    run(replayContext, replayData);
+                });
+        });
+}
+
+// Runs `fn` with `texture` bound to the binding point of `target` on the
+// active unit, and the previous binding put back after it. A proxy target,
+// where the command takes one, binds nothing and needs texture zero.
+template <typename Fn>
+void appglExtDsaWithCompressedTexture(appgl::GLContext& context,
+                                      GLuint texture,
+                                      GLenum target,
+                                      bool proxyTargetAllowed,
+                                      const char* functionName,
+                                      Fn&& fn) {
+    if (proxyTargetAllowed && appglExtDsaIsProxyTextureTarget(target)) {
+        if (texture != 0) {
+            context.pushError(GL_INVALID_OPERATION, functionName,
+                              "proxy target requires texture name 0");
+            return;
+        }
+        fn();
+        return;
+    }
+    ScopedTextureBindingRestore binding(&context, target, texture,
+                                        functionName);
+    if (!binding.valid()) {
+        return;
+    }
+    fn();
+}
+
+}  // namespace
+
+extern "C" void APIENTRY glCompressedTextureImage1DEXT(GLuint texture,
+                                                       GLenum target,
+                                                       GLint level,
+                                                       GLenum internalformat,
+                                                       GLsizei width,
+                                                       GLint border,
+                                                       GLsizei imageSize,
+                                                       const void* bits) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto run = [=](appgl::GLContext& context, const void* data) {
+        appglExtDsaWithCompressedTexture(
+            context, texture, target, true, "glCompressedTextureImage1DEXT",
+            [&]() {
+                ::glCompressedTexImage1D(target, level, internalformat, width,
+                                         border, imageSize, data);
+            });
+    };
+    if (appglExtDsaRecordCompressed(*ctx, imageSize, bits, run)) return;
+    run(*ctx, bits);
+}
+
+extern "C" void APIENTRY glCompressedTextureImage2DEXT(GLuint texture,
+                                                       GLenum target,
+                                                       GLint level,
+                                                       GLenum internalformat,
+                                                       GLsizei width,
+                                                       GLsizei height,
+                                                       GLint border,
+                                                       GLsizei imageSize,
+                                                       const void* bits) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto run = [=](appgl::GLContext& context, const void* data) {
+        appglExtDsaWithCompressedTexture(
+            context, texture, target, true, "glCompressedTextureImage2DEXT",
+            [&]() {
+                ::glCompressedTexImage2D(target, level, internalformat, width,
+                                         height, border, imageSize, data);
+            });
+    };
+    if (appglExtDsaRecordCompressed(*ctx, imageSize, bits, run)) return;
+    run(*ctx, bits);
+}
+
+extern "C" void APIENTRY glCompressedTextureImage3DEXT(GLuint texture,
+                                                       GLenum target,
+                                                       GLint level,
+                                                       GLenum internalformat,
+                                                       GLsizei width,
+                                                       GLsizei height,
+                                                       GLsizei depth,
+                                                       GLint border,
+                                                       GLsizei imageSize,
+                                                       const void* bits) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto run = [=](appgl::GLContext& context, const void* data) {
+        appglExtDsaWithCompressedTexture(
+            context, texture, target, true, "glCompressedTextureImage3DEXT",
+            [&]() {
+                ::glCompressedTexImage3D(target, level, internalformat, width,
+                                         height, depth, border, imageSize,
+                                         data);
+            });
+    };
+    if (appglExtDsaRecordCompressed(*ctx, imageSize, bits, run)) return;
+    run(*ctx, bits);
+}
+
+extern "C" void APIENTRY glCompressedTextureSubImage1DEXT(GLuint texture,
+                                                          GLenum target,
+                                                          GLint level,
+                                                          GLint xoffset,
+                                                          GLsizei width,
+                                                          GLenum format,
+                                                          GLsizei imageSize,
+                                                          const void* bits) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto run = [=](appgl::GLContext& context, const void* data) {
+        appglExtDsaWithCompressedTexture(
+            context, texture, target, false,
+            "glCompressedTextureSubImage1DEXT", [&]() {
+                ::glCompressedTexSubImage1D(target, level, xoffset, width,
+                                            format, imageSize, data);
+            });
+    };
+    if (appglExtDsaRecordCompressed(*ctx, imageSize, bits, run)) return;
+    run(*ctx, bits);
+}
+
+extern "C" void APIENTRY glCompressedTextureSubImage2DEXT(GLuint texture,
+                                                          GLenum target,
+                                                          GLint level,
+                                                          GLint xoffset,
+                                                          GLint yoffset,
+                                                          GLsizei width,
+                                                          GLsizei height,
+                                                          GLenum format,
+                                                          GLsizei imageSize,
+                                                          const void* bits) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto run = [=](appgl::GLContext& context, const void* data) {
+        appglExtDsaWithCompressedTexture(
+            context, texture, target, false,
+            "glCompressedTextureSubImage2DEXT", [&]() {
+                ::glCompressedTexSubImage2D(target, level, xoffset, yoffset,
+                                            width, height, format, imageSize,
+                                            data);
+            });
+    };
+    if (appglExtDsaRecordCompressed(*ctx, imageSize, bits, run)) return;
+    run(*ctx, bits);
+}
+
+extern "C" void APIENTRY glCompressedTextureSubImage3DEXT(GLuint texture,
+                                                          GLenum target,
+                                                          GLint level,
+                                                          GLint xoffset,
+                                                          GLint yoffset,
+                                                          GLint zoffset,
+                                                          GLsizei width,
+                                                          GLsizei height,
+                                                          GLsizei depth,
+                                                          GLenum format,
+                                                          GLsizei imageSize,
+                                                          const void* bits) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto run = [=](appgl::GLContext& context, const void* data) {
+        appglExtDsaWithCompressedTexture(
+            context, texture, target, false,
+            "glCompressedTextureSubImage3DEXT", [&]() {
+                ::glCompressedTexSubImage3D(target, level, xoffset, yoffset,
+                                            zoffset, width, height, depth,
+                                            format, imageSize, data);
+            });
+    };
+    if (appglExtDsaRecordCompressed(*ctx, imageSize, bits, run)) return;
+    run(*ctx, bits);
+}
+
+extern "C" void APIENTRY glGetCompressedTextureImageEXT(GLuint texture,
+                                                        GLenum target,
+                                                        GLint lod,
+                                                        void* img) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglExtDsaWithCompressedTexture(
+        *ctx, texture, target, false, "glGetCompressedTextureImageEXT",
+        [&]() { ::glGetCompressedTexImage(target, lod, img); });
+}
+
+extern "C" void APIENTRY glCompressedMultiTexImage1DEXT(GLenum texunit,
+                                                        GLenum target,
+                                                        GLint level,
+                                                        GLenum internalformat,
+                                                        GLsizei width,
+                                                        GLint border,
+                                                        GLsizei imageSize,
+                                                        const void* bits) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto run = [=](appgl::GLContext& context, const void* data) {
+        appglWithActiveTexture(context, texunit, [&]() {
+            ::glCompressedTexImage1D(target, level, internalformat, width,
+                                     border, imageSize, data);
+        });
+    };
+    if (appglExtDsaRecordCompressed(*ctx, imageSize, bits, run)) return;
+    run(*ctx, bits);
+}
+
+extern "C" void APIENTRY glCompressedMultiTexImage2DEXT(GLenum texunit,
+                                                        GLenum target,
+                                                        GLint level,
+                                                        GLenum internalformat,
+                                                        GLsizei width,
+                                                        GLsizei height,
+                                                        GLint border,
+                                                        GLsizei imageSize,
+                                                        const void* bits) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto run = [=](appgl::GLContext& context, const void* data) {
+        appglWithActiveTexture(context, texunit, [&]() {
+            ::glCompressedTexImage2D(target, level, internalformat, width,
+                                     height, border, imageSize, data);
+        });
+    };
+    if (appglExtDsaRecordCompressed(*ctx, imageSize, bits, run)) return;
+    run(*ctx, bits);
+}
+
+extern "C" void APIENTRY glCompressedMultiTexImage3DEXT(GLenum texunit,
+                                                        GLenum target,
+                                                        GLint level,
+                                                        GLenum internalformat,
+                                                        GLsizei width,
+                                                        GLsizei height,
+                                                        GLsizei depth,
+                                                        GLint border,
+                                                        GLsizei imageSize,
+                                                        const void* bits) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto run = [=](appgl::GLContext& context, const void* data) {
+        appglWithActiveTexture(context, texunit, [&]() {
+            ::glCompressedTexImage3D(target, level, internalformat, width,
+                                     height, depth, border, imageSize, data);
+        });
+    };
+    if (appglExtDsaRecordCompressed(*ctx, imageSize, bits, run)) return;
+    run(*ctx, bits);
+}
+
+extern "C" void APIENTRY glCompressedMultiTexSubImage1DEXT(GLenum texunit,
+                                                           GLenum target,
+                                                           GLint level,
+                                                           GLint xoffset,
+                                                           GLsizei width,
+                                                           GLenum format,
+                                                           GLsizei imageSize,
+                                                           const void* bits) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto run = [=](appgl::GLContext& context, const void* data) {
+        appglWithActiveTexture(context, texunit, [&]() {
+            ::glCompressedTexSubImage1D(target, level, xoffset, width, format,
+                                        imageSize, data);
+        });
+    };
+    if (appglExtDsaRecordCompressed(*ctx, imageSize, bits, run)) return;
+    run(*ctx, bits);
+}
+
+extern "C" void APIENTRY glCompressedMultiTexSubImage2DEXT(GLenum texunit,
+                                                           GLenum target,
+                                                           GLint level,
+                                                           GLint xoffset,
+                                                           GLint yoffset,
+                                                           GLsizei width,
+                                                           GLsizei height,
+                                                           GLenum format,
+                                                           GLsizei imageSize,
+                                                           const void* bits) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto run = [=](appgl::GLContext& context, const void* data) {
+        appglWithActiveTexture(context, texunit, [&]() {
+            ::glCompressedTexSubImage2D(target, level, xoffset, yoffset, width,
+                                        height, format, imageSize, data);
+        });
+    };
+    if (appglExtDsaRecordCompressed(*ctx, imageSize, bits, run)) return;
+    run(*ctx, bits);
+}
+
+extern "C" void APIENTRY glCompressedMultiTexSubImage3DEXT(GLenum texunit,
+                                                           GLenum target,
+                                                           GLint level,
+                                                           GLint xoffset,
+                                                           GLint yoffset,
+                                                           GLint zoffset,
+                                                           GLsizei width,
+                                                           GLsizei height,
+                                                           GLsizei depth,
+                                                           GLenum format,
+                                                           GLsizei imageSize,
+                                                           const void* bits) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    auto run = [=](appgl::GLContext& context, const void* data) {
+        appglWithActiveTexture(context, texunit, [&]() {
+            ::glCompressedTexSubImage3D(target, level, xoffset, yoffset,
+                                        zoffset, width, height, depth, format,
+                                        imageSize, data);
+        });
+    };
+    if (appglExtDsaRecordCompressed(*ctx, imageSize, bits, run)) return;
+    run(*ctx, bits);
+}
+
+extern "C" void APIENTRY glGetCompressedMultiTexImageEXT(GLenum texunit,
+                                                         GLenum target,
+                                                         GLint lod,
+                                                         void* img) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) return;
+    appglWithActiveTexture(*ctx, texunit, [&]() {
+        ::glGetCompressedTexImage(target, lod, img);
+    });
+}
+
 // ── glVertex* ────────────────────────────────────────────────────────
 
 extern "C" void APIENTRY glVertex2d(GLdouble x, GLdouble y) {

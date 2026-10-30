@@ -1101,6 +1101,20 @@ void APIENTRY glCopyMultiTexSubImage3DEXT(GLenum texunit, GLenum target, GLint l
 void APIENTRY glGetMultiTexImageEXT(GLenum texunit, GLenum target, GLint level, GLenum format, GLenum type, void *pixels);
 void APIENTRY glGetMultiTexLevelParameterfvEXT(GLenum texunit, GLenum target, GLint level, GLenum pname, GLfloat *params);
 void APIENTRY glGetMultiTexLevelParameterivEXT(GLenum texunit, GLenum target, GLint level, GLenum pname, GLint *params);
+void APIENTRY glCompressedTextureImage1DEXT(GLuint texture, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLint border, GLsizei imageSize, const void *bits);
+void APIENTRY glCompressedTextureImage2DEXT(GLuint texture, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const void *bits);
+void APIENTRY glCompressedTextureImage3DEXT(GLuint texture, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLsizei imageSize, const void *bits);
+void APIENTRY glCompressedTextureSubImage1DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLsizei width, GLenum format, GLsizei imageSize, const void *bits);
+void APIENTRY glCompressedTextureSubImage2DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const void *bits);
+void APIENTRY glCompressedTextureSubImage3DEXT(GLuint texture, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLsizei imageSize, const void *bits);
+void APIENTRY glGetCompressedTextureImageEXT(GLuint texture, GLenum target, GLint lod, void *img);
+void APIENTRY glCompressedMultiTexImage1DEXT(GLenum texunit, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLint border, GLsizei imageSize, const void *bits);
+void APIENTRY glCompressedMultiTexImage2DEXT(GLenum texunit, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const void *bits);
+void APIENTRY glCompressedMultiTexImage3DEXT(GLenum texunit, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLsizei imageSize, const void *bits);
+void APIENTRY glCompressedMultiTexSubImage1DEXT(GLenum texunit, GLenum target, GLint level, GLint xoffset, GLsizei width, GLenum format, GLsizei imageSize, const void *bits);
+void APIENTRY glCompressedMultiTexSubImage2DEXT(GLenum texunit, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const void *bits);
+void APIENTRY glCompressedMultiTexSubImage3DEXT(GLenum texunit, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLsizei imageSize, const void *bits);
+void APIENTRY glGetCompressedMultiTexImageEXT(GLenum texunit, GLenum target, GLint lod, void *img);
 void APIENTRY glEnableClientStateIndexedEXT(GLenum array, GLuint index);
 void APIENTRY glDisableClientStateIndexedEXT(GLenum array, GLuint index);
 void APIENTRY glEnableClientStateiEXT(GLenum array, GLuint index);
@@ -1419,6 +1433,12 @@ const ProcEntry kProcTable[] = {
     {"glCompileShader", reinterpret_cast<AppGLProc>(&::glCompileShader)},
     {"glCompileShaderARB", reinterpret_cast<AppGLProc>(&::glCompileShaderARB)},
     {"glCompileShaderIncludeARB", reinterpret_cast<AppGLProc>(&::glCompileShaderIncludeARB)},
+    {"glCompressedMultiTexImage1DEXT", reinterpret_cast<AppGLProc>(&::glCompressedMultiTexImage1DEXT)},
+    {"glCompressedMultiTexImage2DEXT", reinterpret_cast<AppGLProc>(&::glCompressedMultiTexImage2DEXT)},
+    {"glCompressedMultiTexImage3DEXT", reinterpret_cast<AppGLProc>(&::glCompressedMultiTexImage3DEXT)},
+    {"glCompressedMultiTexSubImage1DEXT", reinterpret_cast<AppGLProc>(&::glCompressedMultiTexSubImage1DEXT)},
+    {"glCompressedMultiTexSubImage2DEXT", reinterpret_cast<AppGLProc>(&::glCompressedMultiTexSubImage2DEXT)},
+    {"glCompressedMultiTexSubImage3DEXT", reinterpret_cast<AppGLProc>(&::glCompressedMultiTexSubImage3DEXT)},
     {"glCompressedTexImage1D", reinterpret_cast<AppGLProc>(&::glCompressedTexImage1D)},
     {"glCompressedTexImage1DARB", reinterpret_cast<AppGLProc>(&::glCompressedTexImage1DARB)},
     {"glCompressedTexImage2D", reinterpret_cast<AppGLProc>(&::glCompressedTexImage2D)},
@@ -1431,9 +1451,15 @@ const ProcEntry kProcTable[] = {
     {"glCompressedTexSubImage2DARB", reinterpret_cast<AppGLProc>(&::glCompressedTexSubImage2DARB)},
     {"glCompressedTexSubImage3D", reinterpret_cast<AppGLProc>(&::glCompressedTexSubImage3D)},
     {"glCompressedTexSubImage3DARB", reinterpret_cast<AppGLProc>(&::glCompressedTexSubImage3DARB)},
+    {"glCompressedTextureImage1DEXT", reinterpret_cast<AppGLProc>(&::glCompressedTextureImage1DEXT)},
+    {"glCompressedTextureImage2DEXT", reinterpret_cast<AppGLProc>(&::glCompressedTextureImage2DEXT)},
+    {"glCompressedTextureImage3DEXT", reinterpret_cast<AppGLProc>(&::glCompressedTextureImage3DEXT)},
     {"glCompressedTextureSubImage1D", reinterpret_cast<AppGLProc>(&::glCompressedTextureSubImage1D)},
+    {"glCompressedTextureSubImage1DEXT", reinterpret_cast<AppGLProc>(&::glCompressedTextureSubImage1DEXT)},
     {"glCompressedTextureSubImage2D", reinterpret_cast<AppGLProc>(&::glCompressedTextureSubImage2D)},
+    {"glCompressedTextureSubImage2DEXT", reinterpret_cast<AppGLProc>(&::glCompressedTextureSubImage2DEXT)},
     {"glCompressedTextureSubImage3D", reinterpret_cast<AppGLProc>(&::glCompressedTextureSubImage3D)},
+    {"glCompressedTextureSubImage3DEXT", reinterpret_cast<AppGLProc>(&::glCompressedTextureSubImage3DEXT)},
     {"glCopyBufferSubData", reinterpret_cast<AppGLProc>(&::glCopyBufferSubData)},
     {"glCopyBufferSubDataNV", reinterpret_cast<AppGLProc>(&::glCopyBufferSubDataNV)},
     {"glCopyImageSubData", reinterpret_cast<AppGLProc>(&::glCopyImageSubData)},
@@ -1717,9 +1743,11 @@ const ProcEntry kProcTable[] = {
     {"glGetBufferSubData", reinterpret_cast<AppGLProc>(&::glGetBufferSubData)},
     {"glGetBufferSubDataARB", reinterpret_cast<AppGLProc>(&::glGetBufferSubDataARB)},
     {"glGetClipPlane", reinterpret_cast<AppGLProc>(&::glGetClipPlane)},
+    {"glGetCompressedMultiTexImageEXT", reinterpret_cast<AppGLProc>(&::glGetCompressedMultiTexImageEXT)},
     {"glGetCompressedTexImage", reinterpret_cast<AppGLProc>(&::glGetCompressedTexImage)},
     {"glGetCompressedTexImageARB", reinterpret_cast<AppGLProc>(&::glGetCompressedTexImageARB)},
     {"glGetCompressedTextureImage", reinterpret_cast<AppGLProc>(&::glGetCompressedTextureImage)},
+    {"glGetCompressedTextureImageEXT", reinterpret_cast<AppGLProc>(&::glGetCompressedTextureImageEXT)},
     {"glGetCompressedTextureSubImage", reinterpret_cast<AppGLProc>(&::glGetCompressedTextureSubImage)},
     {"glGetDebugMessageLog", reinterpret_cast<AppGLProc>(&::glGetDebugMessageLog)},
     {"glGetDebugMessageLogARB", reinterpret_cast<AppGLProc>(&::glGetDebugMessageLogARB)},

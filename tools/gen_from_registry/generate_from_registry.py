@@ -348,6 +348,40 @@ MANUAL_EXTENSION_COMMANDS = [
      "GLenum texunit, GLenum target, GLint level, GLenum pname, GLfloat *params"),
     ("glGetMultiTexLevelParameterivEXT", "void",
      "GLenum texunit, GLenum target, GLint level, GLenum pname, GLint *params"),
+    # GL_EXT_direct_state_access compressed texture-object and multitexture
+    # images: CompressedTexImage*, CompressedTexSubImage* and
+    # GetCompressedTexImage on a named texture or a texture unit, compiled
+    # into display lists like the uncompressed forms above, so the
+    # hand-written definitions live beside them in
+    # src/runtime/AppGLImmediateMode.cpp.
+    ("glCompressedTextureImage1DEXT", "void",
+     "GLuint texture, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLint border, GLsizei imageSize, const void *bits"),
+    ("glCompressedTextureImage2DEXT", "void",
+     "GLuint texture, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const void *bits"),
+    ("glCompressedTextureImage3DEXT", "void",
+     "GLuint texture, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLsizei imageSize, const void *bits"),
+    ("glCompressedTextureSubImage1DEXT", "void",
+     "GLuint texture, GLenum target, GLint level, GLint xoffset, GLsizei width, GLenum format, GLsizei imageSize, const void *bits"),
+    ("glCompressedTextureSubImage2DEXT", "void",
+     "GLuint texture, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const void *bits"),
+    ("glCompressedTextureSubImage3DEXT", "void",
+     "GLuint texture, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLsizei imageSize, const void *bits"),
+    ("glGetCompressedTextureImageEXT", "void",
+     "GLuint texture, GLenum target, GLint lod, void *img"),
+    ("glCompressedMultiTexImage1DEXT", "void",
+     "GLenum texunit, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLint border, GLsizei imageSize, const void *bits"),
+    ("glCompressedMultiTexImage2DEXT", "void",
+     "GLenum texunit, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLint border, GLsizei imageSize, const void *bits"),
+    ("glCompressedMultiTexImage3DEXT", "void",
+     "GLenum texunit, GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLsizei imageSize, const void *bits"),
+    ("glCompressedMultiTexSubImage1DEXT", "void",
+     "GLenum texunit, GLenum target, GLint level, GLint xoffset, GLsizei width, GLenum format, GLsizei imageSize, const void *bits"),
+    ("glCompressedMultiTexSubImage2DEXT", "void",
+     "GLenum texunit, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLsizei width, GLsizei height, GLenum format, GLsizei imageSize, const void *bits"),
+    ("glCompressedMultiTexSubImage3DEXT", "void",
+     "GLenum texunit, GLenum target, GLint level, GLint xoffset, GLint yoffset, GLint zoffset, GLsizei width, GLsizei height, GLsizei depth, GLenum format, GLsizei imageSize, const void *bits"),
+    ("glGetCompressedMultiTexImageEXT", "void",
+     "GLenum texunit, GLenum target, GLint lod, void *img"),
     # GL_EXT_direct_state_access indexed client-state and pointer queries.
     # These are compat-profile surface entry points, not core aliases:
     # the EXT spec restricts the client-state Indexed/i forms to
