@@ -106,10 +106,60 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         const GLProgramObject* program = programName != 0
             ? impl_->objects->programs().get(programName)
             : nullptr;
+        // GL 4.6 compatibility section 7.3: with no current program, the
+        // program a bound program pipeline object holds for a stage is the
+        // current program of that stage, and fixed-function processing is
+        // used only for a vertex or fragment stage that has none. A
+        // pipeline whose vertex and fragment stages both hold a program,
+        // with no tessellation or geometry stage, reads the client arrays
+        // through its vertex program as a current program does. The
+        // translated draw pairs the fragment program's inputs with the
+        // vertex program's outputs by name, so the pipeline takes it when
+        // both programs are translated and every fragment input is a
+        // vertex output; the facing rule below reads the fragment program.
+        const GLProgramObject* fragmentStageProgram = program;
+        if (programName == 0) {
+            const GLuint pipelineName =
+                impl_->state->currentProgramPipeline();
+            const GLProgramPipelineObject* pipeline = pipelineName != 0
+                ? impl_->objects->programPipelines().get(pipelineName)
+                : nullptr;
+            if (pipeline != nullptr &&
+                pipeline->vertexProgram != 0 &&
+                pipeline->fragmentProgram != 0 &&
+                pipeline->tessControlProgram == 0 &&
+                pipeline->tessEvalProgram == 0 &&
+                pipeline->geometryProgram == 0) {
+                const GLProgramObject* vertexStage =
+                    impl_->objects->programs().get(pipeline->vertexProgram);
+                const GLProgramObject* fragmentStage =
+                    impl_->objects->programs().get(pipeline->fragmentProgram);
+                const bool fragmentInputsWritten =
+                    vertexStage != nullptr && fragmentStage != nullptr &&
+                    !vertexStage->vertexMSL.empty() &&
+                    !fragmentStage->fragmentMSL.empty() &&
+                    [&]() {
+                        const auto outputs = collectMslUserLocationSlotsByName(
+                            vertexStage->vertexMSL, "main0_out");
+                        const auto inputs = collectMslUserLocationSlotsByName(
+                            fragmentStage->fragmentMSL, "main0_in");
+                        for (const auto& input : inputs) {
+                            if (outputs.find(input.first) == outputs.end()) {
+                                return false;
+                            }
+                        }
+                        return true;
+                    }();
+                if (fragmentInputsWritten) {
+                    program = vertexStage;
+                    fragmentStageProgram = fragmentStage;
+                }
+            }
+        }
         if (programUsesCompatVertexInput(program) &&
             !currentGenericVertexArraySuppliesProgramInput(program) &&
-            (!programUsesFrontFacing(program) ||
-             program->synthesizedMatrixSlots.vertexProgramTwoSide >= 0)) {
+            (!programUsesFrontFacing(fragmentStageProgram) ||
+             fragmentStageProgram->synthesizedMatrixSlots.vertexProgramTwoSide >= 0)) {
             const auto& raster = impl_->state->rasterState();
             routeLegacyClientArrayThroughTranslatedProgram =
                 raster.polygonModeFront == GL_FILL &&
