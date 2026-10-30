@@ -34,6 +34,7 @@
 #include "GLContextTextureHelpers.h"
 #include "TextureMipLevels.h"
 #include "S3TCEncode.h"
+#include "BCEncode.h"
 
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>

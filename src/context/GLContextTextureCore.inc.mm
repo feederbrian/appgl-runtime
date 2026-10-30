@@ -907,6 +907,28 @@ bool GLContext::texImage(
         }
     }
 
+    // glTexImage* with an RGTC, LATC, 3DC or BPTC internal format: the
+    // implementation chooses the compressed encoding (GL 4.6 section 8.5) and
+    // glGetCompressedTexImage returns the image in it (section 8.11.4). As
+    // for the S3TC formats above, the encoded blocks are attached to the
+    // level, and the level keeps sampling the uncompressed image they were
+    // encoded from. A null-data call is an allocation and gets no blocks.
+    if (!proxyTextureTarget &&
+        appgl::bcn::isEncodableFormat(internalFormatEnum) &&
+        resolvedPixels != nullptr && !image.rgba8.empty() &&
+        image.desc.width > 0 && image.desc.height > 0 &&
+        image.desc.depth > 0) {
+        std::vector<std::uint8_t> encodedBlocks;
+        if (appgl::bcn::encodeImage(
+                internalFormatEnum, image.rgba8.data(),
+                static_cast<std::size_t>(image.desc.width),
+                static_cast<std::size_t>(image.desc.height),
+                static_cast<std::size_t>(image.desc.depth),
+                encodedBlocks)) {
+            image.compressedData = std::move(encodedBlocks);
+        }
+    }
+
     // Also build native-format data for non-RGBA8 internal formats.
     const bool nativeUploadBuilt = impl_->buildNativeUpload(
         storageInternalFormatEnum,

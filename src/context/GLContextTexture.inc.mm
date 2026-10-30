@@ -3307,9 +3307,14 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
     const auto tryBptcMetalDecodedReadback =
         [&]() -> std::pair<bool, bool> {
             const GLTextureImageLevel* image = levelImageForReadback();
+            // A level that still holds the uncompressed image it was specified
+            // with (glTexImage*, which also attaches encoded blocks) is read
+            // back from that image, as the S3TC decode below does; decoding
+            // the blocks is for levels created from blocks.
             if (image == nullptr ||
                 !isCompressedInternalFormat(image->desc.internalFormat) ||
                 image->compressedData.empty() ||
+                !image->rgba8.empty() ||
                 obj->target != GL_TEXTURE_2D ||
                 format == GL_DEPTH_COMPONENT ||
                 format == GL_DEPTH_STENCIL ||
