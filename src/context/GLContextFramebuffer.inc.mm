@@ -2547,6 +2547,14 @@ bool GLContext::invalidateNamedFramebufferSubData(GLuint framebuffer, GLsizei nu
 bool GLContext::namedRenderbufferStorage(GLuint renderbuffer, GLenum internalformat, GLsizei width, GLsizei height) {
     auto* obj = impl_->objects->renderbuffers().get(renderbuffer);
     if (!obj) { pushError(GL_INVALID_OPERATION); return false; }
+    // The format is checked before anything changes, as the bound-target
+    // entry points check it before the sizes: a refused call leaves the
+    // renderbuffer as it was (GL 4.6 section 2.3.1).
+    if (!acceptsRenderbufferFormat(internalformat)) {
+        pushError(GL_INVALID_ENUM, "glNamedRenderbufferStorage",
+                  "internal format is not color-, depth- or stencil-renderable");
+        return false;
+    }
     obj->instantiated = true;
     GLuint prev = impl_->state->boundRenderbuffer();
     impl_->state->bindRenderbuffer(renderbuffer);
@@ -2558,6 +2566,14 @@ bool GLContext::namedRenderbufferStorage(GLuint renderbuffer, GLenum internalfor
 bool GLContext::namedRenderbufferStorageMultisample(GLuint renderbuffer, GLsizei samples, GLenum internalformat, GLsizei width, GLsizei height) {
     auto* obj = impl_->objects->renderbuffers().get(renderbuffer);
     if (!obj) { pushError(GL_INVALID_OPERATION); return false; }
+    // The format is checked before anything changes, as the bound-target
+    // entry points check it before the sizes: a refused call leaves the
+    // renderbuffer as it was (GL 4.6 section 2.3.1).
+    if (!acceptsRenderbufferFormat(internalformat)) {
+        pushError(GL_INVALID_ENUM, "glNamedRenderbufferStorageMultisample",
+                  "internal format is not color-, depth- or stencil-renderable");
+        return false;
+    }
     obj->instantiated = true;
     GLuint prev = impl_->state->boundRenderbuffer();
     impl_->state->bindRenderbuffer(renderbuffer);
