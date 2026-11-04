@@ -7682,6 +7682,7 @@ bool GLContext::linkProgram(GLuint program) {
         };
         auto validateStage = [&](const std::string& sourceIn) -> bool {
             const std::string src = stripComments(sourceIn);
+            SubroutineLayoutConstants layoutConstants;
             std::unordered_set<GLint> usedLocations;
             std::unordered_set<GLint> usedIndices;
             std::size_t totalLocations = 0;
@@ -7762,6 +7763,18 @@ bool GLContext::linkProgram(GLuint program) {
                                                 std::strtol(content.substr(nb, ne - nb).c_str(),
                                                             nullptr, 0));
                                         }
+                                    }
+                                }
+                                // With GLSL 4.40 or GL_ARB_enhanced_layouts a value may be an integral constant
+                                // expression: the folded value replaces the leading literal read above.
+                                for (const char* key : {"location", "index"}) {
+                                    const std::size_t valueStart = subroutineLayoutValueStart(content, key);
+                                    long long folded = 0;
+                                    if (valueStart != std::string::npos &&
+                                        foldSubroutineLayoutValue(content, valueStart, src, layoutConstants,
+                                                                  folded)) {
+                                        (std::string(key) == "index" ? explicitIndex : explicitLoc) =
+                                            static_cast<GLint>(folded);
                                     }
                                 }
                             }

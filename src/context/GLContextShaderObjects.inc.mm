@@ -484,6 +484,7 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
             }
             return true;  // start of source
         };
+        SubroutineLayoutConstants layoutConstants;
         auto parseLayoutInteger = [&](const std::string& content, const char* key, GLint& value) {
             const std::string keyStr = key;
             std::size_t keyPos = content.find(keyStr);
@@ -501,6 +502,11 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
             if (eq == std::string::npos) return false;
             std::size_t nb = eq + 1;
             while (nb < content.size() && std::isspace(static_cast<unsigned char>(content[nb]))) ++nb;
+            long long folded = 0;
+            if (foldSubroutineLayoutValue(content, nb, in, layoutConstants, folded)) {
+                value = static_cast<GLint>(folded);
+                return true;
+            }
             if (nb >= content.size() || !std::isdigit(static_cast<unsigned char>(content[nb]))) {
                 return false;
             }
@@ -643,6 +649,17 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
                         subroutineValidationError =
                             "ERROR: an index qualifier is not allowed on a subroutine uniform.";
                         return in;
+                    }
+                    // GLSL 4.60 section 4.4.4: an index is in the range 0 to the implementation's maximum number of
+                    // subroutines minus one, and a location is not negative either. A folded value below zero is
+                    // refused here, as the front end refuses a negative literal value.
+                    for (const char* key : {"index", "location"}) {
+                        GLint layoutValue = 0;
+                        if (hasKey(key) && parseLayoutInteger(content, key, layoutValue) && layoutValue < 0) {
+                            subroutineValidationError =
+                                std::string("ERROR: '") + key + "' : a layout value cannot be negative.";
+                            return in;
+                        }
                     }
                 }
             }
@@ -2026,68 +2043,21 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
         }
     }
 
-    // GLSL 4.60 §3.5: the `#` preprocessing operator (stringification)
-    // is not allowed in GLSL. CTS
-    // `shaders.preprocessor.basic.stringification_{vertex,fragment}`
-    // plants
-    //   `#define VEC4_STRING_PARAM(a, b, c, d) vec4(#a, #b, c, d)`
-    // and asserts COMPILE_STATUS = FALSE. glslang under
-    // `setEnvInputVulkanRulesRelaxed()` accepts the construct.
-    // Scan each `#define` directive for a `#<identifier>` token
-    // in its replacement text and reject at compile time.
-    {
-        const std::string& src = object->source;
-        std::size_t pos = 0;
-        while ((pos = src.find("#define", pos)) != std::string::npos) {
-            // Make sure we're at a line start (preceded only by
-            // whitespace on the same line). A comment containing
-            // "#define" inside should be ignored.
-            std::size_t lineStart = pos;
-            while (lineStart > 0 && src[lineStart - 1] != '\n') --lineStart;
-            bool onlyWsBefore = true;
-            for (std::size_t i = lineStart; i < pos; ++i) {
-                if (src[i] != ' ' && src[i] != '\t') { onlyWsBefore = false; break; }
-            }
-            if (!onlyWsBefore) { pos += 7; continue; }
-            // Find end of directive line (handle line continuations \).
-            std::size_t lineEnd = pos;
-            while (lineEnd < src.size()) {
-                if (src[lineEnd] == '\\' && lineEnd + 1 < src.size() && src[lineEnd + 1] == '\n') {
-                    lineEnd += 2; // continuation
-                    continue;
-                }
-                if (src[lineEnd] == '\n') break;
-                ++lineEnd;
-            }
-            // Scan the body for `#<identifier>` (stringification).
-            // Skip past `#define` itself (7 chars).
-            // Token paste `##<identifier>` is allowed in GLSL, only
-            // single-`#` stringification is the disallowed operator.
-            for (std::size_t i = pos + 7; i + 1 < lineEnd; ++i) {
-                if (src[i] != '#') continue;
-                // `##` is token-paste, valid in GLSL. Skip past both.
-                if (i + 1 < lineEnd && src[i + 1] == '#') {
-                    ++i;  // skip the second #; for loop will ++i past it
-                    continue;
-                }
-                // Single `#` followed by identifier-start is the
-                // disallowed stringification operator.
-                const unsigned char nx = static_cast<unsigned char>(src[i + 1]);
-                if (std::isalpha(nx) || nx == '_') {
-                    object->compileLog =
-                        "ERROR: GLSL does not allow the `#` preprocessing "
-                        "operator in macro replacement lists "
-                        "(GLSL 4.60 §3.5).";
-                    object->compiled = false;
-                    object->spirv.clear();
-                    Runtime::shared().recordShaderTranslation({
-                        shaderTag, "compile", "", "", "", object->compileLog, "", false
-                    });
-                    return true;
-                }
-            }
-            pos = lineEnd;
-        }
+    // GLSL 4.60 section 3.3: token pasting (##) is the only number sign based operator. The front end under the
+    // relaxed Vulkan rules takes a '#' before a macro parameter as stringification, so a source whose processed
+    // #define holds one in its replacement list is refused here. The conditionals operate as in C++ (a #define in a
+    // group a false conditional skips is never processed), and comments are not part of a directive:
+    // glslSourceUsesStringification reads the text that way.
+    if (glslSourceUsesStringification(object->source)) {
+        object->compileLog =
+            "ERROR: GLSL does not allow the `#` preprocessing "
+            "operator in macro replacement lists (GLSL 4.60 section 3.3).";
+        object->compiled = false;
+        object->spirv.clear();
+        Runtime::shared().recordShaderTranslation({
+            shaderTag, "compile", "", "", "", object->compileLog, "", false
+        });
+        return true;
     }
 
     object->declaredUniforms = std::move(reflection.uniforms);

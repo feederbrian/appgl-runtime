@@ -49756,6 +49756,34 @@ std::string rewriteImageSamplesForSpirv(const std::string& in) {
         return false;
     };
 
+    // An image whose declaration carries `writeonly` cannot be passed to imageLoad: imageLoad's image parameter is
+    // readonly, and a call may not drop a memory qualifier of its argument (GLSL 4.60 sections 4.10 and 8.12). The
+    // statement that names the image first (from the previous ';', '{' or '}' to the next ';') is read as its
+    // declaration; comments do not count.
+    const std::string inMasked = appgl::maskGlslComments(in);
+    auto imageArgumentIsWriteonly = [&](const std::string& name) {
+        std::size_t pos = 0;
+        while ((pos = inMasked.find(name, pos)) != std::string::npos) {
+            if (!tokenAt(inMasked, pos, name.c_str())) {
+                pos += name.size();
+                continue;
+            }
+            const std::size_t boundary = inMasked.find_last_of(";{}", pos);
+            const std::size_t begin = boundary == std::string::npos ? 0 : boundary + 1;
+            const std::size_t semi = inMasked.find(';', pos);
+            const std::size_t end = semi == std::string::npos ? inMasked.size() : semi;
+            const std::string statement = inMasked.substr(begin, end - begin);
+            for (std::size_t w = statement.find("writeonly"); w != std::string::npos;
+                 w = statement.find("writeonly", w + 1)) {
+                if (tokenAt(statement, w, "writeonly")) {
+                    return true;
+                }
+            }
+            return false;
+        }
+        return false;
+    };
+
     const bool hasImageAddressMacro =
         in.find("#define IMAGE_ADDR") != std::string::npos;
     std::string out = in;
@@ -49789,8 +49817,13 @@ std::string rewriteImageSamplesForSpirv(const std::string& in) {
             ? "IMAGE_ADDR(ivec2(0))"
             : (imageArgumentIsArrayed(imageName) ? "ivec3(0), 0"
                                                  : "ivec2(0), 0");
-        const std::string replacement =
-            shimName + "(imageLoad(" + imageName + ", " + loadArgs + ").x)";
+        // The marker keeps the image referenced, so its binding survives translation; the Metal source replaces
+        // the marker call, argument included, with the sample count of the image bound there. For a writeonly image
+        // the argument is the imageSamples() call itself, which takes an image with any memory qualifier.
+        const std::string markerArgument = imageArgumentIsWriteonly(imageName)
+            ? "imageSamples(" + imageName + ")"
+            : "imageLoad(" + imageName + ", " + loadArgs + ").x";
+        const std::string replacement = shimName + "(" + markerArgument + ")";
         out.replace(pos, close + 1 - pos, replacement);
         pos += replacement.size();
         shimNames.insert(shimName);
@@ -49832,6 +49865,313 @@ std::string rewriteImageSamplesForSpirv(const std::string& in) {
     }
     out.insert(insertAt, shims);
     return out;
+}
+
+// GLSL 4.60 section 4.4: a layout-qualifier-value is an integer-constant-expression. With GLSL 4.40, or with
+// GL_ARB_enhanced_layouts ("integral-constant-expression" in place of "integer-constant" in sections 4.4.1.2 to
+// 4.4.6.2), the index of a subroutine function and the location of a subroutine uniform may be such an expression;
+// before that each is an integer literal. The passes that read subroutine declarations from the source text (the
+// rewrite before the front end, the link's subroutine limits and the subroutine tables) fold such a value here:
+// integer literals, the global int and uint constants of the source, parentheses, the unary operators + - ~ and the
+// binary operators * / % + - << >> & ^ |. A value outside that set is read as before. Not handled: a macro, a constant
+// declared after the qualifier that uses it, and arithmetic that wraps around 32 bits.
+struct SubroutineLayoutConstants {
+    bool built = false;
+    bool expressions = false;
+    std::unordered_map<std::string, long long> values;
+};
+
+struct GlslIntegralConstantToken {
+    char kind = 'o';  // 'n' an integer literal, 'i' a name, 'o' an operator or a parenthesis
+    long long number = 0;
+    std::string text;
+};
+
+struct GlslIntegralConstantParser {
+    const std::vector<GlslIntegralConstantToken>& tokens;
+    const std::unordered_map<std::string, long long>& constants;
+    std::size_t at = 0;
+    bool ok = true;
+
+    static int precedence(const std::string& op) {
+        if (op == "*" || op == "/" || op == "%") return 5;
+        if (op == "+" || op == "-") return 4;
+        if (op == "<<" || op == ">>") return 3;
+        if (op == "&") return 2;
+        if (op == "^") return 1;
+        if (op == "|") return 0;
+        return -1;
+    }
+
+    long long fail() {
+        ok = false;
+        return 0;
+    }
+
+    long long unary() {
+        if (at >= tokens.size()) return fail();
+        const GlslIntegralConstantToken& t = tokens[at];
+        ++at;
+        if (t.kind == 'n') return t.number;
+        if (t.kind == 'i') {
+            const auto found = constants.find(t.text);
+            return found == constants.end() ? fail() : found->second;
+        }
+        if (t.text == "(") {
+            const long long inner = binary(0);
+            if (!ok || at >= tokens.size() || tokens[at].text != ")") return fail();
+            ++at;
+            return inner;
+        }
+        if (t.text == "+" || t.text == "-" || t.text == "~") {
+            const long long operand = unary();
+            if (!ok) return 0;
+            return t.text == "-" ? -operand : (t.text == "~" ? ~operand : operand);
+        }
+        return fail();
+    }
+
+    long long binary(int minimum) {
+        constexpr long long kLimit = 1ll << 40;
+        long long lhs = unary();
+        while (ok && at < tokens.size() && tokens[at].kind == 'o') {
+            const std::string op = tokens[at].text;
+            const int p = precedence(op);
+            if (p < 0 || p < minimum) break;
+            ++at;
+            const long long rhs = binary(p + 1);
+            if (!ok) return 0;
+            if (op == "*") {
+                if (lhs > (1ll << 31) || lhs < -(1ll << 31) || rhs > (1ll << 31) || rhs < -(1ll << 31)) return fail();
+                lhs *= rhs;
+            } else if (op == "/" || op == "%") {
+                if (rhs == 0 || (op == "%" && (lhs < 0 || rhs < 0))) return fail();
+                lhs = op == "/" ? lhs / rhs : lhs % rhs;
+            } else if (op == "+") {
+                lhs += rhs;
+            } else if (op == "-") {
+                lhs -= rhs;
+            } else if (op == "<<" || op == ">>") {
+                if (rhs < 0 || rhs > 31 || lhs < 0 || (op == "<<" && lhs > (kLimit >> rhs))) return fail();
+                lhs = op == "<<" ? (lhs << rhs) : (lhs >> rhs);
+            } else if (op == "&") {
+                lhs &= rhs;
+            } else if (op == "^") {
+                lhs ^= rhs;
+            } else {
+                lhs |= rhs;
+            }
+            if (lhs > kLimit || lhs < -kLimit) return fail();
+        }
+        return lhs;
+    }
+};
+
+bool foldGlslIntegralConstant(std::string_view text,
+                              const std::unordered_map<std::string, long long>& constants,
+                              long long& value) {
+    std::vector<GlslIntegralConstantToken> tokens;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        const char c = text[i];
+        if (std::isspace(static_cast<unsigned char>(c))) {
+            ++i;
+            continue;
+        }
+        if (std::isdigit(static_cast<unsigned char>(c))) {
+            // GLSL 4.60 section 4.1.3: decimal, octal (a leading 0) or hexadecimal (0x), an optional u or U.
+            unsigned base = 10;
+            std::size_t j = i;
+            if (c == '0' && j + 1 < text.size() && (text[j + 1] == 'x' || text[j + 1] == 'X')) {
+                base = 16;
+                j += 2;
+            } else if (c == '0') {
+                base = 8;
+            }
+            const std::size_t digitsStart = j;
+            unsigned long long number = 0;
+            while (j < text.size()) {
+                const char d = text[j];
+                unsigned digit = 0;
+                if (d >= '0' && d <= '9') {
+                    digit = static_cast<unsigned>(d - '0');
+                } else if (base == 16 && d >= 'a' && d <= 'f') {
+                    digit = static_cast<unsigned>(d - 'a') + 10u;
+                } else if (base == 16 && d >= 'A' && d <= 'F') {
+                    digit = static_cast<unsigned>(d - 'A') + 10u;
+                } else {
+                    break;
+                }
+                if (digit >= base) return false;
+                number = number * base + digit;
+                if (number > 0xFFFFFFFFull) return false;
+                ++j;
+            }
+            if (j == digitsStart) return false;
+            if (j < text.size() && (text[j] == 'u' || text[j] == 'U')) ++j;
+            if (j < text.size() && (isGlslIdentChar(text[j]) || text[j] == '.')) return false;
+            tokens.push_back({'n', static_cast<long long>(number), std::string()});
+            i = j;
+            continue;
+        }
+        if (std::isalpha(static_cast<unsigned char>(c)) || c == '_') {
+            std::size_t j = i + 1;
+            while (j < text.size() && isGlslIdentChar(text[j])) ++j;
+            tokens.push_back({'i', 0, std::string(text.substr(i, j - i))});
+            i = j;
+            continue;
+        }
+        if ((c == '<' || c == '>') && i + 1 < text.size() && text[i + 1] == c) {
+            tokens.push_back({'o', 0, std::string(2, c)});
+            i += 2;
+            continue;
+        }
+        if (std::strchr("()+-~*/%&^|", c) == nullptr) return false;
+        tokens.push_back({'o', 0, std::string(1, c)});
+        ++i;
+    }
+    if (tokens.empty()) return false;
+    GlslIntegralConstantParser parser{tokens, constants};
+    const long long folded = parser.binary(0);
+    if (!parser.ok || parser.at != tokens.size() ||
+        folded < std::numeric_limits<int>::min() || folded > std::numeric_limits<int>::max()) {
+        return false;
+    }
+    value = folded;
+    return true;
+}
+
+void buildSubroutineLayoutConstants(const std::string& source, SubroutineLayoutConstants& scope) {
+    scope.built = true;
+    const std::string clean = stripGlslCommentsForAppglValidation(source);
+    // GLSL 4.40 or later, or GL_ARB_enhanced_layouts enabled; the directive lines are left out of the text read below.
+    std::string body;
+    body.reserve(clean.size());
+    std::size_t lineStart = 0;
+    while (lineStart <= clean.size()) {
+        std::size_t lineEnd = clean.find('\n', lineStart);
+        if (lineEnd == std::string::npos) lineEnd = clean.size();
+        const std::string line = clean.substr(lineStart, lineEnd - lineStart);
+        std::istringstream words(line);
+        std::string directive;
+        words >> directive;
+        if (!directive.empty() && directive[0] == '#') {
+            if (directive == "#version") {
+                int version = 0;
+                if ((words >> version) && version >= 440) scope.expressions = true;
+            } else if (directive == "#extension") {
+                std::string rest;
+                std::string word;
+                while (words >> word) rest += word + " ";
+                if (rest.find("GL_ARB_enhanced_layouts") != std::string::npos &&
+                    rest.find("disable") == std::string::npos) {
+                    scope.expressions = true;
+                }
+            }
+            body.append(line.size(), ' ');
+        } else {
+            body += line;
+        }
+        if (lineEnd == clean.size()) break;
+        body.push_back('\n');
+        lineStart = lineEnd + 1;
+    }
+    if (!scope.expressions) return;
+    // The global constants of type int or uint, in source order: const [precision] int|uint NAME = EXPR [, ...];
+    int depth = 0;
+    std::size_t statementStart = 0;
+    for (std::size_t i = 0; i < body.size(); ++i) {
+        const char c = body[i];
+        if (c == '{') {
+            ++depth;
+            continue;
+        }
+        if (c == '}') {
+            if (depth > 0) --depth;
+            statementStart = i + 1;
+            continue;
+        }
+        if (depth != 0 || c != ';') continue;
+        const std::string statement = body.substr(statementStart, i - statementStart);
+        statementStart = i + 1;
+        std::istringstream words(statement);
+        std::string word;
+        if (!(words >> word) || word != "const" || !(words >> word)) continue;
+        if ((word == "highp" || word == "mediump" || word == "lowp") && !(words >> word)) continue;
+        if (word != "int" && word != "uint") continue;
+        std::string rest;
+        std::getline(words, rest, '\0');
+        std::vector<std::string> declarators(1);
+        int parens = 0;
+        for (const char d : rest) {
+            if (d == '(') ++parens;
+            if (d == ')') --parens;
+            if (d == ',' && parens == 0) {
+                declarators.emplace_back();
+            } else {
+                declarators.back().push_back(d);
+            }
+        }
+        for (const std::string& declarator : declarators) {
+            const std::size_t eq = declarator.find('=');
+            if (eq == std::string::npos) continue;
+            std::size_t nameStart = 0;
+            while (nameStart < eq && std::isspace(static_cast<unsigned char>(declarator[nameStart]))) ++nameStart;
+            std::size_t nameEnd = nameStart;
+            while (nameEnd < eq && isGlslIdentChar(declarator[nameEnd])) ++nameEnd;
+            if (nameEnd == nameStart || std::isdigit(static_cast<unsigned char>(declarator[nameStart]))) continue;
+            std::size_t after = nameEnd;
+            while (after < eq && std::isspace(static_cast<unsigned char>(declarator[after]))) ++after;
+            if (after != eq) continue;   // an array, or anything but NAME =
+            long long folded = 0;
+            if (foldGlslIntegralConstant(std::string_view(declarator).substr(eq + 1), scope.values, folded)) {
+                scope.values[declarator.substr(nameStart, nameEnd - nameStart)] = folded;
+            }
+        }
+    }
+}
+
+// The value of one subroutine layout qualifier folded as an integral constant expression where the source may use
+// one: `content` is the text between the qualifier's parentheses, `valueStart` the first character after `key =`, and
+// `source` the text the qualifier is read from (its directives and global constants, read once into `scope`).
+bool foldSubroutineLayoutValue(const std::string& content, std::size_t valueStart, const std::string& source,
+                               SubroutineLayoutConstants& scope, long long& value) {
+    if (!scope.built) buildSubroutineLayoutConstants(source, scope);
+    if (!scope.expressions || valueStart >= content.size()) return false;
+    std::size_t end = valueStart;
+    int depth = 0;
+    while (end < content.size()) {
+        const char c = content[end];
+        if (c == '(') {
+            ++depth;
+        } else if (c == ')') {
+            if (depth == 0) break;
+            --depth;
+        } else if (c == ',' && depth == 0) {
+            break;
+        }
+        ++end;
+    }
+    return foldGlslIntegralConstant(std::string_view(content).substr(valueStart, end - valueStart), scope.values, value);
+}
+
+// Where the value of `key = value` starts in a layout qualifier's text, or npos when the key is absent (a whole word)
+// or has no value.
+std::size_t subroutineLayoutValueStart(const std::string& content, const char* key) {
+    const std::string k = key;
+    std::size_t at = content.find(k);
+    while (at != std::string::npos) {
+        const bool left = at == 0 || !isGlslIdentChar(content[at - 1]);
+        const bool right = at + k.size() >= content.size() || !isGlslIdentChar(content[at + k.size()]);
+        if (left && right) break;
+        at = content.find(k, at + k.size());
+    }
+    if (at == std::string::npos) return std::string::npos;
+    const std::size_t eq = content.find('=', at + k.size());
+    if (eq == std::string::npos) return std::string::npos;
+    std::size_t start = eq + 1;
+    while (start < content.size() && std::isspace(static_cast<unsigned char>(content[start]))) ++start;
+    return start;
 }
 
 }  // namespace
@@ -50772,6 +51112,7 @@ static void scanSubroutineDeclarations(
         GLint location = -1;
         GLint index = -1;
     };
+    SubroutineLayoutConstants layoutConstants;
     auto parseLayoutInteger = [&](const std::string& content, const char* key, GLint& value) {
         const std::string keyStr = key;
         std::size_t keyPos = content.find(keyStr);
@@ -50789,6 +51130,11 @@ static void scanSubroutineDeclarations(
         if (eq == std::string::npos) return false;
         std::size_t nb = eq + 1;
         while (nb < content.size() && std::isspace(static_cast<unsigned char>(content[nb]))) ++nb;
+        long long folded = 0;
+        if (foldSubroutineLayoutValue(content, nb, src, layoutConstants, folded)) {
+            value = static_cast<GLint>(folded);
+            return true;
+        }
         if (nb >= content.size() || !std::isdigit(static_cast<unsigned char>(content[nb]))) {
             return false;
         }

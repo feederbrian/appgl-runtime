@@ -1611,6 +1611,77 @@ GlslFragmentBuiltinOutputUse scanGlslFragmentBuiltinOutputUse(std::string_view s
     return use;
 }
 
+// The replacement list of one #define line (comments removed, continuations joined) holds a '#' directly before a
+// name that is not part of a '##'.
+static bool defineReplacementStringifies(const std::string& line)
+{
+    std::size_t p = line.find('#');
+    if (p == std::string::npos) return false;
+    p = line.find("define", p + 1);
+    if (p == std::string::npos) return false;
+    p += 6;
+    while (p < line.size() && (line[p] == ' ' || line[p] == '\t')) ++p;
+    while (p < line.size() && isIdentChar(line[p])) ++p;
+    if (p < line.size() && line[p] == '(') {
+        const std::size_t close = line.find(')', p);
+        if (close == std::string::npos) return false;
+        p = close + 1;
+    }
+    for (std::size_t k = p; k < line.size(); ++k) {
+        if (line[k] != '#') continue;
+        if (k + 1 < line.size() && line[k + 1] == '#') {
+            ++k;
+            continue;
+        }
+        if (k + 1 < line.size() && isIdentStart(line[k + 1])) return true;
+    }
+    return false;
+}
+
+bool glslSourceUsesStringification(std::string_view source)
+{
+    // GLSL 4.60 section 3.3: "#define and #undef functionality are defined as is standard for C++ preprocessors",
+    // the conditionals "operate as is standard for C++ preprocessors", and token pasting is the only number sign
+    // based operator. A directive in a group that a false conditional skips is not processed. The model below decides
+    // a conditional where the text decides it, and counts a #define under any other conditional as processed.
+    std::string normalized;
+    normalized.reserve(source.size());
+    for (std::size_t i = 0; i < source.size(); ++i) {
+        if (source[i] == '\r' && i + 1 < source.size() && source[i + 1] == '\n') continue;
+        normalized.push_back(source[i]);
+    }
+    const std::string clean = stripComments(normalized);
+    Preprocessor pp(declaredVersion(clean).number);
+    std::vector<std::string> lines;
+    {
+        std::size_t pos = 0;
+        while (pos <= clean.size()) {
+            std::size_t eol = clean.find('\n', pos);
+            if (eol == std::string::npos) eol = clean.size();
+            lines.emplace_back(clean.substr(pos, eol - pos));
+            if (eol == clean.size()) break;
+            pos = eol + 1;
+        }
+    }
+    for (std::size_t i = 0; i < lines.size();) {
+        std::string text = lines[i];
+        while (!text.empty() && text.back() == '\\' && i + 1 < lines.size()) {
+            ++i;
+            text.pop_back();
+            text += lines[i];
+        }
+        ++i;
+        const std::vector<RawTok> lt = lexLine(text);
+        if (lt.empty() || lt[0].text != "#") continue;
+        if (lt.size() > 1 && lt[1].text == "define" && pp.state() != Tri::False &&
+            defineReplacementStringifies(text)) {
+            return true;
+        }
+        pp.directive(lt);
+    }
+    return false;
+}
+
 std::string glslDeclaredVersionDiagnostic(std::string_view source, GlslDeclaredVersionStage stage)
 {
     std::vector<GlslDeclaredVersionHit> hits = scanGlslDeclaredVersion(source, stage);

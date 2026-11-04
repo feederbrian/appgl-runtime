@@ -60,4 +60,10 @@ struct GlslFragmentBuiltinOutputUse {
 };
 GlslFragmentBuiltinOutputUse scanGlslFragmentBuiltinOutputUse(std::string_view source);
 
+// Whether a desktop or ES source holds the stringification operator: a '#' directly before a name in the replacement
+// list of a #define the preprocessor processes (GLSL 4.60 section 3.3: token pasting, ##, is the only number sign
+// based operator). A #define in a group that a false conditional skips is not processed and does not count; one
+// under a conditional this lexical view cannot decide counts. Comments are not part of a directive.
+bool glslSourceUsesStringification(std::string_view source);
+
 }  // namespace appgl
