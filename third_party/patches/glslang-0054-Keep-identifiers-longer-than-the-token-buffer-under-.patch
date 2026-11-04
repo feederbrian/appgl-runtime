@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 4 Nov 2026 10:41:54 -0800
+Subject: [PATCH 54/54] Keep identifiers longer than the token buffer under
+ relaxed rules
+
+GLSL 1.10 to 4.40 state no length limit for an identifier, and GLSL
+4.50 and 4.60 require identifiers of up to 1024 characters and allow
+an implementation to support longer ones. The preprocessor stores
+1024 characters and refused the rest ("name too long"). Without
+cascading errors the refusal also ends the input, so such an
+identifier inside a group skipped by #if 0 lost the group's #endif
+("missing #endif") although the group is never compiled.
+
+Under the relaxed Vulkan rules an identifier of a desktop shader that
+is longer than the token buffer is now scanned to its end and kept.
+Its spelling is its first 1008 characters followed by 16 hexadecimal
+digits of a 64-bit FNV-1a hash of the whole spelling, so two long
+identifiers that share their first characters stay distinct, and a
+declaration, a macro name and every use of one spelling agree. ES,
+which limits identifiers to 1024 characters from GLSL ES 3.00, the
+strict Vulkan client and the OpenGL client keep the error.
+
+Not changed: the module and the front end's reflection name such an
+identifier by its shortened spelling, which differs from the source
+text, so an interface variable or uniform whose name is longer than
+1024 characters is not reported under its full name. A numeric
+literal longer than the buffer, or out of range, is still diagnosed
+inside a skipped group, and token pasting that makes a token longer
+than the buffer is still refused.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ .../preprocessor/PpScanner.cpp                | 26 +++++++++++++++++++
+ 1 file changed, 26 insertions(+)
+
+diff --git a/glslang/MachineIndependent/preprocessor/PpScanner.cpp b/glslang/MachineIndependent/preprocessor/PpScanner.cpp
+index a252295..20b07cc 100644
+--- a/glslang/MachineIndependent/preprocessor/PpScanner.cpp
++++ b/glslang/MachineIndependent/preprocessor/PpScanner.cpp
+@@ -458,6 +458,8 @@ int TPpContext::characterLiteral(TPpToken* ppToken)
+ int TPpContext::tStringInput::scan(TPpToken* ppToken)
+ {
+     int AlreadyComplained = 0;
++    bool nameShortened = false;
++    unsigned long long nameHash = 0;
+     int len = 0;
+     int ch = 0;
+     int ii = 0;
+@@ -508,10 +510,28 @@ int TPpContext::tStringInput::scan(TPpToken* ppToken)
+         case 'p': case 'q': case 'r': case 's': case 't':
+         case 'u': case 'v': case 'w': case 'x': case 'y':
+         case 'z':
++            nameShortened = false;
+             do {
+                 if (len < MaxTokenLength) {
+                     ppToken->name[len++] = (char)ch;
+                     ch = getch();
++                } else if (pp->parseContext.spvVersion.vulkan > 0 && pp->parseContext.spvVersion.vulkanRelaxed &&
++                           ! pp->parseContext.isEsProfile()) {
++                    // [appgl-local] GLSL 1.10 to 4.40 set no limit on the length of an identifier, and GLSL 4.50
++                    // and later let an implementation support identifiers longer than 1024 characters. Under the
++                    // relaxed Vulkan rules a desktop shader's identifier longer than the token buffer is scanned to
++                    // its end and kept, not refused (the refusal also ended the input, so inside a group skipped by
++                    // #if the group's #endif was never read). It is spelled by its first characters and a 64-bit
++                    // FNV-1a hash of the whole spelling, below, so two long identifiers stay distinct. ES, which
++                    // limits identifiers to 1024 characters, keeps the error.
++                    if (! nameShortened) {
++                        nameShortened = true;
++                        nameHash = 0xcbf29ce484222325ull;
++                        for (int i = 0; i < len; ++i)
++                            nameHash = (nameHash ^ (unsigned char)ppToken->name[i]) * 0x100000001b3ull;
++                    }
++                    nameHash = (nameHash ^ (unsigned char)ch) * 0x100000001b3ull;
++                    ch = getch();
+                 } else {
+                     if (! AlreadyComplained) {
+                         pp->parseContext.ppError(ppToken->loc, "name too long", "", "");
+@@ -528,6 +548,12 @@ int TPpContext::tStringInput::scan(TPpToken* ppToken)
+             if (len == 0)
+                 continue;
+ 
++            // [appgl-local] the last 16 characters of a shortened identifier are the hash of its whole spelling
++            if (nameShortened) {
++                static const char hexDigits[] = "0123456789abcdef";
++                for (int digit = 0; digit < 16; ++digit)
++                    ppToken->name[MaxTokenLength - 1 - digit] = hexDigits[(nameHash >> (4 * digit)) & 0xf];
++            }
+             ppToken->name[len] = '\0';
+             ungetch();
+             return PpAtomIdentifier;
+-- 
+2.50.1 (Apple Git-155)
+
