@@ -1,0 +1,174 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 4 Nov 2026 12:46:42 -0800
+Subject: [PATCH 61/61] End a do-while body's scope before the while test
+
+GLSL: the body of a do-while loop introduces a new scope lasting
+only between the do and the while, not including the while test
+expression, whether the body is simple or compound. The scope
+opened at the do was closed only after the test was parsed, so in
+
+    int i = 17;
+    do
+        int i = 0;
+    while (i <= 0);
+
+the test read the body's i: the loop went on, and the enclosing i
+was never tested.
+
+The scope now ends as soon as the statement that forms the body is
+complete. The scanner resolves each identifier against the symbol
+table when it reads it, so the end must come before the test is
+scanned: the parser ends the scope when a statement completes at
+the nesting level its do-while opened, which only the body does
+(every statement nested in the body completes deeper), and the end
+of the loop ends it only if that never happened. Only actions
+change, in the grammar and, by hand, in the generated parser alike:
+no rule, symbol or table does, so the parser tables stay as
+generated.
+
+A body in braces was already right (the braces close their own
+scope) and is unchanged. A test that names a variable only the body
+declares is now an undeclared identifier, as the scope rule
+requires.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 24 ++++++++++++++++++++++
+ glslang/MachineIndependent/ParseHelper.h   |  5 +++++
+ glslang/MachineIndependent/glslang.y       |  8 ++++----
+ glslang/MachineIndependent/glslang_tab.cpp |  8 ++++----
+ 4 files changed, 37 insertions(+), 8 deletions(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 0eca93b..90ebc7b 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -12428,6 +12428,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
+     return switchNode;
+ }
+ 
++//
++// [appgl-local] The body of a do-while loop introduces a new scope lasting only between the do and the while, not
++// including the while test expression, whether the body is simple or compound (GLSL 4.60 section 4.2). The scope
++// opened at the do ends here, when the statement that is the body is complete: the scanner resolves each identifier
++// of the test against the symbol table as it reads it, so a name the body declares must be gone by then. A
++// statement is the body when it completes at the nesting level its do-while opened; every statement nested inside
++// the body completes at a deeper level.
++//
++void TParseContext::statementComplete()
++{
++    if (! doWhileBodyLevel.empty() && doWhileBodyLevel.back() == statementNestingLevel) {
++        symbolTable.pop(&defaultPrecision[0]);
++        doWhileBodyLevel.back() = -1;
++    }
++}
++
++// [appgl-local] The end of a do-while loop: its body scope ended with the body statement.
++void TParseContext::doWhileLoopComplete()
++{
++    if (doWhileBodyLevel.back() != -1)
++        symbolTable.pop(&defaultPrecision[0]);
++    doWhileBodyLevel.pop_back();
++}
++
+ //
+ // When a struct used in block, and has it's own layout packing, layout matrix,
+ // record the origin structure of a struct to map, and Record the structure copy to the copy table,
+diff --git a/glslang/MachineIndependent/ParseHelper.h b/glslang/MachineIndependent/ParseHelper.h
+index 057b959..9684802 100644
+--- a/glslang/MachineIndependent/ParseHelper.h
++++ b/glslang/MachineIndependent/ParseHelper.h
+@@ -194,6 +194,9 @@ public:
+     TList<TIntermSequence*> switchSequenceStack;
+     // the statementNestingLevel the current switch statement is at, which must match the level of its case statements
+     TList<int> switchLevel;
++    // [appgl-local] the statementNestingLevel of the body of each do-while loop being parsed; -1 once the body
++    // statement is complete and its scope has ended (before the while test expression)
++    TList<int> doWhileBodyLevel;
+     struct TPragma contextPragma;
+     int beginInvocationInterlockCount;
+     int endInvocationInterlockCount;
+@@ -491,6 +494,8 @@ public:
+     void updateBindlessQualifier(TType& memberType);
+     void wrapupSwitchSubsequence(TIntermAggregate* statements, TIntermNode* branchNode);
+     TIntermNode* addSwitch(const TSourceLoc&, TIntermTyped* expression, TIntermAggregate* body);
++    void statementComplete();
++    void doWhileLoopComplete();
+     const TTypeList* recordStructCopy(TStructRecord&, const TType*, const TType*);
+     TLayoutFormat mapLegacyLayoutFormat(TLayoutFormat legacyLayoutFormat, TBasicType imageType);
+ 
+diff --git a/glslang/MachineIndependent/glslang.y b/glslang/MachineIndependent/glslang.y
+index 498c1dd..8344711 100644
+--- a/glslang/MachineIndependent/glslang.y
++++ b/glslang/MachineIndependent/glslang.y
+@@ -3943,8 +3943,8 @@ declaration_statement
+     ;
+ 
+ statement
+-    : compound_statement  { $$ = $1; }
+-    | simple_statement    { $$ = $1; }
++    : compound_statement  { $$ = $1; parseContext.statementComplete(); }
++    | simple_statement    { $$ = $1; parseContext.statementComplete(); }
+     ;
+ 
+ // Grammar Note:  labeled statements for switch statements only; 'goto' is not supported.
+@@ -4189,7 +4189,7 @@ iteration_statement_nonattributed
+     | DO {
+         parseContext.symbolTable.push();
+         ++parseContext.loopNestingLevel;
+-        ++parseContext.statementNestingLevel;
++        parseContext.doWhileBodyLevel.push_back(++parseContext.statementNestingLevel);
+         ++parseContext.controlFlowNestingLevel;
+     }
+       statement WHILE LEFT_PAREN expression RIGHT_PAREN SEMICOLON {
+@@ -4203,7 +4203,7 @@ iteration_statement_nonattributed
+             $$ = parseContext.intermediate.makeAggregate($$, $4.loc);
+             $$->getAsAggregate()->setOperator(EOpScope);
+         }
+-        parseContext.symbolTable.pop(&parseContext.defaultPrecision[0]);
++        parseContext.doWhileLoopComplete();
+         --parseContext.loopNestingLevel;
+         --parseContext.statementNestingLevel;
+         --parseContext.controlFlowNestingLevel;
+diff --git a/glslang/MachineIndependent/glslang_tab.cpp b/glslang/MachineIndependent/glslang_tab.cpp
+index ef1e160..02effeb 100644
+--- a/glslang/MachineIndependent/glslang_tab.cpp
++++ b/glslang/MachineIndependent/glslang_tab.cpp
+@@ -11809,13 +11809,13 @@ yyreduce:
+ 
+   case 595: /* statement: compound_statement  */
+ #line 3944 "MachineIndependent/glslang.y"
+-                          { (yyval.interm.intermNode) = (yyvsp[0].interm.intermNode); }
++                          { (yyval.interm.intermNode) = (yyvsp[0].interm.intermNode); parseContext.statementComplete(); }
+ #line 11812 "MachineIndependent/glslang_tab.cpp"
+     break;
+ 
+   case 596: /* statement: simple_statement  */
+ #line 3945 "MachineIndependent/glslang.y"
+-                          { (yyval.interm.intermNode) = (yyvsp[0].interm.intermNode); }
++                          { (yyval.interm.intermNode) = (yyvsp[0].interm.intermNode); parseContext.statementComplete(); }
+ #line 11818 "MachineIndependent/glslang_tab.cpp"
+     break;
+ 
+@@ -12231,7 +12231,7 @@ yyreduce:
+          {
+         parseContext.symbolTable.push();
+         ++parseContext.loopNestingLevel;
+-        ++parseContext.statementNestingLevel;
++        parseContext.doWhileBodyLevel.push_back(++parseContext.statementNestingLevel);
+         ++parseContext.controlFlowNestingLevel;
+     }
+ #line 12236 "MachineIndependent/glslang_tab.cpp"
+@@ -12250,7 +12250,7 @@ yyreduce:
+             (yyval.interm.intermNode) = parseContext.intermediate.makeAggregate((yyval.interm.intermNode), (yyvsp[-4].lex).loc);
+             (yyval.interm.intermNode)->getAsAggregate()->setOperator(EOpScope);
+         }
+-        parseContext.symbolTable.pop(&parseContext.defaultPrecision[0]);
++        parseContext.doWhileLoopComplete();
+         --parseContext.loopNestingLevel;
+         --parseContext.statementNestingLevel;
+         --parseContext.controlFlowNestingLevel;
+-- 
+2.50.1 (Apple Git-155)
+
