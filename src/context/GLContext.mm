@@ -33994,6 +33994,8 @@ fragment AppGLIntegerMSAAResolveU4Out appgl_integer_msaa_resolve_u4_fs(
         return state;
     }
 
+    // reverseRows: destination row y (in Metal's row order) takes source row
+    // height - 1 - y; otherwise row y takes row y.
     bool encodeIntegerMsaaColorSample0Resolve(
         id<MTLCommandBuffer> cmd,
         id<MTLTexture> src,
@@ -34002,7 +34004,7 @@ fragment AppGLIntegerMSAAResolveU4Out appgl_integer_msaa_resolve_u4_fs(
         NSUInteger dstSlice,
         GLsizei width,
         GLsizei height,
-        bool sourceYFlip) {
+        bool reverseRows) {
         if (cmd == nil || src == nil || dst == nil ||
             device == nil || commandQueue == nil ||
             width <= 0 || height <= 0 ||
@@ -34051,7 +34053,7 @@ fragment AppGLIntegerMSAAResolveU4Out appgl_integer_msaa_resolve_u4_fs(
         const ResolveParams params = {
             static_cast<std::uint32_t>(width),
             static_cast<std::uint32_t>(height),
-            sourceYFlip ? 1u : 0u
+            reverseRows ? 1u : 0u
         };
         [enc setRenderPipelineState:pso];
         [enc setViewport:(MTLViewport){
@@ -35483,6 +35485,19 @@ fragment float4 appgl_bptc_readback_fs(
                 return false;
             }
             if (integerColorResolve) {
+                // A texture destination is marked below as holding its rows
+                // in framebuffer order (top row first) when the clip origin
+                // is LOWER_LEFT, and a renderbuffer destination takes the
+                // source's readback order, so the resolve writes its rows in
+                // that order and reverses them only where the source's order
+                // differs. Window row y of the source then lands on window
+                // row y of the destination for every reader that follows the
+                // destination's orientation (GL 4.6 core sections 9.5 and
+                // 18.3.1), as with the float resolve below, which copies the
+                // rows as they are and is taken only when the orders agree.
+                const bool dstRowsFlipped = dstView.textureObject != nullptr
+                    ? state->clipOrigin() != GL_UPPER_LEFT
+                    : srcView.yFlip;
                 if (!encodeIntegerMsaaColorSample0Resolve(
                         cmd,
                         srcView.texture,
@@ -35491,7 +35506,7 @@ fragment float4 appgl_bptc_readback_fs(
                         dstView.slice,
                         dstView.width,
                         dstView.height,
-                        srcView.yFlip)) {
+                        srcView.yFlip != dstRowsFlipped)) {
                     return false;
                 }
                 if (!lease.commitAndWait(AppGLCommandReason::CopyImageBlit)) {
@@ -59637,6 +59652,30 @@ static bool textureNeedsDefaultFramebufferSampleYFlip(
                sampled, storage, sampledMipFirst, sampledMipLast);
 }
 
+// True when a fragment binding of a framebuffer draw is the Metal texture
+// of one of the draw's colour targets. The frame graph keeps gl_FragCoord.y
+// in Metal's row order for such a draw (its fragmentSamplesRenderTarget
+// compares the same pointers): the read-modify-write form a texture barrier
+// allows, where a fetch at gl_FragCoord reads the texel the fragment writes.
+static bool translatedDrawFragmentSamplesOwnColorTarget(
+    const TranslatedDrawInfo& tdi)
+{
+    for (const auto& binding : tdi.fragmentTextures) {
+        if (binding.metalTexture == nullptr) {
+            continue;
+        }
+        if (binding.metalTexture == tdi.fboColorTexture) {
+            return true;
+        }
+        for (void* target : tdi.fboAdditionalColorTextures) {
+            if (target != nullptr && binding.metalTexture == target) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static void markDefaultFramebufferFboColorSampleYFlip(
     TranslatedDrawInfo& tdi,
     GLObjectStore* objects,
@@ -59645,6 +59684,16 @@ static void markDefaultFramebufferFboColorSampleYFlip(
     if (objects == nullptr) {
         return;
     }
+    // A texel fetch addresses the stored rows as a sample does (GL 4.6 core
+    // section 11.1.3.2: texelFetch reads texel (i, j) of the level), so a
+    // binding whose samples are reflected below has its fetches reflected
+    // too, unless the frame graph keeps gl_FragCoord.y in Metal's row order
+    // for this draw: a framebuffer draw under the lower-left clip origin that
+    // samples one of its own colour targets. Its fetches keep that row order.
+    const bool fetchesFollowStoredRows =
+        drawFboName == 0 ||
+        tdi.clipOrigin == GL_UPPER_LEFT ||
+        !translatedDrawFragmentSamplesOwnColorTarget(tdi);
     for (auto& binding : tdi.fragmentTextures) {
         if (binding.textureName == 0 ||
             binding.metalTexture == nullptr ||
@@ -59689,6 +59738,9 @@ static void markDefaultFramebufferFboColorSampleYFlip(
                 textureTargetUsesUnnormalizedSampleY(*sampled)
                     ? kTextureReductionModeSampleYFlipRectBit
                     : kTextureReductionModeSampleYFlipBit;
+            if (fetchesFollowStoredRows) {
+                binding.reductionMode |= kTextureReductionModeFetchYFlipBit;
+            }
         }
     }
 }
