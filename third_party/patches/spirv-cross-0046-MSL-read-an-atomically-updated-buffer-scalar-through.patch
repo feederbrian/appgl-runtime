@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 27 Sep 2026 11:31:37 -0700
-Subject: [PATCH 46/71] MSL: read an atomically updated buffer scalar through a
+Subject: [PATCH 46/73] MSL: read an atomically updated buffer scalar through a
  zero RMW
 
 A 32-bit int or uint scalar of a storage buffer that the same entry

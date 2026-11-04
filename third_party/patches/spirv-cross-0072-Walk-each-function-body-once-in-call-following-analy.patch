@@ -1,0 +1,507 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 4 Nov 2026 13:38:49 -0800
+Subject: [PATCH 72/73] Walk each function body once in call-following analyses
+
+The analyses that follow function calls (traverse_all_reachable_opcodes
+with an OpcodeHandler) walked a callee's body once for every call that
+reaches it, so a body was walked once per call path: for a call tree
+whose functions each call the next one twice that doubles with each
+level, and a shader of 65 such functions never finished translating.
+
+An OpcodeHandler now says, through walk_function_again, whether walking
+a body that an earlier call of the same traversal walked can change
+what it records. The default keeps the old walk. Handlers whose records
+are unions of facts about the instructions seen walk each body once:
+the interface variable and buffer range scans, the depth-compare
+sampler scan, and the MSL preprocessing and sampled image scans. The
+active built-in scan walks a call tree again when an operand of it
+names a variable that holds a clip or cull distance array, since those
+counts keep the size of the last such array reached. The comparison
+sampler usage scan walks a call tree again when a parameter, a result
+type or a variable operand of it holds an image or a sampler.
+
+The same once-per-call-path cost is removed from three recursive
+helpers of code emission: whether a function is pure and whether it is
+control dependent are kept per function for one emission pass, and
+the global read dependencies of a forwarded call result examine each
+callee once, as a set. A handler that walks a body once records what
+its repeated walks recorded, so the emitted source is the same.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_cross.cpp | 221 ++++++++++++++++++++++++++++++++++++++++++++++--
+ spirv_cross.hpp |  56 ++++++++++++
+ spirv_glsl.cpp  |   3 +
+ spirv_msl.hpp   |  10 +++
+ 4 files changed, 283 insertions(+), 7 deletions(-)
+
+diff --git a/spirv_cross.cpp b/spirv_cross.cpp
+index 66ab82e3..b9fbe76d 100644
+--- a/spirv_cross.cpp
++++ b/spirv_cross.cpp
+@@ -345,25 +345,61 @@ string Compiler::to_name(uint32_t id, bool allow_alias) const
+ 		return alias;
+ }
+ 
++// [appgl-local] Both answers are kept per function for the emission pass (reset clears
++// them): a call tree is examined once instead of once per call path, which is
++// exponential in the depth of a tree whose functions each call the next one more than
++// once.
+ bool Compiler::function_is_pure(const SPIRFunction &func)
+ {
++	auto itr = function_purity.find(func.self);
++	if (itr != end(function_purity))
++		return itr->second;
++
++	bool pure = true;
+ 	for (auto block : func.blocks)
++	{
+ 		if (!block_is_pure(get<SPIRBlock>(block)))
+-			return false;
++		{
++			pure = false;
++			break;
++		}
++	}
+ 
+-	return true;
++	function_purity[func.self] = pure;
++	return pure;
+ }
+ 
+ bool Compiler::function_is_control_dependent(const SPIRFunction &func)
+ {
++	auto itr = function_control_dependence.find(func.self);
++	if (itr != end(function_control_dependence))
++		return itr->second;
++
++	bool dependent = false;
+ 	for (auto block : func.blocks)
++	{
+ 		if (block_is_control_dependent(get<SPIRBlock>(block)))
+-			return true;
++		{
++			dependent = true;
++			break;
++		}
++	}
+ 
+-	return false;
++	function_control_dependence[func.self] = dependent;
++	return dependent;
+ }
+ 
+ void Compiler::register_global_read_dependencies(const SPIRBlock &block, uint32_t id)
++{
++	std::unordered_set<uint32_t> examined;
++	register_global_read_dependencies(block, id, examined);
++}
++
++// [appgl-local] A callee is examined once for `id`: the dependees recorded are consumed
++// as a set (flush_dependees), and examining a callee once per call path is exponential
++// in the depth of a call tree whose functions each call the next one more than once.
++void Compiler::register_global_read_dependencies(const SPIRBlock &block, uint32_t id,
++                                                 std::unordered_set<uint32_t> &examined)
+ {
+ 	for (auto &i : block.ops)
+ 	{
+@@ -375,7 +411,9 @@ void Compiler::register_global_read_dependencies(const SPIRBlock &block, uint32_
+ 		case OpFunctionCall:
+ 		{
+ 			uint32_t func = ops[2];
+-			register_global_read_dependencies(get<SPIRFunction>(func), id);
++			if (examined.insert(func).second)
++				for (auto callee_block : get<SPIRFunction>(func).blocks)
++					register_global_read_dependencies(get<SPIRBlock>(callee_block), id, examined);
+ 			break;
+ 		}
+ 
+@@ -405,8 +443,10 @@ void Compiler::register_global_read_dependencies(const SPIRBlock &block, uint32_
+ 
+ void Compiler::register_global_read_dependencies(const SPIRFunction &func, uint32_t id)
+ {
++	std::unordered_set<uint32_t> examined;
++	examined.insert(func.self);
+ 	for (auto block : func.blocks)
+-		register_global_read_dependencies(get<SPIRBlock>(block), id);
++		register_global_read_dependencies(get<SPIRBlock>(block), id, examined);
+ }
+ 
+ SPIRVariable *Compiler::maybe_get_backing_variable(uint32_t chain)
+@@ -2000,7 +2040,10 @@ bool Compiler::traverse_all_reachable_opcodes(const SPIRBlock &block, OpcodeHand
+ 		if (op == OpFunctionCall)
+ 		{
+ 			auto &func = get<SPIRFunction>(ops[2]);
+-			if (handler.follow_function_call(func))
++			// [appgl-local] A body an earlier call walked is walked again only when the
++			// handler says that can change what it records (walk_function_again).
++			if (handler.follow_function_call(func) &&
++			    (handler.walked_functions.insert(func.self).second || handler.walk_function_again(func)))
+ 			{
+ 				if (handler.enable_result_types)
+ 					for (auto &arg : func.arguments)
+@@ -2034,6 +2077,50 @@ bool Compiler::traverse_all_reachable_opcodes(const SPIRFunction &func, OpcodeHa
+ 	return true;
+ }
+ 
++// [appgl-local] See the declaration. Each function is examined once per cache.
++bool Compiler::function_tree_matches(const SPIRFunction &func,
++                                     const std::function<bool(Op, const uint32_t *, uint32_t)> &matches,
++                                     std::unordered_map<uint32_t, bool> &cache) const
++{
++	auto itr = cache.find(func.self);
++	if (itr != end(cache))
++		return itr->second;
++
++	// Shaders cannot recurse; inside a call cycle, should one occur, the answer is true,
++	// which only ever asks for another walk.
++	cache[func.self] = true;
++
++	bool found = false;
++	for (auto &arg : func.arguments)
++	{
++		const uint32_t words[2] = { arg.type, arg.id };
++		if (matches(OpFunctionParameter, words, 2))
++		{
++			found = true;
++			break;
++		}
++	}
++
++	for (size_t b = 0; !found && b < func.blocks.size(); b++)
++	{
++		for (auto &i : get<SPIRBlock>(func.blocks[b]).ops)
++		{
++			auto ops = stream(i);
++			auto op = static_cast<Op>(i.op);
++			if (matches(op, ops, i.length) ||
++			    (op == OpFunctionCall && i.length >= 3 &&
++			     function_tree_matches(get<SPIRFunction>(ops[2]), matches, cache)))
++			{
++				found = true;
++				break;
++			}
++		}
++	}
++
++	cache[func.self] = found;
++	return found;
++}
++
+ uint32_t Compiler::type_struct_member_offset(const SPIRType &type, uint32_t index) const
+ {
+ 	auto *type_meta = ir.find_meta(type.self);
+@@ -4544,6 +4631,69 @@ bool Compiler::get_common_basic_type(const SPIRType &type, SPIRType::BaseType &b
+ 	}
+ }
+ 
++// [appgl-local] True when the type, through pointers, arrays and structure members at
++// any depth, has a member decorated as a ClipDistance or CullDistance built-in.
++bool Compiler::ActiveBuiltinHandler::type_holds_distance(uint32_t type_id)
++{
++	auto itr = distance_types.find(type_id);
++	if (itr != end(distance_types))
++		return itr->second;
++
++	// A type that reaches itself (through a pointer) is answered true while it is being
++	// examined, which only ever asks for another walk.
++	distance_types[type_id] = true;
++
++	auto &type = compiler.get<SPIRType>(type_id);
++	bool holds = false;
++	if (type.pointer || !type.array.empty())
++	{
++		holds = type.parent_type && type_holds_distance(type.parent_type);
++	}
++	else if (type.basetype == SPIRType::Struct)
++	{
++		for (uint32_t i = 0; !holds && i < uint32_t(type.member_types.size()); i++)
++		{
++			if (compiler.has_member_decoration(type.self, i, DecorationBuiltIn))
++			{
++				auto builtin = BuiltIn(compiler.get_member_decoration(type.self, i, DecorationBuiltIn));
++				if (builtin == BuiltInClipDistance || builtin == BuiltInCullDistance)
++					holds = true;
++			}
++			if (!holds)
++				holds = type_holds_distance(type.member_types[i]);
++		}
++	}
++
++	distance_types[type_id] = holds;
++	return holds;
++}
++
++bool Compiler::ActiveBuiltinHandler::walk_function_again(const SPIRFunction &func)
++{
++	auto names_distance = [this](uint32_t id) -> bool {
++		auto *var = compiler.maybe_get<SPIRVariable>(id);
++		if (!var)
++			return false;
++		if (compiler.has_decoration(id, DecorationBuiltIn))
++		{
++			auto builtin = BuiltIn(compiler.get_decoration(id, DecorationBuiltIn));
++			if (builtin == BuiltInClipDistance || builtin == BuiltInCullDistance)
++				return true;
++		}
++		return type_holds_distance(var->basetype);
++	};
++
++	return compiler.function_tree_matches(
++	    func,
++	    [&](Op, const uint32_t *ops, uint32_t length) -> bool {
++		    for (uint32_t i = 0; i < length; i++)
++			    if (names_distance(ops[i]))
++				    return true;
++		    return false;
++	    },
++	    distance_trees);
++}
++
+ void Compiler::ActiveBuiltinHandler::handle_builtin(const SPIRType &type, BuiltIn builtin,
+                                                     const Bitset &decoration_flags)
+ {
+@@ -4804,6 +4954,8 @@ void Compiler::analyze_image_and_sampler_usage()
+ 	// down to main().
+ 	// In the second pass, we can propagate up forced depth state coming from main() up into leaf functions.
+ 	handler.dependency_hierarchy.clear();
++	// [appgl-local] The second pass walks every body again, once.
++	handler.walked_functions.clear();
+ 	traverse_all_reachable_opcodes(get<SPIRFunction>(ir.default_entry_point), handler);
+ 
+ 	comparison_ids = std::move(handler.comparison_ids);
+@@ -4957,6 +5109,61 @@ bool Compiler::CFGBuilder::follow_function_call(const SPIRFunction &func)
+ 		return false;
+ }
+ 
++// [appgl-local] True when the type, through pointers, arrays and structure members at
++// any depth, holds an image, a sampler or a sampled image.
++bool Compiler::CombinedImageSamplerUsageHandler::type_holds_images(uint32_t type_id)
++{
++	auto itr = image_types.find(type_id);
++	if (itr != end(image_types))
++		return itr->second;
++
++	// A type that reaches itself (through a pointer) is answered true while it is being
++	// examined, which only ever asks for another walk.
++	image_types[type_id] = true;
++
++	auto &type = compiler.get<SPIRType>(type_id);
++	bool holds = false;
++	if (type.basetype == SPIRType::Image || type.basetype == SPIRType::SampledImage ||
++	    type.basetype == SPIRType::Sampler)
++	{
++		holds = true;
++	}
++	else if (type.pointer || !type.array.empty())
++	{
++		holds = type.parent_type && type_holds_images(type.parent_type);
++	}
++	else if (type.basetype == SPIRType::Struct)
++	{
++		for (uint32_t i = 0; !holds && i < uint32_t(type.member_types.size()); i++)
++			holds = type_holds_images(type.member_types[i]);
++	}
++
++	image_types[type_id] = holds;
++	return holds;
++}
++
++bool Compiler::CombinedImageSamplerUsageHandler::walk_function_again(const SPIRFunction &func)
++{
++	return compiler.function_tree_matches(
++	    func,
++	    [&](Op op, const uint32_t *ops, uint32_t length) -> bool {
++		    if (op == OpFunctionParameter)
++			    return length >= 1 && type_holds_images(ops[0]);
++		    uint32_t result_type = 0, result_id = 0;
++		    if (instruction_to_result_type(result_type, result_id, op, ops, length) &&
++		        type_holds_images(result_type))
++			    return true;
++		    for (uint32_t i = 0; i < length; i++)
++		    {
++			    auto *var = compiler.maybe_get<SPIRVariable>(ops[i]);
++			    if (var && type_holds_images(var->basetype))
++				    return true;
++		    }
++		    return false;
++	    },
++	    image_trees);
++}
++
+ void Compiler::CombinedImageSamplerUsageHandler::add_dependency(uint32_t dst, uint32_t src)
+ {
+ 	dependency_hierarchy[dst].insert(src);
+diff --git a/spirv_cross.hpp b/spirv_cross.hpp
+index d8b05169..93575885 100644
+--- a/spirv_cross.hpp
++++ b/spirv_cross.hpp
+@@ -770,6 +770,9 @@ protected:
+ 	void flush_all_aliased_variables();
+ 	void register_global_read_dependencies(const SPIRBlock &func, uint32_t id);
+ 	void register_global_read_dependencies(const SPIRFunction &func, uint32_t id);
++	// [appgl-local] As above; `examined` holds the functions already examined for `id`.
++	void register_global_read_dependencies(const SPIRBlock &block, uint32_t id,
++	                                       std::unordered_set<uint32_t> &examined);
+ 	std::unordered_set<uint32_t> invalid_expressions;
+ 
+ 	void update_name_cache(std::unordered_set<std::string> &cache, std::string &name);
+@@ -784,6 +787,10 @@ protected:
+ 	bool block_is_pure(const SPIRBlock &block);
+ 	bool function_is_control_dependent(const SPIRFunction &func);
+ 	bool block_is_control_dependent(const SPIRBlock &block);
++	// [appgl-local] The answers of function_is_pure and function_is_control_dependent per
++	// function, for one emission pass.
++	std::unordered_map<uint32_t, bool> function_purity;
++	std::unordered_map<uint32_t, bool> function_control_dependence;
+ 
+ 	bool execution_is_branchless(const SPIRBlock &from, const SPIRBlock &to) const;
+ 	bool execution_is_direct_branch(const SPIRBlock &from, const SPIRBlock &to) const;
+@@ -841,6 +848,16 @@ protected:
+ 			return true;
+ 		}
+ 
++		// [appgl-local] Whether a function body that an earlier call of this traversal has
++		// walked is walked again for another call. A handler returns false when a second
++		// walk cannot change what it records; the traversal then walks each body once,
++		// instead of once for every call path that reaches it (exponential in the depth of a
++		// call tree whose functions each call the next one more than once).
++		virtual bool walk_function_again(const SPIRFunction &)
++		{
++			return true;
++		}
++
+ 		virtual void set_current_block(const SPIRBlock &)
+ 		{
+ 		}
+@@ -863,6 +880,8 @@ protected:
+ 		}
+ 
+ 		Compiler &compiler;
++		// [appgl-local] The functions whose bodies this traversal has walked.
++		std::unordered_set<uint32_t> walked_functions;
+ 		std::unordered_map<uint32_t, uint32_t> result_types;
+ 		const SPIRType *get_expression_result_type(uint32_t id) const;
+ 		bool enable_result_types = false;
+@@ -894,6 +913,11 @@ protected:
+ 		}
+ 
+ 		bool handle(Op opcode, const uint32_t *args, uint32_t length) override;
++		// [appgl-local] A range is recorded the first time its member is reached.
++		bool walk_function_again(const SPIRFunction &) override
++		{
++			return false;
++		}
+ 
+ 		SmallVector<BufferRange> &ranges;
+ 		uint32_t id;
+@@ -910,6 +934,11 @@ protected:
+ 		}
+ 
+ 		bool handle(Op opcode, const uint32_t *args, uint32_t length) override;
++		// [appgl-local] A body names the same variables on every walk.
++		bool walk_function_again(const SPIRFunction &) override
++		{
++			return false;
++		}
+ 
+ 		std::unordered_set<VariableID> &variables;
+ 	};
+@@ -958,10 +987,24 @@ protected:
+ 		void add_if_builtin(uint32_t id);
+ 		void add_if_builtin_or_block(uint32_t id);
+ 		void add_if_builtin(uint32_t id, bool allow_blocks);
++
++		// [appgl-local] The built-in sets are unions, but the clip and cull distance counts
++		// keep the size of the last such array reached: a call tree an operand of which
++		// names a variable holding one is walked again.
++		bool walk_function_again(const SPIRFunction &func) override;
++		bool type_holds_distance(uint32_t type_id);
++		std::unordered_map<uint32_t, bool> distance_trees;
++		std::unordered_map<uint32_t, bool> distance_types;
+ 	};
+ 
+ 	bool traverse_all_reachable_opcodes(const SPIRBlock &block, OpcodeHandler &handler) const;
+ 	bool traverse_all_reachable_opcodes(const SPIRFunction &block, OpcodeHandler &handler) const;
++	// [appgl-local] True when `func` or a function its body calls, directly or not, has a
++	// parameter or an instruction that `matches` accepts; a parameter is offered as
++	// OpFunctionParameter with its type and ID. `cache` keeps the answer per function.
++	bool function_tree_matches(const SPIRFunction &func,
++	                           const std::function<bool(Op, const uint32_t *, uint32_t)> &matches,
++	                           std::unordered_map<uint32_t, bool> &cache) const;
+ 	// This must be an ordered data structure so we always pick the same type aliases.
+ 	SmallVector<uint32_t> global_struct_cache;
+ 
+@@ -1011,6 +1054,11 @@ protected:
+ 		{
+ 		}
+ 		bool handle(Op opcode, const uint32_t *args, uint32_t length) override;
++		// [appgl-local] A body compares against the same sampled images on every walk.
++		bool walk_function_again(const SPIRFunction &) override
++		{
++			return false;
++		}
+ 
+ 		std::unordered_set<uint32_t> dref_combined_samplers;
+ 	};
+@@ -1035,6 +1083,14 @@ protected:
+ 		bool need_subpass_input = false;
+ 		bool need_subpass_input_ms = false;
+ 		void add_dependency(uint32_t dst, uint32_t src);
++
++		// [appgl-local] Comparison state flows only through IDs that hold or reach an image,
++		// a sampler or a sampled image, so a call tree none of whose parameters, result
++		// types or variable operands holds one adds nothing when it is walked again.
++		bool walk_function_again(const SPIRFunction &func) override;
++		bool type_holds_images(uint32_t type_id);
++		std::unordered_map<uint32_t, bool> image_trees;
++		std::unordered_map<uint32_t, bool> image_types;
+ 	};
+ 
+ 	void build_function_control_flow_graphs_and_analyze();
+diff --git a/spirv_glsl.cpp b/spirv_glsl.cpp
+index b4ac92c1..978c96ef 100644
+--- a/spirv_glsl.cpp
++++ b/spirv_glsl.cpp
+@@ -383,6 +383,9 @@ void CompilerGLSL::reset(uint32_t iteration_count)
+ 	});
+ 
+ 	ir.for_each_typed_id<SPIRVariable>([&](uint32_t, SPIRVariable &var) { var.dependees.clear(); });
++	// [appgl-local] Kept per function for one pass (function_is_pure).
++	function_purity.clear();
++	function_control_dependence.clear();
+ 	ir.for_each_typed_id<SPIRBlock>([&](uint32_t, SPIRBlock &block) { block.rearm_dominated_variables.clear(); });
+ 
+ 	ir.reset_all_of_type<SPIRExpression>();
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index d7ca5fa9..52a9e724 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1944,6 +1944,11 @@ protected:
+ 		}
+ 
+ 		bool handle(Op opcode, const uint32_t *args, uint32_t length) override;
++		// [appgl-local] What a body needs is the same on every walk (flags and sets).
++		bool walk_function_again(const SPIRFunction &) override
++		{
++			return false;
++		}
+ 		CompilerMSL::SPVFuncImpl get_spv_func_impl(Op opcode, const uint32_t *args, uint32_t length);
+ 		void check_resource_write(uint32_t var_id);
+ 
+@@ -1972,6 +1977,11 @@ protected:
+ 
+ 		CompilerMSL &self;
+ 		bool handle(Op opcode, const uint32_t *args, uint32_t) override;
++		// [appgl-local] A body samples the same images on every walk.
++		bool walk_function_again(const SPIRFunction &) override
++		{
++			return false;
++		}
+ 	};
+ 
+ 	// Sorts the members of a SPIRType and associated Meta info based on a settable sorting
+-- 
+2.50.1 (Apple Git-155)
+
