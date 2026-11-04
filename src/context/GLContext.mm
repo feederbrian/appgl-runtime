@@ -7179,11 +7179,10 @@ bool isSupportedRenderbufferFormat(GLenum internalFormat) {
         case GL_SRGB_ALPHA:
         case GL_SLUMINANCE:
         case GL_SLUMINANCE_ALPHA:
-        // The sized sRGB luminance formats are rows of the compatibility
-        // profile's luminance and intensity table, which has no
-        // color-renderable column.
-        case GL_SLUMINANCE8:
-        case GL_SLUMINANCE8_ALPHA8:
+        // SLUMINANCE8 and SLUMINANCE8_ALPHA8 are taken where the mapping
+        // above gives them storage, a compatibility context: they are
+        // sized formats of a luminance base, which ARB_framebuffer_object
+        // makes color-renderable.
         // The integer luminance and intensity formats of EXT_texture_integer
         // are not formats of GL 4.6.
         case GL_LUMINANCE8I_EXT:
