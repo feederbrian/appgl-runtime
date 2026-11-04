@@ -1,5 +1,5 @@
 diff --git a/SPIRV/GlslangToSpv.cpp b/SPIRV/GlslangToSpv.cpp
-index 9dbd527..33d1131 100644
+index 9dbd527..85c9308 100644
 --- a/SPIRV/GlslangToSpv.cpp
 +++ b/SPIRV/GlslangToSpv.cpp
 @@ -2789,6 +2789,24 @@ bool TGlslangToSpvTraverser::visitUnary(glslang::TVisit /* visit */, glslang::TI
@@ -47,6 +47,33 @@ index 9dbd527..33d1131 100644
      default:
          logger->missingFunctionality("unknown glslang unary");
          return true;  // pick up operand as placeholder result
+@@ -3311,7 +3342,9 @@ bool TGlslangToSpvTraverser::visitAggregate(glslang::TVisit visit, glslang::TInt
+         if (result) {
+             builder.clearAccessChain();
+             builder.setAccessChainRValue(result);
+-        } else
++        } else if (node->isUserDefined() && node->getBasicType() == glslang::EbtVoid)
++            builder.clearAccessChain();   // [appgl-local] an unreachable void call to a function without a body
++        else
+             logger->missingFunctionality("missing user function; linker needs to catch that");
+ 
+         return false;
+@@ -7716,8 +7749,14 @@ spv::Id TGlslangToSpvTraverser::handleUserFunctionCall(const glslang::TIntermAgg
+ {
+     // Grab the function's pointer from the previously created function
+     spv::Function* function = functionMap[node->getName().c_str()];
+-    if (! function)
++    if (! function) {
++        // [appgl-local] The linker lets a call to a function without a body through only from code a constant
++        // condition makes unreachable: the call is never executed. A call with a result gives an undefined value
++        // of its type, so the expression around it stays well formed; a void call emits nothing.
++        if (node->getBasicType() != glslang::EbtVoid)
++            return builder.createUndefined(convertGlslangToSpvType(node->getType()));
+         return 0;
++    }
+ 
+     const glslang::TIntermSequence& glslangArgs = node->getSequence();
+     const glslang::TQualifierList& qualifiers = node->getQualifierList();
 diff --git a/glslang/Include/Types.h b/glslang/Include/Types.h
 index c6b89e0..ee5f5bb 100644
 --- a/glslang/Include/Types.h
@@ -2914,7 +2941,7 @@ index 8b56f4d..ef1e160 100644
      }
  #line 12457 "MachineIndependent/glslang_tab.cpp"
 diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
-index 0879fa7..bb235b3 100644
+index 0879fa7..dc427c1 100644
 --- a/glslang/MachineIndependent/linkValidate.cpp
 +++ b/glslang/MachineIndependent/linkValidate.cpp
 @@ -97,6 +97,7 @@ void TIntermediate::warn(TInfoSink& infoSink, const TSourceLoc* loc, EShMessages
@@ -3100,7 +3127,7 @@ index 0879fa7..bb235b3 100644
          break;
      case EShLangFragment:
          // for GL_ARB_post_depth_coverage, EarlyFragmentTest is set automatically in
-@@ -1815,6 +1939,149 @@ void TIntermediate::checkCallGraphCycles(TInfoSink& infoSink)
+@@ -1815,6 +1939,162 @@ void TIntermediate::checkCallGraphCycles(TInfoSink& infoSink)
      } while (newRoot);  // redundant loop check; should always exit via the 'break' above
  }
  
@@ -3247,14 +3274,57 @@ index 0879fa7..bb235b3 100644
 +    return best->position;
 +}
 +
++namespace {
++
++// [appgl-local] Collects the functions called from code that a constant condition does not make unreachable: the
++// traversal reflection uses, which skips the dead side of an if or ?: whose condition is a constant expression and
++// the dead cases of a switch whose selector is one.
++class TLiveCalleeCollector : public TLiveTraverser {
++public:
++    explicit TLiveCalleeCollector(const TIntermediate& i) : TLiveTraverser(i) { }
++    bool calledLive(const TString& name) const { return liveFunctions.find(name) != liveFunctions.end(); }
++};
++
++} // end anonymous namespace
++
  //
  // See which functions are reachable from the entry point and which have bodies.
  // Reachable ones with missing bodies are errors.
-@@ -1871,9 +2138,12 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
+@@ -1871,10 +2151,45 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
          }
      } while (changed);
  
 -    // Any call-graph node set to visited but without a callee body is an error.
++    // [appgl-local] Below GLSL 4.30 a desktop shader may call a function that has no body from code a constant
++    // condition makes unreachable (`if (false) f();`): that call is never executed and needs no definition. GLSL
++    // 4.30 and later require dead code to be error checked as live code is; ES and the strict Vulkan rules keep the
++    // error as well. Static recursion is still found through every call (the cycle check), and which bodies are
++    // kept below does not change. The live calls are collected only when a call without a body is found.
++    const bool deadCallsNeedNoBody = (spvVersion.vulkan == 0 || spvVersion.vulkanRelaxed) && ! isEsProfile() &&
++                                     version < 430;
++    TLiveCalleeCollector liveCallees(*this);
++    bool liveCalleesCollected = false;
++    const auto calledOnlyFromDeadCode = [&](const TString& callee) -> bool {
++        if (! deadCallsNeedNoBody)
++            return false;
++        if (! liveCalleesCollected) {
++            liveCalleesCollected = true;
++            liveCallees.pushFunction(getEntryPointMangledName().c_str());
++            for (TIntermNode* global : functionSequence) {
++                TIntermAggregate* aggregate = global != nullptr ? global->getAsAggregate() : nullptr;
++                if (global != nullptr && (aggregate == nullptr ||
++                                          (aggregate->getOp() != EOpFunction && aggregate->getOp() != EOpLinkerObjects)))
++                    global->traverse(&liveCallees);   // a global initializer runs before the entry point
++            }
++            while (! liveCallees.destinations.empty()) {
++                TIntermNode* function = liveCallees.destinations.back();
++                liveCallees.destinations.pop_back();
++                function->traverse(&liveCallees);
++            }
++        }
++        return ! liveCallees.calledLive(callee);
++    };
++
 +    // Any call-graph node set to visited but without a callee body is an error, unless the
 +    // merged units define the function under a signature the call's arguments convert to.
      for (TGraph::iterator call = callGraph.begin(); call != callGraph.end(); ++call) {
@@ -3262,9 +3332,12 @@ index 0879fa7..bb235b3 100644
 +            if (call->calleeBodyPosition == -1)
 +                call->calleeBodyPosition = resolveCrossUnitCall(infoSink, *call, functionSequence);
              if (call->calleeBodyPosition == -1) {
++                if (calledOnlyFromDeadCode(call->callee))
++                    continue;   // [appgl-local] only unreachable code calls it
                  error(infoSink, "No function definition (body) found: ");
                  infoSink.info << "    " << call->callee << "\n";
-@@ -2035,31 +2305,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+             } else
+@@ -2035,31 +2350,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
              usedIoRT[set].push_back(range);
          return collision;
      }
@@ -3328,7 +3401,7 @@ index 0879fa7..bb235b3 100644
          }
          return collision;
      }
-@@ -2083,7 +2365,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2083,7 +2410,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
      TIoRange range(locationRange, componentRange, basicTy, qualifier.hasIndex() ? qualifier.getIndex() : 0, qualifier.centroid, qualifier.smooth, qualifier.flat, qualifier.sample, qualifier.patch);
  
      // check for collisions, except for vertex inputs on desktop targeting OpenGL
@@ -3341,7 +3414,7 @@ index 0879fa7..bb235b3 100644
          collision = checkLocationRange(set, range, type, typeCollision);
  
      if (collision < 0)
-@@ -2238,7 +2524,10 @@ int TIntermediate::computeTypeLocationSize(const TType& type, EShLanguage stage)
+@@ -2238,7 +2569,10 @@ int TIntermediate::computeTypeLocationSize(const TType& type, EShLanguage stage)
      if (type.isVector()) {
          if (stage == EShLangVertex && type.getQualifier().isPipeInput())
              return 1;
@@ -3353,7 +3426,7 @@ index 0879fa7..bb235b3 100644
              return 2;
          else
              return 1;
-@@ -2763,6 +3052,40 @@ int TIntermediate::getBlockSize(const TType& blockType)
+@@ -2763,6 +3097,40 @@ int TIntermediate::getBlockSize(const TType& blockType)
      return lastOffset + lastMemberSize;
  }
  
