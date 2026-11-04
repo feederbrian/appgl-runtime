@@ -7004,8 +7004,13 @@ bool GLContext::linkProgram(GLuint program) {
     // what the test expects ("Compilation failed as allowed"). The 33
     // subcase compiles fine (glslang accepts values up to INT_MAX)
     // and we need to fail it here at link time.
-    if (tessControlShader != nullptr) {
-        const std::string& src = tessControlShader->source;
+    //
+    // The count may be declared by any tessellation control object of the
+    // program, not only by the last one attached: each object's source is
+    // read.
+    for (const GLShaderObject* tessControlUnit : tessControlShaderObjects) {
+        if (tessControlUnit == nullptr) continue;
+        const std::string& src = tessControlUnit->source;
         auto strip = [](const std::string& in) {
             std::string out;
             out.reserve(in.size());

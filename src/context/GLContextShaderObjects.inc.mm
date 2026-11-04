@@ -2366,11 +2366,40 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
             }
             return sawLocationError;
         }();
+        // The number of vertices of an output patch belongs to the program:
+        // at least one tessellation control shader object declares it, every
+        // declaration agrees, and a program none of whose objects declares it
+        // fails to link (GL 4.6 sections 7.3 and 11.2.1); the declaration is
+        // not required in every object (GLSL 4.60 section 4.4.2). The front
+        // end links the one object it compiles and applies the rule to that
+        // object alone. When the rule is the only error, the shader compiles;
+        // the program's same-stage link compiles every tessellation control
+        // object together and applies the rule to all of them.
+        const bool onlyProgramPatchVerticesError =
+            object->stage == GL_TESS_CONTROL_SHADER && [&]() {
+                const std::string& log = object->compileLog;
+                bool sawPatchVertices = false;
+                for (size_t pos = 0; pos < log.size();) {
+                    size_t end = log.find('\n', pos);
+                    if (end == std::string::npos) end = log.size();
+                    const std::string line = log.substr(pos, end - pos);
+                    pos = end + 1;
+                    if (line.find("ERROR") == std::string::npos) continue;
+                    if (line.find("compilation errors") != std::string::npos) continue;
+                    if (line.find("At least one shader must specify an output "
+                                  "layout(vertices=...)") == std::string::npos) {
+                        return false;
+                    }
+                    sawPatchVertices = true;
+                }
+                return sawPatchVertices;
+            }();
         const bool sameStageLinkOnlyDiagnostic =
             object->compileLog.find("Missing entry point") != std::string::npos ||
             object->compileLog.find("Each stage requires one entry point") != std::string::npos ||
             object->compileLog.find("No function definition") != std::string::npos ||
-            onlyLinkTimeLocationErrors;
+            onlyLinkTimeLocationErrors ||
+            onlyProgramPatchVerticesError;
         const bool graphicSameStageLinkOnlyFailure =
             sameStageLinkOnlyDiagnostic &&
             (object->stage == GL_VERTEX_SHADER ||
