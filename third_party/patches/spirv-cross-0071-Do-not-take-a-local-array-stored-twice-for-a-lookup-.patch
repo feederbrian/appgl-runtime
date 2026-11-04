@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 4 Nov 2026 13:10:13 -0800
+Subject: [PATCH 71/71] Do not take a local array stored twice for a lookup
+ table
+
+A function-local array that is stored once with a constant in the
+block that dominates its uses and never written through an access
+chain is emitted as a constant table: its loads read the constant
+and its stores are dropped. The scan that proves the single store
+stopped at the first access chain into the array, even one after
+the store, and the caller took that stop, with one store counted,
+for the proof. A later whole-array store in the same block was never
+seen: in
+
+    int w[4] = int[](0, 1, 0, 0);
+    f(i, w, v[w[i]]);    // inout w, copied back after the call
+
+the copy-back of w was dropped and w kept its initial values, and an
+array assigned again after an element read kept its first value.
+
+The scan now stops only at a read before the store (the array would
+be read uninitialized: no table) and goes on after it, so every
+whole store of the block is counted, a whole-variable memory copy
+included, and a second one rules the table out. An array stored once
+and only read after, and an array with a constant initializer and
+no store, are still tables.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_cross.cpp | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/spirv_cross.cpp b/spirv_cross.cpp
+index a6763256..66ab82e3 100644
+--- a/spirv_cross.cpp
++++ b/spirv_cross.cpp
+@@ -3920,6 +3920,18 @@ bool Compiler::StaticExpressionAccessHandler::handle(Op op, const uint32_t *args
+ 		}
+ 		break;
+ 
++	case OpCopyMemory:
++		// [appgl-local] A whole-variable copy into the candidate is a store too; its source is a pointer, which is
++		// not a constant, so a table is never proven from it.
++		if (length < 2)
++			return false;
++		if (args[0] == variable_id)
++		{
++			static_expression = args[1];
++			write_count++;
++		}
++		break;
++
+ 	case OpLoad:
+ 	case OpCooperativeMatrixLoadKHR:
+ 		if (length < 3)
+@@ -3933,7 +3945,10 @@ bool Compiler::StaticExpressionAccessHandler::handle(Op op, const uint32_t *args
+ 	case OpPtrAccessChain:
+ 		if (length < 3)
+ 			return false;
+-		if (args[2] == variable_id) // If we try to access chain our candidate variable before we store to it, bail.
++		// [appgl-local] An access chain before the store reads the variable uninitialized: bail. One after the
++		// store does not end the scan: a later whole store in the same block (an inout array argument copied back
++		// after a call that also reads an element) must still be counted, or the table drops it.
++		if (args[2] == variable_id && static_expression == 0)
+ 			return false;
+ 		break;
+ 
+-- 
+2.50.1 (Apple Git-155)
+
