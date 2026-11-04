@@ -61,7 +61,7 @@ GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="592f0a921df58c42251414bc1884de99b2a27d66"
+GLSLANG_FORK_PIN="3cdd35dab6bc9bdf1e0990a5a8d73ad679ca5dc0"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -145,6 +145,7 @@ GLSLANG_PATCHES=(
     "glslang-0056-Take-textureOffset-on-sampler2DArrayShadow-without-b.patch"
     "glslang-0057-Compare-a-gl_FragCoord-redeclaration-with-what-the-f.patch"
     "glslang-0058-Accept-an-extra-semicolon-at-global-scope-at-every-d.patch"
+    "glslang-0059-Declare-the-atomic-memory-functions-below-GLSL-4.00-.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at
@@ -154,7 +155,7 @@ GLSLANG_EXPECT=(
     "SPIRV/GlslangToSpv.cpp                                0752921175f8b009c1ac29419fd1b52ea99dd56339c94edc9bf7d3819a6807a0"
     "glslang/Include/Types.h                               24172e55b14a2352d13a44f4ca5bb6ed7b4b52e4ec9892607a07077b527f7e37"
     "glslang/MachineIndependent/Constant.cpp               942bbf00cbf438c67b50fb7e097a7813f1d7761be3f39a2b92f4e2cb5cbf7991"
-    "glslang/MachineIndependent/Initialize.cpp             2214e8b6c6d65c8da54f37110ae661222423bae93d02a3592b752727de4b8403"
+    "glslang/MachineIndependent/Initialize.cpp             d2ce1fb5c35ba1738c65bb3f5fa2493d1c280dfbf984042f151d6d6b59be5743"
     "glslang/MachineIndependent/Intermediate.cpp           1bfa4f441082d8fbfdf52676eb556af45304ef7cc522507acc08438468703d2d"
     "glslang/MachineIndependent/ParseHelper.cpp            85fc563a2b389222081657464ea9cc68441c4562d861ddefb0720fc650303d54"
     "glslang/MachineIndependent/ParseHelper.h              ceb23c6510d535ba08d1a4a8a6116a8cf854c68da9c43270cc5b3bf31819495e"
