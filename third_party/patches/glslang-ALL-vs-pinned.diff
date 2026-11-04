@@ -1147,7 +1147,7 @@ index 68e57e3..1eb2de0 100644
      TConstUnionArray unionArray(1);
      unionArray[0].setDConst(d);
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..944f6c0 100644
+index 99771e1..8d88774 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -72,13 +72,21 @@ TParseContext::TParseContext(TSymbolTable& symbolTable, TIntermediate& interm, b
@@ -2076,7 +2076,179 @@ index 99771e1..944f6c0 100644
      AccessChainTraverser traverser{};
      base.traverse(&traverser);
      if (!traverser.path.empty())
-@@ -10397,6 +10883,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -9464,6 +9950,153 @@ TVariable* TParseContext::declareNonArray(const TSourceLoc& loc, const TString&
+     return nullptr;
+ }
+ 
++//
++// [appgl-local] GLSL 1.10 to 4.10 count a sequence whose operands are all constant expressions as a constant
++// expression: 1.10 forms a const initializer from literals, const variables "or expressions of these", and 1.20 to
++// 4.10 count "an expression formed by an operator on operands that are all constant expressions" without leaving the
++// sequence operator out, as 4.20 does. The front end builds every sequence as a temporary, so this rebuilds a const
++// initializer: a sequence whose operands are all constant becomes its last operand (the operands before it are
++// constants and have no effect), and a node above it is folded again the way the parser folds it once its operands
++// are constant (an operator, a constructor or built-in function, the selection of a component, member or element
++// inside its object, a ?: choice). A node the parser leaves unfolded (a user function call, an index outside its
++// object) keeps its rebuilt operands and stays as it is. 'folded' is set when the subtree changed; a subtree without
++// such a sequence comes back unchanged.
++//
++TIntermTyped* TParseContext::foldConstantSequences(TIntermTyped* node, bool& folded)
++{
++    if (node == nullptr || node->getAsConstantUnion() != nullptr)
++        return node;
++
++    if (TIntermAggregate* aggregate = node->getAsAggregate()) {
++        TIntermSequence& operands = aggregate->getSequence();
++        bool operandFolded = false;
++        bool allConstant = ! operands.empty();
++        for (TIntermNode*& operand : operands) {
++            TIntermTyped* typed = operand != nullptr ? operand->getAsTyped() : nullptr;
++            if (typed == nullptr) {
++                allConstant = false;
++                continue;
++            }
++            typed = foldConstantSequences(typed, operandFolded);
++            operand = typed;
++            if (typed->getAsConstantUnion() == nullptr)
++                allConstant = false;
++        }
++        if (aggregate->getOp() == EOpComma && allConstant) {
++            folded = true;
++            return operands.back()->getAsTyped();
++        }
++        if (! operandFolded)
++            return node;
++        folded = true;
++        return allConstant ? intermediate.fold(aggregate) : node;
++    }
++
++    if (TIntermBinary* binary = node->getAsBinaryNode()) {
++        bool operandFolded = false;
++        TIntermTyped* left = foldConstantSequences(binary->getLeft(), operandFolded);
++        TIntermTyped* right = foldConstantSequences(binary->getRight(), operandFolded);
++        if (! operandFolded)
++            return node;
++        folded = true;
++        binary->setLeft(left);
++        binary->setRight(right);
++        TIntermConstantUnion* constLeft = left->getAsConstantUnion();
++        if (constLeft == nullptr)
++            return node;
++        if (binary->getOp() == EOpVectorSwizzle) {
++            const TIntermAggregate* components = right->getAsAggregate();
++            if (components == nullptr || ! left->isVector())
++                return node;
++            TSwizzleSelectors<TVectorSelector> selectors;
++            for (const TIntermNode* component : components->getSequence()) {
++                const TIntermTyped* typed = component != nullptr ? component->getAsTyped() : nullptr;
++                const TIntermConstantUnion* selector = typed != nullptr ? typed->getAsConstantUnion() : nullptr;
++                if (selector == nullptr)
++                    return node;
++                selectors.push_back(selector->getConstArray()[0].getIConst());
++            }
++            return intermediate.foldSwizzle(constLeft, selectors, binary->getLoc());
++        }
++        const TIntermConstantUnion* constRight = right->getAsConstantUnion();
++        if (constRight == nullptr)
++            return node;
++        if (binary->getOp() == EOpIndexDirect || binary->getOp() == EOpIndexIndirect ||
++            binary->getOp() == EOpIndexDirectStruct) {
++            const TType& baseType = constLeft->getType();
++            if (baseType.isCoopMat() || baseType.isCoopVecOrLongVector() || baseType.isReference())
++                return node;
++            long long index = 0;
++            if (constRight->getType().contains64BitInt())
++                index = constRight->getConstArray()[0].getI64Const();
++            else if (constRight->getType().getBasicType() == EbtUint)
++                index = constRight->getConstArray()[0].getUConst();
++            else
++                index = constRight->getConstArray()[0].getIConst();
++            long long size = 0;
++            if (baseType.isArray())
++                size = baseType.isSizedArray() ? baseType.getOuterArraySize() : 0;
++            else if (baseType.isStruct())
++                size = static_cast<long long>(baseType.getStruct()->size());
++            else if (baseType.isMatrix())
++                size = baseType.getMatrixCols();
++            else if (baseType.isVector())
++                size = baseType.getVectorSize();
++            if (index < 0 || index >= size)
++                return node;
++            return intermediate.foldDereference(constLeft, static_cast<int>(index), binary->getLoc());
++        }
++        TIntermTyped* result = constLeft->fold(binary->getOp(), constRight);
++        return result != nullptr ? result : node;
++    }
++
++    if (TIntermUnary* unary = node->getAsUnaryNode()) {
++        bool operandFolded = false;
++        TIntermTyped* operand = foldConstantSequences(unary->getOperand(), operandFolded);
++        if (! operandFolded)
++            return node;
++        folded = true;
++        unary->setOperand(operand);
++        const TIntermConstantUnion* constOperand = operand->getAsConstantUnion();
++        if (constOperand == nullptr)
++            return node;
++        // the parser does not fold a conversion to an 8- or 16-bit type without that type's arithmetic extension
++        const TBasicType resultType = unary->getBasicType();
++        if (((resultType == EbtInt8 || resultType == EbtUint8) && ! intermediate.getArithemeticInt8Enabled()) ||
++            ((resultType == EbtInt16 || resultType == EbtUint16) && ! intermediate.getArithemeticInt16Enabled()) ||
++            (resultType == EbtFloat16 && ! intermediate.getArithemeticFloat16Enabled()))
++            return node;
++        TIntermTyped* result = constOperand->fold(unary->getOp(), unary->getType());
++        return result != nullptr ? result : node;
++    }
++
++    if (TIntermSelection* selection = node->getAsSelectionNode()) {
++        TIntermTyped* trueBlock =
++            selection->getTrueBlock() != nullptr ? selection->getTrueBlock()->getAsTyped() : nullptr;
++        TIntermTyped* falseBlock =
++            selection->getFalseBlock() != nullptr ? selection->getFalseBlock()->getAsTyped() : nullptr;
++        if (trueBlock == nullptr || falseBlock == nullptr || selection->getBasicType() == EbtVoid)
++            return node;
++        bool operandFolded = false;
++        TIntermTyped* condition = foldConstantSequences(selection->getCondition(), operandFolded);
++        trueBlock = foldConstantSequences(trueBlock, operandFolded);
++        falseBlock = foldConstantSequences(falseBlock, operandFolded);
++        if (! operandFolded)
++            return node;
++        folded = true;
++        selection->setCondition(condition);
++        selection->setTrueBlock(trueBlock);
++        selection->setFalseBlock(falseBlock);
++        const TIntermConstantUnion* constCondition = condition->getAsConstantUnion();
++        if (constCondition == nullptr || ! condition->getType().isScalarOrVec1() ||
++            trueBlock->getAsConstantUnion() == nullptr || falseBlock->getAsConstantUnion() == nullptr)
++            return node;
++        return constCondition->getConstArray()[0].getBConst() ? trueBlock : falseBlock;
++    }
++
++    return node;
++}
++
+ //
+ // Handle all types of initializers from the grammar.
+ //
+@@ -9553,6 +10186,17 @@ TIntermNode* TParseContext::executeInitializer(const TSourceLoc& loc, TIntermTyp
+         }
+     }
+ 
++    // [appgl-local] Below GLSL 4.20 a sequence of constant expressions is itself a constant expression (see
++    // foldConstantSequences): under the relaxed Vulkan rules a desktop const declaration's initializer that is not
++    // constant has its sequences of constants folded before the checks below judge it.
++    if (qualifier == EvqConst && spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && ! isEsProfile() &&
++        version < 420 && ! initializer->getType().getQualifier().isConstant()) {
++        bool sequenceFolded = false;
++        TIntermTyped* rebuilt = foldConstantSequences(initializer, sequenceFolded);
++        if (sequenceFolded)
++            initializer = rebuilt;
++    }
++
+     // Uniforms require a compile-time constant initializer
+     if (qualifier == EvqUniform && ! initializer->getType().getQualifier().isFrontEndConstant()) {
+         error(loc, "uniform initializers must be constant", "=", "'%s'",
+@@ -10397,6 +11041,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
      blockQualifierCheck(loc, currentBlockQualifier, instanceName != nullptr);
      if (arraySizes != nullptr) {
          arraySizesCheck(loc, currentBlockQualifier, arraySizes, nullptr, false);
@@ -2089,7 +2261,7 @@ index 99771e1..944f6c0 100644
          arrayOfArrayVersionCheck(loc, arraySizes);
          if (arraySizes->getNumDims() > 1)
              requireProfile(loc, ~EEsProfile, "array-of-array of block");
-@@ -10409,8 +10901,39 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10409,8 +11059,39 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          const TSourceLoc& memberLoc = typeList[member].loc;
          if (memberQualifier.storage != EvqTemporary && memberQualifier.storage != EvqGlobal && memberQualifier.storage != currentBlockQualifier.storage)
              error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
@@ -2129,7 +2301,7 @@ index 99771e1..944f6c0 100644
          inheritMemoryQualifiers(currentBlockQualifier, memberQualifier);
          if (currentBlockQualifier.perPrimitiveNV)
              memberQualifier.perPrimitiveNV = currentBlockQualifier.perPrimitiveNV;
-@@ -10426,6 +10949,15 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10426,6 +11107,15 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              error(memberLoc, "member cannot have a spirv_decorate_id qualifier", memberType.getFieldName().c_str(), "");
          if ((currentBlockQualifier.storage == EvqUniform || currentBlockQualifier.storage == EvqBuffer) && (memberQualifier.isInterpolation() || memberQualifier.isAuxiliary()))
              error(memberLoc, "member of uniform or buffer block cannot have an auxiliary or interpolation qualifier", memberType.getFieldName().c_str(), "");
@@ -2145,7 +2317,7 @@ index 99771e1..944f6c0 100644
          if (memberType.isArray())
              arraySizesCheck(memberLoc, currentBlockQualifier, memberType.getArraySizes(), nullptr, member == typeList.size() - 1);
          if (memberQualifier.hasOffset()) {
-@@ -10527,8 +11059,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10527,8 +11217,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              switch (currentBlockQualifier.storage) {
              case EvqVaryingIn:
              case EvqVaryingOut:
@@ -2156,7 +2328,7 @@ index 99771e1..944f6c0 100644
                  profileRequires(memberLoc, EEsProfile, 320, Num_AEP_shader_io_blocks, AEP_shader_io_blocks, feature);
                  memberWithLocation = true;
                  break;
-@@ -10557,6 +11089,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10557,6 +11247,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          memberQualifier = newMemberQualification;
      }
  
@@ -2179,7 +2351,7 @@ index 99771e1..944f6c0 100644
      layoutMemberLocationArrayCheck(loc, memberWithLocation, arraySizes);
  
      // Ensure that the block has an XfbBuffer assigned. This is needed
-@@ -10571,12 +11119,35 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10571,12 +11277,35 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
  
      // Process the members
      fixBlockLocations(loc, currentBlockQualifier, typeList, memberWithLocation, memberWithoutLocation);
@@ -2216,7 +2388,7 @@ index 99771e1..944f6c0 100644
  
      if (memberWithPerViewQualifier) {
          for (unsigned int member = 0; member < typeList.size(); ++member) {
-@@ -10640,6 +11211,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10640,6 +11369,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          TVariable* blockNameVar = new TVariable(blockName, blockNameType);
          if (! symbolTable.insert(*blockNameVar)) {
              TSymbol* existingName = symbolTable.find(*blockName);
@@ -2229,7 +2401,7 @@ index 99771e1..944f6c0 100644
              if (existingName->getType().getBasicType() == EbtBlock) {
                  if (existingName->getType().getQualifier().storage == blockType.getQualifier().storage) {
                      error(loc, "Cannot reuse block name within the same interface:", blockName->c_str(), blockType.getStorageQualifierString());
-@@ -10721,8 +11298,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
+@@ -10721,8 +11456,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
              requireExtensions(loc, 1, &E_GL_EXT_scalar_block_layout, "std430 requires the buffer storage qualifier");
          break;
      case EvqBuffer:
@@ -2240,7 +2412,7 @@ index 99771e1..944f6c0 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "buffer block");
          break;
      case EvqVaryingIn:
-@@ -10953,7 +11530,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
+@@ -10953,7 +11688,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
  
              // GLSL: "It is a compile-time error to specify an offset that is smaller than the offset of the previous
              // member in the block or that lies within the previous member of the block"
@@ -2251,7 +2423,7 @@ index 99771e1..944f6c0 100644
                  if (memberQualifier.layoutOffset < offset)
                      error(memberLoc, "cannot lie in previous members", "offset", "");
  
-@@ -11165,8 +11744,14 @@ void TParseContext::invariantCheck(const TSourceLoc& loc, const TQualifier& qual
+@@ -11165,8 +11902,14 @@ void TParseContext::invariantCheck(const TSourceLoc& loc, const TQualifier& qual
  
      bool pipeOut = qualifier.isPipeOutput();
      bool pipeIn = qualifier.isPipeInput();
@@ -2268,7 +2440,7 @@ index 99771e1..944f6c0 100644
      } else {
          if ((language == EShLangVertex && pipeIn) || (! pipeOut && ! pipeIn))
 diff --git a/glslang/MachineIndependent/ParseHelper.h b/glslang/MachineIndependent/ParseHelper.h
-index d1d322b..c33cb0b 100644
+index d1d322b..a2819c8 100644
 --- a/glslang/MachineIndependent/ParseHelper.h
 +++ b/glslang/MachineIndependent/ParseHelper.h
 @@ -373,6 +373,16 @@ public:
@@ -2298,7 +2470,15 @@ index d1d322b..c33cb0b 100644
      void layoutMemberLocationArrayCheck(const TSourceLoc&, bool memberWithLocation, TArraySizes* arraySizes);
      void layoutTypeCheck(const TSourceLoc&, const TType&);
      void layoutQualifierCheck(const TSourceLoc&, const TQualifier&);
-@@ -622,6 +635,11 @@ protected:
+@@ -515,6 +528,7 @@ protected:
+     void checkRuntimeSizable(const TSourceLoc&, const TIntermTyped&);
+     bool isRuntimeLength(const TIntermTyped&) const;
+     TIntermNode* executeInitializer(const TSourceLoc&, TIntermTyped* initializer, TVariable* variable);
++    TIntermTyped* foldConstantSequences(TIntermTyped*, bool& folded);
+     TIntermTyped* convertInitializerList(const TSourceLoc&, const TType&, TIntermTyped* initializer);
+     void finish() override;
+     void handleCoopMat2FunctionCall(const TSourceLoc& loc, const TFunction* fnCandidate, TIntermTyped* result, TIntermNode* arguments);
+@@ -622,6 +636,11 @@ protected:
      //    array-sizing declarations
      //
      TVector<TSymbol*> ioArraySymbolResizeList;
