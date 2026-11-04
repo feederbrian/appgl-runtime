@@ -1425,8 +1425,16 @@ bool GLContext::getFramebufferAttachmentParameterInteger(GLenum target, GLenum a
                 params[0] = GL_LINEAR;
             } else {
                 const GLenum fmt = attachmentInfo.internalFormat;
+                // GL 4.6 compatibility section 9.2.3: the components are
+                // sRGB-encoded when the attachment's internal format is one
+                // of the color-renderable sRGB formats of section 8.24
+                // (table 8.32), whose rows include the sRGB luminance
+                // formats this runtime renders to as sRGB.
                 params[0] = (fmt == GL_SRGB || fmt == GL_SRGB8
                              || fmt == GL_SRGB_ALPHA || fmt == GL_SRGB8_ALPHA8
+                             || fmt == GL_SLUMINANCE || fmt == GL_SLUMINANCE8
+                             || fmt == GL_SLUMINANCE_ALPHA
+                             || fmt == GL_SLUMINANCE8_ALPHA8
                              || fmt == GL_COMPRESSED_SRGB || fmt == GL_COMPRESSED_SRGB_ALPHA)
                              ? GL_SRGB : GL_LINEAR;
             }
