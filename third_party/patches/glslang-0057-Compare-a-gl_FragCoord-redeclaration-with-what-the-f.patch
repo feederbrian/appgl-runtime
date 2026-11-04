@@ -1,0 +1,75 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 4 Nov 2026 11:49:10 -0800
+Subject: [PATCH 57/57] Compare a gl_FragCoord redeclaration with what the
+ first one wrote
+
+"All redeclarations of gl_FragCoord in all fragment shaders in a
+single program must have the same set of qualifiers." A later
+redeclaration in the same shader was compared with the effective
+origin flags, and the Vulkan client seeds every unit with an
+upper-left origin. Under the relaxed rules a shader that redeclares
+gl_FragCoord twice without layout qualifiers, as in
+
+    in vec4 gl_FragCoord;
+    vec4 p = gl_FragCoord;
+    in vec4 gl_FragCoord;
+
+was refused ("cannot redeclare with different qualification"), and a
+plain first redeclaration followed by an origin_upper_left one was
+taken. Under the relaxed rules a later redeclaration is now compared
+with the qualifiers the earlier one wrote, which the unit records for
+the stage link already. A first redeclaration after a use is still
+refused.
+
+The strict Vulkan rules keep the comparison with the effective flags;
+for the OpenGL client the two are the same.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp     | 15 +++++++++++++--
+ glslang/MachineIndependent/localintermediate.h |  2 ++
+ 2 files changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 6b030c6..0eca93b 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -6114,8 +6114,19 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+                 error(loc, "can only change layout qualification of", "redeclaration", symbol->getName().c_str());
+             if (qualifier.storage != EvqVaryingIn)
+                 error(loc, "cannot change input storage qualification of", "redeclaration", symbol->getName().c_str());
+-            if (! builtIn && (publicType.pixelCenterInteger != intermediate.getPixelCenterInteger() ||
+-                              publicType.originUpperLeft != intermediate.getOriginUpperLeft()))
++            // [appgl-local] "All redeclarations of gl_FragCoord in all fragment shaders in a single program must have
++            // the same set of qualifiers." A later redeclaration in this unit is compared with what the earlier one
++            // wrote. Under the relaxed Vulkan rules the effective origin is upper-left in every unit before any
++            // redeclaration, so it is not what an earlier redeclaration wrote: the written qualifiers, recorded for
++            // the stage link, are compared there. The strict Vulkan rules keep the comparison with the effective
++            // flags; for the OpenGL client the two are the same.
++            const bool comparedAsWritten = spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed;
++            const bool earlierPixelCenterInteger = comparedAsWritten ? intermediate.getFragCoordRedeclPixelCenterInteger()
++                                                                     : intermediate.getPixelCenterInteger();
++            const bool earlierOriginUpperLeft = comparedAsWritten ? intermediate.getFragCoordRedeclOriginUpperLeft()
++                                                                  : intermediate.getOriginUpperLeft();
++            if (! builtIn && (publicType.pixelCenterInteger != earlierPixelCenterInteger ||
++                              publicType.originUpperLeft != earlierOriginUpperLeft))
+                 error(loc, "cannot redeclare with different qualification:", "redeclaration", symbol->getName().c_str());
+ 
+ 
+diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
+index b6e81a5..71f5a02 100644
+--- a/glslang/MachineIndependent/localintermediate.h
++++ b/glslang/MachineIndependent/localintermediate.h
+@@ -995,6 +995,8 @@ public:
+     // effective origin flags, which a Vulkan client seeds upper-left.
+     void setFragCoordRedeclQualifiers(bool upperLeft, bool pixelCenter)
+         { fragCoordRedeclOriginUpperLeft = upperLeft; fragCoordRedeclPixelCenterInteger = pixelCenter; }
++    bool getFragCoordRedeclOriginUpperLeft() const { return fragCoordRedeclOriginUpperLeft; }
++    bool getFragCoordRedeclPixelCenterInteger() const { return fragCoordRedeclPixelCenterInteger; }
+     void addBlendEquation(TBlendEquationShift b) { blendEquations |= (1 << b); }
+     unsigned int getBlendEquations() const { return blendEquations; }
+     bool setXfbBufferStride(int buffer, unsigned stride)
+-- 
+2.50.1 (Apple Git-155)
+
