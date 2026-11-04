@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 10:06:02 -0800
-Subject: [PATCH 52/61] Match image arguments by type, not format, under
+Subject: [PATCH 52/62] Match image arguments by type, not format, under
  relaxed rules
 
 A call to a user function compared the format layout qualifier of an
