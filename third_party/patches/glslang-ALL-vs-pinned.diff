@@ -2807,7 +2807,7 @@ index bb17dc9..6bc1077 100644
  const int Num_AEP_primitive_bounding_box = sizeof(AEP_primitive_bounding_box)/sizeof(AEP_primitive_bounding_box[0]);
  
 diff --git a/glslang/MachineIndependent/glslang.y b/glslang/MachineIndependent/glslang.y
-index dc06aac..84961a1 100644
+index dc06aac..498c1dd 100644
 --- a/glslang/MachineIndependent/glslang.y
 +++ b/glslang/MachineIndependent/glslang.y
 @@ -1511,6 +1511,7 @@ storage_qualifier
@@ -2826,8 +2826,20 @@ index dc06aac..84961a1 100644
      }
      | PATCH {
          parseContext.globalCheck($1.loc, "patch");
+@@ -4318,7 +4320,10 @@ external_declaration
+     }
+     | SEMICOLON {
+         parseContext.requireProfile($1.loc, ~EEsProfile, "extraneous semicolon");
+-        parseContext.profileRequires($1.loc, ~EEsProfile, 460, nullptr, "extraneous semicolon");
++        // [appgl-local] GLSL 4.60 allows an extra semicolon at global scope, a correction of the grammar ("Allow
++        // extra semi-colons at global scope"); under the relaxed Vulkan rules a desktop source of any version has it.
++        if (! (parseContext.spvVersion.vulkan > 0 && parseContext.spvVersion.vulkanRelaxed))
++            parseContext.profileRequires($1.loc, ~EEsProfile, 460, nullptr, "extraneous semicolon");
+         $$ = nullptr;
+     }
+     ;
 diff --git a/glslang/MachineIndependent/glslang_tab.cpp b/glslang/MachineIndependent/glslang_tab.cpp
-index 8b56f4d..508e2ce 100644
+index 8b56f4d..ef1e160 100644
 --- a/glslang/MachineIndependent/glslang_tab.cpp
 +++ b/glslang/MachineIndependent/glslang_tab.cpp
 @@ -7357,6 +7357,7 @@ yyreduce:
@@ -2846,6 +2858,18 @@ index 8b56f4d..508e2ce 100644
      }
  #line 7381 "MachineIndependent/glslang_tab.cpp"
      break;
+@@ -12450,7 +12452,10 @@ yyreduce:
+ #line 4319 "MachineIndependent/glslang.y"
+                 {
+         parseContext.requireProfile((yyvsp[0].lex).loc, ~EEsProfile, "extraneous semicolon");
+-        parseContext.profileRequires((yyvsp[0].lex).loc, ~EEsProfile, 460, nullptr, "extraneous semicolon");
++        // [appgl-local] GLSL 4.60 allows an extra semicolon at global scope, a correction of the grammar ("Allow
++        // extra semi-colons at global scope"); under the relaxed Vulkan rules a desktop source of any version has it.
++        if (! (parseContext.spvVersion.vulkan > 0 && parseContext.spvVersion.vulkanRelaxed))
++            parseContext.profileRequires((yyvsp[0].lex).loc, ~EEsProfile, 460, nullptr, "extraneous semicolon");
+         (yyval.interm.intermNode) = nullptr;
+     }
+ #line 12457 "MachineIndependent/glslang_tab.cpp"
 diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
 index 0879fa7..bb235b3 100644
 --- a/glslang/MachineIndependent/linkValidate.cpp
