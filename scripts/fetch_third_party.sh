@@ -61,7 +61,7 @@ GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="4c1e0aba8ae05540237948a3f9d46bd4f63a8f33"
+GLSLANG_FORK_PIN="993ddc535291a9b4ff73f2f38989fd0704371766"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -149,6 +149,7 @@ GLSLANG_PATCHES=(
     "glslang-0060-Let-dead-code-below-GLSL-4.30-call-a-function-withou.patch"
     "glslang-0061-End-a-do-while-body-s-scope-before-the-while-test.patch"
     "glslang-0062-Evaluate-a-converted-out-argument-s-index-at-the-cal.patch"
+    "glslang-0063-Assign-a-whole-output-block-from-the-same-block-unde.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at
@@ -159,7 +160,7 @@ GLSLANG_EXPECT=(
     "glslang/Include/Types.h                               24172e55b14a2352d13a44f4ca5bb6ed7b4b52e4ec9892607a07077b527f7e37"
     "glslang/MachineIndependent/Constant.cpp               942bbf00cbf438c67b50fb7e097a7813f1d7761be3f39a2b92f4e2cb5cbf7991"
     "glslang/MachineIndependent/Initialize.cpp             d2ce1fb5c35ba1738c65bb3f5fa2493d1c280dfbf984042f151d6d6b59be5743"
-    "glslang/MachineIndependent/Intermediate.cpp           1bfa4f441082d8fbfdf52676eb556af45304ef7cc522507acc08438468703d2d"
+    "glslang/MachineIndependent/Intermediate.cpp           ef90df4380d7280d342b84505ac52ff5cc4c33f278b4af2f02fb17ac0368f29e"
     "glslang/MachineIndependent/ParseHelper.cpp            f8019b68acca14e4a6eb6d34d1b2ff69199552296c9bfe2db288e5f3e9628436"
     "glslang/MachineIndependent/ParseHelper.h              852d9f370b7b119b1621a441fa658c7fcee69b97f293b49b5cc942e498c29377"
     "glslang/MachineIndependent/Scan.cpp                   ce15f3060ef8ba54723194f5e43d1af64087846004d91417e1d2e60e6c6d9986"

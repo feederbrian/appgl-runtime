@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 13 Sep 2026 20:17:42 -0700
-Subject: [PATCH 27/62] Accept line continuation at every desktop GLSL version
+Subject: [PATCH 27/63] Accept line continuation at every desktop GLSL version
 
 TParseContext::lineContinuationCheck admitted a backslash-newline outside a
 comment only for ES 3.00 and later, desktop 4.20 and later, or with

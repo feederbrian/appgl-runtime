@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 10:41:54 -0800
-Subject: [PATCH 54/62] Keep identifiers longer than the token buffer under
+Subject: [PATCH 54/63] Keep identifiers longer than the token buffer under
  relaxed rules
 
 GLSL 1.10 to 4.40 state no length limit for an identifier, and GLSL

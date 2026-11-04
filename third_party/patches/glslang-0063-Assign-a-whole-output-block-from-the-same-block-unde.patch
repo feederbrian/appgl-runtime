@@ -1,0 +1,90 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 4 Nov 2026 13:22:14 -0800
+Subject: [PATCH 63/63] Assign a whole output block from the same block under
+ relaxed rules
+
+TIntermediate::addAssign refused every assignment with an interface
+block on either side, so a geometry shader that copies an input block
+element into its output block (outData = inData[i];) failed to
+compile with "cannot convert", although the two blocks have the same
+name and the same members.
+
+Under the relaxed rules that compile desktop OpenGL GLSL to SPIR-V
+(the Vulkan client with relaxed rules), an output interface block
+instance, or an element of an array of them, may now be assigned as a
+whole from an instance of the same block: the same block name and the
+same members, by name and type, in the same order. Each member's value
+is copied; the SPIR-V generator already copies such a value member by
+member when the two block types are distinct SPIR-V types.
+
+This is a lenience of the relaxed rules: the GLSL specification
+defines no operator on a whole block, and a block name may have
+different definitions in different interfaces (GLSL 1.50 sections
+4.3.7, 5.7 and 5.8). Every other client keeps the refusal, and under
+the relaxed rules a block of another name, an input block as the
+target and the built-in gl_ blocks stay refused.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Intermediate.cpp | 37 +++++++++++++++++++--
+ 1 file changed, 35 insertions(+), 2 deletions(-)
+
+diff --git a/glslang/MachineIndependent/Intermediate.cpp b/glslang/MachineIndependent/Intermediate.cpp
+index 1eb2de0..2e11111 100644
+--- a/glslang/MachineIndependent/Intermediate.cpp
++++ b/glslang/MachineIndependent/Intermediate.cpp
+@@ -276,6 +276,38 @@ TIntermUnary* TIntermediate::addUnaryNode(TOperator op, TIntermTyped* child, con
+     return node;
+ }
+ 
++//
++// Under the relaxed rules that compile desktop OpenGL GLSL to SPIR-V, an output interface
++// block instance, or an element of an array of them, may be assigned as a whole from an
++// instance of the same block: the same block name and the same members, by name and type,
++// in the same order. Each member's value is copied, so `outBlock = inBlock[i];` assigns
++// every member. The built-in gl_ blocks are left out: the input and output
++// declarations of gl_PerVertex may hold different members. Every other client keeps the
++// rule that a block is not assigned as a whole.
++//
++static bool isRelaxedWholeBlockCopy(const SpvVersion& spv, TOperator op, const TType& left, const TType& right)
++{
++    if (! (spv.vulkan > 0 && spv.vulkanRelaxed) || op != EOpAssign)
++        return false;
++    if (left.getBasicType() != EbtBlock || right.getBasicType() != EbtBlock)
++        return false;
++    if (left.getQualifier().storage != EvqVaryingOut)
++        return false;
++    if (left.getTypeName() != right.getTypeName() || left.getTypeName().compare(0, 3, "gl_") == 0)
++        return false;
++    const TTypeList& leftMembers = *left.getStruct();
++    const TTypeList& rightMembers = *right.getStruct();
++    if (leftMembers.size() != rightMembers.size())
++        return false;
++    for (size_t m = 0; m < leftMembers.size(); ++m) {
++        if (leftMembers[m].type->hiddenMember() || rightMembers[m].type->hiddenMember())
++            return false;
++        if (leftMembers[m].type->getFieldName() != rightMembers[m].type->getFieldName())
++            return false;
++    }
++    return left == right;
++}
++
+ //
+ // Connect two nodes through an assignment.
+ //
+@@ -287,8 +319,9 @@ TIntermUnary* TIntermediate::addUnaryNode(TOperator op, TIntermTyped* child, con
+ TIntermTyped* TIntermediate::addAssign(TOperator op, TIntermTyped* left, TIntermTyped* right,
+     const TSourceLoc& loc)
+ {
+-    // No block assignment
+-    if (left->getType().getBasicType() == EbtBlock || right->getType().getBasicType() == EbtBlock)
++    // No block assignment, except the whole-block copy of the relaxed rules
++    if ((left->getType().getBasicType() == EbtBlock || right->getType().getBasicType() == EbtBlock) &&
++        ! isRelaxedWholeBlockCopy(spvVersion, op, left->getType(), right->getType()))
+         return nullptr;
+ 
+     // Convert "reference += int" to "reference = reference + int". We need this because the
+-- 
+2.50.1 (Apple Git-155)
+
