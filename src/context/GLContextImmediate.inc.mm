@@ -12347,6 +12347,17 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
 	            impl_->state->isEnabled(GL_DEPTH_TEST);
 	        const GLuint drawFramebufferName =
 	            impl_->state->boundDrawFramebuffer();
+	        // Polygon offset moves the depth of every fragment of a filled
+	        // primitive (GL 4.6 section 14.6.5), and this mirror paints the
+	        // primitive's plane without it: under the depth test with a
+	        // nonzero offset only the GPU draw holds the depth it writes and
+	        // the colour its depth test lets through.
+	        if (depthTestEnabled &&
+	            impl_->state->isEnabled(GL_POLYGON_OFFSET_FILL) &&
+	            (impl_->state->rasterState().polygonOffsetFactor != 0.0f ||
+	             impl_->state->rasterState().polygonOffsetUnits != 0.0f)) {
+	            return false;
+	        }
 		        if (depthTestEnabled) {
 		            if (drawFramebufferName != 0) {
 		                return false;
