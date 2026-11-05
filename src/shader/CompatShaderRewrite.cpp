@@ -5730,10 +5730,15 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     // (like GL_ARB_compute_shader, GL_ARB_shader_image_load_store) must
     // be kept so glslang enables the corresponding functionality.
     {
+        // The shader subroutine extension is not in this list: the runtime hands
+        // the front end the names it advertises that the front end's table does
+        // not register, and the front end takes a directive for one of them and
+        // keeps its behaviour. The directive must reach it, because the extension
+        // makes `subroutine` a keyword below GLSL 4.00 (its change to section
+        // 3.6), which the front end applies when the directive turns it on.
         static const char* const kUnknownExtensions[] = {
             "GL_ARB_arrays_of_arrays",
             "GL_ARB_cull_distance",
-            "GL_ARB_shader_" "subroutine",
             "GL_ARB_texture_query_levels",
             "GL_EXT_gpu_shader4",
         };
