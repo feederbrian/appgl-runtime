@@ -238,6 +238,230 @@ void scanDefaultBlockUniformUsage(
     }
 }
 
+// The active samplers of one stage's module, for the link's limits. GL 4.6
+// section 7.11 (GL 2.1 section 2.15.3): "Active samplers are samplers
+// actually being used in a program object. ... If it determines that the
+// count of active samplers exceeds the allowable limits, then the link fails
+// (these limits can be different for different types of shaders). Each
+// active sampler variable counts against the limit, even if multiple samplers
+// refer to the same texture image unit."
+//
+// The sampler variables are the variables of the UniformConstant storage
+// class whose type holds sampled images (the GLSL sampler types), alone, in
+// an array or in a structure. One that no instruction of a function names is
+// not used and counts nothing. A used one-dimensional array of samplers
+// counts one more than the highest constant index its access chains name
+// (the size GL 2.1 section 2.15.3 reports for an active array: "the highest
+// array element index used, plus one"), and every element once any use
+// indexes it with a value that is not a constant or takes it whole (a load,
+// a copy, a call argument). Any other variable counts every sampler it holds
+// once used. An array length the module does not give as a constant counts
+// as one.
+std::uint64_t countActiveSamplerSlots(const std::uint32_t* spirv,
+                                      std::size_t wordCount) {
+    constexpr std::uint32_t kMagic = 0x07230203u;
+    if (spirv == nullptr || wordCount < 5 || spirv[0] != kMagic) {
+        return 0;
+    }
+    constexpr std::uint16_t kOpTypeSampledImage = 27;
+    constexpr std::uint16_t kOpTypeArray = 28;
+    constexpr std::uint16_t kOpTypeRuntimeArray = 29;
+    constexpr std::uint16_t kOpTypeStruct = 30;
+    constexpr std::uint16_t kOpTypePointer = 32;
+    constexpr std::uint16_t kOpConstant = 43;
+    constexpr std::uint16_t kOpFunction = 54;
+    constexpr std::uint16_t kOpFunctionEnd = 56;
+    constexpr std::uint16_t kOpFunctionCall = 57;
+    constexpr std::uint16_t kOpVariable = 59;
+    constexpr std::uint16_t kOpImageTexelPointer = 60;
+    constexpr std::uint16_t kOpLoad = 61;
+    constexpr std::uint16_t kOpCopyMemory = 63;
+    constexpr std::uint16_t kOpAccessChain = 65;
+    constexpr std::uint16_t kOpInBoundsAccessChain = 66;
+    constexpr std::uint16_t kOpPtrAccessChain = 67;
+    constexpr std::uint16_t kOpCopyObject = 83;
+    constexpr std::uint32_t kStorageClassUniformConstant = 0;
+    constexpr std::uint64_t kSaturate = std::uint64_t{1} << 40;
+
+    std::unordered_set<std::uint32_t> sampledImageTypes;
+    // array type -> (element type, length constant; 0 for a runtime array)
+    std::unordered_map<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>> arrayTypes;
+    std::unordered_map<std::uint32_t, std::vector<std::uint32_t>> structMembers;
+    // UniformConstant pointer type -> pointee type
+    std::unordered_map<std::uint32_t, std::uint32_t> pointerPointees;
+    std::unordered_map<std::uint32_t, std::uint32_t> intConstants;
+    // UniformConstant variable -> its type
+    std::unordered_map<std::uint32_t, std::uint32_t> variableTypes;
+
+    for (std::size_t pc = 5; pc < wordCount;) {
+        const std::uint32_t inst = spirv[pc];
+        const std::uint16_t opcode = static_cast<std::uint16_t>(inst & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(inst >> 16);
+        if (wc == 0 || pc + wc > wordCount) break;
+        switch (opcode) {
+            case kOpTypeSampledImage:
+                if (wc >= 3) sampledImageTypes.insert(spirv[pc + 1]);
+                break;
+            case kOpTypeArray:
+                if (wc >= 4) arrayTypes[spirv[pc + 1]] = { spirv[pc + 2], spirv[pc + 3] };
+                break;
+            case kOpTypeRuntimeArray:
+                if (wc >= 3) arrayTypes[spirv[pc + 1]] = { spirv[pc + 2], 0u };
+                break;
+            case kOpTypeStruct:
+                if (wc >= 2) {
+                    auto& members = structMembers[spirv[pc + 1]];
+                    for (std::uint16_t i = 2; i < wc; ++i) members.push_back(spirv[pc + i]);
+                }
+                break;
+            case kOpTypePointer:
+                if (wc >= 4 && spirv[pc + 2] == kStorageClassUniformConstant) {
+                    pointerPointees[spirv[pc + 1]] = spirv[pc + 3];
+                }
+                break;
+            case kOpConstant:
+                if (wc == 4) intConstants[spirv[pc + 2]] = spirv[pc + 3];
+                break;
+            case kOpVariable:
+                if (wc >= 4 && spirv[pc + 3] == kStorageClassUniformConstant) {
+                    auto pointee = pointerPointees.find(spirv[pc + 1]);
+                    if (pointee != pointerPointees.end()) {
+                        variableTypes[spirv[pc + 2]] = pointee->second;
+                    }
+                }
+                break;
+            default:
+                break;
+        }
+        pc += wc;
+    }
+    if (sampledImageTypes.empty() || variableTypes.empty()) {
+        return 0;
+    }
+
+    // The sampled images a type holds, every element of every array counted.
+    std::function<std::uint64_t(std::uint32_t, int)> samplersIn =
+        [&](std::uint32_t type, int depth) -> std::uint64_t {
+        if (depth > 64) return 0;
+        if (sampledImageTypes.count(type) != 0) return 1;
+        auto array = arrayTypes.find(type);
+        if (array != arrayTypes.end()) {
+            const std::uint64_t inner = samplersIn(array->second.first, depth + 1);
+            if (inner == 0) return 0;
+            auto length = intConstants.find(array->second.second);
+            const std::uint64_t count =
+                (length != intConstants.end() && length->second > 0) ? length->second : 1;
+            return std::min(inner * count, kSaturate);
+        }
+        auto members = structMembers.find(type);
+        if (members != structMembers.end()) {
+            std::uint64_t sum = 0;
+            for (const std::uint32_t member : members->second) {
+                sum = std::min(sum + samplersIn(member, depth + 1), kSaturate);
+            }
+            return sum;
+        }
+        return 0;
+    };
+
+    struct SamplerVariable {
+        std::uint64_t all = 0;       // every sampler the variable holds
+        std::uint64_t length = 0;    // a one-dimensional array of samplers: its length
+        bool narrowable = false;
+        bool used = false;
+        bool whole = false;          // indexed with a non-constant or taken whole
+        std::uint64_t extent = 0;    // highest constant index + 1
+    };
+    std::unordered_map<std::uint32_t, SamplerVariable> samplerVariables;
+    for (const auto& [variable, type] : variableTypes) {
+        const std::uint64_t all = samplersIn(type, 0);
+        if (all == 0) continue;
+        SamplerVariable entry;
+        entry.all = all;
+        auto array = arrayTypes.find(type);
+        if (array != arrayTypes.end() && sampledImageTypes.count(array->second.first) != 0) {
+            entry.narrowable = true;
+            entry.length = all;
+        }
+        samplerVariables.emplace(variable, entry);
+    }
+    if (samplerVariables.empty()) {
+        return 0;
+    }
+
+    auto useWhole = [&](std::uint32_t id) {
+        auto it = samplerVariables.find(id);
+        if (it == samplerVariables.end()) return;
+        it->second.used = true;
+        it->second.whole = true;
+    };
+    bool inFunction = false;
+    for (std::size_t pc = 5; pc < wordCount;) {
+        const std::uint32_t inst = spirv[pc];
+        const std::uint16_t opcode = static_cast<std::uint16_t>(inst & 0xFFFFu);
+        const std::uint16_t wc = static_cast<std::uint16_t>(inst >> 16);
+        if (wc == 0 || pc + wc > wordCount) break;
+        if (opcode == kOpFunction) {
+            inFunction = true;
+        } else if (opcode == kOpFunctionEnd) {
+            inFunction = false;
+        } else if (inFunction) {
+            switch (opcode) {
+                case kOpAccessChain:
+                case kOpInBoundsAccessChain: {
+                    // <result type> <result> <base> <index...>
+                    if (wc < 4) break;
+                    auto it = samplerVariables.find(spirv[pc + 3]);
+                    if (it == samplerVariables.end()) break;
+                    it->second.used = true;
+                    if (!it->second.narrowable || wc < 5) {
+                        it->second.whole = true;
+                        break;
+                    }
+                    auto index = intConstants.find(spirv[pc + 4]);
+                    if (index == intConstants.end() ||
+                        static_cast<std::int32_t>(index->second) < 0) {
+                        it->second.whole = true;
+                    } else {
+                        it->second.extent = std::max<std::uint64_t>(
+                            it->second.extent, std::uint64_t{index->second} + 1);
+                    }
+                    break;
+                }
+                case kOpPtrAccessChain:
+                case kOpLoad:
+                case kOpCopyObject:
+                case kOpImageTexelPointer:
+                    if (wc >= 4) useWhole(spirv[pc + 3]);
+                    break;
+                case kOpCopyMemory:
+                    if (wc >= 3) {
+                        useWhole(spirv[pc + 1]);
+                        useWhole(spirv[pc + 2]);
+                    }
+                    break;
+                case kOpFunctionCall:
+                    for (std::uint16_t i = 4; i < wc; ++i) useWhole(spirv[pc + i]);
+                    break;
+                default:
+                    break;
+            }
+        }
+        pc += wc;
+    }
+
+    std::uint64_t total = 0;
+    for (const auto& [variable, entry] : samplerVariables) {
+        (void)variable;
+        if (!entry.used) continue;
+        const std::uint64_t count = (entry.narrowable && !entry.whole && entry.extent > 0)
+            ? std::min(entry.extent, entry.length)
+            : entry.all;
+        total = std::min(total + count, kSaturate);
+    }
+    return total;
+}
+
 // ─── Uniforms the implementation declares in a program's source ───
 //
 // Several rewrites declare uniforms of their own in the text a program is
@@ -10105,6 +10329,72 @@ bool GLContext::linkProgram(GLuint program) {
         return false;
     }
 
+    // GL 4.6 section 7.3 lists among the reasons a link fails "More active
+    // uniform or active sampler variables are used in program than allowed",
+    // and section 7.11 (GL 2.1 section 2.15.3) fails the link when "the count
+    // of active samplers exceeds the allowable limits (these limits can be
+    // different for different types of shaders)". The limits are each stage's
+    // MAX_*_TEXTURE_IMAGE_UNITS and, for all stages together,
+    // MAX_COMBINED_TEXTURE_IMAGE_UNITS (section 11.1.3.5). Every stage's
+    // module is final here (the same-stage links above); a stage given as a
+    // SPIR-V binary is not counted, and the compute stage is checked where
+    // its own link produces its module.
+    {
+        struct StageSamplerLimit {
+            const GLShaderObject* shader;
+            const char* name;
+            GLenum limit;
+        };
+        const StageSamplerLimit stageSamplerLimits[] = {
+            { vertexShader, "vertex", GL_MAX_VERTEX_TEXTURE_IMAGE_UNITS },
+            { tessControlShader, "tessellation control", GL_MAX_TESS_CONTROL_TEXTURE_IMAGE_UNITS },
+            { tessEvalShader, "tessellation evaluation", GL_MAX_TESS_EVALUATION_TEXTURE_IMAGE_UNITS },
+            { geometryShader, "geometry", GL_MAX_GEOMETRY_TEXTURE_IMAGE_UNITS },
+            { fragmentShader, "fragment", GL_MAX_TEXTURE_IMAGE_UNITS },
+            { taskStageShader, "task", GL_MAX_TASK_TEXTURE_IMAGE_UNITS_EXT },
+            { meshStageShader, "mesh", GL_MAX_MESH_TEXTURE_IMAGE_UNITS_EXT },
+        };
+        std::uint64_t combinedSamplers = 0;
+        std::string samplerLimitLog;
+        for (const StageSamplerLimit& stage : stageSamplerLimits) {
+            if (stage.shader == nullptr || stage.shader->isSpirvBinary) continue;
+            const std::uint64_t used = countActiveSamplerSlots(
+                stage.shader->spirv.data(), stage.shader->spirv.size());
+            combinedSamplers += used;
+            GLint limit = 0;
+            if (used == 0 || !samplerLimitLog.empty() || impl_->capabilities == nullptr ||
+                !impl_->capabilities->queryInteger(stage.limit, &limit) || limit <= 0) {
+                continue;
+            }
+            if (used > static_cast<std::uint64_t>(limit)) {
+                samplerLimitLog = std::string("too many active samplers in the ") +
+                    stage.name + " shader: " + std::to_string(used) +
+                    " (the stage allows " + std::to_string(limit) + ")";
+            }
+        }
+        GLint combinedLimit = 0;
+        if (samplerLimitLog.empty() && combinedSamplers > 0 &&
+            impl_->capabilities != nullptr &&
+            impl_->capabilities->queryInteger(GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS,
+                                              &combinedLimit) &&
+            combinedLimit > 0 &&
+            combinedSamplers > static_cast<std::uint64_t>(combinedLimit)) {
+            samplerLimitLog = "too many active samplers in the program's stages together: " +
+                std::to_string(combinedSamplers) + " (the program allows " +
+                std::to_string(combinedLimit) + ")";
+        }
+        if (!samplerLimitLog.empty()) {
+            programObject->linkLog = samplerLimitLog;
+            programObject->linked = false;
+            Runtime::shared().recordShaderTranslation({
+                programTag, "link", "", linkVertexHash, linkFragmentHash,
+                programObject->linkLog, "", false
+            });
+            restorePriorExecutableForFailedRelink();
+            return false;
+        }
+    }
+
     auto spirvNeedsArgumentBuffers = [](const std::uint32_t* spirvData,
                                         std::size_t spirvWords) -> bool {
         if (spirvData == nullptr || spirvWords == 0) return false;
@@ -12359,6 +12649,36 @@ bool GLContext::linkProgram(GLuint program) {
                 computeSpirvData = linkedComputeSpirv.data();
                 computeSpirvWords = linkedComputeSpirv.size();
                 computeSourceForTranslation = &linkedComputeSource;
+            }
+            // The compute stage's active samplers against
+            // MAX_COMPUTE_TEXTURE_IMAGE_UNITS (GL 4.6 sections 7.11 and
+            // 11.1.3.5), counted on the module the program runs; a stage
+            // given as a SPIR-V binary is not counted.
+            if (computeSpirvData != nullptr && computeSpirvWords > 0 &&
+                computeShader != nullptr && !computeShader->isSpirvBinary &&
+                impl_->capabilities != nullptr) {
+                const std::uint64_t usedSamplers =
+                    countActiveSamplerSlots(computeSpirvData, computeSpirvWords);
+                GLint computeSamplerLimit = 0;
+                if (usedSamplers > 0 &&
+                    impl_->capabilities->queryInteger(
+                        GL_MAX_COMPUTE_TEXTURE_IMAGE_UNITS, &computeSamplerLimit) &&
+                    computeSamplerLimit > 0 &&
+                    usedSamplers > static_cast<std::uint64_t>(computeSamplerLimit)) {
+                    bindings = savedBindings;
+                    programObject->linkLog =
+                        "too many active samplers in the compute shader: " +
+                        std::to_string(usedSamplers) + " (the stage allows " +
+                        std::to_string(computeSamplerLimit) + ")";
+                    programObject->linked = false;
+                    Runtime::shared().recordShaderTranslation({
+                        programTag + "-compute-link", "compute",
+                        quickHash(computeShader->source),
+                        linkVertexHash, linkFragmentHash,
+                        programObject->linkLog, "", false
+                    });
+                    return false;
+                }
             }
             // The workgroup of the linked program holds no more than
             // MAX_COMPUTE_WORK_GROUP_INVOCATIONS invocations, as each compute
