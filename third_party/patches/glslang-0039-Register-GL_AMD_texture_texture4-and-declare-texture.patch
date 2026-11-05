@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 30 Sep 2026 10:13:48 -0700
-Subject: [PATCH 39/73] Register GL_AMD_texture_texture4 and declare texture4
+Subject: [PATCH 39/74] Register GL_AMD_texture_texture4 and declare texture4
  as a gather
 
 The front end did not know GL_AMD_texture_texture4, so a directive

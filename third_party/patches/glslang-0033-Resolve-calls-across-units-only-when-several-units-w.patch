@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 28 Sep 2026 03:16:29 -0700
-Subject: [PATCH 33/73] Resolve calls across units only when several units were
+Subject: [PATCH 33/74] Resolve calls across units only when several units were
  linked
 
 A client may compile each shader object alone before it links the
