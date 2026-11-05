@@ -834,6 +834,14 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
     bool dstRbShadowWasFullyValid = false;
     GLTextureImageLevel* dstImg = nullptr;
     CopyImageTextureOperand dstOperand;
+    // The destination level whose native copy (nativeData) the copy below
+    // writes, and that copy's Metal layout. The level's RGBA8 copy takes
+    // the same texels as they are copied: reading the level as a colour
+    // attachment and blitting from it take the RGBA8 copy while the
+    // level's Metal texture is released (GL 4.6 section 18.3.2: the
+    // destination region receives the source's texels).
+    GLTextureImageLevel* dstNativeCopy = nullptr;
+    MTLPixelFormat dstNativeFormat = MTLPixelFormatInvalid;
 
     if (dstIsTex) {
         dstOperand = resolveCopyImageTextureOperand(dstName, dstLevel);
@@ -941,6 +949,11 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
         } else if (dstImg->nativeBpp > 0 && !dstImg->nativeData.empty()) {
             dstPixels = dstImg->nativeData.data();
             dstBpp = dstImg->nativeBpp;
+            dstNativeCopy = dstImg;
+            dstNativeFormat = metalTextureImageFormat(
+                dstImg->desc.internalFormat != 0
+                    ? dstImg->desc.internalFormat
+                    : dstTex->desc.internalFormat);
         } else {
             if (dstImg->rgba8.size() < totalPixels * 4) {
                 dstImg->rgba8.resize(totalPixels * 4, 0);
@@ -1096,6 +1109,8 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
             GLsizei sliceDstH = dstImgH;
             GLint srcSlice = srcCopyZBase + srcZ + z;
             GLint dstSlice = dstCopyZBase + dstZ + z;
+            GLTextureImageLevel* sliceNativeCopy = dstNativeCopy;
+            MTLPixelFormat sliceNativeFormat = dstNativeFormat;
 
             if (srcCubeMap) {
                 const GLTextureImageLevel* faceImg =
@@ -1134,6 +1149,15 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
                 }
                 sliceDstW = faceImg->desc.width;
                 sliceDstH = faceImg->desc.height;
+                sliceNativeCopy =
+                    (faceImg->nativeBpp > 0 &&
+                     sliceDstPixels == faceImg->nativeData.data())
+                        ? faceImg
+                        : nullptr;
+                sliceNativeFormat = metalTextureImageFormat(
+                    faceImg->desc.internalFormat != 0
+                        ? faceImg->desc.internalFormat
+                        : dstTex->desc.internalFormat);
                 dstTex->cubeFacesDefined |= static_cast<std::uint8_t>(1u << dstSlice);
                 dstSlice = 0;
             }
@@ -1157,6 +1181,12 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
                                          + dstRowIndex(sliceDstH, row) * dstRowBytes
                                          + static_cast<std::size_t>(dstX) * sliceDstBpp;
                 std::memcpy(sliceDstPixels + dstOff, sliceSrcPixels + srcOff, copyRowBytes);
+                if (sliceNativeCopy != nullptr && sliceDstBpp > 0) {
+                    (void)impl_->decodeNativeTexelsIntoRgba8Copy(
+                        *sliceNativeCopy, sliceNativeFormat,
+                        dstOff / sliceDstBpp,
+                        static_cast<std::size_t>(srcWidth));
+                }
             }
         }
     } else if (srcBpp == dstBpp) {
@@ -1179,6 +1209,11 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
                                          + dstRowIndex(dstImgH, row) * dstRowBytes
                                          + static_cast<std::size_t>(dstX) * dstBpp;
                 std::memcpy(dstPixels + dstOff, srcPixels + srcOff, copyRowBytes);
+                if (dstNativeCopy != nullptr && dstBpp > 0) {
+                    (void)impl_->decodeNativeTexelsIntoRgba8Copy(
+                        *dstNativeCopy, dstNativeFormat, dstOff / dstBpp,
+                        static_cast<std::size_t>(srcWidth));
+                }
             }
         }
     } else {
