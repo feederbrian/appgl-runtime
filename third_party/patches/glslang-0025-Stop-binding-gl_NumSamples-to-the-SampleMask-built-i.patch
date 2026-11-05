@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 10 Sep 2026 07:30:47 -0700
-Subject: [PATCH 25/72] Stop binding gl_NumSamples to the SampleMask built-in
+Subject: [PATCH 25/73] Stop binding gl_NumSamples to the SampleMask built-in
  below GLSL 4.00
 
 gl_NumSamples is a uniform. The desktop `version < 400` branch of the fragment

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 29 Sep 2026 21:27:22 -0700
-Subject: [PATCH 35/72] Accept 64-bit integers below GLSL 4.50 and fold them
+Subject: [PATCH 35/73] Accept 64-bit integers below GLSL 4.50 and fold them
  correctly
 
 GL_ARB_gpu_shader_int64 is enabled by sources written from GLSL 1.40 on,

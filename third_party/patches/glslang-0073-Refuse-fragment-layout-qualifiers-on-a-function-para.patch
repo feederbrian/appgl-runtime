@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 5 Nov 2026 01:35:32 -0800
+Subject: [PATCH 73/73] Refuse fragment layout qualifiers on a function
+ parameter
+
+"Layout qualifiers cannot be used on formal function parameters" (GLSL
+4.60 section 4.10; before GLSL 4.20 the grammar gives a parameter no
+layout qualifier at all). The front end refused the layout qualifiers
+a declaration keeps in its type, but origin_upper_left,
+pixel_center_integer, the depth and stencil layouts and
+override_coverage are kept with the shader-level qualifiers, which a
+parameter declaration dropped without a diagnostic: such a parameter
+compiled.
+
+Both parameter forms, with and without a name, now refuse them with
+the existing diagnostic, "cannot use layout qualifiers on a function
+parameter", for every client. Variable declarations are unchanged:
+their redeclaration checks still decide where these qualifiers are
+legal. The grammar actions are edited identically in glslang.y and in
+the generated glslang_tab.cpp.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 13 +++++++++++++
+ glslang/MachineIndependent/ParseHelper.h   |  1 +
+ glslang/MachineIndependent/glslang.y       |  2 ++
+ glslang/MachineIndependent/glslang_tab.cpp |  2 ++
+ 4 files changed, 18 insertions(+)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 4be5259..481a623 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -6619,6 +6619,19 @@ void TParseContext::paramCheckFix(const TSourceLoc& loc, const TQualifier& quali
+     paramCheckFixStorage(loc, qualifier.storage, type);
+ }
+ 
++// [appgl-local] "Layout qualifiers cannot be used on formal function parameters" (GLSL section 4.10; before 4.20 the
++// grammar gives a parameter no layout qualifier at all). paramCheckFix refuses the layout qualifiers a declaration
++// keeps in its type; origin_upper_left, pixel_center_integer, the depth and stencil layouts and override_coverage
++// are kept with the shader qualifiers instead, where a variable's redeclaration checks them and a parameter
++// dropped them without a diagnostic.
++void TParseContext::paramLayoutCheck(const TSourceLoc& loc, const TShaderQualifiers& shaderQualifiers)
++{
++    if (shaderQualifiers.originUpperLeft || shaderQualifiers.pixelCenterInteger ||
++        shaderQualifiers.getDepth() != EldNone || shaderQualifiers.getStencil() != ElsNone ||
++        shaderQualifiers.layoutOverrideCoverage)
++        error(loc, "cannot use layout qualifiers on a function parameter", "", "");
++}
++
+ void TParseContext::nestedBlockCheck(const TSourceLoc& loc, const bool allowedInnerStruct)
+ {
+     if ((!allowedInnerStruct && structNestingLevel > 0) ||
+diff --git a/glslang/MachineIndependent/ParseHelper.h b/glslang/MachineIndependent/ParseHelper.h
+index 9a081da..c923c90 100644
+--- a/glslang/MachineIndependent/ParseHelper.h
++++ b/glslang/MachineIndependent/ParseHelper.h
+@@ -432,6 +432,7 @@ public:
+     void redeclareBuiltinBlock(const TSourceLoc&, TTypeList& typeList, const TString& blockName, const TString* instanceName, TArraySizes* arraySizes);
+     void paramCheckFixStorage(const TSourceLoc&, const TStorageQualifier&, TType& type);
+     void paramCheckFix(const TSourceLoc&, const TQualifier&, TType& type);
++    void paramLayoutCheck(const TSourceLoc&, const TShaderQualifiers&);
+     void nestedBlockCheck(const TSourceLoc&, const bool allowedInnerStruct = false);
+     void nestedStructCheck(const TSourceLoc&);
+     void arrayObjectCheck(const TSourceLoc&, const TType&, const char* op);
+diff --git a/glslang/MachineIndependent/glslang.y b/glslang/MachineIndependent/glslang.y
+index 4a671c2..0e61995 100644
+--- a/glslang/MachineIndependent/glslang.y
++++ b/glslang/MachineIndependent/glslang.y
+@@ -1123,6 +1123,7 @@ parameter_declaration
+         parseContext.precisionQualifierCheck($$.loc, $$.param.type->getBasicType(), $$.param.type->getQualifier(), $$.param.type->hasTypeParameter());
+ 
+         parseContext.checkNoShaderLayouts($1.loc, $1.shaderQualifiers);
++        parseContext.paramLayoutCheck($1.loc, $1.shaderQualifiers);
+         parseContext.parameterTypeCheck($2.loc, $1.qualifier.storage, *$$.param.type);
+         parseContext.paramCheckFix($1.loc, $1.qualifier, *$$.param.type);
+ 
+@@ -1144,6 +1145,7 @@ parameter_declaration
+         parseContext.precisionQualifierCheck($1.loc, $$.param.type->getBasicType(), $$.param.type->getQualifier(), $$.param.type->hasTypeParameter());
+ 
+         parseContext.checkNoShaderLayouts($1.loc, $1.shaderQualifiers);
++        parseContext.paramLayoutCheck($1.loc, $1.shaderQualifiers);
+         parseContext.parameterTypeCheck($2.loc, $1.qualifier.storage, *$$.param.type);
+         parseContext.paramCheckFix($1.loc, $1.qualifier, *$$.param.type);
+     }
+diff --git a/glslang/MachineIndependent/glslang_tab.cpp b/glslang/MachineIndependent/glslang_tab.cpp
+index e6bc999..fa5f4ca 100644
+--- a/glslang/MachineIndependent/glslang_tab.cpp
++++ b/glslang/MachineIndependent/glslang_tab.cpp
+@@ -6726,6 +6726,7 @@ yyreduce:
+         parseContext.precisionQualifierCheck((yyval.interm).loc, (yyval.interm).param.type->getBasicType(), (yyval.interm).param.type->getQualifier(), (yyval.interm).param.type->hasTypeParameter());
+ 
+         parseContext.checkNoShaderLayouts((yyvsp[-1].interm.type).loc, (yyvsp[-1].interm.type).shaderQualifiers);
++        parseContext.paramLayoutCheck((yyvsp[-1].interm.type).loc, (yyvsp[-1].interm.type).shaderQualifiers);
+         parseContext.parameterTypeCheck((yyvsp[0].interm).loc, (yyvsp[-1].interm.type).qualifier.storage, *(yyval.interm).param.type);
+         parseContext.paramCheckFix((yyvsp[-1].interm.type).loc, (yyvsp[-1].interm.type).qualifier, *(yyval.interm).param.type);
+ 
+@@ -6754,6 +6755,7 @@ yyreduce:
+         parseContext.precisionQualifierCheck((yyvsp[-1].interm.type).loc, (yyval.interm).param.type->getBasicType(), (yyval.interm).param.type->getQualifier(), (yyval.interm).param.type->hasTypeParameter());
+ 
+         parseContext.checkNoShaderLayouts((yyvsp[-1].interm.type).loc, (yyvsp[-1].interm.type).shaderQualifiers);
++        parseContext.paramLayoutCheck((yyvsp[-1].interm.type).loc, (yyvsp[-1].interm.type).shaderQualifiers);
+         parseContext.parameterTypeCheck((yyvsp[0].interm).loc, (yyvsp[-1].interm.type).qualifier.storage, *(yyval.interm).param.type);
+         parseContext.paramCheckFix((yyvsp[-1].interm.type).loc, (yyvsp[-1].interm.type).qualifier, *(yyval.interm).param.type);
+     }
+-- 
+2.50.1 (Apple Git-155)
+
