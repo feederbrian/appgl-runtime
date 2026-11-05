@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 22:45:05 -0800
-Subject: [PATCH 65/76] Refuse a geometry input index past the size a later
+Subject: [PATCH 65/77] Refuse a geometry input index past the size a later
  layout gives
 
 An unsized geometry shader input array (a user array, an input block
