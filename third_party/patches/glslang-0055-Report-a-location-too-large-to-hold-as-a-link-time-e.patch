@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 10:54:40 -0800
-Subject: [PATCH 55/68] Report a location too large to hold as a link-time
+Subject: [PATCH 55/69] Report a location too large to hold as a link-time
  error
 
 A location layout qualifier of 4095 or more is more than the front

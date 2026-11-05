@@ -61,7 +61,7 @@ GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="3ac55970658593c567e61a1d0509077a296b66f3"
+GLSLANG_FORK_PIN="2c8e692758532665021e212d0c8290ceb21ca290"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -155,6 +155,7 @@ GLSLANG_PATCHES=(
     "glslang-0066-Allow-auxiliary-storage-qualifiers-only-on-in-and-ou.patch"
     "glslang-0067-Refuse-a-struct-holding-a-sampler-as-out-parameter-o.patch"
     "glslang-0068-Refuse-a-matrix-initializer-list-column-of-the-wrong.patch"
+    "glslang-0069-Check-the-operand-of-unary-plus-as-negate-checks-its.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at
@@ -166,14 +167,14 @@ GLSLANG_EXPECT=(
     "glslang/MachineIndependent/Constant.cpp               942bbf00cbf438c67b50fb7e097a7813f1d7761be3f39a2b92f4e2cb5cbf7991"
     "glslang/MachineIndependent/Initialize.cpp             d2ce1fb5c35ba1738c65bb3f5fa2493d1c280dfbf984042f151d6d6b59be5743"
     "glslang/MachineIndependent/Intermediate.cpp           ef90df4380d7280d342b84505ac52ff5cc4c33f278b4af2f02fb17ac0368f29e"
-    "glslang/MachineIndependent/ParseHelper.cpp            b0672427303e51a2f5dd58f7801222eaff985f1bc59bc02df2e0672c6d3cd55b"
-    "glslang/MachineIndependent/ParseHelper.h              852d9f370b7b119b1621a441fa658c7fcee69b97f293b49b5cc942e498c29377"
+    "glslang/MachineIndependent/ParseHelper.cpp            141d68ed81a9b129a1e0d2fb4bdcd797b48225438b6572a2e80647483abe7087"
+    "glslang/MachineIndependent/ParseHelper.h              6a87d6cae5b25aece0ced04a81ec82f662d410254356faa44a2251b8f683d737"
     "glslang/MachineIndependent/Scan.cpp                   ce15f3060ef8ba54723194f5e43d1af64087846004d91417e1d2e60e6c6d9986"
     "glslang/MachineIndependent/ShaderLang.cpp             b33b432f83f5f3335668897e30fd0cf11f859b7006caed37d58eeed7ec6a6c6a"
     "glslang/MachineIndependent/Versions.cpp               244598446998c92c2cf961da4ddac9f4fdc1ad20a2b4de5c5f4b40911d304ac4"
     "glslang/MachineIndependent/Versions.h                 5998218a4cfa2b048636efa23a9332ab92f0e26a0dd466aa13f7b7a2c06717ee"
-    "glslang/MachineIndependent/glslang.y                  d4c1c30c08fccdd667170a01bf65f6ac679a9e8d7847c17e36ca4785dc0e62c8"
-    "glslang/MachineIndependent/glslang_tab.cpp            552fe0919ccd62fb3abba87fdca9f70b4a0a064ba234bf538e4cb7ddf48ad1d7"
+    "glslang/MachineIndependent/glslang.y                  84735e0788c7b2b48ed44fa155e87fdff50d6a8c3e1d9f37d5754aa472f27071"
+    "glslang/MachineIndependent/glslang_tab.cpp            a522536c86a764b72ca150ddf4cc714e530a024739ac35f9dff03db364630e64"
     "glslang/MachineIndependent/linkValidate.cpp           964cfea371ffc1885b04c0004a076da06d1171b4197d744465f836ea1c19b076"
     "glslang/MachineIndependent/localintermediate.h        c9356c8ca966ed5c9f14ea383123fe3ef3a69844112265236bccb45c4b8eb3b1"
     "glslang/MachineIndependent/preprocessor/Pp.cpp        ca9bfa022ea27a553e1de9a05b63397101702396833024a98916327d747cb8c2"
