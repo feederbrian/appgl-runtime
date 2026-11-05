@@ -73,6 +73,19 @@ bool GLContext::memoryBarrier(GLbitfield barriers) {
 
 #elif defined(APPGL_GLCONTEXT_COMPUTE_DISPATCH_DIRECT)
 bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z) {
+    // DispatchCompute is placed in a display list under construction: the
+    // compatibility profile's section 21.4.1 does not name it among the
+    // commands a list executes at once. The list keeps the three group
+    // counts. GL_COMPILE dispatches nothing now; GL_COMPILE_AND_EXECUTE
+    // falls through and dispatches as well. The replay runs this method,
+    // which checks the counts and the program in use then.
+    if (recordDisplayListCallback(
+            [num_groups_x, num_groups_y, num_groups_z](GLContext& replayContext) {
+                (void)replayContext.dispatchCompute(
+                    num_groups_x, num_groups_y, num_groups_z);
+            })) {
+        return true;
+    }
     constexpr GLuint kMaxWorkGroups = 65535;
 
     if (num_groups_x == 0 || num_groups_y == 0 || num_groups_z == 0) {
@@ -951,6 +964,15 @@ bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint
 
 #elif defined(APPGL_GLCONTEXT_COMPUTE_DISPATCH_INDIRECT)
 bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
+    // The compatibility profile's section 21.4.1: DispatchComputeIndirect
+    // called while a display list is compiled, in either list mode, is an
+    // INVALID_OPERATION error. The command is not placed in the list and
+    // does not dispatch.
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
+        pushError(GL_INVALID_OPERATION, "glDispatchComputeIndirect",
+                  "indirect dispatch is invalid during display list compilation");
+        return false;
+    }
     if (indirect < 0) {
         pushError(GL_INVALID_VALUE);
         return false;
