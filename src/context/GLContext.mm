@@ -62756,6 +62756,7 @@ static bool copySimpleTextureLevelShadow(const GLTextureObject& object,
     std::size_t sourceBpp = 0;
     std::size_t sourceByteCount = 0;
     bool sourceIsRGBA8Shadow = false;
+    bool sourceIsNativeColorShadow = false;
     const bool legacyCompatSourceLevel =
         appglCompatProfileEnabled() &&
         isLegacyCompatTextureFormatCombo(
@@ -62806,6 +62807,7 @@ static bool copySimpleTextureLevelShadow(const GLTextureObject& object,
         sourceBytes = image.nativeData.data();
         sourceBpp = image.nativeBpp;
         sourceByteCount = image.nativeData.size();
+        sourceIsNativeColorShadow = format != GL_DEPTH_COMPONENT;
     } else {
         return false;
     }
@@ -62868,14 +62870,27 @@ static bool copySimpleTextureLevelShadow(const GLTextureObject& object,
 
     auto* dstBase = static_cast<std::uint8_t*>(pixels) + dstSkipBytes;
     const bool packSwapBytes = (packStore.packSwapBytes == GL_TRUE);
-    const bool applyColorYFlip =
-        sourceIsRGBA8Shadow &&
+    // A level a framebuffer write produced keeps its rows in framebuffer
+    // order (framebufferYFlipped: its first stored row is texel row
+    // height - 1), in the Metal texture and in both CPU copies alike: the
+    // read-backs from Metal fill the copies row for row, and a copy into
+    // the level indexes its rows through the same record. GetTexImage
+    // returns texel row 0 first (GL 4.6 section 8.11.4), so the rows of
+    // such a level are read in reverse whichever CPU copy answers.
+    const bool levelRowsInFramebufferOrder =
+        image.framebufferYFlipped &&
         yFlipShadowReadback &&
-        (object.wasViewportRenderedTo ||
-         object.colorShadowAuthoritative ||
-         (object.target == GL_TEXTURE_CUBE_MAP &&
-          object.cubeFaceShadowsAuthoritative)) &&
         object.target != GL_TEXTURE_1D_ARRAY;
+    const bool applyColorYFlip =
+        (sourceIsRGBA8Shadow &&
+         yFlipShadowReadback &&
+         (object.wasViewportRenderedTo ||
+          object.colorShadowAuthoritative ||
+          (object.target == GL_TEXTURE_CUBE_MAP &&
+           object.cubeFaceShadowsAuthoritative)) &&
+         object.target != GL_TEXTURE_1D_ARRAY) ||
+        ((sourceIsRGBA8Shadow || sourceIsNativeColorShadow) &&
+         levelRowsInFramebufferOrder);
     const bool applyDepthYFlip =
         (useNativeDepth32FAsRgba8 || useNativeFloatDepthAsDepth) &&
         object.depthStencilShadowAuthoritative &&
