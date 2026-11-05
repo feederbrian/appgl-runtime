@@ -11735,10 +11735,21 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             }
             break;
         case GL_TRIANGLE_STRIP:
+            // GL 4.6 section 10.1.6: each vertex after the second forms a
+            // triangle from the stored vertices A and B and itself, in that
+            // order, and replaces A and B in turn, so every second triangle
+            // takes its first two vertices in swapped order (v2 v1 v3 after
+            // v0 v1 v2). That order is the triangle's orientation, from
+            // which appendPolygon decides its facing (section 14.6.1): the
+            // face culled and the polygon mode of each face. The provoking
+            // vertex stays the strip's vertex i or i + 2 (table 13.2).
             if (source.size() >= 3) {
                 for (std::size_t i = 0; i + 2 < source.size(); ++i) {
+                    const bool swapped = (i & 1u) != 0;
                     const Impl::ImmediateModeVertex tri[3] = {
-                        source[i + 0], source[i + 1], source[i + 2]
+                        source[swapped ? i + 1 : i],
+                        source[swapped ? i : i + 1],
+                        source[i + 2]
                     };
                     appendPolygon(tri, 3, source[pv(i, i + 2)]);
                 }
