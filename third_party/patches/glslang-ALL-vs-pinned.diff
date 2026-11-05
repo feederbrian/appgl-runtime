@@ -1268,7 +1268,7 @@ index 68e57e3..2e11111 100644
      TConstUnionArray unionArray(1);
      unionArray[0].setDConst(d);
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..2ae0971 100644
+index 99771e1..9288688 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -72,13 +72,21 @@ TParseContext::TParseContext(TSymbolTable& symbolTable, TIntermediate& interm, b
@@ -3296,7 +3296,39 @@ index 99771e1..2ae0971 100644
  
      for (int i = 0; i < 3; ++i) {
          if (publicType.shaderQualifiers.localSizeNotDefault[i]) {
-@@ -11634,6 +12911,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
+@@ -11486,9 +12763,21 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+         qualifier.precision != EpqNone)
+         error(loc, "cannot use auxiliary, memory, interpolation, or precision qualifier in a default qualifier declaration (declaration with no type)", "qualifier", "");
+ 
++    // [appgl-local] GLSL 4.60 section 4.4 does not list binding or offset as qualifier-only. Under the relaxed Vulkan
++    // rules a desktop source's default uniform declaration, `layout(binding = 2, offset = 4) uniform;`, is accepted
++    // with them, and neither establishes a default: no binding carries over, and the default offset of an atomic
++    // counter binding follows only declarations that contain the type atomic_uint (section 4.4.7). Both values are
++    // ignored, with a warning. Other clients, ES sources and the other storage qualifiers keep the errors below.
++    const bool relaxedUniformDefault = spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && ! isEsProfile() &&
++                                       qualifier.storage == EvqUniform;
++    if (relaxedUniformDefault && qualifier.hasBinding())
++        warn(loc, "ignored in a default uniform declaration (declaration with no type)", "binding", "");
++    if (relaxedUniformDefault && qualifier.hasOffset())
++        warn(loc, "ignored in a default uniform declaration (declaration with no type)", "offset", "");
++
+     // "The offset qualifier can only be used on block members of blocks..."
+     // "The align qualifier can only be used on blocks or block members..."
+-    if (qualifier.hasOffset() ||
++    if ((qualifier.hasOffset() && ! relaxedUniformDefault) ||
+         qualifier.hasAlign())
+         error(loc, "cannot use offset or align qualifiers in a default qualifier declaration (declaration with no type)", "layout qualifier", "");
+ 
+@@ -11530,7 +12819,7 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+         return;
+     }
+ 
+-    if (qualifier.hasBinding())
++    if (qualifier.hasBinding() && ! relaxedUniformDefault)
+         error(loc, "cannot declare a default, include a type or full declaration", "binding", "");
+     if (qualifier.hasAnyLocation())
+         error(loc, "cannot declare a default, use a full declaration", "location/component/index", "");
+@@ -11634,6 +12923,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
      return switchNode;
  }
  

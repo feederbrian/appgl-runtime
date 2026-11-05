@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 5 Nov 2026 07:44:16 -0800
-Subject: [PATCH 76/79] Check a uniform's initializer before the relaxed remap
+Subject: [PATCH 76/80] Check a uniform's initializer before the relaxed remap
  drops it
 
 Under the relaxed Vulkan rules a uniform declared outside a block
