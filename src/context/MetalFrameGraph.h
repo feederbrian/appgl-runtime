@@ -1674,6 +1674,13 @@ public:
                                         bool writeDepth,
                                         std::uint8_t stencilValue,
                                         bool writeStencil);
+    // The default framebuffer's depth / stencil render target (the
+    // multisample one when the default framebuffer is multisampled) once
+    // the work recorded so far has completed: pending clears are landed and
+    // the current command buffer is committed and waited for. Null when the
+    // framebuffer has no such target. The frame graph keeps ownership; a
+    // reader copies what it needs before the next draw.
+    void* defaultDepthStencilTextureForReadback();
     bool writeDefaultColorRegion(GLint x, GLint y,
                                  GLsizei width, GLsizei height,
                                  const std::uint8_t* rgbaPixels,

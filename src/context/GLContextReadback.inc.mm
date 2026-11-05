@@ -1085,9 +1085,10 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
         return true;
     }
 
-    // Default framebuffer depth/stencil readback. MetalFrameGraph does not
-    // expose a default depth/stencil copy path, so answer clear-only legacy
-    // probes from the CPU shadow we maintain for FB0 depth/stencil clears.
+    // Default framebuffer depth/stencil readback: the CPU copies kept for
+    // clears and CPU writes answer while they are valid; after a draw on the
+    // GPU the values are read from the framebuffer's Metal depth / stencil
+    // render target (Impl::readDefaultFramebufferDepthPixels).
     if (appglCompatProfileEnabled() &&
         format == GL_DEPTH_STENCIL &&
         (type == GL_UNSIGNED_INT_24_8 ||
@@ -1096,9 +1097,9 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
             static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
         std::vector<GLfloat> depthStage(pixelCount);
         std::vector<std::uint8_t> stencilStage(pixelCount);
-        if (!impl_->copyDefaultFramebufferDepthPixels(
+        if (!impl_->readDefaultFramebufferDepthPixels(
                 x, y, width, height, depthStage.data()) ||
-            !impl_->copyDefaultFramebufferStencilPixels(
+            !impl_->readDefaultFramebufferStencilPixels(
                 x, y, width, height, stencilStage.data())) {
             pushError(GL_INVALID_OPERATION);
             return false;
@@ -1174,7 +1175,7 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
          type == GL_FLOAT || type == GL_HALF_FLOAT)) {
         std::vector<GLfloat> depthStage(
             static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
-        if (!impl_->copyDefaultFramebufferDepthPixels(
+        if (!impl_->readDefaultFramebufferDepthPixels(
                 x, y, width, height, depthStage.data())) {
             pushError(GL_INVALID_OPERATION);
             return false;
@@ -1279,7 +1280,7 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
         const std::size_t pixelCount =
             static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
         std::vector<std::uint8_t> stencilStage(pixelCount);
-        if (!impl_->copyDefaultFramebufferStencilPixels(
+        if (!impl_->readDefaultFramebufferStencilPixels(
                 x, y, width, height, stencilStage.data())) {
             pushError(GL_INVALID_OPERATION);
             return false;

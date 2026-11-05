@@ -23938,6 +23938,23 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                                        stencilValue, writeStencil);
     }
 
+    // For a pixel read of the default framebuffer's depth or stencil after
+    // a draw on the GPU (GL 4.6 section 18.2.3: ReadPixels obtains the
+    // values from the depth or stencil buffer, regardless of how they were
+    // placed there): the clears recorded so far are landed, the current
+    // command buffer is committed and waited for, and the render target is
+    // returned for a copy in a command buffer of the reader's own.
+    id<MTLTexture> defaultDepthStencilTextureForReadback() {
+        if (device == nil || commandQueue == nil) {
+            return nil;
+        }
+        if (hasPendingClear) {
+            flushPendingClear();
+        }
+        flushForReadback();
+        return defaultDepthStencilRenderTargetTexture();
+    }
+
     bool writeDefaultColorRegion(GLint x, GLint y,
                                  GLsizei width, GLsizei height,
                                  const std::uint8_t* rgbaPixels,
@@ -37164,6 +37181,10 @@ bool MetalFrameGraph::writeDefaultDepthStencilRegion(
     return impl_->writeDefaultDepthStencilRegion(
         x, y, width, height, depthPixels, writeDepth,
         stencilValue, writeStencil);
+}
+
+void* MetalFrameGraph::defaultDepthStencilTextureForReadback() {
+    return (__bridge void*)impl_->defaultDepthStencilTextureForReadback();
 }
 
 bool MetalFrameGraph::writeDefaultColorRegion(

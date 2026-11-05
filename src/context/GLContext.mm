@@ -39874,6 +39874,60 @@ fragment float4 appgl_bptc_readback_fs(
         return true;
     }
 
+    // The default framebuffer's depth and stencil values live in its Metal
+    // depth / stencil render target. The CPU copies above hold them only
+    // after a clear, a CPU write or a CPU mirror of a draw; a draw on the GPU
+    // that the CPU does not mirror clears their valid flags, and until the
+    // next clear only the render target holds what was drawn. ReadPixels
+    // reads the buffer whatever placed the values there (GL 4.6 section
+    // 18.2.3), so these read a region in window coordinates from the CPU
+    // copy while it is valid and from the render target otherwise. The
+    // render target's row 0 is the top row of the window, as the colour
+    // readback of this framebuffer takes it.
+    bool readDefaultFramebufferDepthPixels(GLint x, GLint y, GLsizei width,
+                                           GLsizei height, void* outPixels) {
+        if (copyDefaultFramebufferDepthPixels(x, y, width, height,
+                                              outPixels)) {
+            return true;
+        }
+        id<MTLTexture> target =
+            defaultDepthStencilTargetForReadback(width, height, outPixels);
+        return target != nil &&
+               readDepthFromMetalTexture(
+                   target, 0, 0, x, y, width, height, outPixels,
+                   /*yFlipDepthReadback*/ true,
+                   DepthReadbackConsumer::AttachmentReadback);
+    }
+
+    bool readDefaultFramebufferStencilPixels(GLint x, GLint y, GLsizei width,
+                                             GLsizei height, void* outPixels) {
+        if (copyDefaultFramebufferStencilPixels(x, y, width, height,
+                                                outPixels)) {
+            return true;
+        }
+        id<MTLTexture> target =
+            defaultDepthStencilTargetForReadback(width, height, outPixels);
+        return target != nil &&
+               readStencilFromMetalTexture(
+                   target, 0, 0, x, y, width, height, outPixels,
+                   /*yFlipStencilReadback*/ true);
+    }
+
+    // Lands the pending clears of the default framebuffer, commits the work
+    // recorded so far and waits for it, and returns the framebuffer's depth /
+    // stencil render target; nil when there is none.
+    id<MTLTexture> defaultDepthStencilTargetForReadback(GLsizei width,
+                                                        GLsizei height,
+                                                        const void* outPixels) {
+        if (frameGraph == nullptr || outPixels == nullptr || width < 0 ||
+            height < 0) {
+            return nil;
+        }
+        encodePendingWork();
+        return (__bridge id<MTLTexture>)
+            frameGraph->defaultDepthStencilTextureForReadback();
+    }
+
     void ensureDefaultDrawableForViewportExtent() {
         if (frameGraph == nullptr) {
             return;
