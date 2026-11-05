@@ -1,0 +1,55 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 5 Nov 2026 08:56:08 -0800
+Subject: [PATCH 79/79] Take the declared version for the sampler array index
+ rule
+
+GLSL 1.10 and 1.20 place no restriction on the index of an array of
+samplers. GLSL 1.30 is the first version that requires an integral
+constant expression (section 4.1.7: "Samplers aggregated into arrays
+within a shader (using square brackets [ ]) can only be indexed with
+integral constant expressions"); its list of changes says "The
+ability to index into an array of samplers with a variable index is
+removed". GLSL 4.00 admits a dynamically uniform integral expression.
+
+Under the relaxed Vulkan rules a client may compile a desktop source
+at a later version than the one the source declares, and the rule
+then took the later version: a 1.10 shader that indexes an array of
+samplers with a loop index was refused. When the client hands over
+the declared version (TShader::setSourceVersion), the rule now reads
+that version for a desktop source under the relaxed rules. The
+compile version still decides for a client that sets none, for an ES
+source and under the strict Vulkan rules, and a source declared 1.30
+or later is held to the rule exactly as before.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 12 +++++++++++-
+ 1 file changed, 11 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 49b85cc..2ae0971 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -685,7 +685,17 @@ TIntermTyped* TParseContext::handleBracketDereference(const TSourceLoc& loc, TIn
+         // (using square brackets [ ]) and can be indexed with general integer expressions." An array of images in a
+         // desktop shader that enables the extension is not held to the constant-index rule below, which GLSL 1.30
+         // to 3.30 set for arrays of samplers; arrays of samplers keep it.
+-        else if (base->getBasicType() == EbtSampler && version >= 130 &&
++        // [appgl-local] GLSL 1.10 and 1.20 place no restriction on the index of an array of samplers; GLSL 1.30 is
++        // the first version that requires an integral constant expression (section 4.1.7: "Samplers aggregated into
++        // arrays within a shader (using square brackets [ ]) can only be indexed with integral constant
++        // expressions"). Under the relaxed Vulkan rules the client may compile a desktop source at a later version
++        // than the one it declares; when the client hands over the declared version (setSourceVersion, 0 when
++        // unknown), that version decides whether the rule applies.
++        else if (base->getBasicType() == EbtSampler &&
++                 (spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && profile != EEsProfile &&
++                          intermediate.getSourceVersion() != 0
++                      ? intermediate.getSourceVersion()
++                      : version) >= 130 &&
+                  ! (base->getType().getSampler().isImage() && profile != EEsProfile &&
+                     extensionTurnedOn(E_GL_ARB_shader_image_load_store))) {
+             const char* explanation = "variable indexing sampler array";
+-- 
+2.50.1 (Apple Git-155)
+
