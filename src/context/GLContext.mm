@@ -16476,6 +16476,58 @@ struct GLContext::Impl {
                    safeDimension(faceImage.desc.width) == safeDimension(referenceImage.desc.width) &&
                    safeDimension(faceImage.desc.height) == safeDimension(referenceImage.desc.height);
         };
+        // A level is written into the Metal texture from its copy in the
+        // Metal layout only when that copy has the texel size of the
+        // texture's pixel format, which follows the base level. A level of
+        // another internal format (the base level was specified again with
+        // a new format and this level was not) keeps its texels in the
+        // layout of its own format, so its rows are shorter or longer than
+        // the texture's: Metal requires the bytesPerRow of a replaceRegion
+        // to cover a row of the region in the texture's format, and a
+        // longer row would put another format's bytes into the level. Such
+        // a level makes the texture mipmap incomplete (GL 4.6 core section
+        // 8.17: the levels from the base to q have one internal format), so
+        // a sample through a mipmap filter does not read it; its texels
+        // stay in its CPU copy, and mipmap generation replaces it with a
+        // level of the base level's format (section 8.14.4). Depth and
+        // stencil textures are written through a staging blit that lays
+        // out their depth and stencil parts itself, and a block-compressed
+        // format has no texel size in nativeFormatInfo: both keep their
+        // uploads.
+        auto levelOfOtherTexelSize = [&](MTLPixelFormat pixelFormat,
+                                         const GLTextureImageLevel& levelImage,
+                                         GLint levelIndex,
+                                         NSInteger face) -> bool {
+            switch (pixelFormat) {
+                case MTLPixelFormatDepth16Unorm:
+                case MTLPixelFormatDepth32Float:
+                case MTLPixelFormatDepth32Float_Stencil8:
+                case MTLPixelFormatDepth24Unorm_Stencil8:
+                case MTLPixelFormatStencil8:
+                case MTLPixelFormatX32_Stencil8:
+                case MTLPixelFormatX24_Stencil8:
+                    return false;
+                default:
+                    break;
+            }
+            const int texelBytes = nativeFormatInfo(pixelFormat).bytesPerPixel;
+            if (texelBytes <= 0 ||
+                static_cast<std::size_t>(texelBytes) == levelImage.nativeBpp) {
+                return false;
+            }
+            static const bool trace =
+                appglEnvEnabledDefaultOff("APPGL_TRACE_LEVEL_LAYOUT");
+            if (trace) {
+                std::fprintf(stderr,
+                             "[APPGL_TRACE_LEVEL_LAYOUT] texture=%u level=%d "
+                             "face=%ld format=0x%04X texelBytes=%zu "
+                             "metalTexelBytes=%d: not uploaded\n",
+                             texName, levelIndex, static_cast<long>(face),
+                             static_cast<unsigned>(levelImage.desc.internalFormat),
+                             levelImage.nativeBpp, texelBytes);
+            }
+            return true;
+        };
 
         ExtensionContext extensionContext(*owner);
         bool sparseUploadHandled = false;
@@ -16800,6 +16852,10 @@ struct GLContext::Impl {
                     const std::uint8_t* bytes = nullptr;
                     std::size_t bpp = 4;
                     if (useNativePath && image.nativeBpp > 0 && !image.nativeData.empty()) {
+                        if (levelOfOtherTexelSize(existing.pixelFormat, image,
+                                                  levelIndex, -1)) {
+                            continue;
+                        }
                         bytes = image.nativeData.data();
                         bpp = image.nativeBpp;
                     } else if (useNativePath) {
@@ -16836,6 +16892,12 @@ struct GLContext::Impl {
                             std::size_t faceBpp = 4;
                             if (useNativePath && faceImage->nativeBpp > 0 &&
                                 !faceImage->nativeData.empty()) {
+                                if (levelOfOtherTexelSize(
+                                        existing.pixelFormat, *faceImage,
+                                        levelIndex,
+                                        static_cast<NSInteger>(face))) {
+                                    continue;
+                                }
                                 faceBytes = faceImage->nativeData.data();
                                 faceBpp = faceImage->nativeBpp;
                             } else if (useNativePath) {
@@ -17252,6 +17314,9 @@ struct GLContext::Impl {
             const std::uint8_t* uploadBytes = nullptr;
             std::size_t bpp = 4; // default RGBA8
             if (useNativePath && image.nativeBpp > 0 && !image.nativeData.empty()) {
+                if (levelOfOtherTexelSize(chosenFormat, image, levelIndex, -1)) {
+                    continue;
+                }
                 uploadBytes = image.nativeData.data();
                 bpp = image.nativeBpp;
             } else if (useNativePath) {
@@ -17333,6 +17398,11 @@ struct GLContext::Impl {
                     std::size_t faceBpp = 4;
                     if (useNativePath && faceImage->nativeBpp > 0 &&
                         !faceImage->nativeData.empty()) {
+                        if (levelOfOtherTexelSize(chosenFormat, *faceImage,
+                                                  levelIndex,
+                                                  static_cast<NSInteger>(face))) {
+                            continue;
+                        }
                         faceBytes = faceImage->nativeData.data();
                         faceBpp = faceImage->nativeBpp;
                     } else if (useNativePath) {
