@@ -49052,20 +49052,29 @@ bool parseLayoutIntegerQualifier(const std::string& prefix,
                 if (close != std::string::npos) {
                     const std::string inner = prefix.substr(p + 1, close - p - 1);
                     const std::size_t qualifierLen = std::strlen(qualifier);
+                    // GLSL 4.60 section 4.4: when a layout-qualifier-name
+                    // occurs more than once in a declaration, the last
+                    // occurrence overrides the former ones. The groups are
+                    // walked from the last one back; inside a group the
+                    // last occurrence that carries a value is read.
+                    std::size_t lastEq = std::string::npos;
                     std::size_t b = inner.find(qualifier);
                     while (b != std::string::npos) {
                         if ((b == 0 || !isGlslIdentChar(inner[b - 1])) &&
                             (b + qualifierLen >= inner.size() ||
                              !isGlslIdentChar(inner[b + qualifierLen]))) {
-                            std::size_t eq = inner.find('=', b + qualifierLen);
+                            const std::size_t eq = inner.find('=', b + qualifierLen);
                             if (eq != std::string::npos) {
-                                return parseGlslIntegerExpression(
-                                    std::string_view(inner).substr(eq + 1),
-                                    defines,
-                                    value);
+                                lastEq = eq;
                             }
                         }
                         b = inner.find(qualifier, b + 1);
+                    }
+                    if (lastEq != std::string::npos) {
+                        return parseGlslIntegerExpression(
+                            std::string_view(inner).substr(lastEq + 1),
+                            defines,
+                            value);
                     }
                 }
             }
@@ -50805,7 +50814,9 @@ parseExplicitOpaqueBindings(const std::string& rawSource) {
         const std::string body = s.substr(after + 1, closeIdx - after - 1);
 
         // Extract `binding = N` from the layout body. Word-boundary
-        // match so `decl_binding` or similar doesn't trigger.
+        // match so `decl_binding` or similar doesn't trigger. When the
+        // name occurs more than once, the last occurrence that carries a
+        // value applies (GLSL 4.60 section 4.4).
         int binding = -1;
         std::size_t bPos = 0;
         while ((bPos = body.find("binding", bPos)) != std::string::npos) {
@@ -50816,6 +50827,7 @@ parseExplicitOpaqueBindings(const std::string& rawSource) {
             std::size_t eqPos = bPos + 7;
             while (eqPos < body.size() && std::isspace(static_cast<unsigned char>(body[eqPos]))) ++eqPos;
             if (eqPos < body.size() && body[eqPos] == '=') {
+                binding = -1;
                 ++eqPos;
                 while (eqPos < body.size() && std::isspace(static_cast<unsigned char>(body[eqPos]))) ++eqPos;
                 char* endp = nullptr;
@@ -50846,7 +50858,7 @@ parseExplicitOpaqueBindings(const std::string& rawSource) {
                     }
                 }
             }
-            break;
+            bPos = eqPos;
         }
 
         if (binding >= 0) {
