@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 12:58:20 -0800
-Subject: [PATCH 62/71] Evaluate a converted out argument's index at the call
+Subject: [PATCH 62/72] Evaluate a converted out argument's index at the call
 
 GLSL 6.1.1: all arguments are evaluated at call time, exactly once,
 in order, and the evaluation of an out parameter results in an

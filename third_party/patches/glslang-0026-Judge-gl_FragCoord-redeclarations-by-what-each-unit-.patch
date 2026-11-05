@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 11 Sep 2026 19:56:34 -0700
-Subject: [PATCH 26/71] Judge gl_FragCoord redeclarations by what each unit
+Subject: [PATCH 26/72] Judge gl_FragCoord redeclarations by what each unit
  wrote and used
 
 The stage merge compared only the effective origin flags of the two
