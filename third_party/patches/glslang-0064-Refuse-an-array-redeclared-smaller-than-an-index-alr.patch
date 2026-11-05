@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 4 Nov 2026 22:34:17 -0800
+Subject: [PATCH 64/64] Refuse an array redeclared smaller than an index
+ already used
+
+An unsized array can be indexed with constant expressions and later
+redeclared with a size, or sized by the initializer of its
+redeclaration. The front end replaced its record of the indices
+already used when it took the new size, so a size that leaves an
+earlier index out of range compiled:
+
+    float f[];
+    float x = f[5];
+    float f[3];
+
+GLSL 4.50 and 4.60 section 4.1.9: "It is a compile-time error to
+redeclare an unsized array with a size equal to or smaller than any
+index used earlier in the shader to index the array." The size an
+explicit redeclaration gives, and the size an initializer gives an
+array redeclared without one, are now compared with the array's
+implicit size, one more than the largest constant index used so far
+in its outermost dimension, the only one that can be unsized. A
+smaller size is refused with "array size must be greater than every
+constant index used earlier". The rule holds for every client and
+every version.
+
+A redeclaration that gives no size now keeps the implicit size the
+earlier indexing recorded, when an index other than 0 was used, so
+that the initializer which sizes the array meets the same rule and
+an array never given a size counts every index used.
+
+Not changed: an array declared with a size, a nested scope's new
+array of the same name, the sizing of geometry and tessellation
+per-vertex arrays by a layout qualifier, built-in block
+redeclarations, and the default uniform block of the relaxed rules.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 23 +++++++++++++++++++++-
+ 1 file changed, 22 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index eb8eda9..c68de9e 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -5877,7 +5877,19 @@ void TParseContext::declareArray(const TSourceLoc& loc, const TString& identifie
+ 
+     arrayLimitCheck(loc, identifier, type.getOuterArraySize());
+ 
++    // [appgl-local] "It is a compile-time error to redeclare an unsized array with a size equal to or smaller than
++    // any index used earlier in the shader to index the array" (GLSL 4.60 section 4.1.9). The implicit size is one
++    // more than the largest constant index used so far, in the outermost dimension (the only one that can be
++    // unsized). A redeclaration without a size keeps that record, so that the size an initializer gives the array
++    // meets the same rule (executeInitializer).
++    const int indexedSize = existingType.getImplicitArraySize();
++    if (type.isSizedArray() && type.getOuterArraySize() < indexedSize)
++        error(loc, "array size must be greater than every constant index used earlier", identifier.c_str(),
++              "(size %d, largest index %d)", type.getOuterArraySize(), indexedSize - 1);
++
+     existingType.updateArraySizes(type);
++    if (indexedSize > 1 && existingType.isUnsizedArray())
++        existingType.updateImplicitArraySize(indexedSize);
+ 
+     if (isIoResizeArray(type))
+         checkIoArraysConsistency(loc);
+@@ -10250,8 +10262,17 @@ TIntermNode* TParseContext::executeInitializer(const TSourceLoc& loc, TIntermTyp
+     }
+ 
+     // Fix outer arrayness if variable is unsized, getting size from the initializer
+-    if (initializer->getType().isSizedArray() && variable->getType().isUnsizedArray())
++    if (initializer->getType().isSizedArray() && variable->getType().isUnsizedArray()) {
++        // [appgl-local] An unsized array redeclared with an initializer takes its size from it, and that size must be
++        // greater than every constant index used earlier, as an explicit size must (declareArray). A fresh
++        // declaration has no earlier index.
++        const int indexedSize = variable->getType().getImplicitArraySize();
++        if (initializer->getType().getOuterArraySize() < indexedSize)
++            error(loc, "array size must be greater than every constant index used earlier",
++                  variable->getName().c_str(), "(size %d, largest index %d)",
++                  initializer->getType().getOuterArraySize(), indexedSize - 1);
+         variable->getWritableType().changeOuterArraySize(initializer->getType().getOuterArraySize());
++    }
+ 
+     // Inner arrayness can also get set by an initializer
+     if (initializer->getType().isArrayOfArrays() && variable->getType().isArrayOfArrays() &&
+-- 
+2.50.1 (Apple Git-155)
+

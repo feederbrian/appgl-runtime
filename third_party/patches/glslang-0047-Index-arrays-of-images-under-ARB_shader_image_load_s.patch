@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 14:18:01 -0700
-Subject: [PATCH 47/63] Index arrays of images under
+Subject: [PATCH 47/64] Index arrays of images under
  ARB_shader_image_load_store freely
 
 GL_ARB_shader_image_load_store adds images to GLSL 1.30 and later and
