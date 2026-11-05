@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 11:37:57 -0800
-Subject: [PATCH 56/64] Take textureOffset on sampler2DArrayShadow without bias
+Subject: [PATCH 56/65] Take textureOffset on sampler2DArrayShadow without bias
  below 4.30
 
 GL_EXT_texture_shadow_lod adds

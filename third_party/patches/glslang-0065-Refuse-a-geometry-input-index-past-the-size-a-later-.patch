@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Wed, 4 Nov 2026 22:45:05 -0800
+Subject: [PATCH 65/65] Refuse a geometry input index past the size a later
+ layout gives
+
+An unsized geometry shader input array (a user array, an input block
+array, gl_in) may be indexed with a constant before the input
+primitive layout gives it its size:
+
+    in vec4 color[];
+    vec4 f() { return color[2]; }
+    layout(lines) in;
+
+The layout sized the array to 2, the earlier index stayed in the tree
+out of range, and the shader compiled.
+
+GLSL 1.50 section 4.3.8.1 and GLSL 4.60 section 4.4.1: the input
+primitive layout sizes every unsized geometry shader input array,
+gl_in included. Section 4.1.9: indexing an array with a constant at
+or past its declared size is a compile-time error, and GLSL 4.50 and
+4.60 add the order used here: "It is a compile-time error to
+redeclare an unsized array with a size equal to or smaller than any
+index used earlier in the shader to index the array". When the layout
+sizes such an array, an index used earlier at or past the size it
+gives is now an error. The array still takes the size, so no further
+error follows.
+
+The rule is the same for every client and profile. The other arrays
+the same function sizes (tessellation control outputs, mesh outputs,
+per-vertex fragment inputs) keep their behaviour, and an array sized
+before its first index is checked where the index is used, as before.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 14 ++++++++++++--
+ 1 file changed, 12 insertions(+), 2 deletions(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index c68de9e..4952b29 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -899,9 +899,19 @@ int TParseContext::getIoArrayImplicitSize(const TQualifier &qualifier, TString *
+ 
+ void TParseContext::checkIoArrayConsistency(const TSourceLoc& loc, int requiredSize, const char* feature, TType& type, const TString& name)
+ {
+-    if (type.isUnsizedArray())
++    if (type.isUnsizedArray()) {
++        // [appgl-local] An unsized geometry shader input array may have been indexed with a constant before the
++        // input primitive layout sizes it; the size the layout gives must then be larger than every such index.
++        // GLSL 1.50 section 4.3.8.1 and GLSL 4.60 section 4.4.1: the input primitive layout sizes every unsized
++        // geometry shader input array, gl_in included. Section 4.1.9: indexing an array with a constant at or past
++        // its declared size is an error, and (GLSL 4.50, 4.60) so is redeclaring an unsized array with a size
++        // equal to or smaller than an index used earlier. The rule is the same for every client; the array still
++        // takes the size.
++        if (language == EShLangGeometry && type.getImplicitArraySize() > requiredSize)
++            error(loc, "an index used earlier is out of range for the array size the input primitive gives", feature,
++                  "%s[%d], size %d", name.c_str(), type.getImplicitArraySize() - 1, requiredSize);
+         type.changeOuterArraySize(requiredSize);
+-    else if (type.getOuterArraySize() != requiredSize) {
++    } else if (type.getOuterArraySize() != requiredSize) {
+         if (language == EShLangGeometry)
+             error(loc, "inconsistent input primitive for array size of", feature, name.c_str());
+         else if (language == EShLangTessControl)
+-- 
+2.50.1 (Apple Git-155)
+
