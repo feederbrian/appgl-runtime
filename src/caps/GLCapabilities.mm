@@ -1470,41 +1470,36 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
         static_cast<int>(integerLimits_[GL_MAX_SAMPLES]),
         static_cast<int>(integerLimits_[GL_MAX_IMAGE_SAMPLES]));
 
-    // Atomic counters — per-stage and combined.
-    // GL 4.6 §20.4 lists MAX_ATOMIC_COUNTER_BUFFER_BINDINGS minimum as
-    // 1 but the CTS limits suite (gl4cLimitsTests.cpp:236) insists on
-    // at least 4. Atomic counters in AppGL lower to MSL atomic<uint>
-    // backed by the program's UBO — each binding is a uniform-buffer
-    // index, not a scarce resource. Advertise 8 binding points, and
-    // allow the CPU-emulated GS path to use CTS' four-counter workload.
+    // Atomic counters, per stage and combined. GL 4.6 core tables 23.57
+    // to 23.64 give the minimums: one binding point, a 32-byte counter
+    // buffer, one fragment counter buffer, eight fragment and eight
+    // combined counters. A counter lowers to a uint of the buffer bound to
+    // its binding point; a vertex or a fragment function takes binding
+    // point N at Metal buffer slot 22 + N (argument 256 + N under argument
+    // buffers), so either stage may use all eight binding points. A
+    // counter buffer holds 256 bytes, room for a stage's twenty counters
+    // at one binding point; a counter that would end past it is a
+    // compile-time error (GLSL 4.60 section 4.4.7). A counter or a counter
+    // buffer that several stages use counts once per stage against the
+    // combined limits (GL 4.6 core sections 7.7 and 11.1.3.6), which hold
+    // twelve counters in each of a vertex and a fragment stage. The
+    // glslang resource table in ShaderTranslator.cpp carries the same
+    // values: the shading language's gl_Max* constants answer what these
+    // queries answer.
     integerLimits_[GL_MAX_ATOMIC_COUNTER_BUFFER_BINDINGS] = 8;
-    integerLimits_[GL_MAX_ATOMIC_COUNTER_BUFFER_SIZE] = 32;
+    integerLimits_[GL_MAX_ATOMIC_COUNTER_BUFFER_SIZE] = 256;
     integerLimits_[GL_MAX_COMBINED_ATOMIC_COUNTER_BUFFERS] = 8;
-    integerLimits_[GL_MAX_COMBINED_ATOMIC_COUNTERS] = 12;
-    // Vertex-stage atomic counters mirror the fragment stage (2 buffers /
-    // 8 counters). The Metal binding path already serves vertex-referenced
-    // counter buffers (shader_image_load_store.advanced-sso-atomicCounters
-    // runs atomicCounterIncrement in a VS); the zero was a leftover gate.
-    // Keep the per-stage counter count <= 8 while
-    // GL_MAX_ATOMIC_COUNTER_BUFFER_SIZE is 32: CTS layout_binding declares
-    // (counters - 1) atomic_uints at one binding, 7 x 4 B = 28 B <= 32.
-    // ShaderTranslator.cpp's glslang resource table carries the same two
-    // values -- the CTS limits tests compare gl_Max* against glGetIntegerv.
-    integerLimits_[GL_MAX_VERTEX_ATOMIC_COUNTER_BUFFERS] = 4;
-    integerLimits_[GL_MAX_VERTEX_ATOMIC_COUNTERS] = 8;
-    // A program that binds three counter buffers in one fragment stage links
-    // and runs here, so a published two would refuse working programs once
-    // the per-stage cap is enforced; four is the number the conformance
-    // programs exercise. Publishing the full binding count (eight) makes the
-    // advanced-usage conformance programs runnable, and those still fail.
-    integerLimits_[GL_MAX_FRAGMENT_ATOMIC_COUNTER_BUFFERS] = 4;
-    integerLimits_[GL_MAX_FRAGMENT_ATOMIC_COUNTERS] = 8;
+    integerLimits_[GL_MAX_COMBINED_ATOMIC_COUNTERS] = 24;
+    integerLimits_[GL_MAX_VERTEX_ATOMIC_COUNTER_BUFFERS] = 8;
+    integerLimits_[GL_MAX_VERTEX_ATOMIC_COUNTERS] = 20;
+    integerLimits_[GL_MAX_FRAGMENT_ATOMIC_COUNTER_BUFFERS] = 8;
+    integerLimits_[GL_MAX_FRAGMENT_ATOMIC_COUNTERS] = 20;
     integerLimits_[GL_MAX_GEOMETRY_ATOMIC_COUNTER_BUFFERS] = 4;
     integerLimits_[GL_MAX_GEOMETRY_ATOMIC_COUNTERS] = 4;
     // The control stage runs on the CPU interpreter, which serves counters
     // through the same buffer map as the vertex pre-pass. The evaluation
-    // stage is served the same way but stays unpublished: programs that
-    // size their counters from the limit need a larger counter buffer.
+    // stage is served the same way but stays unpublished until the
+    // programs that publishing it makes runnable draw as GL requires.
     integerLimits_[GL_MAX_TESS_CONTROL_ATOMIC_COUNTER_BUFFERS] = 4;
     integerLimits_[GL_MAX_TESS_CONTROL_ATOMIC_COUNTERS] = 8;
     integerLimits_[GL_MAX_TESS_EVALUATION_ATOMIC_COUNTER_BUFFERS] = 0;

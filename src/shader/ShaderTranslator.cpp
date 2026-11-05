@@ -9429,17 +9429,17 @@ static TBuiltInResource makeAppGLBuiltInResources() {
     r.maxVertexTextureImageUnits = 48;
     r.maxVertexOutputComponents = 128;
     r.maxVertexOutputVectors = 32;
-    // Lockstep with GLCapabilities.mm (2 buffers / 8 counters).
-    r.maxVertexAtomicCounters = 8;
-    r.maxVertexAtomicCounterBuffers = 4;
+    // Lockstep with GLCapabilities.mm (8 buffers / 20 counters).
+    r.maxVertexAtomicCounters = 20;
+    r.maxVertexAtomicCounterBuffers = 8;
     r.maxVertexImageUniforms = 16;
     // Fragment stage.
     r.maxFragmentUniformComponents = 4096;
     r.maxFragmentUniformVectors = 1024;
     r.maxFragmentInputComponents = 128;
     r.maxFragmentInputVectors = 32;
-    r.maxFragmentAtomicCounters = 8;
-    r.maxFragmentAtomicCounterBuffers = 4;
+    r.maxFragmentAtomicCounters = 20;
+    r.maxFragmentAtomicCounterBuffers = 8;
     r.maxFragmentImageUniforms = 16;
     // Combined / pipeline.
     r.maxTextureImageUnits = 48;            // per-stage fragment tex units
@@ -9457,14 +9457,14 @@ static TBuiltInResource makeAppGLBuiltInResources() {
     // 4 bindings; we advertise 8 binding points and keep the CPU-emulated
     // GS path aligned with CTS' four-counter workload.
     r.maxAtomicCounterBindings = 8;
-    r.maxAtomicCounterBufferSize = 32;
+    r.maxAtomicCounterBufferSize = 256;
     // Lockstep with GLCapabilities.mm.
     r.maxTessControlAtomicCounters = 8;
     r.maxTessControlAtomicCounterBuffers = 4;
     r.maxTessEvaluationAtomicCounters = 0;
     r.maxGeometryAtomicCounters = 4;
     r.maxGeometryAtomicCounterBuffers = 4;
-    r.maxCombinedAtomicCounters = 12;
+    r.maxCombinedAtomicCounters = 24;
     r.maxCombinedAtomicCounterBuffers = 8;
     // Image uniforms per tess / geometry.
     r.maxTessControlImageUniforms = 16;
