@@ -4079,6 +4079,58 @@ bool GLContext::texBufferRange(
     return true;
 }
 
+// GL 4.6 core section 8.22: TEXTURE_BASE_LEVEL and TEXTURE_MAX_LEVEL are
+// texture properties, apart from the texture's images. They select the
+// levels sampling reads (levelbase and levelmax, sections 8.10, 8.14 and
+// 8.15) and change no image. CompressedTexImage* keeps a level as its blocks
+// only: they are written into a Metal texture of the format's compressed
+// pixel format, shaped by level 0, at the level's own mipmap level, and the
+// level has no uncompressed image on the CPU, so a Metal texture made again
+// from the levels' CPU images would hold none of them. This answers whether
+// a texture is in that state: its Metal texture is the compressed texture
+// the upload made and no defined level holds another image. Such a texture
+// keeps its Metal texture when the level range changes; sampling applies
+// the range through a view of the range.
+static bool texLevelsLiveOnlyInCompressedMetalTexture(
+    const GLTextureObject& object,
+    const GLCapabilities* capabilities) {
+    if (capabilities == nullptr || object.viewSourceTexture != 0 ||
+        object.metalTexture == nullptr) {
+        return false;
+    }
+    id<MTLTexture> metalTex = metalTextureFromRaw(object.metalTexture);
+    const auto format = capabilities->format(object.desc.internalFormat);
+    if (metalTex == nil || !format.has_value() || !format->compressed ||
+        static_cast<MTLPixelFormat>(format->metalPixelFormat) !=
+            metalTex.pixelFormat) {
+        return false;
+    }
+    const auto levelZero = object.levels.find(0);
+    if (levelZero == object.levels.end() || !levelZero->second.defined) {
+        return false;
+    }
+    const GLTextureDesc& levelZeroDesc = levelZero->second.desc;
+    if (levelZeroDesc.width <= 0 || levelZeroDesc.height <= 0 ||
+        static_cast<NSUInteger>(levelZeroDesc.width) != metalTex.width ||
+        static_cast<NSUInteger>(levelZeroDesc.height) != metalTex.height ||
+        (metalTex.textureType == MTLTextureType3D &&
+         (levelZeroDesc.depth <= 0 ||
+          static_cast<NSUInteger>(levelZeroDesc.depth) != metalTex.depth))) {
+        return false;
+    }
+    for (const auto& [levelIndex, image] : object.levels) {
+        (void)levelIndex;
+        if (!image.defined) {
+            continue;
+        }
+        if (!image.rgba8.empty() || !image.nativeData.empty() ||
+            image.mipShadowEvicted) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool GLContext::texParameterInteger(GLenum target, GLenum pname, const GLint* params, bool normalizedBorderColor) {
     if (impl_->state) {
         impl_->state->bumpDomain(appgl::GLStateTracker::kDomainTexture);  // C51/C52(a)
@@ -4260,10 +4312,14 @@ bool GLContext::texParameterInteger(GLenum target, GLenum pname, const GLint* pa
         pname == GL_TEXTURE_MAX_LEVEL) {
         object->swizzleDirty = true;
     }
+    // A texture whose levels live only in its compressed Metal texture keeps
+    // it: the sampling view applies the new range (see the helper above).
     if ((pname == GL_TEXTURE_BASE_LEVEL ||
          pname == GL_TEXTURE_MAX_LEVEL) &&
         (object->params.baseLevel != previousBaseLevel ||
-         object->params.maxLevel != previousMaxLevel)) {
+         object->params.maxLevel != previousMaxLevel) &&
+        !texLevelsLiveOnlyInCompressedMetalTexture(
+            *object, impl_->capabilities.get())) {
         // replaceMetalTexture allocates a whole new MTLTexture and copies
         // the surviving levels into it, so running it on every call -- and
         // not only when the level range actually moved -- reallocates the
@@ -4446,8 +4502,10 @@ bool GLContext::texParameterFloat(GLenum target, GLenum pname, const GLfloat* pa
         pname == GL_TEXTURE_MAX_LEVEL) {
         object->swizzleDirty = true;
     }
-    if (pname == GL_TEXTURE_BASE_LEVEL ||
-        pname == GL_TEXTURE_MAX_LEVEL) {
+    if ((pname == GL_TEXTURE_BASE_LEVEL ||
+         pname == GL_TEXTURE_MAX_LEVEL) &&
+        !texLevelsLiveOnlyInCompressedMetalTexture(
+            *object, impl_->capabilities.get())) {
         const GLuint textureName = impl_->state != nullptr
             ? impl_->state->boundTexture(target)
             : 0u;
