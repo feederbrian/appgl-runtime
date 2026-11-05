@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 5 Nov 2026 07:55:04 -0800
-Subject: [PATCH 77/77] Keep the atomic counter rules under the relaxed uniform
+Subject: [PATCH 77/78] Keep the atomic counter rules under the relaxed uniform
  remap
 
 Under the relaxed Vulkan rules an atomic_uint uniform becomes a member

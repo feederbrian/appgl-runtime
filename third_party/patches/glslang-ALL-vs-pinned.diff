@@ -1268,7 +1268,7 @@ index 68e57e3..2e11111 100644
      TConstUnionArray unionArray(1);
      unionArray[0].setDConst(d);
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..27953ec 100644
+index 99771e1..49b85cc 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -72,13 +72,21 @@ TParseContext::TParseContext(TSymbolTable& symbolTable, TIntermediate& interm, b
@@ -1412,7 +1412,14 @@ index 99771e1..27953ec 100644
      if (prototype) {
          // All built-in functions are defined, even though they don't have a body.
          // Count their prototype as a definition instead.
-@@ -1386,8 +1456,13 @@ TIntermTyped* TParseContext::handleFunctionCall(const TSourceLoc& loc, TFunction
+@@ -1383,11 +1453,20 @@ TIntermTyped* TParseContext::handleFunctionCall(const TSourceLoc& loc, TFunction
+     TIntermTyped* result = nullptr;
+ 
+     if (spvVersion.vulkan != 0 && spvVersion.vulkanRelaxed) {
++        // [appgl-local] A counter function called on an atomic_uint parameter, or a user function called with a
++        // declared counter: see vkRelaxedCounterArgumentCall.
++        function = vkRelaxedCounterArgumentCall(loc, function, arguments);
++
          // allow calls that are invalid in Vulkan Semantics to be invisibily
          // remapped to equivalent valid functions
          result = vkRelaxedRemapFunctionCall(loc, function, arguments);
@@ -1427,7 +1434,7 @@ index 99771e1..27953ec 100644
      }
  
      if (function->getBuiltInOp() == EOpArrayLength)
-@@ -1503,8 +1578,25 @@ TIntermTyped* TParseContext::handleFunctionCall(const TSourceLoc& loc, TFunction
+@@ -1503,8 +1582,25 @@ TIntermTyped* TParseContext::handleFunctionCall(const TSourceLoc& loc, TFunction
                          // Don't check 'restrict', it is different than the rest:
                          // "...but only restrict can be taken away from a calling argument, by a formal parameter that
                          // lacks the restrict qualifier..."
@@ -1454,7 +1461,7 @@ index 99771e1..27953ec 100644
                          // we have mismatched formats, which should only be allowed if writeonly
                          // and at least one format is unknown
                          if (!formalQualifier.isWriteOnly() || (formalQualifier.getFormat() != ElfNone &&
-@@ -2389,6 +2481,11 @@ void TParseContext::computeBuiltinPrecisions(TIntermTyped& node, const TFunction
+@@ -2389,6 +2485,11 @@ void TParseContext::computeBuiltinPrecisions(TIntermTyped& node, const TFunction
  TIntermNode* TParseContext::handleReturnValue(const TSourceLoc& loc, TIntermTyped* value)
  {
      storage16BitAssignmentCheck(loc, value->getType(), "return");
@@ -1466,7 +1473,7 @@ index 99771e1..27953ec 100644
  
      functionReturnsValue = true;
      TIntermBranch* branch = nullptr;
-@@ -2515,6 +2612,13 @@ TIntermTyped* TParseContext::handleLengthMethod(const TSourceLoc& loc, TFunction
+@@ -2515,6 +2616,13 @@ TIntermTyped* TParseContext::handleLengthMethod(const TSourceLoc& loc, TFunction
                      else if (isRuntimeLength(*intermNode->getAsTyped())) {
                          // Create a unary op and let the back end handle it
                          return intermediate.addBuiltInFunctionCall(loc, EOpArrayLength, true, intermNode, function->getType());
@@ -1480,7 +1487,7 @@ index 99771e1..27953ec 100644
                      } else
                          error(loc, "", function->getName().c_str(), "array must be declared with a size before using this method");
                  }
-@@ -2639,11 +2743,40 @@ TIntermTyped* TParseContext::addOutputArgumentConversions(const TFunction& funct
+@@ -2639,11 +2747,40 @@ TIntermTyped* TParseContext::addOutputArgumentConversions(const TFunction& funct
                  }
                  TVariable* tempArg = makeInternalVariable("tempArg", paramType);
                  tempArg->getWritableType().getQualifier().makeTemporary();
@@ -1521,7 +1528,7 @@ index 99771e1..27953ec 100644
              }
          }
      }
-@@ -2929,6 +3062,11 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+@@ -2929,6 +3066,11 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
                                                          E_GL_NV_gpu_shader5};
          switch (callNode.getOp()) {
          case EOpTextureGather:
@@ -1533,7 +1540,7 @@ index 99771e1..27953ec 100644
              // More than two arguments needs gpu_shader5, and rectangular or shadow needs gpu_shader5,
              // otherwise, need GL_ARB_texture_gather.
              if (fnCandidate.getParamCount() > 2 || fnCandidate[0].type->getSampler().dim == EsdRect || fnCandidate[0].type->getSampler().shadow) {
-@@ -3173,7 +3311,14 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+@@ -3173,7 +3315,14 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
                      }
                      else if (isEsProfile())
                          error(loc, "TextureOffset does not support sampler2DArrayShadow : ", "sampler", "ES Profile");
@@ -1549,7 +1556,7 @@ index 99771e1..27953ec 100644
                          error(loc, "TextureOffset does not support sampler2DArrayShadow : ", "sampler", "version <= 420");
                  }
              }
-@@ -3523,7 +3668,10 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+@@ -3523,7 +3672,10 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
          }
  
          if (profile != EEsProfile && version < 450) {
@@ -1561,7 +1568,7 @@ index 99771e1..27953ec 100644
                  (*argp)[0]->getAsTyped()->getBasicType() != EbtDouble &&
                  (*argp)[1]->getAsTyped()->getBasicType() != EbtFloat &&
                  (*argp)[1]->getAsTyped()->getBasicType() != EbtDouble &&
-@@ -3546,11 +3694,21 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+@@ -3546,11 +3698,21 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
          }
      break;
      case EOpFma:
@@ -1584,7 +1591,7 @@ index 99771e1..27953ec 100644
              }
          }
  
-@@ -3741,7 +3899,10 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+@@ -3741,7 +3903,10 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
  
      if (callNode.isSubgroup()) {
          // these require SPIR-V 1.3
@@ -1596,7 +1603,7 @@ index 99771e1..27953ec 100644
              error(loc, "requires SPIR-V 1.3", "subgroup op", "");
  
          // Check that if extended types are being used that the correct extensions are enabled.
-@@ -4050,6 +4211,17 @@ void TParseContext::variableCheck(TIntermTyped*& nodePtr)
+@@ -4050,6 +4215,17 @@ void TParseContext::variableCheck(TIntermTyped*& nodePtr)
  //
  bool TParseContext::lValueErrorCheck(const TSourceLoc& loc, const char* op, TIntermTyped* node)
  {
@@ -1614,7 +1621,7 @@ index 99771e1..27953ec 100644
      TIntermBinary* binaryNode = node->getAsBinaryNode();
  
      if (binaryNode) {
-@@ -4167,9 +4339,71 @@ bool TParseContext::lValueErrorCheck(const TSourceLoc& loc, const char* op, TInt
+@@ -4167,9 +4343,71 @@ bool TParseContext::lValueErrorCheck(const TSourceLoc& loc, const char* op, TInt
      return true;
  }
  
@@ -1686,7 +1693,7 @@ index 99771e1..27953ec 100644
      // Let the base class check errors
      TParseContextBase::rValueErrorCheck(loc, op, node);
  
-@@ -4326,9 +4560,12 @@ bool TParseContext::lineContinuationCheck(const TSourceLoc& loc, bool endOfComme
+@@ -4326,9 +4564,12 @@ bool TParseContext::lineContinuationCheck(const TSourceLoc& loc, bool endOfComme
          if (! lineContinuationAllowed)
              warn(loc, "not allowed in this version", message, "");
          return true;
@@ -1701,7 +1708,7 @@ index 99771e1..27953ec 100644
      }
  
      return lineContinuationAllowed;
-@@ -5066,6 +5303,16 @@ void TParseContext::globalQualifierTypeCheck(const TSourceLoc& loc, const TQuali
+@@ -5066,6 +5307,16 @@ void TParseContext::globalQualifierTypeCheck(const TSourceLoc& loc, const TQuali
          version < 400) {
          profileRequires(loc, ECoreProfile | ECompatibilityProfile, 410, E_GL_ARB_gpu_shader_fp64, "vertex-shader `double` type");
      }
@@ -1718,7 +1725,7 @@ index 99771e1..27953ec 100644
      if (qualifier.storage != EvqVaryingIn && qualifier.storage != EvqVaryingOut)
          return;
  
-@@ -5079,7 +5326,11 @@ void TParseContext::globalQualifierTypeCheck(const TSourceLoc& loc, const TQuali
+@@ -5079,7 +5330,11 @@ void TParseContext::globalQualifierTypeCheck(const TSourceLoc& loc, const TQuali
          profileRequires(loc, ~EEsProfile, 130, nullptr, "non-float shader input/output");
      }
  
@@ -1731,7 +1738,7 @@ index 99771e1..27953ec 100644
          if (isTypeInt(publicType.basicType) ||
              publicType.basicType == EbtDouble ||
              (publicType.userDef && (   publicType.userDef->containsBasicType(EbtInt)
-@@ -5249,6 +5500,8 @@ void TParseContext::mergeQualifiers(const TSourceLoc& loc, TQualifier& dst, cons
+@@ -5249,6 +5504,8 @@ void TParseContext::mergeQualifiers(const TSourceLoc& loc, TQualifier& dst, cons
      else if (src.storage != EvqTemporary &&
               src.storage != EvqGlobal)
          error(loc, "too many storage qualifiers", GetStorageQualifierString(src.storage), "");
@@ -1740,7 +1747,7 @@ index 99771e1..27953ec 100644
  
      // Precision qualifiers
      if (! force && src.precision != EpqNone && dst.precision != EpqNone)
-@@ -5424,6 +5677,16 @@ void TParseContext::parameterTypeCheck(const TSourceLoc& loc, TStorageQualifier
+@@ -5424,6 +5681,16 @@ void TParseContext::parameterTypeCheck(const TSourceLoc& loc, TStorageQualifier
  {
      if ((qualifier == EvqOut || qualifier == EvqInOut) && type.isOpaque() && !intermediate.getBindlessMode())
          error(loc, "samplers and atomic_uints cannot be output parameters", type.getBasicTypeString().c_str(), "");
@@ -1757,7 +1764,7 @@ index 99771e1..27953ec 100644
      if (!parsingBuiltins && type.contains16BitFloat())
          requireFloat16Arithmetic(loc, type.getBasicTypeString().c_str(), "float16 types can only be in uniform block or buffer storage");
      if (!parsingBuiltins && type.contains16BitInt())
-@@ -5499,7 +5762,11 @@ void TParseContext::arraySizeCheck(const TSourceLoc& loc, TIntermTyped* expr, TA
+@@ -5499,7 +5766,11 @@ void TParseContext::arraySizeCheck(const TSourceLoc& loc, TIntermTyped* expr, TA
              return;
          }
      } else {
@@ -1770,7 +1777,7 @@ index 99771e1..27953ec 100644
              error(loc, sizeType, "", "must be a constant integer expression");
              return;
          }
-@@ -5577,6 +5844,31 @@ void TParseContext::structArrayCheck(const TSourceLoc& /*loc*/, const TType& typ
+@@ -5577,6 +5848,31 @@ void TParseContext::structArrayCheck(const TSourceLoc& /*loc*/, const TType& typ
      }
  }
  
@@ -1802,7 +1809,7 @@ index 99771e1..27953ec 100644
  void TParseContext::arraySizesCheck(const TSourceLoc& loc, const TQualifier& qualifier, TArraySizes* arraySizes,
      const TIntermTyped* initializer, bool lastMember)
  {
-@@ -5743,7 +6035,19 @@ void TParseContext::declareArray(const TSourceLoc& loc, const TString& identifie
+@@ -5743,7 +6039,19 @@ void TParseContext::declareArray(const TSourceLoc& loc, const TString& identifie
  
      arrayLimitCheck(loc, identifier, type.getOuterArraySize());
  
@@ -1822,7 +1829,7 @@ index 99771e1..27953ec 100644
  
      if (isIoResizeArray(type))
          checkIoArraysConsistency(loc);
-@@ -5910,7 +6214,12 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+@@ -5910,7 +6218,12 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
      // Potentially redeclaring a built-in variable...
  
      if (ssoPre150 ||
@@ -1836,7 +1843,7 @@ index 99771e1..27953ec 100644
          (identifier == "gl_FragCoord"           && ((nonEsRedecls && version >= 140) || esRedecls)) ||
           identifier == "gl_ClipDistance"                                                            ||
           identifier == "gl_CullDistance"                                                            ||
-@@ -5941,6 +6250,20 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+@@ -5941,6 +6254,20 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
          if (! symbol)
              return nullptr;
  
@@ -1857,7 +1864,7 @@ index 99771e1..27953ec 100644
          // If it wasn't at a built-in level, then it's already been redeclared;
          // that is, this is a redeclaration of a redeclaration; reuse that initial
          // redeclaration.  Otherwise, make the new one.
-@@ -5990,12 +6313,24 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+@@ -5990,12 +6317,24 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
                  error(loc, "can only change layout qualification of", "redeclaration", symbol->getName().c_str());
              if (qualifier.storage != EvqVaryingIn)
                  error(loc, "cannot change input storage qualification of", "redeclaration", symbol->getName().c_str());
@@ -1884,7 +1891,7 @@ index 99771e1..27953ec 100644
              if (publicType.pixelCenterInteger)
                  intermediate.setPixelCenterInteger();
              if (publicType.originUpperLeft)
-@@ -6110,6 +6445,15 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
+@@ -6110,6 +6449,15 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
          return;
      }
  
@@ -1900,7 +1907,7 @@ index 99771e1..27953ec 100644
      // Fix XFB stuff up, it applies to the order of the redeclaration, not
      // the order of the original members.
      if (currentBlockQualifier.storage == EvqVaryingOut && globalOutputDefaults.hasXfbBuffer()) {
-@@ -6264,6 +6608,14 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
+@@ -6264,6 +6612,14 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
  
      symbolTable.insert(*block);
  
@@ -1915,7 +1922,7 @@ index 99771e1..27953ec 100644
      // Check for general layout qualifier errors
      layoutObjectCheck(loc, *block);
  
-@@ -6347,6 +6699,19 @@ void TParseContext::paramCheckFix(const TSourceLoc& loc, const TQualifier& quali
+@@ -6347,6 +6703,19 @@ void TParseContext::paramCheckFix(const TSourceLoc& loc, const TQualifier& quali
      paramCheckFixStorage(loc, qualifier.storage, type);
  }
  
@@ -1935,7 +1942,7 @@ index 99771e1..27953ec 100644
  void TParseContext::nestedBlockCheck(const TSourceLoc& loc, const bool allowedInnerStruct)
  {
      if ((!allowedInnerStruct && structNestingLevel > 0) ||
-@@ -6679,22 +7044,20 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6679,22 +7048,20 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == TQualifier::getLayoutPackingString(ElpPacked)) {
@@ -1968,7 +1975,7 @@ index 99771e1..27953ec 100644
          publicType.qualifier.layoutPacking = ElpShared;
          return;
      }
-@@ -6703,8 +7066,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6703,8 +7070,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == TQualifier::getLayoutPackingString(ElpStd430)) {
@@ -1979,7 +1986,7 @@ index 99771e1..27953ec 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "std430");
          publicType.qualifier.layoutPacking = ElpStd430;
          return;
-@@ -6913,7 +7276,11 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6913,7 +7280,11 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
              if (id == TQualifier::getLayoutDepthString(depth)) {
                  const char* feature = "depth layout qualifier";
                  requireProfile(loc, ECoreProfile | ECompatibilityProfile | EEsProfile, feature);
@@ -1992,7 +1999,7 @@ index 99771e1..27953ec 100644
                  profileRequires(loc, EEsProfile, 0, E_GL_EXT_conservative_depth, feature);
                  publicType.shaderQualifiers.layoutDepth = depth;
                  return;
-@@ -6930,7 +7297,7 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6930,7 +7301,7 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          for (TInterlockOrdering order = (TInterlockOrdering)(EioNone + 1); order < EioCount; order = (TInterlockOrdering)(order+1)) {
              if (id == TQualifier::getInterlockOrderingString(order)) {
                  requireProfile(loc, ECoreProfile | ECompatibilityProfile, "fragment shader interlock layout qualifier");
@@ -2001,7 +2008,7 @@ index 99771e1..27953ec 100644
                  requireExtensions(loc, 1, &E_GL_ARB_fragment_shader_interlock, TQualifier::getInterlockOrderingString(order));
                  if (order == EioShadingRateInterlockOrdered || order == EioShadingRateInterlockUnordered)
                      requireExtensions(loc, 1, &E_GL_NV_shading_rate_image, TQualifier::getInterlockOrderingString(order));
-@@ -7063,8 +7430,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7063,8 +7434,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
      if (constUnion) {
          value = constUnion->getConstArray()[0].getIConst();
          if (! constUnion->isLiteral()) {
@@ -2012,7 +2019,7 @@ index 99771e1..27953ec 100644
          }
      } else {
          // grammar should have give out the error message
-@@ -7098,8 +7465,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7098,8 +7469,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
      } else if (id == "align") {
          const char* feature = "uniform buffer-member align";
          if (spvVersion.spv == 0) {
@@ -2023,7 +2030,7 @@ index 99771e1..27953ec 100644
          }
          // "The specified alignment must be a power of 2, or a compile-time error results."
          if (! IsPow2(value))
-@@ -7114,9 +7481,25 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7114,9 +7485,25 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          const char* exts[2] = { E_GL_ARB_separate_shader_objects, E_GL_ARB_explicit_attrib_location };
          // GL_ARB_explicit_uniform_location requires 330 or GL_ARB_explicit_attrib_location we do not need to add it here
          profileRequires(loc, ~EEsProfile, 330, 2, exts, "location");
@@ -2052,7 +2059,7 @@ index 99771e1..27953ec 100644
              publicType.qualifier.layoutLocation = value;
          if (nonLiteral)
              error(loc, "needs a literal integer", "location", "");
-@@ -7157,8 +7540,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7157,8 +7544,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == "component") {
@@ -2063,7 +2070,7 @@ index 99771e1..27953ec 100644
          if ((unsigned)value >= TQualifier::layoutComponentEnd)
              error(loc, "component is too large", id.c_str(), "");
          else
-@@ -7175,8 +7558,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7175,8 +7562,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          intermediate.setXfbMode();
          const char* feature = "transform feedback qualifier";
          requireStage(loc, (EShLanguageMask)(EShLangVertexMask | EShLangGeometryMask | EShLangTessControlMask | EShLangTessEvaluationMask), feature);
@@ -2074,7 +2081,7 @@ index 99771e1..27953ec 100644
          if (id == "xfb_buffer") {
              // "It is a compile-time error to specify an *xfb_buffer* that is greater than
              // the implementation-dependent constant gl_MaxTransformFeedbackBuffers."
-@@ -7340,9 +7723,9 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7340,9 +7727,9 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
  
      case EShLangFragment:
          if (id == "index") {
@@ -2086,7 +2093,7 @@ index 99771e1..27953ec 100644
              profileRequires(loc, EEsProfile ,310, E_GL_EXT_blend_func_extended, "index layout qualifier on fragment output");
              // "It is also a compile-time error if a fragment shader sets a layout index to less than 0 or greater than 1."
              if (value < 0 || value > 1) {
-@@ -7515,6 +7898,8 @@ void TParseContext::mergeObjectLayoutQualifiers(TQualifier& dst, const TQualifie
+@@ -7515,6 +7902,8 @@ void TParseContext::mergeObjectLayoutQualifiers(TQualifier& dst, const TQualifie
              dst.layoutLocation = src.layoutLocation;
          if (src.hasOffset())
              dst.layoutOffset = src.layoutOffset;
@@ -2095,7 +2102,7 @@ index 99771e1..27953ec 100644
          if (src.hasSet())
              dst.layoutSet = src.layoutSet;
          if (src.layoutBinding != TQualifier::layoutBindingEnd)
-@@ -7579,6 +7964,77 @@ void TParseContext::mergeObjectLayoutQualifiers(TQualifier& dst, const TQualifie
+@@ -7579,6 +7968,77 @@ void TParseContext::mergeObjectLayoutQualifiers(TQualifier& dst, const TQualifie
      }
  }
  
@@ -2173,7 +2180,7 @@ index 99771e1..27953ec 100644
  // Do error layout error checking given a full variable/block declaration.
  void TParseContext::layoutObjectCheck(const TSourceLoc& loc, const TSymbol& symbol)
  {
-@@ -7587,6 +8043,8 @@ void TParseContext::layoutObjectCheck(const TSourceLoc& loc, const TSymbol& symb
+@@ -7587,6 +8047,8 @@ void TParseContext::layoutObjectCheck(const TSourceLoc& loc, const TSymbol& symb
  
      // first, cross check WRT to just the type
      layoutTypeCheck(loc, type);
@@ -2182,7 +2189,7 @@ index 99771e1..27953ec 100644
  
      // now, any remaining error checking based on the object itself
  
-@@ -7721,8 +8179,16 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7721,8 +8183,16 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
          switch (qualifier.storage) {
          case EvqVaryingIn:
          case EvqVaryingOut:
@@ -2201,7 +2208,7 @@ index 99771e1..27953ec 100644
              if (type.getQualifier().isTaskMemory())
                  error(loc, "cannot apply to taskNV in/out blocks", "location", "");
              break;
-@@ -7813,10 +8279,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7813,10 +8283,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
                      }
                  }
              }
@@ -2241,7 +2248,7 @@ index 99771e1..27953ec 100644
              if (qualifier.layoutBinding >= (unsigned int)resources.maxAtomicCounterBindings) {
                  error(loc, "atomic_uint binding is too large; see gl_MaxAtomicCounterBindings", "binding", "");
                  return;
-@@ -8173,6 +8665,20 @@ void TParseContext::checkNoShaderLayouts(const TSourceLoc& loc, const TShaderQua
+@@ -8173,6 +8669,20 @@ void TParseContext::checkNoShaderLayouts(const TSourceLoc& loc, const TShaderQua
          error(loc, message, "shading_rate_zQCOM", "");
  }
  
@@ -2262,7 +2269,7 @@ index 99771e1..27953ec 100644
  // Correct and/or advance an object's offset layout qualifier.
  void TParseContext::fixOffset(const TSourceLoc& loc, TSymbol& symbol)
  {
-@@ -8268,7 +8774,8 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
+@@ -8268,7 +8778,8 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
      else if (version < 400) {
          bool needfindFunction400 = extensionTurnedOn(E_GL_ARB_gpu_shader_fp64)
                                    || extensionTurnedOn(E_GL_ARB_gpu_shader5)
@@ -2272,7 +2279,7 @@ index 99771e1..27953ec 100644
          function = needfindFunction400 ? findFunction400(loc, call, builtIn) : findFunction120(loc, call, builtIn);
      }
      else if (explicitTypesEnabled)
-@@ -8652,7 +9159,12 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
+@@ -8652,7 +9163,12 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
          realFunc.addParameter(TParameter().copyParam(tmpP));
          arguments = intermediate.growAggregate(arguments, intermediate.addConstantUnion(1, loc, true));
  
@@ -2285,7 +2292,7 @@ index 99771e1..27953ec 100644
      } else if (function->getName() == "atomicCounterDecrement") {
          // change atomicCounterDecrement into an atomicAdd with -1
          // and subtract 1 from result, to return post-decrement value
-@@ -8669,7 +9181,11 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
+@@ -8669,7 +9185,11 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
          realFunc.addParameter(TParameter().copyParam(tmpP));
          arguments = intermediate.growAggregate(arguments, intermediate.addConstantUnion(-1, loc, true));
  
@@ -2297,7 +2304,185 @@ index 99771e1..27953ec 100644
  
          // post decrement, so that it matches AtomicCounterDecrement semantics
          if (result) {
-@@ -8818,6 +9334,43 @@ bool TParseContext::vkRelaxedRemapUniformVariable(const TSourceLoc& loc, TString
+@@ -8685,6 +9205,177 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
+     return result;
+ }
+ 
++//
++// [appgl-local] Atomic counters passed to function parameters under the relaxed rules.
++//
++// The relaxed rules make every atomic counter a member of a buffer block (vkRelaxedRemapUniformVariable): a counter
++// declared `uniform atomic_uint y` is read as a uint member of that block, and the counter functions take such a
++// member (Initialize.cpp declares them on 'volatile coherent nontemporal uint'). A function parameter of type
++// atomic_uint has no member of its own: it is an opaque handle to the counter the caller passes, and opaque
++// variables "can be passed as in parameters with matching types" (GLSL 4.60 section 4.1.7). Its counter is known
++// only at the call, so the link resolves the parameter (TIntermediate::resolveAtomicCounterParameters); the parser
++// keeps both sides of such a call within the GLSL rules:
++//  - a counter function called on a counter parameter, or on an element of one, is called on a stand-in for the
++//    member the caller will pass, and so takes the form it takes on a declared counter;
++//  - a user function called with a declared counter resolves against an overload that takes atomic_uint at that
++//    position.
++//
++
++// A declared counter as the relaxed rules give it: a member of an atomic counter buffer block, or an element of one
++// (an element's own type is a temporary; the member it selects from is the block's).
++bool TParseContext::vkRelaxedIsRemappedCounter(const TIntermTyped* node) const
++{
++    if (node == nullptr || node->getBasicType() != EbtUint)
++        return false;
++    while (const TIntermBinary* binary = node->getAsBinaryNode()) {
++        if (binary->getOp() == EOpIndexDirect || binary->getOp() == EOpIndexIndirect) {
++            node = binary->getLeft();
++            continue;
++        }
++        if (binary->getOp() != EOpIndexDirectStruct)
++            return false;
++        const TIntermSymbol* block = binary->getLeft()->getAsSymbolNode();
++        if (block == nullptr)
++            return false;
++        for (const auto& counterBuffer : atomicCounterBuffers) {
++            if (counterBuffer.second != nullptr && counterBuffer.second->getUniqueId() == block->getId())
++                return true;
++        }
++        return false;
++    }
++    return false;
++}
++
++// The stand-in for the counter a parameter receives: element 0 of a one-element array of the counter member's type
++// (with the parameter's own array dimensions inside), carrying the parameter's symbol id so that the link finds it.
++// An element of a counter array parameter keeps its subscripts on the stand-in. Returns nullptr for a counter that
++// is not a parameter's.
++TIntermTyped* TParseContext::vkRelaxedCounterParameterView(const TSourceLoc& loc, TIntermTyped* counter)
++{
++    if (TIntermBinary* binary = counter->getAsBinaryNode()) {
++        if (binary->getOp() != EOpIndexDirect && binary->getOp() != EOpIndexIndirect)
++            return nullptr;
++        TIntermTyped* base = vkRelaxedCounterParameterView(loc, binary->getLeft());
++        if (base == nullptr)
++            return nullptr;
++        TIntermTyped* element = intermediate.addIndex(binary->getOp(), base, binary->getRight(), binary->getLoc());
++        element->setType(TType(base->getType(), 0));
++        return element;
++    }
++    TIntermSymbol* parameter = counter->getAsSymbolNode();
++    if (parameter == nullptr || parameter->getBasicType() != EbtAtomicUint || ! parameter->getQualifier().isParamInput())
++        return nullptr;
++    TType holderType(EbtUint, EvqBuffer);
++    holderType.getQualifier().volatil = true;
++    holderType.getQualifier().coherent = true;
++    holderType.getQualifier().precision = parameter->getQualifier().precision;
++    TArraySizes* sizes = new TArraySizes;
++    sizes->addInnerSize(1);
++    if (parameter->getType().isArray())
++        sizes->addInnerSizes(*parameter->getType().getArraySizes());
++    holderType.transferArraySizes(sizes);
++    // A name no declaration can have: merging several units looks linkable symbols up by name.
++    TIntermSymbol* holder = new TIntermSymbol(parameter->getId(), parameter->getName() + "@counter",
++                                              intermediate.getStage(), holderType);
++    holder->setLoc(loc);
++    TIntermTyped* view = intermediate.addIndex(EOpIndexDirect, holder, intermediate.addConstantUnion(0, loc), loc);
++    view->setType(TType(holderType, 0));
++    return view;
++}
++
++// Rebuilds a call as described above. A counter function whose first argument is a counter parameter (or an element
++// of one) takes the parameter's stand-in there, and vkRelaxedRemapFunctionCall then remaps it as it remaps the call
++// on a declared counter. A user function called with declared counters takes atomic_uint at their positions when an
++// overload of that name declared in the shader takes atomic_uint, with the same array dimensions, at every one of
++// them. Any other call is returned unchanged.
++TFunction* TParseContext::vkRelaxedCounterArgumentCall(const TSourceLoc& loc, TFunction* function, TIntermNode*& arguments)
++{
++    if (function == nullptr || arguments == nullptr || function->getBuiltInOp() != EOpNull ||
++        function->getParamCount() == 0)
++        return function;
++    const int count = function->getParamCount();
++    TIntermAggregate* aggregate = count > 1 ? arguments->getAsAggregate() : nullptr;
++    if (count > 1 && (aggregate == nullptr || (int)aggregate->getSequence().size() != count))
++        return function;
++    const auto argumentAt = [&](int i) -> TIntermTyped* {
++        return count == 1 ? arguments->getAsTyped() : aggregate->getSequence()[i]->getAsTyped();
++    };
++    const auto rebuild = [&](const std::map<int, const TType*>& types) -> TFunction* {
++        TFunction* call = new TFunction(&function->getName(), function->getType(), function->getBuiltInOp());
++        for (int i = 0; i < count; ++i) {
++            TParameter param;
++            param.copyParam((*function)[i]);
++            const auto type = types.find(i);
++            if (type != types.end()) {
++                param.type = new TType;
++                param.type->shallowCopy(*type->second);
++            }
++            call->addParameter(param);
++        }
++        return call;
++    };
++
++    static const char* const counterFunctions[] = {
++        "atomicCounterIncrement", "atomicCounterDecrement", "atomicCounter",
++        "atomicCounterAdd", "atomicCounterSubtract", "atomicCounterMin", "atomicCounterMax", "atomicCounterAnd",
++        "atomicCounterOr", "atomicCounterXor", "atomicCounterExchange", "atomicCounterCompSwap",
++        "atomicCounterAddARB", "atomicCounterSubtractARB", "atomicCounterMinARB", "atomicCounterMaxARB",
++        "atomicCounterAndARB", "atomicCounterOrARB", "atomicCounterXorARB", "atomicCounterExchangeARB",
++        "atomicCounterCompSwapARB",
++    };
++    bool counterFunction = false;
++    if (function->getName().compare(0, 13, "atomicCounter") == 0) {
++        for (const char* name : counterFunctions)
++            counterFunction = counterFunction || function->getName() == name;
++    }
++    if (counterFunction) {
++        TIntermTyped* counter = argumentAt(0);
++        if (counter == nullptr || counter->getBasicType() != EbtAtomicUint)
++            return function;
++        TIntermTyped* view = vkRelaxedCounterParameterView(loc, counter);
++        if (view == nullptr)
++            return function;
++        if (count == 1)
++            arguments = view;
++        else
++            aggregate->getSequence()[0] = view;
++        return rebuild({ { 0, &view->getType() } });
++    }
++
++    std::map<int, const TType*> counters;
++    for (int i = 0; i < count; ++i) {
++        const TIntermTyped* argument = argumentAt(i);
++        if (! vkRelaxedIsRemappedCounter(argument))
++            continue;
++        TType* type = new TType(EbtAtomicUint, EvqIn);
++        if (argument->getType().isArray())
++            type->copyArraySizes(*argument->getType().getArraySizes());
++        counters[i] = type;
++    }
++    if (counters.empty())
++        return function;
++    TFunction* call = rebuild(counters);
++    TVector<const TFunction*> candidates;
++    bool builtIn = false;
++    symbolTable.findFunctionNameList(call->getMangledName(), candidates, builtIn);
++    if (builtIn)
++        return function;
++    for (const TFunction* candidate : candidates) {
++        if (candidate->getParamCount() != count)
++            continue;
++        bool takesCounters = true;
++        for (const auto& counter : counters) {
++            const TType& formal = *(*candidate)[counter.first].type;
++            takesCounters = takesCounters && formal.getBasicType() == EbtAtomicUint &&
++                            formal.isArray() == counter.second->isArray() &&
++                            (! formal.isArray() || *formal.getArraySizes() == *counter.second->getArraySizes());
++        }
++        if (takesCounters)
++            return call;
++    }
++    return function;
++}
++
+ // When a declaration includes a type, but not a variable name, it can be used
+ // to establish defaults.
+ void TParseContext::declareTypeDefaults(const TSourceLoc& loc, const TPublicType& publicType)
+@@ -8818,6 +9509,43 @@ bool TParseContext::vkRelaxedRemapUniformVariable(const TSourceLoc& loc, TString
      }
  
      if (initializer) {
@@ -2341,7 +2526,7 @@ index 99771e1..27953ec 100644
          warn(loc, "Ignoring initializer for uniform", identifier.c_str(), "");
          initializer = nullptr;
      }
-@@ -8948,14 +9501,56 @@ static void ForEachOpaque(const TType& type, const TString& path, Function callb
+@@ -8948,14 +9676,56 @@ static void ForEachOpaque(const TType& type, const TString& path, Function callb
      recursion(type, path, false, recursion);
  }
  
@@ -2400,7 +2585,7 @@ index 99771e1..27953ec 100644
                        TArraySizes arraySizes = {};
                        if (type.getArraySizes()) arraySizes = *type.getArraySizes();
                        TTypeParameters typeParameters = {};
-@@ -8979,11 +9574,148 @@ void TParseContext::vkRelaxedRemapUniformMembers(const TSourceLoc& loc, const TP
+@@ -8979,11 +9749,148 @@ void TParseContext::vkRelaxedRemapUniformMembers(const TSourceLoc& loc, const TP
                        memberType.qualifier.storage = publicType.qualifier.storage;
                        memberType.shaderQualifiers = publicType.shaderQualifiers;
  
@@ -2550,7 +2735,7 @@ index 99771e1..27953ec 100644
  void TParseContext::vkRelaxedRemapFunctionParameter(TFunction* function, TParameter& param, std::vector<int>* newParams)
  {
      function->addParameter(param);
-@@ -9062,6 +9794,40 @@ struct AccessChainTraverser : public TIntermTraverser {
+@@ -9062,6 +9969,43 @@ struct AccessChainTraverser : public TIntermTraverser {
  
  TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc, TFunction* function, TIntermTyped* intermTyped)
  {
@@ -2570,7 +2755,9 @@ index 99771e1..27953ec 100644
 +        // (`t[1]` in `vec4 f(in sampler2D t[2])`, a constant or a computed subscript) is a real access chain into
 +        // that parameter: it is passed as written. The member paths below are spelled with their subscripts and
 +        // looked up by name; such a spelling names no symbol here, and the fallback would declare a new unbound
-+        // opaque variable in its place, so every element would read one texture unit.
++        // opaque variable in its place, so every element would read one texture unit. An element of an atomic
++        // counter array parameter (`c[1]` in `void f(atomic_uint c[2])`) is passed as written for the same reason:
++        // the link gives it the counter the caller passed (TIntermediate::resolveAtomicCounterParameters).
 +        TIntermTyped* chainRoot = intermTyped;
 +        while (TIntermBinary* binary = chainRoot->getAsBinaryNode()) {
 +            if (binary->getOp() != EOpIndexDirect && binary->getOp() != EOpIndexIndirect)
@@ -2578,7 +2765,8 @@ index 99771e1..27953ec 100644
 +            chainRoot = binary->getLeft();
 +        }
 +        const TIntermSymbol* rootSymbol = chainRoot->getAsSymbolNode();
-+        if (chainRoot != intermTyped && rootSymbol != nullptr && rootSymbol->getBasicType() == EbtSampler &&
++        if (chainRoot != intermTyped && rootSymbol != nullptr &&
++            (rootSymbol->getBasicType() == EbtSampler || rootSymbol->getBasicType() == EbtAtomicUint) &&
 +            rootSymbol->getType().isArray() &&
 +            (rootSymbol->getQualifier().storage == EvqIn || rootSymbol->getQualifier().storage == EvqConstReadOnly)) {
 +            TParameter param = { 0, new TType, {} };
@@ -2591,7 +2779,7 @@ index 99771e1..27953ec 100644
      AccessChainTraverser accessChainTraverser{};
      intermTyped->traverse(&accessChainTraverser);
  
-@@ -9084,10 +9850,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9084,10 +10028,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
      {
          TIntermNode* remappedArgument = intermTyped;
          {
@@ -2605,7 +2793,7 @@ index 99771e1..27953ec 100644
              else
              {
                  TVariable* variable = new TVariable(param.name, *param.type);
-@@ -9116,10 +9884,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9116,10 +10062,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
          for (int paramIndex : newParams)
          {
              TParameter& newParam = function->operator[](paramIndex);
@@ -2619,7 +2807,7 @@ index 99771e1..27953ec 100644
              else
              {
                  TVariable* variable = new TVariable(newParam.name, *newParam.type);
-@@ -9133,12 +9903,27 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9133,12 +10081,27 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
      }
  }
  
@@ -2648,7 +2836,7 @@ index 99771e1..27953ec 100644
      AccessChainTraverser traverser{};
      base.traverse(&traverser);
      if (!traverser.path.empty())
-@@ -9464,6 +10249,153 @@ TVariable* TParseContext::declareNonArray(const TSourceLoc& loc, const TString&
+@@ -9464,6 +10427,153 @@ TVariable* TParseContext::declareNonArray(const TSourceLoc& loc, const TString&
      return nullptr;
  }
  
@@ -2802,7 +2990,7 @@ index 99771e1..27953ec 100644
  //
  // Handle all types of initializers from the grammar.
  //
-@@ -9537,8 +10469,17 @@ TIntermNode* TParseContext::executeInitializer(const TSourceLoc& loc, TIntermTyp
+@@ -9537,8 +10647,17 @@ TIntermNode* TParseContext::executeInitializer(const TSourceLoc& loc, TIntermTyp
      }
  
      // Fix outer arrayness if variable is unsized, getting size from the initializer
@@ -2821,7 +3009,7 @@ index 99771e1..27953ec 100644
  
      // Inner arrayness can also get set by an initializer
      if (initializer->getType().isArrayOfArrays() && variable->getType().isArrayOfArrays() &&
-@@ -9553,6 +10494,17 @@ TIntermNode* TParseContext::executeInitializer(const TSourceLoc& loc, TIntermTyp
+@@ -9553,6 +10672,17 @@ TIntermNode* TParseContext::executeInitializer(const TSourceLoc& loc, TIntermTyp
          }
      }
  
@@ -2839,7 +3027,7 @@ index 99771e1..27953ec 100644
      // Uniforms require a compile-time constant initializer
      if (qualifier == EvqUniform && ! initializer->getType().getQualifier().isFrontEndConstant()) {
          error(loc, "uniform initializers must be constant", "=", "'%s'",
-@@ -9705,6 +10657,25 @@ TIntermTyped* TParseContext::convertInitializerList(const TSourceLoc& loc, const
+@@ -9705,6 +10835,25 @@ TIntermTyped* TParseContext::convertInitializerList(const TSourceLoc& loc, const
              initList->getSequence()[i] = convertInitializerList(loc, vectorType, initList->getSequence()[i]->getAsTyped());
              if (initList->getSequence()[i] == nullptr)
                  return nullptr;
@@ -2865,7 +3053,7 @@ index 99771e1..27953ec 100644
          }
      } else if (type.isVector()) {
          if (type.getVectorSize() != (int)initList->getSequence().size()) {
-@@ -10397,6 +11368,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10397,6 +11546,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
      blockQualifierCheck(loc, currentBlockQualifier, instanceName != nullptr);
      if (arraySizes != nullptr) {
          arraySizesCheck(loc, currentBlockQualifier, arraySizes, nullptr, false);
@@ -2878,7 +3066,7 @@ index 99771e1..27953ec 100644
          arrayOfArrayVersionCheck(loc, arraySizes);
          if (arraySizes->getNumDims() > 1)
              requireProfile(loc, ~EEsProfile, "array-of-array of block");
-@@ -10409,8 +11386,39 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10409,8 +11564,39 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          const TSourceLoc& memberLoc = typeList[member].loc;
          if (memberQualifier.storage != EvqTemporary && memberQualifier.storage != EvqGlobal && memberQualifier.storage != currentBlockQualifier.storage)
              error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
@@ -2918,7 +3106,7 @@ index 99771e1..27953ec 100644
          inheritMemoryQualifiers(currentBlockQualifier, memberQualifier);
          if (currentBlockQualifier.perPrimitiveNV)
              memberQualifier.perPrimitiveNV = currentBlockQualifier.perPrimitiveNV;
-@@ -10426,6 +11434,15 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10426,6 +11612,15 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              error(memberLoc, "member cannot have a spirv_decorate_id qualifier", memberType.getFieldName().c_str(), "");
          if ((currentBlockQualifier.storage == EvqUniform || currentBlockQualifier.storage == EvqBuffer) && (memberQualifier.isInterpolation() || memberQualifier.isAuxiliary()))
              error(memberLoc, "member of uniform or buffer block cannot have an auxiliary or interpolation qualifier", memberType.getFieldName().c_str(), "");
@@ -2934,7 +3122,7 @@ index 99771e1..27953ec 100644
          if (memberType.isArray())
              arraySizesCheck(memberLoc, currentBlockQualifier, memberType.getArraySizes(), nullptr, member == typeList.size() - 1);
          if (memberQualifier.hasOffset()) {
-@@ -10527,8 +11544,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10527,8 +11722,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              switch (currentBlockQualifier.storage) {
              case EvqVaryingIn:
              case EvqVaryingOut:
@@ -2945,7 +3133,7 @@ index 99771e1..27953ec 100644
                  profileRequires(memberLoc, EEsProfile, 320, Num_AEP_shader_io_blocks, AEP_shader_io_blocks, feature);
                  memberWithLocation = true;
                  break;
-@@ -10557,6 +11574,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10557,6 +11752,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          memberQualifier = newMemberQualification;
      }
  
@@ -2968,7 +3156,7 @@ index 99771e1..27953ec 100644
      layoutMemberLocationArrayCheck(loc, memberWithLocation, arraySizes);
  
      // Ensure that the block has an XfbBuffer assigned. This is needed
-@@ -10571,12 +11604,35 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10571,12 +11782,35 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
  
      // Process the members
      fixBlockLocations(loc, currentBlockQualifier, typeList, memberWithLocation, memberWithoutLocation);
@@ -3005,7 +3193,7 @@ index 99771e1..27953ec 100644
  
      if (memberWithPerViewQualifier) {
          for (unsigned int member = 0; member < typeList.size(); ++member) {
-@@ -10640,6 +11696,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10640,6 +11874,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          TVariable* blockNameVar = new TVariable(blockName, blockNameType);
          if (! symbolTable.insert(*blockNameVar)) {
              TSymbol* existingName = symbolTable.find(*blockName);
@@ -3018,7 +3206,7 @@ index 99771e1..27953ec 100644
              if (existingName->getType().getBasicType() == EbtBlock) {
                  if (existingName->getType().getQualifier().storage == blockType.getQualifier().storage) {
                      error(loc, "Cannot reuse block name within the same interface:", blockName->c_str(), blockType.getStorageQualifierString());
-@@ -10721,8 +11783,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
+@@ -10721,8 +11961,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
              requireExtensions(loc, 1, &E_GL_EXT_scalar_block_layout, "std430 requires the buffer storage qualifier");
          break;
      case EvqBuffer:
@@ -3029,7 +3217,7 @@ index 99771e1..27953ec 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "buffer block");
          break;
      case EvqVaryingIn:
-@@ -10953,7 +12015,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
+@@ -10953,7 +12193,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
  
              // GLSL: "It is a compile-time error to specify an offset that is smaller than the offset of the previous
              // member in the block or that lies within the previous member of the block"
@@ -3040,7 +3228,7 @@ index 99771e1..27953ec 100644
                  if (memberQualifier.layoutOffset < offset)
                      error(memberLoc, "cannot lie in previous members", "offset", "");
  
-@@ -11084,7 +12148,9 @@ void TParseContext::fixBlockUniformLayoutPacking(TQualifier& qualifier, TTypeLis
+@@ -11084,7 +12326,9 @@ void TParseContext::fixBlockUniformLayoutPacking(TQualifier& qualifier, TTypeLis
  // For an identifier that is already declared, add more qualification to it.
  void TParseContext::addQualifierToExisting(const TSourceLoc& loc, TQualifier qualifier, const TString& identifier)
  {
@@ -3051,7 +3239,7 @@ index 99771e1..27953ec 100644
  
      // A forward declaration of a block reference looks to the grammar like adding
      // a qualifier to an existing symbol. Detect this and create the block reference
-@@ -11140,6 +12206,14 @@ void TParseContext::addQualifierToExisting(const TSourceLoc& loc, TQualifier qua
+@@ -11140,6 +12384,14 @@ void TParseContext::addQualifierToExisting(const TSourceLoc& loc, TQualifier qua
          symbol->getWritableType().getQualifier().invariant = true;
          invariantCheck(loc, symbol->getType().getQualifier());
      } else if (qualifier.isNoContraction()) {
@@ -3066,7 +3254,7 @@ index 99771e1..27953ec 100644
          if (intermediate.inIoAccessed(identifier))
              error(loc, "cannot change qualification after use", "precise", "");
          symbol->getWritableType().getQualifier().setNoContraction();
-@@ -11165,8 +12239,14 @@ void TParseContext::invariantCheck(const TSourceLoc& loc, const TQualifier& qual
+@@ -11165,8 +12417,14 @@ void TParseContext::invariantCheck(const TSourceLoc& loc, const TQualifier& qual
  
      bool pipeOut = qualifier.isPipeOutput();
      bool pipeIn = qualifier.isPipeInput();
@@ -3082,7 +3270,7 @@ index 99771e1..27953ec 100644
              error(loc, "can only apply to an output", "invariant", "");
      } else {
          if ((language == EShLangVertex && pipeIn) || (! pipeOut && ! pipeIn))
-@@ -11271,6 +12351,15 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+@@ -11271,6 +12529,15 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
          else
              error(loc, "can only apply to 'in'", "point_mode", "");
      }
@@ -3098,7 +3286,7 @@ index 99771e1..27953ec 100644
  
      for (int i = 0; i < 3; ++i) {
          if (publicType.shaderQualifiers.localSizeNotDefault[i]) {
-@@ -11634,6 +12723,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
+@@ -11634,6 +12901,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
      return switchNode;
  }
  
@@ -3130,7 +3318,7 @@ index 99771e1..27953ec 100644
  // When a struct used in block, and has it's own layout packing, layout matrix,
  // record the origin structure of a struct to map, and Record the structure copy to the copy table,
 diff --git a/glslang/MachineIndependent/ParseHelper.h b/glslang/MachineIndependent/ParseHelper.h
-index d1d322b..9a76ab5 100644
+index d1d322b..b36e0b8 100644
 --- a/glslang/MachineIndependent/ParseHelper.h
 +++ b/glslang/MachineIndependent/ParseHelper.h
 @@ -194,6 +194,9 @@ public:
@@ -3151,7 +3339,7 @@ index d1d322b..9a76ab5 100644
      TIntermTyped* handleDotDereference(const TSourceLoc&, TIntermTyped* base, const TString& field);
      TIntermTyped* handleDotSwizzle(const TSourceLoc&, TIntermTyped* base, const TString& field);
      TIntermTyped* handleTypeCast(const TSourceLoc&, TType *castType, TIntermTyped *base);
-@@ -366,6 +370,12 @@ public:
+@@ -366,13 +370,33 @@ public:
      void checkPrecisionQualifier(const TSourceLoc&, TPrecisionQualifier);
      void memorySemanticsCheck(const TSourceLoc&, const TFunction&, const TIntermOperator& callNode);
  
@@ -3162,9 +3350,13 @@ index d1d322b..9a76ab5 100644
 +    TSet<const TIntermTyped*> vkRelaxedAtomicCounterValues;  // what atomicCounter() returned: values, not counters
 +    bool vkRelaxedAtomicCounterCall = false;                 // inside the atomic call a counter function becomes
      TIntermTyped* vkRelaxedRemapFunctionCall(const TSourceLoc&, TFunction*, TIntermNode*);
++    // [appgl-local] an atomic counter passed to a function parameter of type atomic_uint
++    TFunction* vkRelaxedCounterArgumentCall(const TSourceLoc&, TFunction*, TIntermNode*& arguments);
++    TIntermTyped* vkRelaxedCounterParameterView(const TSourceLoc&, TIntermTyped* counter);
++    bool vkRelaxedIsRemappedCounter(const TIntermTyped*) const;
      // returns true if the variable was remapped to something else
      bool vkRelaxedRemapUniformVariable(const TSourceLoc&, TString&, const TPublicType&, TArraySizes*, TIntermTyped*, TType&);
-@@ -373,6 +383,16 @@ public:
+     void vkRelaxedRemapUniformMembers(const TSourceLoc&, const TPublicType&, const TType&, const TString&);
      void vkRelaxedRemapFunctionParameter(TFunction*, TParameter&, std::vector<int>* newParams = nullptr);
      TIntermNode* vkRelaxedRemapFunctionArgument(const TSourceLoc&, TFunction*, TIntermTyped*);
      TIntermTyped* vkRelaxedRemapDotDereference(const TSourceLoc&, TIntermTyped&, const TType&, const TString&);
@@ -3181,7 +3373,7 @@ index d1d322b..9a76ab5 100644
  
      void assignError(const TSourceLoc&, const char* op, TString left, TString right);
      void unaryOpError(const TSourceLoc&, const char* op, TString operand);
-@@ -391,6 +411,7 @@ public:
+@@ -391,6 +415,7 @@ public:
      bool arrayError(const TSourceLoc&, const TType&);
      void arraySizeRequiredCheck(const TSourceLoc&, const TArraySizes&);
      void structArrayCheck(const TSourceLoc&, const TType& structure);
@@ -3189,7 +3381,7 @@ index d1d322b..9a76ab5 100644
      void arraySizesCheck(const TSourceLoc&, const TQualifier&, TArraySizes*, const TIntermTyped* initializer, bool lastMember);
      void arrayOfArrayVersionCheck(const TSourceLoc&, const TArraySizes*);
      bool voidErrorCheck(const TSourceLoc&, const TString&, TBasicType);
-@@ -417,6 +438,7 @@ public:
+@@ -417,6 +442,7 @@ public:
      void redeclareBuiltinBlock(const TSourceLoc&, TTypeList& typeList, const TString& blockName, const TString* instanceName, TArraySizes* arraySizes);
      void paramCheckFixStorage(const TSourceLoc&, const TStorageQualifier&, TType& type);
      void paramCheckFix(const TSourceLoc&, const TQualifier&, TType& type);
@@ -3197,7 +3389,7 @@ index d1d322b..9a76ab5 100644
      void nestedBlockCheck(const TSourceLoc&, const bool allowedInnerStruct = false);
      void nestedStructCheck(const TSourceLoc&);
      void arrayObjectCheck(const TSourceLoc&, const TType&, const char* op);
-@@ -437,10 +459,18 @@ public:
+@@ -437,10 +463,18 @@ public:
      void setLayoutQualifier(const TSourceLoc&, TPublicType&, TString&, const TIntermTyped*);
      void mergeObjectLayoutQualifiers(TQualifier& dest, const TQualifier& src, bool inheritOnly);
      void layoutObjectCheck(const TSourceLoc&, const TSymbol&);
@@ -3216,7 +3408,7 @@ index d1d322b..9a76ab5 100644
      void fixOffset(const TSourceLoc&, TSymbol&);
  
      const TFunction* findFunction(const TSourceLoc& loc, const TFunction& call, bool& builtIn);
-@@ -475,6 +505,8 @@ public:
+@@ -475,6 +509,8 @@ public:
      void updateBindlessQualifier(TType& memberType);
      void wrapupSwitchSubsequence(TIntermAggregate* statements, TIntermNode* branchNode);
      TIntermNode* addSwitch(const TSourceLoc&, TIntermTyped* expression, TIntermAggregate* body);
@@ -3225,7 +3417,7 @@ index d1d322b..9a76ab5 100644
      const TTypeList* recordStructCopy(TStructRecord&, const TType*, const TType*);
      TLayoutFormat mapLegacyLayoutFormat(TLayoutFormat legacyLayoutFormat, TBasicType imageType);
  
-@@ -515,6 +547,7 @@ protected:
+@@ -515,6 +551,7 @@ protected:
      void checkRuntimeSizable(const TSourceLoc&, const TIntermTyped&);
      bool isRuntimeLength(const TIntermTyped&) const;
      TIntermNode* executeInitializer(const TSourceLoc&, TIntermTyped* initializer, TVariable* variable);
@@ -3233,7 +3425,7 @@ index d1d322b..9a76ab5 100644
      TIntermTyped* convertInitializerList(const TSourceLoc&, const TType&, TIntermTyped* initializer);
      void finish() override;
      void handleCoopMat2FunctionCall(const TSourceLoc& loc, const TFunction* fnCandidate, TIntermTyped* result, TIntermNode* arguments);
-@@ -581,6 +614,8 @@ protected:
+@@ -581,6 +618,8 @@ protected:
      TQualifier globalInputDefaults;
      TQualifier globalOutputDefaults;
      TQualifier globalSharedDefaults;
@@ -3242,7 +3434,7 @@ index d1d322b..9a76ab5 100644
      TString currentCaller;        // name of last function body entered (not valid when at global scope)
      int* atomicUintOffsets;       // to become an array of the right size to hold an offset per binding point
      bool anyIndexLimits;
-@@ -622,6 +657,11 @@ protected:
+@@ -622,6 +661,11 @@ protected:
      //    array-sizing declarations
      //
      TVector<TSymbol*> ioArraySymbolResizeList;
@@ -3750,7 +3942,7 @@ index 8b56f4d..2a162f1 100644
      }
  #line 12457 "MachineIndependent/glslang_tab.cpp"
 diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
-index 0879fa7..dc427c1 100644
+index 0879fa7..c662375 100644
 --- a/glslang/MachineIndependent/linkValidate.cpp
 +++ b/glslang/MachineIndependent/linkValidate.cpp
 @@ -97,6 +97,7 @@ void TIntermediate::warn(TInfoSink& infoSink, const TSourceLoc* loc, EShMessages
@@ -3909,7 +4101,15 @@ index 0879fa7..dc427c1 100644
                      (! unitSymbol->getArraySizes()->isImplicitlySized() &&
                          unitSymbol->getArraySizes()->getDimSize(0) != TQualifier::mapGeometryToSize(getInputPrimitive())))
                      error(infoSink, "Not all array sizes match across all geometry shaders in the program");
-@@ -1682,6 +1786,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+@@ -1587,6 +1691,7 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+ 
+     // recursion and missing body checking
+     checkCallGraphCycles(infoSink);
++    resolveAtomicCounterParameters(infoSink);   // [appgl-local] before the bodies no code calls are pruned
+     checkCallGraphBodies(infoSink, keepUncalled);
+ 
+     // overlap/alias/missing I/O, etc.
+@@ -1682,6 +1787,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
              error(infoSink, "At least one shader must specify an output layout primitive");
          if (vertices == TQualifier::layoutNotSet)
              error(infoSink, "At least one shader must specify a layout(max_vertices = value)");
@@ -3936,10 +4136,324 @@ index 0879fa7..dc427c1 100644
          break;
      case EShLangFragment:
          // for GL_ARB_post_depth_coverage, EarlyFragmentTest is set automatically in
-@@ -1815,6 +1939,162 @@ void TIntermediate::checkCallGraphCycles(TInfoSink& infoSink)
+@@ -1815,6 +1940,476 @@ void TIntermediate::checkCallGraphCycles(TInfoSink& infoSink)
      } while (newRoot);  // redundant loop check; should always exit via the 'break' above
  }
  
++namespace {
++
++// [appgl-local] Helpers of TIntermediate::resolveAtomicCounterParameters.
++
++// The symbol at the root of an access chain of subscripts and member selections.
++const TIntermSymbol* CounterChainRoot(const TIntermTyped* node)
++{
++    while (const TIntermBinary* binary = node->getAsBinaryNode()) {
++        if (binary->getOp() != EOpIndexDirect && binary->getOp() != EOpIndexIndirect &&
++            binary->getOp() != EOpIndexDirectStruct)
++            return nullptr;
++        node = binary->getLeft();
++    }
++    return node->getAsSymbolNode();
++}
++
++// A member of a buffer block, or an element of one, selected with constant subscripts only: the argument a counter
++// declared as a uniform gives under the relaxed rules.
++bool IsConstantCounterChain(const TIntermTyped* node)
++{
++    if (node->getAsBinaryNode() == nullptr)
++        return false;
++    while (const TIntermBinary* binary = node->getAsBinaryNode()) {
++        if ((binary->getOp() != EOpIndexDirect && binary->getOp() != EOpIndexDirectStruct) ||
++            binary->getRight()->getAsConstantUnion() == nullptr)
++            return false;
++        node = binary->getLeft();
++    }
++    const TIntermSymbol* root = node->getAsSymbolNode();
++    return root != nullptr && root->getBasicType() == EbtBlock && root->getQualifier().storage == EvqBuffer;
++}
++
++long long CounterChainConstant(const TIntermConstantUnion& constant)
++{
++    const TConstUnion& value = constant.getConstArray()[0];
++    switch (value.getType()) {
++    case EbtUint:   return value.getUConst();
++    case EbtInt64:  return value.getI64Const();
++    case EbtUint64: return static_cast<long long>(value.getU64Const());
++    default:        return value.getIConst();
++    }
++}
++
++bool SameCounterChain(const TIntermTyped* a, const TIntermTyped* b)
++{
++    const TIntermBinary* binaryA = a->getAsBinaryNode();
++    const TIntermBinary* binaryB = b->getAsBinaryNode();
++    if (binaryA != nullptr || binaryB != nullptr)
++        return binaryA != nullptr && binaryB != nullptr && binaryA->getOp() == binaryB->getOp() &&
++               SameCounterChain(binaryA->getLeft(), binaryB->getLeft()) &&
++               SameCounterChain(binaryA->getRight(), binaryB->getRight());
++    const TIntermConstantUnion* constantA = a->getAsConstantUnion();
++    const TIntermConstantUnion* constantB = b->getAsConstantUnion();
++    if (constantA != nullptr || constantB != nullptr)
++        return constantA != nullptr && constantB != nullptr && constantA->getConstArray().size() == 1 &&
++               constantB->getConstArray().size() == 1 &&
++               CounterChainConstant(*constantA) == CounterChainConstant(*constantB);
++    const TIntermSymbol* symbolA = a->getAsSymbolNode();
++    const TIntermSymbol* symbolB = b->getAsSymbolNode();
++    return symbolA != nullptr && symbolB != nullptr && symbolA->getId() == symbolB->getId();
++}
++
++// A copy of such an access chain, one per use.
++TIntermTyped* CopyCounterChain(const TIntermTyped* node)
++{
++    if (const TIntermSymbol* symbol = node->getAsSymbolNode()) {
++        TIntermSymbol* copy = new TIntermSymbol(symbol->getId(), symbol->getName(), symbol->getStage(),
++                                                symbol->getType(), &symbol->getMangledName());
++        copy->setLoc(symbol->getLoc());
++        return copy;
++    }
++    if (const TIntermConstantUnion* constant = node->getAsConstantUnion()) {
++        TIntermConstantUnion* copy = new TIntermConstantUnion(constant->getConstArray(), constant->getType());
++        copy->setLoc(constant->getLoc());
++        if (constant->isLiteral())
++            copy->setLiteral();
++        return copy;
++    }
++    const TIntermBinary* binary = node->getAsBinaryNode();
++    TIntermBinary* copy = new TIntermBinary(binary->getOp());
++    copy->setLeft(CopyCounterChain(binary->getLeft()));
++    copy->setRight(CopyCounterChain(binary->getRight()));
++    copy->setType(binary->getType());
++    copy->setLoc(binary->getLoc());
++    return copy;
++}
++
++// The calls made by the code the entry point and the global initializers reach, and the functions they reach.
++class TCounterCallSites : public TIntermTraverser {
++public:
++    explicit TCounterCallSites(const std::map<TString, TIntermAggregate*>& b) : TIntermTraverser(true, false, false), bodies(b) { }
++    void reach(const TString& name)
++    {
++        if (reached.insert(name).second) {
++            const auto body = bodies.find(name);
++            if (body != bodies.end())
++                pending.push_back(body->second);
++        }
++    }
++    void run()
++    {
++        while (! pending.empty()) {
++            TIntermAggregate* body = pending.back();
++            pending.pop_back();
++            body->traverse(this);
++        }
++    }
++    bool visitAggregate(TVisit, TIntermAggregate* node) override
++    {
++        if (node->getOp() == EOpFunctionCall) {
++            calls[node->getName()].push_back(node);
++            reach(node->getName());
++        }
++        return true;
++    }
++    const std::map<TString, TIntermAggregate*>& bodies;
++    std::map<TString, std::vector<TIntermAggregate*>> calls;
++    std::set<TString> reached;
++    std::vector<TIntermAggregate*> pending;
++};
++
++// In one function's body: a counter function's stand-in for a parameter (element 0 of a one-element buffer array
++// under the parameter's id) becomes the counter the calls pass, and the parameter itself, where it is passed on to
++// another function whole or as an element, becomes a copy of that counter.
++class TCounterParameterSubstitution : public TIntermTraverser {
++public:
++    explicit TCounterParameterSubstitution(const std::map<long long, const TIntermTyped*>& c) :
++        TIntermTraverser(false, false, true), counters(c) { }
++    const TIntermTyped* counterOf(const TIntermNode* node, TBasicType basicType) const
++    {
++        const TIntermSymbol* symbol = node != nullptr ? node->getAsSymbolNode() : nullptr;
++        if (symbol == nullptr || symbol->getBasicType() != basicType)
++            return nullptr;
++        const auto counter = counters.find(symbol->getId());
++        return counter == counters.end() ? nullptr : counter->second;
++    }
++    bool visitBinary(TVisit, TIntermBinary* node) override
++    {
++        if (node->getOp() != EOpIndexDirect && node->getOp() != EOpIndexIndirect)
++            return true;
++        if (const TIntermTyped* counter = counterOf(node->getLeft(), EbtUint)) {
++            const TIntermBinary* chain = counter->getAsBinaryNode();
++            node->setOp(chain->getOp());
++            node->setLeft(CopyCounterChain(chain->getLeft()));
++            node->setRight(CopyCounterChain(chain->getRight()));
++            node->setType(chain->getType());
++            return true;
++        }
++        if (const TIntermTyped* counter = counterOf(node->getLeft(), EbtAtomicUint))
++            node->setLeft(CopyCounterChain(counter));
++        if (node->getBasicType() == EbtAtomicUint && node->getLeft()->getBasicType() == EbtUint)
++            node->setType(TType(node->getLeft()->getType(), 0));
++        return true;
++    }
++    bool visitAggregate(TVisit, TIntermAggregate* node) override
++    {
++        if (node->getOp() != EOpFunctionCall)
++            return true;
++        for (TIntermNode*& argument : node->getSequence()) {
++            if (const TIntermTyped* counter = counterOf(argument, EbtAtomicUint))
++                argument = CopyCounterChain(counter);
++        }
++        return true;
++    }
++    const std::map<long long, const TIntermTyped*>& counters;
++};
++
++class TCounterParameterUses : public TIntermTraverser {
++public:
++    explicit TCounterParameterUses(const std::map<long long, const TIntermTyped*>& c) : counters(c) { }
++    void visitSymbol(TIntermSymbol* symbol) override
++    {
++        if (counters.find(symbol->getId()) != counters.end())
++            found = true;
++    }
++    const std::map<long long, const TIntermTyped*>& counters;
++    bool found = false;
++};
++
++} // end anonymous namespace
++
++//
++// [appgl-local] Under the relaxed rules (OpenGL GLSL compiled for Vulkan) every atomic counter is a member of a
++// buffer block, and a function parameter of type atomic_uint has no member of its own: it stands for the counter its
++// caller passes, as an opaque "in" parameter does (GLSL 4.60 section 4.1.7). The parser keeps such a parameter, calls
++// the counter functions on a stand-in for its counter (TParseContext::vkRelaxedCounterParameterView) and lets a call
++// pass a declared counter to it. Here each such parameter takes the counter its calls pass: the stand-ins and the
++// parameter's other uses in the function become that buffer member, so every atomic operation acts on the counter
++// itself and never on a copy, and the parameter and the matching argument of every call are removed. Every call
++// reached from the entry point or from a global initializer must pass the same counter with constant subscripts;
++// a parameter that receives different counters, or a counter selected by a computed subscript, would need a copy of
++// the function per counter and is reported. A function no reached code calls is left as it is.
++//
++void TIntermediate::resolveAtomicCounterParameters(TInfoSink& infoSink)
++{
++    if (spvVersion.vulkan == 0 || ! spvVersion.vulkanRelaxed || getTreeRoot() == nullptr || recursive)
++        return;
++    TIntermAggregate* root = getTreeRoot()->getAsAggregate();
++    if (root == nullptr)
++        return;
++
++    std::map<TString, TIntermAggregate*> bodies;
++    std::map<TString, std::vector<int>> counterPositions;
++    for (TIntermNode* global : root->getSequence()) {
++        TIntermAggregate* function = global != nullptr ? global->getAsAggregate() : nullptr;
++        if (function == nullptr || function->getOp() != EOpFunction || function->getSequence().empty())
++            continue;
++        bodies[function->getName()] = function;
++        TIntermAggregate* parameters = function->getSequence()[0]->getAsAggregate();
++        if (parameters == nullptr || parameters->getOp() != EOpParameters)
++            continue;
++        for (int p = 0; p < (int)parameters->getSequence().size(); ++p) {
++            const TIntermTyped* parameter = parameters->getSequence()[p]->getAsTyped();
++            if (parameter != nullptr && parameter->getBasicType() == EbtAtomicUint)
++                counterPositions[function->getName()].push_back(p);
++        }
++    }
++    if (counterPositions.empty())
++        return;
++
++    for (;;) {
++        TCounterCallSites sites(bodies);
++        sites.reach(getEntryPointMangledName().c_str());
++        for (TIntermNode* global : root->getSequence()) {
++            TIntermAggregate* aggregate = global != nullptr ? global->getAsAggregate() : nullptr;
++            if (global != nullptr && (aggregate == nullptr ||
++                                      (aggregate->getOp() != EOpFunction && aggregate->getOp() != EOpLinkerObjects)))
++                global->traverse(&sites);   // a global initializer runs before the entry point
++        }
++        sites.run();
++
++        bool resolved = false;
++        bool waiting = false;
++        for (auto entry = counterPositions.begin(); entry != counterPositions.end();) {
++            const TString& name = entry->first;
++            if (sites.reached.find(name) == sites.reached.end()) {
++                ++entry;
++                continue;
++            }
++            const std::vector<TIntermAggregate*>& calls = sites.calls[name];
++            TIntermAggregate* function = bodies[name];
++            TIntermSequence& parameters = function->getSequence()[0]->getAsAggregate()->getSequence();
++            std::map<long long, const TIntermTyped*> counters;
++            bool ready = true;
++            for (int position : entry->second) {
++                const TIntermTyped* counter = nullptr;
++                for (TIntermAggregate* call : calls) {
++                    const TIntermTyped* argument = position < (int)call->getSequence().size()
++                        ? call->getSequence()[position]->getAsTyped() : nullptr;
++                    const TIntermSymbol* argumentRoot = argument != nullptr ? CounterChainRoot(argument) : nullptr;
++                    if (argumentRoot != nullptr && argumentRoot->getBasicType() == EbtAtomicUint) {
++                        ready = false;   // the calling function's own counter parameter: that one is resolved first
++                        break;
++                    }
++                    if (argument == nullptr || ! IsConstantCounterChain(argument)) {
++                        error(infoSink, "an atomic counter selected by a computed array subscript cannot be passed "
++                                        "to a function parameter:");
++                        infoSink.info << "    " << name << "\n";
++                        return;
++                    }
++                    if (counter == nullptr)
++                        counter = argument;
++                    else if (! SameCounterChain(counter, argument)) {
++                        error(infoSink, "an atomic_uint function parameter receives different counters from its "
++                                        "calls:");
++                        infoSink.info << "    " << name << "\n";
++                        return;
++                    }
++                }
++                if (! ready)
++                    break;
++                const TIntermSymbol* parameter = parameters[position]->getAsSymbolNode();
++                if (parameter == nullptr || counter == nullptr)
++                    return;
++                counters[parameter->getId()] = counter;
++            }
++            if (! ready) {
++                waiting = true;
++                ++entry;
++                continue;
++            }
++
++            TCounterParameterSubstitution substitution(counters);
++            TCounterParameterUses leftover(counters);
++            for (size_t s = 1; s < function->getSequence().size(); ++s) {
++                function->getSequence()[s]->traverse(&substitution);
++                function->getSequence()[s]->traverse(&leftover);
++            }
++            if (leftover.found) {
++                error(infoSink, "an atomic_uint function parameter is used other than as the argument of a counter "
++                                "function or of a function call:");
++                infoSink.info << "    " << name << "\n";
++                return;
++            }
++            for (auto position = entry->second.rbegin(); position != entry->second.rend(); ++position) {
++                parameters.erase(parameters.begin() + *position);
++                for (TIntermAggregate* call : calls) {
++                    call->getSequence().erase(call->getSequence().begin() + *position);
++                    TQualifierList& qualifiers = call->getQualifierList();
++                    if (*position < (int)qualifiers.size())
++                        qualifiers.erase(qualifiers.begin() + *position);
++                }
++            }
++            entry = counterPositions.erase(entry);
++            resolved = true;
++        }
++        if (! resolved) {
++            if (waiting)
++                error(infoSink, "atomic_uint function parameters that receive only each other's counters:");
++            return;
++        }
++    }
++}
++
 +//
 +// A call whose exact signature has no body in any unit: resolve it against the merged
 +// units' definitions of that name with the language's implicit-conversion rules, rewrite
@@ -4099,7 +4613,7 @@ index 0879fa7..dc427c1 100644
  //
  // See which functions are reachable from the entry point and which have bodies.
  // Reachable ones with missing bodies are errors.
-@@ -1871,10 +2151,45 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
+@@ -1871,10 +2466,45 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
          }
      } while (changed);
  
@@ -4146,7 +4660,7 @@ index 0879fa7..dc427c1 100644
                  error(infoSink, "No function definition (body) found: ");
                  infoSink.info << "    " << call->callee << "\n";
              } else
-@@ -2035,31 +2350,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2035,31 +2665,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
              usedIoRT[set].push_back(range);
          return collision;
      }
@@ -4210,7 +4724,7 @@ index 0879fa7..dc427c1 100644
          }
          return collision;
      }
-@@ -2083,7 +2410,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2083,7 +2725,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
      TIoRange range(locationRange, componentRange, basicTy, qualifier.hasIndex() ? qualifier.getIndex() : 0, qualifier.centroid, qualifier.smooth, qualifier.flat, qualifier.sample, qualifier.patch);
  
      // check for collisions, except for vertex inputs on desktop targeting OpenGL
@@ -4223,7 +4737,7 @@ index 0879fa7..dc427c1 100644
          collision = checkLocationRange(set, range, type, typeCollision);
  
      if (collision < 0)
-@@ -2238,7 +2569,10 @@ int TIntermediate::computeTypeLocationSize(const TType& type, EShLanguage stage)
+@@ -2238,7 +2884,10 @@ int TIntermediate::computeTypeLocationSize(const TType& type, EShLanguage stage)
      if (type.isVector()) {
          if (stage == EShLangVertex && type.getQualifier().isPipeInput())
              return 1;
@@ -4235,7 +4749,7 @@ index 0879fa7..dc427c1 100644
              return 2;
          else
              return 1;
-@@ -2763,6 +3097,40 @@ int TIntermediate::getBlockSize(const TType& blockType)
+@@ -2763,6 +3412,40 @@ int TIntermediate::getBlockSize(const TType& blockType)
      return lastOffset + lastMemberSize;
  }
  
@@ -4277,7 +4791,7 @@ index 0879fa7..dc427c1 100644
  {
      assert(type.isReference());
 diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
-index 209a724..71f5a02 100644
+index 209a724..c13ec01 100644
 --- a/glslang/MachineIndependent/localintermediate.h
 +++ b/glslang/MachineIndependent/localintermediate.h
 @@ -270,6 +270,7 @@ public:
@@ -4346,15 +4860,16 @@ index 209a724..71f5a02 100644
      static int computeBufferReferenceTypeSize(const TType&);
      static bool isIoResizeArray(const TType& type, EShLanguage language);
  
-@@ -1199,6 +1230,7 @@ protected:
+@@ -1199,6 +1230,8 @@ protected:
      void mergeErrorCheck(TInfoSink&, const TIntermSymbol&, const TIntermSymbol&);
      void checkCallGraphCycles(TInfoSink&);
      void checkCallGraphBodies(TInfoSink&, bool keepUncalled);
++    void resolveAtomicCounterParameters(TInfoSink&);
 +    int resolveCrossUnitCall(TInfoSink&, TCall&, TIntermSequence& functionSequence);
      void inOutLocationCheck(TInfoSink&);
      void sharedBlockCheck(TInfoSink&);
      bool userOutputUsed() const;
-@@ -1225,9 +1257,13 @@ protected:
+@@ -1225,9 +1258,13 @@ protected:
  
      EProfile profile;                           // source profile
      int version;                                // source version
@@ -4368,7 +4883,7 @@ index 209a724..71f5a02 100644
      MustBeAssigned<TBuiltInResource> resources;
      int numEntryPoints;
      int numErrors;
-@@ -1266,6 +1302,9 @@ protected:
+@@ -1266,6 +1303,9 @@ protected:
      bool pixelCenterInteger;
      bool originUpperLeft;
      bool texCoordBuiltinRedeclared;
