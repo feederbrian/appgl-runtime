@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 15:02:40 -0700
-Subject: [PATCH 48/69] Accept block locations under separable shaders; pair
+Subject: [PATCH 48/70] Accept block locations under separable shaders; pair
  them by location
 
 Two front-end rules for inputs and outputs placed with a location

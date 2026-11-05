@@ -61,7 +61,7 @@ GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="2c8e692758532665021e212d0c8290ceb21ca290"
+GLSLANG_FORK_PIN="9f7dd76b257f3203556d38e5c79889771d656956"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -156,6 +156,7 @@ GLSLANG_PATCHES=(
     "glslang-0067-Refuse-a-struct-holding-a-sampler-as-out-parameter-o.patch"
     "glslang-0068-Refuse-a-matrix-initializer-list-column-of-the-wrong.patch"
     "glslang-0069-Check-the-operand-of-unary-plus-as-negate-checks-its.patch"
+    "glslang-0070-Refuse-a-precise-redeclaration-of-an-enclosing-varia.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at
@@ -167,7 +168,7 @@ GLSLANG_EXPECT=(
     "glslang/MachineIndependent/Constant.cpp               942bbf00cbf438c67b50fb7e097a7813f1d7761be3f39a2b92f4e2cb5cbf7991"
     "glslang/MachineIndependent/Initialize.cpp             d2ce1fb5c35ba1738c65bb3f5fa2493d1c280dfbf984042f151d6d6b59be5743"
     "glslang/MachineIndependent/Intermediate.cpp           ef90df4380d7280d342b84505ac52ff5cc4c33f278b4af2f02fb17ac0368f29e"
-    "glslang/MachineIndependent/ParseHelper.cpp            141d68ed81a9b129a1e0d2fb4bdcd797b48225438b6572a2e80647483abe7087"
+    "glslang/MachineIndependent/ParseHelper.cpp            96ed299ba4788732faa8314db6af3448c9691963fb295c676dd544a5522f8678"
     "glslang/MachineIndependent/ParseHelper.h              6a87d6cae5b25aece0ced04a81ec82f662d410254356faa44a2251b8f683d737"
     "glslang/MachineIndependent/Scan.cpp                   ce15f3060ef8ba54723194f5e43d1af64087846004d91417e1d2e60e6c6d9986"
     "glslang/MachineIndependent/ShaderLang.cpp             b33b432f83f5f3335668897e30fd0cf11f859b7006caed37d58eeed7ec6a6c6a"

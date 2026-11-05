@@ -1268,7 +1268,7 @@ index 68e57e3..2e11111 100644
      TConstUnionArray unionArray(1);
      unionArray[0].setDConst(d);
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..05e4ad6 100644
+index 99771e1..3c57ff8 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -72,13 +72,21 @@ TParseContext::TParseContext(TSymbolTable& symbolTable, TIntermediate& interm, b
@@ -2822,7 +2822,33 @@ index 99771e1..05e4ad6 100644
                  if (memberQualifier.layoutOffset < offset)
                      error(memberLoc, "cannot lie in previous members", "offset", "");
  
-@@ -11165,8 +12075,14 @@ void TParseContext::invariantCheck(const TSourceLoc& loc, const TQualifier& qual
+@@ -11084,7 +11994,9 @@ void TParseContext::fixBlockUniformLayoutPacking(TQualifier& qualifier, TTypeLis
+ // For an identifier that is already declared, add more qualification to it.
+ void TParseContext::addQualifierToExisting(const TSourceLoc& loc, TQualifier qualifier, const TString& identifier)
+ {
+-    TSymbol* symbol = symbolTable.find(identifier);
++    bool builtInSymbol = false;
++    bool inCurrentScope = false;
++    TSymbol* symbol = symbolTable.find(identifier, &builtInSymbol, &inCurrentScope);
+ 
+     // A forward declaration of a block reference looks to the grammar like adding
+     // a qualifier to an existing symbol. Detect this and create the block reference
+@@ -11140,6 +12052,14 @@ void TParseContext::addQualifierToExisting(const TSourceLoc& loc, TQualifier qua
+         symbol->getWritableType().getQualifier().invariant = true;
+         invariantCheck(loc, symbol->getType().getQualifier());
+     } else if (qualifier.isNoContraction()) {
++        // [appgl-local] The precise qualifier "may be used to qualify a built-in or previously declared user-defined
++        // variable as being precise". Inside a function, which function's computations a redeclaration of a variable
++        // of an enclosing scope (a global, a built-in, a local of an enclosing block) would make precise is not
++        // defined. Under the relaxed Vulkan rules a redeclaration inside a function names a variable of its own scope
++        // (a local or a parameter); at global scope every variable is in the current scope.
++        if (spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && ! inCurrentScope)
++            error(loc, "a variable of an enclosing scope cannot be redeclared precise inside a function", "precise",
++                  identifier.c_str());
+         if (intermediate.inIoAccessed(identifier))
+             error(loc, "cannot change qualification after use", "precise", "");
+         symbol->getWritableType().getQualifier().setNoContraction();
+@@ -11165,8 +12085,14 @@ void TParseContext::invariantCheck(const TSourceLoc& loc, const TQualifier& qual
  
      bool pipeOut = qualifier.isPipeOutput();
      bool pipeIn = qualifier.isPipeInput();
@@ -2838,7 +2864,7 @@ index 99771e1..05e4ad6 100644
              error(loc, "can only apply to an output", "invariant", "");
      } else {
          if ((language == EShLangVertex && pipeIn) || (! pipeOut && ! pipeIn))
-@@ -11634,6 +12550,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
+@@ -11634,6 +12560,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
      return switchNode;
  }
  
