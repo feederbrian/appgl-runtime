@@ -1268,7 +1268,7 @@ index 68e57e3..2e11111 100644
      TConstUnionArray unionArray(1);
      unionArray[0].setDConst(d);
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..c5448f4 100644
+index 99771e1..8ce1e7c 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -72,13 +72,21 @@ TParseContext::TParseContext(TSymbolTable& symbolTable, TIntermediate& interm, b
@@ -2600,7 +2600,33 @@ index 99771e1..c5448f4 100644
      // Uniforms require a compile-time constant initializer
      if (qualifier == EvqUniform && ! initializer->getType().getQualifier().isFrontEndConstant()) {
          error(loc, "uniform initializers must be constant", "=", "'%s'",
-@@ -10397,6 +11181,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -9705,6 +10489,25 @@ TIntermTyped* TParseContext::convertInitializerList(const TSourceLoc& loc, const
+             initList->getSequence()[i] = convertInitializerList(loc, vectorType, initList->getSequence()[i]->getAsTyped());
+             if (initList->getSequence()[i] == nullptr)
+                 return nullptr;
++            // [appgl-local] The initializers of a matrix's list are vector initializers, one per column, and one
++            // that is not itself a list must have the column's type or a type that implicitly converts to it
++            // (GLSL 4.60 section 4.1.11 and GL_ARB_shading_language_420pack). No implicit conversion changes the
++            // number of components, so a vector of another size, a component type that does not convert, a
++            // scalar, a matrix, an array or a structure is refused here; the constructor built from the list
++            // below would take any of them component by component. A nested list was converted above to exactly
++            // the column's type. The cooperative and long vector types keep their own rules.
++            const TType& columnType = initList->getSequence()[i]->getAsTyped()->getType();
++            if (! columnType.isCoopMatOrVec() &&
++                (columnType.isArray() || ! columnType.isVector() ||
++                 columnType.getVectorSize() != vectorType.getVectorSize() ||
++                 (columnType.getBasicType() != vectorType.getBasicType() &&
++                  ! intermediate.canImplicitlyPromote(columnType.getBasicType(), vectorType.getBasicType())))) {
++                error(initList->getSequence()[i]->getLoc(), "matrix column initializer has the wrong type:",
++                      "initializer list", "%s, the column is %s",
++                      columnType.getCompleteString(intermediate.getEnhancedMsgs()).c_str(),
++                      vectorType.getCompleteString(intermediate.getEnhancedMsgs()).c_str());
++                return nullptr;
++            }
+         }
+     } else if (type.isVector()) {
+         if (type.getVectorSize() != (int)initList->getSequence().size()) {
+@@ -10397,6 +11200,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
      blockQualifierCheck(loc, currentBlockQualifier, instanceName != nullptr);
      if (arraySizes != nullptr) {
          arraySizesCheck(loc, currentBlockQualifier, arraySizes, nullptr, false);
@@ -2613,7 +2639,7 @@ index 99771e1..c5448f4 100644
          arrayOfArrayVersionCheck(loc, arraySizes);
          if (arraySizes->getNumDims() > 1)
              requireProfile(loc, ~EEsProfile, "array-of-array of block");
-@@ -10409,8 +11199,39 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10409,8 +11218,39 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          const TSourceLoc& memberLoc = typeList[member].loc;
          if (memberQualifier.storage != EvqTemporary && memberQualifier.storage != EvqGlobal && memberQualifier.storage != currentBlockQualifier.storage)
              error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
@@ -2653,7 +2679,7 @@ index 99771e1..c5448f4 100644
          inheritMemoryQualifiers(currentBlockQualifier, memberQualifier);
          if (currentBlockQualifier.perPrimitiveNV)
              memberQualifier.perPrimitiveNV = currentBlockQualifier.perPrimitiveNV;
-@@ -10426,6 +11247,15 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10426,6 +11266,15 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              error(memberLoc, "member cannot have a spirv_decorate_id qualifier", memberType.getFieldName().c_str(), "");
          if ((currentBlockQualifier.storage == EvqUniform || currentBlockQualifier.storage == EvqBuffer) && (memberQualifier.isInterpolation() || memberQualifier.isAuxiliary()))
              error(memberLoc, "member of uniform or buffer block cannot have an auxiliary or interpolation qualifier", memberType.getFieldName().c_str(), "");
@@ -2669,7 +2695,7 @@ index 99771e1..c5448f4 100644
          if (memberType.isArray())
              arraySizesCheck(memberLoc, currentBlockQualifier, memberType.getArraySizes(), nullptr, member == typeList.size() - 1);
          if (memberQualifier.hasOffset()) {
-@@ -10527,8 +11357,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10527,8 +11376,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              switch (currentBlockQualifier.storage) {
              case EvqVaryingIn:
              case EvqVaryingOut:
@@ -2680,7 +2706,7 @@ index 99771e1..c5448f4 100644
                  profileRequires(memberLoc, EEsProfile, 320, Num_AEP_shader_io_blocks, AEP_shader_io_blocks, feature);
                  memberWithLocation = true;
                  break;
-@@ -10557,6 +11387,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10557,6 +11406,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          memberQualifier = newMemberQualification;
      }
  
@@ -2703,7 +2729,7 @@ index 99771e1..c5448f4 100644
      layoutMemberLocationArrayCheck(loc, memberWithLocation, arraySizes);
  
      // Ensure that the block has an XfbBuffer assigned. This is needed
-@@ -10571,12 +11417,35 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10571,12 +11436,35 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
  
      // Process the members
      fixBlockLocations(loc, currentBlockQualifier, typeList, memberWithLocation, memberWithoutLocation);
@@ -2740,7 +2766,7 @@ index 99771e1..c5448f4 100644
  
      if (memberWithPerViewQualifier) {
          for (unsigned int member = 0; member < typeList.size(); ++member) {
-@@ -10640,6 +11509,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10640,6 +11528,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          TVariable* blockNameVar = new TVariable(blockName, blockNameType);
          if (! symbolTable.insert(*blockNameVar)) {
              TSymbol* existingName = symbolTable.find(*blockName);
@@ -2753,7 +2779,7 @@ index 99771e1..c5448f4 100644
              if (existingName->getType().getBasicType() == EbtBlock) {
                  if (existingName->getType().getQualifier().storage == blockType.getQualifier().storage) {
                      error(loc, "Cannot reuse block name within the same interface:", blockName->c_str(), blockType.getStorageQualifierString());
-@@ -10721,8 +11596,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
+@@ -10721,8 +11615,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
              requireExtensions(loc, 1, &E_GL_EXT_scalar_block_layout, "std430 requires the buffer storage qualifier");
          break;
      case EvqBuffer:
@@ -2764,7 +2790,7 @@ index 99771e1..c5448f4 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "buffer block");
          break;
      case EvqVaryingIn:
-@@ -10953,7 +11828,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
+@@ -10953,7 +11847,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
  
              // GLSL: "It is a compile-time error to specify an offset that is smaller than the offset of the previous
              // member in the block or that lies within the previous member of the block"
@@ -2775,7 +2801,7 @@ index 99771e1..c5448f4 100644
                  if (memberQualifier.layoutOffset < offset)
                      error(memberLoc, "cannot lie in previous members", "offset", "");
  
-@@ -11165,8 +12042,14 @@ void TParseContext::invariantCheck(const TSourceLoc& loc, const TQualifier& qual
+@@ -11165,8 +12061,14 @@ void TParseContext::invariantCheck(const TSourceLoc& loc, const TQualifier& qual
  
      bool pipeOut = qualifier.isPipeOutput();
      bool pipeIn = qualifier.isPipeInput();
@@ -2791,7 +2817,7 @@ index 99771e1..c5448f4 100644
              error(loc, "can only apply to an output", "invariant", "");
      } else {
          if ((language == EShLangVertex && pipeIn) || (! pipeOut && ! pipeIn))
-@@ -11634,6 +12517,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
+@@ -11634,6 +12536,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
      return switchNode;
  }
  

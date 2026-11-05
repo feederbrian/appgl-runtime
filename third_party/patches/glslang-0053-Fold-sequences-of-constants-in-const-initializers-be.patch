@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 10:26:09 -0800
-Subject: [PATCH 53/67] Fold sequences of constants in const initializers below
+Subject: [PATCH 53/68] Fold sequences of constants in const initializers below
  GLSL 4.20
 
 GLSL 1.10 forms a const initializer from literals, other const
