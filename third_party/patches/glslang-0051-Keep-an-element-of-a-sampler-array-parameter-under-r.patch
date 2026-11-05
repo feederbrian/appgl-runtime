@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 9 Oct 2026 20:34:15 -0700
-Subject: [PATCH 51/75] Keep an element of a sampler array parameter under
+Subject: [PATCH 51/76] Keep an element of a sampler array parameter under
  relaxed rules
 
 Under the relaxed Vulkan rules an argument of opaque type that is not
