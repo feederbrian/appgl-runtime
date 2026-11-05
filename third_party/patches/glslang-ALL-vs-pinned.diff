@@ -1268,7 +1268,7 @@ index 68e57e3..2e11111 100644
      TConstUnionArray unionArray(1);
      unionArray[0].setDConst(d);
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..8b289b7 100644
+index 99771e1..b85e82d 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -72,13 +72,21 @@ TParseContext::TParseContext(TSymbolTable& symbolTable, TIntermediate& interm, b
@@ -2937,7 +2937,23 @@ index 99771e1..8b289b7 100644
              error(loc, "can only apply to an output", "invariant", "");
      } else {
          if ((language == EShLangVertex && pipeIn) || (! pipeOut && ! pipeIn))
-@@ -11634,6 +12612,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
+@@ -11271,6 +12249,15 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+         else
+             error(loc, "can only apply to 'in'", "point_mode", "");
+     }
++    // [appgl-local] OVR_multiview: "If this layout qualifier is declared more than once in the same shader, all
++    // those declarations must set num_views to the same value; otherwise a compile-time error results." The value
++    // was parsed and kept nowhere, so a second declaration with another value went unnoticed.
++    if (publicType.shaderQualifiers.numViews != TQualifier::layoutNotSet) {
++        if (declaredNumViews == TQualifier::layoutNotSet)
++            declaredNumViews = publicType.shaderQualifiers.numViews;
++        else if (declaredNumViews != publicType.shaderQualifiers.numViews)
++            error(loc, "cannot change previously set layout value", "num_views", "");
++    }
+ 
+     for (int i = 0; i < 3; ++i) {
+         if (publicType.shaderQualifiers.localSizeNotDefault[i]) {
+@@ -11634,6 +12621,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
      return switchNode;
  }
  
@@ -2969,7 +2985,7 @@ index 99771e1..8b289b7 100644
  // When a struct used in block, and has it's own layout packing, layout matrix,
  // record the origin structure of a struct to map, and Record the structure copy to the copy table,
 diff --git a/glslang/MachineIndependent/ParseHelper.h b/glslang/MachineIndependent/ParseHelper.h
-index d1d322b..12c6544 100644
+index d1d322b..2c820cf 100644
 --- a/glslang/MachineIndependent/ParseHelper.h
 +++ b/glslang/MachineIndependent/ParseHelper.h
 @@ -194,6 +194,9 @@ public:
@@ -3059,7 +3075,16 @@ index d1d322b..12c6544 100644
      TIntermTyped* convertInitializerList(const TSourceLoc&, const TType&, TIntermTyped* initializer);
      void finish() override;
      void handleCoopMat2FunctionCall(const TSourceLoc& loc, const TFunction* fnCandidate, TIntermTyped* result, TIntermNode* arguments);
-@@ -622,6 +649,11 @@ protected:
+@@ -581,6 +608,8 @@ protected:
+     TQualifier globalInputDefaults;
+     TQualifier globalOutputDefaults;
+     TQualifier globalSharedDefaults;
++    // [appgl-local] the num_views value of this shader's first layout(num_views = N) declaration (OVR_multiview)
++    int declaredNumViews = TQualifier::layoutNotSet;
+     TString currentCaller;        // name of last function body entered (not valid when at global scope)
+     int* atomicUintOffsets;       // to become an array of the right size to hold an offset per binding point
+     bool anyIndexLimits;
+@@ -622,6 +651,11 @@ protected:
      //    array-sizing declarations
      //
      TVector<TSymbol*> ioArraySymbolResizeList;
