@@ -15,6 +15,41 @@ void GLContext::swapBuffers() {
 }
 
 #elif defined(APPGL_GLCONTEXT_READBACK_READ_PIXELS)
+// Writes one stencil index of a ReadPixels result into a `bytes`-wide slot
+// of the given type. GL 4.6 section 18.2.8 (Final Conversion): for FLOAT
+// and HALF_FLOAT the integer index is converted to a float or half-float
+// value. The integer types keep the write they had before: the index in
+// the slot's low byte, the other bytes zero.
+static void writeStencilIndexValue(std::uint8_t* slot,
+                                   std::size_t bytes,
+                                   GLenum type,
+                                   std::uint8_t index) {
+    std::memset(slot, 0, bytes);
+    if (type == GL_FLOAT && bytes >= sizeof(float)) {
+        const float value = static_cast<float>(index);
+        std::memcpy(slot, &value, sizeof(value));
+        return;
+    }
+    if (type == GL_HALF_FLOAT && bytes >= sizeof(std::uint16_t)) {
+        // Every index of an 8-bit stencil buffer is exact in half
+        // precision: 1.m x 2^e with e = floor(log2(index)).
+        std::uint16_t half = 0;
+        if (index != 0) {
+            unsigned exponent = 0;
+            while ((static_cast<unsigned>(index) >> (exponent + 1u)) != 0u) {
+                ++exponent;
+            }
+            const unsigned mantissa =
+                (static_cast<unsigned>(index) << (10u - exponent)) & 0x3FFu;
+            half = static_cast<std::uint16_t>(((exponent + 15u) << 10) |
+                                              mantissa);
+        }
+        std::memcpy(slot, &half, sizeof(half));
+        return;
+    }
+    slot[0] = index;
+}
+
 // Writes an RGBA8 image (`width` x `height`, four bytes a pixel) to `pixels`
 // as one packed value per pixel, laid out under the PACK_* state. The first
 // component of `format` fills the first field of `type`, in the bit order of
@@ -579,11 +614,12 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
                         std::uint8_t* slot = outBytes
                             + static_cast<std::size_t>(row) * dstRowBytes
                             + static_cast<std::size_t>(col) * dstPixelBytes;
-                        // Little-endian write: low byte holds the stencil
-                        // value, high bytes are zero. All scalar GL types
-                        // at bpc >= 2 read the stencil as its LSB.
-                        std::memset(slot, 0, dstPixelBytes);
-                        slot[0] = applyStencilPixelTransfer(stage[i]);
+                        // GL 4.6 section 18.2.8: FLOAT and HALF_FLOAT
+                        // receive the index as a float value; the integer
+                        // types keep the low-byte write.
+                        writeStencilIndexValue(
+                            slot, dstPixelBytes, type,
+                            applyStencilPixelTransfer(stage[i]));
                         if (packSwapBytes) {
                             Impl::swapPixelStoreBytes(slot, dstPixelBytes);
                         }
@@ -1276,7 +1312,8 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
     if (format == GL_STENCIL_INDEX &&
         (type == GL_UNSIGNED_BYTE || type == GL_UNSIGNED_SHORT ||
          type == GL_UNSIGNED_INT || type == GL_BYTE ||
-         type == GL_SHORT || type == GL_INT)) {
+         type == GL_SHORT || type == GL_INT ||
+         type == GL_FLOAT || type == GL_HALF_FLOAT)) {
         const std::size_t pixelCount =
             static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
         std::vector<std::uint8_t> stencilStage(pixelCount);
@@ -1305,8 +1342,9 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
                 std::uint8_t* slot = dest +
                     static_cast<std::size_t>(row) * dstRowBytes +
                     static_cast<std::size_t>(col) * dstPixelBytes;
-                std::memset(slot, 0, dstPixelBytes);
-                slot[0] = applyStencilPixelTransfer(stencilStage[i]);
+                writeStencilIndexValue(
+                    slot, dstPixelBytes, type,
+                    applyStencilPixelTransfer(stencilStage[i]));
                 if (packStore.packSwapBytes == GL_TRUE) {
                     Impl::swapPixelStoreBytes(slot, dstPixelBytes);
                 }
