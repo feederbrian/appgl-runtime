@@ -852,7 +852,17 @@ public:
     // resolver every #include is refused, as before.
     void setIncludeEnvironment(const ShaderIncludeResolver* resolver,
                                std::vector<std::string> searchPaths);
-    std::vector<std::uint32_t> compileGLSL(std::string_view source, GLenum stage, int version, std::string* log) const;
+    // `sourceVersion` (here and in the link entry points below): the version
+    // a unit's ORIGINAL source declared (glslDeclaredSourceVersion), 0 when
+    // unknown. The compatibility rewrite compiles a desktop source declared
+    // below GLSL 1.40 at a later version; the front end reads the declared
+    // version where the version a source was written for decides a rule
+    // (GLSL 1.10's exact-signature rule when it resolves a call across
+    // units is one). Every compile of a unit passes it, at glCompileShader
+    // and at each link-time compile, so that a unit meets the same rules in
+    // both.
+    std::vector<std::uint32_t> compileGLSL(std::string_view source, GLenum stage, int version, std::string* log,
+                                           int sourceVersion = 0) const;
     // `sourceVersion`: the smallest version the units' ORIGINAL sources declared
     // (glslDeclaredSourceVersion), 0 when unknown; the front end keeps GLSL 1.10's
     // exact-signature rule when it resolves a call across units.
@@ -906,23 +916,29 @@ public:
     LinkedProgramSpirv compileGLSLProgram(std::string_view vertexSource,
                                            std::string_view fragmentSource,
                                            int version,
-                                           std::string* log) const;
+                                           std::string* log,
+                                           int vertexSourceVersion = 0,
+                                           int fragmentSourceVersion = 0) const;
     LinkedStagePairSpirv compileGLSLStagePair(
         std::string_view producerSource,
         GLenum producerStage,
         std::string_view fragmentSource,
         int version,
-        std::string* log) const;
+        std::string* log,
+        int producerSourceVersion = 0,
+        int fragmentSourceVersion = 0) const;
     // The same pair link for a producer stage split across several
     // compilation units (a program with more than one shader object of
-    // that stage); main may sit in any unit.
+    // that stage); main may sit in any unit. `sourceVersion` is the
+    // smallest version the producer units declared.
     LinkedStagePairSpirv compileGLSLStagePair(
         const std::vector<std::string>& producerSources,
         GLenum producerStage,
         std::string_view fragmentSource,
         int version,
         std::string* log,
-        int sourceVersion = 0) const;
+        int sourceVersion = 0,
+        int fragmentSourceVersion = 0) const;
     // Link a producer stage with its consumer through the front end for
     // the verdict only: no IO mapping, no SPIR-V. Returns true when both
     // stages parse and the pair links. On a link failure `log` carries
@@ -933,7 +949,9 @@ public:
                                std::string_view consumerSource,
                                GLenum consumerStage,
                                int version,
-                               std::string* log) const;
+                               std::string* log,
+                               int producerSourceVersion = 0,
+                               int consumerSourceVersion = 0) const;
 
 private:
     const ShaderIncludeResolver* includeResolver_ = nullptr;

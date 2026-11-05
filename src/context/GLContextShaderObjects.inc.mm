@@ -2304,8 +2304,11 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
         std::fprintf(stderr, "[appgl-common-compile] shader=%u stage=0x%04x injected=%d\n",
             shader, object->stage, glslangCompileSource != &compileSource ? 1 : 0);
     }
+    // The version the source declares, read from the text as the application
+    // handed it over: the compatibility rewrite above may have lifted it.
     std::vector<std::uint32_t> spirv =
-        translator.compileGLSL(*glslangCompileSource, object->stage, 330, &compileLog);
+        translator.compileGLSL(*glslangCompileSource, object->stage, 330, &compileLog,
+                               glslDeclaredSourceVersion(object->source));
 
     object->compileLog = std::move(compileLog);
     if (spirv.empty()) {

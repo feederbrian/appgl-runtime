@@ -11521,7 +11521,8 @@ void ShaderTranslator::setIncludeEnvironment(const ShaderIncludeResolver* resolv
     includeSearchPaths_ = std::move(searchPaths);
 }
 
-std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source, GLenum stage, int version, std::string* log) const {
+std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source, GLenum stage, int version, std::string* log,
+                                                        int sourceVersion) const {
     ensureGlslangInit();
 
     EShLanguage eshStage = glStageToEsh(stage);
@@ -11583,6 +11584,9 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source
                         meshPipelineStage ? glslang::EShTargetSpv_1_4
                                           : glslang::EShTargetSpv_1_0);
     shader.setEnvInputVulkanRulesRelaxed();
+    if (sourceVersion != 0) {
+        shader.setSourceVersion(sourceVersion);
+    }
     shader.setAutoMapLocations(true);
     shader.setAutoMapBindings(true);
     shader.setGlobalUniformBlockName("_DefaultUniforms");
@@ -11745,7 +11749,8 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSLStageProgram(
 bool ShaderTranslator::validateGLSLStagePair(
     std::string_view producerSource, GLenum producerStage,
     std::string_view consumerSource, GLenum consumerStage,
-    int version, std::string* log) const {
+    int version, std::string* log, int producerSourceVersion,
+    int consumerSourceVersion) const {
     ensureGlslangInit();
 
     const EShLanguage producerLanguage = glStageToEsh(producerStage);
@@ -11782,6 +11787,9 @@ bool ShaderTranslator::validateGLSLStagePair(
     producerShader.setEnvTarget(
         glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
     producerShader.setEnvInputVulkanRulesRelaxed();
+    if (producerSourceVersion != 0) {
+        producerShader.setSourceVersion(producerSourceVersion);
+    }
     producerShader.setAutoMapLocations(true);
     producerShader.setAutoMapBindings(true);
     producerShader.setGlobalUniformBlockName("_DefaultUniforms");
@@ -11803,6 +11811,9 @@ bool ShaderTranslator::validateGLSLStagePair(
     consumerShader.setEnvTarget(
         glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
     consumerShader.setEnvInputVulkanRulesRelaxed();
+    if (consumerSourceVersion != 0) {
+        consumerShader.setSourceVersion(consumerSourceVersion);
+    }
     consumerShader.setAutoMapLocations(true);
     consumerShader.setAutoMapBindings(true);
     consumerShader.setGlobalUniformBlockName("_DefaultUniforms");
@@ -11847,10 +11858,12 @@ bool ShaderTranslator::validateGLSLStagePair(
 
 LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     std::string_view producerSource, GLenum producerStage,
-    std::string_view fragmentSource, int version, std::string* log) const {
+    std::string_view fragmentSource, int version, std::string* log,
+    int producerSourceVersion, int fragmentSourceVersion) const {
     return compileGLSLStagePair(
         std::vector<std::string>{std::string(producerSource)}, producerStage,
-        fragmentSource, version, log);
+        fragmentSource, version, log, producerSourceVersion,
+        fragmentSourceVersion);
 }
 
 namespace {
@@ -12313,7 +12326,7 @@ std::unordered_set<std::string> namesPlacedByBothStages(
 LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     const std::vector<std::string>& producerSources, GLenum producerStage,
     std::string_view fragmentSource, int version, std::string* log,
-    int sourceVersion) const {
+    int sourceVersion, int fragmentSourceVersion) const {
     LinkedStagePairSpirv result;
     if (producerSources.empty()) {
         if (log != nullptr) {
@@ -12410,6 +12423,9 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     fsShader.setEnvClient(glslang::EShClientVulkan, glslang::EShTargetVulkan_1_0);
     fsShader.setEnvTarget(glslang::EShTargetSpv, glslang::EShTargetSpv_1_0);
     fsShader.setEnvInputVulkanRulesRelaxed();
+    if (fragmentSourceVersion != 0) {
+        fsShader.setSourceVersion(fragmentSourceVersion);
+    }
     fsShader.setAutoMapLocations(true);
     fsShader.setAutoMapBindings(true);
     fsShader.setGlobalUniformBlockName("_DefaultUniforms");
@@ -12583,9 +12599,11 @@ LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
 
 LinkedProgramSpirv ShaderTranslator::compileGLSLProgram(
     std::string_view vertexSource, std::string_view fragmentSource,
-    int version, std::string* log) const {
+    int version, std::string* log, int vertexSourceVersion,
+    int fragmentSourceVersion) const {
     const LinkedStagePairSpirv pair = compileGLSLStagePair(
-        vertexSource, GL_VERTEX_SHADER, fragmentSource, version, log);
+        vertexSource, GL_VERTEX_SHADER, fragmentSource, version, log,
+        vertexSourceVersion, fragmentSourceVersion);
     LinkedProgramSpirv result;
     result.vertexSpirv = pair.producerSpirv;
     result.fragmentSpirv = pair.fragmentSpirv;
@@ -17572,7 +17590,9 @@ void ShaderTranslator::setIncludeEnvironment(const ShaderIncludeResolver* resolv
     includeSearchPaths_ = std::move(searchPaths);
 }
 
-std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source, GLenum stage, int version, std::string* log) const {
+std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source, GLenum stage, int version, std::string* log,
+                                                        int sourceVersion) const {
+    (void)sourceVersion;
     (void)source;
     (void)stage;
     (void)version;
@@ -17585,7 +17605,10 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source
 bool ShaderTranslator::validateGLSLStagePair(
     std::string_view producerSource, GLenum producerStage,
     std::string_view consumerSource, GLenum consumerStage,
-    int version, std::string* log) const {
+    int version, std::string* log, int producerSourceVersion,
+    int consumerSourceVersion) const {
+    (void)producerSourceVersion;
+    (void)consumerSourceVersion;
     (void)producerSource;
     (void)producerStage;
     (void)consumerSource;
@@ -17599,7 +17622,10 @@ bool ShaderTranslator::validateGLSLStagePair(
 
 LinkedStagePairSpirv ShaderTranslator::compileGLSLStagePair(
     std::string_view producerSource, GLenum producerStage,
-    std::string_view fragmentSource, int version, std::string* log) const {
+    std::string_view fragmentSource, int version, std::string* log,
+    int producerSourceVersion, int fragmentSourceVersion) const {
+    (void)producerSourceVersion;
+    (void)fragmentSourceVersion;
     (void)producerSource;
     (void)producerStage;
     (void)fragmentSource;
@@ -17634,7 +17660,10 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
 
 LinkedProgramSpirv ShaderTranslator::compileGLSLProgram(
     std::string_view vertexSource, std::string_view fragmentSource,
-    int version, std::string* log) const {
+    int version, std::string* log, int vertexSourceVersion,
+    int fragmentSourceVersion) const {
+    (void)vertexSourceVersion;
+    (void)fragmentSourceVersion;
     (void)vertexSource;
     (void)fragmentSource;
     (void)version;

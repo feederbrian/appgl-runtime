@@ -3123,8 +3123,14 @@ bool GLContext::linkProgram(GLuint program) {
 
         std::vector<std::string> normalizedSources;
         normalizedSources.reserve(geometryShaderObjects.size());
+        // The smallest version the units' own sources declare: the view below
+        // is compiled from rewritten text.
+        int declaredGeometrySourceVersion = 0;
         for (const GLShaderObject* stage : geometryShaderObjects) {
             if (stage == nullptr) continue;
+            const int declared = glslDeclaredSourceVersion(stage->source);
+            declaredGeometrySourceVersion = declaredGeometrySourceVersion == 0
+                ? declared : std::min(declaredGeometrySourceVersion, declared);
             std::string normalized = stage->source;
             if (scanGeometryShader4Directive(stage->source).active()) {
                 GeometryShader4RewriteResult geometryRewrite =
@@ -3185,7 +3191,8 @@ bool GLContext::linkProgram(GLuint program) {
         std::string compileLog;
         std::vector<std::uint32_t> localSpirv =
             linkLocalTranslator.compileGLSLStageProgram(
-                normalizedSources, GL_GEOMETRY_SHADER, 460, &compileLog);
+                normalizedSources, GL_GEOMETRY_SHADER, 460, &compileLog,
+                declaredGeometrySourceVersion);
         if (localSpirv.empty()) {
             programObject->linkLog = "ARB geometry shader link-local compile failed";
             if (!compileLog.empty()) {
@@ -3258,8 +3265,12 @@ bool GLContext::linkProgram(GLuint program) {
             !vertexShader->isSpirvBinary) {
             std::vector<std::string> normalizedVertexSources;
             normalizedVertexSources.reserve(vertexShaderObjects.size());
+            int declaredVertexSourceVersion = 0;
             for (const GLShaderObject* stage : vertexShaderObjects) {
                 if (stage == nullptr) continue;
+                const int declared = glslDeclaredSourceVersion(stage->source);
+                declaredVertexSourceVersion = declaredVertexSourceVersion == 0
+                    ? declared : std::min(declaredVertexSourceVersion, declared);
                 std::string normalizedVertex = stage->source;
                 CompatShaderRewriteResult vertexCompat =
                     rewriteCompatShader(
@@ -3287,7 +3298,7 @@ bool GLContext::linkProgram(GLuint program) {
             std::vector<std::uint32_t> localVertexSpirv =
                 linkLocalTranslator.compileGLSLStageProgram(
                     normalizedVertexSources, GL_VERTEX_SHADER, 460,
-                    &vertexCompileLog);
+                    &vertexCompileLog, declaredVertexSourceVersion);
             if (localVertexSpirv.empty()) {
                 programObject->linkLog =
                     "ARB geometry shader link-local vertex compile failed";
@@ -9787,7 +9798,8 @@ bool GLContext::linkProgram(GLuint program) {
         }
         LinkedStagePairSpirv linkedPair = translator.compileGLSLStagePair(
             producerSources, producerStage, fragmentLinkSource, 330, &compileLog,
-            declaredProducerSourceVersion);
+            declaredProducerSourceVersion,
+            glslDeclaredSourceVersion(fragmentShader->source));
         if (!linkedPair.linkSucceeded) {
             programObject->linkLog =
                 "compatibility color final-producer padding failed";
@@ -9973,7 +9985,9 @@ bool GLContext::linkProgram(GLuint program) {
         std::string validationLog;
         const bool pairLinks = translator.validateGLSLStagePair(
             vertexValidationSource, GL_VERTEX_SHADER,
-            geometryValidationSource, GL_GEOMETRY_SHADER, 330, &validationLog);
+            geometryValidationSource, GL_GEOMETRY_SHADER, 330, &validationLog,
+            glslDeclaredSourceVersion(vertexShader->source),
+            glslDeclaredSourceVersion(geometryShader->source));
         if (!pairLinks && validationLog.rfind("link: ", 0) == 0 &&
             crossStageLinkLogIsSpecMismatch(validationLog)) {
             APPGL_LOG(SHADER, @"[GL] linkProgram-fail program=%u reason=cross-stage-spec-mismatch log=%s",
@@ -10934,7 +10948,9 @@ bool GLContext::linkProgram(GLuint program) {
         fflush(stderr);
         std::string linkErrorLog;
         LinkedProgramSpirv linked = translator.compileGLSLProgram(
-            vsProgramLinkSource, fsProgramLinkSource, 330, &linkErrorLog);
+            vsProgramLinkSource, fsProgramLinkSource, 330, &linkErrorLog,
+            glslDeclaredSourceVersion(vsStage->source),
+            glslDeclaredSourceVersion(fsStage->source));
         APPGL_LOG(SHADER, @"[GL] compileGLSLProgram: program=%u success=%d log=%s",
               program, linked.linkSucceeded ? 1 : 0,
               linkErrorLog.c_str());
@@ -11063,7 +11079,8 @@ bool GLContext::linkProgram(GLuint program) {
             std::string pairLog;
             pairedModules = translator.compileGLSLStagePair(
                 meshSources, GL_MESH_SHADER_EXT, fragmentSource, 330, &pairLog,
-                declaredMeshSourceVersion);
+                declaredMeshSourceVersion,
+                glslDeclaredSourceVersion(fragmentShader->source));
             if (!pairedModules.linkSucceeded && !pairedModules.linkLog.empty() &&
                 crossStageLinkLogIsSpecMismatch(pairedModules.linkLog)) {
                 return refuse(pairedModules.linkLog);
@@ -11724,8 +11741,10 @@ bool GLContext::linkProgram(GLuint program) {
                             fsLinkSource);
 
                     std::string linkErrorLog;
+                    // The synthesized fragment stage keeps no declared version.
                     LinkedProgramSpirv linked = translator.compileGLSLProgram(
-                        vsLinkSource, fsLinkSource, 330, &linkErrorLog);
+                        vsLinkSource, fsLinkSource, 330, &linkErrorLog,
+                        glslDeclaredSourceVersion(vertexShader->source), 0);
                     if (!linked.linkSucceeded) {
                         Runtime::shared().recordShaderTranslation({
                             programTag + "-vertexonly-compat-link-spirv",
@@ -12171,8 +12190,10 @@ bool GLContext::linkProgram(GLuint program) {
                     rewriteUnsizedUniformArrayInitializersForSpirv(fsLinkSource);
 
                 std::string linkErrorLog;
+                // The synthesized vertex stage keeps no declared version.
                 LinkedProgramSpirv linked = translator.compileGLSLProgram(
-                    vsLinkSource, fsLinkSource, 330, &linkErrorLog);
+                    vsLinkSource, fsLinkSource, 330, &linkErrorLog, 0,
+                    glslDeclaredSourceVersion(fragmentShader->source));
                 if (!linked.linkSucceeded) {
                     Runtime::shared().recordShaderTranslation({
                         programTag + "-fragmentonly-compat-link-spirv",
