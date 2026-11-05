@@ -4427,6 +4427,23 @@ static MTLWinding frontFacingWindingForClipControl(GLenum frontFace,
     return clockwise ? MTLWindingClockwise : MTLWindingCounterClockwise;
 }
 
+// GL 4.6 section 14.6.5: polygon offset adds r x units to the depth of
+// each fragment of a polygon, r being the minimum resolvable difference,
+// the smallest window z difference that stays distinct through polygon
+// rasterization and in the depth buffer. Metal's constant depth bias on a
+// 32-bit float depth attachment moves depth by 2^(e - 23) per unit, e the
+// exponent of the primitive's largest depth: one step of the stored value,
+// which is less than the separation two parallel polygons rasterized from
+// 32-bit float positions need to stay distinct. On such an attachment each
+// GL unit asks Metal for two of its units; a fixed-point depth attachment
+// keeps one. The slope factor and the clamp pass through unchanged.
+static float appglMetalDepthBiasForUnits(float units, MTLPixelFormat depthFormat)
+{
+    const bool floatDepth = depthFormat == MTLPixelFormatDepth32Float ||
+                            depthFormat == MTLPixelFormatDepth32Float_Stencil8;
+    return floatDepth ? units * 2.0f : units;
+}
+
 static float appglHalfBitsToFloat(std::uint16_t bits) {
     __fp16 h;
     std::memcpy(&h, &bits, sizeof(bits));
@@ -8532,6 +8549,10 @@ struct MetalFrameGraph::Impl {
         const NSInteger occlusionOffset = armOcclusionPass(pass);
         currentRenderEncoder =
             createRetainedRenderCommandEncoder(currentCommandBuffer, pass);
+        currentRenderEncoderDepthFormat =
+            pass.depthAttachment.texture != nil
+                ? pass.depthAttachment.texture.pixelFormat
+                : MTLPixelFormatInvalid;
         if (currentRenderEncoder != nil) {
             armOcclusionEncoder(currentRenderEncoder, occlusionOffset);
             ++renderEncoderOpenCalls;
@@ -8555,6 +8576,7 @@ struct MetalFrameGraph::Impl {
         }
         releaseOwnedObjCObject(currentRenderEncoder);
         currentRenderEncoder = nil;
+        currentRenderEncoderDepthFormat = MTLPixelFormatInvalid;
         fboPassActive = false;  // C49: every encoder close ends the pass
         resetCachedEncoderState();
         currentEncoderFirstDrawPending = false;
@@ -12106,13 +12128,17 @@ struct MetalFrameGraph::Impl {
 
         // GL 4.6 §14.6.5 / GL_ARB_polygon_offset_clamp — apply depth
         // bias. Metal's setDepthBias takes (bias, slopeScale, clamp):
-        //   bias       ↔ GL units
+        //   bias       <- GL units in the depth attachment's unit
+        //                 (appglMetalDepthBiasForUnits)
         //   slopeScale ↔ GL factor
         //   clamp      ↔ GL clamp (0 = no clamp)
         // When no polygon-offset mode is enabled the three fields are
         // zero; setDepthBias(0,0,0) is the Metal no-op.
         {
-            const float bias = info.polygonOffsetEnabled ? info.polygonOffsetUnits : 0.0f;
+            const float bias = info.polygonOffsetEnabled
+                ? appglMetalDepthBiasForUnits(info.polygonOffsetUnits,
+                                              currentRenderEncoderDepthFormat)
+                : 0.0f;
             const float slope = info.polygonOffsetEnabled ? info.polygonOffsetFactor : 0.0f;
             const float clampV = info.polygonOffsetEnabled ? info.polygonOffsetClamp : 0.0f;
             [currentRenderEncoder setDepthBias:bias slopeScale:slope clamp:clampV];
@@ -16093,7 +16119,8 @@ struct MetalFrameGraph::Impl {
         }
         {
             const float bias = descriptor.polygonOffsetEnabled
-                ? descriptor.polygonOffsetUnits
+                ? appglMetalDepthBiasForUnits(descriptor.polygonOffsetUnits,
+                                              passDepthStencil.pixelFormat)
                 : 0.0f;
             const float slope = descriptor.polygonOffsetEnabled
                 ? descriptor.polygonOffsetFactor
@@ -16776,8 +16803,10 @@ struct MetalFrameGraph::Impl {
                                atIndex:static_cast<NSUInteger>(sampleMaskSlot)];
         }
         {
-            const float bias =
-                info.polygonOffsetEnabled ? info.polygonOffsetUnits : 0.0f;
+            const float bias = info.polygonOffsetEnabled
+                ? appglMetalDepthBiasForUnits(info.polygonOffsetUnits,
+                                              passDepthStencil.pixelFormat)
+                : 0.0f;
             const float slope =
                 info.polygonOffsetEnabled ? info.polygonOffsetFactor : 0.0f;
             const float clampV =
@@ -24394,7 +24423,9 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             }
         }
         {
-            const float bias = info.polygonOffsetEnabled ? info.polygonOffsetUnits : 0.0f;
+            const float bias = info.polygonOffsetEnabled
+                ? appglMetalDepthBiasForUnits(info.polygonOffsetUnits, depthFormat)
+                : 0.0f;
             const float slope = info.polygonOffsetEnabled ? info.polygonOffsetFactor : 0.0f;
             const float clampV = info.polygonOffsetEnabled ? info.polygonOffsetClamp : 0.0f;
             [encoder setDepthBias:bias slopeScale:slope clamp:clampV];
@@ -29503,7 +29534,10 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         }
         {
             const float bias = info.polygonOffsetEnabled
-                ? info.polygonOffsetUnits : 0.0f;
+                ? appglMetalDepthBiasForUnits(
+                      info.polygonOffsetUnits,
+                      rpd.depthAttachment.texture.pixelFormat)
+                : 0.0f;
             const float slope = info.polygonOffsetEnabled
                 ? info.polygonOffsetFactor : 0.0f;
             const float clampV = info.polygonOffsetEnabled
@@ -31023,7 +31057,10 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             frontFacingWindingForClipControl(state.frontFace, false)];
         [renc setTriangleFillMode:state.wireframe
             ? MTLTriangleFillModeLines : MTLTriangleFillModeFill];
-        [renc setDepthBias:state.polygonOffsetEnabled ? state.polygonOffsetUnits : 0.0f
+        [renc setDepthBias:state.polygonOffsetEnabled
+                               ? appglMetalDepthBiasForUnits(state.polygonOffsetUnits,
+                                                             depthTarget.pixelFormat)
+                               : 0.0f
                 slopeScale:state.polygonOffsetEnabled ? state.polygonOffsetFactor : 0.0f
                      clamp:state.polygonOffsetEnabled ? state.polygonOffsetClamp : 0.0f];
         [renc setDepthClipMode:info.depthClampEnabled
@@ -32622,6 +32659,9 @@ private:
     id<MTLCommandBuffer> currentCommandBuffer = nil;
     MetalCommandBufferLease currentCommandBufferLease;
     id<MTLRenderCommandEncoder> currentRenderEncoder = nil;
+    // The depth attachment format of the pass currentRenderEncoder renders
+    // into (MTLPixelFormatInvalid without one): the unit of its depth bias.
+    MTLPixelFormat currentRenderEncoderDepthFormat = MTLPixelFormatInvalid;
     GLenum activeRenderPassFragmentShadingRate = GL_SHADING_RATE_1X1_PIXELS_EXT;
     id<CAMetalDrawable> currentDrawable = nil;
     bool currentDrawablePresented = false;
