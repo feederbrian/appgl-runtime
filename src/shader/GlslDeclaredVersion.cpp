@@ -1461,6 +1461,48 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
             hits.push_back({rule, tk.line, tk.text});
         }
     }
+    // E1, GLSL 1.20 and every later version, section 4.2: "Function
+    // declarations (prototypes) cannot occur inside of functions; they must
+    // be at global scope". GLSL 1.10 has no such rule, and its grammar takes
+    // a prototype as a declaration statement. The front end compiles a 1.10
+    // and a 1.20 source at the same later version, where it takes a
+    // prototype inside a function, so the declared version decides here. A
+    // prototype inside a body is a type (a basic type or a structure this
+    // source declares), a name and a parenthesized list closed by ';': no
+    // expression or other declaration has that shape. The bodies are those of
+    // the scan's function table whose name no #define names. The rule stays
+    // silent where the lexical view cannot vouch for that shape: a type or a
+    // name that a #define names, a token under an undecided conditional, a
+    // brace under one before it, a macro with a brace in its replacement
+    // list, or an #include before it.
+    if (V >= 120 && !braceMacroSeen) {
+        std::vector<char> braceUnsure(n + 1, 0);
+        bool unsure = false;
+        for (std::size_t j = 0; j < n; ++j) {
+            braceUnsure[j] = unsure;
+            if ((toks[j].text == "{" || toks[j].text == "}") && toks[j].uncertain) unsure = true;
+        }
+        for (const FunctionInfo& f : functions) {
+            if (f.nameIsMacro || f.bodyOpen >= n || f.bodyClose >= n) continue;
+            for (std::size_t k = f.bodyOpen + 2; k + 2 < f.bodyClose; ++k) {
+                if (toks[k].kind != TokKind::Ident || toks[k + 1].text != "(") continue;
+                const Tok& type = toks[k - 1];
+                if (!isType(type.text) || macros.count(type.text) || type.uncertain) continue;
+                if (braceUnsure[k] || k >= firstIncludeToken) continue;
+                std::size_t q = k + 2;
+                for (int depth = 1; q < f.bodyClose; ++q) {
+                    if (toks[q].text == "(") {
+                        ++depth;
+                    } else if (toks[q].text == ")" && --depth == 0) {
+                        break;
+                    }
+                }
+                if (q + 1 < f.bodyClose && toks[q].text == ")" && toks[q + 1].text == ";") {
+                    hit("E1-local-function-declaration-120", k);
+                }
+            }
+        }
+    }
     // P1, GLSL section 3.3 at every version: '#pragma optimize(on|off)' and
     // '#pragma debug(on|off)' can only be used outside function definitions.
     // A file-scope '{' that follows the ')' of a list opened after a name
@@ -1690,6 +1732,8 @@ std::string glslDeclaredVersionDiagnostic(std::string_view source, GlslDeclaredV
     for (const auto& h : hits) if (h.line < first->line) first = &h;
     static const std::map<std::string, const char*> kText = {
         {"P1-pragma-in-function", "this pragma can only be used outside function definitions"},
+        {"E1-local-function-declaration-120",
+         "function declarations cannot occur inside of functions in GLSL 1.20 and later"},
         {"A1-nonsquare-110", "non-square matrix types require GLSL 1.20"},
         {"A2-intop-<130", "integer operators require GLSL 1.30 or GL_EXT_gpu_shader4"},
         {"A3-precision-<130", "precision qualifiers require GLSL 1.30"},

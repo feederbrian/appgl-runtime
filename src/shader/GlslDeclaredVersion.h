@@ -33,7 +33,9 @@ struct GlslDeclaredVersionHit {
 // or an ES profile, on a token that a #define names, or inside a conditional
 // whose value it cannot decide. An empty result means nothing was found.
 // It also refuses a few forms no version allows that the runtime's own
-// rewrites of the text would hide from the front end.
+// rewrites of the text would hide from the front end, and from GLSL 1.20 on
+// a function declaration inside a function body, which the rewritten
+// version line would hide from the front end too.
 // In a fragment shader the scan also refuses a static assignment to more
 // than one of gl_FragColor, gl_FragData and the user-defined outputs, dead
 // code included, a rule the rewritten source no longer shows.
