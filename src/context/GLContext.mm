@@ -24543,15 +24543,35 @@ struct GLContext::Impl {
             ab.isFragment = isFragment;
             info.atomicCounterBindings.push_back(ab);
         };
+        // A stage's counter buffers are bound for the function the draw
+        // runs in that stage, at the slots that function declares for its
+        // counter blocks; its reflection lists the counters of each block.
+        // A draw that replays the results of a vertex stage run before it
+        // (transform feedback captured on the CPU, an emulated geometry
+        // stage, a tessellation pre-pass) runs a pass-through vertex
+        // function that declares no counter block: the program's vertex
+        // stage, its counter operations included, has already run. That
+        // function keeps constants of its own at buffer slots the counters
+        // would take (its clip-control sign is at slot 29, binding 7's).
+        auto stageFunctionDeclaresCounterBinding =
+            [](const ShaderReflection* reflection, GLuint glBinding) -> bool {
+                if (reflection == nullptr) return false;
+                for (const auto& counter : reflection->atomicCounters) {
+                    if (counter.glBinding == glBinding) return true;
+                }
+                return false;
+            };
         for (const auto& ac : program.resourceAtomicCounterBuffers) {
             if (ac.binding < 0) continue;
             const GLuint glBinding = static_cast<GLuint>(ac.binding);
-            if ((ac.referencedBy & 0x01) != 0) {
+            if ((ac.referencedBy & 0x01) != 0 &&
+                stageFunctionDeclaresCounterBinding(info.vertexReflection, glBinding)) {
                 addAtomicBinding(ac, true, false,
                     vertexAtomicArgBuf ? (256u + glBinding)
                                       : (kAtomicCounterDirectBufferBase + glBinding));
             }
-            if ((ac.referencedBy & 0x02) != 0) {
+            if ((ac.referencedBy & 0x02) != 0 &&
+                stageFunctionDeclaresCounterBinding(info.fragmentReflection, glBinding)) {
                 addAtomicBinding(ac, false, true,
                     fragmentAtomicArgBuf ? (256u + glBinding)
                                         : (kAtomicCounterDirectBufferBase + glBinding));
