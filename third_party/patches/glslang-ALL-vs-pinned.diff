@@ -2977,7 +2977,7 @@ index d1d322b..592d89f 100644
  
  } // end namespace glslang
 diff --git a/glslang/MachineIndependent/Scan.cpp b/glslang/MachineIndependent/Scan.cpp
-index 665a92e..c592304 100644
+index 665a92e..accaa65 100644
 --- a/glslang/MachineIndependent/Scan.cpp
 +++ b/glslang/MachineIndependent/Scan.cpp
 @@ -1132,12 +1132,20 @@ int TScanContext::tokenizeIdentifier()
@@ -3002,6 +3002,20 @@ index 665a92e..c592304 100644
              reservedWord();
          return keyword;
      case NONTEMPORAL:
+@@ -1170,6 +1178,13 @@ int TScanContext::tokenizeIdentifier()
+         return es30ReservedFromGLSL(400);
+     }
+     case SUBROUTINE:
++        // [appgl-local] GL_ARB_shader_subroutine adds subroutine to the keywords (its change to section 3.6) of a
++        // desktop shader below GLSL 4.00 that turns the extension on; GLSL 4.00 has the keyword itself. The runtime
++        // advertises the extension and the extension table does not register it, so the directive's behaviour is
++        // the one appglDirectiveTurnedOn reports.
++        if (! parseContext.isEsProfile() && parseContext.version < 400 &&
++            parseContext.appglDirectiveTurnedOn("GL_ARB_shader_subroutine"))
++            return keyword;
+         return es30ReservedFromGLSL(400);
+ 
+     case SHARED:
 diff --git a/glslang/MachineIndependent/ShaderLang.cpp b/glslang/MachineIndependent/ShaderLang.cpp
 index 7a0433c..3b5910d 100644
 --- a/glslang/MachineIndependent/ShaderLang.cpp
@@ -3057,7 +3071,7 @@ index 7a0433c..3b5910d 100644
      } finalLinkTraverser;
  
 diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
-index ce705a3..e9f76a6 100644
+index ce705a3..9aa4aef 100644
 --- a/glslang/MachineIndependent/Versions.cpp
 +++ b/glslang/MachineIndependent/Versions.cpp
 @@ -212,7 +212,7 @@ void TParseVersions::initializeExtensionBehavior()
@@ -3096,7 +3110,24 @@ index ce705a3..e9f76a6 100644
              "#define GL_ARB_post_depth_coverage 1\n"
              "#define GL_ARB_fragment_shader_interlock 1\n"
              "#define GL_ARB_uniform_buffer_object 1\n"
-@@ -1110,6 +1120,8 @@ void TParseVersions::updateExtensionBehavior(int line, const char* extension, co
+@@ -985,6 +995,16 @@ bool TParseVersions::extensionTurnedOn(const char* const extension)
+       }
+       return false;
+ }
++// [appgl-local] See if a directive set a name the runtime advertises, and the table does not register, to
++// enable, require, or warn.
++bool TParseVersions::appglDirectiveTurnedOn(const char* extension) const
++{
++    const auto iter = appglDirectiveBehavior.find(TString(extension));
++    if (iter == appglDirectiveBehavior.end())
++        return false;
++    return iter->second == EBhEnable || iter->second == EBhRequire || iter->second == EBhWarn;
++}
++
+ // See if any of the extensions are set to enable, require, or warn.
+ bool TParseVersions::extensionsTurnedOn(int numExtensions, const char* const extensions[])
+ {
+@@ -1110,6 +1130,8 @@ void TParseVersions::updateExtensionBehavior(int line, const char* extension, co
          intermediate.updateNumericFeature(TNumericFeatures::shader_implicit_conversions, on);
      else if (strcmp(extension, "GL_ARB_gpu_shader_fp64") == 0)
          intermediate.updateNumericFeature(TNumericFeatures::gpu_shader_fp64, on);
@@ -3105,8 +3136,12 @@ index ce705a3..e9f76a6 100644
      else if (strcmp(extension, "GL_AMD_gpu_shader_int16") == 0)
          intermediate.updateNumericFeature(TNumericFeatures::gpu_shader_int16, on);
      else if (strcmp(extension, "GL_AMD_gpu_shader_half_float") == 0)
-@@ -1132,6 +1144,27 @@ void TParseVersions::updateExtensionBehavior(const char* extension, TExtensionBe
+@@ -1130,8 +1152,34 @@ void TParseVersions::updateExtensionBehavior(const char* extension, TExtensionBe
+         } else {
+             for (auto iter = extensionBehavior.begin(); iter != extensionBehavior.end(); ++iter)
                  iter->second = behavior;
++            for (auto iter = appglDirectiveBehavior.begin(); iter != appglDirectiveBehavior.end(); ++iter)
++                iter->second = behavior;
          }
      } else {
 +        // [appgl-local] The GL implementation, not this table, decides whether an
@@ -3128,12 +3163,15 @@ index ce705a3..e9f76a6 100644
 +            }
 +        } else if (intermediate.isAppGLAdvertisedUnknownExtension(extension) &&
 +                   extensionBehavior.find(TString(extension)) == extensionBehavior.end()) {
++            // Keep what the directive asked for: a language change such an extension makes (a keyword) is keyed
++            // on it (appglDirectiveTurnedOn). Nothing else reads this record.
++            appglDirectiveBehavior[TString(extension)] = behavior;
 +            return;
 +        }
          // Do the update for this single extension
          auto iter = extensionBehavior.find(TString(extension));
          if (iter == extensionBehavior.end()) {
-@@ -1197,6 +1230,14 @@ void TParseVersions::extensionRequires(const TSourceLoc &loc, const char * const
+@@ -1197,6 +1245,14 @@ void TParseVersions::extensionRequires(const TSourceLoc &loc, const char * const
          auto iter = extensionMinSpv.find(TString(extension));
          if (iter != extensionMinSpv.end())
              minSpvVersion = iter->second;
@@ -3148,7 +3186,7 @@ index ce705a3..e9f76a6 100644
          requireSpv(loc, extension, minSpvVersion);
      }
  
-@@ -1459,6 +1500,13 @@ void TParseVersions::int64Check(const TSourceLoc& loc, const char* op, bool buil
+@@ -1459,6 +1515,13 @@ void TParseVersions::int64Check(const TSourceLoc& loc, const char* op, bool buil
                                             E_GL_NV_gpu_shader5,
                                             E_GL_EXT_shader_explicit_arithmetic_types_int64};
          requireExtensions(loc, sizeof(extensions) / sizeof(extensions[0]), extensions, op);
@@ -3982,6 +4020,29 @@ index 209a724..71f5a02 100644
      TVertexSpacing vertexSpacing;
      TVertexOrder vertexOrder;
      TInterlockOrdering interlockOrdering;
+diff --git a/glslang/MachineIndependent/parseVersions.h b/glslang/MachineIndependent/parseVersions.h
+index df1fa57..863ae94 100644
+--- a/glslang/MachineIndependent/parseVersions.h
++++ b/glslang/MachineIndependent/parseVersions.h
+@@ -90,6 +90,9 @@ public:
+ 
+     virtual TExtensionBehavior getExtensionBehavior(const char*);
+     virtual bool extensionTurnedOn(const char* const extension);
++    // [appgl-local] Whether a #extension directive turned on a name the runtime advertises and the extension
++    // table does not register (updateExtensionBehavior accepts such a directive without an extensionBehavior entry).
++    bool appglDirectiveTurnedOn(const char* extension) const;
+     virtual bool extensionsTurnedOn(int numExtensions, const char* const extensions[]);
+     virtual void updateExtensionBehavior(int line, const char* const extension, const char* behavior);
+     virtual void updateExtensionBehavior(const char* const extension, TExtensionBehavior);
+@@ -179,6 +182,8 @@ public:
+ 
+ protected:
+     TMap<TString, TExtensionBehavior> extensionBehavior;    // for each extension string, what its current behavior is
++    // [appgl-local] the behaviour the directives gave each name the runtime advertises and the table does not register
++    TMap<TString, TExtensionBehavior> appglDirectiveBehavior;
+     TMap<TString, unsigned int> extensionMinSpv;            // for each extension string, store minimum spirv required
+     TVector<TString> spvUnsupportedExt;                     // for extensions reserved for spv usage.
+     EShMessages messages;        // errors/warnings/rule-sets
 diff --git a/glslang/MachineIndependent/preprocessor/Pp.cpp b/glslang/MachineIndependent/preprocessor/Pp.cpp
 index 2f4a79b..3f72144 100644
 --- a/glslang/MachineIndependent/preprocessor/Pp.cpp

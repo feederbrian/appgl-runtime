@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 22 Sep 2026 09:48:38 -0700
-Subject: [PATCH 29/70] Hoist an opaque struct member reached through arrays as
+Subject: [PATCH 29/71] Hoist an opaque struct member reached through arrays as
  one array
 
 Under the relaxed Vulkan rules an opaque member of a uniform struct is
