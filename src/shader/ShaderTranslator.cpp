@@ -9539,23 +9539,18 @@ TBuiltInResource appglBuiltInResources() {
 
 // R1.0-b item #13 — the `sample` auxiliary storage qualifier gate.
 //
-// The fragment preamble below force-enables
-// `GL_OES_shader_multisample_interpolation` on EVERY fragment shader.
-// In a DESKTOP-profile compile that extension has exactly one effect in
-// the vendored glslang: it promotes the token `sample` from an
-// identifier to the SAMPLE keyword at any version —
-//   third_party/glslang/glslang/MachineIndependent/Scan.cpp:1162-1171
-//     case SAMPLE: layoutExts = {E_GL_OES_shader_multisample_interpolation,
-//                                E_GL_ARB_gpu_shader5, E_GL_NV_gpu_shader5};
-//                  if ((isEsProfile() && version >= 320) ||
-//                      extensionsTurnedOn(numLayoutExts, layoutExts))
-//                      return keyword;
-//                  return es30ReservedFromGLSL(400);
-// Its only other use in glslang gates interpolateAtCentroid/Sample/Offset
-// (Initialize.cpp:9504-9506) and sits inside `if (isEsProfile())` under
-// `if (version == 310)`, so it cannot fire for the desktop GLSL this
-// runtime compiles. Desktop `interpolateAt*` comes from GLSL 4.00 core or
-// GL_ARB_gpu_shader5 instead.
+// The fragment preamble below enables
+// `GL_OES_shader_multisample_interpolation`, an OpenGL ES extension, in
+// ES-profile fragment shaders only. In the front end it turns the token
+// `sample` into the SAMPLE keyword at any version (glslang Scan.cpp,
+// `case SAMPLE`); its other use admits interpolateAtCentroid, Sample and
+// Offset in an ES 3.10 source (Initialize.cpp). A desktop-profile source
+// does not get it: desktop GLSL has the keyword from 4.00, or below 4.00
+// with GL_ARB_gpu_shader5 or GL_NV_gpu_shader5, which the scanner reads
+// from the source's own directives. Injected into a desktop source, the
+// extension let a 1.30 fragment shader that enables neither use the
+// `sample` qualifier. The classification below therefore decides for ES
+// sources only.
 //
 // Desktop GLSL reserves `sample` only from 4.00 (Scan.cpp's
 // `es30ReservedFromGLSL(400)` hands back an ordinary identifier below
@@ -11404,14 +11399,20 @@ std::string appglGlslangPreamble(std::string_view source, EShLanguage eshStage) 
         // an explicit directive; real GL drivers accept them anyway. The third
         // directive is split out because it -- and only it -- reclassifies the
         // token `sample` as a keyword (see fragmentPreambleMaySampleQualify).
+        // It is an OpenGL ES extension and goes to an ES-profile source
+        // only: desktop GLSL has the keyword from 4.00, or below 4.00 with
+        // GL_ARB_gpu_shader5 or GL_NV_gpu_shader5 enabled by the source.
         preamble += "#extension GL_ARB_sample_shading : enable\n";
         preamble += "#extension GL_OES_sample_variables : enable\n";
-        if (fragmentPreambleMaySampleQualify(source)) {
+        const bool esSource = appglSourceIsEsProfile(source);
+        if (esSource && fragmentPreambleMaySampleQualify(source)) {
             preamble += "#extension GL_OES_shader_multisample_interpolation : enable\n";
         } else if (std::getenv("APPGL_TRACE_GLSLANG") != nullptr) {
-            std::fprintf(stderr,
-                "[glslang-preamble] `sample` used as an identifier; "
-                "GL_OES_shader_multisample_interpolation withheld\n");
+            std::fprintf(stderr, esSource
+                ? "[glslang-preamble] `sample` used as an identifier; "
+                  "GL_OES_shader_multisample_interpolation withheld\n"
+                : "[glslang-preamble] desktop source; "
+                  "GL_OES_shader_multisample_interpolation withheld\n");
         }
     }
     return preamble;
