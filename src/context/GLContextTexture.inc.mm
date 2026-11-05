@@ -3740,6 +3740,25 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
     if (obj->viewSourceTexture != 0) {
         (void)impl_->materializeTextureView(*obj);
     }
+    // A level whose texels the native copy (nativeData) holds in a Metal
+    // layout narrower than four floats answers an RGBA float request from
+    // its RGBA8 copy otherwise, which rounds every component to 8 bits and
+    // clamps it to [0, 1]. When the Metal texture was released (a copy
+    // into the texture releases it), such a request (GL 4.6 section
+    // 8.11.4) makes it again from the CPU copies and reads it, as for
+    // every request the CPU copies cannot answer; the CPU copy answers
+    // only when no Metal texture can be made.
+    if ((!obj->instantiated || obj->metalTexture == nullptr) &&
+        !packPBOBound && format == GL_RGBA && type == GL_FLOAT &&
+        !obj->levels.empty()) {
+        const auto nativeIt = obj->levels.find(level);
+        if (nativeIt != obj->levels.end() && nativeIt->second.defined &&
+            nativeIt->second.nativeBpp > 0 &&
+            nativeIt->second.nativeBpp < 4u * sizeof(GLfloat) &&
+            !nativeIt->second.nativeData.empty()) {
+            (void)impl_->replaceMetalTexture(*obj, texture);
+        }
+    }
     if (!obj->instantiated || obj->metalTexture == nullptr) {
         // Some CTS clear-tex-image paths define only the queried mip level.
         // In that shape replaceMetalTexture cannot build a full Metal chain
