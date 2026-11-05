@@ -11284,6 +11284,11 @@ struct GLContext::Impl {
 
     void invalidateTextureColorShadow(GLTextureObject& object) const {
         object.colorShadowAuthoritative = false;
+        // The GPU writes of a colour level (draws, image stores, resolves
+        // and blits on the GPU, clears on the GPU) end the CPU copies'
+        // authority here: from now on the Metal texture holds texels its
+        // CPU copies do not.
+        object.colorShadowBehindMetal = true;
         if (object.target == GL_TEXTURE_CUBE_MAP) {
             object.cubeFaceShadowsAuthoritative = false;
         }
@@ -12229,6 +12234,7 @@ struct GLContext::Impl {
             faceLevels.clear();
         }
         object.cubeFaceShadowsAuthoritative = true;
+        object.colorShadowBehindMetal = false;
     }
 
     void clearRenderbufferColorShadowCoverage(GLRenderbufferObject& object) const {
@@ -15919,6 +15925,257 @@ struct GLContext::Impl {
             }
         }
         return true;
+    }
+
+    // The RGBA8 copy of a colour level holds, one byte per component, what
+    // reading the level as a colour attachment returns. A level whose Metal
+    // format is not an RGBA8 one also keeps its texels in that Metal layout
+    // (nativeData), the copy its Metal texture is made from. This writes
+    // texels [firstTexel, firstTexel + texelCount) of the RGBA8 copy from
+    // the native copy, decoded as the attachment readback decodes that
+    // Metal format (shared-exponent texels as the RGB9_E5 copy rebuild
+    // decodes them). It writes nothing and returns false when the level
+    // keeps no RGBA8 copy covering those texels, or when the format has no
+    // such decode: integer formats with 16- or 32-bit components or with
+    // fewer than four 8-bit components, and depth and stencil formats.
+    bool decodeNativeTexelsIntoRgba8Copy(GLTextureImageLevel& image,
+                                         MTLPixelFormat pixelFormat,
+                                         std::size_t firstTexel,
+                                         std::size_t texelCount) {
+        if (image.nativeBpp == 0 || image.nativeData.empty() ||
+            image.rgba8.empty() || texelCount == 0) {
+            return false;
+        }
+        NSUInteger decodeBpp = 0;
+        FboReadbackDecode decode = FboReadbackDecode::RawRGBA8;
+        fboReadbackDecodeForPixelFormat(pixelFormat, decodeBpp, decode);
+        const bool sharedExponent = pixelFormat == MTLPixelFormatRGB9E5Float;
+        const bool fourEightBitComponents =
+            pixelFormat == MTLPixelFormatRGBA8Unorm ||
+            pixelFormat == MTLPixelFormatRGBA8Unorm_sRGB ||
+            pixelFormat == MTLPixelFormatRGBA8Uint ||
+            pixelFormat == MTLPixelFormatRGBA8Sint;
+        if (sharedExponent) {
+            decodeBpp = 4u;
+        } else if (decode == FboReadbackDecode::RawRGBA8 &&
+                   !fourEightBitComponents) {
+            return false;
+        }
+        if (static_cast<std::size_t>(decodeBpp) != image.nativeBpp) {
+            return false;
+        }
+        const std::size_t endTexel = firstTexel + texelCount;
+        if (endTexel < firstTexel ||
+            image.nativeData.size() / image.nativeBpp < endTexel ||
+            image.rgba8.size() / 4u < endTexel) {
+            return false;
+        }
+        for (std::size_t texel = firstTexel; texel < endTexel; ++texel) {
+            const std::uint8_t* native =
+                image.nativeData.data() + texel * image.nativeBpp;
+            std::uint8_t* rgba = image.rgba8.data() + texel * 4u;
+            if (sharedExponent) {
+                std::uint32_t word = 0;
+                std::memcpy(&word, native, sizeof(word));
+                double r = 0.0;
+                double g = 0.0;
+                double b = 0.0;
+                unpackUF_5_9_9_9_REV(word, r, g, b);
+                rgba[0] = normalizedByte(static_cast<GLfloat>(r));
+                rgba[1] = normalizedByte(static_cast<GLfloat>(g));
+                rgba[2] = normalizedByte(static_cast<GLfloat>(b));
+                rgba[3] = 255u;
+            } else {
+                decodeFboReadbackPixel(native, decode, rgba);
+            }
+        }
+        return true;
+    }
+
+    // A colour level is kept twice: in the texture's Metal texture and in
+    // CPU copies (rgba8, and nativeData in the Metal layout of a format
+    // Metal does not store as RGBA8). The CPU paths write both; a draw, an
+    // image store, a resolve or a clear on the GPU writes the Metal texture
+    // alone and sets colorShadowBehindMetal. This reads every defined level
+    // back from the Metal texture into the CPU copy laid out like it, row
+    // for row as the other read-backs from Metal do (a level a framebuffer
+    // write produced keeps its framebuffer row order, framebufferYFlipped),
+    // brings the level's RGBA8 copy to the same texels, and clears the
+    // record once every level was read. A level whose CPU copy is laid out
+    // otherwise (a depth, stencil or compressed format, a copy of another
+    // size or format) keeps its copy, as do the levels of a multisample,
+    // sparse, private-storage, one-dimensional or cube map array Metal
+    // texture; the record then stays set. A cube map is read back face by
+    // face by materializeCubeFaceShadowsFromMetal, an evicted level by
+    // materializeTextureMipShadowFromMetal. Returns whether every CPU copy
+    // now holds the Metal texture's texels.
+    bool refreshTextureColorShadowsFromMetal(GLTextureObject& object) {
+        if (!object.colorShadowBehindMetal) {
+            return true;
+        }
+        // A CPU path wrote the copies after the GPU did and made the Metal
+        // texture again from them: the copies are what readers take.
+        if (object.colorShadowAuthoritative) {
+            return true;
+        }
+        id<MTLTexture> texture = (__bridge id<MTLTexture>)object.metalTexture;
+        const GLenum target =
+            object.target != 0 ? object.target : object.desc.target;
+        if (texture == nil || object.sparseTexture ||
+            object.imageAtomicBufferDirtyToTexture ||
+            texture.sampleCount > 1 ||
+            texture.storageMode == MTLStorageModePrivate) {
+            return false;
+        }
+        const MTLTextureType type = texture.textureType;
+        const MTLPixelFormat pixelFormat = texture.pixelFormat;
+        const NativeFormatInfo info = nativeFormatInfo(pixelFormat);
+        const bool depthOrStencil =
+            pixelFormat == MTLPixelFormatDepth16Unorm ||
+            pixelFormat == MTLPixelFormatDepth32Float ||
+            pixelFormat == MTLPixelFormatDepth32Float_Stencil8 ||
+            pixelFormat == MTLPixelFormatDepth24Unorm_Stencil8 ||
+            pixelFormat == MTLPixelFormatStencil8 ||
+            pixelFormat == MTLPixelFormatX32_Stencil8 ||
+            pixelFormat == MTLPixelFormatX24_Stencil8;
+        const bool readableType =
+            target == GL_TEXTURE_CUBE_MAP ||
+            type == MTLTextureType2D || type == MTLTextureType2DArray ||
+            type == MTLTextureType3D;
+        if (!readableType || depthOrStencil || info.bytesPerPixel <= 0) {
+            return false;
+        }
+        // Deferred clears of the texture land first, and the GPU work that
+        // writes it completes, before its levels are read.
+        if (frameGraph != nullptr &&
+            frameGraph->materializePendingFboClearsForTexture(
+                object.metalTexture)) {
+            frameGraph->flushForReadback();
+        }
+        if (target == GL_TEXTURE_CUBE_MAP) {
+            if (!materializeCubeFaceShadowsFromMetal(object) ||
+                !object.cubeFaceShadowsAuthoritative) {
+                return false;
+            }
+            object.colorShadowBehindMetal = false;
+            return true;
+        }
+        drainPendingGpuProducers(object);
+        const bool rgba8Layout =
+            pixelFormat == MTLPixelFormatRGBA8Unorm ||
+            pixelFormat == MTLPixelFormatRGBA8Unorm_sRGB;
+        const bool oneRowLevels =
+            target == GL_TEXTURE_1D || target == GL_TEXTURE_1D_ARRAY;
+        bool complete = true;
+        std::vector<GLint> evictedLevels;
+        for (auto& [level, image] : object.levels) {
+            if (level < 0 || !image.defined) {
+                continue;
+            }
+            if (image.mipShadowEvicted || image.lazyFboCanonicalClearPending) {
+                evictedLevels.push_back(level);
+                continue;
+            }
+            const NSUInteger mip = static_cast<NSUInteger>(level);
+            if (mip >= nonZeroMipLevelCount(texture.mipmapLevelCount) ||
+                !image.compressedData.empty()) {
+                complete = false;
+                continue;
+            }
+            // The CPU copy that holds the level in the Metal texture's
+            // layout: nativeData of the level's own Metal format, or the
+            // RGBA8 copy of an RGBA8 Metal texture.
+            std::vector<std::uint8_t>* copy = nullptr;
+            if (image.nativeBpp > 0 && !image.nativeData.empty()) {
+                if (image.nativeBpp !=
+                        static_cast<std::size_t>(info.bytesPerPixel) ||
+                    metalTextureImageFormat(image.desc.internalFormat) !=
+                        pixelFormat) {
+                    complete = false;
+                    continue;
+                }
+                copy = &image.nativeData;
+            } else if (rgba8Layout && !image.rgba8.empty()) {
+                copy = &image.rgba8;
+            } else {
+                complete = false;
+                continue;
+            }
+            const NSUInteger width = mipDimensionAtLevel(texture.width, mip);
+            const NSUInteger rows =
+                oneRowLevels ? 1u : mipDimensionAtLevel(texture.height, mip);
+            const NSUInteger depth = type == MTLTextureType3D
+                ? mipDimensionAtLevel(texture.depth, mip)
+                : 1u;
+            const NSUInteger slices =
+                type == MTLTextureType2DArray ? texture.arrayLength : 1u;
+            const bool shapeMatches =
+                static_cast<NSUInteger>(safeDimension(image.desc.width)) ==
+                    width &&
+                (oneRowLevels ||
+                 static_cast<NSUInteger>(safeDimension(image.desc.height)) ==
+                     rows) &&
+                (type != MTLTextureType3D ||
+                 static_cast<NSUInteger>(safeDimension(image.desc.depth)) ==
+                     depth) &&
+                (target != GL_TEXTURE_2D_ARRAY ||
+                 static_cast<NSUInteger>(safeDimension(image.desc.depth)) ==
+                     slices);
+            const NSUInteger rowBytes =
+                width * static_cast<NSUInteger>(info.bytesPerPixel);
+            const NSUInteger imageBytes = rowBytes * rows;
+            const std::size_t levelBytes =
+                static_cast<std::size_t>(imageBytes) * depth * slices;
+            if (!shapeMatches || levelBytes == 0 || copy->size() < levelBytes) {
+                complete = false;
+                continue;
+            }
+            @autoreleasepool {
+                if (type == MTLTextureType3D) {
+                    [texture getBytes:copy->data()
+                          bytesPerRow:rowBytes
+                        bytesPerImage:imageBytes
+                           fromRegion:MTLRegionMake3D(0, 0, 0, width, rows, depth)
+                          mipmapLevel:mip
+                                slice:0];
+                } else if (type == MTLTextureType2DArray) {
+                    for (NSUInteger slice = 0; slice < slices; ++slice) {
+                        [texture getBytes:copy->data() + slice * imageBytes
+                              bytesPerRow:rowBytes
+                            bytesPerImage:imageBytes
+                               fromRegion:MTLRegionMake2D(0, 0, width, rows)
+                              mipmapLevel:mip
+                                    slice:slice];
+                    }
+                } else {
+                    [texture getBytes:copy->data()
+                          bytesPerRow:rowBytes
+                           fromRegion:MTLRegionMake2D(0, 0, width, rows)
+                          mipmapLevel:mip];
+                }
+            }
+            if (pixelFormat == MTLPixelFormatR8Unorm) {
+                (void)materializeRedR8TextureShadowFromNativeData(image);
+            } else if (copy == &image.nativeData) {
+                // The level's RGBA8 copy takes the same texels, so that a
+                // reader of either CPU copy finds what the GPU wrote.
+                (void)decodeNativeTexelsIntoRgba8Copy(
+                    image, pixelFormat, 0,
+                    static_cast<std::size_t>(width * rows * depth * slices));
+            }
+        }
+        for (GLint level : evictedLevels) {
+            if (!materializeTextureMipShadowFromMetal(
+                    object,
+                    level,
+                    TextureMipShadowMaterializeConsumer::CopyImageSubData)) {
+                complete = false;
+            }
+        }
+        if (complete) {
+            object.colorShadowBehindMetal = false;
+        }
+        return complete;
     }
 
     void maybeDropMipLevelShadows(GLTextureObject& object,

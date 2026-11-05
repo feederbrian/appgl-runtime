@@ -465,6 +465,35 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
          kProducerAll}
     });
 
+    // GL 4.6 section 18.3.2 copies the texel data the images hold, and
+    // section 2.1 completes every earlier command first. The copy below
+    // reads the source's CPU copies and writes the destination's, and the
+    // destination's Metal texture is then made again from its CPU copies;
+    // a level that a draw, an image store, a resolve or a clear wrote on
+    // the GPU holds its texels in the Metal texture alone. So the levels
+    // of both textures are read back from Metal first: the source's, so
+    // that the copy reads what the GPU wrote; the destination's, so that
+    // its texels outside the copied region keep what the GPU wrote.
+    auto refreshCopyOperandFromMetal = [&](GLuint name) {
+        GLTextureObject* storage = impl_->objects->textures().get(name);
+        for (int hops = 0;
+             storage != nullptr && storage->viewSourceTexture != 0 &&
+             hops < 32;
+             ++hops) {
+            storage =
+                impl_->objects->textures().get(storage->viewSourceTexture);
+        }
+        if (storage != nullptr) {
+            (void)impl_->refreshTextureColorShadowsFromMetal(*storage);
+        }
+    };
+    if (srcIsTex) {
+        refreshCopyOperandFromMetal(srcName);
+    }
+    if (dstIsTex) {
+        refreshCopyOperandFromMetal(dstName);
+    }
+
     // -----------------------------------------------------------------------
     // Resolve source image shadow buffer, dimensions, and bytes-per-pixel.
     // -----------------------------------------------------------------------

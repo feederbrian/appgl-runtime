@@ -531,6 +531,14 @@ struct GLTextureObject {
     // False after a GPU write until every defined plain-cube face shadow has
     // been refreshed from the Metal cube texture.
     bool cubeFaceShadowsAuthoritative = true;
+    // True after the GPU wrote a colour level of this texture (a draw, an
+    // image store, a resolve or blit on the GPU, a clear on the GPU) until
+    // the CPU copies of its levels are read back from the Metal texture:
+    // until then those copies hold the texels from before the write. Set
+    // where the CPU copies stop being the authority
+    // (invalidateTextureColorShadow); cleared by
+    // refreshTextureColorShadowsFromMetal once every level was read back.
+    bool colorShadowBehindMetal = false;
     // Sprint 16 Day 17 (CKPT226) [Y-flip Option B + viewport routing
     // dual-fix] / Sprint 17 Day 1 (CKPT236) [A.2 narrow gate]: this
     // texture has been the sink of a draw whose Metal write path
