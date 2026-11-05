@@ -11075,6 +11075,19 @@ bool isBlockLayoutOverrideQualifier(const std::string& name) {
            name == "std430" || name == "row_major" || name == "column_major";
 }
 
+// binding and offset may also repeat inside one layout qualifier below
+// GLSL 4.40, as in `layout(binding = 7, offset = 8, offset = 0) uniform
+// atomic_uint c;`. Such a source is accepted with the meaning GLSL 4.40
+// and GL_ARB_enhanced_layouts give a repeated name (GLSL 4.60 section
+// 4.4: "the last occurrence overrides the former occurrence(s)"): the
+// front end keeps the last value, and so do the runtime's text readers of
+// these qualifiers (parseLayoutIntegerQualifier and
+// parseExplicitOpaqueBindings). Every other name keeps the once-only
+// rule below that bar.
+bool isRepeatableBindingOrOffsetQualifier(const std::string& name) {
+    return name == "binding" || name == "offset";
+}
+
 }  // namespace
 
 int glslDeclaredSourceVersion(std::string_view source)
@@ -11162,6 +11175,9 @@ LayoutQualifierFormResult validateLayoutQualifierDeclarationForm(
                     continue;
                 }
                 if (isBlockLayoutOverrideQualifier(names[i])) {
+                    continue;
+                }
+                if (isRepeatableBindingOrOffsetQualifier(names[i])) {
                     continue;
                 }
                 result.ok = false;

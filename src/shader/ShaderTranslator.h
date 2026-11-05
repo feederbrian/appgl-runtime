@@ -804,7 +804,10 @@ GeometryInputPrimitiveChoice chooseGeometryInputPrimitive(std::string_view sourc
 //                                       inside one qualifier list —
 //                                       ARB_enhanced_layouts / GLSL 4.40
 //
-// Both are compile-time errors below that bar. Enforcing them is a
+// Both are compile-time errors below that bar, except that the six
+// block-layout names (which GLSL defines as overrides) and binding and
+// offset (accepted with the GLSL 4.40 meaning: the last occurrence
+// applies) may repeat inside one qualifier list. Enforcing them is a
 // prerequisite for completing the geometry-stage layout injection above:
 // four `*-no-420-pack.geom` / `*-no-enhanced-layouts.geom` negative tests
 // currently pass only because glslang rejects them for the unrelated missing
