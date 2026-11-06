@@ -662,9 +662,21 @@ const GLScissorState& GLStateTracker::scissor() const {
     return scissor_;
 }
 
+namespace {
+// The depth range is held at single precision: n and f are clamped to
+// [0, 1] when specified (section 13.8.1) and rounded to the nearest
+// float, and a query converts that value to the type it returns
+// (section 2.2.2). The double and the float queries of a viewport's
+// range then read the same value.
+GLdouble depthRangeStateValue(GLdouble value) {
+    return static_cast<GLdouble>(
+        static_cast<GLfloat>(std::clamp(value, 0.0, 1.0)));
+}
+}  // namespace
+
 void GLStateTracker::setDepthRange(GLdouble nearValue, GLdouble farValue) {
-    depthRange_.nearValue = std::clamp(nearValue, 0.0, 1.0);
-    depthRange_.farValue = std::clamp(farValue, 0.0, 1.0);
+    depthRange_.nearValue = depthRangeStateValue(nearValue);
+    depthRange_.farValue = depthRangeStateValue(farValue);
     for (auto& dr : indexedDepthRanges_) {
         dr = {depthRange_.nearValue, depthRange_.farValue};
     }
@@ -714,8 +726,8 @@ void GLStateTracker::setScissorArray(GLuint first, GLsizei count, const GLint* v
 
 void GLStateTracker::setDepthRangeIndexed(GLuint index, GLdouble nearVal, GLdouble farVal) {
     if (index >= kMaxViewports) return;
-    indexedDepthRanges_[index].nearValue = std::clamp(nearVal, 0.0, 1.0);
-    indexedDepthRanges_[index].farValue = std::clamp(farVal, 0.0, 1.0);
+    indexedDepthRanges_[index].nearValue = depthRangeStateValue(nearVal);
+    indexedDepthRanges_[index].farValue = depthRangeStateValue(farVal);
     if (index == 0) {
         depthRange_.nearValue = indexedDepthRanges_[0].nearValue;
         depthRange_.farValue = indexedDepthRanges_[0].farValue;
