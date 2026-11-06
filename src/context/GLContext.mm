@@ -35328,6 +35328,23 @@ fragment float4 appgl_bptc_readback_fs(
                         (mask & GL_DEPTH_BUFFER_BIT) != 0;
                     bool copyStencil =
                         (mask & GL_STENCIL_BUFFER_BIT) != 0;
+                    // The blit reads the CPU copies when the default
+                    // framebuffer is its source and writes part of them
+                    // and keeps them valid: bring stale copies up to date
+                    // from the render target first. A blit from another
+                    // framebuffer that writes every pixel of the copies
+                    // replaces them whole and needs no read-back.
+                    const bool writesWholeCopy =
+                        !readDefaultFramebuffer &&
+                        writeWindow.x <= 0 && writeWindow.y <= 0 &&
+                        writeWindow.x + writeWindow.width >=
+                            defaultFramebufferDepthStencilShadowWidth &&
+                        writeWindow.y + writeWindow.height >=
+                            defaultFramebufferDepthStencilShadowHeight;
+                    if (!writesWholeCopy) {
+                        syncDefaultFramebufferDepthStencilCopies(
+                            copyDepth, copyStencil);
+                    }
                     std::vector<GLfloat> srcDepthStage;
                     std::vector<std::uint8_t> srcStencilStage;
                     if (copyDepth) {
@@ -37312,7 +37329,9 @@ fragment float4 appgl_bptc_readback_fs(
                     static_cast<std::size_t>(copyWidth) *
                     static_cast<std::size_t>(copyHeight));
                 if (readDefaultFramebuffer) {
-                    if (!copyDefaultFramebufferDepthPixels(
+                    // The CPU copy while it is valid, the render target
+                    // otherwise.
+                    if (!readDefaultFramebufferDepthPixels(
                             srcX, srcY, copyWidth, copyHeight,
                             srcStage.data())) {
                         return false;
@@ -37391,7 +37410,9 @@ fragment float4 appgl_bptc_readback_fs(
                     static_cast<std::size_t>(copyWidth) *
                     static_cast<std::size_t>(copyHeight));
                 if (readDefaultFramebuffer) {
-                    if (!copyDefaultFramebufferStencilPixels(
+                    // The CPU copy while it is valid, the render target
+                    // otherwise.
+                    if (!readDefaultFramebufferStencilPixels(
                             srcX, srcY, copyWidth, copyHeight,
                             srcStage.data())) {
                         return false;
@@ -40352,6 +40373,52 @@ fragment float4 appgl_bptc_readback_fs(
                readStencilFromMetalTexture(
                    target, 0, 0, x, y, width, height, outPixels,
                    /*yFlipStencilReadback*/ true);
+    }
+
+    // Brings the default framebuffer's CPU depth and stencil copies up to
+    // date before a CPU path reads them, or writes part of them and keeps
+    // them valid: blits into the framebuffer, copies within it, pixel draws
+    // into it and texture copies from it. A draw on the GPU that the CPU
+    // does not mirror leaves the copies behind and clears their valid
+    // flags. A copy whose flag is clear is read back whole from the render
+    // target and its flag set, so the CPU path starts from the values the
+    // buffer holds (GL 4.6 sections 18.2.3 and 18.3: pixel reads and copies
+    // take the buffer's values, regardless of how they were placed there).
+    // A valid copy is left as it is, and the copies keep their size.
+    // Returns false when a stale copy could not be read back; that copy
+    // then stays invalid.
+    bool syncDefaultFramebufferDepthStencilCopies(bool depth, bool stencil) {
+        const GLsizei width = defaultFramebufferDepthStencilShadowWidth;
+        const GLsizei height = defaultFramebufferDepthStencilShadowHeight;
+        const std::size_t pixelCount =
+            static_cast<std::size_t>(std::max<GLsizei>(width, 0)) *
+            static_cast<std::size_t>(std::max<GLsizei>(height, 0));
+        bool ok = true;
+        if (depth && !defaultFramebufferDepthShadowValid) {
+            std::vector<GLfloat> values(pixelCount, 1.0f);
+            if (pixelCount > 0 &&
+                defaultFramebufferDepth32.size() == pixelCount &&
+                readDefaultFramebufferDepthPixels(0, 0, width, height,
+                                                  values.data())) {
+                defaultFramebufferDepth32.swap(values);
+                defaultFramebufferDepthShadowValid = true;
+            } else {
+                ok = false;
+            }
+        }
+        if (stencil && !defaultFramebufferStencilShadowValid) {
+            std::vector<std::uint8_t> values(pixelCount, 0);
+            if (pixelCount > 0 &&
+                defaultFramebufferStencil8.size() == pixelCount &&
+                readDefaultFramebufferStencilPixels(0, 0, width, height,
+                                                    values.data())) {
+                defaultFramebufferStencil8.swap(values);
+                defaultFramebufferStencilShadowValid = true;
+            } else {
+                ok = false;
+            }
+        }
+        return ok;
     }
 
     // Lands the pending clears of the default framebuffer, commits the work

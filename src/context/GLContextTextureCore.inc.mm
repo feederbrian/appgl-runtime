@@ -1360,6 +1360,9 @@ bool GLContext::copyTexImage2DImpl(
                     impl_->ensureDefaultFramebufferDepthStencilShadowAtLeast(
                         std::max<GLsizei>(x + width, 1),
                         std::max<GLsizei>(y + height, 1));
+                    // Copy what the buffer holds: stale copies are brought
+                    // up to date from the render target first.
+                    impl_->syncDefaultFramebufferDepthStencilCopies(true, true);
                     impl_->defaultFramebufferDepthShadowValid = true;
                     impl_->defaultFramebufferStencilShadowValid = true;
                 }
@@ -1872,6 +1875,9 @@ bool GLContext::copyTexSubImage2D(
             impl_->ensureDefaultFramebufferDepthStencilShadowAtLeast(
                 std::max<GLsizei>(x + width, 1),
                 std::max<GLsizei>(y + height, 1));
+            // Copy what the buffer holds: a stale copy is brought up to
+            // date from the render target first.
+            impl_->syncDefaultFramebufferDepthStencilCopies(true, false);
             impl_->defaultFramebufferDepthShadowValid = true;
         }
 
@@ -1912,6 +1918,9 @@ bool GLContext::copyTexSubImage2D(
             impl_->ensureDefaultFramebufferDepthStencilShadowAtLeast(
                 std::max<GLsizei>(x + width, 1),
                 std::max<GLsizei>(y + height, 1));
+            // Copy what the buffer holds: stale copies are brought up to
+            // date from the render target first.
+            impl_->syncDefaultFramebufferDepthStencilCopies(true, true);
             impl_->defaultFramebufferDepthShadowValid = true;
             impl_->defaultFramebufferStencilShadowValid = true;
         }
@@ -2119,6 +2128,9 @@ bool GLContext::copyTexSubImage3D(
             impl_->ensureDefaultFramebufferDepthStencilShadowAtLeast(
                 std::max<GLsizei>(x + width, 1),
                 std::max<GLsizei>(y + height, 1));
+            // Copy what the buffer holds: a stale copy is brought up to
+            // date from the render target first.
+            impl_->syncDefaultFramebufferDepthStencilCopies(true, false);
             impl_->defaultFramebufferDepthShadowValid = true;
         }
 
@@ -2159,6 +2171,9 @@ bool GLContext::copyTexSubImage3D(
             impl_->ensureDefaultFramebufferDepthStencilShadowAtLeast(
                 std::max<GLsizei>(x + width, 1),
                 std::max<GLsizei>(y + height, 1));
+            // Copy what the buffer holds: stale copies are brought up to
+            // date from the render target first.
+            impl_->syncDefaultFramebufferDepthStencilCopies(true, true);
             impl_->defaultFramebufferDepthShadowValid = true;
             impl_->defaultFramebufferStencilShadowValid = true;
         }

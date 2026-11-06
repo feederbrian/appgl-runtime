@@ -3582,10 +3582,16 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         colorDrawPixels &&
         impl_->state->boundDrawFramebuffer() == 0 &&
         (depthTestEnabled || stencilTestEnabled);
+    // The pixels below are tested against, and written into, the CPU depth
+    // and stencil copies, which are then kept valid: bring the copies they
+    // use up to date from the render target first.
     if (format == GL_DEPTH_COMPONENT ||
         format == GL_STENCIL_INDEX ||
         format == GL_DEPTH_STENCIL) {
         impl_->ensureDefaultFramebufferDepthStencilShadow();
+        impl_->syncDefaultFramebufferDepthStencilCopies(
+            format != GL_STENCIL_INDEX,
+            format != GL_DEPTH_COMPONENT || stencilTestEnabled);
         if (format == GL_DEPTH_COMPONENT) {
             impl_->ensureDefaultFramebufferShadow();
             impl_->materializeDefaultFbShadowClear();
@@ -3595,6 +3601,8 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         impl_->materializeDefaultFbShadowClear();
         if (colorDrawPixelsNeedsDefaultDepthStencil) {
             impl_->ensureDefaultFramebufferDepthStencilShadow();
+            impl_->syncDefaultFramebufferDepthStencilCopies(
+                depthTestEnabled, stencilTestEnabled);
         }
     }
 	    auto applyBlend = [&](std::uint8_t rgba[4], std::size_t offset) {
@@ -4617,6 +4625,10 @@ bool GLContext::copyPixelsCompat(GLint x,
         const bool copyStencil =
             type == GL_STENCIL || type == GL_DEPTH_STENCIL;
         impl_->ensureDefaultFramebufferDepthStencilShadow();
+        // The copy reads the CPU copies and writes part of them: bring
+        // stale copies up to date from the render target first.
+        impl_->syncDefaultFramebufferDepthStencilCopies(copyDepth,
+                                                        copyStencil);
         if ((copyDepth && !impl_->defaultFramebufferDepthShadowValid) ||
             (copyStencil && !impl_->defaultFramebufferStencilShadowValid)) {
             return true;
@@ -4856,6 +4868,9 @@ bool GLContext::copyPixelsCompat(GLint x,
         }
 
         impl_->ensureDefaultFramebufferDepthStencilShadow();
+        // The copy writes part of the CPU stencil copy and keeps it
+        // valid: bring a stale copy up to date first.
+        impl_->syncDefaultFramebufferDepthStencilCopies(false, true);
         auto insideScissor = [&](GLint dstX, GLint dstY) -> bool {
             if (!impl_->state->isEnabled(GL_SCISSOR_TEST)) {
                 return true;
@@ -5044,14 +5059,15 @@ bool GLContext::copyPixelsCompat(GLint x,
             }
         } else {
             impl_->ensureDefaultFramebufferDepthStencilShadow();
-            if (!impl_->defaultFramebufferDepthShadowValid ||
-                !impl_->copyDefaultFramebufferDepthPixels(
+            // The CPU copies while they are valid, the render target
+            // otherwise.
+            if (!impl_->readDefaultFramebufferDepthPixels(
                     x, y, width, height, srcDepth.data())) {
                 return true;
             }
-            if (copyStencilToo && impl_->defaultFramebufferStencilShadowValid) {
+            if (copyStencilToo) {
                 srcStencil.assign(srcPixels, 0);
-                haveSrcStencil = impl_->copyDefaultFramebufferStencilPixels(
+                haveSrcStencil = impl_->readDefaultFramebufferStencilPixels(
                     x, y, width, height, srcStencil.data());
             }
         }
