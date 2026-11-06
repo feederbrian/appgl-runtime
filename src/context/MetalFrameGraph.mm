@@ -12999,8 +12999,20 @@ struct MetalFrameGraph::Impl {
                 ArgEncoderSetupFloorProfileSample::UniformBytesClass::
                     FragCoord);
             if (fragmentNeedsFragCoordParams) {
+                // gl_FragCoord.y counts rows up from the bottom of the
+                // image the pass renders into, so it is flipped with the
+                // height this draw's viewport and scissor are converted
+                // with: a framebuffer object's attachment size (a texture
+                // level above 0 is smaller than the Metal texture, whose
+                // height is level 0's), else the target texture's height.
+                const GLint passTargetHeight =
+                    (isFBODraw && info.fboHeight > 0)
+                        ? static_cast<GLint>(info.fboHeight)
+                        : (colorTexture != nil
+                               ? static_cast<GLint>(colorTexture.height)
+                               : 0);
                 const float renderTargetHeight = colorTexture != nil
-                    ? static_cast<float>(colorTexture.height)
+                    ? static_cast<float>(passTargetHeight)
                     : static_cast<float>(std::max<GLsizei>(info.viewportHeight, 1));
                 auto fragmentSamplesRenderTarget = [&](id<MTLTexture> target) {
                     if (target == nil) return false;
@@ -13041,8 +13053,7 @@ struct MetalFrameGraph::Impl {
                         return static_cast<float>(
                             std::max<GLsizei>(info.viewportHeight, 1));
                     }
-                    const GLint rtH =
-                        static_cast<GLint>(colorTexture.height);
+                    const GLint rtH = passTargetHeight;
                     const GLint glY = std::max<GLint>(0, info.viewportY);
                     const GLsizei availH = static_cast<GLsizei>(
                         std::max<GLint>(0, rtH - glY));
@@ -31484,10 +31495,14 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                     }
                     const bool flipToLowerLeft =
                         state.clipOrigin != GL_UPPER_LEFT && !samplesColorTarget;
-                    const float renderTargetHeight = static_cast<float>(sizeTarget.height);
+                    // The height the viewport and scissor above are
+                    // converted with: a framebuffer object's attachment
+                    // size, which a texture level above 0 makes smaller
+                    // than the Metal texture's (level 0's) height.
+                    const float renderTargetHeight = static_cast<float>(rtHeight);
                     float lowerLeftBase = renderTargetHeight;
                     if (usesStorageImage) {
-                        const GLint rtH = static_cast<GLint>(sizeTarget.height);
+                        const GLint rtH = static_cast<GLint>(rtHeight);
                         const GLint glY = std::max<GLint>(0, state.viewportY);
                         const GLsizei glH = std::min<GLsizei>(
                             state.viewportHeight,
