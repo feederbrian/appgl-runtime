@@ -28567,6 +28567,65 @@ struct GLContext::Impl {
                             pattern.data(),
                             renderbuffer->nativeBpp);
             }
+            // The Metal texture is the image a later draw loads and the GPU
+            // blit and resolve routes read; the CPU copy above is read only
+            // while it is the current image. A clear sets every pixel of the
+            // buffer, and every sample of a multisample buffer (GL 4.6 core
+            // sections 17.4.3.1 and 17.4.3.2), and Metal takes no CPU upload
+            // into a multisample texture, so the clear is also drawn into
+            // the Metal texture, every sample, with the integers the CPU
+            // copy holds: the texel above read lane by lane in the Metal
+            // pixel format, a signed lane sign-extended. If the draw cannot
+            // be made the CPU copy stays the only cleared image, as before.
+            if (frameGraph != nullptr && renderbuffer->metalTexture != nullptr) {
+                id<MTLTexture> metalTex =
+                    (__bridge id<MTLTexture>)renderbuffer->metalTexture;
+                const MTLPixelFormat pixelFormat = metalTex.pixelFormat;
+                const int lanes = metalIntegerColorComponentCount(pixelFormat);
+                const bool unsignedLanes =
+                    metalPixelFormatIsUnsignedIntegerColor(pixelFormat);
+                std::int64_t laneValue[4] = {0, 0, 0, 0};
+                bool decoded = lanes > 0 &&
+                    pattern.size() == renderbuffer->nativeBpp &&
+                    nativeFormatInfo(pixelFormat).bytesPerPixel ==
+                        static_cast<int>(pattern.size());
+                if (decoded && pixelFormat == MTLPixelFormatRGB10A2Uint) {
+                    std::uint32_t word = 0;
+                    std::memcpy(&word, pattern.data(), sizeof(word));
+                    laneValue[0] = word & 0x3FFu;
+                    laneValue[1] = (word >> 10) & 0x3FFu;
+                    laneValue[2] = (word >> 20) & 0x3FFu;
+                    laneValue[3] = (word >> 30) & 0x3u;
+                } else if (decoded) {
+                    const std::size_t laneBytes =
+                        pattern.size() / static_cast<std::size_t>(lanes);
+                    decoded = laneBytes >= 1 && laneBytes <= 4 &&
+                        laneBytes * static_cast<std::size_t>(lanes) ==
+                            pattern.size();
+                    for (int c = 0; decoded && c < lanes; ++c) {
+                        std::uint64_t bits = 0;
+                        for (std::size_t b = 0; b < laneBytes; ++b) {
+                            bits |= static_cast<std::uint64_t>(
+                                        pattern[static_cast<std::size_t>(c) *
+                                                    laneBytes + b])
+                                    << (8u * b);
+                        }
+                        const std::uint64_t signBit =
+                            std::uint64_t{1} << (8u * laneBytes - 1u);
+                        if (!unsignedLanes && (bits & signBit) != 0) {
+                            bits |= ~((signBit << 1) - 1u);
+                        }
+                        laneValue[c] = static_cast<std::int64_t>(bits);
+                    }
+                }
+                const GLfloat unusedFloatColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+                if (decoded) {
+                    (void)frameGraph->drawTextureColorClear(
+                        renderbuffer->metalTexture, 0, 0, 0, 0,
+                        renderbuffer->width, renderbuffer->height,
+                        unusedFloatColor, laneValue, true, true, true, true);
+                }
+            }
             renderbuffer->rgba8ShadowClearPending = false;
             renderbuffer->colorShadowAuthoritative = true;
             clearRenderbufferColorShadowCoverage(*renderbuffer);
