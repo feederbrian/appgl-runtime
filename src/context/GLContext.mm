@@ -40508,6 +40508,66 @@ fragment float4 appgl_bptc_readback_fs(
     static_assert(sizeof(ImmediateModeVertex) == 64,
                   "ImmediateModeVertex must be 64 bytes to match the vertex descriptor in MetalFrameGraph::ensureImmediateModePipelines");
 
+    // Whether a colour draw buffer of the bound draw framebuffer stores
+    // components outside [0, 1]: one whose format is floating-point or
+    // signed normalized. The default framebuffer's colour buffer is
+    // unsigned normalized.
+    bool drawColorBuffersStoreOutsideUnitRange() const {
+        const GLuint framebufferName = state->boundDrawFramebuffer();
+        if (framebufferName == 0) {
+            return false;
+        }
+        const GLFramebufferObject* framebuffer =
+            objects->framebuffers().get(framebufferName);
+        if (framebuffer == nullptr) {
+            return false;
+        }
+        for (GLenum drawBuffer : framebuffer->drawBuffers) {
+            if (drawBuffer == GL_NONE) {
+                continue;
+            }
+            const GLFramebufferAttachment* attachment =
+                framebufferAttachment(*framebuffer, drawBuffer);
+            if (attachment == nullptr) {
+                continue;
+            }
+            const AttachmentInfo info = framebufferAttachmentInfo(*attachment);
+            if (!info.complete || !isColorFormat(info.internalFormat)) {
+                continue;
+            }
+            const NativeFormatInfo storage =
+                nativeFormatInfo(metalTextureImageFormat(info.internalFormat));
+            if (storage.compType == NativeFormatInfo::Float ||
+                storage.compType == NativeFormatInfo::SNorm) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // Whether the CPU mirror of a fixed-function draw, whose copies hold
+    // 8-bit unsigned normalized colours, stands for a draw of these vertex
+    // colours. With fragment colour clamping in effect the colour written
+    // is clamped to [0, 1] (GL 4.6 compatibility sections 15.2.3 and
+    // 18.1.1). Without it a floating-point or signed normalized colour
+    // buffer keeps a component outside [0, 1], which the copies cannot
+    // hold; an unsigned normalized one clamps it to [0, 1] when written.
+    bool fixedFunctionMirrorHoldsColors(const ImmediateModeVertex* vertices,
+                                        std::size_t count) const {
+        if (vertices == nullptr || fragmentColorClampActive()) {
+            return true;
+        }
+        for (std::size_t i = 0; i < count; ++i) {
+            for (int channel = 0; channel < 4; ++channel) {
+                const float value = vertices[i].color[channel];
+                if (!(value >= 0.0f && value <= 1.0f)) {
+                    return !drawColorBuffersStoreOutsideUnitRange();
+                }
+            }
+        }
+        return true;
+    }
+
     const GLTextureObject* samplingStorageTexture(
         const GLTextureObject& sampled) const
     {

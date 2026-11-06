@@ -8155,6 +8155,12 @@ void GLContext::endImmediate() {
             impl_->state->isEnabled(GL_LIGHTING)) {
             return false;
         }
+        // A colour component outside [0, 1] that a floating-point or signed
+        // normalized colour buffer keeps without fragment colour clamping
+        // is beyond this mirror's 8-bit copies: only the GPU draw holds it.
+        if (!impl_->fixedFunctionMirrorHoldsColors(drawVerts, drawCount)) {
+            return false;
+        }
         // F65: the alpha test, as paintSimpleRectToShadow applies it. The shadow
         // is painted by a flat colour, so the test is decided once for the draw:
         // legal only when every vertex carries the same colour; a failing test
@@ -12373,6 +12379,13 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         // holds the right result.
         if (impl_->state->boundDrawFramebuffer() != 0 &&
             impl_->state->drawBufferBlendStateDiffers()) {
+            return false;
+        }
+        // A colour component outside [0, 1] that a floating-point or signed
+        // normalized colour buffer keeps without fragment colour clamping
+        // is beyond the mirror's 8-bit copies: only the GPU draw holds it.
+        if (!impl_->fixedFunctionMirrorHoldsColors(fillVertices.data(),
+                                                   fillVertices.size())) {
             return false;
         }
         const auto& blend = impl_->state->blendState();
