@@ -319,6 +319,27 @@
 #ifndef GL_LIGHT_MODEL_TWO_SIDE
 #define GL_LIGHT_MODEL_TWO_SIDE 0x0B52
 #endif
+#ifndef GL_AMBIENT
+#define GL_AMBIENT 0x1200
+#endif
+#ifndef GL_DIFFUSE
+#define GL_DIFFUSE 0x1201
+#endif
+#ifndef GL_SPECULAR
+#define GL_SPECULAR 0x1202
+#endif
+#ifndef GL_EMISSION
+#define GL_EMISSION 0x1600
+#endif
+#ifndef GL_COLOR_MATERIAL
+#define GL_COLOR_MATERIAL 0x0B57
+#endif
+#ifndef GL_NORMALIZE
+#define GL_NORMALIZE 0x0BA1
+#endif
+#ifndef GL_RESCALE_NORMAL
+#define GL_RESCALE_NORMAL 0x803A
+#endif
 #ifndef GL_POSITION
 #define GL_POSITION 0x1203
 #endif
@@ -41679,6 +41700,178 @@ fragment float4 appgl_bptc_readback_fs(
         }
     };
     FixedFunctionLightingState lighting;
+    // GL 4.6 compatibility sections 12.1.2 and 12.2.1.1: the lighting
+    // equation is evaluated in eye coordinates. The frame one draw lights
+    // its vertices in: the model-view matrix, which takes a vertex to eye
+    // coordinates; the normal matrix, the transpose of the inverse of the
+    // model-view matrix's upper leftmost 3x3 (the form section 12.1.2
+    // permits), which takes a normal there; the rescale factor f, which
+    // with RESCALE_NORMAL enabled is 1 / sqrt(m31^2 + m32^2 + m33^2) of the
+    // inverse model-view matrix and otherwise 1; and whether NORMALIZE
+    // makes the transformed normal unit length.
+    struct FixedFunctionLightingFrame {
+        Matrix4 modelView;
+        Matrix4 normalMatrix;
+        float rescale = 1.0f;
+        bool normalize = false;
+    };
+    FixedFunctionLightingFrame fixedFunctionLightingFrame() const {
+        FixedFunctionLightingFrame frame;
+        frame.modelView = matrixState.modelView();
+        frame.normalMatrix = matrixState.normalMatrix();
+        if (state->isEnabled(GL_RESCALE_NORMAL)) {
+            // The third column of the normal matrix is the third row of
+            // the inverse model-view matrix.
+            const float* m = frame.normalMatrix.m.data();
+            const float lengthSquared =
+                m[8] * m[8] + m[9] * m[9] + m[10] * m[10];
+            if (lengthSquared > 0.0f) {
+                frame.rescale = 1.0f / std::sqrt(lengthSquared);
+            }
+        }
+        frame.normalize = state->isEnabled(GL_NORMALIZE);
+        return frame;
+    }
+    // The normal n the lighting equation uses for a vertex's normal
+    // (section 12.1.2): transformed to eye coordinates, rescaled, and
+    // made unit length when NORMALIZE is enabled.
+    std::array<float, 3> fixedFunctionEyeNormal(
+        const FixedFunctionLightingFrame& frame, const float* normal) const
+    {
+        const float* m = frame.normalMatrix.m.data();
+        std::array<float, 3> eye{};
+        for (int row = 0; row < 3; ++row) {
+            eye[row] = (m[row] * normal[0] + m[4 + row] * normal[1] +
+                        m[8 + row] * normal[2]) * frame.rescale;
+        }
+        if (frame.normalize) {
+            const float length = std::sqrt(
+                eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2]);
+            if (length > 0.0f) {
+                for (float& component : eye) {
+                    component /= length;
+                }
+            }
+        }
+        return eye;
+    }
+    // Section 12.2.3: with COLOR_MATERIAL enabled the material properties
+    // ColorMaterial names take the current colour, for the faces it names.
+    void applyFixedFunctionColorMaterial(FixedFunctionMaterial& face,
+                                         bool backFace,
+                                         const float* color) const
+    {
+        if (!state->isEnabled(GL_COLOR_MATERIAL)) {
+            return;
+        }
+        const GLenum faces = material.colorMaterialFace;
+        if (faces != GL_FRONT_AND_BACK &&
+            faces != (backFace ? GL_BACK : GL_FRONT)) {
+            return;
+        }
+        const auto copy4 = [&](float* dst) {
+            for (int c = 0; c < 4; ++c) {
+                dst[c] = color[c];
+            }
+        };
+        switch (material.colorMaterialMode) {
+            case GL_AMBIENT:
+                copy4(face.ambient);
+                break;
+            case GL_DIFFUSE:
+                copy4(face.diffuse);
+                break;
+            case GL_SPECULAR:
+                copy4(face.specular);
+                break;
+            case GL_EMISSION:
+                copy4(face.emission);
+                break;
+            case GL_AMBIENT_AND_DIFFUSE:
+                copy4(face.ambient);
+                copy4(face.diffuse);
+                break;
+            default:
+                break;
+        }
+    }
+    // Section 12.2.1.1 at one vertex, for the face whose material is
+    // `face`: `out` receives the primary colour before clamping. n is the
+    // eye-coordinate normal (negated by the caller for the back colour of
+    // two-sided lighting). For each enabled light i the diffuse term is
+    // weighted by n (.) VP_pli = max(n . VP_pli, 0), where VP_pli is the
+    // unit vector from the vertex to the light's position (the light's
+    // direction when its w is zero), so a light behind the surface adds
+    // no diffuse colour; a light's ambient, diffuse and specular terms are
+    // weighted by its spotlight factor, computed from P_pli V = -VP_pli.
+    void fixedFunctionLightVertex(const FixedFunctionLightingFrame& frame,
+                                  const float* position,
+                                  const std::array<float, 3>& n,
+                                  const FixedFunctionMaterial& face,
+                                  float* out) const
+    {
+        const float* mv = frame.modelView.m.data();
+        float eye[4];
+        for (int row = 0; row < 4; ++row) {
+            eye[row] = mv[row] * position[0] + mv[4 + row] * position[1] +
+                       mv[8 + row] * position[2] +
+                       mv[12 + row] * position[3];
+        }
+        for (int c = 0; c < 3; ++c) {
+            out[c] = face.emission[c] + face.ambient[c] * lighting.modelAmbient[c];
+        }
+        out[3] = face.diffuse[3];
+        for (std::size_t i = 0; i < lighting.lights.size(); ++i) {
+            if (!state->isEnabled(GL_LIGHT0 + static_cast<GLenum>(i))) {
+                continue;
+            }
+            const auto& light = lighting.lights[i];
+            const float* p = light.position;
+            float vp[3];
+            for (int c = 0; c < 3; ++c) {
+                if (p[3] != 0.0f && eye[3] != 0.0f) {
+                    vp[c] = p[c] / p[3] - eye[c] / eye[3];
+                } else if (p[3] != 0.0f) {
+                    vp[c] = -eye[c];
+                } else if (eye[3] != 0.0f) {
+                    vp[c] = p[c];
+                } else {
+                    vp[c] = p[c] - eye[c];
+                }
+            }
+            const float vpLength =
+                std::sqrt(vp[0] * vp[0] + vp[1] * vp[1] + vp[2] * vp[2]);
+            if (vpLength > 0.0f) {
+                for (float& component : vp) {
+                    component /= vpLength;
+                }
+            }
+            float spot = 1.0f;
+            if (light.spotCutoff < 180.0f) {
+                const float* d = light.spotDirection;
+                const float dLength =
+                    std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+                if (vpLength > 0.0f && dLength > 0.0f) {
+                    const float cosine =
+                        -(vp[0] * d[0] + vp[1] * d[1] + vp[2] * d[2]) /
+                        dLength;
+                    constexpr float kPi = 3.14159265358979323846f;
+                    const float cutoffCos =
+                        std::cos(light.spotCutoff * kPi / 180.0f);
+                    spot = cosine >= cutoffCos
+                        ? std::pow(std::max(0.0f, cosine), light.spotExponent)
+                        : 0.0f;
+                }
+            }
+            const float diffuse =
+                std::max(0.0f, n[0] * vp[0] + n[1] * vp[1] + n[2] * vp[2]);
+            for (int c = 0; c < 3; ++c) {
+                out[c] += spot * (face.ambient[c] * light.ambient[c] +
+                                  diffuse * face.diffuse[c] * light.diffuse[c] +
+                                  face.specular[c] * light.specular[c]);
+            }
+        }
+    }
     struct FixedFunctionPointParameters {
         float sizeMin = 0.0f;
         // Initial value: the largest supported point size, the upper end of

@@ -6693,6 +6693,12 @@ void GLContext::endImmediate() {
     std::vector<Impl::ImmediateModeMaterialSnapshot> expandedMaterials;
     std::vector<ImmediateGenericAttribSnapshot> expandedGenericAttribs;
     std::vector<ImmediateNormalSnapshot> expandedNormals;
+    // GL 4.6 compatibility sections 12.2 and 13.6: a flat-shaded
+    // primitive takes the colour lighting computes at its provoking
+    // vertex. For each vertex a primitive emits, the captured vertex
+    // whose position and normal lighting reads: the vertex itself, or
+    // the provoking vertex under flat shading.
+    std::vector<const Impl::ImmediateModeVertex*> expandedLightingSources;
     // GL 2.1 §3.5.4: in GL_LINE polygon mode an edge is rasterised only if
     // the edge flag of the vertex that BEGINS it is true. The flags ride in
     // a vector parallel to `captured`; a vertex with no recorded flag (a
@@ -6758,6 +6764,11 @@ void GLContext::endImmediate() {
                         : impl_->currentImmediateNormalSnapshot());
             }
         };
+    auto appendExpandedLightingSource =
+        [&](const Impl::ImmediateModeVertex& vertex,
+            const Impl::ImmediateModeVertex& provoking) {
+            expandedLightingSources.push_back(flat ? &provoking : &vertex);
+        };
     auto appendTriangle = [&](const Impl::ImmediateModeVertex& a,
                               const Impl::ImmediateModeVertex& b,
                               const Impl::ImmediateModeVertex& c,
@@ -6798,6 +6809,9 @@ void GLContext::endImmediate() {
         appendExpandedNormal(na);
         appendExpandedNormal(nb);
         appendExpandedNormal(nc);
+        appendExpandedLightingSource(a, provoking);
+        appendExpandedLightingSource(b, provoking);
+        appendExpandedLightingSource(c, provoking);
     };
     auto appendLine = [&](const Impl::ImmediateModeVertex& a,
                           const Impl::ImmediateModeVertex& b,
@@ -6827,6 +6841,8 @@ void GLContext::endImmediate() {
         appendExpandedGeneric(gb);
         appendExpandedNormal(na);
         appendExpandedNormal(nb);
+        appendExpandedLightingSource(a, provoking);
+        appendExpandedLightingSource(b, provoking);
     };
     const auto& rasterStateForPolygonMode = impl_->state->rasterState();
     auto polygonIsFrontFacing = [&](const Impl::ImmediateModeVertex* verts,
@@ -7255,6 +7271,11 @@ void GLContext::endImmediate() {
             drawNormals = nullptr;
         }
     }
+    const Impl::ImmediateModeVertex* const* drawLightingSources =
+        drawVerts == expanded.data() &&
+                expandedLightingSources.size() == expanded.size()
+            ? expandedLightingSources.data()
+            : nullptr;
     std::vector<Impl::ImmediateModeVertex> fixedFunctionVertices;
     // User clip planes are tested below against eye coordinates, which only
     // fixed-function vertex processing produces. With a vertex shader active
@@ -7324,10 +7345,17 @@ void GLContext::endImmediate() {
     // colour and the fog colour to [0, 1] only when fragment colour clamping
     // is in effect.
     const bool fixedFunctionClampFogBlend = impl_->fragmentColorClampActive();
+    // GL 4.6 compatibility section 12.2.1.1: lighting is computed in eye
+    // coordinates, in the frame of this primitive's model-view matrix.
+    const Impl::FixedFunctionLightingFrame lightingFrame =
+        impl_->state->isEnabled(GL_LIGHTING)
+            ? impl_->fixedFunctionLightingFrame()
+            : Impl::FixedFunctionLightingFrame{};
     auto applyCompatVertexState = [&](Impl::ImmediateModeVertex v,
                                       bool frontFacing,
                                       const Impl::ImmediateModeMaterialSnapshot* materialSnapshot,
-                                      const ImmediateNormalSnapshot* normalSnapshot) {
+                                      const ImmediateNormalSnapshot* normalSnapshot,
+                                      const Impl::ImmediateModeVertex* lightingSource) {
         const auto currentNormal = [&]() {
             ImmediateNormalSnapshot normal =
                 normalSnapshot != nullptr
@@ -7426,75 +7454,35 @@ void GLContext::endImmediate() {
                 }
                 materialPtr = &capturedMaterial;
             }
-            const auto& material = *materialPtr;
-            float out[4] = {material.emission[0],
-                            material.emission[1],
-                            material.emission[2],
-                            material.diffuse[3]};
-            const bool useVertexColorMaterial =
-                impl_->state->isEnabled(GL_COLOR_MATERIAL) &&
-                impl_->material.colorMaterialMode == GL_AMBIENT_AND_DIFFUSE;
-            if (useVertexColorMaterial) {
-                const auto& light = impl_->lighting.lights[0];
-                const float gain[3] = {
-                    light.ambient[0] + light.diffuse[0],
-                    light.ambient[1] + light.diffuse[1],
-                    light.ambient[2] + light.diffuse[2],
-                };
-                for (int c = 0; c < 3; ++c) {
-                    out[c] = v.color[c] * std::max(1.0f, gain[c]);
+            // Section 12.2.3: with COLOR_MATERIAL enabled the material
+            // properties ColorMaterial names take the vertex's colour,
+            // for the faces it names.
+            Impl::FixedFunctionMaterial material = *materialPtr;
+            impl_->applyFixedFunctionColorMaterial(
+                material, useBackMaterial, v.color);
+            // Section 12.2.1.1: the colour is computed from the position
+            // and the normal of the vertex the primitive takes its colour
+            // from (the provoking vertex under flat shading, section
+            // 13.6); the back colour of two-sided lighting uses the back
+            // material and -n.
+            const Impl::ImmediateModeVertex& litVertex =
+                lightingSource != nullptr ? *lightingSource : v;
+            const ImmediateNormalSnapshot* litNormal =
+                lightingSource != nullptr ? normalSnapshotFor(*lightingSource)
+                                          : normalSnapshot;
+            const ImmediateNormalSnapshot objectNormal =
+                litNormal != nullptr ? *litNormal
+                                     : impl_->currentImmediateNormalSnapshot();
+            std::array<float, 3> eyeNormal = impl_->fixedFunctionEyeNormal(
+                lightingFrame, objectNormal.data());
+            if (useBackMaterial) {
+                for (float& component : eyeNormal) {
+                    component = -component;
                 }
-                out[3] = v.color[3];
-            } else {
-                for (int c = 0; c < 3; ++c) {
-                    out[c] += material.ambient[c] *
-                        impl_->lighting.modelAmbient[c];
-                }
-                for (std::size_t i = 0; i < impl_->lighting.lights.size(); ++i) {
-                    if (!impl_->state->isEnabled(GL_LIGHT0 + static_cast<GLenum>(i))) {
-                        continue;
-                    }
-                    const auto& light = impl_->lighting.lights[i];
-                    float spot = 1.0f;
-                    if (light.spotCutoff < 180.0f) {
-                        float lx = -light.position[0];
-                        float ly = -light.position[1];
-                        float lz = -light.position[2];
-                        if (light.position[3] != 0.0f) {
-                            const float invW = 1.0f / light.position[3];
-                            lx = v.position[0] -
-                                 light.position[0] * invW;
-                            ly = v.position[1] -
-                                 light.position[1] * invW;
-                            lz = v.position[2] -
-                                 light.position[2] * invW;
-                        }
-                        const float llen = std::sqrt(lx * lx + ly * ly + lz * lz);
-                        const float dlen = std::sqrt(
-                            light.spotDirection[0] * light.spotDirection[0] +
-                            light.spotDirection[1] * light.spotDirection[1] +
-                            light.spotDirection[2] * light.spotDirection[2]);
-                        if (llen > 0.0f && dlen > 0.0f) {
-                            spot =
-                                (lx / llen) * (light.spotDirection[0] / dlen) +
-                                (ly / llen) * (light.spotDirection[1] / dlen) +
-                                (lz / llen) * (light.spotDirection[2] / dlen);
-                            constexpr float kPi = 3.14159265358979323846f;
-                            const float cutoffCos =
-                                std::cos(light.spotCutoff * kPi / 180.0f);
-                            spot = spot >= cutoffCos
-                                ? std::pow(std::max(0.0f, spot), light.spotExponent)
-                                : 0.0f;
-                        }
-                    }
-                    for (int c = 0; c < 3; ++c) {
-                        out[c] += material.ambient[c] * light.ambient[c] * spot;
-                        out[c] += material.diffuse[c] * light.diffuse[c];
-                        out[c] += material.specular[c] * light.specular[c] * spot;
-                    }
-                }
-                out[3] = material.diffuse[3];
             }
+            float out[4] = {};
+            impl_->fixedFunctionLightVertex(
+                lightingFrame, litVertex.position, eyeNormal, material, out);
             for (int c = 0; c < 4; ++c) {
                 v.color[c] = std::clamp(out[c], 0.0f, 1.0f);
             }
@@ -7573,15 +7561,18 @@ void GLContext::endImmediate() {
                 fixedFunctionVertices.push_back(applyCompatVertexState(
                     a, frontFacing,
                     drawMaterials != nullptr ? &drawMaterials[i + 0] : nullptr,
-                    drawNormals != nullptr ? &drawNormals[i + 0] : nullptr));
+                    drawNormals != nullptr ? &drawNormals[i + 0] : nullptr,
+                    drawLightingSources != nullptr ? drawLightingSources[i + 0] : nullptr));
                 fixedFunctionVertices.push_back(applyCompatVertexState(
                     b, frontFacing,
                     drawMaterials != nullptr ? &drawMaterials[i + 1] : nullptr,
-                    drawNormals != nullptr ? &drawNormals[i + 1] : nullptr));
+                    drawNormals != nullptr ? &drawNormals[i + 1] : nullptr,
+                    drawLightingSources != nullptr ? drawLightingSources[i + 1] : nullptr));
                 fixedFunctionVertices.push_back(applyCompatVertexState(
                     c, frontFacing,
                     drawMaterials != nullptr ? &drawMaterials[i + 2] : nullptr,
-                    drawNormals != nullptr ? &drawNormals[i + 2] : nullptr));
+                    drawNormals != nullptr ? &drawNormals[i + 2] : nullptr,
+                    drawLightingSources != nullptr ? drawLightingSources[i + 2] : nullptr));
             }
         } else {
             for (std::size_t i = 0; i < drawCount; ++i) {
@@ -7589,7 +7580,8 @@ void GLContext::endImmediate() {
                     fixedFunctionVertices.push_back(applyCompatVertexState(
                         drawVerts[i], true,
                         drawMaterials != nullptr ? &drawMaterials[i] : nullptr,
-                        drawNormals != nullptr ? &drawNormals[i] : nullptr));
+                        drawNormals != nullptr ? &drawNormals[i] : nullptr,
+                        drawLightingSources != nullptr ? drawLightingSources[i] : nullptr));
                 }
             }
         }
