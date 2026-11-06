@@ -3498,11 +3498,79 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
         }
     }
 
+    // GetTexImage returns the texels of the image converted to the
+    // requested type (GL 4.6 section 8.11.4), and a sized format the
+    // format tables mark as required for textures keeps at least the
+    // component resolution they list (section 8.5.1). A cube map face
+    // whose native copy (nativeData) holds its texels in a Metal layout
+    // narrower than four floats answers an RGBA float request in the
+    // branch below from its RGBA8 copy, which rounds every component to
+    // 8 bits and clamps it to [0, 1]. When that layout keeps more than
+    // 8-bit unsigned normalized components (float, 16-bit normalized,
+    // signed normalized, 10-bit and packed float formats), the request
+    // reads the Metal texture, which the CPU paths make from the native
+    // copy (an upload, a texture clear, a mipmap generation; a released
+    // texture is made again below), as it does for a face the GPU wrote.
+    // A texture written as a framebuffer attachment keeps the CPU answer
+    // (a CPU path writing through an attachment, the immediate painter,
+    // writes the RGBA8 copy alone). In a compatibility context the
+    // alpha, luminance, luminance-alpha and intensity formats and the
+    // other legacy formats keep it too: their components are converted
+    // by the CPU branches. The sized RGB and RGBA formats RGB10, RGB12,
+    // RGB16, RGBA12, RGBA16 and RGB10_A2 are stored in the Metal layouts
+    // of the other sized formats and read Metal in both profiles.
+    const auto sizedColorFormatStoredLikeCore = [](GLenum internalFormat) {
+        switch (internalFormat) {
+            case GL_RGB10:
+            case GL_RGB12:
+            case GL_RGB16:
+            case GL_RGBA12:
+            case GL_RGBA16:
+            case GL_RGB10_A2:
+                return true;
+            default:
+                return false;
+        }
+    };
+    const GLTextureImageLevel* const cubeFaceNativeImage =
+        (obj->target == GL_TEXTURE_CUBE_MAP && !obj->sparseTexture &&
+         requestedCubeFaceIndex >= 0)
+            ? levelImageForReadback()
+            : nullptr;
+    const auto cubeFaceNativeKeepsMoreThanBytes = [&]() -> bool {
+        if (cubeFaceNativeImage == nullptr ||
+            cubeFaceNativeImage->nativeBpp == 0 ||
+            cubeFaceNativeImage->nativeBpp >= 4u * sizeof(GLfloat) ||
+            cubeFaceNativeImage->nativeData.empty()) {
+            return false;
+        }
+        const GLenum faceInternalFormat =
+            cubeFaceNativeImage->desc.internalFormat;
+        if (appglCompatProfileEnabled() &&
+            isLegacyCompatTextureInternalFormat(faceInternalFormat) &&
+            !sizedColorFormatStoredLikeCore(faceInternalFormat)) {
+            return false;
+        }
+        const MTLPixelFormat nativeFormat =
+            metalTextureImageFormat(faceInternalFormat);
+        const Impl::NativeFormatInfo nativeInfo =
+            Impl::nativeFormatInfo(nativeFormat);
+        return nativeInfo.compType == Impl::NativeFormatInfo::Float ||
+               nativeInfo.compType == Impl::NativeFormatInfo::SNorm ||
+               (nativeInfo.compType == Impl::NativeFormatInfo::UNorm &&
+                nativeInfo.bytesPerChannel == 2) ||
+               nativeFormat == MTLPixelFormatRGB10A2Unorm;
+    };
+    const bool cubeFaceFloatsFromMetal =
+        !packPBOBound && format == GL_RGBA && type == GL_FLOAT &&
+        !obj->wasFramebufferRenderedTo && !obj->wasViewportRenderedTo &&
+        cubeFaceNativeKeepsMoreThanBytes();
     if (!packPBOBound &&
         obj->target == GL_TEXTURE_CUBE_MAP &&
         !obj->sparseTexture &&
         requestedCubeFaceIndex >= 0 &&
         obj->cubeFaceShadowsAuthoritative &&
+        !cubeFaceFloatsFromMetal &&
         ((format == GL_RGBA && type == GL_FLOAT) ||
          (format == GL_RGBA && type == GL_UNSIGNED_BYTE))) {
         const GLTextureImageLevel* faceImage = levelImageForReadback();
@@ -3527,7 +3595,12 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
         }
     }
 
-    if (appglCompatProfileEnabled() && !packPBOBound) {
+    // A cube map face request the face branch above sends to the Metal
+    // texture skips this branch too: it reads the level's mirror in
+    // `levels`, which holds one face's record, not necessarily the
+    // requested face.
+    if (appglCompatProfileEnabled() && !packPBOBound &&
+        !cubeFaceFloatsFromMetal) {
         auto levelIt = obj->levels.find(level);
         if (levelIt != obj->levels.end() && levelIt->second.defined &&
             isLegacyCompatTextureFormatCombo(
