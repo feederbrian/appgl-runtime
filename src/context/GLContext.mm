@@ -36041,7 +36041,10 @@ fragment float4 appgl_bptc_readback_fs(
         // copied from it on the GPU. The pixels keep the format's range and
         // precision, which the CPU staging below (8-bit unsigned pixels) does
         // not keep for signed normalized, 16-bit and floating-point formats.
-        // A horizontally reversed rectangle, integer formats, and a partial
+        // An integer format is not averaged: one sample's value is taken for
+        // each pixel (section 18.3.1), sample 0, read by the integer resolve
+        // the full-image blit uses; an integer multisample array source
+        // keeps the staging. A horizontally reversed rectangle and a partial
         // write into a destination whose CPU copy is the current image keep
         // the staging.
         auto tryMetalColorResolveWindowBlit =
@@ -36059,11 +36062,15 @@ fragment float4 appgl_bptc_readback_fs(
                 resolveMetalAttachmentBlitView(srcAttachment);
             const MetalAttachmentBlitView dstView =
                 resolveMetalAttachmentBlitView(dstAttachment);
+            const bool integerWindow =
+                srcView.texture != nil &&
+                metalPixelFormatIsIntegerColor(srcView.texture.pixelFormat);
             if (srcView.texture == nil || dstView.texture == nil ||
                 srcView.texture.sampleCount <= 1 ||
                 dstView.texture.sampleCount != 1 ||
                 srcView.texture.pixelFormat != dstView.texture.pixelFormat ||
-                metalPixelFormatIsIntegerColor(srcView.texture.pixelFormat)) {
+                (integerWindow &&
+                 srcView.texture.textureType != MTLTextureType2DMultisample)) {
                 return false;
             }
             const MTLTextureType dstType = dstView.texture.textureType;
@@ -36203,22 +36210,35 @@ fragment float4 appgl_bptc_readback_fs(
             if (cmd == nil) {
                 return false;
             }
-            MTLRenderPassDescriptor* pass =
-                [MTLRenderPassDescriptor renderPassDescriptor];
-            pass.colorAttachments[0].texture = srcView.texture;
-            pass.colorAttachments[0].level = srcView.level;
-            pass.colorAttachments[0].slice =
-                sourceIsArray ? srcView.slice : 0;
-            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
-            pass.colorAttachments[0].storeAction =
-                MTLStoreActionMultisampleResolve;
-            pass.colorAttachments[0].resolveTexture = resolved;
-            id<MTLRenderCommandEncoder> enc =
-                [cmd renderCommandEncoderWithDescriptor:pass];
-            if (enc == nil) {
-                return false;
+            if (integerWindow) {
+                // Sample 0 of each pixel, row for row: the single-sample
+                // image keeps the source's rows in their stored order, as the
+                // resolve below does.
+                if (!encodeIntegerMsaaColorSample0Resolve(
+                        cmd, srcView.texture, resolved, 0, 0,
+                        static_cast<GLsizei>(srcView.texture.width),
+                        static_cast<GLsizei>(srcView.texture.height),
+                        false)) {
+                    return false;
+                }
+            } else {
+                MTLRenderPassDescriptor* pass =
+                    [MTLRenderPassDescriptor renderPassDescriptor];
+                pass.colorAttachments[0].texture = srcView.texture;
+                pass.colorAttachments[0].level = srcView.level;
+                pass.colorAttachments[0].slice =
+                    sourceIsArray ? srcView.slice : 0;
+                pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+                pass.colorAttachments[0].storeAction =
+                    MTLStoreActionMultisampleResolve;
+                pass.colorAttachments[0].resolveTexture = resolved;
+                id<MTLRenderCommandEncoder> enc =
+                    [cmd renderCommandEncoderWithDescriptor:pass];
+                if (enc == nil) {
+                    return false;
+                }
+                [enc endEncoding];
             }
-            [enc endEncoding];
             id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
             if (blit == nil) {
                 return false;
