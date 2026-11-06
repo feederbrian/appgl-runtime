@@ -28629,6 +28629,41 @@ struct GLContext::Impl {
                             pattern.data(), image.nativeBpp);
             }
         }
+        // A face of a cube map is an image of the texture (GL 4.6 core
+        // section 8.5.3) and the clear writes every texel of the attached
+        // image (section 17.4.3.1). The texels of face f are kept in the
+        // face's own CPU copy, cubeFaceLevels[f], which is what the Metal
+        // cube map is made from below and what GetTexImage reads; the
+        // level's copy above holds the six faces one after another only for
+        // this clear and for ReadPixels while the CPU copies are the current
+        // image. So each cleared face's own copy takes the texel too, as the
+        // clear of a floating-point or normalized face does. A face whose
+        // copy is laid out in another texel size keeps its copy.
+        if (texture->target == GL_TEXTURE_CUBE_MAP) {
+            for (GLsizei face = firstLayer; face < lastLayer && face < 6; ++face) {
+                auto& faceLevels =
+                    texture->cubeFaceLevels[static_cast<std::size_t>(face)];
+                auto faceIt = faceLevels.find(attachment.level);
+                if (faceIt == faceLevels.end()) {
+                    faceIt = faceLevels.emplace(attachment.level, image).first;
+                } else if (!faceIt->second.defined) {
+                    faceIt->second = image;
+                }
+                GLTextureImageLevel& faceImage = faceIt->second;
+                if (faceImage.nativeBpp != 0 &&
+                    faceImage.nativeBpp != image.nativeBpp) {
+                    continue;
+                }
+                faceImage.nativeBpp = image.nativeBpp;
+                if (faceImage.nativeData.size() < layerStrideBytes) {
+                    faceImage.nativeData.resize(layerStrideBytes, 0);
+                }
+                for (std::size_t p = 0; p < pixelsPerLayer; ++p) {
+                    std::memcpy(faceImage.nativeData.data() + p * image.nativeBpp,
+                                pattern.data(), image.nativeBpp);
+                }
+            }
+        }
         const bool replaced = replaceMetalTexture(*texture);
         if (replaced) {
             clearTextureLazyFboCanonicalClear(image);
