@@ -35785,8 +35785,22 @@ fragment float4 appgl_bptc_readback_fs(
                 resolveMetalAttachmentBlitView(srcAttachment);
             const MetalAttachmentBlitView dstView =
                 resolveMetalAttachmentBlitView(dstAttachment);
+            // The resolve copies the source's rows as they are stored and
+            // replaces the whole destination image, which then records the
+            // order of its rows: a renderbuffer takes the source's order (set
+            // below) and a texture level the render order of the clip origin
+            // (markMetalAttachmentBlitDestination). The order the destination
+            // held before does not matter, since none of its pixels remain, so
+            // the resolve serves the blit when the source's rows are in the
+            // order the destination will record (GL 4.6 core sections 9.5 and
+            // 18.3.1: window row y of the source lands on window row y of the
+            // destination).
+            const bool resolvedRowsFlipped =
+                dstView.textureObject != nullptr
+                    ? state->clipOrigin() != GL_UPPER_LEFT
+                    : srcView.yFlip;
             const bool yFlipCompatible =
-                srcView.yFlip == dstView.yFlip ||
+                srcView.yFlip == resolvedRowsFlipped ||
                 (srcView.width == 1 && srcView.height == 1 &&
                  dstView.width == 1 && dstView.height == 1);
             const bool integerColorResolve =
