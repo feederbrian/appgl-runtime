@@ -1,0 +1,201 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 6 Nov 2026 04:12:35 -0800
+Subject: [PATCH 75/75] MSL: select the stage-in member of an indexed
+ interpolant
+
+An access chain to a fragment input read with interpolateAtCentroid,
+interpolateAtSample or interpolateAtOffset names the stage-in member
+the interpolation function calls. The member index added each
+constant index of the chain to the variable's first member, as if
+every array element and matrix column took one member. An input is
+flattened into one member per scalar or vector, per matrix column and
+per structure member, for every array element, so an element of an
+array of structures, of an array of arrays or of an array of matrices
+selected the member of another element, or of another variable.
+
+Each index now steps over the members one element of its array, or
+one column of its matrix, is flattened into. A structure member takes
+its first member from the variable's member indices, or, when a
+member of the structure is itself a structure, from the first member
+and the members before it. A chain that continues another one takes
+that chain's indices, and a chain to a whole element of an array of
+structures selects no member. GLSL 4.60 section 8.14.2 allows a
+block or structure member, an array element or a combination of
+these as the interpolant; this applies to every client.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 110 +++++++++++++++++++++++++++++++++++++-------------
+ spirv_msl.hpp |   3 ++
+ 2 files changed, 84 insertions(+), 29 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index b9ec5906..5338a21b 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -13408,59 +13408,111 @@ bool CompilerMSL::access_chain_needs_stage_io_builtin_translation(uint32_t base)
+ 	return redirect_builtin;
+ }
+ 
+-// Sets the interface member index for an access chain to a pull-model interpolant.
++// The number of stage-in members an input of this type is flattened into: one for a scalar or a vector, one for
++// each column of a matrix, those of each member of a structure in turn, and as many again for each element of an
++// array.
++uint32_t CompilerMSL::get_interpolant_member_count(const SPIRType &type) const
++{
++	uint32_t count = 1;
++	if (type.basetype == SPIRType::Struct)
++	{
++		count = 0;
++		for (auto &mbr_type_id : type.member_types)
++			count += get_interpolant_member_count(get<SPIRType>(mbr_type_id));
++	}
++	else if (is_matrix(type))
++		count = type.columns;
++	for (uint32_t i = 0; i < uint32_t(type.array.size()); i++)
++		count *= to_array_size_literal(type, i);
++	return count;
++}
++
++// Sets the interface member index for an access chain to a pull-model interpolant: the stage-in member that holds
++// the scalar or vector the chain selects. The stage-in members of an input follow its declaration, the outermost
++// array index slowest and the matrix column fastest, the members of a structure in order, so an index steps over
++// the members one element of its array, or one column of its matrix, is flattened into.
+ void CompilerMSL::fix_up_interpolant_access_chain(const uint32_t *ops, uint32_t length)
+ {
+ 	auto *var = maybe_get_backing_variable(ops[2]);
+ 	if (!var || !pull_model_inputs.count(var->self))
+ 		return;
+-	// Get the base index.
+-	uint32_t interface_index;
+-	auto &var_type = get_variable_data_type(*var);
+-	auto &result_type = get<SPIRType>(ops[0]);
+-	auto *type = &var_type;
+-	if (has_extended_decoration(ops[2], SPIRVCrossDecorationInterfaceMemberIndex))
+-	{
+-		interface_index = get_extended_decoration(ops[2], SPIRVCrossDecorationInterfaceMemberIndex);
+-	}
+-	else
++
++	// The indices from the variable: those of the chain this one continues, then its own.
++	SmallVector<uint32_t> indices;
++	if (ops[2] != var->self)
+ 	{
+-		// Assume an access chain into a struct variable.
+-		assert(var_type.basetype == SPIRType::Struct);
+-		auto &c = get<SPIRConstant>(ops[3 + var_type.array.size()]);
+-		interface_index =
+-		    get_extended_member_decoration(var->self, c.scalar(), SPIRVCrossDecorationInterfaceMemberIndex);
++		auto itr = interpolant_chain_indices.find(ops[2]);
++		if (itr == end(interpolant_chain_indices))
++			return;
++		indices = itr->second;
+ 	}
+-	// Accumulate indices. We'll have to skip over the one for the struct, if present, because we already accounted
+-	// for that getting the base index.
+ 	for (uint32_t i = 3; i < length; ++i)
++		indices.push_back(ops[i]);
++	interpolant_chain_indices[ops[1]] = indices;
++
++	auto &var_type = get_variable_data_type(*var);
++	auto &result_type = get<SPIRType>(ops[0]);
++	auto *type = &var_type;
++	// A structure variable has no index of its own: the first index into its structure gives the member's.
++	bool has_index = var_type.basetype != SPIRType::Struct;
++	uint32_t interface_index =
++	    has_index ? get_extended_decoration(var->self, SPIRVCrossDecorationInterfaceMemberIndex) : 0;
++	uint32_t offset = 0;
++	for (uint32_t i = 0; i < uint32_t(indices.size()); ++i)
+ 	{
+ 		if (is_vector(*type) && !is_array(*type) && is_scalar(result_type))
+ 		{
+ 			// We don't want to combine the next index. Actually, we need to save it
+ 			// so we know to apply a swizzle to the result of the interpolation.
+-			set_extended_decoration(ops[1], SPIRVCrossDecorationInterpolantComponentExpr, ops[i]);
++			set_extended_decoration(ops[1], SPIRVCrossDecorationInterpolantComponentExpr, indices[i]);
+ 			break;
+ 		}
+ 
+-		auto *c = maybe_get<SPIRConstant>(ops[i]);
++		auto *c = maybe_get<SPIRConstant>(indices[i]);
+ 		if (!c || c->specialization)
+ 			SPIRV_CROSS_THROW("Trying to dynamically index into an array interface variable using pull-model "
+ 			                  "interpolation. This is currently unsupported.");
++		uint32_t index = c->scalar();
+ 
+-		if (type->parent_type)
++		if (is_array(*type))
++		{
+ 			type = &get<SPIRType>(type->parent_type);
++			offset += index * get_interpolant_member_count(*type);
++		}
++		else if (is_matrix(*type))
++		{
++			type = &get<SPIRType>(type->parent_type);
++			offset += index;
++		}
+ 		else if (type->basetype == SPIRType::Struct)
+-			type = &get<SPIRType>(type->member_types[c->scalar()]);
+-
+-		if (!has_extended_decoration(ops[2], SPIRVCrossDecorationInterfaceMemberIndex) &&
+-		    i - 3 == var_type.array.size())
+-			continue;
+-
+-		interface_index += c->scalar();
++		{
++			if (!has_index)
++			{
++				// A member of the variable's own structure: the index of its first stage-in member, which is
++				// that of the first element of an array. When a member is a structure itself, those indices
++				// count the members of the inner structures as well, so the members are counted from the first.
++				bool nested = false;
++				for (auto &mbr_type_id : type->member_types)
++					nested = nested || get<SPIRType>(mbr_type_id).basetype == SPIRType::Struct;
++				interface_index = get_extended_member_decoration(var->self, nested ? 0 : index,
++				                                                 SPIRVCrossDecorationInterfaceMemberIndex);
++				has_index = true;
++				if (!nested)
++				{
++					type = &get<SPIRType>(type->member_types[index]);
++					continue;
++				}
++			}
++			for (uint32_t m = 0; m < index; m++)
++				offset += get_interpolant_member_count(get<SPIRType>(type->member_types[m]));
++			type = &get<SPIRType>(type->member_types[index]);
++		}
+ 	}
++	// A chain to a whole element of an array of structures selects no single member.
++	if (!has_index)
++		return;
+ 	// Save this to the access chain itself so we can recover it later when calling an interpolation function.
+-	set_extended_decoration(ops[1], SPIRVCrossDecorationInterfaceMemberIndex, interface_index);
++	set_extended_decoration(ops[1], SPIRVCrossDecorationInterfaceMemberIndex, interface_index + offset);
+ }
+ 
+ 
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index 22b94bd8..95586ae8 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1720,6 +1720,7 @@ protected:
+ 	bool prepare_access_chain_for_scalar_access(std::string &expr, const SPIRType &type, StorageClass storage,
+ 	                                            bool &is_packed) override;
+ 	void fix_up_interpolant_access_chain(const uint32_t *ops, uint32_t length);
++	uint32_t get_interpolant_member_count(const SPIRType &type) const;
+ 	bool check_physical_type_cast(std::string &expr, const SPIRType *type, uint32_t physical_type) override;
+ 
+ 	bool emit_tessellation_access_chain(const uint32_t *ops, uint32_t length);
+@@ -1869,6 +1870,8 @@ protected:
+ 	SmallVector<uint32_t> buffer_aliases_discrete;
+ 	std::unordered_set<uint32_t> atomic_image_vars_emulated; // Emulate texture2D atomic operations
+ 	std::unordered_set<uint32_t> pull_model_inputs;
++	// The indices of each access chain into a pull-model input, counted from the variable.
++	std::unordered_map<uint32_t, SmallVector<uint32_t>> interpolant_chain_indices;
+ 	std::unordered_set<uint32_t> recursive_inputs;
+ 
+ 	SmallVector<SPIRVariable *> entry_point_bindings;
+-- 
+2.50.1 (Apple Git-155)
+
