@@ -3346,6 +3346,177 @@ static id<MTLTexture> firstAdditionalColorTargetTexture(
     return nil;
 }
 
+// GL 4.6 core section 13.7 and GLSL 4.60 section 7.1: a value written to
+// gl_ClipDistance for a half-space that is not enabled has no effect, while
+// Metal clips by every element of the vertex function's [[clip_distance]]
+// array. Returns the elements to neutralize: the clip distances whose
+// half-space is not enabled in enabledMask, when the entry function writes the
+// array (its output starts zero-initialized). The clip distances are the
+// elements with a per-element varying gl_ClipDistance_K [[user(clipK)]], or
+// every element of a function that carries no cull distance; the elements
+// after them carry cull distances, which no enable governs. 0 when the
+// function needs no change.
+static unsigned translatedVertexMslDisabledClipDistances(
+    const std::string& vertexMSL,
+    std::uint8_t enabledMask)
+{
+    if (enabledMask == 0xFFu) {
+        return 0u;
+    }
+    static constexpr char kDeclaration[] =
+        "float gl_ClipDistance [[clip_distance]] [";
+    const std::size_t declaration = vertexMSL.find(kDeclaration);
+    if (declaration == std::string::npos) {
+        return 0u;
+    }
+    std::size_t cursor = declaration + sizeof(kDeclaration) - 1;
+    unsigned count = 0;
+    while (cursor < vertexMSL.size() && vertexMSL[cursor] >= '0' &&
+           vertexMSL[cursor] <= '9') {
+        count = count * 10u + static_cast<unsigned>(vertexMSL[cursor] - '0');
+        ++cursor;
+        if (count > 64u) {
+            return 0u;
+        }
+    }
+    if (count == 0u || cursor >= vertexMSL.size() || vertexMSL[cursor] != ']') {
+        return 0u;
+    }
+    unsigned clipCount = 0;
+    for (unsigned k = 0; k < count && k < 8u; ++k) {
+        char varying[64];
+        std::snprintf(varying, sizeof(varying),
+                      "gl_ClipDistance_%u [[user(clip%u)]]", k, k);
+        if (vertexMSL.find(varying) == std::string::npos) {
+            break;
+        }
+        clipCount = k + 1u;
+    }
+    if (clipCount == 0u) {
+        if (vertexMSL.find("[[user(cull") != std::string::npos) {
+            return 0u;
+        }
+        clipCount = count < 8u ? count : 8u;
+    }
+    // A write: an element of out.gl_ClipDistance on the left of an assignment.
+    bool written = false;
+    static constexpr char kElement[] = "out.gl_ClipDistance[";
+    for (std::size_t at = vertexMSL.find(kElement);
+         at != std::string::npos && !written;
+         at = vertexMSL.find(kElement, at + 1)) {
+        std::size_t i = at + sizeof(kElement) - 1;
+        int depth = 1;
+        while (i < vertexMSL.size() && depth > 0) {
+            if (vertexMSL[i] == '[') {
+                ++depth;
+            } else if (vertexMSL[i] == ']') {
+                --depth;
+            }
+            ++i;
+        }
+        while (i < vertexMSL.size() && vertexMSL[i] == ' ') {
+            ++i;
+        }
+        written = i + 1 < vertexMSL.size() && vertexMSL[i] == '=' &&
+                  vertexMSL[i + 1] != '=';
+    }
+    if (!written) {
+        return 0u;
+    }
+    const unsigned clipElements = (1u << clipCount) - 1u;
+    return clipElements & ~static_cast<unsigned>(enabledMask);
+}
+
+// The vertex function with zero written to every clip distance that
+// translatedVertexMslDisabledClipDistances names, before each return of the
+// entry function: after the copies to the per-element varyings, so a fragment
+// shader that reads gl_ClipDistance still reads the shader's values. An empty
+// string when the function needs no change or its entry function is not found.
+static std::string translatedVertexMslWithDisabledClipDistances(
+    const std::string& vertexMSL,
+    std::uint8_t enabledMask)
+{
+    const unsigned disabled =
+        translatedVertexMslDisabledClipDistances(vertexMSL, enabledMask);
+    if (disabled == 0u) {
+        return std::string();
+    }
+    std::size_t entry = std::string::npos;
+    for (std::size_t at = vertexMSL.find(" main0(");
+         at != std::string::npos;
+         at = vertexMSL.find(" main0(", at + 1)) {
+        const std::size_t newline = vertexMSL.rfind('\n', at);
+        const std::size_t lineBegin =
+            newline == std::string::npos ? 0 : newline + 1;
+        if (vertexMSL.compare(lineBegin, 7, "vertex ") == 0) {
+            entry = at;
+            break;
+        }
+    }
+    if (entry == std::string::npos) {
+        return std::string();
+    }
+    int depth = 0;
+    std::size_t parametersEnd = std::string::npos;
+    for (std::size_t i = entry + 6; i < vertexMSL.size(); ++i) {
+        if (vertexMSL[i] == '(') {
+            ++depth;
+        } else if (vertexMSL[i] == ')' && --depth == 0) {
+            parametersEnd = i;
+            break;
+        }
+    }
+    if (parametersEnd == std::string::npos) {
+        return std::string();
+    }
+    const std::size_t bodyBegin = vertexMSL.find('{', parametersEnd);
+    if (bodyBegin == std::string::npos) {
+        return std::string();
+    }
+    depth = 0;
+    std::size_t bodyEnd = std::string::npos;
+    for (std::size_t i = bodyBegin; i < vertexMSL.size(); ++i) {
+        if (vertexMSL[i] == '{') {
+            ++depth;
+        } else if (vertexMSL[i] == '}' && --depth == 0) {
+            bodyEnd = i;
+            break;
+        }
+    }
+    if (bodyEnd == std::string::npos) {
+        return std::string();
+    }
+    std::string rewritten;
+    rewritten.reserve(vertexMSL.size() + 512);
+    std::size_t copied = 0;
+    bool inserted = false;
+    for (std::size_t at = vertexMSL.find("return out;", bodyBegin);
+         at != std::string::npos && at < bodyEnd;
+         at = vertexMSL.find("return out;", at + 1)) {
+        const std::size_t newline = vertexMSL.rfind('\n', at);
+        const std::size_t lineBegin =
+            newline == std::string::npos ? 0 : newline + 1;
+        std::string indent = vertexMSL.substr(lineBegin, at - lineBegin);
+        if (indent.find_first_not_of(" \t") != std::string::npos) {
+            indent = "    ";
+        }
+        rewritten.append(vertexMSL, copied, at - copied);
+        for (unsigned i = 0; i < 8u; ++i) {
+            if ((disabled & (1u << i)) != 0u) {
+                rewritten += "out.gl_ClipDistance[" + std::to_string(i) +
+                             "] = 0.0f;\n" + indent;
+            }
+        }
+        copied = at;
+        inserted = true;
+    }
+    if (!inserted) {
+        return std::string();
+    }
+    rewritten.append(vertexMSL, copied, std::string::npos);
+    return rewritten;
+}
+
 static bool translatedDrawUsesSimpleMetalPrimitive(GLenum mode) {
     switch (mode) {
         case GL_POINTS:
@@ -3445,6 +3616,15 @@ static bool translatedDrawParallelCaptureEligible(
     const TranslatedDrawInfo& info,
     ParallelEncodeBoundaryReason& reason) {
     if (translatedDrawParallelStructuralReject(info, reason)) {
+        return false;
+    }
+    // The serial encoder draws such a draw through a draw-local vertex
+    // function that writes zero to its disabled clip distances; the batched
+    // encoders draw the program's own.
+    if (!info.vertexClipDistancesFollowEnables && info.vertexMSL != nullptr &&
+        translatedVertexMslDisabledClipDistances(
+            *info.vertexMSL, info.clipDistanceEnableMask) != 0u) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return false;
     }
     const TranslatedDrawPlan* translatedPlan = info.translatedPlan;
@@ -9590,6 +9770,24 @@ struct MetalFrameGraph::Impl {
                                                        info.fixedPointSize);
             if (!fixedPointSizeVertexMSL.empty()) {
                 info.vertexMSL = &fixedPointSizeVertexMSL;
+                info.programMslVolatile = true;
+                info.metalVertexFunction = nullptr;
+                info.metalVertexFunctionOut = nullptr;
+            }
+        }
+        // GL 4.6 core section 13.7: a clip distance whose CLIP_DISTANCEi is
+        // disabled has no effect, and Metal clips by every element of the
+        // array, so the draw takes a variant that writes zero to the written,
+        // disabled ones. A program whose clip distances the runtime
+        // synthesizes from the enabled planes needs none.
+        std::string clipDistanceEnableVertexMSL;
+        if (!info.vertexClipDistancesFollowEnables &&
+            info.clipDistanceEnableMask != 0xFFu) {
+            clipDistanceEnableVertexMSL =
+                translatedVertexMslWithDisabledClipDistances(
+                    *info.vertexMSL, info.clipDistanceEnableMask);
+            if (!clipDistanceEnableVertexMSL.empty()) {
+                info.vertexMSL = &clipDistanceEnableVertexMSL;
                 info.programMslVolatile = true;
                 info.metalVertexFunction = nullptr;
                 info.metalVertexFunctionOut = nullptr;

@@ -3316,6 +3316,8 @@ static void assignTranslatedDrawProgramMsl(TranslatedDrawInfo& tdi,
         program.vertexMslHasClipControlYSignParameter;
     tdi.fragmentMslUsesFragCoordParams =
         program.fragmentMslUsesFragCoordParams;
+    tdi.vertexClipDistancesFollowEnables =
+        program.vertexClipDistanceSynthesized;
 }
 
 // GL 4.6 compat §13.4: glShadeModel(GL_FLAT) with a vertex shader active
@@ -4586,6 +4588,8 @@ static std::uint64_t phase2PlanBuildFixedStateSegmentHash(
     if (tdi.drawBufferBlendDiffers) {
         phase2PlanHashU64(hash, phase2PlanDrawBufferBlendDigest(tdi));
     }
+    // The clip distance enables choose the vertex function variant.
+    phase2PlanHashU64(hash, tdi.clipDistanceEnableMask);
     return hash;
 }
 
@@ -4661,6 +4665,8 @@ static std::uint64_t phase2PlanBuildFixedStateReferenceSegmentHash(
     if (tdi.drawBufferBlendDiffers) {
         phase2PlanHashU64(hash, phase2PlanDrawBufferBlendDigest(tdi));
     }
+    // The clip distance enables choose the vertex function variant.
+    phase2PlanHashU64(hash, tdi.clipDistanceEnableMask);
     return hash;
 }
 
@@ -5179,6 +5185,7 @@ struct Phase2PlanKeyMemoSignature {
     std::uint32_t fragmentShadingRateCombinerOp0 = 0;
     std::uint32_t fragmentShadingRateCombinerOp1 = 0;
     GLenum clipOrigin = GL_LOWER_LEFT;
+    std::uint8_t clipDistanceEnableMask = 0xFFu;
     GLenum provokingVertexMode = GL_LAST_VERTEX_CONVENTION;
     bool fragmentHasFlatInputs = false;
     bool quadsFollowProvokingConvention = false;
@@ -5322,6 +5329,7 @@ struct Phase2PlanKeyMemoSignature {
                fragmentShadingRateCombinerOp1 ==
                    other.fragmentShadingRateCombinerOp1 &&
                clipOrigin == other.clipOrigin &&
+               clipDistanceEnableMask == other.clipDistanceEnableMask &&
            provokingVertexMode == other.provokingVertexMode &&
            fragmentHasFlatInputs == other.fragmentHasFlatInputs &&
            quadsFollowProvokingConvention == other.quadsFollowProvokingConvention &&
@@ -5632,6 +5640,7 @@ static bool phase2PlanBuildKeyMemoSignature(const TranslatedDrawInfo& tdi,
     out.fragmentShadingRateCombinerOp1 =
         tdi.fragmentShadingRateShaderState.combinerOp1;
     out.clipOrigin = tdi.clipOrigin;
+    out.clipDistanceEnableMask = tdi.clipDistanceEnableMask;
     out.provokingVertexMode = tdi.provokingVertexMode;
     out.fragmentHasFlatInputs = tdi.fragmentHasFlatInputs;
     out.quadsFollowProvokingConvention = tdi.quadsFollowProvokingConvention;
@@ -54441,6 +54450,14 @@ static void populateTranslatedDrawFixedFunctionState(
     // MetalFrameGraph's viewport-Y-flip can gate on it
     // (`GL_UPPER_LEFT` → no flip, `GL_LOWER_LEFT` → flip as before).
     tdi.clipOrigin = state.clipOrigin();
+    // GL 4.6 core section 13.7: the client-defined clip half-spaces enabled
+    // through CLIP_DISTANCEi (= CLIP_PLANEi), bit i for half-space i.
+    tdi.clipDistanceEnableMask = 0u;
+    for (unsigned int i = 0; i < 8u; ++i) {
+        if (state.isEnabled(GL_CLIP_PLANE0 + i)) {
+            tdi.clipDistanceEnableMask |= static_cast<std::uint8_t>(1u << i);
+        }
+    }
     tdi.provokingVertexMode = state.provokingVertexMode();
     tdi.quadsFollowProvokingConvention = appglAdvertiseCompatProfile();
     // Sprint 15 Q3-Option-B Day 8 [metal-viewport-array]: populate

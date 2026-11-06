@@ -489,6 +489,16 @@ struct TranslatedDrawInfo {
     // draw-local MSL variant when the shader did not write gl_PointSize.
     GLfloat fixedPointSize = 1.0f;
     GLenum pointSpriteCoordOrigin = GL_UPPER_LEFT;
+    // GL 4.6 core section 13.7: the client-defined clip half-spaces enabled
+    // through CLIP_DISTANCEi, bit i for half-space i. Metal clips by every
+    // element of a vertex function's clip distance array, so a draw whose
+    // vertex function writes an element that is not enabled takes a
+    // draw-local MSL variant that writes zero to it, which never clips. All
+    // bits set leaves the function unchanged.
+    std::uint8_t clipDistanceEnableMask = 0xFFu;
+    // The vertex function's clip distances are the runtime's synthesis from
+    // the enabled planes: a disabled plane writes zero already.
+    bool vertexClipDistancesFollowEnables = false;
     bool alphaTestEnabled = false;
     GLenum alphaTestFunc = GL_ALWAYS;
     GLfloat alphaTestRef = 0.0f;
