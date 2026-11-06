@@ -11687,6 +11687,17 @@ bool GLContext::linkProgram(GLuint program) {
                     vsSpirvData, vsSpirvWords,
                     spirvEntryPointNameFor(vertexShader),
                     spirvSpecializationConstantsFor(vertexShader));
+            // The CPU pre-pass culls only a glDrawArrays / glDrawElements that
+            // has a named vertex array object, reading the vertices from its
+            // generic attributes. Under the compatibility profile a draw may
+            // also use vertex array object zero, the client arrays or
+            // immediate mode, which the pre-pass skips or does not read. A
+            // program linked there also routes its cull distances into its
+            // vertex function's clip distances, in the whole-primitive form:
+            // it removes the primitives the pre-pass removes and keeps the
+            // others whole, so a draw that both apply to is unchanged.
+            const bool vsCullInVertexFunction =
+                vsCullPrepass && appglCompatProfileEnabled();
             // Sprint 18 Item42: graphics SSBOs use Metal argument buffers
             // to avoid direct buffer-index overflow when slot expansion
             // reaches past Metal's 0..30 range. Apply per-program so VS
@@ -11695,7 +11706,12 @@ bool GLContext::linkProgram(GLuint program) {
                 spirvNeedsArgumentBuffers(vsSpirvData, vsSpirvWords) ||
                 spirvNeedsArgumentBuffers(fsSpirvData, fsSpirvWords);
             appgl::TranslatorOptions vsOptions;
-            vsOptions.disableCullDistanceClipRouting = vsCullPrepass;
+            vsOptions.disableCullDistanceClipRouting =
+                vsCullPrepass && !vsCullInVertexFunction;
+            vsOptions.cullDistanceRoutingWholePrimitive = vsCullInVertexFunction;
+            vsOptions.cullDistanceRoutingTakesLegacyClipPlaneSlots =
+                vsCullInVertexFunction &&
+                programObject->vertexClipDistanceSynthesized;
             vsOptions.forceArgumentBuffers = forceRasterArgBuf;
             if (sourceUsesInterpolateAtSample(fragmentShader->source)) {
                 vsOptions.enableClipControlYSignFixup = true;

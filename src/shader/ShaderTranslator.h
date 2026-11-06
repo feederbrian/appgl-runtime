@@ -447,6 +447,22 @@ struct TranslatorOptions {
     // channels, would trigger unwanted [[clip_distance]] discard).
     bool disableCullDistanceClipRouting = false;
 
+    // Route each cull distance into a [[clip_distance]] slot as
+    // (d < 0) ? -1 : 1e30 instead of as d, which clips per pixel: a primitive
+    // is clipped away whole when the distance is negative at all of its
+    // vertices (GL 4.6 section 13.7) and kept whole otherwise, so the routing
+    // agrees with the CPU pre-pass on a draw both apply to. No resize of the
+    // clip array that a whole-array use of it would no longer match: such a
+    // stage is not routed.
+    bool cullDistanceRoutingWholePrimitive = false;
+
+    // The vertex stage's eight [[clip_distance]] slots are the user clip planes
+    // the compatibility rewrite writes (a GLSL 1.30 shader that writes no
+    // gl_ClipDistance): the routed cull distances take the last ones. Section
+    // 13.7 bounds clip and cull half-spaces together by
+    // MAX_COMBINED_CLIP_AND_CULL_DISTANCES.
+    bool cullDistanceRoutingTakesLegacyClipPlaneSlots = false;
+
     // Sprint 18 Bank D-3 (`textures_bind_unit`): source-level
     // gl_FragCoord origin convention for fragment translation. The
     // glslang Vulkan target can tag fragment SPIR-V as OriginUpperLeft

@@ -15127,9 +15127,36 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                         clipCount = std::stoi(msl.substr(nStart, nEnd - nStart));
                         // Resize in place by rewriting the size digits.
                         const int newSize = clipCount + cullCount;
-                        if (newSize <= 8) {   // Metal HW clip cap is 8 total
+                        // A copy or a call that takes the clip array whole
+                        // (out.gl_ClipDistance without a subscript) fixes its
+                        // size: under the whole-primitive option a resized
+                        // array that it would no longer match is not made.
+                        bool clipArrayUsedWhole = false;
+                        if (options.cullDistanceRoutingWholePrimitive) {
+                            const std::string use = "out.gl_ClipDistance";
+                            for (std::size_t at = msl.find(use);
+                                 at != std::string::npos && !clipArrayUsedWhole;
+                                 at = msl.find(use, at + use.size())) {
+                                const std::size_t next = at + use.size();
+                                const char c = (next < msl.size()) ? msl[next] : ';';
+                                clipArrayUsedWhole = c != '[' && c != '_' &&
+                                    !(c >= '0' && c <= '9') &&
+                                    !(c >= 'A' && c <= 'Z') &&
+                                    !(c >= 'a' && c <= 'z');
+                            }
+                        }
+                        if (newSize <= 8 && !clipArrayUsedWhole) {   // Metal HW clip cap is 8 total
                             std::string newSizeStr = std::to_string(newSize);
                             msl.replace(nStart, nEnd - nStart, newSizeStr);
+                        } else if (options.cullDistanceRoutingTakesLegacyClipPlaneSlots &&
+                                   clipCount == 8 && cullCount <= 8) {
+                            // The eight slots are the user clip planes the
+                            // compatibility rewrite writes. GL 4.6 section 13.7
+                            // bounds clip and cull half-spaces together by
+                            // MAX_COMBINED_CLIP_AND_CULL_DISTANCES (8): the cull
+                            // distances take the last cullCount slots, and their
+                            // writes follow the planes' writes.
+                            clipCount = 8 - cullCount;
                         } else {
                             clipCount = -1;   // Skip if we'd overflow.
                         }
@@ -15189,7 +15216,20 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                                         rebuilt.append("out.gl_ClipDistance[");
                                         rebuilt.append(std::to_string(clipCount + k));
                                         rebuilt.append("] = ");
-                                        rebuilt.append(rhs);
+                                        if (options.cullDistanceRoutingWholePrimitive) {
+                                            // GL 4.6 section 13.7: a primitive is
+                                            // discarded when one cull distance is
+                                            // negative at all of its vertices. -1 at
+                                            // every vertex clips it away whole; one
+                                            // vertex at 1e30 keeps the interpolated
+                                            // value positive wherever that vertex has
+                                            // weight.
+                                            rebuilt.append("((");
+                                            rebuilt.append(rhs);
+                                            rebuilt.append(") < 0.0f) ? -1.0f : 1.0e30f");
+                                        } else {
+                                            rebuilt.append(rhs);
+                                        }
                                         rebuilt.append(";\n");
                                     }
                                 }
