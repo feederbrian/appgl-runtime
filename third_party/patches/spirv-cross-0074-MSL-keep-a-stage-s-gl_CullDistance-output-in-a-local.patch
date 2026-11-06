@@ -1,0 +1,97 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 6 Nov 2026 03:16:43 -0800
+Subject: [PATCH 74/74] MSL: keep a stage's gl_CullDistance output in a local
+ array
+
+Metal has no cull distance attribute, so the stage-out structure of a
+vertex function holds gl_CullDistance only as its flattened
+[[user(cullN)]] members. Unlike gl_ClipDistance, which also gets the
+[[clip_distance]] array member, nothing held the array itself, yet
+every access in the entry point named a stage-out member
+gl_CullDistance that does not exist: a function called with the
+array, a dynamic subscript and a whole-array store produced MSL that
+does not compile, and the copy into the flattened members read a
+gl_PerVertex block variable that is never declared.
+
+The array now lives in a local float array of the entry point,
+declared before the body and zero-initialised. Accesses in the entry
+point name it, a called function receives it (its parameter keeps the
+native array type of a stage-out builtin), and the stage-out copy
+fills each flattened member from it. Inputs, gl_ClipDistance, mesh
+functions and geometry stages emitted as mesh functions, tessellation
+control stages, and outputs captured to a buffer are unchanged.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 25 ++++++++++++++++++++++++-
+ spirv_msl.hpp |  3 +++
+ 2 files changed, 27 insertions(+), 1 deletion(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index cee69e86..b9ec5906 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -3991,6 +3991,23 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+ 		return mbr_is_indexable ? join("[", idx, "]") : "";
+ 	};
+ 
++	// AppGL: Metal has no cull distance attribute, so the stage-out structure holds a gl_CullDistance[] block
++	// member only as the flattened [[user(cullN)]] members below, and the block variable itself is never
++	// declared. The array lives in a local of the entry point, declared before the body: every access names it
++	// (builtin_to_glsl), a called function receives it, and the stage-out copy below reads it.
++	const bool cull_distance_local = storage == StorageClassOutput && is_builtin && builtin == BuiltInCullDistance &&
++	                                 !meta.strip_array && meta.allow_local_declaration && !meta.mesh_copy_out &&
++	                                 !is_mesh_shader() && !is_tesc_shader() && mbr_type.array.size() == 1;
++	const string cull_distance_local_name = CompilerGLSL::builtin_to_glsl(BuiltInCullDistance, StorageClassOutput);
++	if (cull_distance_local && !stage_out_cull_distance_in_local)
++	{
++		const uint32_t cull_distance_count = to_array_size_literal(mbr_type);
++		entry_func.fixup_hooks_in.push_back([this, cull_distance_local_name, cull_distance_count]() {
++			statement("float ", cull_distance_local_name, "[", cull_distance_count, "] = {};");
++		});
++		stage_out_cull_distance_in_local = true;
++	}
++
+ 	bool flatten_from_ib_var = false;
+ 	string flatten_from_ib_mbr_name;
+ 
+@@ -4145,7 +4162,9 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+ 		// Unflatten or flatten from [[stage_in]] or [[stage_out]] as appropriate.
+ 		if (!meta.strip_array && meta.allow_local_declaration)
+ 		{
+-			string var_chain = join(var_chain_qual, ".", to_member_name(var_type, mbr_idx), member_flat_index_expr(i));
++			string var_chain = cull_distance_local ?
++			                       join(cull_distance_local_name, member_flat_index_expr(i)) :
++			                       join(var_chain_qual, ".", to_member_name(var_type, mbr_idx), member_flat_index_expr(i));
+ 			switch (storage)
+ 			{
+ 			case StorageClassInput:
+@@ -25187,6 +25206,10 @@ string CompilerMSL::builtin_to_glsl(BuiltIn builtin, StorageClass storage)
+ 			break;
+ 		if (is_mesh_shader())
+ 			break;
++		// AppGL: a gl_CullDistance[] output kept in an entry-point local (Metal has no cull distance attribute)
++		// is named by that local, not by a member of the stage-out structure.
++		if (builtin == BuiltInCullDistance && storage != StorageClassInput && stage_out_cull_distance_in_local)
++			break;
+ 		if (storage != StorageClassInput && current_function && (current_function->self == ir.default_entry_point) &&
+ 		    !is_stage_output_builtin_masked(builtin))
+ 			return stage_out_var_name + "." + CompilerGLSL::builtin_to_glsl(builtin, storage);
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index 63830dc4..22b94bd8 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -1803,6 +1803,9 @@ protected:
+ 	VariableID mesh_out_per_vertex = 0;
+ 	VariableID mesh_out_per_primitive = 0;
+ 	VariableID stage_out_masked_builtin_type_id = 0;
++	// AppGL: a vertex-like stage's gl_CullDistance[] output, which the stage-out structure carries only as
++	// flattened [[user(cullN)]] members, lives in a local array of the entry point.
++	bool stage_out_cull_distance_in_local = false;
+ 
+ 	// Handle HLSL-style 0-based vertex/instance index.
+ 	enum class TriState
+-- 
+2.50.1 (Apple Git-155)
+
