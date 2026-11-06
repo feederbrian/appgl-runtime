@@ -466,6 +466,12 @@ void markStateFunction(FunctionId id, std::string_view note) {
 #ifndef GL_LIGHTING
 #define GL_LIGHTING 0x0B50
 #endif
+#ifndef GL_NORMALIZE
+#define GL_NORMALIZE 0x0BA1
+#endif
+#ifndef GL_RESCALE_NORMAL
+#define GL_RESCALE_NORMAL 0x803A
+#endif
 #ifndef GL_LIGHT0
 #define GL_LIGHT0 0x4000
 #endif
@@ -554,6 +560,11 @@ bool isValidEnableCap(GLenum cap) {
         case GL_COLOR_MATERIAL:
         case GL_FOG:
         case GL_LIGHTING:
+        // GL 4.6 compatibility section 12.1.2: normal rescaling and
+        // normalization before lighting are enabled and disabled with
+        // RESCALE_NORMAL and NORMALIZE (initially disabled).
+        case GL_NORMALIZE:
+        case GL_RESCALE_NORMAL:
         case GL_TEXTURE_1D:
         case GL_TEXTURE_2D:
         case GL_TEXTURE_3D:
@@ -633,9 +644,6 @@ bool isValidEnableCap(GLenum cap) {
 //                                admission. Inside that gate it is real
 //                                tracked state and not a no-op.
 //   GL_LIGHTING       (0x0B50) — fixed-function lighting (compat-only since 3.1).
-//   GL_NORMALIZE      (0x0BA1) — fixed-function per-vertex normal rescaling.
-//                                AppGL has no fixed-function lighting pipeline,
-//                                so the normal-rescale state has no semantic.
 //   GL_LIGHT0         (0x4000) — fixed-function light 0 enable. Phase 8X
 //   GL_LIGHT1         (0x4001) — fixed-function light 1 enable. Group 4d
 //                                follow-up¹⁸: BAR's `LuaOpenGL::ResetGLState`
@@ -732,7 +740,6 @@ bool isCompatNoOpEnableCap(GLenum cap) {
     switch (cap) {
         case GL_ALPHA_TEST:
             return !appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest);
-        case GL_NORMALIZE:
         case GL_POINT_SPRITE:
         case GL_MAP1_VERTEX_3:
         case GL_MAP1_VERTEX_4:

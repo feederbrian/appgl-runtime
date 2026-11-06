@@ -61,6 +61,12 @@
 #ifndef GL_LIGHTING
 #define GL_LIGHTING 0x0B50
 #endif
+#ifndef GL_NORMALIZE
+#define GL_NORMALIZE 0x0BA1
+#endif
+#ifndef GL_RESCALE_NORMAL
+#define GL_RESCALE_NORMAL 0x803A
+#endif
 #ifndef GL_COLOR_MATERIAL
 #define GL_COLOR_MATERIAL 0x0B57
 #endif
@@ -297,6 +303,8 @@ bool queryValue(
         case GL_COLOR_MATERIAL:
         case GL_FOG:
         case GL_LIGHTING:
+        case GL_NORMALIZE:
+        case GL_RESCALE_NORMAL:
         case GL_TEXTURE_1D:
         case GL_TEXTURE_2D:
         case GL_TEXTURE_3D:
