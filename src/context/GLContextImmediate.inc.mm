@@ -6148,17 +6148,15 @@ void GLContext::immediateColor(float r, float g, float b, float a) {
 }
 
 void GLContext::immediateTexCoord(unsigned int unit, float s, float t, float r, float q) {
-    if (unit < Impl::kCompatRasterTextureUnits) {
-        impl_->fixedFunctionCurrentTexcoords[unit] = {s, t, r, q};
-    }
-    // Every texture unit has its own current coordinates. The per-unit
-    // mirror above serves the raster position and state queries for all
-    // units; the fixed-function vertex carries the coordinate sets of
-    // units 0 and 1, the two units the fragment stage applies. Unit 0's
-    // is latched from `currentTexcoord`, unit 1's from the mirror.
-    if (unit > 1) {
+    if (unit >= Impl::kCompatRasterTextureUnits) {
         return;
     }
+    // GL 4.6 compatibility section 21.4: TexCoord and MultiTexCoord are
+    // placed in the display list under construction, for each unit whose
+    // current coordinates the context keeps. In GL_COMPILE mode the
+    // command is not executed: neither the current coordinates nor the
+    // vertex latch change until the list is called. GL_COMPILE_AND_EXECUTE
+    // executes it as well, and the replay runs this method.
     if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
         Impl::DisplayListCommand command;
         command.kind = Impl::DisplayListCommand::Kind::TexCoord;
@@ -6172,6 +6170,12 @@ void GLContext::immediateTexCoord(unsigned int unit, float s, float t, float r, 
             return;
         }
     }
+    // Every texture unit has its own current coordinates. The per-unit
+    // mirror serves the raster position and state queries for all
+    // units; the fixed-function vertex carries the coordinate sets of
+    // units 0 and 1, the two units the fragment stage applies. Unit 0's
+    // is latched from `currentTexcoord`, unit 1's from the mirror.
+    impl_->fixedFunctionCurrentTexcoords[unit] = {s, t, r, q};
     if (unit != 0) {
         return;
     }
