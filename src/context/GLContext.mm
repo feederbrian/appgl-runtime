@@ -37183,8 +37183,54 @@ fragment float4 appgl_bptc_readback_fs(
             const bool readThroughView =
                 resolved.throughView &&
                 attachedTex->metalTexture != nullptr;
+            // A texture whose Metal texture is released keeps its levels in
+            // the CPU copies alone: glCopyImageSubData releases its
+            // destination's, and the next use makes the Metal texture again
+            // from the native copy (nativeData), which holds the texels at
+            // their own precision. The RGBA8 copy the fallback path reads
+            // keeps one byte per component and no 16- or 32-bit integer
+            // texel. ReadPixels returns the texels of the attached image
+            // converted to the requested format and type (GL 4.6 section
+            // 18.2), so such a level is read from its native copy, as a
+            // level whose CPU copies are the authority is; a cube map face
+            // from its own record. A texture view, a one-dimensional array
+            // and a multisample texture keep the fallback.
+            const bool authoritativeNativeCopy =
+                tex->colorShadowAuthoritative &&
+                image.nativeBpp > 0 &&
+                !image.nativeData.empty();
+            const GLTextureImageLevel* releasedNativeImage = nullptr;
+            if (!resolved.throughView &&
+                tex->metalTexture == nullptr &&
+                !authoritativeNativeCopy &&
+                tex->target != GL_TEXTURE_1D_ARRAY &&
+                tex->target != GL_TEXTURE_2D_MULTISAMPLE &&
+                tex->target != GL_TEXTURE_2D_MULTISAMPLE_ARRAY) {
+                const GLTextureImageLevel* candidate = &image;
+                if (tex->target == GL_TEXTURE_CUBE_MAP) {
+                    candidate = nullptr;
+                    if (resolved.layer >= 0 && resolved.layer < 6) {
+                        const auto& faceLevels = tex->cubeFaceLevels[
+                            static_cast<std::size_t>(resolved.layer)];
+                        const auto faceIt = faceLevels.find(resolved.level);
+                        if (faceIt != faceLevels.end() &&
+                            faceIt->second.defined) {
+                            candidate = &faceIt->second;
+                        }
+                    }
+                }
+                if (candidate != nullptr &&
+                    candidate->nativeBpp > 0 &&
+                    !candidate->nativeData.empty() &&
+                    metalTextureImageFormat(candidate->desc.internalFormat) ==
+                        metalRenderbufferFormat(
+                            candidate->desc.internalFormat)) {
+                    releasedNativeImage = candidate;
+                }
+            }
             if (!readThroughView &&
                 tex->metalTexture == nullptr &&
+                releasedNativeImage == nullptr &&
                 !(tex->colorShadowAuthoritative &&
                   image.nativeBpp > 0 &&
                   !image.nativeData.empty())) {
@@ -37244,6 +37290,31 @@ fragment float4 appgl_bptc_readback_fs(
                     image.nativeBpp;
                 nativeShadow = &image.nativeData;
                 nativeShadowBpp = image.nativeBpp;
+            } else if (releasedNativeImage != nullptr) {
+                // The native copy keeps a cube map face in the face's own
+                // record, and the layers of an array, the slices of a 3D
+                // texture and the layer-faces of a cube map array one after
+                // another, as the upload lays them out.
+                const bool cubeFace = tex->target == GL_TEXTURE_CUBE_MAP;
+                const GLsizei layerCount = cubeFace
+                    ? 1
+                    : textureFramebufferLayerCount(*tex, *releasedNativeImage);
+                const GLsizei layerIndex =
+                    layerCount > 1 ? std::max<GLint>(resolved.layer, 0) : 0;
+                if (layerIndex >= layerCount) {
+                    return false;
+                }
+                const std::size_t pixelsPerLayer =
+                    static_cast<std::size_t>(sourceWidth) *
+                    static_cast<std::size_t>(sourceHeight);
+                nativeShadowOffset =
+                    static_cast<std::size_t>(layerIndex) *
+                    pixelsPerLayer *
+                    releasedNativeImage->nativeBpp;
+                nativeShadow = &releasedNativeImage->nativeData;
+                nativeShadowBpp = releasedNativeImage->nativeBpp;
+                sourceStorageInternalFormat =
+                    releasedNativeImage->desc.internalFormat;
             }
             sourceNeedsFboYFlip =
                 readThroughView
