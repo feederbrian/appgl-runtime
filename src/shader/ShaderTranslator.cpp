@@ -4730,7 +4730,8 @@ bool findMain0Body(const std::string& msl,
     return depth == 0 && bodyClose < msl.size();
 }
 
-std::uint32_t injectClipControlYSignFixup(std::string& msl) {
+std::uint32_t injectClipControlYSignFixup(std::string& msl,
+                                          bool clipDistancesAllowed) {
     static constexpr const char* kParamName = "_appgl_ClipControlYSign";
     if (msl.find(kParamName) != std::string::npos) {
         return kMaxMetalBufferSlot + 1u;
@@ -4738,9 +4739,12 @@ std::uint32_t injectClipControlYSignFixup(std::string& msl) {
     // Clip/cull-distance shaders already carry explicit rasterizer clipping
     // state and, for cull distance, may use a CPU prepass plus filtered draw.
     // Keep those paths on the legacy viewport/readback orientation model.
-    if (msl.find("gl_ClipDistance") != std::string::npos ||
-        msl.find("gl_CullDistance") != std::string::npos ||
-        msl.find("[[clip_distance]]") != std::string::npos) {
+    // A caller whose clip distances do not derive from the position the sign
+    // flips (clipDistancesAllowed) keeps the parameter for them.
+    if (msl.find("gl_CullDistance") != std::string::npos ||
+        (!clipDistancesAllowed &&
+         (msl.find("gl_ClipDistance") != std::string::npos ||
+          msl.find("[[clip_distance]]") != std::string::npos))) {
         return kMaxMetalBufferSlot + 1u;
     }
 
@@ -14429,7 +14433,8 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             (void)adjustVertexInstanceIDForMetalBaseInstance(msl);
         }
         if (isVertex && options.enableClipControlYSignFixup) {
-            (void)injectClipControlYSignFixup(msl);
+            (void)injectClipControlYSignFixup(
+                msl, options.clipControlYSignFixupWithClipDistances);
         }
 
         if (isFragment && mslOpts.appgl_fp64_emulation) {

@@ -12414,6 +12414,8 @@ bool GLContext::linkProgram(GLuint program) {
                 static constexpr const char* kCompatFragmentOnlyVertexSuffix =
                     " piglit_texcoord;\n"
                     "uniform mat4 appgl_ModelViewProjectionMatrix;\n"
+                    "uniform mat4 appgl_ProjectionMatrixInverse;\n"
+                    "uniform vec4 appgl_LegacyClipPlanesEnabled[8];\n"
                     "out vec4 appgl_TexCoord[8];\n"
                     "void main() {\n"
                     "    gl_Position = appgl_ModelViewProjectionMatrix * piglit_vertex;\n"
@@ -12461,6 +12463,27 @@ bool GLContext::linkProgram(GLuint program) {
                         "    }\n"
                         "    appgl_FrontColor = appgl_FixedFunctionColor;\n"
                         "    appgl_BackColor = appgl_FixedFunctionColor;\n";
+                }
+                // GL 4.6 compatibility chapter 11 and section 13.7: with no
+                // vertex shader in the program, vertex processing is
+                // fixed-function and the enabled client-defined clip planes
+                // test the vertex's eye coordinates. They are the clip-space
+                // position taken back through the inverse of the projection
+                // matrix (the position is the projection of the eye
+                // coordinates). The planes are the enabled subset the draw
+                // pushes (vec4(0) for a disabled plane, whose zero distance
+                // never clips), as for a shader writing gl_ClipVertex.
+                compatFragmentOnlyVertexSource +=
+                    "    vec4 appgl_FixedFunctionEyePosition =\n"
+                    "        appgl_ProjectionMatrixInverse * gl_Position;\n";
+                for (unsigned int plane = 0;
+                     plane < kSynthesizedLegacyClipPlaneCount;
+                     ++plane) {
+                    compatFragmentOnlyVertexSource +=
+                        "    gl_ClipDistance[" + std::to_string(plane) +
+                        "] = dot(appgl_FixedFunctionEyePosition, " +
+                        SynthesizedUniformNames::kLegacyClipPlanesEnabled +
+                        "[" + std::to_string(plane) + "]);\n";
                 }
                 compatFragmentOnlyVertexSource += "}\n";
                 if (fixedFunctionColorToFragment) {
@@ -12518,6 +12541,10 @@ bool GLContext::linkProgram(GLuint program) {
                     appgl::TranslatorOptions vsOptions;
                     vsOptions.forceArgumentBuffers = forceRasterArgBuf;
                     vsOptions.enableClipControlYSignFixup = true;
+                    // Its clip distances come from eye coordinates, not from the
+                    // position the Y sign flips, so it keeps the parameter it had
+                    // without them.
+                    vsOptions.clipControlYSignFixupWithClipDistances = true;
                     appgl::TranslatorOptions fsOptions;
                     fsOptions.forceArgumentBuffers = forceRasterArgBuf;
                     ShaderReflection vsRefl, fsRefl;
@@ -12544,6 +12571,9 @@ bool GLContext::linkProgram(GLuint program) {
                         programObject->hasTranslatedPipeline = true;
                         rasterTranslationOk = true;
                         synthesizedCompatPipeline = true;
+                        // Its clip distances are synthesized from the enabled
+                        // planes: a disabled plane writes zero already.
+                        programObject->vertexClipDistanceSynthesized = true;
                     }
                 }
             }

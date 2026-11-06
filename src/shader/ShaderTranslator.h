@@ -619,6 +619,12 @@ struct TranslatorOptions {
     // the mapping inside it. Off by default so ordinary texture/default
     // framebuffer programs keep the legacy viewport/readback contract.
     bool enableClipControlYSignFixup = false;
+    // The Y-sign parameter is left out of a vertex stage that writes clip or
+    // cull distances. A stage whose clip distances the runtime computes from
+    // eye coordinates (the fixed-function vertex stage of a fragment-only
+    // program) keeps it: the sign flips the position only, and every vertex
+    // keeps its own distances.
+    bool clipControlYSignFixupWithClipDistances = false;
     // fp64 stage varyings carry both 32-bit limbs only when the vertex stage
     // feeds the fragment stage directly. A tessellation or geometry stage in
     // between consumes the vertex output through a different rewrite that
