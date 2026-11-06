@@ -4683,6 +4683,295 @@ extern "C" void APIENTRY glMultiTexCoord4fv(GLenum target, const GLfloat* v) {
     ctx->immediateTexCoord(multiTextureUnitIndex(target), v[0], v[1], v[2], v[3]);
 }
 
+// The TexCoord and MultiTexCoord commands with short, int and double
+// components (GL 4.6 compatibility section 10.2.2) set the current texture
+// coordinates as the float forms above do: the *1* forms set t and r to 0
+// and q to 1, the *2* forms r to 0 and q to 1, the *3* forms q to 1.
+// Texture coordinates are not normalized: integer values are converted to
+// floating point directly (table 10.4 gives TexCoordPointer's integer
+// handling as "cast", and section 10.7.4 transfers an array element with
+// the MultiTexCoord command of the array's type); double values are taken
+// as given. Each one sets the coordinates through the float path, so
+// capture between Begin and End and display-list compilation follow it as
+// they follow glMultiTexCoord4f.
+namespace {
+
+void appglSetCurrentTexCoord(unsigned int unit, double s, double t, double r,
+                             double q) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->immediateTexCoord(unit, static_cast<float>(s), static_cast<float>(t),
+                           static_cast<float>(r), static_cast<float>(q));
+}
+
+}  // namespace
+
+extern "C" void APIENTRY glTexCoord1d(GLdouble s) {
+    appglSetCurrentTexCoord(0u, s, 0.0, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord1dv(const GLdouble* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(0u, v[0], 0.0, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord1i(GLint s) {
+    appglSetCurrentTexCoord(0u, s, 0.0, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord1iv(const GLint* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(0u, v[0], 0.0, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord1s(GLshort s) {
+    appglSetCurrentTexCoord(0u, s, 0.0, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord1sv(const GLshort* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(0u, v[0], 0.0, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord2d(GLdouble s, GLdouble t) {
+    appglSetCurrentTexCoord(0u, s, t, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord2dv(const GLdouble* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(0u, v[0], v[1], 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord2i(GLint s, GLint t) {
+    appglSetCurrentTexCoord(0u, s, t, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord2iv(const GLint* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(0u, v[0], v[1], 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord2s(GLshort s, GLshort t) {
+    appglSetCurrentTexCoord(0u, s, t, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord2sv(const GLshort* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(0u, v[0], v[1], 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord3d(GLdouble s, GLdouble t, GLdouble r) {
+    appglSetCurrentTexCoord(0u, s, t, r, 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord3dv(const GLdouble* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(0u, v[0], v[1], v[2], 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord3i(GLint s, GLint t, GLint r) {
+    appglSetCurrentTexCoord(0u, s, t, r, 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord3iv(const GLint* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(0u, v[0], v[1], v[2], 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord3s(GLshort s, GLshort t, GLshort r) {
+    appglSetCurrentTexCoord(0u, s, t, r, 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord3sv(const GLshort* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(0u, v[0], v[1], v[2], 1.0);
+}
+
+extern "C" void APIENTRY glTexCoord4d(GLdouble s, GLdouble t, GLdouble r, GLdouble q) {
+    appglSetCurrentTexCoord(0u, s, t, r, q);
+}
+
+extern "C" void APIENTRY glTexCoord4dv(const GLdouble* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(0u, v[0], v[1], v[2], v[3]);
+}
+
+extern "C" void APIENTRY glTexCoord4i(GLint s, GLint t, GLint r, GLint q) {
+    appglSetCurrentTexCoord(0u, s, t, r, q);
+}
+
+extern "C" void APIENTRY glTexCoord4iv(const GLint* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(0u, v[0], v[1], v[2], v[3]);
+}
+
+extern "C" void APIENTRY glTexCoord4s(GLshort s, GLshort t, GLshort r, GLshort q) {
+    appglSetCurrentTexCoord(0u, s, t, r, q);
+}
+
+extern "C" void APIENTRY glTexCoord4sv(const GLshort* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(0u, v[0], v[1], v[2], v[3]);
+}
+
+extern "C" void APIENTRY glMultiTexCoord1d(GLenum target, GLdouble s) {
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), s, 0.0, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord1dv(GLenum target, const GLdouble* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), v[0], 0.0, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord1i(GLenum target, GLint s) {
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), s, 0.0, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord1iv(GLenum target, const GLint* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), v[0], 0.0, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord1s(GLenum target, GLshort s) {
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), s, 0.0, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord1sv(GLenum target, const GLshort* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), v[0], 0.0, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord2d(GLenum target, GLdouble s, GLdouble t) {
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), s, t, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord2dv(GLenum target, const GLdouble* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), v[0], v[1], 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord2i(GLenum target, GLint s, GLint t) {
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), s, t, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord2iv(GLenum target, const GLint* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), v[0], v[1], 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord2s(GLenum target, GLshort s, GLshort t) {
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), s, t, 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord2sv(GLenum target, const GLshort* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), v[0], v[1], 0.0, 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord3d(GLenum target, GLdouble s, GLdouble t, GLdouble r) {
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), s, t, r, 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord3dv(GLenum target, const GLdouble* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), v[0], v[1], v[2], 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord3i(GLenum target, GLint s, GLint t, GLint r) {
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), s, t, r, 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord3iv(GLenum target, const GLint* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), v[0], v[1], v[2], 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord3s(GLenum target, GLshort s, GLshort t, GLshort r) {
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), s, t, r, 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord3sv(GLenum target, const GLshort* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), v[0], v[1], v[2], 1.0);
+}
+
+extern "C" void APIENTRY glMultiTexCoord4d(GLenum target, GLdouble s, GLdouble t, GLdouble r, GLdouble q) {
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), s, t, r, q);
+}
+
+extern "C" void APIENTRY glMultiTexCoord4dv(GLenum target, const GLdouble* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), v[0], v[1], v[2], v[3]);
+}
+
+extern "C" void APIENTRY glMultiTexCoord4i(GLenum target, GLint s, GLint t, GLint r, GLint q) {
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), s, t, r, q);
+}
+
+extern "C" void APIENTRY glMultiTexCoord4iv(GLenum target, const GLint* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), v[0], v[1], v[2], v[3]);
+}
+
+extern "C" void APIENTRY glMultiTexCoord4s(GLenum target, GLshort s, GLshort t, GLshort r, GLshort q) {
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), s, t, r, q);
+}
+
+extern "C" void APIENTRY glMultiTexCoord4sv(GLenum target, const GLshort* v) {
+    if (v == nullptr) {
+        return;
+    }
+    appglSetCurrentTexCoord(multiTextureUnitIndex(target), v[0], v[1], v[2], v[3]);
+}
+
 // ── Packed 2_10_10_10_REV immediates ─────────────────────────────────
 //
 // ARB_vertex_type_2_10_10_10_rev, compatibility profile: VertexP*,
