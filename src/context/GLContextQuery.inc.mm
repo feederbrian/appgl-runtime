@@ -104,6 +104,9 @@
 #ifndef GL_EDGE_FLAG_ARRAY_STRIDE
 #define GL_EDGE_FLAG_ARRAY_STRIDE 0x808C
 #endif
+#ifndef GL_EDGE_FLAG
+#define GL_EDGE_FLAG 0x0B43
+#endif
 #ifndef GL_EDGE_FLAG_ARRAY_POINTER
 #define GL_EDGE_FLAG_ARRAY_POINTER 0x8093
 #endif
@@ -832,6 +835,14 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
         *data = impl_->fixedFunctionShadeModel != 0 ? GL_TRUE : GL_FALSE;
         return true;
     }
+    // The current edge flag (GL 4.6 compatibility section 10.1.17 and
+    // table 23.3): a boolean whose initial value is TRUE. The core profile
+    // has no such state, so only a context that exposes the compatibility
+    // profile answers it.
+    if (pname == GL_EDGE_FLAG && appglAdvertiseCompatProfile()) {
+        *data = impl_->immediate.currentEdgeFlag ? GL_TRUE : GL_FALSE;
+        return true;
+    }
     if (pname == GL_CURRENT_RASTER_POSITION_VALID) {
         *data = impl_->fixedFunctionRasterPositionValid ? GL_TRUE : GL_FALSE;
         return true;
@@ -1184,6 +1195,12 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
     }
     if (pname == GL_CURRENT_RASTER_POSITION_VALID) {
         *data = impl_->fixedFunctionRasterPositionValid ? GL_TRUE : GL_FALSE;
+        return true;
+    }
+    // The current edge flag; section 2.2.2 returns a boolean as one or
+    // zero to an integer query.
+    if (pname == GL_EDGE_FLAG && appglAdvertiseCompatProfile()) {
+        *data = impl_->immediate.currentEdgeFlag ? 1 : 0;
         return true;
     }
     if (pname == GL_CURRENT_RASTER_POSITION) {
@@ -1661,7 +1678,8 @@ bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
         pname == GL_MAX_NAME_STACK_DEPTH || pname == GL_SELECTION_BUFFER_SIZE ||
         pname == GL_CLIENT_ATTRIB_STACK_DEPTH ||
         pname == GL_CURRENT_RASTER_POSITION_VALID || pname == GL_CURRENT_RASTER_INDEX ||
-        pname == GL_CURRENT_RASTER_DISTANCE) {
+        pname == GL_CURRENT_RASTER_DISTANCE ||
+        (pname == GL_EDGE_FLAG && appglAdvertiseCompatProfile())) {
         GLint integerValue = 0;
         if (!queryInteger(pname, &integerValue)) {
             return false;
@@ -2182,7 +2200,8 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
     }
     if (pname == GL_CURRENT_RASTER_POSITION_VALID ||
         pname == GL_CURRENT_RASTER_DISTANCE ||
-        pname == GL_CURRENT_RASTER_INDEX) {
+        pname == GL_CURRENT_RASTER_INDEX ||
+        (pname == GL_EDGE_FLAG && appglAdvertiseCompatProfile())) {
         GLint integerValue = 0;
         if (!queryInteger(pname, &integerValue)) {
             return false;
@@ -2320,7 +2339,8 @@ bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
     }
     if (pname == GL_CURRENT_RASTER_POSITION_VALID ||
         pname == GL_CURRENT_RASTER_DISTANCE ||
-        pname == GL_CURRENT_RASTER_INDEX) {
+        pname == GL_CURRENT_RASTER_INDEX ||
+        (pname == GL_EDGE_FLAG && appglAdvertiseCompatProfile())) {
         GLint integerValue = 0;
         if (!queryInteger(pname, &integerValue)) {
             return false;
