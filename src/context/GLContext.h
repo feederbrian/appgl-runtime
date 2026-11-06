@@ -889,6 +889,7 @@ public:
     bool recordDisplayListClientArrayDraw(GLenum mode, GLint first, GLsizei count, const void* indices, GLenum indexType, const char* debugLabel);
     bool recordDisplayListUseProgramStages(GLuint pipeline, GLbitfield stages, GLuint program);
     bool recordDisplayListUniformBlockBinding(GLuint program, GLuint uniformBlockIndex, GLuint uniformBlockBinding);
+    bool rejectDisplayListCompileIndirectDraw(const char* debugLabel);
     bool rejectDisplayListCompileInstancedDraw(const char* debugLabel);
     bool setLegacyClientArrayPointer(GLenum array, GLint size, GLenum type, GLsizei stride, const void* pointer);
     bool setLegacyClientArrayEnabled(GLenum array, bool enabled);

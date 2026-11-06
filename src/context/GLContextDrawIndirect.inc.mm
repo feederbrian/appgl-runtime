@@ -43,6 +43,11 @@ bool GLContext::readIndirectBuffer(GLenum target, const void* indirect, std::siz
 // ---------------------------------------------------------------------------
 
 bool GLContext::multiDrawArraysIndirect(GLenum mode, const void* indirect, GLsizei drawcount, GLsizei stride) {
+    // DrawArraysIndirect, MultiDrawArraysIndirect and the count form that
+    // reaches this path are refused while a display list is compiled.
+    if (rejectDisplayListCompileIndirectDraw("glMultiDrawArraysIndirect")) {
+        return false;
+    }
     if (drawcount < 0) {
         pushError(GL_INVALID_VALUE);
         return false;
@@ -219,6 +224,11 @@ bool GLContext::multiDrawArraysIndirect(GLenum mode, const void* indirect, GLsiz
 }
 
 bool GLContext::multiDrawElementsIndirect(GLenum mode, GLenum type, const void* indirect, GLsizei drawcount, GLsizei stride) {
+    // DrawElementsIndirect, MultiDrawElementsIndirect and the count form
+    // that reaches this path are refused while a display list is compiled.
+    if (rejectDisplayListCompileIndirectDraw("glMultiDrawElementsIndirect")) {
+        return false;
+    }
     if (drawcount < 0) {
         pushError(GL_INVALID_VALUE);
         return false;

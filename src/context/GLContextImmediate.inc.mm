@@ -10995,6 +10995,19 @@ bool GLContext::rejectDisplayListCompileInstancedDraw(const char* debugLabel) {
     return true;
 }
 
+// GL 4.6 compatibility section 21.4.1: the indirect drawing commands
+// called during display list compilation generate INVALID_OPERATION in
+// either mode; the command is neither placed in the list nor executed.
+bool GLContext::rejectDisplayListCompileIndirectDraw(const char* debugLabel) {
+    if (!impl_->displayLists.compiling || impl_->displayLists.replaying) {
+        return false;
+    }
+    pushError(GL_INVALID_OPERATION,
+              debugLabel ? debugLabel : "glDrawArraysIndirect",
+              "indirect draw commands are invalid during display list compilation");
+    return true;
+}
+
 bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                                             GLint first,
                                             GLsizei count,
