@@ -11741,6 +11741,31 @@ void APIENTRY glUniformSubroutinesuiv(GLenum shadertype, GLsizei count, const GL
     auto* ctx = requireCurrentContext("glUniformSubroutinesuiv");
     if (!ctx) return;
 
+    // GL 4.6 compatibility section 21.4: UniformSubroutinesuiv is placed in
+    // a display list under construction (section 21.4.1 does not name it
+    // among the commands a list executes at once), and a pointer argument
+    // is read when the command is placed: the list keeps its own copy of
+    // the indices. The replay runs this entry point, which checks the count
+    // and the indices against the program in use then. A count above the
+    // location limit keeps no copy; the replay refuses it by its count.
+    {
+        std::vector<GLuint> captured;
+        GLint maxLocations = 0;
+        ctx->capabilities().queryInteger(
+            GL_MAX_SUBROUTINE_UNIFORM_LOCATIONS, &maxLocations);
+        if (indices != nullptr && count > 0 && count <= maxLocations) {
+            captured.assign(indices, indices + count);
+        }
+        if (ctx->recordDisplayListCallback(
+                [shadertype, count, captured](GLContext&) {
+                    glUniformSubroutinesuiv(
+                        shadertype, count,
+                        captured.empty() ? nullptr : captured.data());
+                })) {
+            return;
+        }
+    }
+
     // Stage validation — GL 4.6 §7.9 specifies one of the 6 valid
     // shader-stage enums; anything else is GL_INVALID_ENUM.
     const int si = appglSubroutineStageIndex(shadertype);
