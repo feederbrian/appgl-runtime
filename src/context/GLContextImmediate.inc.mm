@@ -7036,6 +7036,10 @@ void GLContext::endImmediate() {
                clampProgram->linkedStageBits == 0 &&
                impl_->vertexColorClampActive();
     }();
+    // GL 4.6 compatibility section 16.4: the fog blend clamps the fragment
+    // colour and the fog colour to [0, 1] only when fragment colour clamping
+    // is in effect.
+    const bool fixedFunctionClampFogBlend = impl_->fragmentColorClampActive();
     auto applyCompatVertexState = [&](Impl::ImmediateModeVertex v,
                                       bool frontFacing,
                                       const Impl::ImmediateModeMaterialSnapshot* materialSnapshot,
@@ -7211,9 +7215,16 @@ void GLContext::endImmediate() {
                 v.color[c] = std::clamp(out[c], 0.0f, 1.0f);
             }
         }
+        // Section 13.1: the vertex colour clamp acts on the colour lighting
+        // produced, before the colour reaches fog.
+        if (fixedFunctionClampVertexColor) {
+            impl_->applyVertexColorClamp(v.color);
+        }
         if (impl_->state->isEnabled(GL_FOG)) {
-            for (int c = 0; c < 4; ++c) {
-                v.color[c] = std::clamp(v.color[c], 0.0f, 1.0f);
+            if (fixedFunctionClampFogBlend) {
+                for (int c = 0; c < 4; ++c) {
+                    v.color[c] = std::clamp(v.color[c], 0.0f, 1.0f);
+                }
             }
             const float z = std::fabs(v.position[2]);
             float factor = 1.0f;
@@ -7237,12 +7248,11 @@ void GLContext::endImmediate() {
             }
             factor = std::clamp(factor, 0.0f, 1.0f);
             for (int c = 0; c < 3; ++c) {
-                v.color[c] = factor * v.color[c] +
-                    (1.0f - factor) * impl_->fog.color[c];
+                const float fogColor = fixedFunctionClampFogBlend
+                    ? std::clamp(impl_->fog.color[c], 0.0f, 1.0f)
+                    : impl_->fog.color[c];
+                v.color[c] = factor * v.color[c] + (1.0f - factor) * fogColor;
             }
-        }
-        if (fixedFunctionClampVertexColor) {
-            impl_->applyVertexColorClamp(v.color);
         }
         return v;
     };
@@ -11807,6 +11817,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                clampProgram->linkedStageBits == 0 &&
                impl_->vertexColorClampActive();
     }();
+    // GL 4.6 compatibility section 16.4, as in endImmediate.
+    const bool fixedFunctionClampFogBlend = impl_->fragmentColorClampActive();
     const bool needsCompatClientArrayState =
         fixedFunctionClampVertexColor ||
         impl_->state->isEnabled(GL_LIGHTING) ||
@@ -11896,9 +11908,15 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                     v.color[c] = std::clamp(out[c], 0.0f, 1.0f);
                 }
             }
+            // Section 13.1: the vertex colour clamp before fog.
+            if (fixedFunctionClampVertexColor) {
+                impl_->applyVertexColorClamp(v.color);
+            }
             if (impl_->state->isEnabled(GL_FOG)) {
-                for (int c = 0; c < 4; ++c) {
-                    v.color[c] = std::clamp(v.color[c], 0.0f, 1.0f);
+                if (fixedFunctionClampFogBlend) {
+                    for (int c = 0; c < 4; ++c) {
+                        v.color[c] = std::clamp(v.color[c], 0.0f, 1.0f);
+                    }
                 }
                 const float z = std::fabs(v.position[2]);
                 float factor = 1.0f;
@@ -11922,12 +11940,12 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 }
                 factor = std::clamp(factor, 0.0f, 1.0f);
                 for (int c = 0; c < 3; ++c) {
-                    v.color[c] = factor * v.color[c] +
-                        (1.0f - factor) * impl_->fog.color[c];
+                    const float fogColor = fixedFunctionClampFogBlend
+                        ? std::clamp(impl_->fog.color[c], 0.0f, 1.0f)
+                        : impl_->fog.color[c];
+                    v.color[c] =
+                        factor * v.color[c] + (1.0f - factor) * fogColor;
                 }
-            }
-            if (fixedFunctionClampVertexColor) {
-                impl_->applyVertexColorClamp(v.color);
             }
         };
         for (auto& v : fillVertices) {
