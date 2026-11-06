@@ -34,6 +34,13 @@ bool GLContext::deleteVertexArrays(GLsizei count, const GLuint* arrays) {
             if (impl_->state->boundVertexArray() == name) {
                 impl_->state->bindVertexArray(0);
                 impl_->state->bindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
+                // Deleting the bound object makes the default vertex array
+                // object current (GL 4.6 compatibility profile, section
+                // 10.3.1): its client arrays replace the deleted object's.
+                if (appglCompatProfileEnabled()) {
+                    impl_->syncCompatClientArraysFromVertexArray(
+                        *impl_->currentVertexArrayOrDefault());
+                }
             }
             impl_->objects->deferDelete("vertex array " + std::to_string(name));
         }

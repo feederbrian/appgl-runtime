@@ -41114,8 +41114,13 @@ fragment float4 appgl_bptc_readback_fs(
     void syncCompatClientArraysToBoundVertexArray() {
         if (GLVertexArrayObject* vao = currentVertexArray(); vao != nullptr) {
             syncCompatClientArraysToVertexArray(*vao);
-        } else if (defaultVertexArrayReady) {
-            syncCompatClientArraysToVertexArray(defaultVertexArray);
+        } else if (defaultVertexArrayReady || appglCompatProfileEnabled()) {
+            // With zero bound the client arrays are those of the default
+            // vertex array object (GL 4.6 compatibility profile, section
+            // 10.3.1), which keeps them while another object is bound and
+            // gives them back when zero is bound again: its record is made
+            // when the first array command addresses it.
+            syncCompatClientArraysToVertexArray(*currentVertexArrayOrDefault());
         }
     }
 
