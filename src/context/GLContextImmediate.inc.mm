@@ -9277,6 +9277,9 @@ void GLContext::endImmediate() {
         info.polygonOffsetFactor = rasterStateForPolygonMode.polygonOffsetFactor;
         info.polygonOffsetUnits = rasterStateForPolygonMode.polygonOffsetUnits;
         info.polygonOffsetClamp = rasterStateForPolygonMode.polygonOffsetClamp;
+        // Fragment colour clamping (GL 4.6 compatibility sections 15.2.3
+        // and 18.1.1): the fragment functions clamp the final colour.
+        info.clampFragmentColor = impl_->fragmentColorClampActive();
         const auto& alphaTest = impl_->state->alphaTestState();
         info.alphaTestEnabled =
             appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
@@ -12266,6 +12269,9 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         info.polygonOffsetFactor = raster.polygonOffsetFactor;
         info.polygonOffsetUnits = raster.polygonOffsetUnits;
         info.polygonOffsetClamp = raster.polygonOffsetClamp;
+        // Fragment colour clamping (GL 4.6 compatibility sections 15.2.3
+        // and 18.1.1): the fragment functions clamp the final colour.
+        info.clampFragmentColor = impl_->fragmentColorClampActive();
         const auto& alphaTest = impl_->state->alphaTestState();
         info.alphaTestEnabled =
             appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&

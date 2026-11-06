@@ -20888,7 +20888,10 @@ struct AppGLImmediateTextureState {
     uint alphaTestEnabled;
     uint alphaTestFunc;
     float alphaTestRef;
-    uint _alphaPad;
+    // Nonzero when fragment colour clamping is in effect: the final colour
+    // is clamped to [0, 1] before the alpha test. In what was a padding
+    // word: same size and offset.
+    uint clampColor;
 };
 
 static bool appgl_immediate_alpha_test_pass(float alpha,
@@ -20922,6 +20925,18 @@ static void appgl_immediate_alpha_test(float alpha,
     if (!appgl_immediate_alpha_test_pass(alpha, textureState)) {
         discard_fragment();
     }
+}
+
+// The final fragment colour (GL 4.6 compatibility sections 15.2.3 and
+// 18.1.1): clamped to [0, 1] when fragment colour clamping is in effect,
+// then the alpha test (section 17.3.2) on its alpha.
+static float4 appgl_immediate_finish(float4 color,
+                                     constant AppGLImmediateTextureState& textureState) {
+    if (textureState.clampColor != 0u) {
+        color = clamp(color, 0.0f, 1.0f);
+    }
+    appgl_immediate_alpha_test(color.a, textureState);
+    return color;
 }
 
 // A combiner argument source. PRIMARY_COLOR is the fragment's colour before
@@ -21366,16 +21381,15 @@ fragment float4 appgl_immediate_color_fs(
     AppGLImmediateOut in [[stage_in]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
-    appgl_immediate_alpha_test(in.color.a, textureState);
-    return in.color;
+    return appgl_immediate_finish(in.color, textureState);
 }
 
 fragment AppGLImmediateMRT2Out appgl_immediate_color_mrt2_fs(
     AppGLImmediateOut in [[stage_in]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
-    appgl_immediate_alpha_test(in.color.a, textureState);
-    return appgl_immediate_mrt2_color(in.color);
+    return appgl_immediate_mrt2_color(
+        appgl_immediate_finish(in.color, textureState));
 }
 
 fragment float4 appgl_immediate_textured_fs(
@@ -21397,8 +21411,7 @@ fragment float4 appgl_immediate_textured_fs(
     }
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
-    appgl_immediate_alpha_test(color.a, textureState);
-    return color;
+    return appgl_immediate_finish(color, textureState);
 }
 
 fragment AppGLImmediateMRT2Out appgl_immediate_textured_mrt2_fs(
@@ -21420,8 +21433,8 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_mrt2_fs(
     }
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
-    appgl_immediate_alpha_test(color.a, textureState);
-    return appgl_immediate_mrt2_color(color);
+    return appgl_immediate_mrt2_color(
+        appgl_immediate_finish(color, textureState));
 }
 
 fragment float4 appgl_immediate_textured_1d_fs(
@@ -21440,8 +21453,7 @@ fragment float4 appgl_immediate_textured_1d_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    appgl_immediate_alpha_test(color.a, textureState);
-    return color;
+    return appgl_immediate_finish(color, textureState);
 }
 
 fragment AppGLImmediateMRT2Out appgl_immediate_textured_1d_mrt2_fs(
@@ -21460,8 +21472,8 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_1d_mrt2_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    appgl_immediate_alpha_test(color.a, textureState);
-    return appgl_immediate_mrt2_color(color);
+    return appgl_immediate_mrt2_color(
+        appgl_immediate_finish(color, textureState));
 }
 
 fragment float4 appgl_immediate_textured_3d_fs(
@@ -21483,8 +21495,7 @@ fragment float4 appgl_immediate_textured_3d_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    appgl_immediate_alpha_test(color.a, textureState);
-    return color;
+    return appgl_immediate_finish(color, textureState);
 }
 
 fragment AppGLImmediateMRT2Out appgl_immediate_textured_3d_mrt2_fs(
@@ -21506,8 +21517,8 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_3d_mrt2_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    appgl_immediate_alpha_test(color.a, textureState);
-    return appgl_immediate_mrt2_color(color);
+    return appgl_immediate_mrt2_color(
+        appgl_immediate_finish(color, textureState));
 }
 
 fragment float4 appgl_immediate_textured_cube_fs(
@@ -21523,8 +21534,7 @@ fragment float4 appgl_immediate_textured_cube_fs(
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
-    appgl_immediate_alpha_test(color.a, textureState);
-    return color;
+    return appgl_immediate_finish(color, textureState);
 }
 
 fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
@@ -21540,8 +21550,8 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
-    appgl_immediate_alpha_test(color.a, textureState);
-    return appgl_immediate_mrt2_color(color);
+    return appgl_immediate_mrt2_color(
+        appgl_immediate_finish(color, textureState));
 }
 )MSL";
         NSError* error = nil;
@@ -24556,7 +24566,7 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             std::uint32_t alphaTestEnabled;
             std::uint32_t alphaTestFunc;
             float alphaTestRef;
-            std::uint32_t alphaPad;
+            std::uint32_t clampColor;
         };
         static_assert(sizeof(ImmediateStageState) == 144,
                       "ImmediateStageState must match AppGLImmediateStage");
@@ -24699,6 +24709,7 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         textureState.alphaTestFunc =
             static_cast<std::uint32_t>(info.alphaTestFunc);
         textureState.alphaTestRef = info.alphaTestRef;
+        textureState.clampColor = info.clampFragmentColor ? 1u : 0u;
         [encoder setFragmentBytes:&textureState
                             length:sizeof(textureState)
                            atIndex:0];

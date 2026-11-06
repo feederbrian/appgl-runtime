@@ -1058,6 +1058,10 @@ struct ImmediateDrawInfo {
     bool alphaTestEnabled = false;
     GLenum alphaTestFunc = GL_ALWAYS;
     GLfloat alphaTestRef = 0.0f;
+    // Fragment colour clamping (CLAMP_FRAGMENT_COLOR; GL 4.6 compatibility
+    // sections 15.2.3 and 18.1.1) is in effect: the final fragment colour
+    // is clamped to [0, 1] before the per-fragment operations.
+    bool clampFragmentColor = false;
     TranslatedDrawInfo::BlendState blend;
     // Blend state per draw buffer when it differs from draw buffer 0's, as
     // in TranslatedDrawInfo; this route draws to attachments 0 and 1.

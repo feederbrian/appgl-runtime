@@ -40307,6 +40307,16 @@ fragment float4 appgl_bptc_readback_fs(
             case GL_RGBA32F:
             case GL_R11F_G11F_B10F:
             case GL_RGB9_E5:
+            // The ALPHA, INTENSITY, LUMINANCE and LUMINANCE_ALPHA formats of
+            // ARB_texture_float store floating-point components too.
+            case GL_ALPHA16F_ARB:
+            case GL_ALPHA32F_ARB:
+            case GL_INTENSITY16F_ARB:
+            case GL_INTENSITY32F_ARB:
+            case GL_LUMINANCE16F_ARB:
+            case GL_LUMINANCE32F_ARB:
+            case GL_LUMINANCE_ALPHA16F_ARB:
+            case GL_LUMINANCE_ALPHA32F_ARB:
                 return true;
             default:
                 return false;
@@ -40361,8 +40371,8 @@ fragment float4 appgl_bptc_readback_fs(
     }
 
     // ARB_color_buffer_float: with the fragment clamp active, colour state read back
-    // through glGet is clamped to [0,1]. clampFragmentColorMode had no consumer at
-    // all before this -- stored by glClampColor, returned by glGet, applied nowhere.
+    // through glGet is clamped to [0,1], and a fixed-function draw clamps its final
+    // fragment colour to [0,1] (GL 4.6 compatibility sections 15.2.3 and 18.1.1).
     bool fragmentColorClampActive() const {
         return colorClampModeActive(clampFragmentColorMode);
     }
