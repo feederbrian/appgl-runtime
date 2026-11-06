@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 6 Nov 2026 04:46:56 -0800
+Subject: [PATCH 78/78] MSL: keep a block member array's component on each
+ element
+
+GLSL 4.60 section 4.4.1 lets a block member that is an array of
+scalars or vectors take the component qualifier and places each
+element at that component of its own location, so two such arrays
+can share a set of locations. The MSL backend flattens a stage input
+or output block member that is an array into one interface member
+per element and refused the decoration there, so a vertex shader
+writing such a block, a fragment shader reading it and an
+evaluation stage handing it to the rasteriser did not translate.
+
+Each flattened element now carries the member's component, as the
+elements of a qualified array outside a block already do, and the
+user attribute names it. A matrix member keeps a refusal: the
+qualifier is a compile-time error on a matrix.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 14 +++++++++++++-
+ 1 file changed, 13 insertions(+), 1 deletion(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index d73da56b..b0cb9e21 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -4133,8 +4133,20 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+ 			set_member_decoration(ib_type.self, ib_mbr_idx, DecorationIndex, i);
+ 		}
+ 
++		// [appgl-local] GLSL 4.60 section 4.4.1: a block member that is an
++		// array of scalars or vectors may take the component qualifier, and
++		// each element of the array takes that component within its own
++		// location. Each flattened element keeps the member's component, as
++		// the elements of a qualified array outside a block do, so an output
++		// and the next stage's input pair by location and component. The
++		// qualifier is a compile-time error on a matrix.
+ 		if (has_member_decoration(var_type.self, mbr_idx, DecorationComponent))
+-			SPIRV_CROSS_THROW("DecorationComponent on matrices and arrays is not supported.");
++		{
++			if (is_matrix(mbr_type))
++				SPIRV_CROSS_THROW("DecorationComponent on matrices is not supported.");
++			set_member_decoration(ib_type.self, ib_mbr_idx, DecorationComponent,
++			                      get_member_decoration(var_type.self, mbr_idx, DecorationComponent));
++		}
+ 
+ 		if (storage != StorageClassInput || !pull_model_inputs.count(var.self))
+ 		{
+-- 
+2.50.1 (Apple Git-155)
+
