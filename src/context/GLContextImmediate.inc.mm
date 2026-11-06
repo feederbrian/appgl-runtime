@@ -6844,8 +6844,134 @@ void GLContext::endImmediate() {
                 return false;
         }
     };
+    // GL 4.6 compatibility sections 10.1.17 and 14.6.4: polygon mode LINE
+    // rasterizes the boundary edges of each polygon as line segments and
+    // POINT the vertices that begin a boundary edge as points, after the
+    // facing test and culling. Each vertex of a single polygon, a separate
+    // triangle or a separate quadrilateral carries the edge flag that was
+    // current when it was specified, and the edge it begins is a boundary
+    // edge when that flag is TRUE; every edge of the triangles of a strip
+    // or a fan and of the quadrilaterals of a strip is a boundary edge.
+    // The fixed-function draw below fills every triangle it is given, so
+    // with no program current a primitive whose two faces share the LINE
+    // or the POINT mode is taken apart here, polygon by polygon. Separate
+    // quadrilaterals with both faces in LINE mode and single polygons are
+    // taken apart in their own cases.
+    const GLenum unfilledPolygonMode =
+        (immediateProgramName == 0 &&
+         rasterStateForPolygonMode.polygonModeFront ==
+             rasterStateForPolygonMode.polygonModeBack &&
+         (rasterStateForPolygonMode.polygonModeFront == GL_LINE ||
+          rasterStateForPolygonMode.polygonModeFront == GL_POINT))
+            ? rasterStateForPolygonMode.polygonModeFront
+            : GL_FILL;
+    // A vertex rasterized as a point; under flat shading it takes the
+    // colours of its polygon's provoking vertex (section 13.6).
+    auto appendPoint = [&](const Impl::ImmediateModeVertex& a,
+                           const Impl::ImmediateModeVertex& provoking,
+                           const Impl::ImmediateModeMaterialSnapshot* ma,
+                           const Impl::ImmediateModeMaterialSnapshot* mp) {
+        Impl::ImmediateModeVertex ta = a;
+        const auto* outMa = ma;
+        const auto* ga = genericSnapshotFor(a);
+        const auto* na = normalSnapshotFor(a);
+        if (flat) {
+            std::memcpy(ta.color, provoking.color, sizeof(ta.color));
+            outMa = mp;
+        }
+        expanded.push_back(ta);
+        appendExpandedMaterial(outMa);
+        appendExpandedGeneric(ga);
+        appendExpandedNormal(na);
+    };
+    // One polygon of the primitive: its vertices' indices in `captured`,
+    // in the polygon's own order. The polygons of strips and fans take no
+    // edge flags.
+    auto appendUnfilledPolygon = [&](const std::size_t* corner,
+                                     std::size_t n,
+                                     std::size_t provoking,
+                                     bool useEdgeFlags) {
+        Impl::ImmediateModeVertex polygon[4];
+        for (std::size_t k = 0; k < n; ++k) {
+            polygon[k] = captured[corner[k]];
+        }
+        if (polygonFaceCulled(polygonIsFrontFacing(polygon, n))) {
+            return;
+        }
+        for (std::size_t k = 0; k < n; ++k) {
+            if (useEdgeFlags && !edgeFlagAt(corner[k])) {
+                continue;
+            }
+            if (unfilledPolygonMode == GL_LINE) {
+                const std::size_t next = corner[(k + 1) % n];
+                appendLine(captured[corner[k]], captured[next],
+                           captured[provoking], materialAt(corner[k]),
+                           materialAt(next), materialAt(provoking));
+            } else {
+                appendPoint(captured[corner[k]], captured[provoking],
+                            materialAt(corner[k]), materialAt(provoking));
+            }
+        }
+    };
+    auto decomposeUnfilledPolygons = [&]() {
+        if (unfilledPolygonMode == GL_FILL) {
+            return false;
+        }
+        const std::size_t count = captured.size();
+        switch (mode) {
+            case GL_TRIANGLES:
+                for (std::size_t i = 0; i + 2 < count; i += 3) {
+                    const std::size_t corner[3] = {i, i + 1, i + 2};
+                    appendUnfilledPolygon(corner, 3, pv(i, i + 2), true);
+                }
+                break;
+            case GL_TRIANGLE_STRIP:
+                // Section 10.1.6: every second triangle of a strip takes
+                // its first two vertices in swapped order.
+                for (std::size_t i = 0; i + 2 < count; ++i) {
+                    const bool swapped = (i & 1u) != 0;
+                    const std::size_t corner[3] = {swapped ? i + 1 : i,
+                                                   swapped ? i : i + 1,
+                                                   i + 2};
+                    appendUnfilledPolygon(corner, 3, pv(i, i + 2), false);
+                }
+                break;
+            case GL_TRIANGLE_FAN:
+                for (std::size_t i = 1; i + 1 < count; ++i) {
+                    const std::size_t corner[3] = {0, i, i + 1};
+                    appendUnfilledPolygon(corner, 3, pv(i, i + 1), false);
+                }
+                break;
+            case GL_QUADS:
+                for (std::size_t i = 0; i + 3 < count; i += 4) {
+                    const std::size_t corner[4] = {i, i + 1, i + 2, i + 3};
+                    appendUnfilledPolygon(corner, 4, pvq(i, i + 3), true);
+                }
+                break;
+            case GL_QUAD_STRIP:
+                // Section 10.1.9: quadrilateral i of a strip has the
+                // vertices 2i, 2i + 1, 2i + 3 and 2i + 2, in that order.
+                for (std::size_t i = 0; i + 3 < count; i += 2) {
+                    const std::size_t corner[4] = {i, i + 1, i + 3, i + 2};
+                    appendUnfilledPolygon(corner, 4, pvq(i, i + 3), false);
+                }
+                break;
+            default:
+                return false;
+        }
+        drawVerts = expanded.data();
+        if (drawMaterials != nullptr) {
+            drawMaterials = expandedMaterials.data();
+        }
+        drawCount = expanded.size();
+        drawMode = unfilledPolygonMode == GL_LINE ? GL_LINES : GL_POINTS;
+        return true;
+    };
     switch (mode) {
         case GL_TRIANGLES:
+            if (decomposeUnfilledPolygons()) {
+                break;
+            }
             if (flat) {
                 expanded.reserve((captured.size() / 3) * 3);
                 for (std::size_t i = 0; i + 2 < captured.size(); i += 3) {
@@ -6861,6 +6987,9 @@ void GLContext::endImmediate() {
             drawMode = GL_TRIANGLES;
             break;
         case GL_TRIANGLE_STRIP:
+            if (decomposeUnfilledPolygons()) {
+                break;
+            }
             if (captured.size() >= 3) {
                 expanded.reserve((captured.size() - 2) * 3);
                 for (std::size_t i = 0; i + 2 < captured.size(); ++i) {
@@ -6876,6 +7005,9 @@ void GLContext::endImmediate() {
             }
             break;
         case GL_TRIANGLE_FAN:
+            if (decomposeUnfilledPolygons()) {
+                break;
+            }
             if (captured.size() >= 3) {
                 expanded.reserve((captured.size() - 2) * 3);
                 for (std::size_t i = 1; i + 1 < captured.size(); ++i) {
@@ -6924,6 +7056,9 @@ void GLContext::endImmediate() {
                 drawMode = GL_LINES;
                 break;
             }
+            if (decomposeUnfilledPolygons()) {
+                break;
+            }
             expanded.reserve((captured.size() / 4) * 6);
             for (std::size_t i = 0; i + 3 < captured.size(); i += 4) {
                 appendTriangle(captured[i + 0], captured[i + 1], captured[i + 2], captured[pvq(i, i + 3)],
@@ -6939,6 +7074,9 @@ void GLContext::endImmediate() {
             drawMode = GL_TRIANGLES;
             break;
         case GL_QUAD_STRIP:
+            if (decomposeUnfilledPolygons()) {
+                break;
+            }
             if (captured.size() >= 4) {
                 expanded.reserve(((captured.size() - 2) / 2) * 6);
                 for (std::size_t i = 0; i + 3 < captured.size(); i += 2) {
@@ -6986,8 +7124,21 @@ void GLContext::endImmediate() {
                         drawMode = GL_LINES;
                         break;
                     case GL_POINT:
-                        drawVerts = captured.data();
-                        drawCount = captured.size();
+                        // Section 14.6.4: the vertices that begin a
+                        // boundary edge are rasterized as points.
+                        expanded.reserve(captured.size());
+                        for (std::size_t i = 0; i < captured.size(); ++i) {
+                            if (!edgeFlagAt(i)) {
+                                continue;
+                            }
+                            appendPoint(captured[i], captured[0],
+                                        materialAt(i), materialAt(0));
+                        }
+                        drawVerts = expanded.data();
+                        if (drawMaterials != nullptr) {
+                            drawMaterials = expandedMaterials.data();
+                        }
+                        drawCount = expanded.size();
                         drawMode = GL_POINTS;
                         break;
                     case GL_FILL:
@@ -11778,8 +11929,16 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     static constexpr std::size_t kNoEdgeFlags =
         std::numeric_limits<std::size_t>::max();
     auto polygonEdgeIsBoundary = [&](std::size_t baseIndex, std::size_t i) {
-        if (baseIndex == kNoEdgeFlags || !edgeFlagArrayUsable) {
+        if (baseIndex == kNoEdgeFlags) {
             return true;
+        }
+        // An array draw transfers its vertices as Begin, ArrayElement and
+        // End would (GL 2.1 section 2.8), and ArrayElement sets the edge
+        // flag only from an enabled edge flag array (GL 4.6 compatibility
+        // section 10.7.4): with that array disabled every vertex takes the
+        // current edge flag.
+        if (!edgeFlagArrayUsable) {
+            return impl_->immediate.currentEdgeFlag;
         }
         const std::size_t index = baseIndex + i;
         return index >= sourceEdgeFlags.size() || sourceEdgeFlags[index] != 0;
