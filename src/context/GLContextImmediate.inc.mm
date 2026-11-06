@@ -6162,8 +6162,16 @@ void GLContext::immediateVertex(float x, float y, float z, float w) {
 }
 
 void GLContext::immediateEdgeFlag(bool flag) {
-    // Valid inside AND outside glBegin/glEnd (GL 2.1 §2.6.2). No display
-    // list recording: no measured row compiles glEdgeFlag into a list.
+    // Valid inside and outside Begin / End. GL 4.6 compatibility section
+    // 21.4: EdgeFlag is placed in the display list under construction
+    // (section 21.4.1 does not name it); in GL_COMPILE mode the current
+    // edge flag does not change until the list is called.
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying &&
+        recordDisplayListCallback([flag](GLContext& replayContext) {
+            replayContext.immediateEdgeFlag(flag);
+        })) {
+        return;
+    }
     impl_->immediate.currentEdgeFlag = flag;
 }
 
