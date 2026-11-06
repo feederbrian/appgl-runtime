@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 09:39:00 -0700
-Subject: [PATCH 59/76] MSL: restrict float sub-group reductions in a branch to
+Subject: [PATCH 59/77] MSL: restrict float sub-group reductions in a branch to
  its side
 
 A GL sub-group reduction combines the values of the active

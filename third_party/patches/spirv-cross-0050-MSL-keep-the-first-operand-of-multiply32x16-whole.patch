@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 1 Oct 2026 06:50:26 -0700
-Subject: [PATCH 50/76] MSL: keep the first operand of multiply32x16 whole
+Subject: [PATCH 50/77] MSL: keep the first operand of multiply32x16 whole
 
 OpIMul32x16INTEL and OpUMul32x16INTEL narrowed both operands to 16
 bits. The extension defines multiply32x16(x, y) as x * y where only the

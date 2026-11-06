@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 6 Nov 2026 04:35:12 -0800
+Subject: [PATCH 77/77] MSL: interpolate at the pixel centre for a zero offset
+
+GLSL 4.60 section 8.14.2: interpolateAtOffset samples the input at an
+offset from the centre of the pixel, and an offset of (0, 0)
+identifies the centre. A single-sample input without the centroid or
+sample qualifier is read at the centre of the pixel (GL 4.6 core
+section 14.6.1), so at a zero offset the function gives the value of
+the plain read.
+
+interpolateAtOffset now takes interpolate_at_center() when both
+components of the offset are zero, the evaluation the plain read of
+such an input uses, and interpolate_at_offset() of the offset plus
+one half otherwise, as before. This applies to every client.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 0d736aad..d73da56b 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -17477,9 +17477,15 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+ 		// varying read at the same sample, but the -1/16 bias displaces the read by 1/16 of a
+ 		// pixel and the comparison fails. CKPT125 (AppGL): use a clean 0.5 bias for the AppGL
+ 		// vendored SPIRV-Cross fork — Metal on Apple GPUs handles the boundary case correctly.
++		//
++		// An offset of zero names the centre of the pixel. There the value is taken with interpolate_at_center(), the
++		// evaluation an input without the centroid or sample qualifier gets when it is read without an interpolation
++		// function, so that interpolating at a zero offset and reading the input give the same value.
+ 		emit_op(result_type, id,
+-		        join(to_interpolant_call(args[0], join(".interpolate_at_offset(", to_expression(args[1]), " + 0.5)")),
+-		             component),
++		        join("(all(", to_enclosed_expression(args[1]), " == float2(0.0)) ? ",
++		             to_interpolant_call(args[0], ".interpolate_at_center()"), " : ",
++		             to_interpolant_call(args[0], join(".interpolate_at_offset(", to_expression(args[1]), " + 0.5)")),
++		             ")", component),
+ 		        should_forward(args[0]) && should_forward(args[1]) && interpolant_indices_forward(args[0]));
+ 		inherit_interpolant_index_dependencies(id, args[0]);
+ 		break;
+-- 
+2.50.1 (Apple Git-155)
+

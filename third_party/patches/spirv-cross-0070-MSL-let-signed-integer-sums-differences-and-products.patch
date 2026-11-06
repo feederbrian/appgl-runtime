@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 9 Oct 2026 21:13:28 -0700
-Subject: [PATCH 70/76] MSL: let signed integer sums, differences and products
+Subject: [PATCH 70/77] MSL: let signed integer sums, differences and products
  wrap
 
 GLSL defines a signed integer sum, difference or product that
