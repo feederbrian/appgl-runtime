@@ -4099,6 +4099,17 @@ bool GLContext::drawPixelsCompat(GLsizei width,
 }
 
 void GLContext::pushAttribCompat(GLbitfield mask) {
+    // GL 4.6 compatibility section 21.4: PushAttrib and PopAttrib are
+    // placed in the display list under construction (section 21.4.1 names
+    // only the client attribute stack commands among those executed at
+    // once). In GL_COMPILE mode the attribute stack does not change until
+    // the list is called.
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying &&
+        recordDisplayListCallback([mask](GLContext& replayContext) {
+            replayContext.pushAttribCompat(mask);
+        })) {
+        return;
+    }
     Impl::CompatAttribSnapshot snapshot;
     if ((mask & GL_CURRENT_BIT) != 0) {
         snapshot.hasCurrentColor = true;
@@ -4135,6 +4146,21 @@ void GLContext::pushAttribCompat(GLbitfield mask) {
 }
 
 void GLContext::popAttribCompat() {
+    // Placed in a display list under construction, as PushAttrib is. The
+    // values it restores are written when the command executes: in
+    // GL_COMPILE_AND_EXECUTE it executes now as its replay does, so the
+    // commands it restores through are not placed in the list as well.
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
+        if (recordDisplayListCallback([](GLContext& replayContext) {
+                replayContext.popAttribCompat();
+            })) {
+            return;
+        }
+        impl_->displayLists.replaying = true;
+        popAttribCompat();
+        impl_->displayLists.replaying = false;
+        return;
+    }
     if (impl_->compatAttribStack.empty()) {
         pushError(GL_STACK_UNDERFLOW, "glPopAttrib", "attribute stack is empty");
         return;
