@@ -40935,17 +40935,30 @@ fragment float4 appgl_bptc_readback_fs(
         const void* pointer = nullptr;
         GLuint bufferName = 0;
     };
-    LegacyClientArray legacyVertexArray;
-    LegacyClientArray legacyColorArray;
-    LegacyClientArray legacySecondaryColorArray;
-    LegacyClientArray legacyTexCoordArray;
-    std::array<LegacyClientArray, MatrixStateMirror::kMaxTextureUnits> legacyTexCoordArrays;
+    // The initial values of tables 23.4 and 23.5 (GL 4.6 compatibility
+    // profile): size 4 and type FLOAT for the vertex, colour and texture
+    // coordinate arrays, size 3 and type FLOAT for the secondary colour
+    // array, type FLOAT for the normal, fog coordinate and index arrays
+    // (whose sizes are fixed: 3, 1 and 1). Every array starts disabled,
+    // with stride 0, a null pointer and buffer binding 0.
+    static std::array<LegacyClientArray, MatrixStateMirror::kMaxTextureUnits>
+    initialLegacyTexCoordArrays() {
+        std::array<LegacyClientArray, MatrixStateMirror::kMaxTextureUnits> arrays{};
+        arrays.fill(LegacyClientArray{false, 4, GL_FLOAT});
+        return arrays;
+    }
+    LegacyClientArray legacyVertexArray{false, 4, GL_FLOAT};
+    LegacyClientArray legacyColorArray{false, 4, GL_FLOAT};
+    LegacyClientArray legacySecondaryColorArray{false, 3, GL_FLOAT};
+    LegacyClientArray legacyTexCoordArray{false, 4, GL_FLOAT};
+    std::array<LegacyClientArray, MatrixStateMirror::kMaxTextureUnits> legacyTexCoordArrays =
+        initialLegacyTexCoordArrays();
     // GL_EDGE_FLAG_ARRAY. `size`/`type` stay unused — glEdgeFlagPointer
     // takes neither; the element is always a single GLboolean.
     LegacyClientArray legacyEdgeFlagArray;
-    LegacyClientArray legacyIndexArray;
-    LegacyClientArray legacyNormalArray;
-    LegacyClientArray legacyFogCoordArray;
+    LegacyClientArray legacyIndexArray{false, 1, GL_FLOAT};
+    LegacyClientArray legacyNormalArray{false, 3, GL_FLOAT};
+    LegacyClientArray legacyFogCoordArray{false, 1, GL_FLOAT};
 
     static bool isFloatingPointColorInternalFormat(GLenum internalFormat) {
         switch (internalFormat) {

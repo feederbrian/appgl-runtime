@@ -787,18 +787,29 @@ struct GLVertexArrayCachedLayout {
     std::vector<GLVertexArrayCachedLayoutGroup> extraGroups;
 };
 
+// A new vertex array object's texture coordinate arrays start with size 4
+// and type FLOAT (GL 4.6 compatibility profile, section 10.3.1 and table
+// 23.5), like the other client arrays below.
+inline std::array<GLCompatClientArrayState, 32> initialCompatTexCoordArrays() {
+    std::array<GLCompatClientArrayState, 32> arrays{};
+    arrays.fill(GLCompatClientArrayState{false, 4, GL_FLOAT});
+    return arrays;
+}
+
 struct GLVertexArrayObject {
     std::vector<GLVertexAttributeState> attributes;
     std::vector<GLVertexBindingPoint> bindingPoints;  // GL 4.3 separated format binding points
-    GLCompatClientArrayState compatVertexArray;
-    GLCompatClientArrayState compatColorArray;
-    GLCompatClientArrayState compatSecondaryColorArray;
+    // The client arrays start with the values of tables 23.4 and 23.5.
+    GLCompatClientArrayState compatVertexArray{false, 4, GL_FLOAT};
+    GLCompatClientArrayState compatColorArray{false, 4, GL_FLOAT};
+    GLCompatClientArrayState compatSecondaryColorArray{false, 3, GL_FLOAT};
     GLCompatClientArrayState compatEdgeFlagArray;
-    GLCompatClientArrayState compatIndexArray;
-    GLCompatClientArrayState compatNormalArray;
-    GLCompatClientArrayState compatFogCoordArray;
-    GLCompatClientArrayState compatTexCoordArray;
-    std::array<GLCompatClientArrayState, 32> compatTexCoordArrays;
+    GLCompatClientArrayState compatIndexArray{false, 1, GL_FLOAT};
+    GLCompatClientArrayState compatNormalArray{false, 3, GL_FLOAT};
+    GLCompatClientArrayState compatFogCoordArray{false, 1, GL_FLOAT};
+    GLCompatClientArrayState compatTexCoordArray{false, 4, GL_FLOAT};
+    std::array<GLCompatClientArrayState, 32> compatTexCoordArrays =
+        initialCompatTexCoordArrays();
     void* metalVertexDescriptor = nullptr;
     std::string vertexDescriptorHash;
     std::string vertexDescriptorError;

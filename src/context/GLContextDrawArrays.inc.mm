@@ -2084,7 +2084,11 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                             continue;
                         }
                         const LegacyArray& array = *entry.array;
+                        // An enabled array that was never given a pointer or a
+                        // buffer has no storage to read: the input keeps the
+                        // current value, as with the colour and unit 0 arrays.
                         if (array.enabled &&
+                            (array.pointer != nullptr || array.bufferName != 0) &&
                             appglLegacyClientArrayTypeConvertibleToFloat(array.type) &&
                             array.size >= 1 && array.size <= 4) {
                             // The array's storage, resolved as the record's
