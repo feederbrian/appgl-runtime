@@ -13942,17 +13942,23 @@ bool GLContext::linkProgram(GLuint program) {
             //     default) — runtime override via uniforms TBD if test
             //     exercises non-default tess levels
             //
-            // User-varying passthrough is NOT synthesized in this minimal
-            // version. Tests that depend on per-CP user data (e.g.
-            // max_patch_vertices Case 2's `for (i; i<gl_PatchVerticesIn;
-            // i++) result_iv += inVertex[i].iv`) will still fail because
-            // synthesized TCS doesn't copy user varyings from VS outputs.
-            // Future iteration (post-CKPT29 follow-up) extends synthesis
-            // to walk TES SPIR-V Inputs and emit matching TCS Outputs.
+            // GL 4.6 core section 11.2.3.1: without a control shader the
+            // evaluation shader's per-vertex inputs are the vertex shader's
+            // outputs. When the two interfaces pair one to one in the forms
+            // synthesizeForwardingTessControlSource writes, the synthesized
+            // control shader copies each of them through, so the records the
+            // control kernel reads and writes carry them; otherwise, and when
+            // that source does not compile, it forwards gl_Position alone.
             std::vector<std::uint32_t> synthTcsSpirv;
             std::string synthTcsSource;
             if (tessEvalShader != nullptr && tessControlShader == nullptr &&
                 !tessEvalShader->spirv.empty()) {
+                std::string forwardingReason;
+                const std::string forwardingSource =
+                    appgl::synthesizeForwardingTessControlSource(
+                        vsSpirvData, vsSpirvWords,
+                        tessEvalShader->spirv.data(), tessEvalShader->spirv.size(),
+                        &forwardingReason);
                 synthTcsSource =
                     "#version 410 core\n"
                     "#extension GL_EXT_tessellation_shader : enable\n"
@@ -13970,8 +13976,31 @@ bool GLContext::linkProgram(GLuint program) {
                     "    }\n"
                     "}\n";
                 std::string compileLog;
-                synthTcsSpirv = translator.compileGLSL(
-                    synthTcsSource, GL_TESS_CONTROL_SHADER, 410, &compileLog);
+                if (!forwardingSource.empty()) {
+                    std::vector<std::uint32_t> forwardingSpirv = translator.compileGLSL(
+                        forwardingSource, GL_TESS_CONTROL_SHADER, 410, &compileLog);
+                    if (!forwardingSpirv.empty()) {
+                        synthTcsSource = forwardingSource;
+                        synthTcsSpirv = std::move(forwardingSpirv);
+                    } else {
+                        forwardingReason = "the forwarding source did not compile";
+                    }
+                }
+                if (synthTcsSpirv.empty()) {
+                    synthTcsSpirv = translator.compileGLSL(
+                        synthTcsSource, GL_TESS_CONTROL_SHADER, 410, &compileLog);
+                }
+                if (std::getenv("APPGL_TRACE_TESS") != nullptr) {
+                    std::fprintf(stderr,
+                        "[APPGL] synthesized control shader program=%u: %s%s\n",
+                        program,
+                        synthTcsSource == forwardingSource && !forwardingSource.empty()
+                            ? "forwards the vertex outputs"
+                            : "forwards gl_Position only: ",
+                        synthTcsSource == forwardingSource && !forwardingSource.empty()
+                            ? ""
+                            : forwardingReason.c_str());
+                }
                 if (!synthTcsSpirv.empty()) {
                     synthTcsShader.stage = GL_TESS_CONTROL_SHADER;
                     synthTcsShader.source = synthTcsSource;

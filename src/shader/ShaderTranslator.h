@@ -335,6 +335,17 @@ struct TessellationModes {
 // Extract tessellation execution modes from compiled SPIR-V for a TCS or TES stage.
 TessellationModes extractTessellationModes(const std::uint32_t* spirv, std::size_t wordCount);
 
+// The source of a pass-through tessellation control shader for a program with
+// an evaluation shader and no control shader, which copies each vertex shader
+// output to the evaluation shader's per-vertex input it pairs with (GL 4.6
+// core sections 11.2.3.1 and 7.4.1). Empty, with the reason in *reason, when
+// the two interfaces are outside the forms it writes: 32-bit scalars, vectors
+// and matrices, arrays of them and blocks of them, paired one to one by name,
+// with the default per-vertex block and no component qualifier.
+std::string synthesizeForwardingTessControlSource(const std::uint32_t* vsSpirv, std::size_t vsWords,
+                                                  const std::uint32_t* tesSpirv, std::size_t tesWords,
+                                                  std::string* reason);
+
 // The locations a stage's module places its user outputs (or inputs) at: every
 // location a variable decorated with a Location occupies, and every location a
 // block member decorated with one occupies (a block placed by its members). A

@@ -17174,6 +17174,389 @@ std::vector<std::uint32_t> spirvPlacedInterfaceLocations(const std::uint32_t* sp
     return placed;
 }
 
+namespace {
+
+// One user varying of the vertex shader's outputs or of the evaluation
+// shader's per-vertex inputs, as the forwarding control shader below needs
+// it: the GLSL type text of one vertex's value (the evaluation side's
+// per-vertex dimension removed), and the layout qualifiers to repeat.
+struct ForwardingVarying {
+    std::string name;       // the variable's name; a block's instance name
+    std::string blockName;  // a block's type name; empty for a variable
+    std::string members;    // a block's member declarations
+    std::string type;       // a variable's type, arrays included
+    bool hasLocation = false;
+    std::uint32_t location = 0;
+    bool lacksAnyLocation = false;  // neither the variable nor a member has one
+};
+
+// GLSL text of a scalar, vector or matrix of 32-bit float, int or uint;
+// empty for anything else (64-bit, boolean, 16-bit and opaque types are left
+// to the plain pass-through).
+std::string forwardingScalarVectorMatrix(const spirv_cross::SPIRType& type) {
+    if (type.width != 32 || type.vecsize < 1 || type.vecsize > 4 ||
+        type.columns < 1 || type.columns > 4) {
+        return std::string();
+    }
+    const char* scalar = nullptr;
+    const char* prefix = nullptr;
+    switch (type.basetype) {
+        case spirv_cross::SPIRType::Float: scalar = "float"; prefix = "vec"; break;
+        case spirv_cross::SPIRType::Int: scalar = "int"; prefix = "ivec"; break;
+        case spirv_cross::SPIRType::UInt: scalar = "uint"; prefix = "uvec"; break;
+        default: return std::string();
+    }
+    if (type.columns > 1) {
+        if (type.basetype != spirv_cross::SPIRType::Float || type.vecsize < 2) {
+            return std::string();
+        }
+        return type.columns == type.vecsize
+            ? "mat" + std::to_string(type.columns)
+            : "mat" + std::to_string(type.columns) + "x" + std::to_string(type.vecsize);
+    }
+    return type.vecsize == 1 ? std::string(scalar)
+                             : std::string(prefix) + std::to_string(type.vecsize);
+}
+
+// "T name[a][b]" for a scalar, vector or matrix type or an array of one with
+// literal sizes; `dropOutermost` removes the evaluation stage's per-vertex
+// dimension. False for any other type.
+bool forwardingDeclarator(const spirv_cross::Compiler& compiler, std::uint32_t typeId,
+                          bool dropOutermost, std::string& base, std::string& dims) {
+    const spirv_cross::SPIRType& type = compiler.get_type(typeId);
+    if (type.pointer || type.basetype == spirv_cross::SPIRType::Struct) {
+        return false;
+    }
+    std::size_t count = type.array.size();
+    if (dropOutermost) {
+        if (count == 0) {
+            return false;
+        }
+        --count;
+    }
+    dims.clear();
+    // SPIRV-Cross keeps the outermost dimension last; GLSL writes it first.
+    for (std::size_t i = count; i-- > 0;) {
+        if (i < type.array_size_literal.size() && !type.array_size_literal[i]) {
+            return false;
+        }
+        if (type.array[i] == 0) {
+            return false;
+        }
+        dims += "[" + std::to_string(type.array[i]) + "]";
+    }
+    base = forwardingScalarVectorMatrix(type);
+    return !base.empty();
+}
+
+// The per-vertex built-in block both kernels' records carry when it is
+// active: gl_Position, gl_PointSize and a one-element gl_ClipDistance, in that
+// order (the members the pass-through control shader's own blocks have).
+bool forwardingIsDefaultPerVertexBlock(const spirv_cross::Compiler& compiler,
+                                       const spirv_cross::SPIRType& block) {
+    static const spv::BuiltIn kMembers[] = {
+        spv::BuiltInPosition, spv::BuiltInPointSize, spv::BuiltInClipDistance};
+    if (block.member_types.size() != 3) {
+        return false;
+    }
+    for (std::uint32_t m = 0; m < 3; ++m) {
+        if (!compiler.has_member_decoration(block.self, m, spv::DecorationBuiltIn) ||
+            compiler.get_member_decoration(block.self, m, spv::DecorationBuiltIn) != kMembers[m]) {
+            return false;
+        }
+    }
+    const spirv_cross::SPIRType& clip = compiler.get_type(block.member_types[2]);
+    return clip.array.size() == 1 && clip.array[0] == 1;
+}
+
+bool forwardingIsBuiltIn(const spirv_cross::Compiler& compiler, std::uint32_t varId) {
+    if (compiler.has_decoration(varId, spv::DecorationBuiltIn)) {
+        return true;
+    }
+    const spirv_cross::SPIRType& type = compiler.get_type_from_variable(varId);
+    return type.basetype == spirv_cross::SPIRType::Struct && !type.member_types.empty() &&
+           compiler.has_member_decoration(type.self, 0, spv::DecorationBuiltIn);
+}
+
+// The user varyings of one side: the vertex shader's outputs, or the
+// evaluation shader's per-vertex inputs (`patch` inputs are not per vertex
+// and are left out). False when one of them is outside the forms written
+// here, or when the evaluation shader declares a per-vertex input its body
+// does not read (that layout is not paired by the control kernel's
+// consumption split).
+bool forwardingVaryings(const spirv_cross::Compiler& compiler, bool evaluationInputs,
+                        std::vector<ForwardingVarying>& out, bool& perVertexActive,
+                        std::string& why) {
+    perVertexActive = false;
+    const spv::StorageClass storage =
+        evaluationInputs ? spv::StorageClassInput : spv::StorageClassOutput;
+    const auto active = compiler.get_active_interface_variables();
+    const auto entryPoints = compiler.get_entry_points_and_stages();
+    if (entryPoints.size() != 1) {
+        why = "not one entry point";
+        return false;
+    }
+    const spirv_cross::SPIREntryPoint& entry =
+        compiler.get_entry_point(entryPoints.front().name, entryPoints.front().execution_model);
+    for (const spirv_cross::VariableID varId : entry.interface_variables) {
+        if (compiler.get_storage_class(varId) != storage) {
+            continue;
+        }
+        if (forwardingIsBuiltIn(compiler, varId)) {
+            if (active.count(varId) == 0) {
+                continue;
+            }
+            const spirv_cross::SPIRType& ptr = compiler.get_type_from_variable(varId);
+            const spirv_cross::SPIRType& data = compiler.get_type(ptr.parent_type);
+            const bool block = data.basetype == spirv_cross::SPIRType::Struct ||
+                               (!data.array.empty() &&
+                                compiler.get_type(data.parent_type).basetype ==
+                                    spirv_cross::SPIRType::Struct);
+            if (block) {
+                const spirv_cross::SPIRType& blockType =
+                    data.array.empty() ? data : compiler.get_type(data.parent_type);
+                if (!forwardingIsDefaultPerVertexBlock(compiler, blockType)) {
+                    why = "a per-vertex built-in block other than the default one";
+                    return false;
+                }
+                perVertexActive = true;
+            } else if (!evaluationInputs) {
+                // gl_Layer, gl_ViewportIndex and the like take a place in the
+                // vertex kernel's record that the control kernel would not.
+                why = "a vertex output built-in outside the per-vertex block";
+                return false;
+            }
+            continue;
+        }
+        if (compiler.has_decoration(varId, spv::DecorationPatch)) {
+            if (evaluationInputs) {
+                continue;
+            }
+            why = "a vertex output carries patch";
+            return false;
+        }
+        if (compiler.has_decoration(varId, spv::DecorationComponent)) {
+            why = "a component qualifier";
+            return false;
+        }
+        if (evaluationInputs && active.count(varId) == 0) {
+            why = "an evaluation input the body does not read";
+            return false;
+        }
+        ForwardingVarying v;
+        v.name = compiler.get_name(varId);
+        if (v.name.empty() || v.name.compare(0, 12, "appgl_tcs_in") == 0) {
+            why = "a nameless or reserved name";
+            return false;
+        }
+        v.hasLocation = compiler.has_decoration(varId, spv::DecorationLocation);
+        if (v.hasLocation) {
+            v.location = compiler.get_decoration(varId, spv::DecorationLocation);
+        }
+        // A variable's type is a pointer; its pointee is the data type.
+        const std::uint32_t typeId = compiler.get_type_from_variable(varId).parent_type;
+        const spirv_cross::SPIRType& varType = compiler.get_type(typeId);
+        const spirv_cross::SPIRType* blockType = &varType;
+        if (evaluationInputs) {
+            if (varType.array.empty()) {
+                why = "a per-vertex input that is not an array";
+                return false;
+            }
+            blockType = &compiler.get_type(varType.parent_type);
+        }
+        if (blockType->basetype == spirv_cross::SPIRType::Struct) {
+            if (!compiler.has_decoration(blockType->self, spv::DecorationBlock) ||
+                (evaluationInputs && blockType->array.size() + 1 != varType.array.size()) ||
+                (!evaluationInputs && !varType.array.empty())) {
+                why = "a structure or an array of blocks";
+                return false;
+            }
+            v.blockName = compiler.get_name(blockType->self);
+            if (v.blockName.empty()) {
+                why = "a nameless block";
+                return false;
+            }
+            bool anyMemberLocation = false;
+            for (std::uint32_t m = 0; m < blockType->member_types.size(); ++m) {
+                if (compiler.has_member_decoration(blockType->self, m, spv::DecorationComponent) ||
+                    compiler.has_member_decoration(blockType->self, m, spv::DecorationBuiltIn) ||
+                    compiler.has_member_decoration(blockType->self, m, spv::DecorationPatch)) {
+                    why = "a block member with a component, built-in or patch qualifier";
+                    return false;
+                }
+                std::string base, dims;
+                if (!forwardingDeclarator(compiler, blockType->member_types[m], false, base, dims)) {
+                    why = "a block member outside the forms written here";
+                    return false;
+                }
+                const std::string memberName = compiler.get_member_name(blockType->self, m);
+                if (memberName.empty()) {
+                    why = "a nameless block member";
+                    return false;
+                }
+                std::string qualifier;
+                if (compiler.has_member_decoration(blockType->self, m, spv::DecorationLocation)) {
+                    anyMemberLocation = true;
+                    qualifier = "layout(location = " +
+                        std::to_string(compiler.get_member_decoration(
+                            blockType->self, m, spv::DecorationLocation)) + ") ";
+                }
+                v.members += "    " + qualifier + base + " " + memberName + dims + ";\n";
+            }
+            v.lacksAnyLocation = !v.hasLocation && !anyMemberLocation;
+        } else {
+            std::string base, dims;
+            if (!forwardingDeclarator(compiler, typeId, evaluationInputs, base, dims)) {
+                why = "a varying outside the forms written here";
+                return false;
+            }
+            v.type = base + dims;
+            v.lacksAnyLocation = !v.hasLocation;
+        }
+        out.push_back(std::move(v));
+    }
+    return true;
+}
+
+}  // namespace
+
+std::string synthesizeForwardingTessControlSource(const std::uint32_t* vsSpirv, std::size_t vsWords,
+                                                  const std::uint32_t* tesSpirv, std::size_t tesWords,
+                                                  std::string* reason) {
+    std::string why;
+    std::string source;
+    try {
+        if (vsSpirv == nullptr || vsWords < 5 || tesSpirv == nullptr || tesWords < 5) {
+            why = "no module";
+        } else {
+            spirv_cross::Compiler vs(vsSpirv, vsWords);
+            spirv_cross::Compiler tes(tesSpirv, tesWords);
+            std::vector<ForwardingVarying> outputs;
+            std::vector<ForwardingVarying> inputs;
+            bool vsPerVertex = false;
+            bool tesPerVertex = false;
+            if (forwardingVaryings(vs, false, outputs, vsPerVertex, why) &&
+                forwardingVaryings(tes, true, inputs, tesPerVertex, why)) {
+                if (inputs.empty()) {
+                    why = "no per-vertex user input";
+                } else if (inputs.size() != outputs.size()) {
+                    why = "the vertex outputs and the evaluation inputs do not pair one to one";
+                }
+                // Every vertex output takes its place in the kernels' records by
+                // location; one placed by none is ordered only when it is alone.
+                for (const ForwardingVarying& o : outputs) {
+                    if (why.empty() && o.lacksAnyLocation && outputs.size() != 1) {
+                        why = "a vertex output without a location beside another";
+                    }
+                }
+                std::string declarations;
+                std::string copies;
+                std::vector<bool> used(outputs.size(), false);
+                for (std::size_t k = 0; why.empty() && k < inputs.size(); ++k) {
+                    const ForwardingVarying& in = inputs[k];
+                    // Section 7.4.1: a block pairs by its block name, a variable
+                    // by its name; the types must be the same.
+                    std::size_t match = outputs.size();
+                    for (std::size_t j = 0; j < outputs.size(); ++j) {
+                        const ForwardingVarying& o = outputs[j];
+                        const bool same = in.blockName.empty()
+                            ? (o.blockName.empty() && o.name == in.name)
+                            : (o.blockName == in.blockName);
+                        if (same) {
+                            match = j;
+                            break;
+                        }
+                    }
+                    if (match == outputs.size() || used[match]) {
+                        why = "an evaluation input without its vertex output";
+                        break;
+                    }
+                    const ForwardingVarying& o = outputs[match];
+                    if (o.type != in.type || o.members != in.members) {
+                        why = "a vertex output whose type differs from its evaluation input";
+                        break;
+                    }
+                    used[match] = true;
+                    const std::string from = "appgl_tcs_in" + std::to_string(k);
+                    auto layout = [](const ForwardingVarying& v) {
+                        return v.hasLocation
+                            ? "layout(location = " + std::to_string(v.location) + ") "
+                            : std::string();
+                    };
+                    if (in.blockName.empty()) {
+                        const std::size_t bracket = in.type.find('[');
+                        const std::string base = in.type.substr(0, bracket);
+                        const std::string dims =
+                            bracket == std::string::npos ? std::string() : in.type.substr(bracket);
+                        declarations += layout(o) + "in " + base + " " + from + "[]" + dims + ";\n";
+                        declarations += layout(in) + "out " + base + " " + in.name + "[]" + dims + ";\n";
+                        copies += "        " + in.name + "[gl_InvocationID] = " + from +
+                                  "[gl_InvocationID];\n";
+                    } else {
+                        declarations += layout(o) + "in " + in.blockName + " {\n" + o.members +
+                                        "} " + from + "[];\n";
+                        declarations += layout(in) + "out " + in.blockName + " {\n" + in.members +
+                                        "} " + in.name + "[];\n";
+                        std::size_t at = 0;
+                        while (at < in.members.size()) {
+                            const std::size_t end = in.members.find(";\n", at);
+                            std::string line = in.members.substr(at, end - at);
+                            const std::size_t bracket = line.find('[');
+                            line = line.substr(0, bracket);
+                            const std::string member = line.substr(line.rfind(' ') + 1);
+                            copies += "        " + in.name + "[gl_InvocationID]." + member + " = " +
+                                      from + "[gl_InvocationID]." + member + ";\n";
+                            at = end + 2;
+                        }
+                    }
+                }
+                if (why.empty()) {
+                    // Each kernel record holds the per-vertex built-ins exactly
+                    // when its stage uses them: read gl_in only when the vertex
+                    // shader writes the block, write gl_out only when the
+                    // evaluation shader reads it. Section 11.2.3.1 leaves an
+                    // input no earlier stage writes undefined.
+                    std::string position;
+                    if (vsPerVertex && tesPerVertex) {
+                        position = "        gl_out[gl_InvocationID].gl_Position = "
+                                   "gl_in[gl_InvocationID].gl_Position;\n";
+                    } else if (vsPerVertex) {
+                        position = "        vec4 appgl_tcs_position = "
+                                   "gl_in[gl_InvocationID].gl_Position;\n";
+                    } else if (tesPerVertex) {
+                        position = "        gl_out[gl_InvocationID].gl_Position = vec4(0.0);\n";
+                    }
+                    source =
+                        "#version 450 core\n"
+                        "layout (vertices = 32) out;\n" +
+                        declarations +
+                        "void main() {\n"
+                        "    if (gl_InvocationID < gl_PatchVerticesIn) {\n" +
+                        position +
+                        copies +
+                        "    }\n"
+                        "    if (gl_InvocationID == 0) {\n"
+                        "        gl_TessLevelOuter[0] = 1.0;\n"
+                        "        gl_TessLevelOuter[1] = 1.0;\n"
+                        "        gl_TessLevelOuter[2] = 1.0;\n"
+                        "        gl_TessLevelOuter[3] = 1.0;\n"
+                        "        gl_TessLevelInner[0] = 1.0;\n"
+                        "        gl_TessLevelInner[1] = 1.0;\n"
+                        "    }\n"
+                        "}\n";
+                }
+            }
+        }
+    } catch (const std::exception& e) {
+        why = std::string("module not parsed: ") + e.what();
+        source.clear();
+    }
+    if (reason != nullptr) {
+        *reason = source.empty() ? why : std::string();
+    }
+    return source;
+}
+
 TessellationModes extractTessellationModes(const std::uint32_t* spirv, std::size_t wordCount) {
     TessellationModes modes;
     if (!spirv || wordCount < 5) return modes;
@@ -17788,6 +18171,15 @@ ClipCullDistanceCounts ShaderTranslator::reflectClipCullDistances(
     const std::uint32_t*, std::size_t) const
 {
     return {};
+}
+
+std::string synthesizeForwardingTessControlSource(const std::uint32_t*, std::size_t,
+                                                  const std::uint32_t*, std::size_t,
+                                                  std::string* reason) {
+    if (reason != nullptr) {
+        *reason = "no shader compiler";
+    }
+    return std::string();
 }
 
 TessellationModes extractTessellationModes(const std::uint32_t*, std::size_t) {
