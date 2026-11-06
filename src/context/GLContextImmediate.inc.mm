@@ -11517,6 +11517,39 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         !resolveArraySource(texCoordArray1, "glTexCoordPointer", texCoordBase1, texCoordAvailableBytes1)) {
         return false;
     }
+    // GL 4.6 compatibility section 12.2.1.1 lights each vertex with its
+    // normal: the normal array's element while that array is enabled
+    // (integer normals normalized, table 10.4), the current normal
+    // otherwise. The array is read only while lighting is enabled, so an
+    // array an unlit draw leaves enabled is never dereferenced; an
+    // element that cannot be read leaves the current normal.
+    const bool clientArrayLit = impl_->state->isEnabled(GL_LIGHTING);
+    const auto& normalArray = impl_->legacyNormalArray;
+    const std::uint8_t* normalBase = nullptr;
+    std::size_t normalAvailableBytes = 0;
+    if (clientArrayLit && normalArray.enabled &&
+        appglLegacyClientArrayTypeConvertibleToFloat(normalArray.type)) {
+        if (normalArray.bufferName != 0) {
+            GLBufferObject* buffer =
+                impl_->objects->buffers().get(normalArray.bufferName);
+            const std::uintptr_t offset =
+                reinterpret_cast<std::uintptr_t>(normalArray.pointer);
+            if (buffer != nullptr && !buffer->shadowBytes.empty() &&
+                offset <= buffer->shadowBytes.size()) {
+                normalBase = impl_->bufferBytesForCpuRead(*buffer) +
+                    static_cast<std::size_t>(offset);
+                normalAvailableBytes = buffer->shadowBytes.size() -
+                    static_cast<std::size_t>(offset);
+            }
+        } else if (normalArray.pointer != nullptr) {
+            normalBase = static_cast<const std::uint8_t*>(normalArray.pointer);
+            normalAvailableBytes = static_cast<std::size_t>(-1);
+        }
+    }
+    const std::size_t normalStride = normalArray.stride > 0
+        ? static_cast<std::size_t>(normalArray.stride)
+        : appglLegacyClientArrayElementSize(normalArray.type, 3);
+    std::vector<std::array<float, 3>> sourceNormals;
 
     auto indexAt = [&](GLsizei i, GLuint& out) -> bool {
         if (indexType == 0) {
@@ -11671,6 +11704,24 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         v.texcoord1[2] = texcoord1[2];
         v.texcoord1[3] = texcoord1[3];
         source.push_back(v);
+        if (clientArrayLit) {
+            const float currentNormal[4] = {
+                impl_->lighting.currentNormal[0],
+                impl_->lighting.currentNormal[1],
+                impl_->lighting.currentNormal[2],
+                0.0f,
+            };
+            float normal[4] = {currentNormal[0], currentNormal[1],
+                               currentNormal[2], 0.0f};
+            if (normalBase != nullptr &&
+                !appglLegacyClientArrayReadFloatVector(
+                    normalBase, normalAvailableBytes, srcIndex, normalStride,
+                    3, normalArray.type, /*normalizeIntegral=*/true,
+                    currentNormal, normal)) {
+                std::memcpy(normal, currentNormal, sizeof(normal));
+            }
+            sourceNormals.push_back({normal[0], normal[1], normal[2]});
+        }
         std::uint8_t edgeFlag = 1u;
         if (edgeFlagArrayUsable) {
             const std::size_t edgeFlagOffset =
@@ -11862,6 +11913,52 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         return false;
     }
 
+    // GL 4.6 compatibility section 12.2.1.1: with lighting enabled a
+    // vertex's colour is the colour lighting computes for it in eye
+    // coordinates, from the front material and its normal n. Under
+    // two-sided lighting the back colour is computed as well, from the
+    // back material and -n: a polygon facing away takes its vertices'
+    // back colours, points and lines the front colours. Each vertex is
+    // lit once, before the primitives are assembled, so flat shading
+    // copies the provoking vertex's colour (section 13.6).
+    std::vector<Impl::ImmediateModeVertex> sourceBack;
+    if (clientArrayLit && sourceNormals.size() == source.size()) {
+        const Impl::FixedFunctionLightingFrame lightingFrame =
+            impl_->fixedFunctionLightingFrame();
+        if (impl_->lighting.twoSide) {
+            sourceBack = source;
+        }
+        for (std::size_t i = 0; i < source.size(); ++i) {
+            const std::array<float, 3> eyeNormal =
+                impl_->fixedFunctionEyeNormal(lightingFrame,
+                                              sourceNormals[i].data());
+            float out[4] = {};
+            if (!sourceBack.empty()) {
+                Impl::FixedFunctionMaterial back = impl_->material.back;
+                impl_->applyFixedFunctionColorMaterial(back, true,
+                                                       source[i].color);
+                const std::array<float, 3> backNormal = {
+                    -eyeNormal[0], -eyeNormal[1], -eyeNormal[2]};
+                impl_->fixedFunctionLightVertex(lightingFrame,
+                                                source[i].position,
+                                                backNormal, back, out);
+                for (int c = 0; c < 4; ++c) {
+                    sourceBack[i].color[c] = std::clamp(out[c], 0.0f, 1.0f);
+                }
+            }
+            Impl::FixedFunctionMaterial front = impl_->material.front;
+            impl_->applyFixedFunctionColorMaterial(front, false,
+                                                   source[i].color);
+            impl_->fixedFunctionLightVertex(lightingFrame, source[i].position,
+                                            eyeNormal, front, out);
+            for (int c = 0; c < 4; ++c) {
+                source[i].color[c] = std::clamp(out[c], 0.0f, 1.0f);
+            }
+        }
+    }
+    auto backVertexAt = [&](std::size_t index) -> const Impl::ImmediateModeVertex* {
+        return sourceBack.empty() ? nullptr : &sourceBack[index];
+    };
     auto& fillVertices = impl_->legacyClientArrayVertices;
     fillVertices.clear();
     std::vector<Impl::ImmediateModeVertex> lineVertices;
@@ -11962,22 +12059,33 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         const std::size_t index = baseIndex + i;
         return index >= sourceEdgeFlags.size() || sourceEdgeFlags[index] != 0;
     };
-    auto appendPolygon = [&](const Impl::ImmediateModeVertex* verts,
+    auto appendPolygon = [&](const Impl::ImmediateModeVertex* frontVerts,
                              std::size_t n,
-                             const Impl::ImmediateModeVertex& provoking,
-                             std::size_t baseIndex = kNoEdgeFlags) {
+                             const Impl::ImmediateModeVertex& frontProvoking,
+                             std::size_t baseIndex = kNoEdgeFlags,
+                             const Impl::ImmediateModeVertex* backVerts = nullptr,
+                             const Impl::ImmediateModeVertex* backProvoking = nullptr) {
         if (n < 3) {
             return;
         }
-        const bool frontFacing = polygonIsFrontFacing(verts, n);
+        const bool frontFacing = polygonIsFrontFacing(frontVerts, n);
         if (polygonFaceCulled(frontFacing)) {
             return;
         }
+        // GL 4.6 compatibility section 12.2.1.1: a polygon facing away
+        // takes the back colours two-sided lighting computed for its
+        // vertices (`backVerts`: the same vertices with those colours).
+        const bool takeBackColors = !frontFacing && backVerts != nullptr;
+        const Impl::ImmediateModeVertex* verts =
+            takeBackColors ? backVerts : frontVerts;
+        const Impl::ImmediateModeVertex& provoking =
+            takeBackColors && backProvoking != nullptr ? *backProvoking
+                                                       : frontProvoking;
         const GLenum polygonMode = frontFacing
             ? raster.polygonModeFront
             : raster.polygonModeBack;
         auto withFacingColor = [&](Impl::ImmediateModeVertex v) {
-            if (synthesizeFacingColors) {
+            if (synthesizeFacingColors && !clientArrayLit) {
                 const bool frontColor = frontFacing;
                 v.color[0] = frontColor ? 1.0f : 0.0f;
                 v.color[1] = frontColor ? 0.0f : 1.0f;
@@ -12025,7 +12133,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         }
     };
     auto withNonPolygonFacingColor = [&](Impl::ImmediateModeVertex v) {
-        if (synthesizeFacingColors) {
+        if (synthesizeFacingColors && !clientArrayLit) {
             v.color[0] = 1.0f;
             v.color[1] = 0.0f;
             v.color[2] = 0.0f;
@@ -12075,7 +12183,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             break;
         case GL_TRIANGLES:
             for (std::size_t i = 0; i + 2 < source.size(); i += 3) {
-                appendPolygon(&source[i], 3, source[pv(i, i + 2)], i);
+                appendPolygon(&source[i], 3, source[pv(i, i + 2)], i,
+                              backVertexAt(i), backVertexAt(pv(i, i + 2)));
             }
             break;
         case GL_TRIANGLE_STRIP:
@@ -12095,7 +12204,15 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                         source[swapped ? i : i + 1],
                         source[i + 2]
                     };
-                    appendPolygon(tri, 3, source[pv(i, i + 2)]);
+                    Impl::ImmediateModeVertex triBack[3] = {tri[0], tri[1], tri[2]};
+                    if (!sourceBack.empty()) {
+                        triBack[0] = sourceBack[swapped ? i + 1 : i];
+                        triBack[1] = sourceBack[swapped ? i : i + 1];
+                        triBack[2] = sourceBack[i + 2];
+                    }
+                    appendPolygon(tri, 3, source[pv(i, i + 2)], kNoEdgeFlags,
+                                  sourceBack.empty() ? nullptr : triBack,
+                                  backVertexAt(pv(i, i + 2)));
                 }
             }
             break;
@@ -12105,13 +12222,22 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                     const Impl::ImmediateModeVertex tri[3] = {
                         source[0], source[i], source[i + 1]
                     };
-                    appendPolygon(tri, 3, source[pv(i, i + 1)]);
+                    Impl::ImmediateModeVertex triBack[3] = {tri[0], tri[1], tri[2]};
+                    if (!sourceBack.empty()) {
+                        triBack[0] = sourceBack[0];
+                        triBack[1] = sourceBack[i];
+                        triBack[2] = sourceBack[i + 1];
+                    }
+                    appendPolygon(tri, 3, source[pv(i, i + 1)], kNoEdgeFlags,
+                                  sourceBack.empty() ? nullptr : triBack,
+                                  backVertexAt(pv(i, i + 1)));
                 }
             }
             break;
         case GL_QUADS:
             for (std::size_t i = 0; i + 3 < source.size(); i += 4) {
-                appendPolygon(&source[i], 4, source[pvq(i, i + 3)], i);
+                appendPolygon(&source[i], 4, source[pvq(i, i + 3)], i,
+                              backVertexAt(i), backVertexAt(pvq(i, i + 3)));
             }
             break;
         case GL_QUAD_STRIP:
@@ -12121,13 +12247,23 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                         source[i + 0], source[i + 1],
                         source[i + 3], source[i + 2]
                     };
-                    appendPolygon(quad, 4, source[pvq(i, i + 3)]);
+                    Impl::ImmediateModeVertex quadBack[4] = {quad[0], quad[1], quad[2], quad[3]};
+                    if (!sourceBack.empty()) {
+                        quadBack[0] = sourceBack[i + 0];
+                        quadBack[1] = sourceBack[i + 1];
+                        quadBack[2] = sourceBack[i + 3];
+                        quadBack[3] = sourceBack[i + 2];
+                    }
+                    appendPolygon(quad, 4, source[pvq(i, i + 3)], kNoEdgeFlags,
+                                  sourceBack.empty() ? nullptr : quadBack,
+                                  backVertexAt(pvq(i, i + 3)));
                 }
             }
             break;
         case GL_POLYGON:
             if (source.size() >= 3) {
-                appendPolygon(source.data(), source.size(), source[0], 0);
+                appendPolygon(source.data(), source.size(), source[0], 0,
+                              backVertexAt(0), backVertexAt(0));
             }
             break;
         default:
@@ -12152,7 +12288,6 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     const bool fixedFunctionClampFogBlend = impl_->fragmentColorClampActive();
     const bool needsCompatClientArrayState =
         fixedFunctionClampVertexColor ||
-        impl_->state->isEnabled(GL_LIGHTING) ||
         impl_->state->isEnabled(GL_FOG) ||
         impl_->state->isEnabled(GL_TEXTURE_GEN_S) ||
         impl_->state->isEnabled(GL_TEXTURE_GEN_T);
@@ -12182,63 +12317,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 applyTexGenCoord(unit, GL_TEXTURE_GEN_S, 0);
                 applyTexGenCoord(unit, GL_TEXTURE_GEN_T, 1);
             }
-            if (impl_->state->isEnabled(GL_LIGHTING)) {
-                auto material = impl_->material.front;
-                if (impl_->state->isEnabled(GL_COLOR_MATERIAL)) {
-                    const GLenum mode = impl_->material.colorMaterialMode;
-                    const auto writeVertexColor = [&](float* dst) {
-                        dst[0] = v.color[0];
-                        dst[1] = v.color[1];
-                        dst[2] = v.color[2];
-                        dst[3] = v.color[3];
-                    };
-                    switch (mode) {
-                        case GL_AMBIENT:
-                            writeVertexColor(material.ambient);
-                            break;
-                        case GL_DIFFUSE:
-                            writeVertexColor(material.diffuse);
-                            break;
-                        case GL_SPECULAR:
-                            writeVertexColor(material.specular);
-                            break;
-                        case GL_EMISSION:
-                            writeVertexColor(material.emission);
-                            break;
-                        case GL_AMBIENT_AND_DIFFUSE:
-                            writeVertexColor(material.ambient);
-                            writeVertexColor(material.diffuse);
-                            break;
-                        default:
-                            break;
-                    }
-                }
-                float out[4] = {
-                    material.emission[0],
-                    material.emission[1],
-                    material.emission[2],
-                    material.diffuse[3],
-                };
-                for (int c = 0; c < 3; ++c) {
-                    out[c] += material.ambient[c] *
-                        impl_->lighting.modelAmbient[c];
-                }
-                for (std::size_t i = 0; i < impl_->lighting.lights.size(); ++i) {
-                    if (!impl_->state->isEnabled(GL_LIGHT0 + static_cast<GLenum>(i))) {
-                        continue;
-                    }
-                    const auto& light = impl_->lighting.lights[i];
-                    for (int c = 0; c < 3; ++c) {
-                        out[c] += material.ambient[c] * light.ambient[c];
-                        out[c] += material.diffuse[c] * light.diffuse[c];
-                        out[c] += material.specular[c] * light.specular[c];
-                    }
-                }
-                out[3] = material.diffuse[3];
-                for (int c = 0; c < 4; ++c) {
-                    v.color[c] = std::clamp(out[c], 0.0f, 1.0f);
-                }
-            }
+            // Lighting coloured each vertex before the primitives were
+            // assembled (section 12.2.1.1, above).
             // Section 13.1: the vertex colour clamp before fog.
             if (fixedFunctionClampVertexColor) {
                 impl_->applyVertexColorClamp(v.color);
@@ -13007,7 +13087,10 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         }
         const Impl::ImmediateModeVertex& colorVertex =
             !fillVertices.empty() ? fillVertices[0] : source[0];
-        if (colorArrayUsable) {
+        // Lighting gives each vertex its own colour (section 12.2.1.1),
+        // as a colour array does: this mirror paints one colour, so it
+        // paints a lit draw only when every vertex has the same.
+        if (colorArrayUsable || clientArrayLit) {
             const auto sameColor = [&](const Impl::ImmediateModeVertex& v) {
                 for (int c = 0; c < 4; ++c) {
                     if (std::fabs(v.color[c] - colorVertex.color[c]) > 1.0e-6f) {
