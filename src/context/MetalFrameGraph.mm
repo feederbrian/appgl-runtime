@@ -24749,6 +24749,18 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             if (samp1 != nil) {
                 [encoder setFragmentSamplerState:samp1 atIndex:1];
             }
+        } else if (pipelineState == immediateModeTextured2DPipelineState) {
+            // The 2D textured fragment functions declare texture unit 1's
+            // texture and sampler at slot 1 and read them only while unit
+            // 1 applies a texture. Metal's API validation refuses a draw
+            // whose function declares a sampler the encoder left unbound,
+            // so with unit 1 off slot 1 repeats slot 0's texture with the
+            // default sampler; the function does not read them.
+            [encoder setFragmentTexture:immediateTexture atIndex:1];
+            id<MTLSamplerState> unusedSampler = immediateModeDefaultSampler();
+            if (unusedSampler != nil) {
+                [encoder setFragmentSamplerState:unusedSampler atIndex:1];
+            }
         }
 
         [encoder drawPrimitives:primitive
