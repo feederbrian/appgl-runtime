@@ -36667,6 +36667,102 @@ fragment float4 appgl_bptc_readback_fs(
             }
         }
 
+        // APPGL_LOG_COLORBLIT=1 prints one line for every colour image a blit
+        // between framebuffer objects writes: the route that wrote it (the
+        // renderbuffer CPU copy, a Metal route, or the CPU staging) and the
+        // state the routes are chosen on. It changes nothing.
+        static const bool kLogColorBlit =
+            std::getenv("APPGL_LOG_COLORBLIT") != nullptr;
+        auto logColorBlitRoute =
+            [&](const char* route,
+                const GLFramebufferAttachment* srcAttachment,
+                const GLFramebufferAttachment& dstAttachment) {
+            if (!kLogColorBlit) {
+                return;
+            }
+            auto kindName =
+                [](const GLFramebufferAttachment* attachment) -> const char* {
+                if (attachment == nullptr) {
+                    return "default";
+                }
+                if (attachment->kind ==
+                    GLFramebufferAttachment::Kind::Renderbuffer) {
+                    return "renderbuffer";
+                }
+                if (attachment->kind ==
+                    GLFramebufferAttachment::Kind::Texture) {
+                    return "texture";
+                }
+                return "none";
+            };
+            MetalAttachmentBlitView srcView;
+            if (srcAttachment != nullptr) {
+                srcView = resolveMetalAttachmentBlitView(*srcAttachment);
+            }
+            const MetalAttachmentBlitView dstView =
+                resolveMetalAttachmentBlitView(dstAttachment);
+            const bool srcCpuCopy =
+                srcAttachment != nullptr &&
+                attachmentHasAuthoritativeColorShadow(*srcAttachment);
+            const bool dstCpuCopy =
+                attachmentHasAuthoritativeColorShadow(dstAttachment);
+            const bool exactFullImage =
+                srcView.texture != nil &&
+                isExactFullColorResolveRect(srcView, dstView.width,
+                                            dstView.height);
+            const GLBlendState& logBlend = state->blendState();
+            const bool fullColorMask =
+                logBlend.colorMask[0] != GL_FALSE &&
+                logBlend.colorMask[1] != GL_FALSE &&
+                logBlend.colorMask[2] != GL_FALSE &&
+                logBlend.colorMask[3] != GL_FALSE;
+            std::fprintf(stderr,
+                "[APPGL_COLORBLIT] route=%s src=%s:%u samples=%lu "
+                "format=%lu rows_flipped=%d cpu_copy=%d size=%dx%d "
+                "dst=%s:%u level=%lu slice=%lu samples=%lu format=%lu "
+                "rows_flipped=%d cpu_copy=%d size=%dx%d "
+                "src_rect=%d,%d,%dx%d dst_rect=%d,%d,%dx%d "
+                "window=%d,%d,%dx%d forward=%d,%d exact_full=%d "
+                "lower_left=%d framebuffer_srgb=%d color_mask_full=%d\n",
+                route,
+                kindName(srcAttachment),
+                srcAttachment != nullptr ? srcAttachment->object : 0u,
+                srcView.texture != nil
+                    ? static_cast<unsigned long>(srcView.texture.sampleCount)
+                    : 0ul,
+                srcView.texture != nil
+                    ? static_cast<unsigned long>(srcView.texture.pixelFormat)
+                    : 0ul,
+                srcView.yFlip ? 1 : 0, srcCpuCopy ? 1 : 0,
+                static_cast<int>(srcView.width),
+                static_cast<int>(srcView.height),
+                kindName(&dstAttachment), dstAttachment.object,
+                static_cast<unsigned long>(dstView.level),
+                static_cast<unsigned long>(dstView.slice),
+                dstView.texture != nil
+                    ? static_cast<unsigned long>(dstView.texture.sampleCount)
+                    : 0ul,
+                dstView.texture != nil
+                    ? static_cast<unsigned long>(dstView.texture.pixelFormat)
+                    : 0ul,
+                dstView.yFlip ? 1 : 0, dstCpuCopy ? 1 : 0,
+                static_cast<int>(dstView.width),
+                static_cast<int>(dstView.height),
+                static_cast<int>(srcX), static_cast<int>(srcY),
+                static_cast<int>(copyWidth), static_cast<int>(copyHeight),
+                static_cast<int>(dstX), static_cast<int>(dstY),
+                static_cast<int>(dstWidth), static_cast<int>(dstHeight),
+                static_cast<int>(writeWindow.x),
+                static_cast<int>(writeWindow.y),
+                static_cast<int>(writeWindow.width),
+                static_cast<int>(writeWindow.height),
+                blitForwardX ? 1 : 0, blitForwardY ? 1 : 0,
+                exactFullImage ? 1 : 0,
+                state->clipOrigin() != GL_UPPER_LEFT ? 1 : 0,
+                state->isEnabled(GL_FRAMEBUFFER_SRGB) ? 1 : 0,
+                fullColorMask ? 1 : 0);
+            std::fflush(stderr);
+        };
         if ((mask & GL_COLOR_BUFFER_BIT) != 0) {
             const GLFramebufferAttachment* srcAttachment =
                 readDefaultFramebuffer ? nullptr
@@ -36782,6 +36878,8 @@ fragment float4 appgl_bptc_readback_fs(
                             continue;
                         }
                         sawColorDestination = true;
+                        logColorBlitRoute("considered", srcAttachment,
+                                          *dstAttachment);
                         // Both bit-exact fast paths below copy the stored
                         // bytes verbatim, so neither can carry the sRGB
                         // decode/encode this pair needs. Force the staged
@@ -36794,6 +36892,8 @@ fragment float4 appgl_bptc_readback_fs(
                         }
                         if (tryRenderbufferNativeShadowColorBlit(
                                 *srcAttachment, *dstAttachment)) {
+                            logColorBlitRoute("renderbuffer-copy",
+                                              srcAttachment, *dstAttachment);
                             continue;
                         }
                         if (!tryMetalFullColorResolveBlit(
@@ -36801,6 +36901,8 @@ fragment float4 appgl_bptc_readback_fs(
                             allColorDestinationsResolved = false;
                             break;
                         }
+                        logColorBlitRoute("metal", srcAttachment,
+                                          *dstAttachment);
                     }
                     metalResolvedColor =
                         sawColorDestination && allColorDestinationsResolved;
@@ -36895,6 +36997,8 @@ fragment float4 appgl_bptc_readback_fs(
                             writeWindow.width,
                             writeWindow.height,
                             encodedColor);
+                        logColorBlitRoute("staging", srcAttachment,
+                                          *dstAttachment);
                         if (!writeColorAttachmentPixels(*dstAttachment,
                                                         writeWindow.x, writeWindow.y,
                                                         writeWindow.width,
