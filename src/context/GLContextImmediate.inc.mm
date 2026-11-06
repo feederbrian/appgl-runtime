@@ -9305,6 +9305,7 @@ void GLContext::endImmediate() {
             info.stencilBackWriteMask = stencil.back.writeMask;
         }
         maskMissingFboDepthStencilAttachmentsForDraw(*impl_, info);
+        info.frontFace = impl_->state->rasterState().frontFace;
         info.polygonOffsetEnabled = polygonOffsetEnabledForBatch;
         info.polygonOffsetFactor = rasterStateForPolygonMode.polygonOffsetFactor;
         info.polygonOffsetUnits = rasterStateForPolygonMode.polygonOffsetUnits;
@@ -12299,6 +12300,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             info.stencilBackWriteMask = stencil.back.writeMask;
         }
         maskMissingFboDepthStencilAttachmentsForDraw(*impl_, info);
+        info.frontFace = impl_->state->rasterState().frontFace;
         info.polygonOffsetEnabled =
             (batchMode == GL_TRIANGLES &&
              impl_->state->isEnabled(GL_POLYGON_OFFSET_FILL)) ||

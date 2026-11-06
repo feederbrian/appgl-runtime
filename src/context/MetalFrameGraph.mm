@@ -24410,7 +24410,12 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                              blue:info.blend.color[2]
                             alpha:info.blend.color[3]];
         [encoder setCullMode:MTLCullModeNone];
-        [encoder setFrontFacingWinding:MTLWindingCounterClockwise];
+        // A polygon's facing selects the front or the back stencil state
+        // (GL 4.6 section 17.3.3); with glFrontFace(GL_CW) a clockwise
+        // polygon is front-facing (section 14.6.1).
+        [encoder setFrontFacingWinding:info.frontFace == GL_CW
+                                           ? MTLWindingClockwise
+                                           : MTLWindingCounterClockwise];
         [encoder setTriangleFillMode:MTLTriangleFillModeFill];
         if (passDepthStencil != nil) {
             MetalDrawInfo depthInfo;

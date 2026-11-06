@@ -1033,6 +1033,9 @@ struct ImmediateDrawInfo {
     GLdouble depthRangeFar = 1.0;
     GLenum clipOrigin = GL_LOWER_LEFT;
     GLenum clipDepthMode = GL_NEGATIVE_ONE_TO_ONE;
+    // GL's FRONT_FACE (glFrontFace): with culling done on the CPU, Metal's
+    // facing selects the front or back stencil state of a polygon.
+    GLenum frontFace = GL_CCW;
     bool depthTestEnabled = false;
     GLenum depthFunc = GL_LESS;
     bool depthWriteMask = true;
