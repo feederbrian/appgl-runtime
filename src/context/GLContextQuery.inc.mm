@@ -2936,6 +2936,17 @@ bool GLContext::getQueryBufferObjectui64v(GLuint id, GLuint buffer, GLenum pname
 
 #elif defined(APPGL_GLCONTEXT_QUERY_CONDITIONAL_RENDER)
 bool GLContext::beginConditionalRender(GLuint id, GLenum mode) {
+    // BeginConditionalRender and EndConditionalRender are placed in a
+    // display list under construction (the compatibility profile's section
+    // 21.4.1 does not name them among the commands a list executes at
+    // once): the condition is read from the query when the list is
+    // executed, and it discards the rendering commands the list replays
+    // until the end of the conditional render.
+    if (recordDisplayListCallback([id, mode](GLContext& replayContext) {
+            (void)replayContext.beginConditionalRender(id, mode);
+        })) {
+        return true;
+    }
     if (impl_->conditionalRenderMode != 0) {
         // Already active — GL 4.6 §2.3.3 requires INVALID_OPERATION.
         pushError(GL_INVALID_OPERATION);
@@ -2996,6 +3007,11 @@ bool GLContext::beginConditionalRender(GLuint id, GLenum mode) {
 }
 
 void GLContext::endConditionalRender() {
+    if (recordDisplayListCallback([](GLContext& replayContext) {
+            replayContext.endConditionalRender();
+        })) {
+        return;
+    }
     if (impl_->conditionalRenderMode == 0) {
         pushError(GL_INVALID_OPERATION);
         return;

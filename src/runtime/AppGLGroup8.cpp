@@ -3802,6 +3802,17 @@ static void APIENTRY glBeginQuery(GLenum target, GLuint id) {
     if (context == nullptr) {
         return;
     }
+    // The query commands other than GenQueries, DeleteQueries and the Get
+    // and Is queries are placed in a display list under construction (the
+    // compatibility profile's section 21.4.1). A scope compiled into a list
+    // begins and ends when the list is executed, around the draws the list
+    // replays. The replay runs this entry point again, and a command run by
+    // a replay is not recorded a second time.
+    if (context->recordDisplayListCallback([target, id](GLContext&) {
+            glBeginQuery(target, id);
+        })) {
+        return;
+    }
     const bool supportedTarget = isMeshShaderQueryTarget(target)
         ? context->capabilities().meshShaderStagesAvailable()
         : isSupportedQueryTarget(target);
@@ -3877,6 +3888,12 @@ static void APIENTRY glBeginQuery(GLenum target, GLuint id) {
 static void APIENTRY glEndQuery(GLenum target) {
     auto* context = currentContextOrNull();
     if (context == nullptr) {
+        return;
+    }
+    // Placed in a display list under construction, as BeginQuery is.
+    if (context->recordDisplayListCallback([target](GLContext&) {
+            glEndQuery(target);
+        })) {
         return;
     }
     // GL 4.6 §4.2.1: INVALID_OPERATION if no query is active on
@@ -4197,6 +4214,13 @@ static void APIENTRY glGetQueryObjectui64v(GLuint id, GLenum pname, GLuint64* pa
 static void APIENTRY glQueryCounter(GLuint id, GLenum target) {
     auto* context = currentContextOrNull();
     if (context == nullptr) {
+        return;
+    }
+    // Placed in a display list under construction, as BeginQuery is: the
+    // time is taken when the list is executed.
+    if (context->recordDisplayListCallback([id, target](GLContext&) {
+            glQueryCounter(id, target);
+        })) {
         return;
     }
     if (target != GL_TIMESTAMP) {

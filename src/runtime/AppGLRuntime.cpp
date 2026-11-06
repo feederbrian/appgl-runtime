@@ -9695,6 +9695,14 @@ static bool queryTargetMaxIndex(GLenum target, GLuint& outMax) {
 void APIENTRY glBeginQueryIndexed(GLenum target, GLuint index, GLuint id) {
     auto* context = requireCurrentContext("glBeginQueryIndexed");
     if (context == nullptr) return;
+    // Placed in a display list under construction (the compatibility
+    // profile's section 21.4.1 does not name it among the commands a list
+    // executes at once). The replay runs this entry point again.
+    if (context->recordDisplayListCallback([target, index, id](GLContext&) {
+            glBeginQueryIndexed(target, index, id);
+        })) {
+        return;
+    }
     // EXT_mesh_shader 4.2.1: the three mesh query targets exist only while the
     // task and mesh stages are available (GL 4.6 section 4.2.2: INVALID_ENUM
     // for a target that is not a query object target).
@@ -9779,6 +9787,12 @@ void APIENTRY glBeginQueryIndexed(GLenum target, GLuint index, GLuint id) {
 void APIENTRY glEndQueryIndexed(GLenum target, GLuint index) {
     auto* context = requireCurrentContext("glEndQueryIndexed");
     if (context == nullptr) return;
+    // Placed in a display list under construction, as BeginQueryIndexed is.
+    if (context->recordDisplayListCallback([target, index](GLContext&) {
+            glEndQueryIndexed(target, index);
+        })) {
+        return;
+    }
     GLuint maxIdx = 1;
     if (queryTargetMaxIndex(target, maxIdx) && index >= maxIdx) {
         recordValidationError(context, "glEndQueryIndexed", GL_INVALID_VALUE,
