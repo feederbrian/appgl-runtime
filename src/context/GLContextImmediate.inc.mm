@@ -1200,6 +1200,17 @@ GLenum GLContext::shadeModel() const {
 }
 
 void GLContext::setRasterPosition(float x, float y, float z, float w) {
+    // GL 4.6 compatibility section 21.4: RasterPos is placed in the display
+    // list under construction (section 21.4.1 does not name it). In
+    // GL_COMPILE mode the current raster position does not change until
+    // the list is called; the replay transforms the position with the
+    // matrices and the viewport current then.
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying &&
+        recordDisplayListCallback([x, y, z, w](GLContext& replayContext) {
+            replayContext.setRasterPosition(x, y, z, w);
+        })) {
+        return;
+    }
     const Matrix4 mvp = impl_->matrixState.modelViewProjection();
     float clip[4] = {};
     for (int row = 0; row < 4; ++row) {
@@ -1258,6 +1269,13 @@ void GLContext::setRasterPosition(float x, float y, float z, float w) {
 }
 
 void GLContext::setWindowRasterPosition(GLfloat x, GLfloat y, GLfloat z) {
+    // Placed in a display list under construction, as RasterPos is.
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying &&
+        recordDisplayListCallback([x, y, z](GLContext& replayContext) {
+            replayContext.setWindowRasterPosition(x, y, z);
+        })) {
+        return;
+    }
     const GLfloat clampedZ = std::clamp(z, 0.0f, 1.0f);
     impl_->fixedFunctionRasterX = appglRasterIntegerCoordinate(x);
     impl_->fixedFunctionRasterY = appglRasterIntegerCoordinate(y);
