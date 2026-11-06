@@ -1438,14 +1438,33 @@ void GLContext::setLightFloatCompat(GLenum light, GLenum pname, const GLfloat* p
         case GL_SPECULAR:
             copy4(dst.specular);
             return;
-        case GL_POSITION:
-            copy4(dst.position);
+        case GL_POSITION: {
+            // GL 4.6 compatibility section 12.2.2: the current model-view
+            // matrix is applied to the position when it is specified, and
+            // the transformed value is the one lighting uses (lighting is
+            // computed in eye coordinates, section 12.2.1.1).
+            const Matrix4 modelView = impl_->matrixState.modelView();
+            for (int row = 0; row < 4; ++row) {
+                dst.position[row] = modelView.m[row] * params[0] +
+                                    modelView.m[4 + row] * params[1] +
+                                    modelView.m[8 + row] * params[2] +
+                                    modelView.m[12 + row] * params[3];
+            }
             return;
-        case GL_SPOT_DIRECTION:
-            dst.spotDirection[0] = params[0];
-            dst.spotDirection[1] = params[1];
-            dst.spotDirection[2] = params[2];
+        }
+        case GL_SPOT_DIRECTION: {
+            // Section 12.2.2: the spotlight direction is transformed when
+            // it is specified, by the upper leftmost 3x3 of the current
+            // model-view matrix.
+            const Matrix4 modelView = impl_->matrixState.modelView();
+            for (int row = 0; row < 3; ++row) {
+                dst.spotDirection[row] =
+                    modelView.m[row] * params[0] +
+                    modelView.m[4 + row] * params[1] +
+                    modelView.m[8 + row] * params[2];
+            }
             return;
+        }
         case GL_SPOT_EXPONENT:
             dst.spotExponent = std::clamp(params[0], 0.0f, 128.0f);
             return;
