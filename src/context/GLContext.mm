@@ -35910,6 +35910,256 @@ fragment float4 appgl_bptc_readback_fs(
                 dstAttachment, GL_COLOR_BUFFER_BIT, dstView);
             return true;
         };
+        // A same-format colour blit from a multisample image that the
+        // full-image resolve above does not serve: part of the image (an
+        // offset, clipped or scissored rectangle), a rectangle reversed
+        // vertically, or a texture destination whose source rows are in the
+        // other order. GL 4.6 core section 18.3.1 converts the samples of
+        // each source pixel to one sample and, the formats being the same,
+        // writes the converted pixels unchanged, so the source is resolved
+        // into a single-sample image of its own format and the window is
+        // copied from it on the GPU. The pixels keep the format's range and
+        // precision, which the CPU staging below (8-bit unsigned pixels) does
+        // not keep for signed normalized, 16-bit and floating-point formats.
+        // A horizontally reversed rectangle, integer formats, and a partial
+        // write into a destination whose CPU copy is the current image keep
+        // the staging.
+        auto tryMetalColorResolveWindowBlit =
+            [&](const GLFramebufferAttachment& srcAttachment,
+                const GLFramebufferAttachment& dstAttachment) {
+            if (device == nil || commandQueue == nil || writeWindow.empty ||
+                needsScale || !blitForwardX || drawFb == nullptr ||
+                !haveSourceLimits) {
+                return false;
+            }
+            if (attachmentHasAuthoritativeColorShadow(srcAttachment)) {
+                return false;
+            }
+            const MetalAttachmentBlitView srcView =
+                resolveMetalAttachmentBlitView(srcAttachment);
+            const MetalAttachmentBlitView dstView =
+                resolveMetalAttachmentBlitView(dstAttachment);
+            if (srcView.texture == nil || dstView.texture == nil ||
+                srcView.texture.sampleCount <= 1 ||
+                dstView.texture.sampleCount != 1 ||
+                srcView.texture.pixelFormat != dstView.texture.pixelFormat ||
+                metalPixelFormatIsIntegerColor(srcView.texture.pixelFormat)) {
+                return false;
+            }
+            const MTLTextureType dstType = dstView.texture.textureType;
+            if (dstType != MTLTextureType2D &&
+                dstType != MTLTextureType2DArray &&
+                dstType != MTLTextureTypeCube &&
+                dstType != MTLTextureTypeCubeArray) {
+                return false;
+            }
+            const bool sourceIsArray =
+                srcView.texture.textureType ==
+                MTLTextureType2DMultisampleArray;
+            if ((!sourceIsArray && srcView.slice != 0) ||
+                (sourceIsArray &&
+                 srcView.slice >= srcView.texture.arrayLength)) {
+                return false;
+            }
+            // The rows below are counted over each image's own height, which
+            // is its framebuffer's height only when every attachment of that
+            // framebuffer has the image's size.
+            GLsizei dstLimitWidth = 0;
+            GLsizei dstLimitHeight = 0;
+            if (srcLimitWidth != srcView.width ||
+                srcLimitHeight != srcView.height ||
+                !framebufferIntersectionSize(*drawFb, dstLimitWidth,
+                                             dstLimitHeight) ||
+                dstLimitWidth != dstView.width ||
+                dstLimitHeight != dstView.height) {
+                return false;
+            }
+            const bool wholeDestination =
+                writeWindow.x == 0 && writeWindow.y == 0 &&
+                writeWindow.width == dstView.width &&
+                writeWindow.height == dstView.height;
+            // A source whose CPU copy covers pixels may hold them only there.
+            // A partial write keeps the destination's other pixels where they
+            // are stored; where the destination's CPU copy is the current
+            // image, or covers pixels, its Metal rows need not follow the
+            // order it records, so such a write keeps the staging.
+            if (srcView.renderbufferObject != nullptr &&
+                srcView.renderbufferObject->colorShadowCoveredPixels != 0) {
+                return false;
+            }
+            if (!wholeDestination &&
+                (attachmentHasAuthoritativeColorShadow(dstAttachment) ||
+                 (dstView.renderbufferObject != nullptr &&
+                  dstView.renderbufferObject->colorShadowCoveredPixels !=
+                      0))) {
+                return false;
+            }
+            // The order the destination's rows are written in: a texture
+            // level records the render order of the clip origin
+            // (markMetalAttachmentBlitDestination); a renderbuffer takes the
+            // source's order when its whole image is written and keeps its
+            // own otherwise.
+            const bool dstRowsFlipped =
+                dstView.textureObject != nullptr
+                    ? state->clipOrigin() != GL_UPPER_LEFT
+                    : (wholeDestination ? srcView.yFlip : dstView.yFlip);
+            const GLint srcCopyX =
+                srcX + static_cast<GLint>(writeWindow.srcOffsetX);
+            if (srcCopyX < 0 ||
+                srcCopyX + writeWindow.width > srcView.width ||
+                writeWindow.x < 0 || writeWindow.y < 0 ||
+                writeWindow.x + writeWindow.width > dstView.width ||
+                writeWindow.y + writeWindow.height > dstView.height) {
+                return false;
+            }
+            // Window row r is framebuffer row writeWindow.y + r of the
+            // destination; the blit takes it from the source row at the same
+            // offset into the rectangle, counted from the other end when the
+            // rectangles reverse the vertical axis. An image stores
+            // framebuffer row y at Metal row y, or at height - 1 - y when its
+            // rows are in the render order.
+            auto sourceRow = [&](GLsizei r) -> GLint {
+                const GLint offset =
+                    static_cast<GLint>(writeWindow.srcOffsetY) +
+                    static_cast<GLint>(r);
+                return blitForwardY
+                    ? srcY + offset
+                    : srcY + static_cast<GLint>(copyHeight) - 1 - offset;
+            };
+            auto sourceMetalRow = [&](GLint row) -> GLint {
+                return srcView.yFlip ? srcView.height - 1 - row : row;
+            };
+            auto destinationMetalRow = [&](GLint row) -> GLint {
+                return dstRowsFlipped ? dstView.height - 1 - row : row;
+            };
+            const GLsizei lastRow = writeWindow.height - 1;
+            const GLint firstSourceRow = sourceRow(0);
+            const GLint lastSourceRow = sourceRow(lastRow);
+            if (std::min(firstSourceRow, lastSourceRow) < 0 ||
+                std::max(firstSourceRow, lastSourceRow) >= srcView.height) {
+                return false;
+            }
+            const GLint srcMetalFirst = sourceMetalRow(firstSourceRow);
+            const GLint srcMetalLast = sourceMetalRow(lastSourceRow);
+            const GLint dstMetalFirst = destinationMetalRow(writeWindow.y);
+            const GLint dstMetalLast =
+                destinationMetalRow(writeWindow.y + lastRow);
+            // One region copy moves the window when its rows advance the same
+            // way in both images; otherwise each row is copied on its own.
+            const bool oneRegion =
+                srcMetalLast - srcMetalFirst == dstMetalLast - dstMetalFirst;
+            // The source's and the destination's recorded writes land before
+            // the copy is committed: a later-landing write to the
+            // destination would cover the window, and a partial copy keeps
+            // the rest of the destination's image.
+            drainFramebufferAttachmentProducer(srcAttachment,
+                                               kProducerFboColorWrite |
+                                               kProducerCopyWrite);
+            drainFramebufferAttachmentProducer(dstAttachment,
+                                               kProducerFboColorWrite |
+                                               kProducerCopyWrite);
+            if (frameGraph != nullptr) {
+                frameGraph->materializePendingFboClearsForTexture(
+                    (__bridge void*)dstView.texture);
+                frameGraph->endRenderPass();
+            }
+            id<MTLTexture> resolved = nil;
+            @autoreleasepool {
+                MTLTextureDescriptor* descriptor = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:
+                        srcView.texture.pixelFormat
+                                                 width:srcView.texture.width
+                                                height:srcView.texture.height
+                                             mipmapped:NO];
+                descriptor.storageMode = MTLStorageModePrivate;
+                descriptor.usage = MTLTextureUsageRenderTarget;
+                resolved = [device newTextureWithDescriptor:descriptor];
+            }
+            if (resolved == nil) {
+                return false;
+            }
+            auto lease = makeCommandBuffer(AppGLCommandReason::CopyImageBlit);
+            id<MTLCommandBuffer> cmd = lease.get();
+            if (cmd == nil) {
+                return false;
+            }
+            MTLRenderPassDescriptor* pass =
+                [MTLRenderPassDescriptor renderPassDescriptor];
+            pass.colorAttachments[0].texture = srcView.texture;
+            pass.colorAttachments[0].level = srcView.level;
+            pass.colorAttachments[0].slice =
+                sourceIsArray ? srcView.slice : 0;
+            pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+            pass.colorAttachments[0].storeAction =
+                MTLStoreActionMultisampleResolve;
+            pass.colorAttachments[0].resolveTexture = resolved;
+            id<MTLRenderCommandEncoder> enc =
+                [cmd renderCommandEncoderWithDescriptor:pass];
+            if (enc == nil) {
+                return false;
+            }
+            [enc endEncoding];
+            id<MTLBlitCommandEncoder> blit = [cmd blitCommandEncoder];
+            if (blit == nil) {
+                return false;
+            }
+            const NSUInteger copyX = static_cast<NSUInteger>(srcCopyX);
+            const NSUInteger copyPixels =
+                static_cast<NSUInteger>(writeWindow.width);
+            if (oneRegion) {
+                [blit copyFromTexture:resolved
+                          sourceSlice:0
+                          sourceLevel:0
+                         sourceOrigin:MTLOriginMake(
+                             copyX,
+                             static_cast<NSUInteger>(
+                                 std::min(srcMetalFirst, srcMetalLast)),
+                             0)
+                           sourceSize:MTLSizeMake(
+                             copyPixels,
+                             static_cast<NSUInteger>(writeWindow.height),
+                             1)
+                            toTexture:dstView.texture
+                     destinationSlice:dstView.slice
+                     destinationLevel:dstView.level
+                    destinationOrigin:MTLOriginMake(
+                             static_cast<NSUInteger>(writeWindow.x),
+                             static_cast<NSUInteger>(
+                                 std::min(dstMetalFirst, dstMetalLast)),
+                             0)];
+            } else {
+                for (GLsizei r = 0; r < writeWindow.height; ++r) {
+                    [blit copyFromTexture:resolved
+                              sourceSlice:0
+                              sourceLevel:0
+                             sourceOrigin:MTLOriginMake(
+                                 copyX,
+                                 static_cast<NSUInteger>(
+                                     sourceMetalRow(sourceRow(r))),
+                                 0)
+                               sourceSize:MTLSizeMake(copyPixels, 1, 1)
+                                toTexture:dstView.texture
+                         destinationSlice:dstView.slice
+                         destinationLevel:dstView.level
+                        destinationOrigin:MTLOriginMake(
+                                 static_cast<NSUInteger>(writeWindow.x),
+                                 static_cast<NSUInteger>(
+                                     destinationMetalRow(writeWindow.y + r)),
+                                 0)];
+                }
+            }
+            [blit endEncoding];
+            if (!lease.commitAndWait(AppGLCommandReason::CopyImageBlit)) {
+                return false;
+            }
+            if (dstView.renderbufferObject != nullptr && wholeDestination) {
+                dstView.renderbufferObject->framebufferReadbackYFlip =
+                    dstRowsFlipped;
+            }
+            markMetalAttachmentBlitDestination(
+                dstAttachment, GL_COLOR_BUFFER_BIT, dstView);
+            return true;
+        };
         auto tryRenderbufferNativeShadowColorBlit =
             [&](const GLFramebufferAttachment& srcAttachment,
                 const GLFramebufferAttachment& dstAttachment) {
@@ -36911,6 +37161,8 @@ fragment float4 appgl_bptc_readback_fs(
                             continue;
                         }
                         if (!tryMetalFullColorResolveBlit(
+                                *srcAttachment, *dstAttachment) &&
+                            !tryMetalColorResolveWindowBlit(
                                 *srcAttachment, *dstAttachment)) {
                             allColorDestinationsResolved = false;
                             break;
