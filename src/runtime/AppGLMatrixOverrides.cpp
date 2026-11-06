@@ -66,10 +66,11 @@ extern "C" void APIENTRY glClientActiveTexture(GLenum texture) {
                        "texture unit exceeds GL_MAX_TEXTURE_COORDS");
         return;
     }
-    (void)ctx->activeTexture(texture);
     // CLIENT_ACTIVE_TEXTURE: the texture coordinate set the coordinate
     // array commands and queries address (GL 4.6 compatibility section
-    // 10.3.3).
+    // 10.3.3). It does not change ACTIVE_TEXTURE, the server unit that
+    // texture binding, enables, environments, coordinate generation and
+    // the texture matrix address.
     (void)ctx->clientActiveTexture(texture);
 }
 
