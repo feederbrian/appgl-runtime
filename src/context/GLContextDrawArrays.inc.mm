@@ -1663,7 +1663,11 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             const auto& legacyColorArray = impl_->legacyColorArray;
             const auto& legacySecondaryColorArray =
                 impl_->legacySecondaryColorArray;
-            const auto& legacyTexCoordArray = impl_->legacyTexCoordArray;
+            // gl_MultiTexCoord0 is texture unit 0's coordinate set: array
+            // 0 (GL 4.6 compatibility section 10.7.4), whichever unit
+            // CLIENT_ACTIVE_TEXTURE selects; units 1 to 7 read theirs
+            // below.
+            const auto& legacyTexCoordArray = impl_->legacyTexCoordArrays[0];
             const bool programWantsLegacyVertex =
                 programUsesCompatVertexInput(program);
             bool programWantsLegacyColor = false;

@@ -359,6 +359,11 @@ public:
 
     void setActiveTextureUnit(GLuint unit);
     GLuint activeTextureUnit() const;
+    // CLIENT_ACTIVE_TEXTURE, the client texture unit selector: client
+    // state of its own beside ACTIVE_TEXTURE (GL 4.6 compatibility
+    // table 23.8).
+    void setClientActiveTextureUnit(GLuint unit);
+    GLuint clientActiveTextureUnit() const;
     void bindSampler(GLuint unit, GLuint object);
     GLuint boundSampler(GLuint unit) const;
     void deleteSamplerBindings(GLuint object);
@@ -485,6 +490,7 @@ private:
     std::array<GLTextureUnitState, kMaxTextureUnits> textureUnits_;
     GLPixelStoreState pixelStore_;
     GLuint activeTextureUnit_ = 0;
+    GLuint clientActiveTextureUnit_ = 0;
     GLuint renderbuffer_ = 0;
     std::array<GLenum, kMaxDrawBuffers> drawBuffers_;
     GLenum readBuffer_ = GL_BACK;

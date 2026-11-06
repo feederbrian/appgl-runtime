@@ -233,6 +233,7 @@ public:
     bool getVertexAttribIiv(GLuint index, GLenum pname, GLint* params);
     bool getVertexAttribIuiv(GLuint index, GLenum pname, GLuint* params);
     bool activeTexture(GLenum texture);
+    bool clientActiveTexture(GLenum texture);
     bool genTextures(GLsizei count, GLuint* textures);
     bool deleteTextures(GLsizei count, const GLuint* textures);
     bool isTexture(GLuint texture) const;

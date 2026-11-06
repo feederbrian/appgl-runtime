@@ -1035,7 +1035,7 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         return true;
     }
     if (pname == GL_CLIENT_ACTIVE_TEXTURE) {
-        *data = static_cast<GLint>(GL_TEXTURE0 + impl_->state->activeTextureUnit());
+        *data = static_cast<GLint>(GL_TEXTURE0 + impl_->state->clientActiveTextureUnit());
         return true;
     }
     if (pname == GL_TEXTURE_BUFFER_DATA_STORE_BINDING) {
@@ -1114,10 +1114,12 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
             GL_NORMAL_ARRAY_BUFFER_BINDING, GL_NORMAL_ARRAY_POINTER, data)) {
         return true;
     }
-    const GLuint activeTextureUnit = impl_->state->activeTextureUnit();
+    // Qualified by CLIENT_ACTIVE_TEXTURE (GL 4.6 compatibility section
+    // 8.11.1).
+    const GLuint clientTextureUnit = impl_->state->clientActiveTextureUnit();
     const GLuint activeTexCoordUnit =
-        activeTextureUnit < impl_->legacyTexCoordArrays.size()
-            ? activeTextureUnit
+        clientTextureUnit < impl_->legacyTexCoordArrays.size()
+            ? clientTextureUnit
             : 0u;
     if (queryLegacyClientArrayInteger(
             impl_->legacyTexCoordArrays[activeTexCoordUnit], pname,

@@ -16,15 +16,36 @@ bool GLContext::activeTexture(GLenum texture) {
     const GLuint unit = texture - GL_TEXTURE0;
     impl_->state->setActiveTextureUnit(unit);
     matrixState().setActiveTextureUnit(unit);
-    if (unit < impl_->legacyTexCoordArrays.size()) {
-        impl_->legacyTexCoordArray = impl_->legacyTexCoordArrays[unit];
-    }
+    // ACTIVE_TEXTURE selects the server texture unit. The texture
+    // coordinate array the array commands address is selected by
+    // CLIENT_ACTIVE_TEXTURE (clientActiveTexture below), which this
+    // command does not change (GL 4.6 compatibility sections 8.11.1
+    // and 10.3.3).
     if (unit < impl_->texEnvUnits.size()) {
         impl_->texEnv = impl_->texEnvUnits[unit];
     }
     if (unit < impl_->texGenUnits.size()) {
         impl_->texGen = impl_->texGenUnits[unit];
     }
+    return true;
+}
+
+bool GLContext::clientActiveTexture(GLenum texture) {
+    // CLIENT_ACTIVE_TEXTURE selects the texture coordinate set whose
+    // vertex array state TexCoordPointer, EnableClientState and
+    // DisableClientState with TEXTURE_COORD_ARRAY, IsEnabled, the
+    // TEXTURE_COORD_ARRAY queries and GetPointerv address (GL 4.6
+    // compatibility sections 8.11.1 and 10.3.3). It is client state of
+    // its own (table 23.8): ACTIVE_TEXTURE selects the server unit.
+    const GLuint unit = texture >= GL_TEXTURE0
+        ? static_cast<GLuint>(texture - GL_TEXTURE0)
+        : static_cast<GLuint>(impl_->legacyTexCoordArrays.size());
+    if (unit >= impl_->legacyTexCoordArrays.size()) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
+    impl_->state->setClientActiveTextureUnit(unit);
+    impl_->legacyTexCoordArray = impl_->legacyTexCoordArrays[unit];
     return true;
 }
 

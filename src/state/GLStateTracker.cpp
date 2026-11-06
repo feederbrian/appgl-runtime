@@ -203,6 +203,7 @@ bool queryValue(
     const GLTextureUnitState& activeTextureUnitState,
     const GLPixelStoreState& pixelStore,
     GLuint activeTextureUnit,
+    GLuint clientActiveTextureUnit,
     GLuint renderbuffer,
     const std::array<GLenum, 8>& drawBuffers,
     GLenum readBuffer,
@@ -417,7 +418,7 @@ bool queryValue(
             writeScalar(out, GL_TEXTURE0 + activeTextureUnit);
             return true;
         case GL_CLIENT_ACTIVE_TEXTURE:
-            writeScalar(out, GL_TEXTURE0 + activeTextureUnit);
+            writeScalar(out, GL_TEXTURE0 + clientActiveTextureUnit);
             return true;
         case GL_TEXTURE_BINDING_1D:
             writeScalar(out, boundTexture(GL_TEXTURE_1D));
@@ -1622,6 +1623,7 @@ bool GLStateTracker::queryBoolean(GLenum pname, GLboolean* out) const {
         textureUnits_[activeTextureUnit_],
         pixelStore_,
         activeTextureUnit_,
+        clientActiveTextureUnit_,
         renderbuffer_,
         drawBuffers_,
         readBuffer_,
@@ -1705,6 +1707,7 @@ bool GLStateTracker::queryInteger(GLenum pname, GLint* out) const {
         textureUnits_[activeTextureUnit_],
         pixelStore_,
         activeTextureUnit_,
+        clientActiveTextureUnit_,
         renderbuffer_,
         drawBuffers_,
         readBuffer_,
@@ -1781,6 +1784,7 @@ bool GLStateTracker::queryInteger64(GLenum pname, GLint64* out) const {
         textureUnits_[activeTextureUnit_],
         pixelStore_,
         activeTextureUnit_,
+        clientActiveTextureUnit_,
         renderbuffer_,
         drawBuffers_,
         readBuffer_,
@@ -1860,6 +1864,7 @@ bool GLStateTracker::queryFloat(GLenum pname, GLfloat* out) const {
         textureUnits_[activeTextureUnit_],
         pixelStore_,
         activeTextureUnit_,
+        clientActiveTextureUnit_,
         renderbuffer_,
         drawBuffers_,
         readBuffer_,
@@ -1936,6 +1941,7 @@ bool GLStateTracker::queryDouble(GLenum pname, GLdouble* out) const {
         textureUnits_[activeTextureUnit_],
         pixelStore_,
         activeTextureUnit_,
+        clientActiveTextureUnit_,
         renderbuffer_,
         drawBuffers_,
         readBuffer_,
@@ -2115,6 +2121,14 @@ void GLStateTracker::setActiveTextureUnit(GLuint unit) {
 
 GLuint GLStateTracker::activeTextureUnit() const {
     return activeTextureUnit_;
+}
+
+void GLStateTracker::setClientActiveTextureUnit(GLuint unit) {
+    clientActiveTextureUnit_ = unit;
+}
+
+GLuint GLStateTracker::clientActiveTextureUnit() const {
+    return clientActiveTextureUnit_;
 }
 
 void GLStateTracker::bindSampler(GLuint unit, GLuint object) {

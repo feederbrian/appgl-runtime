@@ -67,6 +67,10 @@ extern "C" void APIENTRY glClientActiveTexture(GLenum texture) {
         return;
     }
     (void)ctx->activeTexture(texture);
+    // CLIENT_ACTIVE_TEXTURE: the texture coordinate set the coordinate
+    // array commands and queries address (GL 4.6 compatibility section
+    // 10.3.3).
+    (void)ctx->clientActiveTexture(texture);
 }
 
 extern "C" void APIENTRY glMatrixMode(GLenum mode) {

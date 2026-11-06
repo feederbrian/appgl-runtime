@@ -419,6 +419,37 @@ private:
     bool valid_ = false;
 };
 
+// The direct state access commands that address one texture coordinate
+// array act as if CLIENT_ACTIVE_TEXTURE selected that set
+// (EXT_direct_state_access); the selector is restored after the call.
+class ScopedClientActiveTextureUnitRestore {
+public:
+    ScopedClientActiveTextureUnitRestore(appgl::GLContext* context, GLenum texture)
+        : context_(context),
+          previousClientUnit_(
+              context != nullptr ? context->state().clientActiveTextureUnit() : 0u) {
+        if (context_ != nullptr) {
+            selected_ = context_->clientActiveTexture(texture);
+        }
+    }
+
+    ~ScopedClientActiveTextureUnitRestore() {
+        if (context_ != nullptr && selected_) {
+            (void)context_->clientActiveTexture(GL_TEXTURE0 + previousClientUnit_);
+        }
+    }
+
+    bool valid() const { return selected_; }
+
+    ScopedClientActiveTextureUnitRestore(const ScopedClientActiveTextureUnitRestore&) = delete;
+    ScopedClientActiveTextureUnitRestore& operator=(const ScopedClientActiveTextureUnitRestore&) = delete;
+
+private:
+    appgl::GLContext* context_ = nullptr;
+    GLuint previousClientUnit_ = 0;
+    bool selected_ = false;
+};
+
 class ScopedTextureBindingRestore {
 public:
     ScopedTextureBindingRestore(appgl::GLContext* context,
@@ -463,7 +494,9 @@ public:
         : context_(context),
           vertexArray_(context != nullptr ? context->state().boundVertexArray() : 0u),
           arrayBuffer_(context != nullptr ? context->state().boundBuffer(GL_ARRAY_BUFFER) : 0u),
-          activeTextureUnit_(context != nullptr ? context->state().activeTextureUnit() : 0u) {}
+          activeTextureUnit_(context != nullptr ? context->state().activeTextureUnit() : 0u),
+          clientActiveTextureUnit_(
+              context != nullptr ? context->state().clientActiveTextureUnit() : 0u) {}
 
     ~ScopedVaoArrayBufferState() {
         if (context_ == nullptr) {
@@ -471,6 +504,7 @@ public:
         }
         (void)context_->bindVertexArray(vertexArray_);
         (void)context_->activeTexture(GL_TEXTURE0 + activeTextureUnit_);
+        (void)context_->clientActiveTexture(GL_TEXTURE0 + clientActiveTextureUnit_);
         (void)context_->bindBuffer(GL_ARRAY_BUFFER, arrayBuffer_);
     }
 
@@ -482,6 +516,7 @@ private:
     GLuint vertexArray_;
     GLuint arrayBuffer_;
     GLuint activeTextureUnit_;
+    GLuint clientActiveTextureUnit_;
 };
 
 bool withExtDsaVertexArray(appgl::GLContext* context, GLuint vaobj) {
@@ -543,7 +578,7 @@ void setVertexArrayTexCoordOffset(GLuint vaobj,
     if (!withExtDsaVertexArray(context, vaobj)) {
         return;
     }
-    if (!context->activeTexture(texunit)) {
+    if (!context->clientActiveTexture(texunit)) {
         return;
     }
     if (!context->bindBuffer(GL_ARRAY_BUFFER, buffer)) {
@@ -1503,7 +1538,7 @@ extern "C" void APIENTRY glEnableVertexArrayEXT(GLuint vaobj, GLenum array) {
         return;
     }
     if (array >= GL_TEXTURE0) {
-        if (!context->activeTexture(array)) {
+        if (!context->clientActiveTexture(array)) {
             return;
         }
         (void)context->setLegacyClientArrayEnabled(GL_TEXTURE_COORD_ARRAY, true);
@@ -1522,7 +1557,7 @@ extern "C" void APIENTRY glDisableVertexArrayEXT(GLuint vaobj, GLenum array) {
         return;
     }
     if (array >= GL_TEXTURE0) {
-        if (!context->activeTexture(array)) {
+        if (!context->clientActiveTexture(array)) {
             return;
         }
         (void)context->setLegacyClientArrayEnabled(GL_TEXTURE_COORD_ARRAY, false);
@@ -1571,7 +1606,7 @@ extern "C" void APIENTRY glGetVertexArrayIntegeri_vEXT(
         return;
     }
     if (isTextureCoordIntegerPname(pname)) {
-        if (!context->activeTexture(GL_TEXTURE0 + index)) {
+        if (!context->clientActiveTexture(GL_TEXTURE0 + index)) {
             return;
         }
         (void)context->queryInteger(pname, param);
@@ -1604,7 +1639,7 @@ extern "C" void APIENTRY glGetVertexArrayPointeri_vEXT(
         return;
     }
     if (pname == GL_TEXTURE_COORD_ARRAY_POINTER) {
-        if (!context->activeTexture(GL_TEXTURE0 + index)) {
+        if (!context->clientActiveTexture(GL_TEXTURE0 + index)) {
             return;
         }
         (void)context->getPointer(pname, param);
@@ -3063,10 +3098,11 @@ extern "C" void APIENTRY glMultiTexCoordPointerEXT(GLenum texunit,
                                                    const void* pointer) {
     auto* ctx = immediateContext();
     if (ctx == nullptr) return;
-    appglWithActiveTexture(*ctx, texunit, [&]() {
+    ScopedClientActiveTextureUnitRestore client(ctx, texunit);
+    if (client.valid()) {
         (void)ctx->setLegacyClientArrayPointer(
             GL_TEXTURE_COORD_ARRAY, size, type, stride, pointer);
-    });
+    }
 }
 
 extern "C" void APIENTRY glMultiTexParameterfEXT(GLenum texunit,

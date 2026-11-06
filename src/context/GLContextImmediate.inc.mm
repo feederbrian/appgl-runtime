@@ -4160,6 +4160,10 @@ void GLContext::pushClientAttribCompat(GLbitfield mask) {
         snapshot.normalArray = impl_->legacyNormalArray;
         snapshot.fogCoordArray = impl_->legacyFogCoordArray;
         snapshot.texCoordArrays = impl_->legacyTexCoordArrays;
+        // CLIENT_ACTIVE_TEXTURE is in the vertex-array attribute group
+        // (GL 4.6 compatibility table 23.8).
+        snapshot.clientActiveTextureUnit =
+            impl_->state->clientActiveTextureUnit();
         snapshot.primitiveRestart = impl_->state->isEnabled(GL_PRIMITIVE_RESTART);
         snapshot.primitiveRestartFixedIndex =
             impl_->state->isEnabled(GL_PRIMITIVE_RESTART_FIXED_INDEX);
@@ -4240,8 +4244,10 @@ void GLContext::popClientAttribCompat() {
             impl_->legacyNormalArray = snapshot.normalArray;
             impl_->legacyFogCoordArray = snapshot.fogCoordArray;
             impl_->legacyTexCoordArrays = snapshot.texCoordArrays;
+            impl_->state->setClientActiveTextureUnit(
+                snapshot.clientActiveTextureUnit);
             impl_->legacyTexCoordArray = impl_->legacyTexCoordArrays[
-                legacyTexCoordClientArrayUnit(impl_->state->activeTextureUnit())];
+                legacyTexCoordClientArrayUnit(snapshot.clientActiveTextureUnit)];
             impl_->syncCompatClientArraysToBoundVertexArray();
             impl_->state->bindBuffer(GL_ARRAY_BUFFER, liveBuffer(snapshot.arrayBuffer));
             if (snapshot.primitiveRestart) {
@@ -5517,7 +5523,7 @@ bool GLContext::setLegacyClientArrayPointer(GLenum array,
             break;
         case GL_TEXTURE_COORD_ARRAY:
             state = &impl_->legacyTexCoordArrays[
-                legacyTexCoordClientArrayUnit(impl_->state->activeTextureUnit())];
+                legacyTexCoordClientArrayUnit(impl_->state->clientActiveTextureUnit())];
             minSize = 1;
             maxSize = 4;
             label = "glTexCoordPointer";
@@ -5641,7 +5647,7 @@ bool GLContext::setLegacyClientArrayEnabled(GLenum array, bool enabled) {
             return true;
         case GL_TEXTURE_COORD_ARRAY: {
             auto& state = impl_->legacyTexCoordArrays[
-                legacyTexCoordClientArrayUnit(impl_->state->activeTextureUnit())];
+                legacyTexCoordClientArrayUnit(impl_->state->clientActiveTextureUnit())];
             state.enabled = enabled;
             impl_->legacyTexCoordArray = state;
             impl_->syncCompatClientArraysToBoundVertexArray();
@@ -5672,7 +5678,7 @@ bool GLContext::isLegacyClientArrayEnabled(GLenum array) const {
             return impl_->legacyFogCoordArray.enabled;
         case GL_TEXTURE_COORD_ARRAY:
             return impl_->legacyTexCoordArrays[
-                legacyTexCoordClientArrayUnit(impl_->state->activeTextureUnit())].enabled;
+                legacyTexCoordClientArrayUnit(impl_->state->clientActiveTextureUnit())].enabled;
         default:
             return false;
     }
@@ -5685,7 +5691,7 @@ bool GLContext::setLegacyTextureCoordArrayEnabledIndexed(GLuint index, bool enab
     }
     auto& state = impl_->legacyTexCoordArrays[index];
     state.enabled = enabled;
-    if (index == 0u) {
+    if (index == impl_->state->clientActiveTextureUnit()) {
         impl_->legacyTexCoordArray = state;
     }
     impl_->syncCompatClientArraysToBoundVertexArray();
@@ -10579,7 +10585,10 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
     if (appglCompatProfileEnabled() && count > 0 && mode != GL_PATCHES) {
         const auto& vertexArray = impl_->legacyVertexArray;
         const auto& colorArray = impl_->legacyColorArray;
-        const auto& texCoordArray = impl_->legacyTexCoordArray;
+        // Texture unit 0's coordinates come from array 0 (GL 4.6
+        // compatibility section 10.7.4), not from the array
+        // CLIENT_ACTIVE_TEXTURE selects.
+        const auto& texCoordArray = impl_->legacyTexCoordArrays[0];
         const bool colorArrayHasSource =
             colorArray.pointer != nullptr || colorArray.bufferName != 0;
         const bool colorArrayUsable =
@@ -10909,7 +10918,12 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     const auto& vertexArray = impl_->legacyVertexArray;
     const auto& colorArray = impl_->legacyColorArray;
     const auto& secondaryColorArray = impl_->legacySecondaryColorArray;
-    const auto& texCoordArray = impl_->legacyTexCoordArray;
+    // Each texture unit takes its coordinates from its own coordinate
+    // array (GL 4.6 compatibility section 10.7.4: MultiTexCoord(TEXTURE0
+    // + j, texcoord(j, i)) for every enabled set j): unit 0's from array
+    // 0, whichever unit CLIENT_ACTIVE_TEXTURE selects for the array
+    // commands.
+    const auto& texCoordArray = impl_->legacyTexCoordArrays[0];
     const bool colorArrayHasSource =
         colorArray.pointer != nullptr || colorArray.bufferName != 0;
     const bool colorArrayUsable =

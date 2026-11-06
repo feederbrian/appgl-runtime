@@ -296,7 +296,7 @@ bool GLContext::getPointer(GLenum pname, void** params) {
             return true;
         case GL_TEXTURE_COORD_ARRAY_POINTER:
             return getLegacyTextureCoordArrayPointerIndexed(
-                impl_->state->activeTextureUnit(), params);
+                impl_->state->clientActiveTextureUnit(), params);
         case GL_SECONDARY_COLOR_ARRAY_POINTER:
             *params = const_cast<void*>(impl_->legacySecondaryColorArray.pointer);
             return true;

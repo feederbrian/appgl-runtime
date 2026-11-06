@@ -40986,9 +40986,9 @@ fragment float4 appgl_bptc_readback_fs(
             importLegacyClientArray(vao.compatTexCoordArrays[i],
                                     legacyTexCoordArrays[i]);
         }
-        const GLuint activeUnit = state->activeTextureUnit();
-        if (activeUnit < legacyTexCoordArrays.size()) {
-            legacyTexCoordArray = legacyTexCoordArrays[activeUnit];
+        const GLuint clientUnit = state->clientActiveTextureUnit();
+        if (clientUnit < legacyTexCoordArrays.size()) {
+            legacyTexCoordArray = legacyTexCoordArrays[clientUnit];
         }
     }
 
@@ -41409,6 +41409,7 @@ fragment float4 appgl_bptc_readback_fs(
         LegacyClientArray normalArray;
         LegacyClientArray fogCoordArray;
         std::array<LegacyClientArray, MatrixStateMirror::kMaxTextureUnits> texCoordArrays{};
+        GLuint clientActiveTextureUnit = 0;
         bool primitiveRestart = false;
         bool primitiveRestartFixedIndex = false;
         GLuint primitiveRestartIndex = 0;
@@ -58290,7 +58291,9 @@ bool GLContext::Impl::materializeLegacyCompatClientVertexArray(
     const auto& vertexArray = legacyVertexArray;
     const auto& colorArray = legacyColorArray;
     const auto& secondaryColorArray = legacySecondaryColorArray;
-    const auto& texCoordArray = legacyTexCoordArray;
+    // Texture unit 0's coordinate array (GL 4.6 compatibility section
+    // 10.7.4), not the array CLIENT_ACTIVE_TEXTURE selects.
+    const auto& texCoordArray = legacyTexCoordArrays[0];
     if (!vertexArray.enabled ||
         (vertexArray.pointer == nullptr && vertexArray.bufferName == 0) ||
         vertexArray.type != GL_FLOAT || vertexArray.size < 2 ||
@@ -59131,7 +59134,9 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
     const auto& vertexArray = legacyVertexArray;
     const auto& colorArray = legacyColorArray;
     const auto& secondaryColorArray = legacySecondaryColorArray;
-    const auto& texCoordArray = legacyTexCoordArray;
+    // Texture unit 0's coordinate array (GL 4.6 compatibility section
+    // 10.7.4), not the array CLIENT_ACTIVE_TEXTURE selects.
+    const auto& texCoordArray = legacyTexCoordArrays[0];
     if (!vertexArray.enabled ||
         (vertexArray.pointer == nullptr && vertexArray.bufferName == 0) ||
         vertexArray.type != GL_FLOAT ||
