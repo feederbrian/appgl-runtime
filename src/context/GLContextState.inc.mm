@@ -485,6 +485,15 @@ void GLContext::setPolygonMode(GLenum face, GLenum mode) {
 }
 
 void GLContext::setPolygonOffset(GLfloat factor, GLfloat units) {
+    // PolygonOffset and PolygonOffsetClamp are placed in a display list
+    // under construction (the compatibility profile's section 21.4.1 does
+    // not name them among the commands a list executes at once): a draw
+    // the list replays after them is offset by the values the list holds.
+    if (recordDisplayListCallback([factor, units](GLContext& replayContext) {
+            replayContext.setPolygonOffset(factor, units);
+        })) {
+        return;
+    }
     impl_->state->setPolygonOffset(factor, units);
 }
 
@@ -598,6 +607,12 @@ bool GLContext::clipControl(GLenum origin, GLenum depth) {
 
 #elif defined(APPGL_GLCONTEXT_STATE_POLYGON_OFFSET_CLAMP)
 bool GLContext::polygonOffsetClamp(GLfloat factor, GLfloat units, GLfloat clamp) {
+    // Placed in a display list under construction, as PolygonOffset is.
+    if (recordDisplayListCallback([factor, units, clamp](GLContext& replayContext) {
+            (void)replayContext.polygonOffsetClamp(factor, units, clamp);
+        })) {
+        return true;
+    }
     // Extends glPolygonOffset with a clamp value. Store factor/units/clamp via
     // the state tracker for Metal's setDepthBias:slopeScale:clamp:.
     impl_->state->setPolygonOffsetClamp(factor, units, clamp);
