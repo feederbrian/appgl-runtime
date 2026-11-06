@@ -1377,6 +1377,28 @@ void GLContext::setLightFloatCompat(GLenum light, GLenum pname, const GLfloat* p
     if (params == nullptr) {
         return;
     }
+    // GL 4.6 compatibility section 21.4: Light is placed in the display
+    // list under construction (section 21.4.1 does not name it), with its
+    // own copy of the values: four for the colours and the position, three
+    // for the spot direction, one otherwise. In GL_COMPILE mode the light
+    // does not change until the list is called; the replay checks the
+    // light and the parameter name then.
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
+        const std::size_t count =
+            (pname == GL_AMBIENT || pname == GL_DIFFUSE ||
+             pname == GL_SPECULAR || pname == GL_POSITION)
+                ? 4u
+                : (pname == GL_SPOT_DIRECTION ? 3u : 1u);
+        std::array<GLfloat, 4> captured{0.0f, 0.0f, 0.0f, 0.0f};
+        for (std::size_t k = 0; k < count; ++k) {
+            captured[k] = params[k];
+        }
+        if (recordDisplayListCallback([light, pname, captured](GLContext& replayContext) {
+                replayContext.setLightFloatCompat(light, pname, captured.data());
+            })) {
+            return;
+        }
+    }
     if (light < GL_LIGHT0 || light > GL_LIGHT7) {
         pushError(GL_INVALID_ENUM, "glLight", "light is invalid");
         return;
@@ -1458,6 +1480,20 @@ void GLContext::setPointParameterFloatCompat(GLenum pname,
 void GLContext::setLightModelFloatCompat(GLenum pname, const GLfloat* params) {
     if (params == nullptr) {
         return;
+    }
+    // Placed in a display list under construction, as Light is: four values
+    // for the ambient colour, one otherwise.
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
+        const std::size_t count = pname == GL_LIGHT_MODEL_AMBIENT ? 4u : 1u;
+        std::array<GLfloat, 4> captured{0.0f, 0.0f, 0.0f, 0.0f};
+        for (std::size_t k = 0; k < count; ++k) {
+            captured[k] = params[k];
+        }
+        if (recordDisplayListCallback([pname, captured](GLContext& replayContext) {
+                replayContext.setLightModelFloatCompat(pname, captured.data());
+            })) {
+            return;
+        }
     }
     switch (pname) {
         case GL_LIGHT_MODEL_AMBIENT:
