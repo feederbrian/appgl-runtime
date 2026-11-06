@@ -18,8 +18,10 @@ void GLContext::swapBuffers() {
 // Writes one stencil index of a ReadPixels result into a `bytes`-wide slot
 // of the given type. GL 4.6 section 18.2.8 (Final Conversion): for FLOAT
 // and HALF_FLOAT the integer index is converted to a float or half-float
-// value. The integer types keep the write they had before: the index in
-// the slot's low byte, the other bytes zero.
+// value; for the other types the index is masked with the value table 18.3
+// gives the type (2^8 - 1 for UNSIGNED_BYTE, 2^7 - 1 for BYTE, 2^16 - 1 and
+// 2^15 - 1 for UNSIGNED_SHORT and SHORT, 2^32 - 1 and 2^31 - 1 for
+// UNSIGNED_INT and INT) and stored as a value of that type.
 static void writeStencilIndexValue(std::uint8_t* slot,
                                    std::size_t bytes,
                                    GLenum type,
@@ -47,7 +49,45 @@ static void writeStencilIndexValue(std::uint8_t* slot,
         std::memcpy(slot, &half, sizeof(half));
         return;
     }
-    slot[0] = index;
+    const std::uint32_t value = index;
+    switch (type) {
+        case GL_BYTE:
+            slot[0] = static_cast<std::uint8_t>(value & 0x7Fu);
+            return;
+        case GL_SHORT:
+            if (bytes >= sizeof(std::int16_t)) {
+                const std::int16_t masked =
+                    static_cast<std::int16_t>(value & 0x7FFFu);
+                std::memcpy(slot, &masked, sizeof(masked));
+                return;
+            }
+            break;
+        case GL_UNSIGNED_SHORT:
+            if (bytes >= sizeof(std::uint16_t)) {
+                const std::uint16_t masked =
+                    static_cast<std::uint16_t>(value & 0xFFFFu);
+                std::memcpy(slot, &masked, sizeof(masked));
+                return;
+            }
+            break;
+        case GL_INT:
+            if (bytes >= sizeof(std::int32_t)) {
+                const std::int32_t masked =
+                    static_cast<std::int32_t>(value & 0x7FFFFFFFu);
+                std::memcpy(slot, &masked, sizeof(masked));
+                return;
+            }
+            break;
+        case GL_UNSIGNED_INT:
+            if (bytes >= sizeof(std::uint32_t)) {
+                std::memcpy(slot, &value, sizeof(value));
+                return;
+            }
+            break;
+        default:
+            break;
+    }
+    slot[0] = static_cast<std::uint8_t>(value & 0xFFu);
 }
 
 // Writes an RGBA8 image (`width` x `height`, four bytes a pixel) to `pixels`
@@ -616,7 +656,7 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
                             + static_cast<std::size_t>(col) * dstPixelBytes;
                         // GL 4.6 section 18.2.8: FLOAT and HALF_FLOAT
                         // receive the index as a float value; the integer
-                        // types keep the low-byte write.
+                        // types the index masked with table 18.3's value.
                         writeStencilIndexValue(
                             slot, dstPixelBytes, type,
                             applyStencilPixelTransfer(stage[i]));
