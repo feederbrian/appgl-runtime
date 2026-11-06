@@ -9709,6 +9709,10 @@ void GLContext::endListCompat() {
     impl_->immediate.edgeFlags.clear();
 }
 
+#ifndef GL_MAX_LIST_NESTING
+#define GL_MAX_LIST_NESTING 0x0B31
+#endif
+
 void GLContext::callListCompat(GLuint list) {
     auto& state = impl_->displayLists;
     if (state.compiling && !state.replaying) {
@@ -9725,9 +9729,17 @@ void GLContext::callListCompat(GLuint list) {
     if (found == state.lists.end()) {
         return;
     }
-    if (state.replayDepth >= 32) {
-        pushError(GL_INVALID_OPERATION, "glCallList",
-                  "display list recursion limit reached");
+    // GL 4.6 compatibility section 21.4: the nesting level of display lists
+    // during execution is limited to the value GetIntegerv reports for
+    // MAX_LIST_NESTING, at least 64. A list called beyond it is not
+    // executed; the specification names no error for reaching the limit,
+    // so none is generated.
+    GLint maxListNesting = 64;
+    (void)impl_->capabilities->queryInteger(GL_MAX_LIST_NESTING, &maxListNesting);
+    if (maxListNesting < 1) {
+        maxListNesting = 1;
+    }
+    if (state.replayDepth >= static_cast<unsigned int>(maxListNesting)) {
         return;
     }
 
