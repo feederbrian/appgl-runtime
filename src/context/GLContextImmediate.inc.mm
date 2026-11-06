@@ -10241,6 +10241,13 @@ bool GLContext::recordDisplayListClearBufferfi(GLenum buffer,
     return !impl_->displayLists.compileAndExecute;
 }
 
+// True while a display list is compiled and not replayed: the state in
+// which a command is placed in the list. A caller tests it before it
+// builds a callback for recordDisplayListCallback.
+bool GLContext::displayListCompiling() const {
+    return impl_->displayLists.compiling && !impl_->displayLists.replaying;
+}
+
 bool GLContext::recordDisplayListCallback(std::function<void(GLContext&)> callback) {
     if (!impl_->displayLists.compiling || impl_->displayLists.replaying ||
         !callback) {

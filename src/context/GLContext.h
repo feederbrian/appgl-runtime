@@ -885,6 +885,7 @@ public:
     bool recordDisplayListClearBufferuiv(GLenum buffer, GLint drawbuffer, const GLuint* value);
     bool recordDisplayListClearBufferfi(GLenum buffer, GLint drawbuffer, GLfloat depth, GLint stencil);
     bool recordDisplayListCallback(std::function<void(GLContext&)> callback);
+    bool displayListCompiling() const;
     bool recordDisplayListClientArrayDraw(GLenum mode, GLint first, GLsizei count, const void* indices, GLenum indexType, const char* debugLabel);
     bool recordDisplayListUseProgramStages(GLuint pipeline, GLbitfield stages, GLuint program);
     bool recordDisplayListUniformBlockBinding(GLuint program, GLuint uniformBlockIndex, GLuint uniformBlockBinding);

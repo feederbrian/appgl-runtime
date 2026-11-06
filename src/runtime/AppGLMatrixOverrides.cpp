@@ -24,6 +24,8 @@
 // to look up the current context and push errors, so they live alongside
 // the rest of the AppGL runtime translation units.
 
+#include <array>
+
 #include "../../include/AppGL/glcorearb.h"
 
 #include "../context/GLContext.h"
@@ -44,6 +46,32 @@ namespace {
 // error to report — `glGetError` itself requires a current context).
 appgl::GLContext* matrixContext() {
     return appgl::Runtime::shared().currentContext();
+}
+
+// GL 4.6 compatibility section 21.4: the matrix commands are placed in the
+// display list under construction (section 21.4.1 does not name them).
+// In GL_COMPILE mode the command is not executed, so the matrices and the
+// matrix mode stay as they are until the list is called. The replay runs
+// the same operation on the matrix current then: the one the matrix mode
+// and the active texture unit select at the call. GL_COMPILE_AND_EXECUTE
+// also runs it now. A command that reads an array keeps its own copy.
+template <typename Command>
+void runOrRecordMatrixCommand(appgl::GLContext& context, Command command) {
+    if (context.displayListCompiling() &&
+        context.recordDisplayListCallback(
+            [command](appgl::GLContext& replayContext) { command(replayContext); })) {
+        return;
+    }
+    command(context);
+}
+
+template <typename T>
+std::array<T, 16> copyMatrix(const T* m) {
+    std::array<T, 16> values{};
+    for (std::size_t i = 0; i < values.size(); ++i) {
+        values[i] = m[i];
+    }
+    return values;
 }
 
 }  // namespace
@@ -79,10 +107,12 @@ extern "C" void APIENTRY glMatrixMode(GLenum mode) {
     if (ctx == nullptr) {
         return;
     }
-    if (!ctx->matrixState().setMatrixMode(mode)) {
-        ctx->pushError(GL_INVALID_ENUM, "glMatrixMode",
-                       "mode is not GL_MODELVIEW, GL_PROJECTION, or GL_TEXTURE");
-    }
+    runOrRecordMatrixCommand(*ctx, [mode](appgl::GLContext& context) {
+        if (!context.matrixState().setMatrixMode(mode)) {
+            context.pushError(GL_INVALID_ENUM, "glMatrixMode",
+                              "mode is not GL_MODELVIEW, GL_PROJECTION, or GL_TEXTURE");
+        }
+    });
 }
 
 extern "C" void APIENTRY glLoadIdentity(void) {
@@ -90,7 +120,9 @@ extern "C" void APIENTRY glLoadIdentity(void) {
     if (ctx == nullptr) {
         return;
     }
-    ctx->matrixState().loadIdentity();
+    runOrRecordMatrixCommand(*ctx, [](appgl::GLContext& context) {
+        context.matrixState().loadIdentity();
+    });
 }
 
 extern "C" void APIENTRY glLoadMatrixf(const GLfloat* m) {
@@ -98,7 +130,10 @@ extern "C" void APIENTRY glLoadMatrixf(const GLfloat* m) {
     if (ctx == nullptr || m == nullptr) {
         return;
     }
-    ctx->matrixState().loadMatrix(m);
+    const auto values = copyMatrix(m);
+    runOrRecordMatrixCommand(*ctx, [values](appgl::GLContext& context) {
+        context.matrixState().loadMatrix(values.data());
+    });
 }
 
 extern "C" void APIENTRY glLoadMatrixd(const GLdouble* m) {
@@ -106,7 +141,10 @@ extern "C" void APIENTRY glLoadMatrixd(const GLdouble* m) {
     if (ctx == nullptr || m == nullptr) {
         return;
     }
-    ctx->matrixState().loadMatrix(m);
+    const auto values = copyMatrix(m);
+    runOrRecordMatrixCommand(*ctx, [values](appgl::GLContext& context) {
+        context.matrixState().loadMatrix(values.data());
+    });
 }
 
 extern "C" void APIENTRY glLoadTransposeMatrixf(const GLfloat* m) {
@@ -114,7 +152,10 @@ extern "C" void APIENTRY glLoadTransposeMatrixf(const GLfloat* m) {
     if (ctx == nullptr || m == nullptr) {
         return;
     }
-    ctx->matrixState().loadTransposeMatrix(m);
+    const auto values = copyMatrix(m);
+    runOrRecordMatrixCommand(*ctx, [values](appgl::GLContext& context) {
+        context.matrixState().loadTransposeMatrix(values.data());
+    });
 }
 
 extern "C" void APIENTRY glLoadTransposeMatrixd(const GLdouble* m) {
@@ -122,7 +163,10 @@ extern "C" void APIENTRY glLoadTransposeMatrixd(const GLdouble* m) {
     if (ctx == nullptr || m == nullptr) {
         return;
     }
-    ctx->matrixState().loadTransposeMatrix(m);
+    const auto values = copyMatrix(m);
+    runOrRecordMatrixCommand(*ctx, [values](appgl::GLContext& context) {
+        context.matrixState().loadTransposeMatrix(values.data());
+    });
 }
 
 extern "C" void APIENTRY glMultMatrixf(const GLfloat* m) {
@@ -130,7 +174,10 @@ extern "C" void APIENTRY glMultMatrixf(const GLfloat* m) {
     if (ctx == nullptr || m == nullptr) {
         return;
     }
-    ctx->matrixState().multMatrix(m);
+    const auto values = copyMatrix(m);
+    runOrRecordMatrixCommand(*ctx, [values](appgl::GLContext& context) {
+        context.matrixState().multMatrix(values.data());
+    });
 }
 
 extern "C" void APIENTRY glMultMatrixd(const GLdouble* m) {
@@ -138,7 +185,10 @@ extern "C" void APIENTRY glMultMatrixd(const GLdouble* m) {
     if (ctx == nullptr || m == nullptr) {
         return;
     }
-    ctx->matrixState().multMatrix(m);
+    const auto values = copyMatrix(m);
+    runOrRecordMatrixCommand(*ctx, [values](appgl::GLContext& context) {
+        context.matrixState().multMatrix(values.data());
+    });
 }
 
 extern "C" void APIENTRY glMultTransposeMatrixf(const GLfloat* m) {
@@ -146,7 +196,10 @@ extern "C" void APIENTRY glMultTransposeMatrixf(const GLfloat* m) {
     if (ctx == nullptr || m == nullptr) {
         return;
     }
-    ctx->matrixState().multTransposeMatrix(m);
+    const auto values = copyMatrix(m);
+    runOrRecordMatrixCommand(*ctx, [values](appgl::GLContext& context) {
+        context.matrixState().multTransposeMatrix(values.data());
+    });
 }
 
 extern "C" void APIENTRY glMultTransposeMatrixd(const GLdouble* m) {
@@ -154,7 +207,10 @@ extern "C" void APIENTRY glMultTransposeMatrixd(const GLdouble* m) {
     if (ctx == nullptr || m == nullptr) {
         return;
     }
-    ctx->matrixState().multTransposeMatrix(m);
+    const auto values = copyMatrix(m);
+    runOrRecordMatrixCommand(*ctx, [values](appgl::GLContext& context) {
+        context.matrixState().multTransposeMatrix(values.data());
+    });
 }
 
 extern "C" void APIENTRY glPushMatrix(void) {
@@ -178,9 +234,10 @@ extern "C" void APIENTRY glTranslatef(GLfloat x, GLfloat y, GLfloat z) {
     if (ctx == nullptr) {
         return;
     }
-    ctx->matrixState().translate(static_cast<double>(x),
-                                 static_cast<double>(y),
-                                 static_cast<double>(z));
+    const double dx = x, dy = y, dz = z;
+    runOrRecordMatrixCommand(*ctx, [dx, dy, dz](appgl::GLContext& context) {
+        context.matrixState().translate(dx, dy, dz);
+    });
 }
 
 extern "C" void APIENTRY glTranslated(GLdouble x, GLdouble y, GLdouble z) {
@@ -188,7 +245,9 @@ extern "C" void APIENTRY glTranslated(GLdouble x, GLdouble y, GLdouble z) {
     if (ctx == nullptr) {
         return;
     }
-    ctx->matrixState().translate(x, y, z);
+    runOrRecordMatrixCommand(*ctx, [x, y, z](appgl::GLContext& context) {
+        context.matrixState().translate(x, y, z);
+    });
 }
 
 extern "C" void APIENTRY glRotatef(GLfloat angle, GLfloat x, GLfloat y, GLfloat z) {
@@ -196,10 +255,10 @@ extern "C" void APIENTRY glRotatef(GLfloat angle, GLfloat x, GLfloat y, GLfloat 
     if (ctx == nullptr) {
         return;
     }
-    ctx->matrixState().rotate(static_cast<double>(angle),
-                              static_cast<double>(x),
-                              static_cast<double>(y),
-                              static_cast<double>(z));
+    const double da = angle, dx = x, dy = y, dz = z;
+    runOrRecordMatrixCommand(*ctx, [da, dx, dy, dz](appgl::GLContext& context) {
+        context.matrixState().rotate(da, dx, dy, dz);
+    });
 }
 
 extern "C" void APIENTRY glRotated(GLdouble angle, GLdouble x, GLdouble y, GLdouble z) {
@@ -207,7 +266,9 @@ extern "C" void APIENTRY glRotated(GLdouble angle, GLdouble x, GLdouble y, GLdou
     if (ctx == nullptr) {
         return;
     }
-    ctx->matrixState().rotate(angle, x, y, z);
+    runOrRecordMatrixCommand(*ctx, [angle, x, y, z](appgl::GLContext& context) {
+        context.matrixState().rotate(angle, x, y, z);
+    });
 }
 
 extern "C" void APIENTRY glScalef(GLfloat x, GLfloat y, GLfloat z) {
@@ -215,9 +276,10 @@ extern "C" void APIENTRY glScalef(GLfloat x, GLfloat y, GLfloat z) {
     if (ctx == nullptr) {
         return;
     }
-    ctx->matrixState().scale(static_cast<double>(x),
-                             static_cast<double>(y),
-                             static_cast<double>(z));
+    const double dx = x, dy = y, dz = z;
+    runOrRecordMatrixCommand(*ctx, [dx, dy, dz](appgl::GLContext& context) {
+        context.matrixState().scale(dx, dy, dz);
+    });
 }
 
 extern "C" void APIENTRY glScaled(GLdouble x, GLdouble y, GLdouble z) {
@@ -225,7 +287,9 @@ extern "C" void APIENTRY glScaled(GLdouble x, GLdouble y, GLdouble z) {
     if (ctx == nullptr) {
         return;
     }
-    ctx->matrixState().scale(x, y, z);
+    runOrRecordMatrixCommand(*ctx, [x, y, z](appgl::GLContext& context) {
+        context.matrixState().scale(x, y, z);
+    });
 }
 
 extern "C" void APIENTRY glOrtho(GLdouble left, GLdouble right, GLdouble bottom,
@@ -234,7 +298,9 @@ extern "C" void APIENTRY glOrtho(GLdouble left, GLdouble right, GLdouble bottom,
     if (ctx == nullptr) {
         return;
     }
-    ctx->matrixState().ortho(left, right, bottom, top, zNear, zFar);
+    runOrRecordMatrixCommand(*ctx, [left, right, bottom, top, zNear, zFar](appgl::GLContext& context) {
+        context.matrixState().ortho(left, right, bottom, top, zNear, zFar);
+    });
 }
 
 extern "C" void APIENTRY glFrustum(GLdouble left, GLdouble right, GLdouble bottom,
@@ -243,7 +309,9 @@ extern "C" void APIENTRY glFrustum(GLdouble left, GLdouble right, GLdouble botto
     if (ctx == nullptr) {
         return;
     }
-    ctx->matrixState().frustum(left, right, bottom, top, zNear, zFar);
+    runOrRecordMatrixCommand(*ctx, [left, right, bottom, top, zNear, zFar](appgl::GLContext& context) {
+        context.matrixState().frustum(left, right, bottom, top, zNear, zFar);
+    });
 }
 
 extern "C" void APIENTRY glMatrixLoadfEXT(GLenum mode, const GLfloat* m) {
