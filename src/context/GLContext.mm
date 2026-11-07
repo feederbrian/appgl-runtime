@@ -28412,6 +28412,53 @@ struct GLContext::Impl {
                 }
             }
         }
+        // GL 4.6 core sections 14.9.2 and 17.4.3: the scissor test applies to
+        // the buffer clears, ClearBuffer as Clear. The stamps below write every texel of
+        // the image, so an integer clear whose scissor box leaves part of the
+        // image out is left to clearColorAttachment, which draws it inside
+        // the box with the integers as given, as it draws a masked integer
+        // clear. The box is read as clearColorAttachment reads it for the
+        // attachment's kind. A cube map, and a format that keeps its
+        // components in other lanes of the Metal texture, are not drawn there
+        // and keep the stamps.
+        auto scissorBoxLeavesPartOut =
+            [&](bool textureAttachment, GLsizei width, GLsizei height) -> bool {
+            GLint x = 0;
+            GLint y = 0;
+            GLsizei w = 0;
+            GLsizei h = 0;
+            if (textureAttachment) {
+                appgl::GLStateTracker::IndexedScissorEntry scarr[
+                    appgl::TranslatedDrawInfo::kMaxDrawViewports];
+                std::size_t scgot = 0;
+                state->getScissorArray(scarr,
+                    appgl::TranslatedDrawInfo::kMaxDrawViewports, &scgot);
+                if (scgot == 0 ||
+                    !(scarr[0].enabled || state->isEnabled(GL_SCISSOR_TEST))) {
+                    return false;
+                }
+                x = scarr[0].x;
+                y = scarr[0].y;
+                w = scarr[0].width;
+                h = scarr[0].height;
+            } else {
+                if (!state->isEnabled(GL_SCISSOR_TEST)) {
+                    return false;
+                }
+                const GLScissorState& s = state->scissor();
+                x = s.x;
+                y = s.y;
+                w = s.width;
+                h = s.height;
+            }
+            return w <= 0 || h <= 0 || x > 0 || y > 0 ||
+                static_cast<std::int64_t>(x) + w < width ||
+                static_cast<std::int64_t>(y) + h < height;
+        };
+        auto formatKeepsLegacyIntegerLanes = [](GLenum internalFormat) {
+            GLfloat lanes[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+            return packLegacyIntegerBaseStorageLanes(internalFormat, lanes);
+        };
         auto rgbIntegerFormatUsesRgbaNativeStorage =
             [](GLenum internalFormat, std::size_t nativeBpp) -> bool {
             switch (internalFormat) {
@@ -28561,6 +28608,12 @@ struct GLContext::Impl {
                 renderbuffer->width <= 0 || renderbuffer->height <= 0) {
                 return false;
             }
+            if (frameGraph != nullptr && renderbuffer->metalTexture != nullptr &&
+                !formatKeepsLegacyIntegerLanes(renderbuffer->internalFormat) &&
+                scissorBoxLeavesPartOut(false, renderbuffer->width,
+                                        renderbuffer->height)) {
+                return false;
+            }
             if (renderbuffer->nativeBpp == 0) {
                 const MTLPixelFormat mtlFormat =
                     metalRenderbufferFormat(renderbuffer->internalFormat);
@@ -28666,6 +28719,30 @@ struct GLContext::Impl {
             // No native layout established — caller will fall back
             // to the float path.
             return false;
+        }
+        {
+            const ResolvedTextureAttachment boxResolved =
+                resolveTextureAttachmentStorage(attachment);
+            const GLTextureObject* boxStorage =
+                boxResolved.valid ? boxResolved.storageTexture : nullptr;
+            const GLenum boxTarget = boxStorage == nullptr
+                ? 0
+                : (boxStorage->target != 0 ? boxStorage->target
+                                           : boxStorage->desc.target);
+            const GLsizei boxHeight =
+                (texture->target == GL_TEXTURE_1D ||
+                 texture->target == GL_TEXTURE_1D_ARRAY)
+                    ? 1 : std::max<GLsizei>(image.desc.height, 1);
+            if (frameGraph != nullptr && boxStorage != nullptr &&
+                boxTarget != GL_TEXTURE_CUBE_MAP &&
+                boxTarget != GL_TEXTURE_CUBE_MAP_ARRAY &&
+                texture->target != GL_TEXTURE_CUBE_MAP &&
+                texture->target != GL_TEXTURE_CUBE_MAP_ARRAY &&
+                !formatKeepsLegacyIntegerLanes(image.desc.internalFormat) &&
+                scissorBoxLeavesPartOut(
+                    true, std::max<GLsizei>(image.desc.width, 1), boxHeight)) {
+                return false;
+            }
         }
         const GLsizei sourceWidth = std::max<GLsizei>(image.desc.width, 1);
         // A layer of a one-dimensional array texture is one row of
@@ -29600,6 +29677,15 @@ struct GLContext::Impl {
             // A mask that leaves a component out is drawn: the texels in
             // the box keep the components the mask leaves out.
             bool drawTextureClear = !fullColorMask;
+            // An integer clear whose scissor box leaves part of the image out
+            // is drawn too: the CPU clear below writes the value as floats.
+            if (integerColor != nullptr &&
+                isIntegerInternalFormat(clearInternalFormat) &&
+                clearScissorActive &&
+                !(scissorMinX == 0 && scissorMaxX == sourceWidth &&
+                  scissorMinY == 0 && scissorMaxY == sourceHeight)) {
+                drawTextureClear = true;
+            }
             // So is a clear through a texture view whose internal format is
             // not the format of the storage: the view's format interprets
             // the shared texels (GL 4.6 core section 8.18), and the draw
@@ -30079,7 +30165,11 @@ struct GLContext::Impl {
                 /*zeroArea=*/false);
             // A mask that leaves a component out is drawn: the pixels in
             // the box keep the components the mask leaves out.
-            if (!fullColorMask &&
+            const bool integerPartialBox =
+                integerColor != nullptr &&
+                isIntegerInternalFormat(renderbuffer->internalFormat) &&
+                !renderbufferFullCoverage;
+            if ((!fullColorMask || integerPartialBox) &&
                 drawRenderbufferColorClear(*renderbuffer, minX, minY, maxX,
                                            maxY, renderbufferColor,
                                            drawIntegerColor,
