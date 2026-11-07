@@ -41471,8 +41471,11 @@ fragment float4 appgl_bptc_readback_fs(
         static constexpr std::size_t kConventionalNormalRow = 8;
         static constexpr std::size_t kConventionalFogCoordRow = 9;
         static constexpr std::size_t kConventionalRows = 10;
+        // The generic values are kept as the context stores them (doubles
+        // hold every float, integer and double value exactly) and converted
+        // to each input's type when drawn.
         struct GenericAttribSnapshot {
-            std::array<std::array<float, 4>, kMaxImmediateDoubleAttribs> generic{};
+            std::array<std::array<GLdouble, 4>, kMaxImmediateDoubleAttribs> generic{};
             std::array<std::array<float, 4>, kConventionalRows> conventional{};
         };
         bool captureGenericAttribSnapshots = false;
@@ -41497,8 +41500,7 @@ fragment float4 appgl_bptc_readback_fs(
         ImmediateModeCapture::GenericAttribSnapshot snapshot{};
         for (std::size_t i = 0; i < kMaxImmediateDoubleAttribs; ++i) {
             for (std::size_t c = 0; c < 4; ++c) {
-                snapshot.generic[i][c] =
-                    static_cast<float>(immediateDoubleAttribs[i][c]);
+                snapshot.generic[i][c] = immediateDoubleAttribs[i][c];
             }
         }
         auto& conventional = snapshot.conventional;
@@ -41551,7 +41553,34 @@ fragment float4 appgl_bptc_readback_fs(
     // snapshots.
     static bool immediateSnapshotFeedsInput(
         const ShaderReflection::VertexInput& input) {
-        return immediateConventionalInputRow(input) >= 0;
+        if (immediateConventionalInputRow(input) >= 0) {
+            return true;
+        }
+        // A generic double scalar or vector input: its value is the double
+        // its attribute was specified with (VertexAttribL*, section 10.2.1).
+        std::string_view name(input.name);
+        if (!name.empty() && name.front() == '_') {
+            name.remove_prefix(1);
+        }
+        return input.containsFp64 &&
+            immediateDoubleInputComponents(input.type) > 0 &&
+            input.sourceLocation < kMaxImmediateDoubleAttribs &&
+            name.rfind("appgl_", 0) != 0;
+    }
+    // The components of a double scalar or vector input type, 0 for others.
+    static GLint immediateDoubleInputComponents(GLenum type) {
+        switch (type) {
+            case GL_DOUBLE:
+                return 1;
+            case GL_DOUBLE_VEC2:
+                return 2;
+            case GL_DOUBLE_VEC3:
+                return 3;
+            case GL_DOUBLE_VEC4:
+                return 4;
+            default:
+                return 0;
+        }
     }
     // Whether the vertex stage of this program reads an input the glBegin
     // route feeds from the per-vertex snapshots.
@@ -59389,52 +59418,156 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
         addImmediateAttributeLayout(8, sizeof(float) * 8u, 4);
     }
     if (hasGenericAttribSnapshots) {
-        // The generic part of each snapshot: one 16-byte slot per generic
-        // attribute, the input at the slot of its source location.
-        constexpr std::size_t kGenericSnapshotBytes =
-            sizeof(ImmediateModeCapture::GenericAttribSnapshot::generic);
+        // One 16-byte slot per generic input and vertex, in the type the
+        // input reads (GL 4.6 compatibility profile, section 10.2.1): a
+        // float input the value as a float, an integer input the integer,
+        // a double input the double as the vertex function's transport
+        // words (the high and low single-precision parts of each component,
+        // two components per slot: a double vector of three or four
+        // components reads two consecutive locations).
+        constexpr std::size_t kSlotBytes = 16;
+        enum class SlotKind : std::uint8_t { Float, Int, UInt, Double };
+        struct SnapshotSlot {
+            SlotKind kind = SlotKind::Float;
+            std::size_t attribute = 0;
+            std::size_t firstComponent = 0;
+            GLint components = 4;
+        };
+        const auto& inputs = program->vertexReflection.vertexInputs;
+        std::vector<SnapshotSlot> slots;
         TranslatedDrawInfo::ExtraVertexBuffer genericBuffer;
-        genericBuffer.stride = kGenericSnapshotBytes;
-        genericBuffer.divisor = 0;
-        genericBuffer.constantStep = false;
-        genericBuffer.byteCount = vertexCount * kGenericSnapshotBytes;
-        genericBuffer.ownedData.resize(genericBuffer.byteCount);
-        const auto* src =
-            static_cast<const std::uint8_t*>(genericAttribSnapshots);
-        for (std::size_t i = 0; i < vertexCount; ++i) {
-            const auto* snapshot =
-                reinterpret_cast<const ImmediateModeCapture::GenericAttribSnapshot*>(
-                    src + i * genericAttribSnapshotStride);
-            std::memcpy(genericBuffer.ownedData.data() +
-                            i * kGenericSnapshotBytes,
-                        snapshot->generic.data(),
-                        kGenericSnapshotBytes);
-        }
-        genericBuffer.data = genericBuffer.ownedData.data();
-
-        for (const auto& input : program->vertexReflection.vertexInputs) {
-            if (input.containsFp64 ||
-                !inputCanUseCurrentGenericAttribute(input) ||
-                translatedDrawHasVertexLayoutAt(tdi, input.location) ||
-                shaderVertexInputIsSignedInteger(input.type) ||
-                shaderVertexInputIsUnsignedInteger(input.type)) {
+        for (const auto& input : inputs) {
+            if (!inputCanUseCurrentGenericAttribute(input) ||
+                translatedDrawHasVertexLayoutAt(tdi, input.location)) {
                 continue;
             }
-            TranslatedDrawInfo::VertexAttributeLayout layout;
-            layout.location = input.location;
-            layout.offset =
-                static_cast<std::size_t>(input.sourceLocation) *
-                sizeof(std::array<float, 4>);
-            layout.glType = GL_FLOAT;
-            layout.glComponentCount =
+            SnapshotSlot slot;
+            slot.attribute = input.sourceLocation;
+            slot.components =
                 std::max<GLint>(
                     1,
                     std::min<GLint>(
                         4, shaderVertexInputComponentCount(input.type)));
+            TranslatedDrawInfo::VertexAttributeLayout layout;
+            layout.location = input.location;
+            layout.offset = slots.size() * kSlotBytes;
             layout.glNormalized = GL_FALSE;
-            layout.glIsInteger = false;
+            if (input.containsFp64) {
+                const GLint doubles = immediateDoubleInputComponents(input.type);
+                std::size_t transportSlot = 0;
+                for (const auto& other : inputs) {
+                    if (other.name == input.name &&
+                        other.sourceLocation == input.sourceLocation &&
+                        other.location < input.location) {
+                        ++transportSlot;
+                    }
+                }
+                slot.kind = SlotKind::Double;
+                slot.firstComponent = 2 * transportSlot;
+                const GLint remaining =
+                    doubles - static_cast<GLint>(slot.firstComponent);
+                if (remaining <= 0) {
+                    continue;
+                }
+                slot.components = std::min<GLint>(remaining, 2);
+                layout.glType = GL_UNSIGNED_INT;
+                layout.glComponentCount = slot.components * 2;
+                layout.glIsInteger = true;
+            } else if (shaderVertexInputIsSignedInteger(input.type)) {
+                slot.kind = SlotKind::Int;
+                layout.glType = GL_INT;
+                layout.glComponentCount = slot.components;
+                layout.glIsInteger = true;
+            } else if (shaderVertexInputIsUnsignedInteger(input.type)) {
+                slot.kind = SlotKind::UInt;
+                layout.glType = GL_UNSIGNED_INT;
+                layout.glComponentCount = slot.components;
+                layout.glIsInteger = true;
+            } else {
+                layout.glType = GL_FLOAT;
+                layout.glComponentCount = slot.components;
+                layout.glIsInteger = false;
+            }
             genericBuffer.attributes.push_back(layout);
+            slots.push_back(slot);
         }
+        // A value the input's type cannot hold takes the nearest one it
+        // can; NaN becomes 0 (converting it directly is undefined).
+        const auto toInt = [](GLdouble value) -> GLint {
+            if (std::isnan(value)) {
+                return 0;
+            }
+            return static_cast<GLint>(std::clamp(
+                value,
+                static_cast<GLdouble>(std::numeric_limits<GLint>::min()),
+                static_cast<GLdouble>(std::numeric_limits<GLint>::max())));
+        };
+        const auto toUInt = [](GLdouble value) -> GLuint {
+            if (std::isnan(value) || value <= 0.0) {
+                return 0u;
+            }
+            return static_cast<GLuint>(std::min(
+                value,
+                static_cast<GLdouble>(std::numeric_limits<GLuint>::max())));
+        };
+        genericBuffer.stride = kSlotBytes * slots.size();
+        genericBuffer.divisor = 0;
+        genericBuffer.constantStep = false;
+        genericBuffer.byteCount = vertexCount * genericBuffer.stride;
+        genericBuffer.ownedData.assign(genericBuffer.byteCount, 0u);
+        const auto* src =
+            static_cast<const std::uint8_t*>(genericAttribSnapshots);
+        for (std::size_t i = 0; i < vertexCount && !slots.empty(); ++i) {
+            const auto* snapshot =
+                reinterpret_cast<const ImmediateModeCapture::GenericAttribSnapshot*>(
+                    src + i * genericAttribSnapshotStride);
+            for (std::size_t k = 0; k < slots.size(); ++k) {
+                const SnapshotSlot& slot = slots[k];
+                const auto& value = snapshot->generic[slot.attribute];
+                std::uint8_t* dst = genericBuffer.ownedData.data() +
+                    i * genericBuffer.stride + k * kSlotBytes;
+                switch (slot.kind) {
+                    case SlotKind::Float: {
+                        float values[4];
+                        for (int c = 0; c < 4; ++c) {
+                            values[c] = static_cast<float>(value[c]);
+                        }
+                        std::memcpy(dst, values, sizeof(values));
+                        break;
+                    }
+                    case SlotKind::Int: {
+                        GLint values[4];
+                        for (int c = 0; c < 4; ++c) {
+                            values[c] = toInt(value[c]);
+                        }
+                        std::memcpy(dst, values, sizeof(values));
+                        break;
+                    }
+                    case SlotKind::UInt: {
+                        GLuint values[4];
+                        for (int c = 0; c < 4; ++c) {
+                            values[c] = toUInt(value[c]);
+                        }
+                        std::memcpy(dst, values, sizeof(values));
+                        break;
+                    }
+                    case SlotKind::Double: {
+                        std::uint32_t words[4] = {0u, 0u, 0u, 0u};
+                        for (GLint c = 0; c < slot.components; ++c) {
+                            const auto transport =
+                                extensions::fp64::encodeDoubleToDf64Transport(
+                                    value[slot.firstComponent +
+                                          static_cast<std::size_t>(c)]);
+                            words[2 * c] = transport.hi;
+                            words[2 * c + 1] = transport.lo;
+                        }
+                        std::memcpy(dst, words, sizeof(words));
+                        break;
+                    }
+                }
+            }
+        }
+        genericBuffer.data = genericBuffer.ownedData.data();
         if (!genericBuffer.attributes.empty()) {
             tdi.extraVertexBuffers.push_back(std::move(genericBuffer));
         }

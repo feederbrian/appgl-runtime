@@ -986,6 +986,12 @@ bool GLContext::setVertexAttribIImmediate(GLuint index, const GLint* values, boo
             return true;
         }
     }
+    // Between Begin and End each vertex takes the current value (GL 4.6
+    // compatibility profile, section 10.7.3): the values are latched per
+    // vertex from here on.
+    if (impl_->immediate.active && index != 0) {
+        impl_->ensureImmediateGenericAttribCapture();
+    }
     auto& si = impl_->immediateIntAttribs[index];
     auto& ui = impl_->immediateUIntAttribs[index];
     auto& fd = impl_->immediateDoubleAttribs[index];
@@ -1095,6 +1101,11 @@ bool GLContext::setVertexAttribLImmediate(GLuint index, GLint count, const GLdou
             })) {
             return true;
         }
+    }
+    // Between Begin and End each vertex takes the current value (section
+    // 10.7.3): the values are latched per vertex from here on.
+    if (impl_->immediate.active && index != 0) {
+        impl_->ensureImmediateGenericAttribCapture();
     }
     auto& slot = impl_->immediateDoubleAttribs[index];
     slot[0] = count >= 1 ? values[0] : 0.0;
