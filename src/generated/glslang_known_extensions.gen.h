@@ -23,6 +23,7 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_ANDROID_extension_pack_es31a",
     "GL_ARB_bindless_texture",
     "GL_ARB_compute_shader",
+    "GL_ARB_compute_variable_group_size",
     "GL_ARB_conservative_depth",
     "GL_ARB_cull_distance",
     "GL_ARB_derivative_control",
@@ -223,6 +224,6 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_QCOM_image_processing2",
     "GL_QCOM_tile_shading",
 };
-inline constexpr std::size_t kGlslangKnownExtensionCount = 216;
+inline constexpr std::size_t kGlslangKnownExtensionCount = 217;
 
 }  // namespace appgl

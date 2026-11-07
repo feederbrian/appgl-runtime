@@ -1,8 +1,18 @@
 diff --git a/SPIRV/GlslangToSpv.cpp b/SPIRV/GlslangToSpv.cpp
-index 9dbd527..85c9308 100644
+index 9dbd527..1be1582 100644
 --- a/SPIRV/GlslangToSpv.cpp
 +++ b/SPIRV/GlslangToSpv.cpp
-@@ -2789,6 +2789,24 @@ bool TGlslangToSpvTraverser::visitUnary(glslang::TVisit /* visit */, glslang::TI
+@@ -715,6 +715,9 @@ spv::BuiltIn TGlslangToSpvTraverser::TranslateBuiltInDecoration(glslang::TBuiltI
+ 
+     case glslang::EbvNumWorkGroups:        return spv::BuiltIn::NumWorkgroups;
+     case glslang::EbvWorkGroupSize:        return spv::BuiltIn::WorkgroupSize;
++    // [appgl-local] GL_ARB_compute_variable_group_size: an Input variable decorated WorkgroupSize, the
++    // threadgroup size the dispatch gives (the MSL back end's [[threads_per_threadgroup]])
++    case glslang::EbvLocalGroupSizeARB:    return spv::BuiltIn::WorkgroupSize;
+     case glslang::EbvWorkGroupId:          return spv::BuiltIn::WorkgroupId;
+     case glslang::EbvLocalInvocationId:    return spv::BuiltIn::LocalInvocationId;
+     case glslang::EbvLocalInvocationIndex: return spv::BuiltIn::LocalInvocationIndex;
+@@ -2789,6 +2792,24 @@ bool TGlslangToSpvTraverser::visitUnary(glslang::TVisit /* visit */, glslang::TI
          // So, this has to be block.lastMember.length().
          // SPV wants "block" and member number as the operands, go get them.
  
@@ -27,7 +37,7 @@ index 9dbd527..85c9308 100644
          uint32_t bits = node->getType().contains64BitInt() ? 64 : 32;
  
          spv::Id length;
-@@ -3108,6 +3126,19 @@ bool TGlslangToSpvTraverser::visitUnary(glslang::TVisit /* visit */, glslang::TI
+@@ -3108,6 +3129,19 @@ bool TGlslangToSpvTraverser::visitUnary(glslang::TVisit /* visit */, glslang::TI
          builder.setAccessChainRValue(result);
          return false;
  
@@ -47,7 +57,7 @@ index 9dbd527..85c9308 100644
      default:
          logger->missingFunctionality("unknown glslang unary");
          return true;  // pick up operand as placeholder result
-@@ -3311,7 +3342,9 @@ bool TGlslangToSpvTraverser::visitAggregate(glslang::TVisit visit, glslang::TInt
+@@ -3311,7 +3345,9 @@ bool TGlslangToSpvTraverser::visitAggregate(glslang::TVisit visit, glslang::TInt
          if (result) {
              builder.clearAccessChain();
              builder.setAccessChainRValue(result);
@@ -58,7 +68,7 @@ index 9dbd527..85c9308 100644
              logger->missingFunctionality("missing user function; linker needs to catch that");
  
          return false;
-@@ -7716,8 +7749,14 @@ spv::Id TGlslangToSpvTraverser::handleUserFunctionCall(const glslang::TIntermAgg
+@@ -7716,8 +7752,14 @@ spv::Id TGlslangToSpvTraverser::handleUserFunctionCall(const glslang::TIntermAgg
  {
      // Grab the function's pointer from the previously created function
      spv::Function* function = functionMap[node->getName().c_str()];
@@ -74,8 +84,31 @@ index 9dbd527..85c9308 100644
  
      const glslang::TIntermSequence& glslangArgs = node->getSequence();
      const glslang::TQualifierList& qualifiers = node->getQualifierList();
+diff --git a/glslang/Include/BaseTypes.h b/glslang/Include/BaseTypes.h
+index e681ca0..09b567a 100644
+--- a/glslang/Include/BaseTypes.h
++++ b/glslang/Include/BaseTypes.h
+@@ -362,6 +362,9 @@ enum TBuiltInVariable {
+     EbvSamplerHeapEXT,
+     EbvResourceHeapEXT,
+ 
++    // [appgl-local] GL_ARB_compute_variable_group_size: the workgroup size of the dispatch
++    EbvLocalGroupSizeARB,
++
+     EbvLast
+ };
+ 
+@@ -570,6 +573,8 @@ __inline const char* GetBuiltInVariableString(TBuiltInVariable v)
+     case EbvHitLSSPositionsNV:          return "HitSpherePositionsNV";
+     case EbvHitLSSRadiiNV:              return "HitLSSRadiiNV";
+ 
++    case EbvLocalGroupSizeARB:          return "LocalGroupSizeARB";    // [appgl-local]
++
+     default:                      return "unknown built-in variable";
+     }
+ }
 diff --git a/glslang/Include/Types.h b/glslang/Include/Types.h
-index c6b89e0..ee5f5bb 100644
+index c6b89e0..b16ebc1 100644
 --- a/glslang/Include/Types.h
 +++ b/glslang/Include/Types.h
 @@ -514,6 +514,7 @@ public:
@@ -102,7 +135,23 @@ index c6b89e0..ee5f5bb 100644
          layoutAlign = layoutNotSet;
          layoutMemberOffset = layoutNotSet;
  
-@@ -1445,7 +1448,9 @@ struct TShaderQualifiers {
+@@ -1356,6 +1359,7 @@ struct TShaderQualifiers {
+     int localSize[3];         // compute shader
+     bool localSizeNotDefault[3];        // compute shader
+     int localSizeSpecId[3];   // compute shader specialization id for gl_WorkGroupSize
++    bool localSizeVariable;   // [appgl-local] compute shader: layout(local_size_variable) in
+     bool earlyFragmentTests;  // fragment input
+     bool postDepthCoverage;   // fragment input
+     bool earlyAndLateFragmentTestsAMD; //fragment input
+@@ -1397,6 +1401,7 @@ struct TShaderQualifiers {
+         localSizeSpecId[0] = TQualifier::layoutNotSet;
+         localSizeSpecId[1] = TQualifier::layoutNotSet;
+         localSizeSpecId[2] = TQualifier::layoutNotSet;
++        localSizeVariable = false;
+         earlyFragmentTests = false;
+         earlyAndLateFragmentTestsAMD = false;
+         postDepthCoverage = false;
+@@ -1445,7 +1450,9 @@ struct TShaderQualifiers {
          if (src.pointMode)
              pointMode = true;
          for (int i = 0; i < 3; ++i) {
@@ -113,6 +162,15 @@ index c6b89e0..ee5f5bb 100644
                  localSize[i] = src.localSize[i];
          }
          for (int i = 0; i < 3; ++i) {
+@@ -1455,6 +1462,8 @@ struct TShaderQualifiers {
+             if (src.localSizeSpecId[i] != TQualifier::layoutNotSet)
+                 localSizeSpecId[i] = src.localSizeSpecId[i];
+         }
++        if (src.localSizeVariable)
++            localSizeVariable = true;
+         if (src.earlyFragmentTests)
+             earlyFragmentTests = true;
+         if (src.earlyAndLateFragmentTestsAMD)
 diff --git a/glslang/MachineIndependent/Constant.cpp b/glslang/MachineIndependent/Constant.cpp
 index d6528b7..e3b34f9 100644
 --- a/glslang/MachineIndependent/Constant.cpp
@@ -668,7 +726,7 @@ index d6528b7..e3b34f9 100644
                      newConstArray[comp].setDConst(childConstUnions[2][arg2comp].getBConst()
                          ? childConstUnions[1][arg1comp].getDConst()
 diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
-index d4f87a4..cec02c1 100644
+index d4f87a4..58dbb5d 100644
 --- a/glslang/MachineIndependent/Initialize.cpp
 +++ b/glslang/MachineIndependent/Initialize.cpp
 @@ -489,6 +489,32 @@ bool ValidVersion(const BuiltInFunction& function, int version, EProfile profile
@@ -855,7 +913,22 @@ index d4f87a4..cec02c1 100644
          stageBuiltins[EShLangFragment].append(derivativeControls);
          stageBuiltins[EShLangFragment].append("\n");
      }
-@@ -6155,6 +6234,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -6046,6 +6125,14 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+             "\n");
+     }
+ 
++    // [appgl-local] GL_ARB_compute_variable_group_size: the workgroup size of the dispatch, an input (so it cannot
++    // size an array), declared where the other desktop compute built-ins are
++    if (profile != EEsProfile && version >= 420) {
++        stageBuiltins[EShLangCompute].append(
++            "in highp uvec3 gl_LocalGroupSizeARB;"
++            "\n");
++    }
++
+     // GL_QCOM_tile_shading
+     if ((profile == EEsProfile && version >= 310) ||
+         (profile != EEsProfile && version >= 460)) {
+@@ -6155,6 +6242,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
              "in highp int gl_DeviceIndex;"     // GL_EXT_device_group
              "in int gl_DrawIDARB;"             // GL_ARB_shader_draw_parameters
              "in int gl_ViewIndex;"             // GL_EXT_multiview
@@ -865,7 +938,7 @@ index d4f87a4..cec02c1 100644
              "\n");
  
          stageBuiltins[EShLangTask].append(
-@@ -6754,11 +6836,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -6754,11 +6844,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "     out int  gl_SampleMask[];"
                  );
  
@@ -891,7 +964,7 @@ index d4f87a4..cec02c1 100644
          }
  
          if (version >= 150)
-@@ -6766,7 +6857,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -6766,7 +6865,9 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "flat in  int  gl_SampleMaskIn[];"
              );
  
@@ -902,7 +975,7 @@ index d4f87a4..cec02c1 100644
              stageBuiltins[EShLangFragment].append(
                  "flat in int gl_Layer;"
                  "flat in int gl_ViewportIndex;"
-@@ -6846,10 +6939,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -6846,10 +6947,20 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
                  "flat  in highp    int gl_SampleMaskIn[];"
                  "     out highp    int gl_SampleMask[];"
                  );
@@ -927,7 +1000,7 @@ index d4f87a4..cec02c1 100644
          }
          stageBuiltins[EShLangFragment].append(
              "highp float gl_FragDepthEXT;"       // GL_EXT_frag_depth
-@@ -6908,7 +7011,8 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+@@ -6908,7 +7019,8 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
      }
  
      // GL_ARB_shader_ballot
@@ -937,7 +1010,7 @@ index d4f87a4..cec02c1 100644
          const char* ballotDecls =
              "uniform uint gl_SubGroupSizeARB;"
              "in uint     gl_SubGroupInvocationARB;"
-@@ -7450,7 +7554,10 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+@@ -7450,7 +7562,10 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
  
      int sizeDims = dimMap[sampler.dim] + (sampler.arrayed ? 1 : 0) - (sampler.dim == EsdCube ? 1 : 0);
  
@@ -949,7 +1022,7 @@ index d4f87a4..cec02c1 100644
          return;
  
      if (profile == EEsProfile)
-@@ -7477,7 +7584,22 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
+@@ -7477,7 +7592,22 @@ void TBuiltIns::addQueryFunctions(TSampler sampler, const TString& typeName, int
  
      // GL_ARB_shader_texture_image_samples
      // TODO: spec issue? there are no memory qualifiers; how to query a writeonly/readonly image, etc?
@@ -973,7 +1046,7 @@ index d4f87a4..cec02c1 100644
          commonBuiltins.append("int ");
          if (sampler.isImage())
              commonBuiltins.append("imageSamples(readonly writeonly volatile coherent nontemporal ");
-@@ -8676,7 +8798,9 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
+@@ -8676,7 +8806,9 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
          }
  
          // enhanced layouts
@@ -984,7 +1057,7 @@ index d4f87a4..cec02c1 100644
              snprintf(builtInConstant, maxSize, "const int gl_MaxTransformFeedbackBuffers = %d;", resources.maxTransformFeedbackBuffers);
              s.append(builtInConstant);
              snprintf(builtInConstant, maxSize, "const int gl_MaxTransformFeedbackInterleavedComponents = %d;", resources.maxTransformFeedbackInterleavedComponents);
-@@ -8774,7 +8898,17 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
+@@ -8774,7 +8906,17 @@ void TBuiltIns::initialize(const TBuiltInResource &resources, int version, EProf
      }
  
      // GL_ARB_cull_distance
@@ -1003,7 +1076,7 @@ index d4f87a4..cec02c1 100644
          snprintf(builtInConstant, maxSize, "const int gl_MaxCullDistances = %d;",                resources.maxCullDistances);
          s.append(builtInConstant);
          snprintf(builtInConstant, maxSize, "const int gl_MaxCombinedClipAndCullDistances = %d;", resources.maxCombinedClipAndCullDistances);
-@@ -8970,7 +9104,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -8970,7 +9112,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
              symbolTable.setFunctionExtensions("readInvocationARB",      1, &E_GL_ARB_shader_ballot);
              symbolTable.setFunctionExtensions("readFirstInvocationARB", 1, &E_GL_ARB_shader_ballot);
  
@@ -1012,7 +1085,7 @@ index d4f87a4..cec02c1 100644
                  symbolTable.setFunctionExtensions("anyInvocationARB",       1, &E_GL_ARB_shader_group_vote);
                  symbolTable.setFunctionExtensions("allInvocationsARB",      1, &E_GL_ARB_shader_group_vote);
                  symbolTable.setFunctionExtensions("allInvocationsEqualARB", 1, &E_GL_ARB_shader_group_vote);
-@@ -9015,6 +9149,9 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9015,6 +9157,9 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
              symbolTable.setFunctionExtensions("mid3", 1, &E_GL_AMD_shader_trinary_minmax);
          }
  
@@ -1022,7 +1095,7 @@ index d4f87a4..cec02c1 100644
          if (profile != EEsProfile) {
              symbolTable.setVariableExtensions("gl_SIMDGroupSizeAMD", 1, &E_GL_AMD_gcn_shader);
              SpecialQualifier("gl_SIMDGroupSizeAMD", EvqVaryingIn, EbvSubGroupSize, symbolTable);
-@@ -9403,7 +9540,15 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9403,7 +9548,15 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
                  BuiltInVariable("gl_SampleMaskIn",    EbvSampleMask,     symbolTable);
                  symbolTable.setVariableExtensions("gl_SampleMaskIn", Num_AEP_core_gpu_shader5, AEP_core_gpu_shader5);
  
@@ -1039,7 +1112,7 @@ index d4f87a4..cec02c1 100644
  
                  symbolTable.setVariableExtensions("gl_SampleMask",     1, &E_GL_ARB_sample_shading);
                  symbolTable.setVariableExtensions("gl_SampleID",       1, &E_GL_ARB_sample_shading);
-@@ -9424,6 +9569,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9424,6 +9577,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  
          BuiltInVariable("gl_Layer",           EbvLayer,          symbolTable);
          BuiltInVariable("gl_ViewportIndex",   EbvViewportIndex,  symbolTable);
@@ -1052,7 +1125,7 @@ index d4f87a4..cec02c1 100644
  
          // Compatibility variables
  
-@@ -9510,37 +9661,41 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9510,37 +9669,41 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  
          // E_GL_ARB_gpu_shader5/E_GL_NV_gpu_shader5 
          if (profile != EEsProfile && version < 400) {
@@ -1113,7 +1186,20 @@ index d4f87a4..cec02c1 100644
              symbolTable.setFunctionExtensions("atomicCounterAddARB"     , 1, &E_GL_ARB_shader_atomic_counter_ops);
              symbolTable.setFunctionExtensions("atomicCounterSubtractARB", 1, &E_GL_ARB_shader_atomic_counter_ops);
              symbolTable.setFunctionExtensions("atomicCounterMinARB"     , 1, &E_GL_ARB_shader_atomic_counter_ops);
-@@ -10658,6 +10813,9 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -9988,6 +10151,12 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+             symbolTable.setVariableExtensions("gl_ViewIndex",    1, &E_GL_EXT_multiview);
+         }
+ 
++        // [appgl-local] GL_ARB_compute_variable_group_size: the extension is required at every version
++        if (profile != EEsProfile && version >= 420) {
++            BuiltInVariable("gl_LocalGroupSizeARB", EbvLocalGroupSizeARB, symbolTable);
++            symbolTable.setVariableExtensions("gl_LocalGroupSizeARB", 1, &E_GL_ARB_compute_variable_group_size);
++        }
++
+         if (profile != EEsProfile && version < 430) {
+             symbolTable.setVariableExtensions("gl_NumWorkGroups",        1, &E_GL_ARB_compute_shader);
+             symbolTable.setVariableExtensions("gl_WorkGroupSize",        1, &E_GL_ARB_compute_shader);
+@@ -10658,6 +10827,9 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
              // GL_EXT_multiview
              BuiltInVariable("gl_ViewIndex", EbvViewIndex, symbolTable);
              symbolTable.setVariableExtensions("gl_ViewIndex", 1, &E_GL_EXT_multiview);
@@ -1123,7 +1209,7 @@ index d4f87a4..cec02c1 100644
  
              // GL_ARB_shader_ballot
              symbolTable.setVariableExtensions("gl_SubGroupSizeARB",       1, &E_GL_ARB_shader_ballot);
-@@ -10992,7 +11150,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -10992,7 +11164,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
      symbolTable.relateToOperator("clockRealtimeEXT",     EOpReadClockDeviceKHR);
      symbolTable.relateToOperator("clockRealtime2x32EXT", EOpReadClockDeviceKHR);
  
@@ -1132,7 +1218,7 @@ index d4f87a4..cec02c1 100644
          symbolTable.relateToOperator("atomicCounterAddARB",      EOpAtomicCounterAdd);
          symbolTable.relateToOperator("atomicCounterSubtractARB", EOpAtomicCounterSubtract);
          symbolTable.relateToOperator("atomicCounterMinARB",      EOpAtomicCounterMin);
-@@ -11082,6 +11240,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -11082,6 +11254,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
          symbolTable.relateToOperator("subpassLoadMS",           EOpSubpassLoadMS);
  
          symbolTable.relateToOperator("textureGather",           EOpTextureGather);
@@ -1140,7 +1226,7 @@ index d4f87a4..cec02c1 100644
          symbolTable.relateToOperator("textureGatherOffset",     EOpTextureGatherOffset);
          symbolTable.relateToOperator("textureGatherOffsets",    EOpTextureGatherOffsets);
  
-@@ -11182,7 +11341,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -11182,7 +11355,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
              symbolTable.relateToOperator("readInvocationARB",               EOpReadInvocation);
              symbolTable.relateToOperator("readFirstInvocationARB",          EOpReadFirstInvocation);
  
@@ -1149,7 +1235,7 @@ index d4f87a4..cec02c1 100644
                  symbolTable.relateToOperator("anyInvocationARB",            EOpAnyInvocation);
                  symbolTable.relateToOperator("allInvocationsARB",           EOpAllInvocations);
                  symbolTable.relateToOperator("allInvocationsEqualARB",      EOpAllInvocationsEqual);
-@@ -11422,7 +11581,8 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -11422,7 +11595,8 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
          break;
  
      case EShLangFragment:
@@ -1159,7 +1245,7 @@ index d4f87a4..cec02c1 100644
              symbolTable.relateToOperator("dFdxFine",     EOpDPdxFine);
              symbolTable.relateToOperator("dFdyFine",     EOpDPdyFine);
              symbolTable.relateToOperator("fwidthFine",   EOpFwidthFine);
-@@ -11690,7 +11850,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+@@ -11690,7 +11864,7 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
  //
  void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion& spvVersion, EShLanguage language, TSymbolTable& symbolTable, const TBuiltInResource &resources)
  {
@@ -1268,7 +1354,7 @@ index 68e57e3..2e11111 100644
      TConstUnionArray unionArray(1);
      unionArray[0].setDConst(d);
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..9288688 100644
+index 99771e1..6064979 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -72,13 +72,21 @@ TParseContext::TParseContext(TSymbolTable& symbolTable, TIntermediate& interm, b
@@ -2018,7 +2104,21 @@ index 99771e1..9288688 100644
                  requireExtensions(loc, 1, &E_GL_ARB_fragment_shader_interlock, TQualifier::getInterlockOrderingString(order));
                  if (order == EioShadingRateInterlockOrdered || order == EioShadingRateInterlockUnordered)
                      requireExtensions(loc, 1, &E_GL_NV_shading_rate_image, TQualifier::getInterlockOrderingString(order));
-@@ -7063,8 +7444,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7013,6 +7394,13 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+         }
+     }
+     if (language == EShLangCompute) {
++        // [appgl-local] GL_ARB_compute_variable_group_size: the local group size is given by the dispatch
++        if (id == "local_size_variable") {
++            requireProfile(loc, ~EEsProfile, "local_size_variable");
++            requireExtensions(loc, 1, &E_GL_ARB_compute_variable_group_size, "local_size_variable");
++            publicType.shaderQualifiers.localSizeVariable = true;
++            return;
++        }
+         if (id.compare(0, 17, "derivative_group_") == 0) {
+             requireExtensions(loc, 1, &E_GL_NV_compute_shader_derivatives, "compute shader derivatives");
+             if (id == "derivative_group_quadsnv") {
+@@ -7063,8 +7451,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
      if (constUnion) {
          value = constUnion->getConstArray()[0].getIConst();
          if (! constUnion->isLiteral()) {
@@ -2029,7 +2129,7 @@ index 99771e1..9288688 100644
          }
      } else {
          // grammar should have give out the error message
-@@ -7098,8 +7479,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7098,8 +7486,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
      } else if (id == "align") {
          const char* feature = "uniform buffer-member align";
          if (spvVersion.spv == 0) {
@@ -2040,7 +2140,7 @@ index 99771e1..9288688 100644
          }
          // "The specified alignment must be a power of 2, or a compile-time error results."
          if (! IsPow2(value))
-@@ -7114,9 +7495,25 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7114,9 +7502,25 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          const char* exts[2] = { E_GL_ARB_separate_shader_objects, E_GL_ARB_explicit_attrib_location };
          // GL_ARB_explicit_uniform_location requires 330 or GL_ARB_explicit_attrib_location we do not need to add it here
          profileRequires(loc, ~EEsProfile, 330, 2, exts, "location");
@@ -2069,7 +2169,7 @@ index 99771e1..9288688 100644
              publicType.qualifier.layoutLocation = value;
          if (nonLiteral)
              error(loc, "needs a literal integer", "location", "");
-@@ -7157,8 +7554,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7157,8 +7561,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == "component") {
@@ -2080,7 +2180,7 @@ index 99771e1..9288688 100644
          if ((unsigned)value >= TQualifier::layoutComponentEnd)
              error(loc, "component is too large", id.c_str(), "");
          else
-@@ -7175,8 +7572,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7175,8 +7579,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          intermediate.setXfbMode();
          const char* feature = "transform feedback qualifier";
          requireStage(loc, (EShLanguageMask)(EShLangVertexMask | EShLangGeometryMask | EShLangTessControlMask | EShLangTessEvaluationMask), feature);
@@ -2091,7 +2191,7 @@ index 99771e1..9288688 100644
          if (id == "xfb_buffer") {
              // "It is a compile-time error to specify an *xfb_buffer* that is greater than
              // the implementation-dependent constant gl_MaxTransformFeedbackBuffers."
-@@ -7340,9 +7737,9 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7340,9 +7744,9 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
  
      case EShLangFragment:
          if (id == "index") {
@@ -2103,7 +2203,7 @@ index 99771e1..9288688 100644
              profileRequires(loc, EEsProfile ,310, E_GL_EXT_blend_func_extended, "index layout qualifier on fragment output");
              // "It is also a compile-time error if a fragment shader sets a layout index to less than 0 or greater than 1."
              if (value < 0 || value > 1) {
-@@ -7515,6 +7912,8 @@ void TParseContext::mergeObjectLayoutQualifiers(TQualifier& dst, const TQualifie
+@@ -7515,6 +7919,8 @@ void TParseContext::mergeObjectLayoutQualifiers(TQualifier& dst, const TQualifie
              dst.layoutLocation = src.layoutLocation;
          if (src.hasOffset())
              dst.layoutOffset = src.layoutOffset;
@@ -2112,7 +2212,7 @@ index 99771e1..9288688 100644
          if (src.hasSet())
              dst.layoutSet = src.layoutSet;
          if (src.layoutBinding != TQualifier::layoutBindingEnd)
-@@ -7579,6 +7978,77 @@ void TParseContext::mergeObjectLayoutQualifiers(TQualifier& dst, const TQualifie
+@@ -7579,6 +7985,77 @@ void TParseContext::mergeObjectLayoutQualifiers(TQualifier& dst, const TQualifie
      }
  }
  
@@ -2190,7 +2290,7 @@ index 99771e1..9288688 100644
  // Do error layout error checking given a full variable/block declaration.
  void TParseContext::layoutObjectCheck(const TSourceLoc& loc, const TSymbol& symbol)
  {
-@@ -7587,6 +8057,8 @@ void TParseContext::layoutObjectCheck(const TSourceLoc& loc, const TSymbol& symb
+@@ -7587,6 +8064,8 @@ void TParseContext::layoutObjectCheck(const TSourceLoc& loc, const TSymbol& symb
  
      // first, cross check WRT to just the type
      layoutTypeCheck(loc, type);
@@ -2199,7 +2299,7 @@ index 99771e1..9288688 100644
  
      // now, any remaining error checking based on the object itself
  
-@@ -7721,8 +8193,16 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7721,8 +8200,16 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
          switch (qualifier.storage) {
          case EvqVaryingIn:
          case EvqVaryingOut:
@@ -2218,7 +2318,7 @@ index 99771e1..9288688 100644
              if (type.getQualifier().isTaskMemory())
                  error(loc, "cannot apply to taskNV in/out blocks", "location", "");
              break;
-@@ -7813,10 +8293,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7813,10 +8300,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
                      }
                  }
              }
@@ -2258,7 +2358,16 @@ index 99771e1..9288688 100644
              if (qualifier.layoutBinding >= (unsigned int)resources.maxAtomicCounterBindings) {
                  error(loc, "atomic_uint binding is too large; see gl_MaxAtomicCounterBindings", "binding", "");
                  return;
-@@ -8173,6 +8679,20 @@ void TParseContext::checkNoShaderLayouts(const TSourceLoc& loc, const TShaderQua
+@@ -8130,6 +8643,8 @@ void TParseContext::checkNoShaderLayouts(const TSourceLoc& loc, const TShaderQua
+         if (shaderQualifiers.localSizeSpecId[i] != TQualifier::layoutNotSet)
+             error(loc, message, "local_size id", "");
+     }
++    if (shaderQualifiers.localSizeVariable)    // [appgl-local]
++        error(loc, message, "local_size_variable", "");
+     if (shaderQualifiers.vertices != TQualifier::layoutNotSet) {
+         if (language == EShLangGeometry || language == EShLangMesh)
+             error(loc, message, "max_vertices", "");
+@@ -8173,6 +8688,20 @@ void TParseContext::checkNoShaderLayouts(const TSourceLoc& loc, const TShaderQua
          error(loc, message, "shading_rate_zQCOM", "");
  }
  
@@ -2279,7 +2388,7 @@ index 99771e1..9288688 100644
  // Correct and/or advance an object's offset layout qualifier.
  void TParseContext::fixOffset(const TSourceLoc& loc, TSymbol& symbol)
  {
-@@ -8268,7 +8788,8 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
+@@ -8268,7 +8797,8 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
      else if (version < 400) {
          bool needfindFunction400 = extensionTurnedOn(E_GL_ARB_gpu_shader_fp64)
                                    || extensionTurnedOn(E_GL_ARB_gpu_shader5)
@@ -2289,7 +2398,7 @@ index 99771e1..9288688 100644
          function = needfindFunction400 ? findFunction400(loc, call, builtIn) : findFunction120(loc, call, builtIn);
      }
      else if (explicitTypesEnabled)
-@@ -8652,7 +9173,12 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
+@@ -8652,7 +9182,12 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
          realFunc.addParameter(TParameter().copyParam(tmpP));
          arguments = intermediate.growAggregate(arguments, intermediate.addConstantUnion(1, loc, true));
  
@@ -2302,7 +2411,7 @@ index 99771e1..9288688 100644
      } else if (function->getName() == "atomicCounterDecrement") {
          // change atomicCounterDecrement into an atomicAdd with -1
          // and subtract 1 from result, to return post-decrement value
-@@ -8669,7 +9195,11 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
+@@ -8669,7 +9204,11 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
          realFunc.addParameter(TParameter().copyParam(tmpP));
          arguments = intermediate.growAggregate(arguments, intermediate.addConstantUnion(-1, loc, true));
  
@@ -2314,7 +2423,7 @@ index 99771e1..9288688 100644
  
          // post decrement, so that it matches AtomicCounterDecrement semantics
          if (result) {
-@@ -8685,6 +9215,177 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
+@@ -8685,6 +9224,177 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
      return result;
  }
  
@@ -2492,7 +2601,7 @@ index 99771e1..9288688 100644
  // When a declaration includes a type, but not a variable name, it can be used
  // to establish defaults.
  void TParseContext::declareTypeDefaults(const TSourceLoc& loc, const TPublicType& publicType)
-@@ -8818,6 +9519,43 @@ bool TParseContext::vkRelaxedRemapUniformVariable(const TSourceLoc& loc, TString
+@@ -8818,6 +9528,43 @@ bool TParseContext::vkRelaxedRemapUniformVariable(const TSourceLoc& loc, TString
      }
  
      if (initializer) {
@@ -2536,7 +2645,7 @@ index 99771e1..9288688 100644
          warn(loc, "Ignoring initializer for uniform", identifier.c_str(), "");
          initializer = nullptr;
      }
-@@ -8948,14 +9686,56 @@ static void ForEachOpaque(const TType& type, const TString& path, Function callb
+@@ -8948,14 +9695,56 @@ static void ForEachOpaque(const TType& type, const TString& path, Function callb
      recursion(type, path, false, recursion);
  }
  
@@ -2595,7 +2704,7 @@ index 99771e1..9288688 100644
                        TArraySizes arraySizes = {};
                        if (type.getArraySizes()) arraySizes = *type.getArraySizes();
                        TTypeParameters typeParameters = {};
-@@ -8979,11 +9759,148 @@ void TParseContext::vkRelaxedRemapUniformMembers(const TSourceLoc& loc, const TP
+@@ -8979,11 +9768,148 @@ void TParseContext::vkRelaxedRemapUniformMembers(const TSourceLoc& loc, const TP
                        memberType.qualifier.storage = publicType.qualifier.storage;
                        memberType.shaderQualifiers = publicType.shaderQualifiers;
  
@@ -2745,7 +2854,7 @@ index 99771e1..9288688 100644
  void TParseContext::vkRelaxedRemapFunctionParameter(TFunction* function, TParameter& param, std::vector<int>* newParams)
  {
      function->addParameter(param);
-@@ -9062,6 +9979,43 @@ struct AccessChainTraverser : public TIntermTraverser {
+@@ -9062,6 +9988,43 @@ struct AccessChainTraverser : public TIntermTraverser {
  
  TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc, TFunction* function, TIntermTyped* intermTyped)
  {
@@ -2789,7 +2898,7 @@ index 99771e1..9288688 100644
      AccessChainTraverser accessChainTraverser{};
      intermTyped->traverse(&accessChainTraverser);
  
-@@ -9084,10 +10038,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9084,10 +10047,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
      {
          TIntermNode* remappedArgument = intermTyped;
          {
@@ -2803,7 +2912,7 @@ index 99771e1..9288688 100644
              else
              {
                  TVariable* variable = new TVariable(param.name, *param.type);
-@@ -9116,10 +10072,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9116,10 +10081,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
          for (int paramIndex : newParams)
          {
              TParameter& newParam = function->operator[](paramIndex);
@@ -2817,7 +2926,7 @@ index 99771e1..9288688 100644
              else
              {
                  TVariable* variable = new TVariable(newParam.name, *newParam.type);
-@@ -9133,12 +10091,27 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9133,12 +10100,27 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
      }
  }
  
@@ -2846,7 +2955,7 @@ index 99771e1..9288688 100644
      AccessChainTraverser traverser{};
      base.traverse(&traverser);
      if (!traverser.path.empty())
-@@ -9464,6 +10437,153 @@ TVariable* TParseContext::declareNonArray(const TSourceLoc& loc, const TString&
+@@ -9464,6 +10446,153 @@ TVariable* TParseContext::declareNonArray(const TSourceLoc& loc, const TString&
      return nullptr;
  }
  
@@ -3000,7 +3109,7 @@ index 99771e1..9288688 100644
  //
  // Handle all types of initializers from the grammar.
  //
-@@ -9537,8 +10657,17 @@ TIntermNode* TParseContext::executeInitializer(const TSourceLoc& loc, TIntermTyp
+@@ -9537,8 +10666,17 @@ TIntermNode* TParseContext::executeInitializer(const TSourceLoc& loc, TIntermTyp
      }
  
      // Fix outer arrayness if variable is unsized, getting size from the initializer
@@ -3019,7 +3128,7 @@ index 99771e1..9288688 100644
  
      // Inner arrayness can also get set by an initializer
      if (initializer->getType().isArrayOfArrays() && variable->getType().isArrayOfArrays() &&
-@@ -9553,6 +10682,17 @@ TIntermNode* TParseContext::executeInitializer(const TSourceLoc& loc, TIntermTyp
+@@ -9553,6 +10691,17 @@ TIntermNode* TParseContext::executeInitializer(const TSourceLoc& loc, TIntermTyp
          }
      }
  
@@ -3037,7 +3146,7 @@ index 99771e1..9288688 100644
      // Uniforms require a compile-time constant initializer
      if (qualifier == EvqUniform && ! initializer->getType().getQualifier().isFrontEndConstant()) {
          error(loc, "uniform initializers must be constant", "=", "'%s'",
-@@ -9705,6 +10845,25 @@ TIntermTyped* TParseContext::convertInitializerList(const TSourceLoc& loc, const
+@@ -9705,6 +10854,25 @@ TIntermTyped* TParseContext::convertInitializerList(const TSourceLoc& loc, const
              initList->getSequence()[i] = convertInitializerList(loc, vectorType, initList->getSequence()[i]->getAsTyped());
              if (initList->getSequence()[i] == nullptr)
                  return nullptr;
@@ -3063,7 +3172,7 @@ index 99771e1..9288688 100644
          }
      } else if (type.isVector()) {
          if (type.getVectorSize() != (int)initList->getSequence().size()) {
-@@ -10397,6 +11556,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10397,6 +11565,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
      blockQualifierCheck(loc, currentBlockQualifier, instanceName != nullptr);
      if (arraySizes != nullptr) {
          arraySizesCheck(loc, currentBlockQualifier, arraySizes, nullptr, false);
@@ -3076,7 +3185,7 @@ index 99771e1..9288688 100644
          arrayOfArrayVersionCheck(loc, arraySizes);
          if (arraySizes->getNumDims() > 1)
              requireProfile(loc, ~EEsProfile, "array-of-array of block");
-@@ -10409,8 +11574,39 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10409,8 +11583,39 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          const TSourceLoc& memberLoc = typeList[member].loc;
          if (memberQualifier.storage != EvqTemporary && memberQualifier.storage != EvqGlobal && memberQualifier.storage != currentBlockQualifier.storage)
              error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
@@ -3116,7 +3225,7 @@ index 99771e1..9288688 100644
          inheritMemoryQualifiers(currentBlockQualifier, memberQualifier);
          if (currentBlockQualifier.perPrimitiveNV)
              memberQualifier.perPrimitiveNV = currentBlockQualifier.perPrimitiveNV;
-@@ -10426,6 +11622,15 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10426,6 +11631,15 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              error(memberLoc, "member cannot have a spirv_decorate_id qualifier", memberType.getFieldName().c_str(), "");
          if ((currentBlockQualifier.storage == EvqUniform || currentBlockQualifier.storage == EvqBuffer) && (memberQualifier.isInterpolation() || memberQualifier.isAuxiliary()))
              error(memberLoc, "member of uniform or buffer block cannot have an auxiliary or interpolation qualifier", memberType.getFieldName().c_str(), "");
@@ -3132,7 +3241,7 @@ index 99771e1..9288688 100644
          if (memberType.isArray())
              arraySizesCheck(memberLoc, currentBlockQualifier, memberType.getArraySizes(), nullptr, member == typeList.size() - 1);
          if (memberQualifier.hasOffset()) {
-@@ -10527,8 +11732,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10527,8 +11741,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              switch (currentBlockQualifier.storage) {
              case EvqVaryingIn:
              case EvqVaryingOut:
@@ -3143,7 +3252,7 @@ index 99771e1..9288688 100644
                  profileRequires(memberLoc, EEsProfile, 320, Num_AEP_shader_io_blocks, AEP_shader_io_blocks, feature);
                  memberWithLocation = true;
                  break;
-@@ -10557,6 +11762,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10557,6 +11771,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          memberQualifier = newMemberQualification;
      }
  
@@ -3166,7 +3275,7 @@ index 99771e1..9288688 100644
      layoutMemberLocationArrayCheck(loc, memberWithLocation, arraySizes);
  
      // Ensure that the block has an XfbBuffer assigned. This is needed
-@@ -10571,12 +11792,35 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10571,12 +11801,35 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
  
      // Process the members
      fixBlockLocations(loc, currentBlockQualifier, typeList, memberWithLocation, memberWithoutLocation);
@@ -3203,7 +3312,7 @@ index 99771e1..9288688 100644
  
      if (memberWithPerViewQualifier) {
          for (unsigned int member = 0; member < typeList.size(); ++member) {
-@@ -10640,6 +11884,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10640,6 +11893,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          TVariable* blockNameVar = new TVariable(blockName, blockNameType);
          if (! symbolTable.insert(*blockNameVar)) {
              TSymbol* existingName = symbolTable.find(*blockName);
@@ -3216,7 +3325,7 @@ index 99771e1..9288688 100644
              if (existingName->getType().getBasicType() == EbtBlock) {
                  if (existingName->getType().getQualifier().storage == blockType.getQualifier().storage) {
                      error(loc, "Cannot reuse block name within the same interface:", blockName->c_str(), blockType.getStorageQualifierString());
-@@ -10721,8 +11971,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
+@@ -10721,8 +11980,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
              requireExtensions(loc, 1, &E_GL_EXT_scalar_block_layout, "std430 requires the buffer storage qualifier");
          break;
      case EvqBuffer:
@@ -3227,7 +3336,7 @@ index 99771e1..9288688 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "buffer block");
          break;
      case EvqVaryingIn:
-@@ -10953,7 +12203,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
+@@ -10953,7 +12212,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
  
              // GLSL: "It is a compile-time error to specify an offset that is smaller than the offset of the previous
              // member in the block or that lies within the previous member of the block"
@@ -3238,7 +3347,7 @@ index 99771e1..9288688 100644
                  if (memberQualifier.layoutOffset < offset)
                      error(memberLoc, "cannot lie in previous members", "offset", "");
  
-@@ -11084,7 +12336,9 @@ void TParseContext::fixBlockUniformLayoutPacking(TQualifier& qualifier, TTypeLis
+@@ -11084,7 +12345,9 @@ void TParseContext::fixBlockUniformLayoutPacking(TQualifier& qualifier, TTypeLis
  // For an identifier that is already declared, add more qualification to it.
  void TParseContext::addQualifierToExisting(const TSourceLoc& loc, TQualifier qualifier, const TString& identifier)
  {
@@ -3249,7 +3358,7 @@ index 99771e1..9288688 100644
  
      // A forward declaration of a block reference looks to the grammar like adding
      // a qualifier to an existing symbol. Detect this and create the block reference
-@@ -11140,6 +12394,14 @@ void TParseContext::addQualifierToExisting(const TSourceLoc& loc, TQualifier qua
+@@ -11140,6 +12403,14 @@ void TParseContext::addQualifierToExisting(const TSourceLoc& loc, TQualifier qua
          symbol->getWritableType().getQualifier().invariant = true;
          invariantCheck(loc, symbol->getType().getQualifier());
      } else if (qualifier.isNoContraction()) {
@@ -3264,7 +3373,7 @@ index 99771e1..9288688 100644
          if (intermediate.inIoAccessed(identifier))
              error(loc, "cannot change qualification after use", "precise", "");
          symbol->getWritableType().getQualifier().setNoContraction();
-@@ -11165,8 +12427,14 @@ void TParseContext::invariantCheck(const TSourceLoc& loc, const TQualifier& qual
+@@ -11165,8 +12436,14 @@ void TParseContext::invariantCheck(const TSourceLoc& loc, const TQualifier& qual
  
      bool pipeOut = qualifier.isPipeOutput();
      bool pipeIn = qualifier.isPipeInput();
@@ -3280,7 +3389,7 @@ index 99771e1..9288688 100644
              error(loc, "can only apply to an output", "invariant", "");
      } else {
          if ((language == EShLangVertex && pipeIn) || (! pipeOut && ! pipeIn))
-@@ -11271,6 +12539,15 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+@@ -11271,9 +12548,21 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
          else
              error(loc, "can only apply to 'in'", "point_mode", "");
      }
@@ -3296,7 +3405,33 @@ index 99771e1..9288688 100644
  
      for (int i = 0; i < 3; ++i) {
          if (publicType.shaderQualifiers.localSizeNotDefault[i]) {
-@@ -11486,9 +12763,21 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
++            // [appgl-local] GL_ARB_compute_variable_group_size: a fixed size after local_size_variable
++            if (publicType.qualifier.storage == EvqVaryingIn && intermediate.isLocalSizeVariable())
++                error(loc, "cannot be combined with local_size_variable", "local_size", "");
+             if (publicType.qualifier.storage == EvqVaryingIn) {
+                 if (! intermediate.setLocalSize(i, publicType.shaderQualifiers.localSize[i]))
+                     error(loc, "cannot change previously set size", "local_size", "");
+@@ -11363,6 +12652,19 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+         }
+     }
+ 
++    // [appgl-local] GL_ARB_compute_variable_group_size: "If a compute shader including a local_size_variable
++    // qualifier also declares a fixed local group size using the local_size_x, local_size_y, or local_size_z
++    // qualifiers, a compile-time error results." A fixed size in the same declaration or an earlier one is set by
++    // now; one in a later declaration is refused above.
++    if (publicType.shaderQualifiers.localSizeVariable) {
++        if (publicType.qualifier.storage != EvqVaryingIn)
++            error(loc, "can only apply to 'in'", "local_size_variable", "");
++        else if (intermediate.isLocalSizeSet() || intermediate.isLocalSizeSpecialized())
++            error(loc, "cannot be combined with local_size_x, local_size_y or local_size_z", "local_size_variable", "");
++        else
++            intermediate.setLocalSizeVariable();
++    }
++
+     if (publicType.shaderQualifiers.earlyFragmentTests) {
+         if (publicType.qualifier.storage == EvqVaryingIn)
+             intermediate.setEarlyFragmentTests();
+@@ -11486,9 +12788,21 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
          qualifier.precision != EpqNone)
          error(loc, "cannot use auxiliary, memory, interpolation, or precision qualifier in a default qualifier declaration (declaration with no type)", "qualifier", "");
  
@@ -3319,7 +3454,7 @@ index 99771e1..9288688 100644
          qualifier.hasAlign())
          error(loc, "cannot use offset or align qualifiers in a default qualifier declaration (declaration with no type)", "layout qualifier", "");
  
-@@ -11530,7 +12819,7 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+@@ -11530,7 +12844,7 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
          return;
      }
  
@@ -3328,7 +3463,7 @@ index 99771e1..9288688 100644
          error(loc, "cannot declare a default, include a type or full declaration", "binding", "");
      if (qualifier.hasAnyLocation())
          error(loc, "cannot declare a default, use a full declaration", "location/component/index", "");
-@@ -11634,6 +12923,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
+@@ -11634,6 +12948,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
      return switchNode;
  }
  
@@ -3583,10 +3718,18 @@ index 7a0433c..3b5910d 100644
      } finalLinkTraverser;
  
 diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
-index ce705a3..9aa4aef 100644
+index ce705a3..b0135a9 100644
 --- a/glslang/MachineIndependent/Versions.cpp
 +++ b/glslang/MachineIndependent/Versions.cpp
-@@ -212,7 +212,7 @@ void TParseVersions::initializeExtensionBehavior()
+@@ -191,6 +191,7 @@ void TParseVersions::initializeExtensionBehavior()
+     extensionBehavior[E_GL_ARB_gpu_shader5]                  = EBhDisable;
+     extensionBehavior[E_GL_ARB_separate_shader_objects]      = EBhDisable;
+     extensionBehavior[E_GL_ARB_compute_shader]               = EBhDisable;
++    extensionBehavior[E_GL_ARB_compute_variable_group_size]  = EBhDisable;    // [appgl-local]
+     extensionBehavior[E_GL_ARB_tessellation_shader]          = EBhDisable;
+     extensionBehavior[E_GL_ARB_enhanced_layouts]             = EBhDisable;
+     extensionBehavior[E_GL_ARB_texture_cube_map_array]       = EBhDisable;
+@@ -212,7 +213,7 @@ void TParseVersions::initializeExtensionBehavior()
      extensionBehavior[E_GL_ARB_sparse_texture2]              = EBhDisable;
      extensionBehavior[E_GL_ARB_sparse_texture_clamp]         = EBhDisable;
      extensionBehavior[E_GL_ARB_shader_stencil_export]        = EBhDisable;
@@ -3595,7 +3738,7 @@ index ce705a3..9aa4aef 100644
      extensionBehavior[E_GL_ARB_post_depth_coverage]          = EBhDisable;
      extensionBehavior[E_GL_ARB_shader_viewport_layer_array]  = EBhDisable;
      extensionBehavior[E_GL_ARB_fragment_shader_interlock]    = EBhDisable;
-@@ -221,6 +221,11 @@ void TParseVersions::initializeExtensionBehavior()
+@@ -221,6 +222,11 @@ void TParseVersions::initializeExtensionBehavior()
      extensionBehavior[E_GL_ARB_sample_shading]               = EBhDisable;
      extensionBehavior[E_GL_ARB_shader_bit_encoding]          = EBhDisable;
      extensionBehavior[E_GL_ARB_shader_image_size]            = EBhDisable;
@@ -3607,7 +3750,15 @@ index ce705a3..9aa4aef 100644
      extensionBehavior[E_GL_ARB_shader_storage_buffer_object] = EBhDisable;
      extensionBehavior[E_GL_ARB_shading_language_packing]     = EBhDisable;
      extensionBehavior[E_GL_ARB_texture_query_lod]            = EBhDisable;
-@@ -520,8 +525,13 @@ void TParseVersions::getPreamble(std::string& preamble)
+@@ -498,6 +504,7 @@ void TParseVersions::getPreamble(std::string& preamble)
+             "#define GL_ARB_gpu_shader5 1\n"
+             "#define GL_ARB_separate_shader_objects 1\n"
+             "#define GL_ARB_compute_shader 1\n"
++            "#define GL_ARB_compute_variable_group_size 1\n"    // [appgl-local]
+             "#define GL_ARB_tessellation_shader 1\n"
+             "#define GL_ARB_enhanced_layouts 1\n"
+             "#define GL_ARB_texture_cube_map_array 1\n"
+@@ -520,8 +527,13 @@ void TParseVersions::getPreamble(std::string& preamble)
              "#define GL_ARB_shader_stencil_export 1\n"
              "#define GL_ARB_sample_shading 1\n"
              "#define GL_ARB_shader_image_size 1\n"
@@ -3622,7 +3773,7 @@ index ce705a3..9aa4aef 100644
              "#define GL_ARB_post_depth_coverage 1\n"
              "#define GL_ARB_fragment_shader_interlock 1\n"
              "#define GL_ARB_uniform_buffer_object 1\n"
-@@ -985,6 +995,16 @@ bool TParseVersions::extensionTurnedOn(const char* const extension)
+@@ -985,6 +997,16 @@ bool TParseVersions::extensionTurnedOn(const char* const extension)
        }
        return false;
  }
@@ -3639,7 +3790,7 @@ index ce705a3..9aa4aef 100644
  // See if any of the extensions are set to enable, require, or warn.
  bool TParseVersions::extensionsTurnedOn(int numExtensions, const char* const extensions[])
  {
-@@ -1110,6 +1130,8 @@ void TParseVersions::updateExtensionBehavior(int line, const char* extension, co
+@@ -1110,6 +1132,8 @@ void TParseVersions::updateExtensionBehavior(int line, const char* extension, co
          intermediate.updateNumericFeature(TNumericFeatures::shader_implicit_conversions, on);
      else if (strcmp(extension, "GL_ARB_gpu_shader_fp64") == 0)
          intermediate.updateNumericFeature(TNumericFeatures::gpu_shader_fp64, on);
@@ -3648,7 +3799,7 @@ index ce705a3..9aa4aef 100644
      else if (strcmp(extension, "GL_AMD_gpu_shader_int16") == 0)
          intermediate.updateNumericFeature(TNumericFeatures::gpu_shader_int16, on);
      else if (strcmp(extension, "GL_AMD_gpu_shader_half_float") == 0)
-@@ -1130,8 +1152,34 @@ void TParseVersions::updateExtensionBehavior(const char* extension, TExtensionBe
+@@ -1130,8 +1154,34 @@ void TParseVersions::updateExtensionBehavior(const char* extension, TExtensionBe
          } else {
              for (auto iter = extensionBehavior.begin(); iter != extensionBehavior.end(); ++iter)
                  iter->second = behavior;
@@ -3683,7 +3834,7 @@ index ce705a3..9aa4aef 100644
          // Do the update for this single extension
          auto iter = extensionBehavior.find(TString(extension));
          if (iter == extensionBehavior.end()) {
-@@ -1197,6 +1245,14 @@ void TParseVersions::extensionRequires(const TSourceLoc &loc, const char * const
+@@ -1197,6 +1247,14 @@ void TParseVersions::extensionRequires(const TSourceLoc &loc, const char * const
          auto iter = extensionMinSpv.find(TString(extension));
          if (iter != extensionMinSpv.end())
              minSpvVersion = iter->second;
@@ -3698,7 +3849,7 @@ index ce705a3..9aa4aef 100644
          requireSpv(loc, extension, minSpvVersion);
      }
  
-@@ -1459,6 +1515,13 @@ void TParseVersions::int64Check(const TSourceLoc& loc, const char* op, bool buil
+@@ -1459,6 +1517,13 @@ void TParseVersions::int64Check(const TSourceLoc& loc, const char* op, bool buil
                                             E_GL_NV_gpu_shader5,
                                             E_GL_EXT_shader_explicit_arithmetic_types_int64};
          requireExtensions(loc, sizeof(extensions) / sizeof(extensions[0]), extensions, op);
@@ -3713,10 +3864,18 @@ index ce705a3..9aa4aef 100644
          if (extensionTurnedOn(E_GL_NV_gpu_shader5))
              profileRequires(loc, ECoreProfile | ECompatibilityProfile, 150, nullptr, op);
 diff --git a/glslang/MachineIndependent/Versions.h b/glslang/MachineIndependent/Versions.h
-index bb17dc9..6bc1077 100644
+index bb17dc9..bcd6114 100644
 --- a/glslang/MachineIndependent/Versions.h
 +++ b/glslang/MachineIndependent/Versions.h
-@@ -149,7 +149,7 @@ const char* const E_GL_ARB_shader_ballot                = "GL_ARB_shader_ballot"
+@@ -128,6 +128,7 @@ const char* const E_GL_ARB_texture_gather               = "GL_ARB_texture_gather
+ const char* const E_GL_ARB_gpu_shader5                  = "GL_ARB_gpu_shader5";
+ const char* const E_GL_ARB_separate_shader_objects      = "GL_ARB_separate_shader_objects";
+ const char* const E_GL_ARB_compute_shader               = "GL_ARB_compute_shader";
++const char* const E_GL_ARB_compute_variable_group_size  = "GL_ARB_compute_variable_group_size";  // [appgl-local]
+ const char* const E_GL_ARB_tessellation_shader          = "GL_ARB_tessellation_shader";
+ const char* const E_GL_ARB_enhanced_layouts             = "GL_ARB_enhanced_layouts";
+ const char* const E_GL_ARB_texture_cube_map_array       = "GL_ARB_texture_cube_map_array";
+@@ -149,7 +150,7 @@ const char* const E_GL_ARB_shader_ballot                = "GL_ARB_shader_ballot"
  const char* const E_GL_ARB_sparse_texture2              = "GL_ARB_sparse_texture2";
  const char* const E_GL_ARB_sparse_texture_clamp         = "GL_ARB_sparse_texture_clamp";
  const char* const E_GL_ARB_shader_stencil_export        = "GL_ARB_shader_stencil_export";
@@ -3725,7 +3884,7 @@ index bb17dc9..6bc1077 100644
  const char* const E_GL_ARB_post_depth_coverage          = "GL_ARB_post_depth_coverage";
  const char* const E_GL_ARB_shader_viewport_layer_array  = "GL_ARB_shader_viewport_layer_array";
  const char* const E_GL_ARB_fragment_shader_interlock    = "GL_ARB_fragment_shader_interlock";
-@@ -158,6 +158,11 @@ const char* const E_GL_ARB_uniform_buffer_object        = "GL_ARB_uniform_buffer
+@@ -158,6 +159,11 @@ const char* const E_GL_ARB_uniform_buffer_object        = "GL_ARB_uniform_buffer
  const char* const E_GL_ARB_sample_shading               = "GL_ARB_sample_shading";
  const char* const E_GL_ARB_shader_bit_encoding          = "GL_ARB_shader_bit_encoding";
  const char* const E_GL_ARB_shader_image_size            = "GL_ARB_shader_image_size";
@@ -3737,7 +3896,7 @@ index bb17dc9..6bc1077 100644
  const char* const E_GL_ARB_shader_storage_buffer_object = "GL_ARB_shader_storage_buffer_object";
  const char* const E_GL_ARB_shading_language_packing     = "GL_ARB_shading_language_packing";
  const char* const E_GL_ARB_texture_query_lod            = "GL_ARB_texture_query_lod";
-@@ -390,6 +395,20 @@ const int Num_AEP_gpu_shader5 = sizeof(AEP_gpu_shader5)/sizeof(AEP_gpu_shader5[0
+@@ -390,6 +396,20 @@ const int Num_AEP_gpu_shader5 = sizeof(AEP_gpu_shader5)/sizeof(AEP_gpu_shader5[0
  const char* const AEP_core_gpu_shader5[] = { E_GL_ARB_gpu_shader5, E_GL_NV_gpu_shader5};
  const int Num_AEP_core_gpu_shader5 = sizeof(AEP_core_gpu_shader5)/sizeof(AEP_core_gpu_shader5[0]);
  
@@ -3984,7 +4143,7 @@ index 8b56f4d..2a162f1 100644
      }
  #line 12457 "MachineIndependent/glslang_tab.cpp"
 diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
-index 0879fa7..c662375 100644
+index 0879fa7..09e2127 100644
 --- a/glslang/MachineIndependent/linkValidate.cpp
 +++ b/glslang/MachineIndependent/linkValidate.cpp
 @@ -97,6 +97,7 @@ void TIntermediate::warn(TInfoSink& infoSink, const TSourceLoc* loc, EShMessages
@@ -4038,7 +4197,23 @@ index 0879fa7..c662375 100644
  
      // The GLSL specification requires that at least one compilation unit
      // must declare the vertex spacing layout, but not all units need to do so.
-@@ -1054,6 +1080,79 @@ void TIntermediate::mergeBlockDefinitions(TInfoSink& infoSink, TIntermSymbol* bl
+@@ -599,6 +625,15 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
+ 
+     MERGE_TRUE(pointMode);
+ 
++    // [appgl-local] GL_ARB_compute_variable_group_size: "If one compute shader attached to a program declares a
++    // variable local group size and a second compute shader attached to the same program declares a fixed local
++    // group size, a link-time error results." Checked against the units merged so far, before this unit's fixed
++    // size is merged in.
++    if ((localSizeVariable && (unit.isLocalSizeSet() || unit.isLocalSizeSpecialized())) ||
++        (unit.localSizeVariable && (isLocalSizeSet() || isLocalSizeSpecialized())))
++        error(infoSink, "Contradictory local size: one shader declares local_size_variable and another a fixed local size");
++    MERGE_TRUE(localSizeVariable);
++
+     for (int i = 0; i < 3; ++i) {
+         // The GLSL specification requires that all workgroup size declarations must match
+         // but not all units have to declare the layout.
+@@ -1054,6 +1089,79 @@ void TIntermediate::mergeBlockDefinitions(TInfoSink& infoSink, TIntermSymbol* bl
  // Merge the linker objects from unitLinkerObjects into linkerObjects.
  // Duplication is expected and filtered out, but contradictions are an error.
  //
@@ -4118,7 +4293,7 @@ index 0879fa7..c662375 100644
  void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& linkerObjects, const TIntermSequence& unitLinkerObjects, EShLanguage unitStage)
  {
      // Error check and merge the linker objects (duplicates should not be created)
-@@ -1065,7 +1164,10 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
+@@ -1065,7 +1173,10 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
              TIntermSymbol* unitSymbol = unitLinkerObjects[unitLinkObj]->getAsSymbolNode();
              assert(symbol && unitSymbol);
  
@@ -4130,7 +4305,7 @@ index 0879fa7..c662375 100644
                  // filter out copy
                  merge = false;
  
-@@ -1135,9 +1237,11 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
+@@ -1135,9 +1246,11 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
          if (language == EShLangGeometry && unitStage == EShLangGeometry)
          {
              TIntermSymbol* unitSymbol = unitLinkerObjects[unitLinkObj]->getAsSymbolNode();
@@ -4143,7 +4318,7 @@ index 0879fa7..c662375 100644
                      (! unitSymbol->getArraySizes()->isImplicitlySized() &&
                          unitSymbol->getArraySizes()->getDimSize(0) != TQualifier::mapGeometryToSize(getInputPrimitive())))
                      error(infoSink, "Not all array sizes match across all geometry shaders in the program");
-@@ -1587,6 +1691,7 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+@@ -1587,6 +1700,7 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
  
      // recursion and missing body checking
      checkCallGraphCycles(infoSink);
@@ -4151,7 +4326,7 @@ index 0879fa7..c662375 100644
      checkCallGraphBodies(infoSink, keepUncalled);
  
      // overlap/alias/missing I/O, etc.
-@@ -1682,6 +1787,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+@@ -1682,6 +1796,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
              error(infoSink, "At least one shader must specify an output layout primitive");
          if (vertices == TQualifier::layoutNotSet)
              error(infoSink, "At least one shader must specify a layout(max_vertices = value)");
@@ -4178,7 +4353,7 @@ index 0879fa7..c662375 100644
          break;
      case EShLangFragment:
          // for GL_ARB_post_depth_coverage, EarlyFragmentTest is set automatically in
-@@ -1815,6 +1940,476 @@ void TIntermediate::checkCallGraphCycles(TInfoSink& infoSink)
+@@ -1815,6 +1949,476 @@ void TIntermediate::checkCallGraphCycles(TInfoSink& infoSink)
      } while (newRoot);  // redundant loop check; should always exit via the 'break' above
  }
  
@@ -4655,7 +4830,7 @@ index 0879fa7..c662375 100644
  //
  // See which functions are reachable from the entry point and which have bodies.
  // Reachable ones with missing bodies are errors.
-@@ -1871,10 +2466,45 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
+@@ -1871,10 +2475,45 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
          }
      } while (changed);
  
@@ -4702,7 +4877,7 @@ index 0879fa7..c662375 100644
                  error(infoSink, "No function definition (body) found: ");
                  infoSink.info << "    " << call->callee << "\n";
              } else
-@@ -2035,31 +2665,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2035,31 +2674,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
              usedIoRT[set].push_back(range);
          return collision;
      }
@@ -4766,7 +4941,7 @@ index 0879fa7..c662375 100644
          }
          return collision;
      }
-@@ -2083,7 +2725,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2083,7 +2734,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
      TIoRange range(locationRange, componentRange, basicTy, qualifier.hasIndex() ? qualifier.getIndex() : 0, qualifier.centroid, qualifier.smooth, qualifier.flat, qualifier.sample, qualifier.patch);
  
      // check for collisions, except for vertex inputs on desktop targeting OpenGL
@@ -4779,7 +4954,7 @@ index 0879fa7..c662375 100644
          collision = checkLocationRange(set, range, type, typeCollision);
  
      if (collision < 0)
-@@ -2238,7 +2884,10 @@ int TIntermediate::computeTypeLocationSize(const TType& type, EShLanguage stage)
+@@ -2238,7 +2893,10 @@ int TIntermediate::computeTypeLocationSize(const TType& type, EShLanguage stage)
      if (type.isVector()) {
          if (stage == EShLangVertex && type.getQualifier().isPipeInput())
              return 1;
@@ -4791,7 +4966,7 @@ index 0879fa7..c662375 100644
              return 2;
          else
              return 1;
-@@ -2763,6 +3412,40 @@ int TIntermediate::getBlockSize(const TType& blockType)
+@@ -2763,6 +3421,40 @@ int TIntermediate::getBlockSize(const TType& blockType)
      return lastOffset + lastMemberSize;
  }
  
@@ -4833,7 +5008,7 @@ index 0879fa7..c662375 100644
  {
      assert(type.isReference());
 diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
-index 209a724..c13ec01 100644
+index 209a724..6cad040 100644
 --- a/glslang/MachineIndependent/localintermediate.h
 +++ b/glslang/MachineIndependent/localintermediate.h
 @@ -270,6 +270,7 @@ public:
@@ -4881,7 +5056,17 @@ index 209a724..c13ec01 100644
      bool isRayTracingStage() const {
          return language >= EShLangRayGen && language <= EShLangCallableNV;
      }
-@@ -967,6 +991,12 @@ public:
+@@ -649,6 +673,9 @@ public:
+         return true;
+     }
+     int getLocalSizeSpecId(int dim) const { return localSizeSpecId[dim]; }
++    // [appgl-local] GL_ARB_compute_variable_group_size: the shader declares layout(local_size_variable) in
++    void setLocalSizeVariable() { localSizeVariable = true; }
++    bool isLocalSizeVariable() const { return localSizeVariable; }
+     bool isLocalSizeSpecialized() const
+     {
+         // Return true if any component has been specialized.
+@@ -967,6 +994,12 @@ public:
      bool getPixelCenterInteger() const { return pixelCenterInteger; }
      void setTexCoordRedeclared() { texCoordBuiltinRedeclared = true; }
      bool getTexCoordRedeclared() const { return texCoordBuiltinRedeclared; }
@@ -4894,7 +5079,7 @@ index 209a724..c13ec01 100644
      void addBlendEquation(TBlendEquationShift b) { blendEquations |= (1 << b); }
      unsigned int getBlendEquations() const { return blendEquations; }
      bool setXfbBufferStride(int buffer, unsigned stride)
-@@ -1124,6 +1154,7 @@ public:
+@@ -1124,6 +1157,7 @@ public:
      static void updateOffset(const TType& parentType, const TType& memberType, int& offset, int& memberSize);
      static int getOffset(const TType& type, int index);
      static int getBlockSize(const TType& blockType);
@@ -4902,7 +5087,7 @@ index 209a724..c13ec01 100644
      static int computeBufferReferenceTypeSize(const TType&);
      static bool isIoResizeArray(const TType& type, EShLanguage language);
  
-@@ -1199,6 +1230,8 @@ protected:
+@@ -1199,6 +1233,8 @@ protected:
      void mergeErrorCheck(TInfoSink&, const TIntermSymbol&, const TIntermSymbol&);
      void checkCallGraphCycles(TInfoSink&);
      void checkCallGraphBodies(TInfoSink&, bool keepUncalled);
@@ -4911,7 +5096,7 @@ index 209a724..c13ec01 100644
      void inOutLocationCheck(TInfoSink&);
      void sharedBlockCheck(TInfoSink&);
      bool userOutputUsed() const;
-@@ -1225,9 +1258,13 @@ protected:
+@@ -1225,9 +1261,13 @@ protected:
  
      EProfile profile;                           // source profile
      int version;                                // source version
@@ -4925,7 +5110,15 @@ index 209a724..c13ec01 100644
      MustBeAssigned<TBuiltInResource> resources;
      int numEntryPoints;
      int numErrors;
-@@ -1266,6 +1303,9 @@ protected:
+@@ -1245,6 +1285,7 @@ protected:
+     int localSize[3];
+     bool localSizeNotDefault[3];
+     int localSizeSpecId[3];
++    bool localSizeVariable = false;    // [appgl-local] GL_ARB_compute_variable_group_size
+     unsigned long long uniqueId;
+ 
+     std::string globalUniformBlockName;
+@@ -1266,6 +1307,9 @@ protected:
      bool pixelCenterInteger;
      bool originUpperLeft;
      bool texCoordBuiltinRedeclared;
