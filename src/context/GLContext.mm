@@ -45750,11 +45750,20 @@ void* GLContext::Impl::resolveImageMetalTextureImpl(GLTextureObject* texObj,
     const bool shaderWantsSingle2D =
         shaderTarget == GL_TEXTURE_2D ||
         shaderTarget == GL_TEXTURE_RECTANGLE;
+    // A layer of a one-dimensional array texture bound without layering
+    // is a one-dimensional image (GL 4.6 section 8.26): one slice of the
+    // array's storage, a one-dimensional or a two-dimensional array
+    // texture.
+    const bool oneDimensionalArrayLayer =
+        shaderTarget == GL_TEXTURE_1D &&
+        texObj->target == GL_TEXTURE_1D_ARRAY &&
+        (baseTex.textureType == MTLTextureType1DArray ||
+         baseTex.textureType == MTLTextureType2DArray);
     const NSUInteger availableSlices = totalSliceCount();
     const bool sourceHasSliceSpace = availableSlices > 1;
     const bool singleLayerView =
         layered == GL_FALSE &&
-        shaderWantsSingle2D &&
+        (shaderWantsSingle2D || oneDimensionalArrayLayer) &&
         sourceHasSliceSpace;
     const bool cubeArrayStorageAs2DArray =
         layered == GL_TRUE &&
@@ -45840,7 +45849,11 @@ void* GLContext::Impl::resolveImageMetalTextureImpl(GLTextureObject* texObj,
     const MTLTextureType viewTextureType =
         (cubeArrayStorageAs2DArray || cubeStorageAs2DArray)
             ? MTLTextureType2DArray
-            : (singleLayerView ? MTLTextureType2D : baseTex.textureType);
+            : (singleLayerView
+                   ? (baseTex.textureType == MTLTextureType1DArray
+                          ? MTLTextureType1D
+                          : MTLTextureType2D)
+                   : baseTex.textureType);
     id<MTLTexture> levelView = [baseTex newTextureViewWithPixelFormat:imagePixelFormat
                                                           textureType:viewTextureType
                                                                levels:levelRange
