@@ -716,13 +716,13 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
         // GL_AMD_pinned_memory: BufferData with the
         // EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD target makes the application's
         // page-aligned memory the buffer's data store, which the GPU reads and
-        // writes in place. Default FALSE until the advertisement's own commit.
+        // writes in place. Default TRUE.
         // The flag keeps de-advertisement measurable on the same binary.
         resolveAdvertisingFlag(
             "GL_AMD_pinned_memory",
             "advertise-amd-pinned-memory",
             "APPGL_ADVERTISE_AMD_PINNED_MEMORY",
-            false),
+            true),
         // Default TRUE: ProvokingVertex is core from 3.2; the EXT name for the
         // same entry point is already advertised.
         resolveAdvertisingFlag(
