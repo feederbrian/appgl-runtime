@@ -1858,6 +1858,9 @@ struct GLProgramObject {
     std::uint32_t computeLocalSizeX = 1;
     std::uint32_t computeLocalSizeY = 1;
     std::uint32_t computeLocalSizeZ = 1;
+    // GL_ARB_compute_variable_group_size: a compute shader of the program
+    // declares local_size_variable; the dispatch gives the workgroup size.
+    bool computeLocalSizeVariable = false;
     // Retained id<MTLComputePipelineState> (CFBridgingRetain'd; released
     // at linkProgram reset and at program delete via releaseProgram).
     void* metalComputePipelineState = nullptr;

@@ -86,6 +86,29 @@ bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint
             })) {
         return true;
     }
+    return dispatchComputeWorkGroups(num_groups_x, num_groups_y, num_groups_z, nullptr);
+}
+
+// GL_ARB_compute_variable_group_size: DispatchComputeGroupSizeARB is placed in
+// a display list under construction as DispatchCompute is, keeping the counts
+// and the sizes; the replay checks them and the program in use then.
+bool GLContext::dispatchComputeGroupSize(GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z,
+                                         GLuint group_size_x, GLuint group_size_y, GLuint group_size_z) {
+    if (recordDisplayListCallback(
+            [num_groups_x, num_groups_y, num_groups_z,
+             group_size_x, group_size_y, group_size_z](GLContext& replayContext) {
+                (void)replayContext.dispatchComputeGroupSize(
+                    num_groups_x, num_groups_y, num_groups_z,
+                    group_size_x, group_size_y, group_size_z);
+            })) {
+        return true;
+    }
+    const GLuint groupSize[3] = {group_size_x, group_size_y, group_size_z};
+    return dispatchComputeWorkGroups(num_groups_x, num_groups_y, num_groups_z, groupSize);
+}
+
+bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z,
+                                          const GLuint* variableGroupSize) {
     constexpr GLuint kMaxWorkGroups = 65535;
 
     if (num_groups_x == 0 || num_groups_y == 0 || num_groups_z == 0) {
@@ -136,6 +159,31 @@ bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint
             return false;
         }
     }
+    // GL_ARB_compute_variable_group_size: DispatchCompute refuses a program
+    // whose workgroup size is variable and DispatchComputeGroupSizeARB one
+    // whose size is fixed (INVALID_OPERATION). Each size the command gives
+    // lies in [1, MAX_COMPUTE_VARIABLE_GROUP_SIZE_ARB] for its dimension and
+    // their product does not exceed MAX_COMPUTE_VARIABLE_GROUP_INVOCATIONS_ARB
+    // (INVALID_VALUE).
+    if (programObject->computeLocalSizeVariable != (variableGroupSize != nullptr)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    if (variableGroupSize != nullptr) {
+        std::uint64_t invocations = 1;
+        for (int i = 0; i < 3; ++i) {
+            if (variableGroupSize[i] == 0 ||
+                variableGroupSize[i] > kAppglMaxComputeVariableGroupSize[i]) {
+                pushError(GL_INVALID_VALUE);
+                return false;
+            }
+            invocations *= variableGroupSize[i];
+        }
+        if (invocations > kAppglMaxComputeVariableGroupInvocations) {
+            pushError(GL_INVALID_VALUE);
+            return false;
+        }
+    }
     // GL 4.6 §2.3.3 — conditional render predicate. Skipped dispatches
     // do not advance query counters or update shader-visible storage.
     if (impl_->shouldSkipDrawForConditionalRender()) {
@@ -149,9 +197,13 @@ bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint
     // advances even if pipeline encode fails.
     impl_->objects->queries().forEach([&](GLuint /*id*/, GLQueryObject& q) {
         if (!q.active || q.target != GL_COMPUTE_SHADER_INVOCATIONS) return;
-        const GLuint64 local = static_cast<GLuint64>(programObject->computeLocalSizeX) *
-                               static_cast<GLuint64>(programObject->computeLocalSizeY) *
-                               static_cast<GLuint64>(programObject->computeLocalSizeZ);
+        const GLuint64 local = variableGroupSize != nullptr
+            ? static_cast<GLuint64>(variableGroupSize[0]) *
+                  static_cast<GLuint64>(variableGroupSize[1]) *
+                  static_cast<GLuint64>(variableGroupSize[2])
+            : static_cast<GLuint64>(programObject->computeLocalSizeX) *
+                  static_cast<GLuint64>(programObject->computeLocalSizeY) *
+                  static_cast<GLuint64>(programObject->computeLocalSizeZ);
         const GLuint64 groups = static_cast<GLuint64>(num_groups_x) *
                                 static_cast<GLuint64>(num_groups_y) *
                                 static_cast<GLuint64>(num_groups_z);
@@ -176,6 +228,37 @@ bool GLContext::dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint
     info.localX = programObject->computeLocalSizeX;
     info.localY = programObject->computeLocalSizeY;
     info.localZ = programObject->computeLocalSizeZ;
+    if (variableGroupSize != nullptr) {
+        // Metal takes the threadgroup size at dispatch; the kernel reads it as
+        // [[threads_per_threadgroup]] (gl_LocalGroupSizeARB).
+        info.localX = variableGroupSize[0];
+        info.localY = variableGroupSize[1];
+        info.localZ = variableGroupSize[2];
+    }
+    {
+        id<MTLComputePipelineState> computePipeline =
+            (__bridge id<MTLComputePipelineState>)programObject->metalComputePipelineState;
+        const NSUInteger threadsPerGroup = static_cast<NSUInteger>(info.localX) *
+            static_cast<NSUInteger>(info.localY) * static_cast<NSUInteger>(info.localZ);
+        const NSUInteger pipelineLimit =
+            computePipeline != nil ? computePipeline.maxTotalThreadsPerThreadgroup : 0;
+        if (std::getenv("APPGL_TRACE_COMPUTE_GROUP_SIZE") != nullptr) {
+            std::fprintf(stderr,
+                "[APPGL_COMPUTE_GROUP_SIZE] program=%u groups=%ux%ux%u size=%ux%ux%u "
+                "variable=%d pipelineMaxThreads=%lu\n",
+                progName, num_groups_x, num_groups_y, num_groups_z,
+                info.localX, info.localY, info.localZ,
+                variableGroupSize != nullptr ? 1 : 0,
+                static_cast<unsigned long>(pipelineLimit));
+        }
+        // A size the pipeline cannot run (its kernel uses more resources per
+        // thread than that many threads have) is not dispatched: Metal
+        // refuses such a threadgroup.
+        if (variableGroupSize != nullptr && pipelineLimit != 0 &&
+            threadsPerGroup > pipelineLimit) {
+            return true;
+        }
+    }
 
     struct Fp64ComputeSidecarSync {
         GLBufferObject* buffer = nullptr;
@@ -991,6 +1074,12 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
         : impl_->objects->programs().get(progName);
     if (programObject == nullptr || !programObject->linked
         || programObject->metalComputePipelineState == nullptr) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    // GL_ARB_compute_variable_group_size: no indirect dispatch of a program
+    // whose workgroup size is variable (INVALID_OPERATION).
+    if (programObject->computeLocalSizeVariable) {
         pushError(GL_INVALID_OPERATION);
         return false;
     }

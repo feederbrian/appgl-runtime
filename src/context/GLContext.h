@@ -421,6 +421,14 @@ public:
     bool memoryBarrier(GLbitfield barriers);
     bool dispatchCompute(GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z);
     bool dispatchComputeIndirect(GLintptr indirect);
+    // GL_ARB_compute_variable_group_size: DispatchComputeGroupSizeARB.
+    bool dispatchComputeGroupSize(GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z,
+                                  GLuint group_size_x, GLuint group_size_y, GLuint group_size_z);
+    // The direct dispatch both commands share: variableGroupSize is null for
+    // DispatchCompute and the command's three sizes for
+    // DispatchComputeGroupSizeARB.
+    bool dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z,
+                                   const GLuint* variableGroupSize);
 
     // GL 4.2 — image load/store.
     bool bindImageTexture(GLuint unit, GLuint texture, GLint level, GLboolean layered, GLint layer, GLenum access, GLenum format);

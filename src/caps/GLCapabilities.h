@@ -16,6 +16,20 @@ namespace appgl {
 // this token names the runtime's own (GLContextShaderProgramBinary.inc.mm).
 inline constexpr GLenum kAppglProgramBinaryFormat = 0x6AB1;
 
+// GL_ARB_compute_variable_group_size: the limits of a dispatch whose workgroup
+// size the command gives, the extension's minimums (issue 7: an
+// implementation may need lower limits for a variable size than for a fixed
+// one, whose kernel is compiled knowing its size). Answered while the name is
+// advertised; DispatchComputeGroupSizeARB checks them.
+#ifndef GL_MAX_COMPUTE_VARIABLE_GROUP_INVOCATIONS_ARB
+#define GL_MAX_COMPUTE_VARIABLE_GROUP_INVOCATIONS_ARB 0x9344
+#endif
+#ifndef GL_MAX_COMPUTE_VARIABLE_GROUP_SIZE_ARB
+#define GL_MAX_COMPUTE_VARIABLE_GROUP_SIZE_ARB 0x9345
+#endif
+inline constexpr GLuint kAppglMaxComputeVariableGroupSize[3] = {512, 512, 64};
+inline constexpr GLuint kAppglMaxComputeVariableGroupInvocations = 512;
+
 struct GLFormatCapability {
     GLenum internalFormat = 0;
     std::uint64_t metalPixelFormat = 0;

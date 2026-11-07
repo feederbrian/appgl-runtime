@@ -50374,12 +50374,18 @@ struct ComputeLocalSizeDecl {
     int x = 1;
     int y = 1;
     int z = 1;
+    // GL_ARB_compute_variable_group_size: layout(local_size_variable) in
+    bool variable = false;
 };
 
 bool validateLinkedComputeLocalSizes(
     const std::vector<GLShaderObject*>& shaders,
-    std::string& error)
+    std::string& error,
+    bool* variableLocalSize)
 {
+    if (variableLocalSize != nullptr) {
+        *variableLocalSize = false;
+    }
     bool haveDecl = false;
     ComputeLocalSizeDecl firstDecl;
     for (const GLShaderObject* shader : shaders) {
@@ -50421,6 +50427,9 @@ bool validateLinkedComputeLocalSizes(
             }
 
             ComputeLocalSizeDecl decl;
+            const std::size_t variableAt = inner.find("local_size_variable");
+            decl.variable = variableAt != std::string::npos &&
+                            tokenAt(inner, variableAt, "local_size_variable");
             int parsed = 0;
             if (parseLayoutIntegerQualifier(
                     source.substr(layout, close + 1 - layout),
@@ -50441,9 +50450,19 @@ bool validateLinkedComputeLocalSizes(
             if (!haveDecl) {
                 firstDecl = decl;
                 haveDecl = true;
-            } else if (decl.x != firstDecl.x ||
-                       decl.y != firstDecl.y ||
-                       decl.z != firstDecl.z) {
+            } else if (decl.variable != firstDecl.variable) {
+                // GL_ARB_compute_variable_group_size: "If one compute shader
+                // attached to a program declares a variable local group size
+                // and a second compute shader attached to the same program
+                // declares a fixed local group size, a link-time error
+                // results."
+                error = "a compute shader declares local_size_variable and "
+                        "another a fixed local size";
+                return false;
+            } else if (!decl.variable &&
+                       (decl.x != firstDecl.x ||
+                        decl.y != firstDecl.y ||
+                        decl.z != firstDecl.z)) {
                 error = "compute shader local_size declarations differ "
                         "between attached shader objects";
                 return false;
@@ -50455,6 +50474,9 @@ bool validateLinkedComputeLocalSizes(
     if (!haveDecl) {
         error = "compute shader link failed: missing local_size layout declaration";
         return false;
+    }
+    if (variableLocalSize != nullptr) {
+        *variableLocalSize = firstDecl.variable;
     }
     return true;
 }

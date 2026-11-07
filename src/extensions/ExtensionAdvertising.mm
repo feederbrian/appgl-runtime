@@ -100,6 +100,19 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-compute-shader",
             "APPGL_ADVERTISE_ARB_COMPUTE_SHADER",
             true),
+        // GL_ARB_compute_variable_group_size: a compute shader declares
+        // local_size_variable (the shader front end), DispatchComputeGroupSizeARB
+        // gives the workgroup size, which the kernel reads as its threadgroup
+        // size, and DispatchCompute / DispatchComputeIndirect refuse such a
+        // program. Default FALSE until the advertisement's own commit; while
+        // the gate is off the shading-language directive is honoured, as for
+        // every gated name. The flag keeps de-advertisement measurable on the
+        // same binary.
+        resolveAdvertisingFlag(
+            "GL_ARB_compute_variable_group_size",
+            "advertise-arb-compute-variable-group-size",
+            "APPGL_ADVERTISE_ARB_COMPUTE_VARIABLE_GROUP_SIZE",
+            false),
         // Default TRUE: image load/store (glBindImageTexture, glMemoryBarrier,
         // image atomics, the multisample storage-image sidecar) and imageSize()
         // are implemented and exercised by the conformance suite's image

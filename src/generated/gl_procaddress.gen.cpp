@@ -1025,6 +1025,7 @@ void APIENTRY glGetNamedStringivARB(GLint namelen, const GLchar *name, GLenum pn
 void APIENTRY glNamedBufferDataEXT(GLuint buffer, GLsizeiptr size, const void *data, GLenum usage);
 void APIENTRY glGetNamedBufferPointervEXT(GLuint buffer, GLenum pname, void **params);
 void APIENTRY glBindVertexArrayAPPLE(GLuint array);
+void APIENTRY glDispatchComputeGroupSizeARB(GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z, GLuint group_size_x, GLuint group_size_y, GLuint group_size_z);
 GLenum APIENTRY glObjectPurgeableAPPLE(GLenum objectType, GLuint name, GLenum option);
 GLenum APIENTRY glObjectUnpurgeableAPPLE(GLenum objectType, GLuint name, GLenum option);
 void APIENTRY glGetObjectParameterivAPPLE(GLenum objectType, GLuint name, GLenum pname, GLint *params);
@@ -1564,6 +1565,7 @@ const ProcEntry kProcTable[] = {
     {"glDisableiNV", reinterpret_cast<AppGLProc>(&::glDisableiNV)},
     {"glDisableiOES", reinterpret_cast<AppGLProc>(&::glDisableiOES)},
     {"glDispatchCompute", reinterpret_cast<AppGLProc>(&::glDispatchCompute)},
+    {"glDispatchComputeGroupSizeARB", reinterpret_cast<AppGLProc>(&::glDispatchComputeGroupSizeARB)},
     {"glDispatchComputeIndirect", reinterpret_cast<AppGLProc>(&::glDispatchComputeIndirect)},
     {"glDrawArrays", reinterpret_cast<AppGLProc>(&::glDrawArrays)},
     {"glDrawArraysEXT", reinterpret_cast<AppGLProc>(&::glDrawArraysEXT)},

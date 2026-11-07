@@ -2796,6 +2796,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         programObject->computeLocalSizeX = 0;
         programObject->computeLocalSizeY = 0;
         programObject->computeLocalSizeZ = 0;
+        programObject->computeLocalSizeVariable = false;
         impl_->releaseProgramMetalResources(*programObject);
         programObject->metalPipelineState = nullptr;
         // Release the retained MTLComputePipelineState on relink.
@@ -12644,9 +12645,11 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                     computeSourcesAvailable = false;
                 }
             }
+            bool computeLocalSizeVariable = false;
             if (computeSourcesAvailable &&
                 !validateLinkedComputeLocalSizes(
-                    computeShaderObjects, linkedComputeLog)) {
+                    computeShaderObjects, linkedComputeLog,
+                    &computeLocalSizeVariable)) {
                 bindings = savedBindings;
                 programObject->linkLog = linkedComputeLog;
                 programObject->linked = false;
@@ -12795,6 +12798,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                     programObject->computeLocalSizeY = modes.localSizeY;
                     programObject->computeLocalSizeZ = modes.localSizeZ;
                 }
+                programObject->computeLocalSizeVariable = computeLocalSizeVariable;
                 // Build + retain the MTLComputePipelineState. Failures
                 // are logged but don't fail linkProgram — the dispatch
                 // path will then fall back to the stub (returning true

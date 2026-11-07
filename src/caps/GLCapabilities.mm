@@ -1293,6 +1293,26 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     // engines that probe via the scalar path still see a sensible number.
     indexedIntegerLimits_[GL_MAX_COMPUTE_WORK_GROUP_COUNT] = {65535, 65535, 65535};
     indexedIntegerLimits_[GL_MAX_COMPUTE_WORK_GROUP_SIZE] = {1024, 1024, 64};
+    // GL_ARB_compute_variable_group_size, answered while the name is
+    // advertised. MAX_COMPUTE_FIXED_GROUP_SIZE_ARB and
+    // MAX_COMPUTE_FIXED_GROUP_INVOCATIONS_ARB are the two limits above.
+    {
+        bool variableGroupSizeAdvertised = false;
+        for (const auto& gate : extensions::extensionAdvertisingSnapshot()) {
+            if (gate.extensionName != nullptr &&
+                std::strcmp(gate.extensionName, "GL_ARB_compute_variable_group_size") == 0) {
+                variableGroupSizeAdvertised = gate.resolution.enabled;
+            }
+        }
+        if (variableGroupSizeAdvertised) {
+            integerLimits_[GL_MAX_COMPUTE_VARIABLE_GROUP_INVOCATIONS_ARB] =
+                kAppglMaxComputeVariableGroupInvocations;
+            indexedIntegerLimits_[GL_MAX_COMPUTE_VARIABLE_GROUP_SIZE_ARB] = {
+                kAppglMaxComputeVariableGroupSize[0],
+                kAppglMaxComputeVariableGroupSize[1],
+                kAppglMaxComputeVariableGroupSize[2]};
+        }
+    }
 
     // Combined uniform-component ceilings. GL 4.6 spec:
     //   GL_MAX_COMBINED_{stage}_UNIFORM_COMPONENTS =

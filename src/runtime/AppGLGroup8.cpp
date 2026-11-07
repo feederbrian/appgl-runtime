@@ -2705,6 +2705,17 @@ extern "C" void APIENTRY glBindVertexArrayAPPLE(GLuint array) {
     ::glBindVertexArray(array);
 }
 
+// GL_ARB_compute_variable_group_size: DispatchComputeGroupSizeARB launches the
+// work groups of a program whose compute shader declares local_size_variable,
+// each of the workgroup size the command gives. The context checks the
+// counts, the program and the sizes (GLContext::dispatchComputeGroupSize).
+extern "C" void APIENTRY glDispatchComputeGroupSizeARB(GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z, GLuint group_size_x, GLuint group_size_y, GLuint group_size_z) {
+    auto* context = currentContextOrNull();
+    if (context == nullptr) return;
+    (void)context->dispatchComputeGroupSize(num_groups_x, num_groups_y, num_groups_z,
+                                            group_size_x, group_size_y, group_size_z);
+}
+
 // GL_APPLE_object_purgeable (the extension's section 3.8.16 and its query):
 // the PURGEABLE_APPLE state of texture, buffer and renderbuffer objects,
 // initially FALSE. While it is TRUE the GL may release the object's storage

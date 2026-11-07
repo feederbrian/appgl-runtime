@@ -426,6 +426,13 @@ bool GLContext::getProgramiv(GLuint program, GLenum pname, GLint* params) {
                 pushError(GL_INVALID_OPERATION);
                 return false;
             }
+            // GL_ARB_compute_variable_group_size: "a program without a
+            // workgroup size specified at compile time will be considered to
+            // have a size of zero in each dimension".
+            if (object->computeLocalSizeVariable) {
+                params[0] = params[1] = params[2] = 0;
+                return true;
+            }
             params[0] = static_cast<GLint>(object->computeLocalSizeX);
             params[1] = static_cast<GLint>(object->computeLocalSizeY);
             params[2] = static_cast<GLint>(object->computeLocalSizeZ);

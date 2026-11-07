@@ -171,6 +171,12 @@ MANUAL_EXTENSION_COMMANDS = [
     # core entry point. Gen, Delete and Is are registry aliases of the core
     # commands.
     ("glBindVertexArrayAPPLE", "void", "GLuint array"),
+    # GL_ARB_compute_variable_group_size, hand-written in
+    # src/runtime/AppGLGroup8.cpp: the dispatch of a program whose compute
+    # shader declares local_size_variable, with the workgroup size the
+    # command gives.
+    ("glDispatchComputeGroupSizeARB", "void",
+     "GLuint num_groups_x, GLuint num_groups_y, GLuint num_groups_z, GLuint group_size_x, GLuint group_size_y, GLuint group_size_z"),
     # GL_APPLE_object_purgeable, hand-written in src/runtime/AppGLGroup8.cpp:
     # the PURGEABLE_APPLE state of texture, buffer and renderbuffer objects
     # (the extension's section 3.8.16 and its query).
