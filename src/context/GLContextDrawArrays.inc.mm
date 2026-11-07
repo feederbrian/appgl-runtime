@@ -4091,6 +4091,13 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                 first, count, nullptr, 0, clientSnapshot);
         if (useClientSnapshot) {
             vao = clientVao;
+        } else if (vao == nullptr && clientVao != nullptr &&
+                   program->vertexReflection.vertexInputs.empty()) {
+            // GL 4.6 compatibility section 10.3.1: with no vertex array
+            // object bound, the default one holds the vertex array state, and
+            // a vertex shader that reads no attribute draws from it as it
+            // does from a named object.
+            vao = clientVao;
         }
         // Attributeless instanced draw path: vertex shader has no vertex inputs.
         bool attributelessInstDraw = false;
