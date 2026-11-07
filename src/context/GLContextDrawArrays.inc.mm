@@ -44,7 +44,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
     }
     impl_->noteDrawInQueryScope();
     auto programUsesCompatVertexInput = [](const GLProgramObject* program) {
-        if (program == nullptr || !program->linked ||
+        if (program == nullptr || !program->hasExecutable() ||
             !program->hasTranslatedPipeline) {
             return false;
         }
@@ -58,7 +58,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
     };
     auto currentGenericVertexArraySuppliesProgramInput =
         [&](const GLProgramObject* program) {
-        if (program == nullptr || !program->linked) {
+        if (program == nullptr || !program->hasExecutable()) {
             return false;
         }
         const GLVertexArrayObject* vao = impl_->currentVertexArrayOrDefault();
@@ -191,7 +191,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         if (programName != 0) {
             const GLProgramObject* program =
                 impl_->objects->programs().get(programName);
-            return (program != nullptr && program->linked)
+            return (program != nullptr && program->hasExecutable())
                 ? std::max<GLsizei>(program->ovrMultiviewNumViews, 0)
                 : 0;
         }
@@ -205,7 +205,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         }
         const GLProgramObject* vertexProgram =
             impl_->objects->programs().get(pipeline->vertexProgram);
-        return (vertexProgram != nullptr && vertexProgram->linked)
+        return (vertexProgram != nullptr && vertexProgram->hasExecutable())
             ? std::max<GLsizei>(vertexProgram->ovrMultiviewNumViews, 0)
             : 0;
     };
@@ -3663,7 +3663,7 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
             : nullptr;
         const bool routeLegacyClientArrayThroughTranslatedProgram = [&]() {
             if (legacyProgram == nullptr ||
-                !legacyProgram->linked ||
+                !legacyProgram->hasExecutable() ||
                 !legacyProgram->hasTranslatedPipeline ||
                 legacyProgram->hasTessellation ||
                 legacyProgram->gsPresent) {

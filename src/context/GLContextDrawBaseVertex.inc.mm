@@ -397,13 +397,13 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
     const bool requiresTranslatedLegacyTfCapture =
         transformFeedbackCaptureActiveForLegacyDraw &&
         currentProgramForLegacyDraw != nullptr &&
-        currentProgramForLegacyDraw->linked &&
+        currentProgramForLegacyDraw->hasExecutable() &&
         currentProgramForLegacyDraw->hasTranslatedPipeline &&
         !currentProgramForLegacyDraw->transformFeedbackVaryingNames.empty();
     const bool routeLegacyClientArrayThroughTranslatedProgram = [&]() {
         if (requiresTranslatedLegacyTfCapture ||
             currentProgramForLegacyDraw == nullptr ||
-            !currentProgramForLegacyDraw->linked ||
+            !currentProgramForLegacyDraw->hasExecutable() ||
             !currentProgramForLegacyDraw->hasTranslatedPipeline ||
             currentProgramForLegacyDraw->hasTessellation ||
             currentProgramForLegacyDraw->gsPresent) {
@@ -1098,13 +1098,13 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
     const bool requiresTranslatedLegacyTfCapture =
         transformFeedbackCaptureActiveForLegacyDraw &&
         currentProgramForLegacyDraw != nullptr &&
-        currentProgramForLegacyDraw->linked &&
+        currentProgramForLegacyDraw->hasExecutable() &&
         currentProgramForLegacyDraw->hasTranslatedPipeline &&
         !currentProgramForLegacyDraw->transformFeedbackVaryingNames.empty();
     const bool routeLegacyClientArrayThroughTranslatedProgram = [&]() {
         if (requiresTranslatedLegacyTfCapture ||
             currentProgramForLegacyDraw == nullptr ||
-            !currentProgramForLegacyDraw->linked ||
+            !currentProgramForLegacyDraw->hasExecutable() ||
             !currentProgramForLegacyDraw->hasTranslatedPipeline ||
             currentProgramForLegacyDraw->hasTessellation ||
             currentProgramForLegacyDraw->gsPresent) {

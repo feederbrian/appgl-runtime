@@ -2382,7 +2382,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                    !shaderObject->isSpirvBinary &&
                    scanGeometryShader4Directive(shaderObject->source).active();
         });
-    const bool hadPriorExecutable = programObject->linked;
+    const bool hadPriorExecutable = programObject->hasExecutable();
     const auto priorUniforms = programObject->uniforms;
     const auto priorAttributes = programObject->attributes;
     const auto priorUniformValues = programObject->uniformValues;
@@ -2655,6 +2655,16 @@ bool GLContext::linkProgramExecutable(GLuint program) {
             }
         }
         programObject->linked = attemptUsesArbGeometryShader4LinkView;
+        // The executable restored above keeps drawing for the program in
+        // use (GL 4.6 core section 7.3) while the link status reads FALSE.
+        // This path restores the vertex and fragment stages' executable;
+        // one with other stages is not restored here and is not kept.
+        programObject->executableKeptAfterFailedLink =
+            !attemptUsesArbGeometryShader4LinkView &&
+            priorHasTranslatedPipeline &&
+            (priorLinkedStageBits &
+             ~static_cast<GLbitfield>(GL_VERTEX_SHADER_BIT |
+                                      GL_FRAGMENT_SHADER_BIT)) == 0;
     };
     auto failedRelinkDeleter = [&](GLProgramObject*) {
         restorePriorExecutableForFailedRelink();
@@ -2686,6 +2696,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
     programObject->linkLog.clear();
     programObject->lastLinkSucceeded = false;
     programObject->linked = false;
+    programObject->executableKeptAfterFailedLink = false;
     programObject->usesArbGeometryShader4LinkView = false;
     programObject->linkedStageBits = 0;
     programObject->vertexClipDistanceSynthesized = false;

@@ -1418,6 +1418,17 @@ struct GLProgramObject {
     // below mirrors `linked` except for that ARB compatibility case.
     bool linked = false;
     bool lastLinkSucceeded = false;
+    // GL 4.6 core section 7.3: when a re-link of a program fails, the link
+    // status reads FALSE and the program cannot be made current, but the
+    // executable it had stays part of the current rendering state until
+    // UseProgram, UseProgramStages or BindProgramPipeline removes it. True
+    // while that executable, restored by the failed link, is the program's;
+    // `linked` stays false for the queries that ask for a successful link.
+    bool executableKeptAfterFailedLink = false;
+    // Whether a draw with this program current uses its executable.
+    bool hasExecutable() const {
+        return linked || executableKeptAfterFailedLink;
+    }
     bool validated = false;
     // GL 4.1 (ARB_separate_shader_objects) — GL_PROGRAM_SEPARABLE
     // flag set via `glProgramParameteri`. When true, glLinkProgram

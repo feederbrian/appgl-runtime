@@ -48,13 +48,13 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
     const bool requiresTranslatedLegacyTfCapture =
         transformFeedbackCaptureActiveForLegacyDraw &&
         currentProgramForLegacyTf != nullptr &&
-        currentProgramForLegacyTf->linked &&
+        currentProgramForLegacyTf->hasExecutable() &&
         currentProgramForLegacyTf->hasTranslatedPipeline &&
         !currentProgramForLegacyTf->transformFeedbackVaryingNames.empty();
     const bool routeLegacyClientArrayThroughTranslatedProgram = [&]() {
         if (requiresTranslatedLegacyTfCapture ||
             currentProgramForLegacyTf == nullptr ||
-            !currentProgramForLegacyTf->linked ||
+            !currentProgramForLegacyTf->hasExecutable() ||
             !currentProgramForLegacyTf->hasTranslatedPipeline ||
             currentProgramForLegacyTf->hasTessellation ||
             currentProgramForLegacyTf->gsPresent) {
@@ -123,7 +123,7 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
         if (programName != 0) {
             const GLProgramObject* program =
                 impl_->objects->programs().get(programName);
-            return (program != nullptr && program->linked)
+            return (program != nullptr && program->hasExecutable())
                 ? std::max<GLsizei>(program->ovrMultiviewNumViews, 0)
                 : 0;
         }
@@ -137,7 +137,7 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
         }
         const GLProgramObject* vertexProgram =
             impl_->objects->programs().get(pipeline->vertexProgram);
-        return (vertexProgram != nullptr && vertexProgram->linked)
+        return (vertexProgram != nullptr && vertexProgram->hasExecutable())
             ? std::max<GLsizei>(vertexProgram->ovrMultiviewNumViews, 0)
             : 0;
     };

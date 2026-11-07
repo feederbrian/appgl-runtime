@@ -6093,7 +6093,7 @@ void GLContext::beginImmediate(GLenum mode) {
             ? impl_->objects->programs().get(programName)
             : nullptr;
         impl_->beginMaterialCaptured =
-            program != nullptr && program->linked &&
+            program != nullptr && program->hasExecutable() &&
             (program->linkedStageBits & GL_VERTEX_SHADER_BIT) != 0;
         if (impl_->beginMaterialCaptured) {
             impl_->beginMaterial = impl_->material;
@@ -6619,7 +6619,7 @@ void GLContext::endImmediate() {
     }();
     const bool preserveLogicalVertexIDs =
         immediateProgram != nullptr &&
-        immediateProgram->linked &&
+        immediateProgram->hasExecutable() &&
         immediateProgram->hasTranslatedPipeline &&
         !immediateProgram->hasTessellation &&
         !immediateProgram->gsPresent &&
@@ -7318,7 +7318,7 @@ void GLContext::endImmediate() {
     // would cull against planes in a space the primitive is not in.
     const bool vertexShaderActive =
         immediateProgram != nullptr &&
-        immediateProgram->linked &&
+        immediateProgram->hasExecutable() &&
         (immediateProgram->linkedStageBits & GL_VERTEX_SHADER_BIT) != 0;
     const Matrix4 compatClipModelView = impl_->matrixState.modelView();
     auto compatClipRejects = [&](const Impl::ImmediateModeVertex& v) {
@@ -7368,7 +7368,7 @@ void GLContext::endImmediate() {
         }
         const GLProgramObject* clampProgram =
             impl_->objects->programs().get(clampProgramName);
-        return clampProgram != nullptr && clampProgram->linked &&
+        return clampProgram != nullptr && clampProgram->hasExecutable() &&
                clampProgram->linkedStageBits == 0 &&
                impl_->vertexColorClampActive();
     }();
@@ -12321,7 +12321,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         }
         const GLProgramObject* clampProgram =
             impl_->objects->programs().get(clampProgramName);
-        return clampProgram != nullptr && clampProgram->linked &&
+        return clampProgram != nullptr && clampProgram->hasExecutable() &&
                clampProgram->linkedStageBits == 0 &&
                impl_->vertexColorClampActive();
     }();
@@ -12430,7 +12430,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         const GLProgramObject* userClipProgram =
             impl_->objects->programs().get(userClipProgramName);
         userClipVertexFixedFunction =
-            userClipProgram == nullptr || !userClipProgram->linked ||
+            userClipProgram == nullptr || !userClipProgram->hasExecutable() ||
             (userClipProgram->linkedStageBits & GL_VERTEX_SHADER_BIT) == 0;
     } else if (const GLuint userClipPipelineName =
                    impl_->state->currentProgramPipeline()) {

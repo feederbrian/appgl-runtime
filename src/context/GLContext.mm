@@ -41591,7 +41591,7 @@ fragment float4 appgl_bptc_readback_fs(
             return false;
         }
         const GLProgramObject* program = objects->programs().get(programName);
-        if (program == nullptr || !program->linked ||
+        if (program == nullptr || !program->hasExecutable() ||
             (program->linkedStageBits & GL_VERTEX_SHADER_BIT) == 0) {
             return false;
         }
@@ -55632,7 +55632,7 @@ SolidColorDrawSetup buildSolidColorDrawSetup(GLStateTracker& state,
     // programmable stage (an empty program linked in the compatibility
     // profile) draws with fixed-function processing, as with no program
     // current, so the stand-in does not draw for it either.
-    if (program == nullptr || !program->linked || program->linkedStageBits == 0) {
+    if (program == nullptr || !program->hasExecutable() || program->linkedStageBits == 0) {
         return setup;
     }
 
@@ -59284,7 +59284,7 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     }
     GLProgramObject* program = objects->programs().get(programName);
     if (program == nullptr ||
-        !program->linked ||
+        !program->hasExecutable() ||
         !program->hasTranslatedPipeline ||
         program->hasTessellation ||
         program->gsPresent ||
