@@ -14322,7 +14322,14 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                     binding.msl_texture = unifiedNextTextureSlot;
                     binding.msl_buffer =
                         bindings.storageImageAtomicBufferBase + static_cast<std::uint32_t>(i);
-                    unifiedNextTextureSlot += 1;
+                    // An array of image uniforms is one Metal argument whose
+                    // elements take consecutive texture slots from its first
+                    // slot (the draw and dispatch binders bind element e at
+                    // the first slot + e). The next image starts after the
+                    // last element: two arguments that claim one slot make
+                    // the Metal compiler refuse the function.
+                    unifiedNextTextureSlot +=
+                        std::max<std::uint32_t>(entry.arraySize, 1u);
                     if (isGraphicsStage ||
                         execModel == spv::ExecutionModelGLCompute ||
                         execModel == spv::ExecutionModelTaskEXT ||
@@ -16450,7 +16457,10 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
                     rb.metalBinding = unifiedNextTextureSlotR;
                     rb.metalAtomicBufferBinding =
                         bindings.storageImageAtomicBufferBase + static_cast<std::uint32_t>(i);
-                    unifiedNextTextureSlotR += 1;
+                    // As spirvToMSL allocates: an array takes one slot per
+                    // element.
+                    unifiedNextTextureSlotR +=
+                        std::max<std::uint32_t>(entry.arraySize, 1u);
                 }
                 rb.name = entry.res->name;
                 rb.multisampleStorageImage = entry.multisample;
