@@ -681,13 +681,13 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
         // texture coordinate, fog coordinate, secondary colour and generic
         // attribute commands convert and call the single-precision ones;
         // HALF_FLOAT_NV is HALF_FLOAT (core from 3.0) for vertex arrays and
-        // pixel data. Default FALSE until the advertisement's own commit.
+        // pixel data. Default TRUE.
         // The flag keeps de-advertisement measurable on the same binary.
         resolveAdvertisingFlag(
             "GL_NV_half_float",
             "advertise-nv-half-float",
             "APPGL_ADVERTISE_NV_HALF_FLOAT",
-            false),
+            true),
         // Default TRUE: MIN_MAP_BUFFER_ALIGNMENT (64) is core from 4.2 and the
         // pointers MapBuffer / MapBufferRange return honour it.
         resolveAdvertisingFlag(
