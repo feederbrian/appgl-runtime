@@ -287,6 +287,17 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-derivative-control",
             "APPGL_ADVERTISE_ARB_DERIVATIVE_CONTROL",
             true),
+        // Default TRUE: the front end registers the name, makes `demote` a
+        // fragment-stage statement while the extension is enabled and
+        // declares helperInvocationEXT(); the translator lowers demote to
+        // discard_fragment() and the query to a flag that every demote and
+        // discard sets. The flag keeps de-advertisement measurable on the
+        // same binary.
+        resolveAdvertisingFlag(
+            "GL_EXT_demote_to_helper_invocation",
+            "advertise-ext-demote-to-helper-invocation",
+            "APPGL_ADVERTISE_EXT_DEMOTE_TO_HELPER_INVOCATION",
+            true),
         // Default TRUE: GetInternalformativ and its 64-bit form are implemented; the
         // per-pname answers are measured by the rows.
         resolveAdvertisingFlag(
