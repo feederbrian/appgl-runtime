@@ -319,6 +319,41 @@ bool GLContext::clearTexImage(GLuint texture, GLint level, GLenum format, GLenum
                                 clearImageZCount,
                                 format, type, data);
     }
+    // GL 4.6 core section 8.21: ClearTexImage is ClearTexSubImage of the
+    // whole image, and a cube map is six slices in z, one per face. Each
+    // face keeps its own CPU copy in cubeFaceLevels, which is what the Metal
+    // cube map is made from and what GetTexImage reads (ClearTexSubImage
+    // above routes its faces the same way); the level's copy cleared above
+    // only mirrors the face specified last. Every face of the level takes
+    // the clear, or the faces of the view's range for a view.
+    if (tex->target == GL_TEXTURE_CUBE_MAP) {
+        const GLint firstFace = viewLayerCount > 0 ? viewLayerBase : 0;
+        const GLint endFace = viewLayerCount > 0
+            ? std::min<GLint>(6, viewLayerBase + viewLayerCount)
+            : 6;
+        bool clearedFace = false;
+        for (GLint f = std::max<GLint>(firstFace, 0); f < endFace; ++f) {
+            auto& faceLevels = tex->cubeFaceLevels[static_cast<std::size_t>(f)];
+            auto faceIt = faceLevels.find(level);
+            if (faceIt == faceLevels.end() || !faceIt->second.defined) {
+                continue;
+            }
+            GLTextureImageLevel& face = faceIt->second;
+            if (!ensureClearShadowBacking(face, level)) {
+                pushError(GL_INVALID_OPERATION);
+                return false;
+            }
+            face.generatedMipLevel = false;
+            fillLevelWithClearValue_T(impl_.get(), *tex, face,
+                                    0, 0, 0,
+                                    face.desc.width, face.desc.height, 1,
+                                    format, type, data);
+            clearedFace = true;
+        }
+        if (clearedFace) {
+            tex->cubeFaceShadowsAuthoritative = true;
+        }
+    }
     tex->colorShadowAuthoritative = true;
     if (!isColorFormat(internalFormat)) {
         tex->depthStencilShadowAuthoritative = true;
