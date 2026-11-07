@@ -951,7 +951,9 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
         return true;
     }
     if (pname == GL_PROGRAM_BINARY_FORMATS) {
-        return true;  // an empty list, see queryInteger
+        // The one format, see queryInteger: a token that is not zero.
+        data[0] = kAppglProgramBinaryFormat != 0 ? GL_TRUE : GL_FALSE;
+        return true;
     }
     if (pname == GL_RGBA_SIGNED_COMPONENTS_EXT) {
         GLint components[4] = {};
@@ -1547,9 +1549,10 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         return true;
     }
     if (pname == GL_PROGRAM_BINARY_FORMATS) {
-        // A list of NUM_PROGRAM_BINARY_FORMATS entries.
-        // No program binary format is supported, so the query succeeds and
-        // writes nothing. Every Get* width answers the same way.
+        // A list of NUM_PROGRAM_BINARY_FORMATS entries (GL 4.6 section
+        // 7.5): the runtime publishes one format. Every Get* width writes
+        // that one entry and nothing after it.
+        data[0] = static_cast<GLint>(kAppglProgramBinaryFormat);
         return true;
     }
     if (pname == GL_RGBA_SIGNED_COMPONENTS_EXT) {
@@ -1710,7 +1713,8 @@ bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
         return true;
     }
     if (pname == GL_PROGRAM_BINARY_FORMATS) {
-        return true;  // an empty list, see queryInteger
+        data[0] = static_cast<GLint64>(kAppglProgramBinaryFormat);  // see queryInteger
+        return true;
     }
     if (pname == GL_RGBA_SIGNED_COMPONENTS_EXT) {
         GLint components[4] = {};
@@ -2223,7 +2227,8 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
         return true;
     }
     if (pname == GL_PROGRAM_BINARY_FORMATS) {
-        return true;  // an empty list, see queryInteger
+        data[0] = static_cast<GLfloat>(kAppglProgramBinaryFormat);  // see queryInteger
+        return true;
     }
     if (pname == GL_RGBA_SIGNED_COMPONENTS_EXT) {
         GLint components[4] = {};
@@ -2362,7 +2367,8 @@ bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
         return true;
     }
     if (pname == GL_PROGRAM_BINARY_FORMATS) {
-        return true;  // an empty list, see queryInteger
+        data[0] = static_cast<GLdouble>(kAppglProgramBinaryFormat);  // see queryInteger
+        return true;
     }
     if (pname == GL_RGBA_SIGNED_COMPONENTS_EXT) {
         GLint components[4] = {};

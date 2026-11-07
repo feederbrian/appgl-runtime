@@ -11,6 +11,11 @@
 
 namespace appgl {
 
+// GL 4.6 section 7.5: the one program binary format the runtime publishes
+// in PROGRAM_BINARY_FORMATS. The specification defines no binary formats;
+// this token names the runtime's own (GLContextShaderProgramBinary.inc.mm).
+inline constexpr GLenum kAppglProgramBinaryFormat = 0x6AB1;
+
 struct GLFormatCapability {
     GLenum internalFormat = 0;
     std::uint64_t metalPixelFormat = 0;

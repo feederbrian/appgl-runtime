@@ -356,6 +356,13 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-es2-compatibility",
             "APPGL_ADVERTISE_ARB_ES2_COMPATIBILITY",
             true),
+        // Default TRUE: GetProgramBinary and ProgramBinary are core from 4.1
+        // and one program binary format is published (section 7.5).
+        resolveAdvertisingFlag(
+            "GL_ARB_get_program_binary",
+            "advertise-arb-get-program-binary",
+            "APPGL_ADVERTISE_ARB_GET_PROGRAM_BINARY",
+            true),
         // Default TRUE: ProvokingVertex is core from GL 3.2.
         resolveAdvertisingFlag(
             "GL_EXT_provoking_vertex",

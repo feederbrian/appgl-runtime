@@ -219,6 +219,9 @@ bool GLContext::detachShader(GLuint program, GLuint shader) {
 #elif defined(APPGL_GLCONTEXT_SHADER_LINK)
 #include "GLContextShaderLink.inc.mm"
 
+#elif defined(APPGL_GLCONTEXT_SHADER_PROGRAM_BINARY)
+#include "GLContextShaderProgramBinary.inc.mm"
+
 #elif defined(APPGL_GLCONTEXT_SHADER_PROGRAM_QUERY)
 #include "GLContextShaderProgramQuery.inc.mm"
 

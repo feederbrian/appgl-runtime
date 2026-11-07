@@ -40,7 +40,9 @@
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
 
+#include <dlfcn.h>
 #include <mach/mach.h>
+#include <mach-o/loader.h>
 #include <malloc/malloc.h>
 
 #include <map>
@@ -53185,6 +53187,10 @@ bool programHasSamplerTypeConflict(const GLProgramObject& program);
 #define APPGL_GLCONTEXT_SHADER_LINK
 #include "GLContextShader.inc.mm"
 #undef APPGL_GLCONTEXT_SHADER_LINK
+
+#define APPGL_GLCONTEXT_SHADER_PROGRAM_BINARY
+#include "GLContextShader.inc.mm"
+#undef APPGL_GLCONTEXT_SHADER_PROGRAM_BINARY
 
 #define APPGL_GLCONTEXT_SHADER_PROGRAM_QUERY
 #include "GLContextShader.inc.mm"

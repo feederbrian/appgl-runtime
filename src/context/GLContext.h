@@ -25,6 +25,7 @@ class GLStateTracker;
 class MatrixStateMirror;
 struct GLProgramPipelineMeshComposition;
 struct GLProgramObject;
+struct GLProgramBinaryLinkInputs;
 struct GLProgramPipelineObject;
 struct GLTextureObject;
 
@@ -354,6 +355,10 @@ public:
     bool attachShader(GLuint program, GLuint shader);
     bool detachShader(GLuint program, GLuint shader);
     bool linkProgram(GLuint program);
+    // GL 4.6 section 7.5: the program binary of a linked program in the
+    // runtime's one binary format, and the load of such a binary.
+    bool getProgramBinary(GLuint program, GLsizei bufSize, GLsizei* length, GLenum* binaryFormat, void* binary);
+    bool programBinary(GLuint program, GLenum binaryFormat, const void* binary, GLsizei length);
     bool useProgram(GLuint program);
     bool validateProgram(GLuint program);
     bool getProgramiv(GLuint program, GLenum pname, GLint* params);
@@ -1500,6 +1505,12 @@ public:
 
 private:
     GLProgramObject* validateProgramUniformTarget(GLuint program);
+    // The link itself. linkProgram takes the inputs the link reads before
+    // it runs and keeps them with a successful executable (section 7.5).
+    bool linkProgramExecutable(GLuint program);
+    // Links `program` from the inputs a program binary holds; null inputs
+    // make the load fail with `failure` as the reason (section 7.5).
+    bool linkProgramFromBinaryInputs(GLuint program, const GLProgramBinaryLinkInputs* inputs, const std::string& failure);
     void flushSelectHitCompat();
     void recordSelectHitCompat(GLuint minDepth, GLuint maxDepth);
 

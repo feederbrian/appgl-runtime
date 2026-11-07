@@ -499,7 +499,9 @@ bool GLContext::getProgramiv(GLuint program, GLenum pname, GLint* params) {
             return true;
         // Program binary / separable (GL 4.1+)
         case GL_PROGRAM_BINARY_LENGTH:
-            *params = 0;  // No binary program support
+            // Section 7.5: the size of the binary GetProgramBinary returns;
+            // zero while the program has no successfully linked executable.
+            *params = programBinaryLength(*object);
             return true;
         case GL_PROGRAM_SEPARABLE:
             *params = object->linked
@@ -507,7 +509,9 @@ bool GLContext::getProgramiv(GLuint program, GLenum pname, GLint* params) {
                 : (object->separableLinked ? GL_TRUE : GL_FALSE);
             return true;
         case GL_PROGRAM_BINARY_RETRIEVABLE_HINT:
-            *params = GL_FALSE;
+            // The value in effect: ProgramParameteri's request takes effect
+            // at the next successful LinkProgram or ProgramBinary (7.3, 7.5).
+            *params = object->binaryRetrievableHint ? GL_TRUE : GL_FALSE;
             return true;
         // Atomic counter buffers (GL 4.2+)
         case GL_ACTIVE_ATOMIC_COUNTER_BUFFERS:

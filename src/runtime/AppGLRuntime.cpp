@@ -10299,23 +10299,22 @@ void APIENTRY glProgramUniformMatrix4x3dv(GLuint program, GLint location, GLsize
 
 void APIENTRY glGetProgramBinary(GLuint program, GLsizei bufSize, GLsizei* length, GLenum* binaryFormat, void* binary) {
     auto* ctx = requireCurrentContext("glGetProgramBinary"); if (!ctx) return;
-    (void)program; (void)bufSize; (void)binary;
-    // Spec-legal: report GL_INVALID_OPERATION when GL_NUM_PROGRAM_BINARY_FORMATS == 0
-    // and GL_PROGRAM_BINARY_RETRIEVABLE_HINT is false (default).
-    if (length != nullptr) *length = 0;
-    if (binaryFormat != nullptr) *binaryFormat = 0;
-    recordValidationError(ctx, "glGetProgramBinary", GL_INVALID_OPERATION, "no binary formats supported");
-    markProgramFunction(FunctionId::glGetProgramBinary, "ProgramBinary stub (0 formats).");
+    // GL 4.6 section 7.5: the binary holds the inputs of the link that made
+    // the program's executable (GLContext::getProgramBinary).
+    if (ctx->getProgramBinary(program, bufSize, length, binaryFormat, binary)) {
+        markProgramFunction(FunctionId::glGetProgramBinary, "GetProgramBinary returns the program's binary.");
+    }
     Runtime::shared().recordBootstrapTrace("glGetProgramBinary(program=" + std::to_string(program) + ")");
 }
 
 void APIENTRY glProgramBinary(GLuint program, GLenum binaryFormat, const void* binary, GLsizei length) {
     auto* ctx = requireCurrentContext("glProgramBinary"); if (!ctx) return;
-    (void)program; (void)binaryFormat; (void)binary; (void)length;
-    // Spec-legal: no supported binary formats → always fails.
-    recordValidationError(ctx, "glProgramBinary", GL_INVALID_ENUM, "binaryFormat not recognized (0 supported formats)");
-    markProgramFunction(FunctionId::glProgramBinary, "ProgramBinary stub (0 formats).");
-    Runtime::shared().recordBootstrapTrace("glProgramBinary(program=" + std::to_string(program) + ")");
+    // GL 4.6 section 7.5: a binary of the runtime's format is linked again
+    // through the ordinary link; any other binary fails the load with no
+    // error (GLContext::programBinary).
+    const bool loaded = ctx->programBinary(program, binaryFormat, binary, length);
+    markProgramFunction(FunctionId::glProgramBinary, "ProgramBinary links a program from a binary of the runtime's format.");
+    Runtime::shared().recordBootstrapTrace("glProgramBinary(program=" + std::to_string(program) + ") -> " + (loaded ? "loaded" : "not loaded"));
 }
 
 void APIENTRY glProgramParameteri(GLuint program, GLenum pname, GLint value) {
@@ -10383,6 +10382,10 @@ void APIENTRY glProgramParameteri(GLuint program, GLenum pname, GLint value) {
             }
             if (pname == GL_PROGRAM_SEPARABLE) {
                 obj->separable = (value == GL_TRUE);
+            } else {
+                // GL 4.6 section 7.5: the hint takes effect at the next
+                // successful LinkProgram or ProgramBinary.
+                obj->binaryRetrievableHintRequested = (value == GL_TRUE);
             }
             break;
         default:

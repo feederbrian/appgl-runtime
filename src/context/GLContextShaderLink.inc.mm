@@ -2343,7 +2343,9 @@ bool repackSpirvPlainUniformsIntoDefaultBlock(
 
 }  // namespace
 
-bool GLContext::linkProgram(GLuint program) {
+// The link of `program`. GLContext::linkProgram (GLContextShaderProgramBinary.inc.mm)
+// records the inputs it reads for GetProgramBinary around it.
+bool GLContext::linkProgramExecutable(GLuint program) {
     GLProgramObject* programObject = impl_->objects->programs().get(program);
     if (programObject == nullptr) {
         pushError(GL_INVALID_VALUE);

@@ -766,9 +766,9 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
     coverage.markImplemented(FunctionId::glProgramUniformMatrix4x2dv, "ProgramUniformMatrix4x2dv (explicit program, f64→f32).");
     coverage.markImplemented(FunctionId::glProgramUniformMatrix3x4dv, "ProgramUniformMatrix3x4dv (explicit program, f64→f32).");
     coverage.markImplemented(FunctionId::glProgramUniformMatrix4x3dv, "ProgramUniformMatrix4x3dv (explicit program, f64→f32).");
-    coverage.markImplemented(FunctionId::glGetProgramBinary, "ProgramBinary stub (0 formats, GL_INVALID_OPERATION).");
-    coverage.markImplemented(FunctionId::glProgramBinary, "ProgramBinary stub (0 formats, GL_INVALID_ENUM).");
-    coverage.markImplemented(FunctionId::glProgramParameteri, "ProgramParameteri accepts hints (no effect).");
+    coverage.markImplemented(FunctionId::glGetProgramBinary, "GetProgramBinary returns the program's link inputs in the runtime's binary format.");
+    coverage.markImplemented(FunctionId::glProgramBinary, "ProgramBinary links a program from a binary of the runtime's format.");
+    coverage.markImplemented(FunctionId::glProgramParameteri, "ProgramParameteri sets PROGRAM_SEPARABLE and the retrievable hint for the next link.");
     coverage.markImplemented(FunctionId::glShaderBinary, "ShaderBinary stub (0 formats, GL_INVALID_ENUM).");
     coverage.markImplemented(FunctionId::glReleaseShaderCompiler, "ReleaseShaderCompiler hint (no-op).");
     coverage.markImplemented(FunctionId::glVertexAttribL1d, "Double vertex attrib immediate (L1d) stored with CPU-side shadow.");

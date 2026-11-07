@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "../../include/AppGL/glcorearb.h"
@@ -1351,6 +1352,41 @@ struct ArbGeometryShader4Requests {
     GLint verticesOut = 0;
 };
 
+// GL 4.6 section 7.5: one shader as the link that made a program's
+// executable read it, kept for the program's binary: its stage and either
+// its compiled source text with the include search points it was compiled
+// with, or its SPIR-V module with the entry point and the specialization
+// constants SpecializeShader gave it.
+struct GLProgramBinaryUnit {
+    GLenum stage = 0;
+    bool spirvModule = false;
+    std::string source;
+    std::vector<std::string> includeSearchPaths;
+    std::vector<std::uint32_t> spirv;
+    std::string spirvEntryPoint;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> spirvSpecializationConstants;
+};
+
+// The inputs of the link that made a program's executable: what the
+// runtime's program binary holds (GLContextShaderProgramBinary.inc.mm). The
+// binding requests are sorted by name.
+struct GLProgramBinaryLinkInputs {
+    std::vector<GLProgramBinaryUnit> units;
+    std::vector<std::pair<std::string, GLuint>> attribLocations;
+    std::vector<std::pair<std::string, GLuint>> fragDataLocations;
+    std::vector<std::pair<std::string, GLuint>> fragDataLocationIndices;
+    std::vector<std::string> transformFeedbackVaryings;
+    GLenum transformFeedbackBufferMode = GL_INTERLEAVED_ATTRIBS;
+    bool separable = false;
+    GLenum geometryInputType = GL_TRIANGLES;
+    GLenum geometryOutputType = GL_TRIANGLE_STRIP;
+    GLint geometryVerticesOut = 0;
+    // The named strings of ARB_shading_language_include in effect at the
+    // link, kept when a shader could include one.
+    bool namedStringsKept = false;
+    std::vector<std::pair<std::string, std::string>> namedStrings;
+};
+
 struct GLProgramObject {
     // Phase 3f-11: explicit special members declared here + defined
     // in GLObjectStore.cpp, where appgl::interp::SpirvModule is a
@@ -1390,6 +1426,17 @@ struct GLProgramObject {
     // link, distinct from the current executable's gs* metadata below.
     // They remain queryable before link and after a failed relink.
     ArbGeometryShader4Requests arbGeometryShader4;
+    // GL 4.6 section 7.5: PROGRAM_BINARY_RETRIEVABLE_HINT as
+    // ProgramParameteri last set it, and the value in effect, which a
+    // successful LinkProgram or ProgramBinary takes from it.
+    bool binaryRetrievableHintRequested = false;
+    bool binaryRetrievableHint = false;
+    // The inputs of the link that made the current executable, kept for
+    // GetProgramBinary; null while the program has no successfully linked
+    // executable.
+    std::shared_ptr<const GLProgramBinaryLinkInputs> binaryLinkInputs;
+    // The program binary of binaryLinkInputs, made on first request.
+    mutable std::vector<std::uint8_t> binaryBytes;
     // Stage bits present in the most recently linked executable.
     // Unlike attachedShaders, this survives glCreateShaderProgramv's
     // attach-link-detach flow for separable program pipeline stages.
