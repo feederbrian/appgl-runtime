@@ -1034,6 +1034,50 @@ void APIENTRY glClearNamedBufferSubDataEXT(GLuint buffer, GLenum internalformat,
 void APIENTRY glCopyImageSubDataNV(GLuint srcName, GLenum srcTarget, GLint srcLevel, GLint srcX, GLint srcY, GLint srcZ, GLuint dstName, GLenum dstTarget, GLint dstLevel, GLint dstX, GLint dstY, GLint dstZ, GLsizei width, GLsizei height, GLsizei depth);
 void APIENTRY glLabelObjectEXT(GLenum type, GLuint object, GLsizei length, const GLchar *label);
 void APIENTRY glGetObjectLabelEXT(GLenum type, GLuint object, GLsizei bufSize, GLsizei *length, GLchar *label);
+void APIENTRY glVertex2hNV(GLhalfNV x, GLhalfNV y);
+void APIENTRY glVertex2hvNV(const GLhalfNV *v);
+void APIENTRY glVertex3hNV(GLhalfNV x, GLhalfNV y, GLhalfNV z);
+void APIENTRY glVertex3hvNV(const GLhalfNV *v);
+void APIENTRY glVertex4hNV(GLhalfNV x, GLhalfNV y, GLhalfNV z, GLhalfNV w);
+void APIENTRY glVertex4hvNV(const GLhalfNV *v);
+void APIENTRY glNormal3hNV(GLhalfNV nx, GLhalfNV ny, GLhalfNV nz);
+void APIENTRY glNormal3hvNV(const GLhalfNV *v);
+void APIENTRY glColor3hNV(GLhalfNV red, GLhalfNV green, GLhalfNV blue);
+void APIENTRY glColor3hvNV(const GLhalfNV *v);
+void APIENTRY glColor4hNV(GLhalfNV red, GLhalfNV green, GLhalfNV blue, GLhalfNV alpha);
+void APIENTRY glColor4hvNV(const GLhalfNV *v);
+void APIENTRY glTexCoord1hNV(GLhalfNV s);
+void APIENTRY glTexCoord1hvNV(const GLhalfNV *v);
+void APIENTRY glTexCoord2hNV(GLhalfNV s, GLhalfNV t);
+void APIENTRY glTexCoord2hvNV(const GLhalfNV *v);
+void APIENTRY glTexCoord3hNV(GLhalfNV s, GLhalfNV t, GLhalfNV r);
+void APIENTRY glTexCoord3hvNV(const GLhalfNV *v);
+void APIENTRY glTexCoord4hNV(GLhalfNV s, GLhalfNV t, GLhalfNV r, GLhalfNV q);
+void APIENTRY glTexCoord4hvNV(const GLhalfNV *v);
+void APIENTRY glMultiTexCoord1hNV(GLenum target, GLhalfNV s);
+void APIENTRY glMultiTexCoord1hvNV(GLenum target, const GLhalfNV *v);
+void APIENTRY glMultiTexCoord2hNV(GLenum target, GLhalfNV s, GLhalfNV t);
+void APIENTRY glMultiTexCoord2hvNV(GLenum target, const GLhalfNV *v);
+void APIENTRY glMultiTexCoord3hNV(GLenum target, GLhalfNV s, GLhalfNV t, GLhalfNV r);
+void APIENTRY glMultiTexCoord3hvNV(GLenum target, const GLhalfNV *v);
+void APIENTRY glMultiTexCoord4hNV(GLenum target, GLhalfNV s, GLhalfNV t, GLhalfNV r, GLhalfNV q);
+void APIENTRY glMultiTexCoord4hvNV(GLenum target, const GLhalfNV *v);
+void APIENTRY glFogCoordhNV(GLhalfNV fog);
+void APIENTRY glFogCoordhvNV(const GLhalfNV *fog);
+void APIENTRY glSecondaryColor3hNV(GLhalfNV red, GLhalfNV green, GLhalfNV blue);
+void APIENTRY glSecondaryColor3hvNV(const GLhalfNV *v);
+void APIENTRY glVertexAttrib1hNV(GLuint index, GLhalfNV x);
+void APIENTRY glVertexAttrib1hvNV(GLuint index, const GLhalfNV *v);
+void APIENTRY glVertexAttrib2hNV(GLuint index, GLhalfNV x, GLhalfNV y);
+void APIENTRY glVertexAttrib2hvNV(GLuint index, const GLhalfNV *v);
+void APIENTRY glVertexAttrib3hNV(GLuint index, GLhalfNV x, GLhalfNV y, GLhalfNV z);
+void APIENTRY glVertexAttrib3hvNV(GLuint index, const GLhalfNV *v);
+void APIENTRY glVertexAttrib4hNV(GLuint index, GLhalfNV x, GLhalfNV y, GLhalfNV z, GLhalfNV w);
+void APIENTRY glVertexAttrib4hvNV(GLuint index, const GLhalfNV *v);
+void APIENTRY glVertexAttribs1hvNV(GLuint index, GLsizei n, const GLhalfNV *v);
+void APIENTRY glVertexAttribs2hvNV(GLuint index, GLsizei n, const GLhalfNV *v);
+void APIENTRY glVertexAttribs3hvNV(GLuint index, GLsizei n, const GLhalfNV *v);
+void APIENTRY glVertexAttribs4hvNV(GLuint index, GLsizei n, const GLhalfNV *v);
 void APIENTRY glNamedFramebufferParameteriEXT(GLuint framebuffer, GLenum pname, GLint param);
 void APIENTRY glGetNamedFramebufferParameterivEXT(GLuint framebuffer, GLenum pname, GLint *params);
 void APIENTRY glBindMultiTextureEXT(GLenum texunit, GLenum target, GLuint texture);
@@ -1397,6 +1441,8 @@ const ProcEntry kProcTable[] = {
     {"glColor3dv", reinterpret_cast<AppGLProc>(&::glColor3dv)},
     {"glColor3f", reinterpret_cast<AppGLProc>(&::glColor3f)},
     {"glColor3fv", reinterpret_cast<AppGLProc>(&::glColor3fv)},
+    {"glColor3hNV", reinterpret_cast<AppGLProc>(&::glColor3hNV)},
+    {"glColor3hvNV", reinterpret_cast<AppGLProc>(&::glColor3hvNV)},
     {"glColor3i", reinterpret_cast<AppGLProc>(&::glColor3i)},
     {"glColor3iv", reinterpret_cast<AppGLProc>(&::glColor3iv)},
     {"glColor3s", reinterpret_cast<AppGLProc>(&::glColor3s)},
@@ -1413,6 +1459,8 @@ const ProcEntry kProcTable[] = {
     {"glColor4dv", reinterpret_cast<AppGLProc>(&::glColor4dv)},
     {"glColor4f", reinterpret_cast<AppGLProc>(&::glColor4f)},
     {"glColor4fv", reinterpret_cast<AppGLProc>(&::glColor4fv)},
+    {"glColor4hNV", reinterpret_cast<AppGLProc>(&::glColor4hNV)},
+    {"glColor4hvNV", reinterpret_cast<AppGLProc>(&::glColor4hvNV)},
     {"glColor4i", reinterpret_cast<AppGLProc>(&::glColor4i)},
     {"glColor4iv", reinterpret_cast<AppGLProc>(&::glColor4iv)},
     {"glColor4s", reinterpret_cast<AppGLProc>(&::glColor4s)},
@@ -1672,6 +1720,8 @@ const ProcEntry kProcTable[] = {
     {"glFogCoordfEXT", reinterpret_cast<AppGLProc>(&::glFogCoordfEXT)},
     {"glFogCoordfv", reinterpret_cast<AppGLProc>(&::glFogCoordfv)},
     {"glFogCoordfvEXT", reinterpret_cast<AppGLProc>(&::glFogCoordfvEXT)},
+    {"glFogCoordhNV", reinterpret_cast<AppGLProc>(&::glFogCoordhNV)},
+    {"glFogCoordhvNV", reinterpret_cast<AppGLProc>(&::glFogCoordhvNV)},
     {"glFogf", reinterpret_cast<AppGLProc>(&::glFogf)},
     {"glFogfv", reinterpret_cast<AppGLProc>(&::glFogfv)},
     {"glFogi", reinterpret_cast<AppGLProc>(&::glFogi)},
@@ -2143,6 +2193,8 @@ const ProcEntry kProcTable[] = {
     {"glMultiTexCoord1fARB", reinterpret_cast<AppGLProc>(&::glMultiTexCoord1fARB)},
     {"glMultiTexCoord1fv", reinterpret_cast<AppGLProc>(&::glMultiTexCoord1fv)},
     {"glMultiTexCoord1fvARB", reinterpret_cast<AppGLProc>(&::glMultiTexCoord1fvARB)},
+    {"glMultiTexCoord1hNV", reinterpret_cast<AppGLProc>(&::glMultiTexCoord1hNV)},
+    {"glMultiTexCoord1hvNV", reinterpret_cast<AppGLProc>(&::glMultiTexCoord1hvNV)},
     {"glMultiTexCoord1i", reinterpret_cast<AppGLProc>(&::glMultiTexCoord1i)},
     {"glMultiTexCoord1iARB", reinterpret_cast<AppGLProc>(&::glMultiTexCoord1iARB)},
     {"glMultiTexCoord1iv", reinterpret_cast<AppGLProc>(&::glMultiTexCoord1iv)},
@@ -2159,6 +2211,8 @@ const ProcEntry kProcTable[] = {
     {"glMultiTexCoord2fARB", reinterpret_cast<AppGLProc>(&::glMultiTexCoord2fARB)},
     {"glMultiTexCoord2fv", reinterpret_cast<AppGLProc>(&::glMultiTexCoord2fv)},
     {"glMultiTexCoord2fvARB", reinterpret_cast<AppGLProc>(&::glMultiTexCoord2fvARB)},
+    {"glMultiTexCoord2hNV", reinterpret_cast<AppGLProc>(&::glMultiTexCoord2hNV)},
+    {"glMultiTexCoord2hvNV", reinterpret_cast<AppGLProc>(&::glMultiTexCoord2hvNV)},
     {"glMultiTexCoord2i", reinterpret_cast<AppGLProc>(&::glMultiTexCoord2i)},
     {"glMultiTexCoord2iARB", reinterpret_cast<AppGLProc>(&::glMultiTexCoord2iARB)},
     {"glMultiTexCoord2iv", reinterpret_cast<AppGLProc>(&::glMultiTexCoord2iv)},
@@ -2175,6 +2229,8 @@ const ProcEntry kProcTable[] = {
     {"glMultiTexCoord3fARB", reinterpret_cast<AppGLProc>(&::glMultiTexCoord3fARB)},
     {"glMultiTexCoord3fv", reinterpret_cast<AppGLProc>(&::glMultiTexCoord3fv)},
     {"glMultiTexCoord3fvARB", reinterpret_cast<AppGLProc>(&::glMultiTexCoord3fvARB)},
+    {"glMultiTexCoord3hNV", reinterpret_cast<AppGLProc>(&::glMultiTexCoord3hNV)},
+    {"glMultiTexCoord3hvNV", reinterpret_cast<AppGLProc>(&::glMultiTexCoord3hvNV)},
     {"glMultiTexCoord3i", reinterpret_cast<AppGLProc>(&::glMultiTexCoord3i)},
     {"glMultiTexCoord3iARB", reinterpret_cast<AppGLProc>(&::glMultiTexCoord3iARB)},
     {"glMultiTexCoord3iv", reinterpret_cast<AppGLProc>(&::glMultiTexCoord3iv)},
@@ -2191,6 +2247,8 @@ const ProcEntry kProcTable[] = {
     {"glMultiTexCoord4fARB", reinterpret_cast<AppGLProc>(&::glMultiTexCoord4fARB)},
     {"glMultiTexCoord4fv", reinterpret_cast<AppGLProc>(&::glMultiTexCoord4fv)},
     {"glMultiTexCoord4fvARB", reinterpret_cast<AppGLProc>(&::glMultiTexCoord4fvARB)},
+    {"glMultiTexCoord4hNV", reinterpret_cast<AppGLProc>(&::glMultiTexCoord4hNV)},
+    {"glMultiTexCoord4hvNV", reinterpret_cast<AppGLProc>(&::glMultiTexCoord4hvNV)},
     {"glMultiTexCoord4i", reinterpret_cast<AppGLProc>(&::glMultiTexCoord4i)},
     {"glMultiTexCoord4iARB", reinterpret_cast<AppGLProc>(&::glMultiTexCoord4iARB)},
     {"glMultiTexCoord4iv", reinterpret_cast<AppGLProc>(&::glMultiTexCoord4iv)},
@@ -2268,6 +2326,8 @@ const ProcEntry kProcTable[] = {
     {"glNormal3dv", reinterpret_cast<AppGLProc>(&::glNormal3dv)},
     {"glNormal3f", reinterpret_cast<AppGLProc>(&::glNormal3f)},
     {"glNormal3fv", reinterpret_cast<AppGLProc>(&::glNormal3fv)},
+    {"glNormal3hNV", reinterpret_cast<AppGLProc>(&::glNormal3hNV)},
+    {"glNormal3hvNV", reinterpret_cast<AppGLProc>(&::glNormal3hvNV)},
     {"glNormal3i", reinterpret_cast<AppGLProc>(&::glNormal3i)},
     {"glNormal3iv", reinterpret_cast<AppGLProc>(&::glNormal3iv)},
     {"glNormal3s", reinterpret_cast<AppGLProc>(&::glNormal3s)},
@@ -2542,6 +2602,8 @@ const ProcEntry kProcTable[] = {
     {"glSecondaryColor3fEXT", reinterpret_cast<AppGLProc>(&::glSecondaryColor3fEXT)},
     {"glSecondaryColor3fv", reinterpret_cast<AppGLProc>(&::glSecondaryColor3fv)},
     {"glSecondaryColor3fvEXT", reinterpret_cast<AppGLProc>(&::glSecondaryColor3fvEXT)},
+    {"glSecondaryColor3hNV", reinterpret_cast<AppGLProc>(&::glSecondaryColor3hNV)},
+    {"glSecondaryColor3hvNV", reinterpret_cast<AppGLProc>(&::glSecondaryColor3hvNV)},
     {"glSecondaryColor3i", reinterpret_cast<AppGLProc>(&::glSecondaryColor3i)},
     {"glSecondaryColor3iEXT", reinterpret_cast<AppGLProc>(&::glSecondaryColor3iEXT)},
     {"glSecondaryColor3iv", reinterpret_cast<AppGLProc>(&::glSecondaryColor3iv)},
@@ -2594,6 +2656,8 @@ const ProcEntry kProcTable[] = {
     {"glTexCoord1dv", reinterpret_cast<AppGLProc>(&::glTexCoord1dv)},
     {"glTexCoord1f", reinterpret_cast<AppGLProc>(&::glTexCoord1f)},
     {"glTexCoord1fv", reinterpret_cast<AppGLProc>(&::glTexCoord1fv)},
+    {"glTexCoord1hNV", reinterpret_cast<AppGLProc>(&::glTexCoord1hNV)},
+    {"glTexCoord1hvNV", reinterpret_cast<AppGLProc>(&::glTexCoord1hvNV)},
     {"glTexCoord1i", reinterpret_cast<AppGLProc>(&::glTexCoord1i)},
     {"glTexCoord1iv", reinterpret_cast<AppGLProc>(&::glTexCoord1iv)},
     {"glTexCoord1s", reinterpret_cast<AppGLProc>(&::glTexCoord1s)},
@@ -2602,6 +2666,8 @@ const ProcEntry kProcTable[] = {
     {"glTexCoord2dv", reinterpret_cast<AppGLProc>(&::glTexCoord2dv)},
     {"glTexCoord2f", reinterpret_cast<AppGLProc>(&::glTexCoord2f)},
     {"glTexCoord2fv", reinterpret_cast<AppGLProc>(&::glTexCoord2fv)},
+    {"glTexCoord2hNV", reinterpret_cast<AppGLProc>(&::glTexCoord2hNV)},
+    {"glTexCoord2hvNV", reinterpret_cast<AppGLProc>(&::glTexCoord2hvNV)},
     {"glTexCoord2i", reinterpret_cast<AppGLProc>(&::glTexCoord2i)},
     {"glTexCoord2iv", reinterpret_cast<AppGLProc>(&::glTexCoord2iv)},
     {"glTexCoord2s", reinterpret_cast<AppGLProc>(&::glTexCoord2s)},
@@ -2610,6 +2676,8 @@ const ProcEntry kProcTable[] = {
     {"glTexCoord3dv", reinterpret_cast<AppGLProc>(&::glTexCoord3dv)},
     {"glTexCoord3f", reinterpret_cast<AppGLProc>(&::glTexCoord3f)},
     {"glTexCoord3fv", reinterpret_cast<AppGLProc>(&::glTexCoord3fv)},
+    {"glTexCoord3hNV", reinterpret_cast<AppGLProc>(&::glTexCoord3hNV)},
+    {"glTexCoord3hvNV", reinterpret_cast<AppGLProc>(&::glTexCoord3hvNV)},
     {"glTexCoord3i", reinterpret_cast<AppGLProc>(&::glTexCoord3i)},
     {"glTexCoord3iv", reinterpret_cast<AppGLProc>(&::glTexCoord3iv)},
     {"glTexCoord3s", reinterpret_cast<AppGLProc>(&::glTexCoord3s)},
@@ -2618,6 +2686,8 @@ const ProcEntry kProcTable[] = {
     {"glTexCoord4dv", reinterpret_cast<AppGLProc>(&::glTexCoord4dv)},
     {"glTexCoord4f", reinterpret_cast<AppGLProc>(&::glTexCoord4f)},
     {"glTexCoord4fv", reinterpret_cast<AppGLProc>(&::glTexCoord4fv)},
+    {"glTexCoord4hNV", reinterpret_cast<AppGLProc>(&::glTexCoord4hNV)},
+    {"glTexCoord4hvNV", reinterpret_cast<AppGLProc>(&::glTexCoord4hvNV)},
     {"glTexCoord4i", reinterpret_cast<AppGLProc>(&::glTexCoord4i)},
     {"glTexCoord4iv", reinterpret_cast<AppGLProc>(&::glTexCoord4iv)},
     {"glTexCoord4s", reinterpret_cast<AppGLProc>(&::glTexCoord4s)},
@@ -2833,6 +2903,8 @@ const ProcEntry kProcTable[] = {
     {"glVertex2dv", reinterpret_cast<AppGLProc>(&::glVertex2dv)},
     {"glVertex2f", reinterpret_cast<AppGLProc>(&::glVertex2f)},
     {"glVertex2fv", reinterpret_cast<AppGLProc>(&::glVertex2fv)},
+    {"glVertex2hNV", reinterpret_cast<AppGLProc>(&::glVertex2hNV)},
+    {"glVertex2hvNV", reinterpret_cast<AppGLProc>(&::glVertex2hvNV)},
     {"glVertex2i", reinterpret_cast<AppGLProc>(&::glVertex2i)},
     {"glVertex2iv", reinterpret_cast<AppGLProc>(&::glVertex2iv)},
     {"glVertex2s", reinterpret_cast<AppGLProc>(&::glVertex2s)},
@@ -2841,6 +2913,8 @@ const ProcEntry kProcTable[] = {
     {"glVertex3dv", reinterpret_cast<AppGLProc>(&::glVertex3dv)},
     {"glVertex3f", reinterpret_cast<AppGLProc>(&::glVertex3f)},
     {"glVertex3fv", reinterpret_cast<AppGLProc>(&::glVertex3fv)},
+    {"glVertex3hNV", reinterpret_cast<AppGLProc>(&::glVertex3hNV)},
+    {"glVertex3hvNV", reinterpret_cast<AppGLProc>(&::glVertex3hvNV)},
     {"glVertex3i", reinterpret_cast<AppGLProc>(&::glVertex3i)},
     {"glVertex3iv", reinterpret_cast<AppGLProc>(&::glVertex3iv)},
     {"glVertex3s", reinterpret_cast<AppGLProc>(&::glVertex3s)},
@@ -2849,6 +2923,8 @@ const ProcEntry kProcTable[] = {
     {"glVertex4dv", reinterpret_cast<AppGLProc>(&::glVertex4dv)},
     {"glVertex4f", reinterpret_cast<AppGLProc>(&::glVertex4f)},
     {"glVertex4fv", reinterpret_cast<AppGLProc>(&::glVertex4fv)},
+    {"glVertex4hNV", reinterpret_cast<AppGLProc>(&::glVertex4hNV)},
+    {"glVertex4hvNV", reinterpret_cast<AppGLProc>(&::glVertex4hvNV)},
     {"glVertex4i", reinterpret_cast<AppGLProc>(&::glVertex4i)},
     {"glVertex4iv", reinterpret_cast<AppGLProc>(&::glVertex4iv)},
     {"glVertex4s", reinterpret_cast<AppGLProc>(&::glVertex4s)},
@@ -2886,6 +2962,8 @@ const ProcEntry kProcTable[] = {
     {"glVertexAttrib1fv", reinterpret_cast<AppGLProc>(&::glVertexAttrib1fv)},
     {"glVertexAttrib1fvARB", reinterpret_cast<AppGLProc>(&::glVertexAttrib1fvARB)},
     {"glVertexAttrib1fvNV", reinterpret_cast<AppGLProc>(&::glVertexAttrib1fvNV)},
+    {"glVertexAttrib1hNV", reinterpret_cast<AppGLProc>(&::glVertexAttrib1hNV)},
+    {"glVertexAttrib1hvNV", reinterpret_cast<AppGLProc>(&::glVertexAttrib1hvNV)},
     {"glVertexAttrib1s", reinterpret_cast<AppGLProc>(&::glVertexAttrib1s)},
     {"glVertexAttrib1sARB", reinterpret_cast<AppGLProc>(&::glVertexAttrib1sARB)},
     {"glVertexAttrib1sNV", reinterpret_cast<AppGLProc>(&::glVertexAttrib1sNV)},
@@ -2904,6 +2982,8 @@ const ProcEntry kProcTable[] = {
     {"glVertexAttrib2fv", reinterpret_cast<AppGLProc>(&::glVertexAttrib2fv)},
     {"glVertexAttrib2fvARB", reinterpret_cast<AppGLProc>(&::glVertexAttrib2fvARB)},
     {"glVertexAttrib2fvNV", reinterpret_cast<AppGLProc>(&::glVertexAttrib2fvNV)},
+    {"glVertexAttrib2hNV", reinterpret_cast<AppGLProc>(&::glVertexAttrib2hNV)},
+    {"glVertexAttrib2hvNV", reinterpret_cast<AppGLProc>(&::glVertexAttrib2hvNV)},
     {"glVertexAttrib2s", reinterpret_cast<AppGLProc>(&::glVertexAttrib2s)},
     {"glVertexAttrib2sARB", reinterpret_cast<AppGLProc>(&::glVertexAttrib2sARB)},
     {"glVertexAttrib2sNV", reinterpret_cast<AppGLProc>(&::glVertexAttrib2sNV)},
@@ -2922,6 +3002,8 @@ const ProcEntry kProcTable[] = {
     {"glVertexAttrib3fv", reinterpret_cast<AppGLProc>(&::glVertexAttrib3fv)},
     {"glVertexAttrib3fvARB", reinterpret_cast<AppGLProc>(&::glVertexAttrib3fvARB)},
     {"glVertexAttrib3fvNV", reinterpret_cast<AppGLProc>(&::glVertexAttrib3fvNV)},
+    {"glVertexAttrib3hNV", reinterpret_cast<AppGLProc>(&::glVertexAttrib3hNV)},
+    {"glVertexAttrib3hvNV", reinterpret_cast<AppGLProc>(&::glVertexAttrib3hvNV)},
     {"glVertexAttrib3s", reinterpret_cast<AppGLProc>(&::glVertexAttrib3s)},
     {"glVertexAttrib3sARB", reinterpret_cast<AppGLProc>(&::glVertexAttrib3sARB)},
     {"glVertexAttrib3sNV", reinterpret_cast<AppGLProc>(&::glVertexAttrib3sNV)},
@@ -2956,6 +3038,8 @@ const ProcEntry kProcTable[] = {
     {"glVertexAttrib4fv", reinterpret_cast<AppGLProc>(&::glVertexAttrib4fv)},
     {"glVertexAttrib4fvARB", reinterpret_cast<AppGLProc>(&::glVertexAttrib4fvARB)},
     {"glVertexAttrib4fvNV", reinterpret_cast<AppGLProc>(&::glVertexAttrib4fvNV)},
+    {"glVertexAttrib4hNV", reinterpret_cast<AppGLProc>(&::glVertexAttrib4hNV)},
+    {"glVertexAttrib4hvNV", reinterpret_cast<AppGLProc>(&::glVertexAttrib4hvNV)},
     {"glVertexAttrib4iv", reinterpret_cast<AppGLProc>(&::glVertexAttrib4iv)},
     {"glVertexAttrib4ivARB", reinterpret_cast<AppGLProc>(&::glVertexAttrib4ivARB)},
     {"glVertexAttrib4s", reinterpret_cast<AppGLProc>(&::glVertexAttrib4s)},
@@ -3051,6 +3135,10 @@ const ProcEntry kProcTable[] = {
     {"glVertexAttribP4uiv", reinterpret_cast<AppGLProc>(&::glVertexAttribP4uiv)},
     {"glVertexAttribPointer", reinterpret_cast<AppGLProc>(&::glVertexAttribPointer)},
     {"glVertexAttribPointerARB", reinterpret_cast<AppGLProc>(&::glVertexAttribPointerARB)},
+    {"glVertexAttribs1hvNV", reinterpret_cast<AppGLProc>(&::glVertexAttribs1hvNV)},
+    {"glVertexAttribs2hvNV", reinterpret_cast<AppGLProc>(&::glVertexAttribs2hvNV)},
+    {"glVertexAttribs3hvNV", reinterpret_cast<AppGLProc>(&::glVertexAttribs3hvNV)},
+    {"glVertexAttribs4hvNV", reinterpret_cast<AppGLProc>(&::glVertexAttribs4hvNV)},
     {"glVertexBindingDivisor", reinterpret_cast<AppGLProc>(&::glVertexBindingDivisor)},
     {"glVertexP2ui", reinterpret_cast<AppGLProc>(&::glVertexP2ui)},
     {"glVertexP2uiv", reinterpret_cast<AppGLProc>(&::glVertexP2uiv)},

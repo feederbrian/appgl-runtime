@@ -5254,6 +5254,246 @@ extern "C" void APIENTRY glSecondaryColorP3uiv(GLenum type, const GLuint* color)
     }
 }
 
+// --- GL_NV_half_float ---------------------------------------------
+//
+// The half-precision immediate commands (NV_half_float section 2.7): each
+// converts its arguments with the extension's half encoding (section 2.3:
+// sign, five exponent bits, ten mantissa bits; zero and the subnormals for
+// exponent 0, infinity and NaN for exponent 31) and calls the
+// single-precision command, which sets the current value, or the vertex
+// inside glBegin / glEnd, or is compiled into the display list under
+// construction. The vertex attribute forms set the generic attributes; the
+// vertex weight pair is not exported.
+
+extern "C" void APIENTRY glFogCoordf(GLfloat coord);
+
+static float appglHalfToFloat(GLhalfNV value) {
+    const unsigned exponent = (value >> 10) & 0x1Fu;
+    const unsigned mantissa = value & 0x3FFu;
+    float magnitude;
+    if (exponent == 0) {
+        magnitude = std::ldexp(static_cast<float>(mantissa), -24);
+    } else if (exponent == 31) {
+        magnitude = mantissa == 0 ? INFINITY : NAN;
+    } else {
+        magnitude = std::ldexp(static_cast<float>(mantissa | 0x400u),
+                               static_cast<int>(exponent) - 25);
+    }
+    return (value & 0x8000u) != 0 ? -magnitude : magnitude;
+}
+
+extern "C" void APIENTRY glVertex2hNV(GLhalfNV x, GLhalfNV y) {
+    glVertex2f(appglHalfToFloat(x), appglHalfToFloat(y));
+}
+
+extern "C" void APIENTRY glVertex2hvNV(const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glVertex2f(appglHalfToFloat(v[0]), appglHalfToFloat(v[1]));
+}
+
+extern "C" void APIENTRY glVertex3hNV(GLhalfNV x, GLhalfNV y, GLhalfNV z) {
+    glVertex3f(appglHalfToFloat(x), appglHalfToFloat(y), appglHalfToFloat(z));
+}
+
+extern "C" void APIENTRY glVertex3hvNV(const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glVertex3f(appglHalfToFloat(v[0]), appglHalfToFloat(v[1]), appglHalfToFloat(v[2]));
+}
+
+extern "C" void APIENTRY glVertex4hNV(GLhalfNV x, GLhalfNV y, GLhalfNV z, GLhalfNV w) {
+    glVertex4f(appglHalfToFloat(x), appglHalfToFloat(y), appglHalfToFloat(z), appglHalfToFloat(w));
+}
+
+extern "C" void APIENTRY glVertex4hvNV(const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glVertex4f(appglHalfToFloat(v[0]), appglHalfToFloat(v[1]), appglHalfToFloat(v[2]), appglHalfToFloat(v[3]));
+}
+
+extern "C" void APIENTRY glNormal3hNV(GLhalfNV nx, GLhalfNV ny, GLhalfNV nz) {
+    glNormal3f(appglHalfToFloat(nx), appglHalfToFloat(ny), appglHalfToFloat(nz));
+}
+
+extern "C" void APIENTRY glNormal3hvNV(const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glNormal3f(appglHalfToFloat(v[0]), appglHalfToFloat(v[1]), appglHalfToFloat(v[2]));
+}
+
+extern "C" void APIENTRY glColor3hNV(GLhalfNV red, GLhalfNV green, GLhalfNV blue) {
+    glColor3f(appglHalfToFloat(red), appglHalfToFloat(green), appglHalfToFloat(blue));
+}
+
+extern "C" void APIENTRY glColor3hvNV(const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glColor3f(appglHalfToFloat(v[0]), appglHalfToFloat(v[1]), appglHalfToFloat(v[2]));
+}
+
+extern "C" void APIENTRY glColor4hNV(GLhalfNV red, GLhalfNV green, GLhalfNV blue, GLhalfNV alpha) {
+    glColor4f(appglHalfToFloat(red), appglHalfToFloat(green), appglHalfToFloat(blue), appglHalfToFloat(alpha));
+}
+
+extern "C" void APIENTRY glColor4hvNV(const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glColor4f(appglHalfToFloat(v[0]), appglHalfToFloat(v[1]), appglHalfToFloat(v[2]), appglHalfToFloat(v[3]));
+}
+
+extern "C" void APIENTRY glTexCoord1hNV(GLhalfNV s) {
+    glTexCoord1f(appglHalfToFloat(s));
+}
+
+extern "C" void APIENTRY glTexCoord1hvNV(const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glTexCoord1f(appglHalfToFloat(v[0]));
+}
+
+extern "C" void APIENTRY glTexCoord2hNV(GLhalfNV s, GLhalfNV t) {
+    glTexCoord2f(appglHalfToFloat(s), appglHalfToFloat(t));
+}
+
+extern "C" void APIENTRY glTexCoord2hvNV(const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glTexCoord2f(appglHalfToFloat(v[0]), appglHalfToFloat(v[1]));
+}
+
+extern "C" void APIENTRY glTexCoord3hNV(GLhalfNV s, GLhalfNV t, GLhalfNV r) {
+    glTexCoord3f(appglHalfToFloat(s), appglHalfToFloat(t), appglHalfToFloat(r));
+}
+
+extern "C" void APIENTRY glTexCoord3hvNV(const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glTexCoord3f(appglHalfToFloat(v[0]), appglHalfToFloat(v[1]), appglHalfToFloat(v[2]));
+}
+
+extern "C" void APIENTRY glTexCoord4hNV(GLhalfNV s, GLhalfNV t, GLhalfNV r, GLhalfNV q) {
+    glTexCoord4f(appglHalfToFloat(s), appglHalfToFloat(t), appglHalfToFloat(r), appglHalfToFloat(q));
+}
+
+extern "C" void APIENTRY glTexCoord4hvNV(const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glTexCoord4f(appglHalfToFloat(v[0]), appglHalfToFloat(v[1]), appglHalfToFloat(v[2]), appglHalfToFloat(v[3]));
+}
+
+extern "C" void APIENTRY glMultiTexCoord1hNV(GLenum target, GLhalfNV s) {
+    glMultiTexCoord1f(target, appglHalfToFloat(s));
+}
+
+extern "C" void APIENTRY glMultiTexCoord1hvNV(GLenum target, const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glMultiTexCoord1f(target, appglHalfToFloat(v[0]));
+}
+
+extern "C" void APIENTRY glMultiTexCoord2hNV(GLenum target, GLhalfNV s, GLhalfNV t) {
+    glMultiTexCoord2f(target, appglHalfToFloat(s), appglHalfToFloat(t));
+}
+
+extern "C" void APIENTRY glMultiTexCoord2hvNV(GLenum target, const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glMultiTexCoord2f(target, appglHalfToFloat(v[0]), appglHalfToFloat(v[1]));
+}
+
+extern "C" void APIENTRY glMultiTexCoord3hNV(GLenum target, GLhalfNV s, GLhalfNV t, GLhalfNV r) {
+    glMultiTexCoord3f(target, appglHalfToFloat(s), appglHalfToFloat(t), appglHalfToFloat(r));
+}
+
+extern "C" void APIENTRY glMultiTexCoord3hvNV(GLenum target, const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glMultiTexCoord3f(target, appglHalfToFloat(v[0]), appglHalfToFloat(v[1]), appglHalfToFloat(v[2]));
+}
+
+extern "C" void APIENTRY glMultiTexCoord4hNV(GLenum target, GLhalfNV s, GLhalfNV t, GLhalfNV r, GLhalfNV q) {
+    glMultiTexCoord4f(target, appglHalfToFloat(s), appglHalfToFloat(t), appglHalfToFloat(r), appglHalfToFloat(q));
+}
+
+extern "C" void APIENTRY glMultiTexCoord4hvNV(GLenum target, const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glMultiTexCoord4f(target, appglHalfToFloat(v[0]), appglHalfToFloat(v[1]), appglHalfToFloat(v[2]), appglHalfToFloat(v[3]));
+}
+
+extern "C" void APIENTRY glFogCoordhNV(GLhalfNV fog) {
+    glFogCoordf(appglHalfToFloat(fog));
+}
+
+extern "C" void APIENTRY glFogCoordhvNV(const GLhalfNV *fog) {
+    if (fog == nullptr) return;
+    glFogCoordf(appglHalfToFloat(fog[0]));
+}
+
+extern "C" void APIENTRY glSecondaryColor3hNV(GLhalfNV red, GLhalfNV green, GLhalfNV blue) {
+    glSecondaryColor3f(appglHalfToFloat(red), appglHalfToFloat(green), appglHalfToFloat(blue));
+}
+
+extern "C" void APIENTRY glSecondaryColor3hvNV(const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glSecondaryColor3f(appglHalfToFloat(v[0]), appglHalfToFloat(v[1]), appglHalfToFloat(v[2]));
+}
+
+extern "C" void APIENTRY glVertexAttrib1hNV(GLuint index, GLhalfNV x) {
+    glVertexAttrib1f(index, appglHalfToFloat(x));
+}
+
+extern "C" void APIENTRY glVertexAttrib1hvNV(GLuint index, const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glVertexAttrib1f(index, appglHalfToFloat(v[0]));
+}
+
+extern "C" void APIENTRY glVertexAttrib2hNV(GLuint index, GLhalfNV x, GLhalfNV y) {
+    glVertexAttrib2f(index, appglHalfToFloat(x), appglHalfToFloat(y));
+}
+
+extern "C" void APIENTRY glVertexAttrib2hvNV(GLuint index, const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glVertexAttrib2f(index, appglHalfToFloat(v[0]), appglHalfToFloat(v[1]));
+}
+
+extern "C" void APIENTRY glVertexAttrib3hNV(GLuint index, GLhalfNV x, GLhalfNV y, GLhalfNV z) {
+    glVertexAttrib3f(index, appglHalfToFloat(x), appglHalfToFloat(y), appglHalfToFloat(z));
+}
+
+extern "C" void APIENTRY glVertexAttrib3hvNV(GLuint index, const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glVertexAttrib3f(index, appglHalfToFloat(v[0]), appglHalfToFloat(v[1]), appglHalfToFloat(v[2]));
+}
+
+extern "C" void APIENTRY glVertexAttrib4hNV(GLuint index, GLhalfNV x, GLhalfNV y, GLhalfNV z, GLhalfNV w) {
+    glVertexAttrib4f(index, appglHalfToFloat(x), appglHalfToFloat(y), appglHalfToFloat(z), appglHalfToFloat(w));
+}
+
+extern "C" void APIENTRY glVertexAttrib4hvNV(GLuint index, const GLhalfNV *v) {
+    if (v == nullptr) return;
+    glVertexAttrib4f(index, appglHalfToFloat(v[0]), appglHalfToFloat(v[1]), appglHalfToFloat(v[2]), appglHalfToFloat(v[3]));
+}
+
+extern "C" void APIENTRY glVertexAttribs1hvNV(GLuint index, GLsizei n, const GLhalfNV *v) {
+    if (v == nullptr || n <= 0) return;
+    for (GLsizei i = 0; i < n; ++i) {
+        const GLhalfNV* e = v + static_cast<std::size_t>(i) * 1u;
+        glVertexAttrib1f(index + static_cast<GLuint>(i), appglHalfToFloat(e[0]));
+    }
+}
+
+extern "C" void APIENTRY glVertexAttribs2hvNV(GLuint index, GLsizei n, const GLhalfNV *v) {
+    if (v == nullptr || n <= 0) return;
+    for (GLsizei i = 0; i < n; ++i) {
+        const GLhalfNV* e = v + static_cast<std::size_t>(i) * 2u;
+        glVertexAttrib2f(index + static_cast<GLuint>(i), appglHalfToFloat(e[0]), appglHalfToFloat(e[1]));
+    }
+}
+
+extern "C" void APIENTRY glVertexAttribs3hvNV(GLuint index, GLsizei n, const GLhalfNV *v) {
+    if (v == nullptr || n <= 0) return;
+    for (GLsizei i = 0; i < n; ++i) {
+        const GLhalfNV* e = v + static_cast<std::size_t>(i) * 3u;
+        glVertexAttrib3f(index + static_cast<GLuint>(i), appglHalfToFloat(e[0]), appglHalfToFloat(e[1]), appglHalfToFloat(e[2]));
+    }
+}
+
+extern "C" void APIENTRY glVertexAttribs4hvNV(GLuint index, GLsizei n, const GLhalfNV *v) {
+    if (v == nullptr || n <= 0) return;
+    for (GLsizei i = 0; i < n; ++i) {
+        const GLhalfNV* e = v + static_cast<std::size_t>(i) * 4u;
+        glVertexAttrib4f(index + static_cast<GLuint>(i), appglHalfToFloat(e[0]), appglHalfToFloat(e[1]), appglHalfToFloat(e[2]), appglHalfToFloat(e[3]));
+    }
+}
+
 // ── glLightModel* ────────────────────────────────────────────────────
 
 extern "C" void APIENTRY glLightModelfv(GLenum pname, const GLfloat* params) {
