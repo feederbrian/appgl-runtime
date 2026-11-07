@@ -269,6 +269,10 @@ bool sparseStorageImageSidecarTarget(GLenum target) {
 struct StorageImageAccessVariables {
     std::unordered_set<std::uint32_t> reads;
     std::unordered_set<std::uint32_t> writes;
+    // Images an atomic operation addresses (through a texel pointer) and
+    // images handed to a function call, a use this scan does not follow.
+    std::unordered_set<std::uint32_t> atomics;
+    std::unordered_set<std::uint32_t> passed;
 };
 
 struct StorageBufferAccessVariables {
@@ -345,6 +349,22 @@ StorageImageAccessVariables storageImageAccessVariables(
                     const std::uint32_t falseBase = baseFor(inst[5]);
                     if (trueBase != 0 && trueBase == falseBase) {
                         baseForId[inst[2]] = trueBase;
+                    }
+                }
+                break;
+            case spv::OpImageTexelPointer:
+                if (length >= 4) {
+                    const std::uint32_t base = baseFor(inst[3]);
+                    if (storageIds.find(base) != storageIds.end()) {
+                        access.atomics.insert(base);
+                    }
+                }
+                break;
+            case spv::OpFunctionCall:
+                for (std::uint16_t arg = 4; arg < length; ++arg) {
+                    const std::uint32_t base = baseFor(inst[arg]);
+                    if (storageIds.find(base) != storageIds.end()) {
+                        access.passed.insert(base);
                     }
                 }
                 break;
@@ -14023,6 +14043,12 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             bool argumentBufferId = false;
             bool nonWritable = false;
             bool nonReadable = false;
+            // The image's SPIR-V id, its element count, and whether its
+            // declaration stays read_write whatever the count of read_write
+            // textures below (set for the direct-binding images).
+            std::uint32_t id = 0;
+            std::uint32_t elements = 1;
+            bool keepsReadWrite = true;
         };
         std::vector<StorageImageAccessFixup> storageImageAccessFixups;
         std::vector<std::uint32_t> cubeStorageImageSlots;
@@ -14198,6 +14224,8 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             // `get_active_interface_variables()`. Mirror that filter
             // so both sides agree on the seq→slot mapping.
             const auto activeVarsForImages = compiler.get_active_interface_variables();
+            const StorageImageAccessVariables storageImageUses =
+                storageImageAccessVariables(spirv, wordCount, resources.storage_images);
             struct StorageImgRef {
                 std::uint32_t glBinding;
                 std::uint32_t id;
@@ -14342,9 +14370,22 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                         execModel == spv::ExecutionModelGLCompute ||
                         execModel == spv::ExecutionModelTaskEXT ||
                         execModel == spv::ExecutionModelMeshEXT) {
-                        storageImageAccessFixups.push_back({
-                            binding.msl_texture, false,
-                            entry.nonWritable, entry.nonReadable});
+                        StorageImageAccessFixup fixup;
+                        fixup.metalSlot = binding.msl_texture;
+                        fixup.argumentBufferId = false;
+                        fixup.nonWritable = entry.nonWritable;
+                        fixup.nonReadable = entry.nonReadable;
+                        fixup.id = entry.id;
+                        fixup.elements =
+                            std::max<std::uint32_t>(entry.arraySize, 1u);
+                        fixup.keepsReadWrite =
+                            entry.multisample || entry.multisampleArray ||
+                            compiler.has_decoration(entry.id, spv::DecorationCoherent) ||
+                            compiler.has_decoration(entry.id, spv::DecorationVolatile) ||
+                            storageImageUses.writes.count(entry.id) != 0 ||
+                            storageImageUses.atomics.count(entry.id) != 0 ||
+                            storageImageUses.passed.count(entry.id) != 0;
+                        storageImageAccessFixups.push_back(fixup);
                     }
                     if (entry.cubeArray) {
                         cubeArrayStorageImageSlots.push_back(binding.msl_texture);
@@ -14640,6 +14681,19 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                            std::isspace(static_cast<unsigned char>(msl[nameStart]))) {
                         ++nameStart;
                     }
+                    // An array of images, `array<texture2d<T, access::A>, N>
+                    // name`: the name follows the array's closing bracket.
+                    if (nameStart < limit && msl[nameStart] == ',') {
+                        const std::size_t arrayClose = msl.find('>', nameStart);
+                        if (arrayClose == std::string::npos || arrayClose >= limit) {
+                            return;
+                        }
+                        nameStart = arrayClose + 1;
+                        while (nameStart < limit &&
+                               std::isspace(static_cast<unsigned char>(msl[nameStart]))) {
+                            ++nameStart;
+                        }
+                    }
                     while (nameStart < limit && msl[nameStart] == '&') {
                         ++nameStart;
                         while (nameStart < limit &&
@@ -14722,6 +14776,19 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                                    msl[nameStart]))) {
                             ++nameStart;
                         }
+                        // The same for a helper's array parameter.
+                        if (nameStart < msl.size() && msl[nameStart] == ',') {
+                            const std::size_t arrayClose =
+                                msl.find('>', nameStart);
+                            if (arrayClose != std::string::npos) {
+                                nameStart = arrayClose + 1;
+                                while (nameStart < msl.size() &&
+                                       std::isspace(static_cast<unsigned char>(
+                                           msl[nameStart]))) {
+                                    ++nameStart;
+                                }
+                            }
+                        }
                         while (nameStart < msl.size() &&
                                msl[nameStart] == '&') {
                             ++nameStart;
@@ -14749,6 +14816,43 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                     }
                 }
             };
+
+            // Metal admits at most eight read_write textures in one function:
+            // the compiler refuses a function that declares more. The
+            // shading language counts every image uniform of a stage against
+            // the stage's image limit, read or written. While it compiles,
+            // SPIRV-Cross marks an image the stage never writes NonWritable
+            // and one it never reads NonReadable (declared access::write).
+            // When the function would declare more than eight read_write
+            // textures, each image the stage only reads is declared
+            // access::read. An image the stage writes, addresses with an
+            // atomic operation, hands to a function call, or declares
+            // coherent or volatile keeps read_write (a coherent read observes
+            // writes made by other invocations), as does a multisample
+            // image, whose companion textures follow its declaration.
+            constexpr std::uint32_t kMetalReadWriteTexturesPerFunction = 8;
+            const auto declaredReadWrite =
+                [&](const StorageImageAccessFixup& fixup) {
+                    return !fixup.argumentBufferId &&
+                           !fixup.nonWritable && !fixup.nonReadable &&
+                           !compiler.has_decoration(fixup.id,
+                                                    spv::DecorationNonReadable);
+                };
+            std::uint32_t readWriteTextures = 0;
+            for (const auto& fixup : storageImageAccessFixups) {
+                if (declaredReadWrite(fixup)) {
+                    readWriteTextures += fixup.elements;
+                }
+            }
+            if (readWriteTextures > kMetalReadWriteTexturesPerFunction) {
+                for (auto& fixup : storageImageAccessFixups) {
+                    if (declaredReadWrite(fixup) && !fixup.keepsReadWrite &&
+                        compiler.has_decoration(fixup.id,
+                                                spv::DecorationNonWritable)) {
+                        fixup.nonWritable = true;
+                    }
+                }
+            }
 
             for (const auto& fixup : storageImageAccessFixups) {
                 if (fixup.nonWritable && !fixup.nonReadable) {
