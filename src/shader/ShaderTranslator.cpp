@@ -65,6 +65,16 @@ GLenum storageImageTargetForType(const spirv_cross::SPIRType& imageType) {
         return 0;
     }
     switch (imageType.image.dim) {
+        // The image1D and image1DArray types access one-dimensional and
+        // one-dimensional array textures (GLSL 4.60 section 4.1.7). The
+        // image binding code reads this target to choose the view of a
+        // bound texture, so a one-dimensional image reports its target
+        // as the images of the other dimensionalities do.
+        case spv::Dim1D:
+            return imageType.image.ms
+                ? 0
+                : (imageType.image.arrayed ? GL_TEXTURE_1D_ARRAY
+                                           : GL_TEXTURE_1D);
         case spv::Dim2D:
             if (imageType.image.ms) {
                 return imageType.image.arrayed
