@@ -6070,7 +6070,12 @@ void GLContext::beginImmediate(GLenum mode) {
     impl_->immediate.mode = mode;
     impl_->immediate.vertices.clear();
     impl_->immediate.materialSnapshots.clear();
-    impl_->immediate.captureGenericAttribSnapshots = false;
+    // A vertex shader that reads gl_SecondaryColor, gl_MultiTexCoord1 to 7,
+    // gl_Normal or gl_FogCoord takes each vertex's current values of them
+    // (GL 4.6 compatibility profile, section 10.7.3): they are latched per
+    // vertex from the first vertex on.
+    impl_->immediate.captureGenericAttribSnapshots =
+        impl_->programReadsImmediateSnapshotInput(impl_->state->currentProgram());
     impl_->immediate.genericAttribSnapshots.clear();
     impl_->immediate.normalSnapshots.clear();
     impl_->immediate.edgeFlags.clear();
@@ -6621,12 +6626,38 @@ void GLContext::endImmediate() {
         immediateProgramUsesVertexID &&
         immediateRaster.polygonModeFront == GL_FILL &&
         immediateRaster.polygonModeBack == GL_FILL;
-    if (preserveLogicalVertexIDs &&
-        impl_->encodeImmediateTranslatedProgramDraw(
-            mode, captured.data(), captured.size(),
-            sizeof(Impl::ImmediateModeVertex),
-            "glEnd-immediate-logical-vertex-id")) {
-        return;
+    if (preserveLogicalVertexIDs) {
+        // The vertices as specified, with each one's snapshot of the
+        // attributes the 64-byte vertex does not carry (section 10.7.3).
+        using LogicalVertexSnapshot =
+            Impl::ImmediateModeCapture::GenericAttribSnapshot;
+        std::vector<LogicalVertexSnapshot> currentValueSnapshots;
+        const LogicalVertexSnapshot* vertexSnapshots = nullptr;
+        if (impl_->immediate.captureGenericAttribSnapshots &&
+            impl_->immediate.genericAttribSnapshots.size() == captured.size()) {
+            vertexSnapshots = impl_->immediate.genericAttribSnapshots.data();
+        } else if (impl_->programReadsImmediateSnapshotInput(
+                       immediateProgramName)) {
+            currentValueSnapshots.assign(
+                captured.size(), impl_->currentImmediateGenericAttribSnapshot());
+            vertexSnapshots = currentValueSnapshots.data();
+        }
+        if (impl_->encodeImmediateTranslatedProgramDraw(
+                mode, captured.data(), captured.size(),
+                sizeof(Impl::ImmediateModeVertex),
+                "glEnd-immediate-logical-vertex-id",
+                nullptr,
+                0,
+                0,
+                std::numeric_limits<std::size_t>::max(),
+                1,
+                0,
+                0,
+                vertexSnapshots,
+                vertexSnapshots != nullptr ? sizeof(LogicalVertexSnapshot) : 0,
+                vertexSnapshots != nullptr ? captured.size() : 0)) {
+            return;
+        }
     }
 
     std::vector<Impl::ImmediateModeVertex> expanded;
@@ -9337,6 +9368,16 @@ void GLContext::endImmediate() {
         return nullptr;
     };
 
+    // Vertices rebuilt by the fixed-function vertex state above carry no
+    // snapshots: a vertex shader reading the attributes the snapshots carry
+    // takes their current values at every vertex.
+    std::vector<ImmediateGenericAttribSnapshot> currentValueSnapshots;
+    if (drawGenericAttribs == nullptr && drawVerts != nullptr && drawCount > 0 &&
+        impl_->programReadsImmediateSnapshotInput(immediateProgramName)) {
+        currentValueSnapshots.assign(
+            drawCount, impl_->currentImmediateGenericAttribSnapshot());
+        drawGenericAttribs = currentValueSnapshots.data();
+    }
     if (impl_->encodeImmediateTranslatedProgramDraw(
             drawMode,
             drawVerts,

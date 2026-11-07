@@ -41459,8 +41459,22 @@ fragment float4 appgl_bptc_readback_fs(
         float currentTexcoord[4] = {0.0f, 0.0f, 0.0f, 1.0f};
         std::vector<ImmediateModeVertex> vertices;
         std::vector<ImmediateModeMaterialSnapshot> materialSnapshots;
-        using GenericAttribSnapshot =
-            std::array<std::array<float, 4>, kMaxImmediateDoubleAttribs>;
+        // One vertex's values of the attributes a vertex shader may read that
+        // the 64-byte vertex does not carry: the generic attributes, then the
+        // conventional ones a shader reads as gl_SecondaryColor,
+        // gl_MultiTexCoord1 to gl_MultiTexCoord7, gl_Normal and gl_FogCoord.
+        // Each vertex takes the values current when it is specified (GL 4.6
+        // compatibility profile, sections 10.2.2 and 10.7.3); conventional
+        // and generic attributes do not alias (section 10.2.1).
+        static constexpr std::size_t kConventionalSecondaryColorRow = 0;
+        static constexpr std::size_t kConventionalTexCoordRow = 1;  // units 1 to 7
+        static constexpr std::size_t kConventionalNormalRow = 8;
+        static constexpr std::size_t kConventionalFogCoordRow = 9;
+        static constexpr std::size_t kConventionalRows = 10;
+        struct GenericAttribSnapshot {
+            std::array<std::array<float, 4>, kMaxImmediateDoubleAttribs> generic{};
+            std::array<std::array<float, 4>, kConventionalRows> conventional{};
+        };
         bool captureGenericAttribSnapshots = false;
         std::vector<GenericAttribSnapshot> genericAttribSnapshots;
         using NormalSnapshot = std::array<float, 3>;
@@ -41483,11 +41497,79 @@ fragment float4 appgl_bptc_readback_fs(
         ImmediateModeCapture::GenericAttribSnapshot snapshot{};
         for (std::size_t i = 0; i < kMaxImmediateDoubleAttribs; ++i) {
             for (std::size_t c = 0; c < 4; ++c) {
-                snapshot[i][c] =
+                snapshot.generic[i][c] =
                     static_cast<float>(immediateDoubleAttribs[i][c]);
             }
         }
+        auto& conventional = snapshot.conventional;
+        conventional[ImmediateModeCapture::kConventionalSecondaryColorRow] = {
+            fixedFunctionCurrentSecondaryColor[0],
+            fixedFunctionCurrentSecondaryColor[1],
+            fixedFunctionCurrentSecondaryColor[2],
+            fixedFunctionCurrentSecondaryColor[3]};
+        for (std::size_t unit = 1; unit < 8 && unit < fixedFunctionCurrentTexcoords.size(); ++unit) {
+            const auto& texcoord = fixedFunctionCurrentTexcoords[unit];
+            conventional[ImmediateModeCapture::kConventionalTexCoordRow + unit - 1] = {
+                texcoord[0], texcoord[1], texcoord[2], texcoord[3]};
+        }
+        conventional[ImmediateModeCapture::kConventionalNormalRow] = {
+            lighting.currentNormal[0], lighting.currentNormal[1],
+            lighting.currentNormal[2], 1.0f};
+        // The FogCoord commands keep no current value: the fog coordinate
+        // is its initial value, 0 (table 23.3).
+        conventional[ImmediateModeCapture::kConventionalFogCoordRow] = {
+            0.0f, 0.0f, 0.0f, 1.0f};
         return snapshot;
+    }
+    // The snapshot row a conventional vertex shader input reads, by the name
+    // the compatibility rewrite gives it, or -1 for any other input.
+    static int immediateConventionalInputRow(
+        const ShaderReflection::VertexInput& input) {
+        std::string_view name(input.name);
+        if (!name.empty() && name.front() == '_') {
+            name.remove_prefix(1);
+        }
+        if (name == "appgl_SecondaryColor") {
+            return static_cast<int>(ImmediateModeCapture::kConventionalSecondaryColorRow);
+        }
+        if (name == "appgl_Normal") {
+            return static_cast<int>(ImmediateModeCapture::kConventionalNormalRow);
+        }
+        if (name == "appgl_FogCoord") {
+            return static_cast<int>(ImmediateModeCapture::kConventionalFogCoordRow);
+        }
+        constexpr std::string_view kTexCoord = "appgl_MultiTexCoord";
+        if (name.size() == kTexCoord.size() + 1 &&
+            name.compare(0, kTexCoord.size(), kTexCoord) == 0 &&
+            name.back() >= '1' && name.back() <= '7') {
+            return static_cast<int>(ImmediateModeCapture::kConventionalTexCoordRow) +
+                (name.back() - '1');
+        }
+        return -1;
+    }
+    // Whether the glBegin route feeds this input from the per-vertex
+    // snapshots.
+    static bool immediateSnapshotFeedsInput(
+        const ShaderReflection::VertexInput& input) {
+        return immediateConventionalInputRow(input) >= 0;
+    }
+    // Whether the vertex stage of this program reads an input the glBegin
+    // route feeds from the per-vertex snapshots.
+    bool programReadsImmediateSnapshotInput(GLuint programName) const {
+        if (programName == 0 || objects == nullptr) {
+            return false;
+        }
+        const GLProgramObject* program = objects->programs().get(programName);
+        if (program == nullptr || !program->linked ||
+            (program->linkedStageBits & GL_VERTEX_SHADER_BIT) == 0) {
+            return false;
+        }
+        for (const auto& input : program->vertexReflection.vertexInputs) {
+            if (immediateSnapshotFeedsInput(input)) {
+                return true;
+            }
+        }
+        return false;
     }
     ImmediateModeCapture::NormalSnapshot
     currentImmediateNormalSnapshot() const {
@@ -59216,6 +59298,9 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
             return false;
         }
         for (const auto& input : program->vertexReflection.vertexInputs) {
+            if (hasGenericAttribSnapshots && immediateSnapshotFeedsInput(input)) {
+                continue;
+            }
             if (input.containsFp64 ||
                 (!immediateAttributeLocationSupported(input, input.location) &&
                  !immediateAttributeLocationSupported(input, input.sourceLocation) &&
@@ -59249,7 +59334,7 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
         return false;
     }
     if (isSyntheticCompatSecondaryColorInput(vertexInputAt(4)) &&
-        !hasSecondaryColorData) {
+        !hasSecondaryColorData && !hasGenericAttribSnapshots) {
         return false;
     }
 
@@ -59296,26 +59381,34 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     if (isSyntheticCompatColorInput(vertexInputAt(3))) {
         addImmediateAttributeLayout(3, sizeof(float) * 4u, 4);
     }
-    if (isSyntheticCompatSecondaryColorInput(vertexInputAt(4))) {
+    if (hasSecondaryColorData &&
+        isSyntheticCompatSecondaryColorInput(vertexInputAt(4))) {
         addImmediateAttributeLayout(4, secondaryColorOffset, 4);
     }
     if (vertexInputAt(8) != nullptr) {
         addImmediateAttributeLayout(8, sizeof(float) * 8u, 4);
     }
     if (hasGenericAttribSnapshots) {
+        // The generic part of each snapshot: one 16-byte slot per generic
+        // attribute, the input at the slot of its source location.
+        constexpr std::size_t kGenericSnapshotBytes =
+            sizeof(ImmediateModeCapture::GenericAttribSnapshot::generic);
         TranslatedDrawInfo::ExtraVertexBuffer genericBuffer;
-        genericBuffer.stride = genericAttribSnapshotStride;
+        genericBuffer.stride = kGenericSnapshotBytes;
         genericBuffer.divisor = 0;
         genericBuffer.constantStep = false;
-        genericBuffer.byteCount = vertexCount * genericAttribSnapshotStride;
+        genericBuffer.byteCount = vertexCount * kGenericSnapshotBytes;
         genericBuffer.ownedData.resize(genericBuffer.byteCount);
         const auto* src =
             static_cast<const std::uint8_t*>(genericAttribSnapshots);
         for (std::size_t i = 0; i < vertexCount; ++i) {
+            const auto* snapshot =
+                reinterpret_cast<const ImmediateModeCapture::GenericAttribSnapshot*>(
+                    src + i * genericAttribSnapshotStride);
             std::memcpy(genericBuffer.ownedData.data() +
-                            i * genericAttribSnapshotStride,
-                        src + i * genericAttribSnapshotStride,
-                        genericAttribSnapshotStride);
+                            i * kGenericSnapshotBytes,
+                        snapshot->generic.data(),
+                        kGenericSnapshotBytes);
         }
         genericBuffer.data = genericBuffer.ownedData.data();
 
@@ -59344,6 +59437,56 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
         }
         if (!genericBuffer.attributes.empty()) {
             tdi.extraVertexBuffers.push_back(std::move(genericBuffer));
+        }
+    }
+    // gl_SecondaryColor, gl_MultiTexCoord1 to gl_MultiTexCoord7, gl_Normal
+    // and gl_FogCoord: each vertex's values latched in its snapshot (GL 4.6
+    // compatibility profile, section 10.7.3), one 16-byte slot per input.
+    if (hasGenericAttribSnapshots) {
+        constexpr std::size_t kSlotBytes = sizeof(std::array<float, 4>);
+        const auto* src =
+            static_cast<const std::uint8_t*>(genericAttribSnapshots);
+        TranslatedDrawInfo::ExtraVertexBuffer conventionalBuffer;
+        std::vector<std::size_t> rows;
+        for (const auto& input : program->vertexReflection.vertexInputs) {
+            const int row = immediateConventionalInputRow(input);
+            if (row < 0 || input.containsFp64 ||
+                translatedDrawHasVertexLayoutAt(tdi, input.location)) {
+                continue;
+            }
+            TranslatedDrawInfo::VertexAttributeLayout layout;
+            layout.location = input.location;
+            layout.offset = rows.size() * kSlotBytes;
+            layout.glType = GL_FLOAT;
+            layout.glComponentCount =
+                std::max<GLint>(
+                    1,
+                    std::min<GLint>(
+                        4, shaderVertexInputComponentCount(input.type)));
+            layout.glNormalized = GL_FALSE;
+            layout.glIsInteger = false;
+            conventionalBuffer.attributes.push_back(layout);
+            rows.push_back(static_cast<std::size_t>(row));
+        }
+        if (!rows.empty()) {
+            conventionalBuffer.stride = kSlotBytes * rows.size();
+            conventionalBuffer.divisor = 0;
+            conventionalBuffer.constantStep = false;
+            conventionalBuffer.byteCount = vertexCount * conventionalBuffer.stride;
+            conventionalBuffer.ownedData.resize(conventionalBuffer.byteCount);
+            for (std::size_t i = 0; i < vertexCount; ++i) {
+                const auto* snapshot =
+                    reinterpret_cast<const ImmediateModeCapture::GenericAttribSnapshot*>(
+                        src + i * genericAttribSnapshotStride);
+                for (std::size_t k = 0; k < rows.size(); ++k) {
+                    std::memcpy(conventionalBuffer.ownedData.data() +
+                                    i * conventionalBuffer.stride + k * kSlotBytes,
+                                snapshot->conventional[rows[k]].data(),
+                                kSlotBytes);
+                }
+            }
+            conventionalBuffer.data = conventionalBuffer.ownedData.data();
+            tdi.extraVertexBuffers.push_back(std::move(conventionalBuffer));
         }
     }
     if (feedEnabledGenericArrays && vao != nullptr &&
