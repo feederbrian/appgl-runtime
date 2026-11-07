@@ -4088,7 +4088,9 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                 *program, *clientVao,
                 impl_->immediateDoubleAttribs.data(),
                 impl_->immediateDoubleAttribs.size(),
-                first, count, nullptr, 0, clientSnapshot);
+                first, count, nullptr, 0, clientSnapshot,
+                instancecount, baseinstance,
+                /*convertAndInstanceArrays=*/true);
         if (useClientSnapshot) {
             vao = clientVao;
         } else if (vao == nullptr && clientVao != nullptr &&
@@ -4337,6 +4339,12 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
 
                     if (useClientSnapshot) {
                         tdi.vertexAttributeLayouts = std::move(clientSnapshot.layouts);
+                        for (auto& buffer : clientSnapshot.instancedBuffers) {
+                            tdi.extraVertexBuffers.push_back(std::move(buffer));
+                        }
+                        if (!clientSnapshot.instancedBuffers.empty()) {
+                            phase2PlanInvalidateVaoLayoutSegmentHash(tdi);
+                        }
                     } else {
                         applyCachedVertexArrayLayout(
                             vaoLayout, *impl_->objects, tdi, first,
