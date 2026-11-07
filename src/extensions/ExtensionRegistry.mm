@@ -319,6 +319,10 @@ void seedBaseExtensions(RegistryState& state) {
         // and automatic mipmap generation (the GENERATE_MIPMAP parameter).
         state.activeExtensions.push_back("GL_EXT_texture_env_combine");
         state.activeExtensions.push_back("GL_SGIS_generate_mipmap");
+        // The stencil operations INCR_WRAP and DECR_WRAP under their EXT
+        // name: core from GL 1.4 (GL 4.6 compatibility section 17.3.3)
+        // and implemented wherever the stencil test is.
+        state.activeExtensions.push_back("GL_EXT_stencil_wrap");
         state.activeExtensions.push_back("GL_ARB_depth_buffer_float");
         state.activeExtensions.push_back("GL_ARB_window_pos");
         // Named vertex array objects over the compatibility client arrays:
