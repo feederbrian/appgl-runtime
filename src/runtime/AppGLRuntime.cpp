@@ -511,6 +511,18 @@ void markStateFunction(FunctionId id, std::string_view note) {
 #ifndef GL_SECONDARY_COLOR_ARRAY
 #define GL_SECONDARY_COLOR_ARRAY 0x845E
 #endif
+#ifndef GL_NORMAL_ARRAY
+#define GL_NORMAL_ARRAY 0x8075
+#endif
+#ifndef GL_INDEX_ARRAY
+#define GL_INDEX_ARRAY 0x8077
+#endif
+#ifndef GL_EDGE_FLAG_ARRAY
+#define GL_EDGE_FLAG_ARRAY 0x8079
+#endif
+#ifndef GL_FOG_COORD_ARRAY
+#define GL_FOG_COORD_ARRAY 0x8457
+#endif
 bool isLegacyClientArrayCap(GLenum cap) {
     return cap == GL_VERTEX_ARRAY || cap == GL_COLOR_ARRAY ||
         cap == GL_TEXTURE_COORD_ARRAY || cap == GL_SECONDARY_COLOR_ARRAY;
@@ -518,6 +530,21 @@ bool isLegacyClientArrayCap(GLenum cap) {
 
 bool admitsLegacyClientArrayCap(GLenum cap) {
     return isLegacyClientArrayCap(cap) &&
+        appglCompatFeatureEnabled(AppGLCompatFeature::ClientArrays);
+}
+
+// GL 4.6 compatibility section 22.1 and tables 23.4 to 23.6: the enable of
+// each of the eight arrays that EnableClientState and DisableClientState take
+// (section 10.3.3) is state IsEnabled answers. Enable and Disable keep the
+// four arrays above.
+bool isLegacyClientArrayQueryCap(GLenum cap) {
+    return isLegacyClientArrayCap(cap) || cap == GL_NORMAL_ARRAY ||
+        cap == GL_INDEX_ARRAY || cap == GL_EDGE_FLAG_ARRAY ||
+        cap == GL_FOG_COORD_ARRAY;
+}
+
+bool admitsLegacyClientArrayQueryCap(GLenum cap) {
+    return isLegacyClientArrayQueryCap(cap) &&
         appglCompatFeatureEnabled(AppGLCompatFeature::ClientArrays);
 }
 
@@ -7846,7 +7873,7 @@ GLboolean APIENTRY glIsEnabled(GLenum cap) {
     if (context == nullptr) {
         return GL_FALSE;
     }
-    if (admitsLegacyClientArrayCap(cap)) {
+    if (admitsLegacyClientArrayQueryCap(cap)) {
         Runtime::shared().recordBootstrapTrace("glIsEnabled(" + std::to_string(cap) + ") -> legacy client array");
         return context->isLegacyClientArrayEnabled(cap) ? GL_TRUE : GL_FALSE;
     }
