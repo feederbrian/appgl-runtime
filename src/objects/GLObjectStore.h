@@ -154,6 +154,12 @@ private:
     std::unordered_map<GLuint, T> objects_;
 };
 
+// GL_AMD_pinned_memory: the buffer binding target whose BufferData makes the
+// client's memory the data store.
+#ifndef GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD
+#define GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD 0x9160
+#endif
+
 struct GLBufferObject {
     void* metalBuffer = nullptr;
     GLsizeiptr size = 0;
@@ -210,6 +216,10 @@ struct GLBufferObject {
     // GL_APPLE_object_purgeable: PURGEABLE_APPLE, initially FALSE. The
     // storage is kept while it is TRUE.
     bool purgeable = false;
+    // GL_AMD_pinned_memory: the application's memory that is the data store
+    // (BufferData with EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD); the Metal buffer
+    // wraps it without a copy. Null for a store the GL allocated.
+    void* clientStore = nullptr;
 };
 
 struct GLTextureDesc {

@@ -944,8 +944,15 @@ bool isValidHintMode(GLenum mode) {
     return mode == GL_FASTEST || mode == GL_NICEST || mode == GL_DONT_CARE;
 }
 
+#ifndef GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD
+#define GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD 0x9160
+#endif
+
 bool isValidBufferTarget(GLenum target) {
     switch (target) {
+        // GL_AMD_pinned_memory adds EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD to the
+        // buffer object binding targets.
+        case GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD:
         case GL_ARRAY_BUFFER:
         case GL_ELEMENT_ARRAY_BUFFER:
         case GL_COPY_READ_BUFFER:

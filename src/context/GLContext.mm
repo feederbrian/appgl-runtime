@@ -12123,6 +12123,7 @@ struct GLContext::Impl {
         object.sparsePageSize = 0;
         object.sparseCommittedPages.clear();
         object.gpuAuthoredSinceCpuWrite = false;
+        object.clientStore = nullptr;
         clearAllPendingGpuProducers(object);
         resetBufferMapping(object);
     }
@@ -25550,6 +25551,7 @@ struct GLContext::Impl {
         if (size < kLargeBufferStorageBytes) { *why = "small"; return false; }
         if (device == nil || object.metalBuffer == nullptr) { *why = "nobuffer"; return false; }
         if (object.sparseStorage) { *why = "sparse"; return false; }
+        if (object.clientStore != nullptr) { *why = "client"; return false; }
         if (object.mapped) { *why = "mapped"; return false; }
         if (!object.fp64TransportSidecars.empty()) { *why = "sidecar"; return false; }
         if (object.shadowBytes.capacity() < static_cast<std::size_t>(size)) {
@@ -25610,6 +25612,46 @@ struct GLContext::Impl {
             ++bufferRespecifyFlushes;
         }
         traceBufferRespecify(object, size, length, "inplace", flushed, "ok");
+        return true;
+    }
+
+    // GL_AMD_pinned_memory: the client's memory becomes the data store. The
+    // Metal buffer wraps it without a copy, so the GPU reads and writes the
+    // application's memory in place; Metal wraps memory that starts on a page
+    // boundary and spans whole pages, and memory it cannot wrap is refused.
+    // The CPU shadow is seeded from the memory; the CPU readers that serve a
+    // draw take the memory itself (bufferBytesForCpuRead), and a store in
+    // client memory is never renamed or respecified in place, which would
+    // detach it from the application's memory. Deleting the buffer, or
+    // specifying its store again, releases the wrapper and leaves the memory
+    // to the application.
+    bool replaceBufferStorageWithClientMemory(GLBufferObject& object, GLsizeiptr size,
+                                              void* data, GLenum usage) {
+        const std::uintptr_t page = static_cast<std::uintptr_t>(getpagesize());
+        if (device == nil || data == nullptr || size <= 0 || page == 0 ||
+            reinterpret_cast<std::uintptr_t>(data) % page != 0 ||
+            static_cast<std::uintptr_t>(size) % page != 0) {
+            return false;
+        }
+        id<MTLBuffer> metalBuffer =
+            [device newBufferWithBytesNoCopy:data
+                                      length:static_cast<NSUInteger>(size)
+                                     options:MTLResourceStorageModeShared
+                                 deallocator:nil];
+        if (metalBuffer == nil) {
+            return false;
+        }
+        std::vector<std::uint8_t> shadowBytes(static_cast<std::size_t>(size));
+        std::memcpy(shadowBytes.data(), data, static_cast<std::size_t>(size));
+        void* retainedMetalBuffer = transferRetainedMetalObject(metalBuffer);
+        releaseBufferStorage(object);
+        object.size = size;
+        object.usage = usage;
+        object.shadowBytes = std::move(shadowBytes);
+        object.metalBuffer = retainedMetalBuffer;
+        object.clientStore = data;
+        resetBufferMapping(object);
+        ++object.indexExpansionGeneration;
         return true;
     }
 
@@ -26008,6 +26050,13 @@ struct GLContext::Impl {
     // through its shadow, as before. The caller bounds its reads by the
     // shadow's size, which is the buffer's size.
     const std::uint8_t* bufferBytesForCpuRead(GLBufferObject& object) const {
+        // GL_AMD_pinned_memory: the client writes its memory, the data store,
+        // directly, so the reader takes the memory itself once any GPU write
+        // still pending into it has landed.
+        if (object.clientStore != nullptr) {
+            drainPendingGpuProducers(object);
+            return static_cast<const std::uint8_t*>(object.clientStore);
+        }
         if (object.mapped &&
             (object.mapAccessFlags & GL_MAP_PERSISTENT_BIT) != 0 &&
             mapAccessWrites(object.mapAccessFlags)) {
@@ -26086,6 +26135,7 @@ struct GLContext::Impl {
             !object.mapped &&
             !object.sparseStorage &&
             !object.textureBufferSource &&
+            object.clientStore == nullptr &&
             object.fp64TransportSidecars.empty() &&
             device != nil;
         return renameSafe ? BufferWriteLiveness::WillRename

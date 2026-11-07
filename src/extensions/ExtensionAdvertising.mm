@@ -713,6 +713,16 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-apple-object-purgeable",
             "APPGL_ADVERTISE_APPLE_OBJECT_PURGEABLE",
             true),
+        // GL_AMD_pinned_memory: BufferData with the
+        // EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD target makes the application's
+        // page-aligned memory the buffer's data store, which the GPU reads and
+        // writes in place. Default FALSE until the advertisement's own commit.
+        // The flag keeps de-advertisement measurable on the same binary.
+        resolveAdvertisingFlag(
+            "GL_AMD_pinned_memory",
+            "advertise-amd-pinned-memory",
+            "APPGL_ADVERTISE_AMD_PINNED_MEMORY",
+            false),
         // Default TRUE: ProvokingVertex is core from 3.2; the EXT name for the
         // same entry point is already advertised.
         resolveAdvertisingFlag(

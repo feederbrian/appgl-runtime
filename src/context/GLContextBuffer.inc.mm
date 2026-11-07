@@ -274,6 +274,19 @@ bool GLContext::bufferData(GLenum target, GLsizeiptr size, const void* data, GLe
     if (impl_->frameGraph != nullptr) {
         impl_->frameGraph->flushParallelEncodeBoundary();
     }
+    // GL_AMD_pinned_memory: with EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD "the
+    // client's memory is used directly by the GL for all subsequent
+    // operations on the buffer object's data store"; memory the GPU cannot
+    // address in place is INVALID_OPERATION ("the store cannot be mapped to
+    // the GPU address space").
+    if (target == GL_EXTERNAL_VIRTUAL_MEMORY_BUFFER_AMD) {
+        if (!impl_->replaceBufferStorageWithClientMemory(
+                *object, size, const_cast<void*>(data), usage)) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        return true;
+    }
     if (!impl_->replaceBufferStorage(*object, size, data, usage)) {
         pushError(GL_OUT_OF_MEMORY);
         return false;
