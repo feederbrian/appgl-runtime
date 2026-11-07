@@ -13243,9 +13243,29 @@ struct MetalFrameGraph::Impl {
                         break;
                     }
                 }
+                // A draw that binds a storage image under the vertex
+                // function's Y mirror (clipControlShaderYFixup: the vertex
+                // function negates gl_Position.y and the viewport stays in
+                // GL coordinates) writes its colour rows in GL window
+                // order, and encodeTranslatedDrawAndMarkFbo marks its
+                // colour attachments to be read back without a flip.
+                // Metal's [[position]].y is then the window y that
+                // gl_FragCoord.y holds (GL 4.6 section 15.2.2), so it is
+                // taken as it is: a flipped coordinate addressed the image
+                // texels of each fragment from the mirrored row of the
+                // framebuffer. A draw whose rows are read back flipped
+                // (the replay of CPU-expanded geometry marks them so)
+                // keeps the flip.
+                const bool storageImageRowsFollowWindow =
+                    clipControlShaderYFixup &&
+                    info.clipOrigin != GL_UPPER_LEFT &&
+                    !info.markColorAttachmentReadbackFlip &&
+                    (!info.readImageTextureNames.empty() ||
+                     !info.writtenImageTextureNames.empty());
                 const bool flipToLowerLeft =
                     (info.clipOrigin != GL_UPPER_LEFT) &&
-                    !fragmentSamplesColorAttachment;
+                    !fragmentSamplesColorAttachment &&
+                    !storageImageRowsFollowWindow;
                 const auto viewportLowerLeftBase = [&]() -> float {
                     if (colorTexture == nil) {
                         return static_cast<float>(
@@ -13280,10 +13300,14 @@ struct MetalFrameGraph::Impl {
                 const float derivativeYSign =
                     (info.clipOrigin != GL_UPPER_LEFT &&
                      !clipControlShaderYFixup) ? -1.0f : 1.0f;
+                // [2] scales the pixel-centre bias: under integer pixel
+                // centres gl_FragCoord.y is the window y less one half
+                // whichever way the rows run (GL 4.6 equation 15.1).
                 const float fragCoordParams[4] = {
                     flipToLowerLeft ? lowerLeftBase : 0.0f,
                     flipToLowerLeft ? -1.0f : 1.0f,
-                    flipToLowerLeft ? 1.0f : 0.0f,
+                    (flipToLowerLeft || storageImageRowsFollowWindow)
+                        ? 1.0f : 0.0f,
                     derivativeYSign,
                 };
                 // Sprint 18 Bank D-3 (`textures_bind_unit`): fragment

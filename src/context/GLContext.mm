@@ -62198,6 +62198,11 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                          std::string::npos ||
                      tdi.fragmentMSL->find("appgl_ms_storage_sparse_") !=
                          std::string::npos);
+                // A storage-image draw under the vertex mirror keeps its
+                // rows in GL window order and its fragment coordinate
+                // unflipped (MetalFrameGraph's fragment coordinate
+                // payload), so its colour rows are read back without a
+                // flip: the two sides take the same predicate.
                 const bool usesShaderImageBindings =
                     !tdi.readImageTextureNames.empty() ||
                     !tdi.writtenImageTextureNames.empty();
