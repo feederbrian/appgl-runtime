@@ -4551,6 +4551,7 @@ static std::uint64_t phase2PlanBuildFixedStateSegmentHash(
     phase2PlanHashU64(hash, tdi.cullFaceMode);
     phase2PlanHashU64(hash, tdi.frontFace);
     phase2PlanHashBool(hash, tdi.wireframe);
+    phase2PlanHashBool(hash, tdi.polygonModePoints);
     phase2PlanHashU64(hash, tdi.sampleMask);
     phase2PlanHashBool(hash, tdi.stencilTestEnabled);
     phase2PlanHashU64(hash, tdi.stencilFrontFunc);
@@ -4628,6 +4629,7 @@ static std::uint64_t phase2PlanBuildFixedStateReferenceSegmentHash(
     phase2PlanHashU64(hash, tdi.cullFaceMode);
     phase2PlanHashU64(hash, tdi.frontFace);
     phase2PlanHashBool(hash, tdi.wireframe);
+    phase2PlanHashBool(hash, tdi.polygonModePoints);
     phase2PlanHashU64(hash, tdi.sampleMask);
     phase2PlanHashBool(hash, tdi.stencilTestEnabled);
     phase2PlanHashU64(hash, tdi.stencilFrontFunc);
@@ -55171,6 +55173,71 @@ static void populateTranslatedDrawFixedFunctionState(
     tdi.scissorWidth = sc.width;
     tdi.scissorHeight = sc.height;
     phase2PlanRefreshFixedStateSegmentHash(tdi, "populate_fixed_function_state");
+}
+
+// GL 4.6 compatibility sections 14.6.4 and 10.1.17: with both faces in polygon
+// mode POINT a polygon is rasterized as the vertices that begin a boundary
+// edge. Records that on a draw of the vertex arrays, so that the frame graph
+// draws those vertices as points; vertexShift is the vertex number of the
+// draw's vertex zero minus its base vertex (non-zero where a builder moved
+// the first vertex into the vertex data). The polygon is taken apart only
+// where the vertices alone decide the result: no face culling (the facing
+// needs the transformed polygon), no flat-shaded or primitive-numbered
+// fragment input (each point is a primitive of its own), and no transform
+// feedback, tessellation or geometry stage. A vertex's edge flag is the edge
+// flag array's element for its vertex number when the array is enabled
+// (section 10.7.4), the current flag otherwise.
+template <typename ImplT>
+static void notePolygonModePointsForDraw(TranslatedDrawInfo& tdi,
+                                         ImplT& impl,
+                                         const GLProgramObject& program,
+                                         bool transformFeedbackActive,
+                                         GLint vertexShift)
+{
+    const auto& raster = impl.state->rasterState();
+    if (raster.polygonModeFront != GL_POINT ||
+        raster.polygonModeBack != GL_POINT ||
+        impl.state->isEnabled(GL_CULL_FACE) ||
+        transformFeedbackActive ||
+        program.gsPresent || program.hasTessellation ||
+        program.geometryEmulated || program.tessellationEmulated ||
+        program.tessellationInterpreted ||
+        program.fragmentMslHasFlatInputs ||
+        (impl.fixedFunctionShadeModel == GL_FLAT &&
+         !program.fragmentMSLFlatColors.empty()) ||
+        program.fragmentMSL.find("[[primitive_id]]") != std::string::npos) {
+        return;
+    }
+    const auto& edgeFlagArray = impl.legacyEdgeFlagArray;
+    const std::uint8_t* flags = nullptr;
+    std::size_t flagBytes = 0;
+    if (edgeFlagArray.enabled) {
+        if (edgeFlagArray.bufferName != 0) {
+            GLBufferObject* buffer =
+                impl.objects->buffers().get(edgeFlagArray.bufferName);
+            const std::uintptr_t offset =
+                reinterpret_cast<std::uintptr_t>(edgeFlagArray.pointer);
+            if (buffer == nullptr || buffer->shadowBytes.empty() ||
+                offset >= buffer->shadowBytes.size()) {
+                return;
+            }
+            flags = impl.bufferBytesForCpuRead(*buffer) +
+                static_cast<std::size_t>(offset);
+            flagBytes = buffer->shadowBytes.size() -
+                static_cast<std::size_t>(offset);
+        } else if (edgeFlagArray.pointer != nullptr) {
+            flags = static_cast<const std::uint8_t*>(edgeFlagArray.pointer);
+        } else {
+            return;
+        }
+    }
+    phase2PlanSetFixedStateBool(tdi, tdi.polygonModePoints, true);
+    tdi.polygonModeEdgeFlags = flags;
+    tdi.polygonModeEdgeFlagBytes = flagBytes;
+    tdi.polygonModeEdgeFlagStride = edgeFlagArray.stride > 0
+        ? static_cast<std::size_t>(edgeFlagArray.stride) : 1u;
+    tdi.polygonModeVertexShift = vertexShift;
+    tdi.polygonModeCurrentEdgeFlag = impl.immediate.currentEdgeFlag;
 }
 
 static constexpr std::size_t kPlainVaoLayoutCacheIndex = 0;

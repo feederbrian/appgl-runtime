@@ -3131,6 +3131,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             tdi.vertexStride = 0;
             populateTranslatedDrawFixedFunctionState(
                 tdi, *impl_->state, effectiveFragmentShadingRateForProgram(*this, program), this);
+            notePolygonModePointsForDraw(
+                tdi, *impl_, *program, isTransformFeedbackActive(), 0);
             assignTranslatedDrawProgramMsl(tdi, *program);
             tdi.vertexReflection = &program->vertexReflection;
             tdi.fragmentReflection = &program->fragmentReflection;
@@ -3439,6 +3441,9 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     populateTranslatedDrawFixedFunctionState(
                         tdi, *impl_->state, effectiveFragmentShadingRateForProgram(*this, program), this);
                     drawProfile.mark(GLDrawProfileBucket::FixedFunctionState);
+                    notePolygonModePointsForDraw(
+                        tdi, *impl_, *program, isTransformFeedbackActive(),
+                        canRebaseSingleArrayDraw ? first : 0);
                     assignTranslatedDrawProgramMsl(tdi, *program);
                     tdi.vertexReflection = &program->vertexReflection;
                     tdi.fragmentReflection = &program->fragmentReflection;
@@ -4122,6 +4127,8 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
             tdi.vertexStride = 0;
             populateTranslatedDrawFixedFunctionState(
                 tdi, *impl_->state, effectiveFragmentShadingRateForProgram(*this, program), this);
+            notePolygonModePointsForDraw(
+                tdi, *impl_, *program, isTransformFeedbackActive(), 0);
             assignTranslatedDrawProgramMsl(tdi, *program);
             tdi.vertexReflection = &program->vertexReflection;
             tdi.fragmentReflection = &program->fragmentReflection;
@@ -4305,6 +4312,9 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                     // function state snapshot. See drawArrays.
                     populateTranslatedDrawFixedFunctionState(
                         tdi, *impl_->state, effectiveFragmentShadingRateForProgram(*this, program), this);
+                    notePolygonModePointsForDraw(
+                        tdi, *impl_, *program, isTransformFeedbackActive(),
+                        canRebaseSingleArrayDraw ? first : 0);
                     assignTranslatedDrawProgramMsl(tdi, *program);
                     tdi.vertexReflection = &program->vertexReflection;
                     tdi.fragmentReflection = &program->fragmentReflection;

@@ -9760,6 +9760,106 @@ struct MetalFrameGraph::Impl {
                 return true;
             }
         }
+        // GL 4.6 compatibility section 14.6.4: in polygon mode POINT the
+        // vertices of each polygon that begin a boundary edge are rasterized
+        // as points. Every edge of a strip, fan or quad strip polygon is a
+        // boundary edge; a vertex of separate triangles, quads or a polygon
+        // begins one when its edge flag is TRUE (section 10.1.17). The draw
+        // becomes the list of those vertices, polygon by polygon, drawn as
+        // points with the draw's base vertex and instances.
+        std::vector<std::uint32_t> polygonModePointIndices;
+        if (info.polygonModePoints && info.indices == nullptr &&
+            info.metalIndexBuffer == nullptr &&
+            (info.mode == GL_TRIANGLES || info.mode == GL_TRIANGLE_STRIP ||
+             info.mode == GL_TRIANGLE_FAN || info.mode == GL_QUADS ||
+             info.mode == GL_QUAD_STRIP || info.mode == GL_POLYGON)) {
+            const bool separatePolygons = info.mode == GL_TRIANGLES ||
+                info.mode == GL_QUADS || info.mode == GL_POLYGON;
+            const GLsizei n = info.vertexCount;
+            auto beginsBoundaryEdge = [&](GLsizei p) -> bool {
+                if (!separatePolygons) {
+                    return true;
+                }
+                if (info.polygonModeEdgeFlags == nullptr) {
+                    return info.polygonModeCurrentEdgeFlag;
+                }
+                const std::int64_t vertex = static_cast<std::int64_t>(p) +
+                    static_cast<std::int64_t>(info.baseVertex) +
+                    static_cast<std::int64_t>(info.polygonModeVertexShift);
+                if (vertex < 0) {
+                    return info.polygonModeCurrentEdgeFlag;
+                }
+                const std::size_t offset = static_cast<std::size_t>(vertex) *
+                    info.polygonModeEdgeFlagStride;
+                if (info.polygonModeEdgeFlagBytes != 0 &&
+                    offset >= info.polygonModeEdgeFlagBytes) {
+                    return info.polygonModeCurrentEdgeFlag;
+                }
+                return info.polygonModeEdgeFlags[offset] != 0;
+            };
+            auto addVertex = [&](GLsizei p) {
+                if (beginsBoundaryEdge(p)) {
+                    polygonModePointIndices.push_back(
+                        static_cast<std::uint32_t>(p));
+                }
+            };
+            switch (info.mode) {
+                case GL_TRIANGLES:
+                    for (GLsizei i = 0; i + 2 < n; i += 3) {
+                        addVertex(i);
+                        addVertex(i + 1);
+                        addVertex(i + 2);
+                    }
+                    break;
+                case GL_QUADS:
+                    for (GLsizei i = 0; i + 3 < n; i += 4) {
+                        addVertex(i);
+                        addVertex(i + 1);
+                        addVertex(i + 2);
+                        addVertex(i + 3);
+                    }
+                    break;
+                case GL_POLYGON:
+                    for (GLsizei i = 0; n >= 3 && i < n; ++i) {
+                        addVertex(i);
+                    }
+                    break;
+                case GL_TRIANGLE_STRIP:
+                    for (GLsizei i = 0; i + 2 < n; ++i) {
+                        addVertex(i);
+                        addVertex(i + 1);
+                        addVertex(i + 2);
+                    }
+                    break;
+                case GL_TRIANGLE_FAN:
+                    for (GLsizei i = 1; i + 1 < n; ++i) {
+                        addVertex(0);
+                        addVertex(i);
+                        addVertex(i + 1);
+                    }
+                    break;
+                default:  // GL_QUAD_STRIP: quad i is 2i, 2i + 1, 2i + 3, 2i + 2
+                    for (GLsizei i = 0; i + 3 < n; i += 2) {
+                        addVertex(i);
+                        addVertex(i + 1);
+                        addVertex(i + 3);
+                        addVertex(i + 2);
+                    }
+                    break;
+            }
+            if (polygonModePointIndices.empty()) {
+                return true;
+            }
+            info.mode = GL_POINTS;
+            info.indices = polygonModePointIndices.data();
+            info.indexCount =
+                static_cast<GLsizei>(polygonModePointIndices.size());
+            info.indexType = GL_UNSIGNED_INT;
+            // A plan recorded for the filled draw names another pipeline, and
+            // this draw's pipeline is not recorded for the filled one.
+            info.translatedPlan = nullptr;
+            info.translatedPlanOut = nullptr;
+        }
         // Metal leaves the size of a point undefined when the vertex function
         // does not write it, so the fixed size is spliced in at every size,
         // one included.

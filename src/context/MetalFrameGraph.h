@@ -443,6 +443,22 @@ struct TranslatedDrawInfo {
     GLenum cullFaceMode = GL_BACK;
     GLenum frontFace = GL_CCW;
     bool wireframe = false;
+    // GL 4.6 compatibility section 14.6.4: both faces in polygon mode POINT,
+    // set for a draw of the vertex arrays whose vertex numbers the builder
+    // knows. The frame graph draws the vertices that begin a boundary edge
+    // (section 10.1.17) as points: every vertex of a strip, fan or quad strip
+    // polygon; of separate triangles, quads and polygons the vertices whose
+    // edge flag is TRUE. With polygonModeEdgeFlags given, the flag of the
+    // draw's vertex v is the byte at (v + baseVertex + polygonModeVertexShift)
+    // * polygonModeEdgeFlagStride (polygonModeEdgeFlagBytes bounds a buffer
+    // object's array, 0 means a client array); otherwise every vertex takes
+    // polygonModeCurrentEdgeFlag.
+    bool polygonModePoints = false;
+    const std::uint8_t* polygonModeEdgeFlags = nullptr;
+    std::size_t polygonModeEdgeFlagStride = 1;
+    std::size_t polygonModeEdgeFlagBytes = 0;
+    GLint polygonModeVertexShift = 0;
+    bool polygonModeCurrentEdgeFlag = true;
     // GL_SAMPLE_MASK dynamic raster state. When GL_SAMPLE_MASK is disabled
     // this stays all-ones; otherwise GLContext snapshots glSampleMaski(0).
     std::uint32_t sampleMask = 0xFFFFFFFFu;
