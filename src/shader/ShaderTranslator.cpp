@@ -9348,6 +9348,62 @@ bool spirvModuleDeclaresFp64(const std::uint32_t* spirv,
     return false;
 }
 
+// True when the module discards (OpKill or OpTerminateInvocation) and
+// updates memory atomically (an atomic store, exchange or read-modify-write
+// operation) and makes no compare-exchange: with the cross-compiler's
+// discard checks a skipped compare-exchange leaves its result unset, and a
+// loop that waits on that result might not end.
+bool spirvModuleDiscardsWithAtomicUpdates(const std::uint32_t* spirv,
+                                          std::size_t wordCount) {
+    if (spirv == nullptr || wordCount <= 5) {
+        return false;
+    }
+    bool discards = false;
+    bool updatesAtomically = false;
+    std::size_t cursor = 5;  // SPIR-V header.
+    while (cursor < wordCount) {
+        const std::uint32_t first = spirv[cursor];
+        const std::uint16_t op = static_cast<std::uint16_t>(first & 0xffffu);
+        const std::uint16_t length = static_cast<std::uint16_t>(first >> 16u);
+        if (length == 0 || cursor + length > wordCount) {
+            break;
+        }
+        switch (static_cast<spv::Op>(op)) {
+        case spv::OpKill:
+        case spv::OpTerminateInvocation:
+            discards = true;
+            break;
+        case spv::OpAtomicCompareExchange:
+        case spv::OpAtomicCompareExchangeWeak:
+            return false;
+        case spv::OpAtomicStore:
+        case spv::OpAtomicExchange:
+        case spv::OpAtomicIIncrement:
+        case spv::OpAtomicIDecrement:
+        case spv::OpAtomicIAdd:
+        case spv::OpAtomicISub:
+        case spv::OpAtomicSMin:
+        case spv::OpAtomicUMin:
+        case spv::OpAtomicSMax:
+        case spv::OpAtomicUMax:
+        case spv::OpAtomicAnd:
+        case spv::OpAtomicOr:
+        case spv::OpAtomicXor:
+        case spv::OpAtomicFlagTestAndSet:
+        case spv::OpAtomicFlagClear:
+        case spv::OpAtomicFMinEXT:
+        case spv::OpAtomicFMaxEXT:
+        case spv::OpAtomicFAddEXT:
+            updatesAtomically = true;
+            break;
+        default:
+            break;
+        }
+        cursor += length;
+    }
+    return discards && updatesAtomically;
+}
+
 bool spirvTypeUsesFp64(spirv_cross::Compiler& compiler,
                        const spirv_cross::SPIRType& type,
                        std::unordered_set<std::uint32_t>& visiting) {
@@ -13004,6 +13060,19 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         // where the shader outputs fewer components than the render target
         // format (e.g. float → MTLPixelFormatRGBA8Unorm).
         mslOpts.pad_fragment_output_components = true;
+        // A discarded fragment makes no further update to any buffer and its
+        // control flow exits the shader, while its earlier writes stand (GLSL
+        // 4.60 section 6.4); the stores, atomics and atomic counter updates of
+        // a helper invocation have no effect (OpenGL 4.6 section 7.13.1). The
+        // translator lowers discard to discard_fragment(), after which the
+        // invocation keeps running as a helper invocation. For a fragment
+        // module that discards and updates memory atomically, set the
+        // cross-compiler's discard checks: the function then tracks whether
+        // the invocation was discarded or is a helper, and makes each store
+        // and atomic operation only when it is neither.
+        if (isFragment && spirvModuleDiscardsWithAtomicUpdates(spirv, wordCount)) {
+            mslOpts.check_discarded_frag_stores = true;
+        }
         // Step 7 (phase-7-1): env-gated argument-buffers (Tier-2)
         // emission. When APPGL_ENABLE_ARGUMENT_BUFFERS=1, SPIRV-Cross
         // emits the fragment/vertex/compute entry points with
@@ -14950,9 +15019,20 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             msl.find("fragment void ") != std::string::npos &&
             msl.find("access::write") != std::string::npos &&
             msl.find("access::read") == std::string::npos) {
+            // The discard checks mark the invocation in the same statement
+            // (`gl_HelperInvocation = true, discard_fragment();`); a return
+            // cannot stand in a comma expression, so that statement becomes
+            // the return whole.
+            const std::string markedDiscard =
+                "gl_HelperInvocation = true, discard_fragment();";
             const std::string discard = "discard_fragment();";
             const std::string ret = "return;";
             std::size_t pos = 0;
+            while ((pos = msl.find(markedDiscard, pos)) != std::string::npos) {
+                msl.replace(pos, markedDiscard.size(), ret);
+                pos += ret.size();
+            }
+            pos = 0;
             while ((pos = msl.find(discard, pos)) != std::string::npos) {
                 msl.replace(pos, discard.size(), ret);
                 pos += ret.size();
