@@ -14276,6 +14276,14 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                     binding.msl_texture = 128 + nextArgBufStorageImageSlot;
                     binding.msl_buffer =
                         bindings.storageImageAtomicBufferBase + static_cast<std::uint32_t>(i);
+                    // SPIRV-Cross takes an argument-buffer member's array
+                    // size from this count: an array of images is declared
+                    // with its element count, its elements at consecutive
+                    // ids from msl_texture (the draw and dispatch binders
+                    // encode element e at msl_texture + e). With no count it
+                    // is declared as an unsized descriptor array that its
+                    // own element accesses do not match.
+                    binding.count = std::max<std::uint32_t>(entry.arraySize, 1u);
                     nextArgBufStorageImageSlot += std::max<std::uint32_t>(
                         entry.arraySize, 1u);
                     if (isGraphicsStage ||
