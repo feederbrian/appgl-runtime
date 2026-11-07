@@ -176,8 +176,33 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
     // draws retain the established routing/fallback behavior below.
     const bool suppressLegacyFixedFunctionForTf =
         transformFeedbackCaptureActiveForLegacyDraw;
+    // GL 4.6 compatibility chapter 11 and section 10.4: the vertex shader of
+    // the current program processes the vertices, and a drawing command
+    // transfers to it the attributes it reads. A vertex shader that reads no
+    // attribute takes nothing from the client arrays: the draw is the
+    // program's own, and the fixed-function encoder, which draws the arrays
+    // without the program, does not take it.
+    const bool currentProgramReadsNoVertexAttribute = [&]() {
+        if (transformFeedbackActiveForLegacyDraw) {
+            return false;
+        }
+        const GLuint programName = impl_->state->currentProgram();
+        const GLProgramObject* program = programName != 0
+            ? impl_->objects->programs().get(programName)
+            : nullptr;
+        if (program == nullptr ||
+            !program->linked || !program->hasTranslatedPipeline ||
+            program->hasTessellation || program->gsPresent ||
+            !program->vertexReflection.vertexInputs.empty()) {
+            return false;
+        }
+        const auto& raster = impl_->state->rasterState();
+        return raster.polygonModeFront == GL_FILL &&
+            raster.polygonModeBack == GL_FILL;
+    }();
     if (!suppressLegacyFixedFunctionForTf &&
         !routeLegacyClientArrayThroughTranslatedProgram &&
+        !currentProgramReadsNoVertexAttribute &&
         encodeLegacyClientArrayDraw(mode, first, count, nullptr, 0,
                                     /*indicesAlreadyResolved=*/false,
                                     "glDrawArrays")) {
