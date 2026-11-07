@@ -58,6 +58,9 @@ std::size_t appglLegacyClientArrayComponentSize(GLenum type) {
         case GL_INT:
         case GL_UNSIGNED_INT:
         case GL_FLOAT:
+        // VertexAttribPointer's FIXED (GL 4.6 core section 10.3.2): the
+        // fixed-function arrays refuse it, so only a generic array holds it.
+        case GL_FIXED:
             return 4;
         case GL_DOUBLE:
             return 8;
@@ -143,6 +146,13 @@ float appglLegacyClientArrayComponentAsFloat(const std::uint8_t* ptr,
         }
         case GL_HALF_FLOAT:
             return halfToFloat(appglReadUnalignedScalar<std::uint16_t>(ptr));
+        // GL 4.6 core table 2.2 and section 10.3.2: fixed is a signed two's
+        // complement 16.16 scaled integer, a floating-point type whose
+        // normalized flag is ignored.
+        case GL_FIXED:
+            return static_cast<float>(
+                static_cast<double>(appglReadUnalignedScalar<GLint>(ptr)) /
+                65536.0);
         case GL_FLOAT:
             return appglReadUnalignedScalar<GLfloat>(ptr);
         case GL_DOUBLE:

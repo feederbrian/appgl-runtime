@@ -2274,6 +2274,16 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     genericPosition->type) &&
                 genericPosition->size >= 2 &&
                 genericPosition->size <= 4) {
+                static const bool traceGenericClientPosition =
+                    std::getenv("APPGL_TRACE_GENERIC_CLIENT_POSITION") != nullptr;
+                if (traceGenericClientPosition) {
+                    std::fprintf(stderr,
+                        "[APPGL_GENERIC_CLIENT_POSITION] drawArrays mode=0x%X "
+                        "count=%d type=0x%X size=%d\n",
+                        static_cast<unsigned>(mode), static_cast<int>(count),
+                        static_cast<unsigned>(genericPosition->type),
+                        static_cast<int>(genericPosition->size));
+                }
                 // Compatibility triangle-family draws with a generic client
                 // position need one contiguous record before topology
                 // expansion and transform-feedback replay. Pack every
