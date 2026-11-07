@@ -207,6 +207,9 @@ struct GLBufferObject {
     std::uint64_t liveBindSubmitIndex = 0;
     std::uint64_t gpuWriteBindSubmitIndex = 0;
     bool textureBufferSource = false;  // renaming would orphan the view
+    // GL_APPLE_object_purgeable: PURGEABLE_APPLE, initially FALSE. The
+    // storage is kept while it is TRUE.
+    bool purgeable = false;
 };
 
 struct GLTextureDesc {
@@ -602,6 +605,9 @@ struct GLTextureObject {
     bool msaaFramebufferWriteNeedsSamplerFlush = false;
     GLProducerPendingState producerPending;
     bool sparseTexture = false;
+    // GL_APPLE_object_purgeable: PURGEABLE_APPLE, initially FALSE. The
+    // storage is kept while it is TRUE.
+    bool purgeable = false;
 };
 
 struct GLSamplerObject {
@@ -668,6 +674,9 @@ struct GLRenderbufferObject {
     // Metal format. See that field for the full rationale.
     void* metalLinearRenderView = nullptr;
     GLProducerPendingState producerPending;
+    // GL_APPLE_object_purgeable: PURGEABLE_APPLE, initially FALSE. The
+    // storage is kept while it is TRUE.
+    bool purgeable = false;
 };
 
 struct GLFramebufferAttachment {

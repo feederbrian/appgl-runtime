@@ -1025,6 +1025,9 @@ void APIENTRY glGetNamedStringivARB(GLint namelen, const GLchar *name, GLenum pn
 void APIENTRY glNamedBufferDataEXT(GLuint buffer, GLsizeiptr size, const void *data, GLenum usage);
 void APIENTRY glGetNamedBufferPointervEXT(GLuint buffer, GLenum pname, void **params);
 void APIENTRY glBindVertexArrayAPPLE(GLuint array);
+GLenum APIENTRY glObjectPurgeableAPPLE(GLenum objectType, GLuint name, GLenum option);
+GLenum APIENTRY glObjectUnpurgeableAPPLE(GLenum objectType, GLuint name, GLenum option);
+void APIENTRY glGetObjectParameterivAPPLE(GLenum objectType, GLuint name, GLenum pname, GLint *params);
 void APIENTRY glClearNamedBufferDataEXT(GLuint buffer, GLenum internalformat, GLenum format, GLenum type, const void *data);
 void APIENTRY glClearNamedBufferSubDataEXT(GLuint buffer, GLenum internalformat, GLsizeiptr offset, GLsizeiptr size, GLenum format, GLenum type, const void *data);
 void APIENTRY glCopyImageSubDataNV(GLuint srcName, GLenum srcTarget, GLint srcLevel, GLint srcX, GLint srcY, GLint srcZ, GLuint dstName, GLenum dstTarget, GLint dstLevel, GLint dstX, GLint dstY, GLint dstZ, GLsizei width, GLsizei height, GLsizei depth);
@@ -1823,6 +1826,7 @@ const ProcEntry kProcTable[] = {
     {"glGetObjectLabel", reinterpret_cast<AppGLProc>(&::glGetObjectLabel)},
     {"glGetObjectLabelEXT", reinterpret_cast<AppGLProc>(&::glGetObjectLabelEXT)},
     {"glGetObjectLabelKHR", reinterpret_cast<AppGLProc>(&::glGetObjectLabelKHR)},
+    {"glGetObjectParameterivAPPLE", reinterpret_cast<AppGLProc>(&::glGetObjectParameterivAPPLE)},
     {"glGetObjectPtrLabel", reinterpret_cast<AppGLProc>(&::glGetObjectPtrLabel)},
     {"glGetObjectPtrLabelKHR", reinterpret_cast<AppGLProc>(&::glGetObjectPtrLabelKHR)},
     {"glGetPixelMapfv", reinterpret_cast<AppGLProc>(&::glGetPixelMapfv)},
@@ -2273,6 +2277,8 @@ const ProcEntry kProcTable[] = {
     {"glObjectLabelKHR", reinterpret_cast<AppGLProc>(&::glObjectLabelKHR)},
     {"glObjectPtrLabel", reinterpret_cast<AppGLProc>(&::glObjectPtrLabel)},
     {"glObjectPtrLabelKHR", reinterpret_cast<AppGLProc>(&::glObjectPtrLabelKHR)},
+    {"glObjectPurgeableAPPLE", reinterpret_cast<AppGLProc>(&::glObjectPurgeableAPPLE)},
+    {"glObjectUnpurgeableAPPLE", reinterpret_cast<AppGLProc>(&::glObjectUnpurgeableAPPLE)},
     {"glOrtho", reinterpret_cast<AppGLProc>(&::glOrtho)},
     {"glPassThrough", reinterpret_cast<AppGLProc>(&::glPassThrough)},
     {"glPatchParameterfv", reinterpret_cast<AppGLProc>(&::glPatchParameterfv)},

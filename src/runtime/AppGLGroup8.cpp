@@ -2705,6 +2705,124 @@ extern "C" void APIENTRY glBindVertexArrayAPPLE(GLuint array) {
     ::glBindVertexArray(array);
 }
 
+// GL_APPLE_object_purgeable (the extension's section 3.8.16 and its query):
+// the PURGEABLE_APPLE state of texture, buffer and renderbuffer objects,
+// initially FALSE. While it is TRUE the GL may release the object's storage
+// and the results of commands that read or write that storage are
+// undefined. The runtime keeps the storage, its Metal resources and the CPU
+// copies its readers take alike, so ObjectPurgeableAPPLE answers
+// VOLATILE_APPLE for either option (the storage may not have been released)
+// and ObjectUnpurgeableAPPLE answers the option it is given (RETAINED_APPLE:
+// the contents are the ones the object had).
+namespace {
+
+constexpr GLenum kAppleReleased = 0x8A19;      // RELEASED_APPLE
+constexpr GLenum kAppleVolatile = 0x8A1A;      // VOLATILE_APPLE
+constexpr GLenum kAppleRetained = 0x8A1B;      // RETAINED_APPLE
+constexpr GLenum kAppleUndefined = 0x8A1C;     // UNDEFINED_APPLE
+constexpr GLenum kApplePurgeable = 0x8A1D;     // PURGEABLE_APPLE
+constexpr GLenum kAppleBufferObject = 0x85B3;  // BUFFER_OBJECT_APPLE
+
+// The PURGEABLE_APPLE state of the object `name` of `objectType`, after the
+// checks the three commands share: INVALID_OPERATION between Begin and End,
+// INVALID_VALUE for a zero name, INVALID_ENUM for an object type other than
+// TEXTURE, BUFFER_OBJECT_APPLE and RENDERBUFFER, and INVALID_VALUE for a name
+// that is not an object of the type. Null after an error.
+bool* applePurgeableState(GLContext* context, const char* command,
+                          GLenum objectType, GLuint name) {
+    if (context->immediateModeActiveCompat()) {
+        context->pushError(GL_INVALID_OPERATION, command,
+                           "called between glBegin and glEnd");
+        return nullptr;
+    }
+    if (name == 0) {
+        context->pushError(GL_INVALID_VALUE, command, "name is zero");
+        return nullptr;
+    }
+    bool* purgeable = nullptr;
+    switch (objectType) {
+        case GL_TEXTURE:
+            if (auto* texture = context->objects().textures().get(name)) {
+                purgeable = &texture->purgeable;
+            }
+            break;
+        case kAppleBufferObject:
+            if (auto* buffer = context->objects().buffers().get(name)) {
+                purgeable = &buffer->purgeable;
+            }
+            break;
+        case GL_RENDERBUFFER:
+            if (auto* renderbuffer = context->objects().renderbuffers().get(name)) {
+                purgeable = &renderbuffer->purgeable;
+            }
+            break;
+        default:
+            context->pushError(GL_INVALID_ENUM, command,
+                               "objectType is not TEXTURE, BUFFER_OBJECT_APPLE or RENDERBUFFER");
+            return nullptr;
+    }
+    if (purgeable == nullptr) {
+        context->pushError(GL_INVALID_VALUE, command,
+                           "name is not an object of objectType");
+    }
+    return purgeable;
+}
+
+}  // namespace
+
+extern "C" GLenum APIENTRY glObjectPurgeableAPPLE(GLenum objectType, GLuint name, GLenum option) {
+    auto* context = currentContextOrNull();
+    if (context == nullptr) return 0;
+    bool* purgeable = applePurgeableState(context, "glObjectPurgeableAPPLE", objectType, name);
+    if (purgeable == nullptr) return 0;
+    if (option != kAppleVolatile && option != kAppleReleased) {
+        context->pushError(GL_INVALID_ENUM, "glObjectPurgeableAPPLE",
+                           "option is not VOLATILE_APPLE or RELEASED_APPLE");
+        return 0;
+    }
+    if (*purgeable) {
+        context->pushError(GL_INVALID_OPERATION, "glObjectPurgeableAPPLE",
+                           "PURGEABLE_APPLE is already TRUE");
+        return 0;
+    }
+    *purgeable = true;
+    return kAppleVolatile;
+}
+
+extern "C" GLenum APIENTRY glObjectUnpurgeableAPPLE(GLenum objectType, GLuint name, GLenum option) {
+    auto* context = currentContextOrNull();
+    if (context == nullptr) return 0;
+    bool* purgeable = applePurgeableState(context, "glObjectUnpurgeableAPPLE", objectType, name);
+    if (purgeable == nullptr) return 0;
+    if (option != kAppleRetained && option != kAppleUndefined) {
+        context->pushError(GL_INVALID_ENUM, "glObjectUnpurgeableAPPLE",
+                           "option is not RETAINED_APPLE or UNDEFINED_APPLE");
+        return 0;
+    }
+    if (!*purgeable) {
+        context->pushError(GL_INVALID_OPERATION, "glObjectUnpurgeableAPPLE",
+                           "PURGEABLE_APPLE is already FALSE");
+        return 0;
+    }
+    *purgeable = false;
+    return option;
+}
+
+extern "C" void APIENTRY glGetObjectParameterivAPPLE(GLenum objectType, GLuint name, GLenum pname, GLint* params) {
+    auto* context = currentContextOrNull();
+    if (context == nullptr) return;
+    bool* purgeable = applePurgeableState(context, "glGetObjectParameterivAPPLE", objectType, name);
+    if (purgeable == nullptr) return;
+    if (pname != kApplePurgeable) {
+        context->pushError(GL_INVALID_ENUM, "glGetObjectParameterivAPPLE",
+                           "pname is not PURGEABLE_APPLE");
+        return;
+    }
+    if (params != nullptr) {
+        *params = *purgeable ? GL_TRUE : GL_FALSE;
+    }
+}
+
 // GL_ARB_framebuffer_no_attachments' EXT_direct_state_access forms. They
 // operate like FramebufferParameteri and GetFramebufferParameteriv on the
 // framebuffer object named by `framebuffer`, with the extension's own rule

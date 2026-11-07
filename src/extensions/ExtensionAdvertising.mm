@@ -693,6 +693,14 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-arb-invalidate-subdata",
             "APPGL_ADVERTISE_ARB_INVALIDATE_SUBDATA",
             true),
+        // Default TRUE: glObjectPurgeableAPPLE, glObjectUnpurgeableAPPLE and
+        // glGetObjectParameterivAPPLE keep the PURGEABLE_APPLE state of
+        // texture, buffer and renderbuffer objects; the storage is kept.
+        resolveAdvertisingFlag(
+            "GL_APPLE_object_purgeable",
+            "advertise-apple-object-purgeable",
+            "APPGL_ADVERTISE_APPLE_OBJECT_PURGEABLE",
+            true),
         // Default TRUE: ProvokingVertex is core from 3.2; the EXT name for the
         // same entry point is already advertised.
         resolveAdvertisingFlag(

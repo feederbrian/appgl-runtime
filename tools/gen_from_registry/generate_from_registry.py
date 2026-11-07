@@ -171,6 +171,15 @@ MANUAL_EXTENSION_COMMANDS = [
     # core entry point. Gen, Delete and Is are registry aliases of the core
     # commands.
     ("glBindVertexArrayAPPLE", "void", "GLuint array"),
+    # GL_APPLE_object_purgeable, hand-written in src/runtime/AppGLGroup8.cpp:
+    # the PURGEABLE_APPLE state of texture, buffer and renderbuffer objects
+    # (the extension's section 3.8.16 and its query).
+    ("glObjectPurgeableAPPLE", "GLenum",
+     "GLenum objectType, GLuint name, GLenum option"),
+    ("glObjectUnpurgeableAPPLE", "GLenum",
+     "GLenum objectType, GLuint name, GLenum option"),
+    ("glGetObjectParameterivAPPLE", "void",
+     "GLenum objectType, GLuint name, GLenum pname, GLint *params"),
     # GL_EXT_direct_state_access named buffer clears (ARB_clear_buffer_object's
     # DSA interaction) — hand-written in src/runtime/AppGLGroup8.cpp as forwards
     # to the core named clears, preceded by the EXT create-on-first-use.
