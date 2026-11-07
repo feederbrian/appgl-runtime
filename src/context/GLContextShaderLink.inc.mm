@@ -17102,6 +17102,75 @@ bool GLContext::linkProgramExecutable(GLuint program) {
             &programObject->gsPassThroughFragmentMSL);
     }
 
+    // GL 4.6 core section 7.3.1 (and GL 2.1 section 2.15.3): an attribute
+    // the compiler and linker determine is never accessed when the vertex
+    // shader runs, one declared and never used, is not an active attribute
+    // and not a resource of the program input interface. The vertex stage's
+    // module names the inputs its entry point's call tree reads; the other
+    // declared inputs leave the attribute table and the program inputs here,
+    // after the link assigned every location and translated the stages, so
+    // no other input moves. A stage made of several shaders, a SPIR-V
+    // binary (whose active inputs are its entry point's interface) or a
+    // module that cannot be read keeps every input.
+    if (vertexShader != nullptr && vertexShaderObjects.size() == 1 &&
+        vertexShaderObjects.front() == vertexShader &&
+        !vertexShader->isSpirvBinary && !vertexShader->spirv.empty() &&
+        !programObject->attributes.empty()) {
+        std::unordered_set<std::string> readInputs;
+        bool vertexModuleRead = false;
+        try {
+            spirv_cross::Compiler vertexModule(vertexShader->spirv.data(),
+                                               vertexShader->spirv.size());
+            for (const spirv_cross::VariableID id :
+                 vertexModule.get_active_interface_variables()) {
+                if (vertexModule.get_storage_class(id) ==
+                        spv::StorageClassInput &&
+                    !vertexModule.has_decoration(id, spv::DecorationBuiltIn)) {
+                    readInputs.insert(vertexModule.get_name(id));
+                }
+            }
+            vertexModuleRead = true;
+        } catch (...) {
+        }
+        if (vertexModuleRead) {
+            std::unordered_set<std::string> unreadInputs;
+            for (const GLShaderDeclaration& input :
+                 vertexShader->declaredInputs) {
+                if (!input.name.empty() &&
+                    input.name.compare(0, 3, "gl_") != 0 &&
+                    readInputs.count(input.name) == 0) {
+                    unreadInputs.insert(input.name);
+                }
+            }
+            if (!unreadInputs.empty()) {
+                auto& attributes = programObject->attributes;
+                attributes.erase(
+                    std::remove_if(
+                        attributes.begin(), attributes.end(),
+                        [&](const GLProgramAttributeInfo& attrib) {
+                            return !attrib.conventionalBuiltin &&
+                                unreadInputs.count(attrib.name) != 0;
+                        }),
+                    attributes.end());
+                auto& inputs = programObject->resourceInputs;
+                inputs.erase(
+                    std::remove_if(
+                        inputs.begin(), inputs.end(),
+                        [&](const GLProgramResourceEntry& entry) {
+                            if (entry.referencedBy != 0x01) {
+                                return false;
+                            }
+                            const std::size_t bracket = entry.name.find('[');
+                            return unreadInputs.count(
+                                       bracket == std::string::npos
+                                           ? entry.name
+                                           : entry.name.substr(0, bracket)) != 0;
+                        }),
+                    inputs.end());
+            }
+        }
+    }
+
     programObject->lastLinkSucceeded = true;
     failedRelinkGuard.release();
     return true;
