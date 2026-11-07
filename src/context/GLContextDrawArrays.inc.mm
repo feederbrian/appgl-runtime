@@ -3351,49 +3351,85 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             GLBufferObject* vbo = (vaoLayout.primaryBufferName != 0)
                 ? impl_->objects->buffers().get(vaoLayout.primaryBufferName)
                 : nullptr;
-            if (vbo == nullptr) {
+            // GL 4.6 compatibility section 10.4: the draw transfers elements
+            // first through first + count - 1 of every enabled array, which
+            // may live in client memory at any generic attribute. When no
+            // buffer object holds the arrays, float client arrays read by
+            // float inputs are copied into one record per vertex number, as
+            // the instanced draw does; the vertex numbers stay those of the
+            // draw.
+            AppGLGenericClientSnapshot clientSnapshot;
+            const bool useClientSnapshot =
+                vbo == nullptr &&
+                !program->gsPresent && !program->hasTessellation &&
+                !program->geometryEmulated &&
+                !program->tessellationEmulated &&
+                !program->tessellationInterpreted &&
+                !program->needsCullDistancePrepass &&
+                !isTransformFeedbackActive() &&
+                appglBuildGenericClientSnapshot(
+                    *program, *vao,
+                    impl_->immediateDoubleAttribs.data(),
+                    impl_->immediateDoubleAttribs.size(),
+                    first, count, nullptr, 0, clientSnapshot);
+            if (vbo == nullptr && !useClientSnapshot) {
                 reportTranslatedFallbackOnce(program, programName,
                     TranslatedFallbackGate::NullVBO, "drawArrays",
                     vaoName, vao->attributes.size(), vaoLayout.primaryBufferName, 0);
-            } else if (vbo->shadowBytes.empty()) {
+            } else if (vbo != nullptr && vbo->shadowBytes.empty()) {
                 reportTranslatedFallbackOnce(program, programName,
                     TranslatedFallbackGate::ShadowBytesEmpty, "drawArrays",
                     vaoName, vao->attributes.size(), vaoLayout.primaryBufferName, 0);
             }
             drawProfile.mark(GLDrawProfileBucket::VboResolve);
-            if (vbo != nullptr && !vbo->shadowBytes.empty()) {
-                const std::size_t posStride = vaoLayout.primaryStride;
+            if (useClientSnapshot ||
+                (vbo != nullptr && !vbo->shadowBytes.empty())) {
+                const std::size_t posStride = useClientSnapshot
+                    ? clientSnapshot.vertexStride : vaoLayout.primaryStride;
+                const std::uint8_t* const vertexBytes = useClientSnapshot
+                    ? clientSnapshot.vertexBytes.data()
+                    : vbo->shadowBytes.data();
+                const std::size_t vertexByteCount = useClientSnapshot
+                    ? clientSnapshot.vertexBytes.size()
+                    : vbo->shadowBytes.size();
                 const bool canRebaseSingleArrayDraw =
+                    !useClientSnapshot &&
                     !programUsesDrawArrayVertexBaseBuiltins(
                         *program, *impl_->objects);
                 const std::size_t firstOff = canRebaseSingleArrayDraw
                     ? static_cast<std::size_t>(first) * posStride
                     : 0u;
-                const std::size_t startOff =
-                    vaoLayout.primaryBaseOffset + firstOff;
+                const std::size_t startOff = useClientSnapshot
+                    ? 0u : vaoLayout.primaryBaseOffset + firstOff;
 
-                if (startOff > vbo->shadowBytes.size()) {
+                if (startOff > vertexByteCount) {
                     reportTranslatedFallbackOnce(program, programName,
                         TranslatedFallbackGate::OffsetOverflow, "drawArrays",
                         vaoName, vao->attributes.size(), vaoLayout.primaryBufferName,
-                        vbo->shadowBytes.size());
+                        vertexByteCount);
                 }
-                if (startOff <= vbo->shadowBytes.size()) {
+                if (startOff <= vertexByteCount) {
                     TranslatedDrawInfo& tdi = reusableTranslatedDrawInfo();
                     tdi.mode = mode;
                     tdi.vertexCount = count;
                     tdi.baseVertex = canRebaseSingleArrayDraw ? 0 : first;
-                    tdi.vertexData = vbo->shadowBytes.data() + startOff;
-                    tdi.vertexDataByteCount = vbo->shadowBytes.size() - startOff;
+                    tdi.vertexData = vertexBytes + startOff;
+                    tdi.vertexDataByteCount = vertexByteCount - startOff;
                     tdi.vertexStride = posStride;
                     // OPT-5: pass pre-uploaded Metal buffer for direct bind.
-                    tdi.metalVertexBuffer = vbo->metalBuffer;
-                    if (impl_->frameGraph != nullptr) {
-                        vbo->liveBindSubmitIndex =
-                            impl_->frameGraph->openCommandBufferSubmitIndex();
+                    if (useClientSnapshot) {
+                        tdi.metalVertexBuffer = nullptr;
+                        tdi.metalVertexBufferOffset = 0;
+                        tdi.glVertexBuffer = 0;
+                    } else {
+                        tdi.metalVertexBuffer = vbo->metalBuffer;
+                        if (impl_->frameGraph != nullptr) {
+                            vbo->liveBindSubmitIndex =
+                                impl_->frameGraph->openCommandBufferSubmitIndex();
+                        }
+                        tdi.metalVertexBufferOffset = startOff;
+                        tdi.glVertexBuffer = vaoLayout.primaryBufferName;
                     }
-                    tdi.metalVertexBufferOffset = startOff;
-                    tdi.glVertexBuffer = vaoLayout.primaryBufferName;
                     drawProfile.mark(GLDrawProfileBucket::InfoInit);
                     // Phase 8X Group 4d follow-up¹⁴ — centralised fixed-
                     // function state snapshot (depth/cull/front-face/
@@ -3436,10 +3472,15 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                         program->pipelineEmulationFragmentProgram;
                     drawProfile.mark(GLDrawProfileBucket::ShaderState);
 
-                    applyCachedVertexArrayLayout(
-                        vaoLayout, *impl_->objects, tdi, first,
-                        canRebaseSingleArrayDraw, true, &impl_->coldPathProfile,
-                        impl_->frameGraph.get());
+                    if (useClientSnapshot) {
+                        tdi.vertexAttributeLayouts =
+                            std::move(clientSnapshot.layouts);
+                    } else {
+                        applyCachedVertexArrayLayout(
+                            vaoLayout, *impl_->objects, tdi, first,
+                            canRebaseSingleArrayDraw, true, &impl_->coldPathProfile,
+                            impl_->frameGraph.get());
+                    }
                     appendCurrentGenericVertexAttributes(
                         tdi, vao, &impl_->coldPathProfile,
                         impl_->immediate.currentColor);
@@ -3532,7 +3573,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     if (reportTranslatedFallbackOnce(program, programName,
                             TranslatedFallbackGate::EncodeFailed, "drawArrays",
                             vaoName, vao->attributes.size(), vaoLayout.primaryBufferName,
-                            vbo->shadowBytes.size())) {
+                            vertexByteCount)) {
                         recordPipelineBuildFailureOnce(program, programName, pipelineBuildError);
                     }
                     // Fall through to solid-color path on failure.
