@@ -21653,15 +21653,32 @@ static float4 appgl_immediate_sample_2d_texture(
     const uint target = stage.target;
     const float2 st = appgl_immediate_projected_st(texcoord);
     if (target == kTargetTextureRectangle) {
+        // A rectangle texture's coordinates are in texels (GL 4.6
+        // compatibility section 8.14.1, equation 8.11) and its sampler
+        // takes unnormalized coordinates. LINEAR filtering samples
+        // through that sampler; NEAREST reads the texel the coordinate
+        // falls in, clamped to the texture. The wrap modes' border rules
+        // (section 8.14.2, table 8.28) see the coordinate divided by the
+        // texture's size, as they see a normalized one.
+        constexpr uint kFilterLinear = 0x2601u;
         const uint width = tex.get_width();
         const uint height = tex.get_height();
-        const uint x = min(
-            static_cast<uint>(max(floor(st.x), 0.0f)),
-            width > 0u ? width - 1u : 0u);
-        const uint y = min(
-            static_cast<uint>(max(floor(st.y), 0.0f)),
-            height > 0u ? height - 1u : 0u);
-        return tex.read(uint2(x, y));
+        const float2 extent =
+            float2(float(max(width, 1u)), float(max(height, 1u)));
+        float4 texel;
+        if (stage.minFilter == kFilterLinear ||
+            stage.magFilter == kFilterLinear) {
+            texel = tex.sample(samp, st);
+        } else {
+            const uint x = min(
+                static_cast<uint>(max(floor(st.x), 0.0f)),
+                width > 0u ? width - 1u : 0u);
+            const uint y = min(
+                static_cast<uint>(max(floor(st.y), 0.0f)),
+                height > 0u ? height - 1u : 0u);
+            texel = tex.read(uint2(x, y));
+        }
+        return appgl_immediate_apply_border(texel, st / extent, true, stage);
     }
     float2 coord = target == kTargetTexture1D
         ? float2(st.x, 0.5f)
