@@ -204,6 +204,22 @@ bool GLContext::deleteTextures(GLsizei count, const GLuint* textures) {
                     ib.invalidateMetalView();
                 }
             }
+            // Work in the open command buffer keeps this texture's Metal
+            // storage allocated until that command buffer completes; the
+            // frame graph submits the work once enough deleted storage is
+            // held this way.
+            if (impl_->frameGraph != nullptr && object->metalTexture != nullptr) {
+                void* const held[] = {object->metalTexture,
+                                      object->metalSwizzledView,
+                                      object->metalSamplingProxy,
+                                      object->metalLinearRenderView};
+                id<MTLTexture> storage =
+                    (__bridge id<MTLTexture>)object->metalTexture;
+                const std::uint64_t bytes =
+                    static_cast<std::uint64_t>(storage.allocatedSize);
+                impl_->frameGraph->noteDeletedStorage(
+                    held, sizeof(held) / sizeof(held[0]), bytes);
+            }
             impl_->releaseTextureStorage(*object);
             ExtensionContext extensionContext(*this);
             extensions::sparse_texture::destroyTexture(extensionContext, *object);

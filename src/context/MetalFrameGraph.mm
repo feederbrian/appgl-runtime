@@ -308,6 +308,28 @@ static std::size_t commandBufferResourcePressureLimit() {
     return limit;
 }
 
+// How much storage of deleted objects the open command buffer may keep
+// allocated. A command buffer keeps the resources its encoded work uses
+// until it completes, so a texture the application deletes while the open
+// command buffer samples it or renders to it keeps its storage until that
+// command buffer is committed and done. The bound above counts resources,
+// not bytes: a thousand large textures created, drawn with and deleted in
+// one frame stayed allocated together. Past this many bytes of such
+// storage the open command buffer is committed early (a pressure commit,
+// not a frame boundary), and the memory returns once the GPU has finished
+// with it. APPGL_COMMAND_BUFFER_DELETED_STORAGE_LIMIT_MB sets the bound in
+// mebibytes; 0 turns it off.
+static std::uint64_t commandBufferDeletedStorageLimitBytes() {
+    static const std::uint64_t limit = [] {
+        const std::uint64_t mebibytes = static_cast<std::uint64_t>(
+            envSizeLimit("APPGL_COMMAND_BUFFER_DELETED_STORAGE_LIMIT_MB", 256));
+        const std::uint64_t most =
+            std::numeric_limits<std::uint64_t>::max() >> 20;
+        return (mebibytes > most ? most : mebibytes) << 20;
+    }();
+    return limit;
+}
+
 static std::uint64_t stableMslSourceHash(const std::string& source) {
     std::uint64_t hash = 1469598103934665603ull;
     for (unsigned char c : source) {
@@ -8695,6 +8717,7 @@ struct MetalFrameGraph::Impl {
                     frameResourcePeak, cbDistinctResources.size());
             }
             cbDistinctResources.clear();
+            cbDeletedStorageBytes = 0;
             attachErrorHandler(currentCommandBuffer, label);
             return true;
         }
@@ -9126,6 +9149,48 @@ struct MetalFrameGraph::Impl {
             return false;
         }
         return commitCurrentAsync(AppGLCommandReason::PressureFlush);
+    }
+
+    // The application deleted an object whose Metal storage is `bytes`
+    // long and is reachable through `resources` (a texture and the views
+    // made of it). When the open command buffer uses one of them, that
+    // storage stays allocated until the command buffer completes; past
+    // commandBufferDeletedStorageLimitBytes() of such storage the open
+    // command buffer is committed, so the GPU can finish with it.
+    bool noteDeletedStorage(void* const* resources, std::size_t count,
+                            std::uint64_t bytes) {
+        const std::uint64_t limit = commandBufferDeletedStorageLimitBytes();
+        if (limit == 0 || currentCommandBuffer == nil || resources == nullptr) {
+            return false;
+        }
+        bool held = false;
+        for (std::size_t index = 0; index < count && !held; ++index) {
+            held = resources[index] != nullptr &&
+                cbDistinctResources.count(resources[index]) != 0;
+        }
+        if (!held) {
+            return false;
+        }
+        const std::uint64_t most = std::numeric_limits<std::uint64_t>::max();
+        cbDeletedStorageBytes = bytes > most - cbDeletedStorageBytes
+            ? most
+            : cbDeletedStorageBytes + bytes;
+        const bool commit = cbDeletedStorageBytes >= limit;
+        static const bool trace =
+            appglEnvEnabledDefaultOff("APPGL_TRACE_DELETED_STORAGE");
+        if (trace) {
+            std::fprintf(stderr,
+                         "[APPGL_TRACE_DELETED_STORAGE] held bytes=%llu "
+                         "open=%llu limit=%llu commit=%d\n",
+                         static_cast<unsigned long long>(bytes),
+                         static_cast<unsigned long long>(cbDeletedStorageBytes),
+                         static_cast<unsigned long long>(limit),
+                         commit ? 1 : 0);
+        }
+        if (!commit) {
+            return false;
+        }
+        return maybeFlushCurrentForPressure(AppGLCommandReason::PressureFlush);
     }
 
     bool shouldStubCommitBeforeAbandon() const {
@@ -33254,6 +33319,9 @@ private:
     // Set-size = the metric; high-water FLUSHED [W2_CB_RESOURCE] = the resource-cap
     // proxy (last line before the SIGABRT). Samplers/PSO excluded (not MTLResource).
     std::unordered_set<void*> cbDistinctResources;
+    // Bytes of storage whose GL object was deleted while the current CB
+    // still uses it (noteDeletedStorage); reset on fresh CB.
+    std::uint64_t cbDeletedStorageBytes = 0;
     std::uint64_t cbResourceHighWater = 0;   // all-time max set-size (cap proxy)
     std::uint64_t frameResourcePeak = 0;     // max per-CB distinct-res this frame
     // S25 W2.1 TARGET-PROBE (obs-only, default-OFF): pins Site-1 of the offscreen
@@ -37399,6 +37467,11 @@ void MetalFrameGraph::flushForReadback() {
 
 bool MetalFrameGraph::flushCurrentForPressure() {
     return impl_->maybeFlushCurrentForPressure(AppGLCommandReason::PressureFlush);
+}
+
+bool MetalFrameGraph::noteDeletedStorage(void* const* resources, std::size_t count,
+                                         std::uint64_t bytes) {
+    return impl_->noteDeletedStorage(resources, count, bytes);
 }
 
 bool MetalFrameGraph::finish() {

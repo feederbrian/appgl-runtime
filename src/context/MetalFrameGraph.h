@@ -2205,6 +2205,15 @@ public:
     // Lightweight rollover used by hot-path guards that need transient
     // command-buffer resources to drain without forcing a CPU wait.
     bool flushCurrentForPressure();
+    // The application deleted an object whose Metal storage (`bytes` long)
+    // is reachable through `resources`, a texture and the views made of it.
+    // The open command buffer keeps that storage allocated until it
+    // completes; once the storage it keeps this way passes a bound
+    // (APPGL_COMMAND_BUFFER_DELETED_STORAGE_LIMIT_MB, 256 by default, 0
+    // turns it off) the open command buffer is committed, as under resource
+    // pressure. Returns true when it committed.
+    bool noteDeletedStorage(void* const* resources, std::size_t count,
+                            std::uint64_t bytes);
     bool hasValidAttachments() const;
 
     // Pipeline cache metrics for benchmarking.
