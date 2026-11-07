@@ -13240,8 +13240,38 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
 	                default:          return true;
 	            }
 	        };
+	        // A fragment of a back-facing polygon is tested, and its stencil
+	        // value updated, with the back set of stencil state; every other
+	        // fragment with the front set (GL 4.6 compatibility section
+	        // 17.3.3). A polygon is front-facing when the sign of its area in
+	        // window coordinates is positive, the sign negated for an
+	        // UPPER_LEFT clip control origin and again under FrontFace(CW)
+	        // (section 14.6.1, equation 14.8). A strip and a fan take the
+	        // facing of their first triangle, vertices 0, 1 and 2; separate
+	        // quadrilaterals that of vertices 0 to 3. A polygon of zero area
+	        // produces no fragment; this copy keeps the front set for it.
+	        const bool mirrorBackFacing = [&]() {
+	            const std::size_t corners = mode == GL_QUADS ? 4u : 3u;
+	            double twiceArea = 0.0;
+	            for (std::size_t i = 0; i < corners; ++i) {
+	                const WindowVertex& a = wv[i];
+	                const WindowVertex& b = wv[(i + 1) % corners];
+	                twiceArea += static_cast<double>(a.x) * static_cast<double>(b.y) -
+	                             static_cast<double>(b.x) * static_cast<double>(a.y);
+	            }
+	            if (impl_->state->clipOrigin() == GL_UPPER_LEFT) {
+	                twiceArea = -twiceArea;
+	            }
+	            if (impl_->state->rasterState().frontFace == GL_CW) {
+	                twiceArea = -twiceArea;
+	            }
+	            return twiceArea < 0.0;
+	        }();
+	        const GLStencilFaceState& mirrorStencilFace = mirrorBackFacing
+	            ? impl_->state->stencilState().back
+	            : impl_->state->stencilState().front;
 	        auto stencilValuePasses = [&](std::uint8_t current) {
-            const auto& face = impl_->state->stencilState().front;
+            const auto& face = mirrorStencilFace;
             const GLuint mask = face.valueMask & 0xffu;
             const GLuint ref = static_cast<GLuint>(face.ref) & 0xffu;
             const GLuint value = static_cast<GLuint>(current) & 0xffu;
@@ -13276,7 +13306,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 impl_->defaultFramebufferStencil8[stencilOffset]);
 	        };
 		        auto applyStencilOp = [&](std::uint8_t current, GLenum op) {
-		            const auto& face = impl_->state->stencilState().front;
+		            const auto& face = mirrorStencilFace;
 		            const std::uint8_t ref =
 		                static_cast<std::uint8_t>(face.ref & 0xff);
 		            switch (op) {
@@ -13341,7 +13371,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
 		                        stencilPassed = stencilPasses(gx, gy);
 		                        if (!stencilPassed) {
 		                            const auto& face =
-		                                impl_->state->stencilState().front;
+		                                mirrorStencilFace;
 		                            const std::uint8_t writeMask =
 		                                static_cast<std::uint8_t>(
 		                                    face.writeMask & 0xffu);
@@ -13366,7 +13396,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
 		                    }
 		                    if (stencilTestEnabled) {
 		                        const auto& face =
-		                            impl_->state->stencilState().front;
+		                            mirrorStencilFace;
 		                        const std::uint8_t writeMask =
 		                            static_cast<std::uint8_t>(
 		                                face.writeMask & 0xffu);
