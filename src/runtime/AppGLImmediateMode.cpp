@@ -1152,6 +1152,30 @@ extern "C" void APIENTRY glLineStipple(GLint factor, GLushort pattern) {
     ctx->setLineStipple(factor, pattern);
 }
 
+extern "C" void APIENTRY glPolygonStipple(const GLubyte* mask) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->polygonStippleCompat(mask);
+}
+
+extern "C" void APIENTRY glGetPolygonStipple(GLubyte* mask) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->getPolygonStippleCompat(mask, 0, false);
+}
+
+extern "C" void APIENTRY glGetnPolygonStipple(GLsizei bufSize, GLubyte* pattern) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->getPolygonStippleCompat(pattern, bufSize, true);
+}
+
 // ── Fixed-function material state ───────────────────────────────────
 
 extern "C" void APIENTRY glColorMaterial(GLenum face, GLenum mode) {

@@ -916,6 +916,12 @@ public:
     void setSecondaryColorCompat(GLfloat r, GLfloat g, GLfloat b);
     void setLogicOp(GLenum opcode);
     void setLineStipple(GLint factor, GLushort pattern);
+    // Polygon stipple (GL 4.6 compatibility section 14.6.2): the pattern
+    // as 32 rows of 32 bits, row 0 first, bit x of a row for column x.
+    void polygonStippleCompat(const GLubyte* pattern);
+    void setPolygonStippleRowsCompat(const std::array<std::uint32_t, 32>& rows);
+    void getPolygonStippleCompat(GLubyte* pattern, GLsizei bufSize, bool robust);
+    const std::array<std::uint32_t, 32>& polygonStipplePattern() const;
     void setFogFloat(GLenum pname, GLfloat value);
     void setFogFloatVector(GLenum pname, const GLfloat* params);
     void setLightFloatCompat(GLenum light, GLenum pname, const GLfloat* params);

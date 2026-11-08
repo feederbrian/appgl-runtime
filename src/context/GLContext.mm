@@ -216,6 +216,12 @@
 #ifndef GL_TRANSFORM_BIT
 #define GL_TRANSFORM_BIT 0x00001000
 #endif
+#ifndef GL_POLYGON_STIPPLE_BIT
+#define GL_POLYGON_STIPPLE_BIT 0x00000010
+#endif
+#ifndef GL_POLYGON_STIPPLE
+#define GL_POLYGON_STIPPLE 0x0B42
+#endif
 #ifndef GL_MULTISAMPLE_BIT
 #define GL_MULTISAMPLE_BIT 0x20000000
 #endif
@@ -41527,6 +41533,13 @@ fragment float4 appgl_bptc_readback_fs(
     GLenum fixedFunctionLogicOp = GL_COPY;
     GLint fixedFunctionLineStippleFactor = 1;
     GLushort fixedFunctionLineStipplePattern = 0xffffu;
+    // The polygon stipple pattern (GL 4.6 compatibility section 14.6.2;
+    // initially all ones): row r of the pattern, bit x of it column x.
+    std::array<std::uint32_t, 32> polygonStipple = [] {
+        std::array<std::uint32_t, 32> rows{};
+        rows.fill(0xffffffffu);
+        return rows;
+    }();
     static constexpr GLsizei kMaxSelectNameStackDepth = 64;
     struct SelectionState {
         GLenum renderMode = GL_RENDER;
@@ -42260,6 +42273,9 @@ fragment float4 appgl_bptc_readback_fs(
         bool hasClipControl = false;
         GLenum clipOrigin = GL_LOWER_LEFT;
         GLenum clipDepthMode = GL_NEGATIVE_ONE_TO_ONE;
+        // POLYGON_STIPPLE_BIT: the stipple pattern.
+        bool hasPolygonStipple = false;
+        std::array<std::uint32_t, 32> polygonStipple{};
     };
     std::vector<CompatAttribSnapshot> compatAttribStack;
     // One client attribute stack entry (GL 4.6 compatibility 21.6).

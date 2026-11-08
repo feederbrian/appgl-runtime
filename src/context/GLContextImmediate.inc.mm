@@ -1355,6 +1355,173 @@ void GLContext::setLineStipple(GLint factor, GLushort pattern) {
     impl_->fixedFunctionLineStipplePattern = pattern;
 }
 
+namespace {
+// The layout of a 32 x 32 image of type BITMAP under the pixel-store
+// modes of one direction (GL 4.6 compatibility section 18.1, equation
+// 18.1, for unpacking; section 18.2 packs the same way): k ubytes per
+// row, the first row after skipRows rows, the first element after
+// skipPixels elements, and the bytes the image spans from its pointer.
+struct AppGLStippleBitmapLayout {
+    std::size_t rowBytes = 0;
+    std::size_t skipRows = 0;
+    std::size_t skipPixels = 0;
+    std::size_t extentBytes = 0;
+};
+
+AppGLStippleBitmapLayout appglStippleBitmapLayout(GLint rowLength,
+                                                  GLint alignment,
+                                                  GLint skipRows,
+                                                  GLint skipPixels) {
+    AppGLStippleBitmapLayout layout;
+    const std::size_t elements =
+        static_cast<std::size_t>(rowLength > 0 ? rowLength : 32);
+    const std::size_t align =
+        static_cast<std::size_t>(alignment > 0 ? alignment : 1);
+    const std::size_t rowUbytes = (elements + 7u) / 8u;
+    layout.rowBytes = ((rowUbytes + align - 1u) / align) * align;
+    layout.skipRows = static_cast<std::size_t>(std::max<GLint>(skipRows, 0));
+    layout.skipPixels =
+        static_cast<std::size_t>(std::max<GLint>(skipPixels, 0));
+    layout.extentBytes = (layout.skipRows + 31u) * layout.rowBytes +
+                         (layout.skipPixels + 32u + 7u) / 8u;
+    return layout;
+}
+}  // namespace
+
+// GL 4.6 compatibility section 14.6.2: the pattern is unpacked as
+// DrawPixels unpacks a 32 x 32 image of type BITMAP and format
+// COLOR_INDEX (section 18.1: the unpack row length, skip rows, skip
+// pixels, alignment and LSB_FIRST modes; from the bound pixel unpack
+// buffer when there is one), when the command is issued: while a display
+// list is compiled the unpacked pattern is placed in the list (section
+// 21.4) and the command executes when the list is called.
+void GLContext::polygonStippleCompat(const GLubyte* pattern) {
+    if (impl_->immediate.active && !displayListCompiling()) {
+        pushError(GL_INVALID_OPERATION, "glPolygonStipple",
+                  "cannot be called between glBegin and glEnd");
+        return;
+    }
+    const auto& store = impl_->state->pixelStore();
+    const AppGLStippleBitmapLayout layout = appglStippleBitmapLayout(
+        store.unpackRowLength, store.unpackAlignment,
+        store.unpackSkipRows, store.unpackSkipPixels);
+    auto [source, sourceOk] =
+        impl_->resolveUnpackPBO(pattern, layout.extentBytes, 1);
+    if (!sourceOk) {
+        pushError(GL_INVALID_OPERATION, "glPolygonStipple",
+                  "the pixel unpack buffer cannot supply the pattern");
+        return;
+    }
+    if (source == nullptr) {
+        return;
+    }
+    const bool lsbFirst = store.unpackLsbFirst == GL_TRUE;
+    const auto* bytes = static_cast<const std::uint8_t*>(source) +
+                        layout.skipRows * layout.rowBytes;
+    std::array<std::uint32_t, 32> rows{};
+    for (std::size_t y = 0; y < 32u; ++y) {
+        const std::uint8_t* row = bytes + y * layout.rowBytes;
+        std::uint32_t bits = 0;
+        for (std::size_t x = 0; x < 32u; ++x) {
+            const std::size_t element = layout.skipPixels + x;
+            const std::uint8_t byte = row[element / 8u];
+            const unsigned shift = lsbFirst
+                ? static_cast<unsigned>(element & 7u)
+                : static_cast<unsigned>(7u - (element & 7u));
+            if (((byte >> shift) & 1u) != 0u) {
+                bits |= 1u << x;
+            }
+        }
+        rows[y] = bits;
+    }
+    if (recordDisplayListCallback([rows](GLContext& replayContext) {
+            replayContext.setPolygonStippleRowsCompat(rows);
+        })) {
+        return;
+    }
+    setPolygonStippleRowsCompat(rows);
+}
+
+// The command's execution: between Begin and End it is an
+// INVALID_OPERATION error (GL 4.6 compatibility section 10.7.5), also when
+// a display list holding it is called there.
+void GLContext::setPolygonStippleRowsCompat(
+    const std::array<std::uint32_t, 32>& rows) {
+    if (impl_->immediate.active) {
+        pushError(GL_INVALID_OPERATION, "glPolygonStipple",
+                  "cannot be called between glBegin and glEnd");
+        return;
+    }
+    impl_->polygonStipple = rows;
+}
+
+// GL 4.6 compatibility section 14.6.2.1: the pattern is packed as
+// ReadPixels packs a 32 x 32 image of type BITMAP and format COLOR_INDEX
+// (section 18.2: the pack row length, skip rows, skip pixels, alignment
+// and LSB_FIRST modes; into the bound pixel pack buffer when there is
+// one). Only the image's own bits are written. GetnPolygonStipple
+// refuses a bufSize below the bytes the packed image spans (an
+// INVALID_OPERATION error). A Get command executes at once while a
+// list is compiled (section 21.4.1); between Begin and End it is an
+// INVALID_OPERATION error (section 10.7.5).
+void GLContext::getPolygonStippleCompat(GLubyte* pattern,
+                                        GLsizei bufSize,
+                                        bool robust) {
+    const char* name = robust ? "glGetnPolygonStipple" : "glGetPolygonStipple";
+    if (impl_->immediate.active) {
+        pushError(GL_INVALID_OPERATION, name,
+                  "cannot be called between glBegin and glEnd");
+        return;
+    }
+    if (robust && bufSize < 0) {
+        pushError(GL_INVALID_VALUE, name, "bufSize is negative");
+        return;
+    }
+    const auto& store = impl_->state->pixelStore();
+    const AppGLStippleBitmapLayout layout = appglStippleBitmapLayout(
+        store.packRowLength, store.packAlignment,
+        store.packSkipRows, store.packSkipPixels);
+    if (robust &&
+        layout.extentBytes > static_cast<std::size_t>(bufSize)) {
+        pushError(GL_INVALID_OPERATION, name,
+                  "bufSize is smaller than the packed pattern");
+        return;
+    }
+    auto [destination, destinationOk] = impl_->resolvePackPBO(
+        static_cast<void*>(pattern), layout.extentBytes, 1);
+    if (!destinationOk) {
+        pushError(GL_INVALID_OPERATION, name,
+                  "the pixel pack buffer cannot hold the pattern");
+        return;
+    }
+    if (destination == nullptr) {
+        return;
+    }
+    const bool lsbFirst = store.packLsbFirst == GL_TRUE;
+    auto* bytes = static_cast<std::uint8_t*>(destination) +
+                  layout.skipRows * layout.rowBytes;
+    for (std::size_t y = 0; y < 32u; ++y) {
+        std::uint8_t* row = bytes + y * layout.rowBytes;
+        const std::uint32_t bits = impl_->polygonStipple[y];
+        for (std::size_t x = 0; x < 32u; ++x) {
+            const std::size_t element = layout.skipPixels + x;
+            const unsigned shift = lsbFirst
+                ? static_cast<unsigned>(element & 7u)
+                : static_cast<unsigned>(7u - (element & 7u));
+            const std::uint8_t mask = static_cast<std::uint8_t>(1u << shift);
+            if (((bits >> x) & 1u) != 0u) {
+                row[element / 8u] = static_cast<std::uint8_t>(row[element / 8u] | mask);
+            } else {
+                row[element / 8u] = static_cast<std::uint8_t>(row[element / 8u] & ~mask);
+            }
+        }
+    }
+}
+
+const std::array<std::uint32_t, 32>& GLContext::polygonStipplePattern() const {
+    return impl_->polygonStipple;
+}
+
 void GLContext::setFogFloat(GLenum pname, GLfloat value) {
     impl_->state->setFogFloat(pname, value);
     const GLfloat values[4] = {value, value, value, value};
@@ -4166,6 +4333,10 @@ void GLContext::pushAttribCompat(GLbitfield mask) {
         snapshot.hasFramebufferSrgb = true;
         snapshot.framebufferSrgb = impl_->state->isEnabled(GL_FRAMEBUFFER_SRGB);
     }
+    if ((mask & GL_POLYGON_STIPPLE_BIT) != 0) {
+        snapshot.hasPolygonStipple = true;
+        snapshot.polygonStipple = impl_->polygonStipple;
+    }
     if ((mask & GL_TRANSFORM_BIT) != 0) {
         snapshot.hasClipControl = true;
         snapshot.clipOrigin = impl_->state->clipOrigin();
@@ -4219,6 +4390,9 @@ void GLContext::popAttribCompat() {
     if (snapshot.hasClipControl) {
         impl_->state->setClipOrigin(snapshot.clipOrigin);
         impl_->state->setClipDepthMode(snapshot.clipDepthMode);
+    }
+    if (snapshot.hasPolygonStipple) {
+        impl_->polygonStipple = snapshot.polygonStipple;
     }
 }
 

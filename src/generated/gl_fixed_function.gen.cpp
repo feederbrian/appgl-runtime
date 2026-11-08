@@ -219,12 +219,6 @@ extern "C" void APIENTRY glGetPixelMapusv(GLenum map, GLushort *values) {
     return;
 }
 
-extern "C" void APIENTRY glGetPolygonStipple(GLubyte *mask) {
-    (void)mask;
-    appgl::Runtime::shared().recordFixedFunctionStub("glGetPolygonStipple");
-    return;
-}
-
 extern "C" void APIENTRY glGetnColorTable(GLenum target, GLenum format, GLenum type, GLsizei bufSize, void *table) {
     (void)target;
     (void)format;
@@ -315,13 +309,6 @@ extern "C" void APIENTRY glGetnPixelMapusv(GLenum map, GLsizei bufSize, GLushort
     (void)bufSize;
     (void)values;
     appgl::Runtime::shared().recordFixedFunctionStub("glGetnPixelMapusv");
-    return;
-}
-
-extern "C" void APIENTRY glGetnPolygonStipple(GLsizei bufSize, GLubyte *pattern) {
-    (void)bufSize;
-    (void)pattern;
-    appgl::Runtime::shared().recordFixedFunctionStub("glGetnPolygonStipple");
     return;
 }
 
@@ -505,12 +492,6 @@ extern "C" void APIENTRY glMapGrid2f(GLint un, GLfloat u1, GLfloat u2, GLint vn,
 extern "C" void APIENTRY glPassThrough(GLfloat token) {
     (void)token;
     appgl::Runtime::shared().recordFixedFunctionStub("glPassThrough");
-    return;
-}
-
-extern "C" void APIENTRY glPolygonStipple(const GLubyte *mask) {
-    (void)mask;
-    appgl::Runtime::shared().recordFixedFunctionStub("glPolygonStipple");
     return;
 }
 
