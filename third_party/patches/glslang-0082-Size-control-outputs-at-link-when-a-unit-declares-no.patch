@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 7 Nov 2026 22:34:19 -0800
-Subject: [PATCH 82/86] Size control outputs at link when a unit declares no
+Subject: [PATCH 82/87] Size control outputs at link when a unit declares no
  vertex count
 
 GLSL 4.60 section 4.4.2 gives the output patch vertex count of a

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 4 Oct 2026 16:27:37 -0700
-Subject: [PATCH 43/86] Size a relaxed-rules uniform array from its initializer
+Subject: [PATCH 43/87] Size a relaxed-rules uniform array from its initializer
 
 The front end sizes an initialized array from its initializer: an
 unsized dimension, outer or inner, takes the size of the matching

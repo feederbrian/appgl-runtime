@@ -61,7 +61,7 @@ GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="5355155dd7ad8329fc5d2da4ac34c36adf1838ab"
+GLSLANG_FORK_PIN="8b4e89d238307f073c9ce148c8b3c678f49ab492"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -173,6 +173,7 @@ GLSLANG_PATCHES=(
     "glslang-0084-Keep-separate-variable-and-function-names-for-a-1.10.patch"
     "glslang-0085-Accept-a-structure-defined-in-a-structure-in-a-1.10-.patch"
     "glslang-0086-Let-a-1.10-source-use-lowp-highp-and-matNxM-words-as.patch"
+    "glslang-0087-Refuse-an-implicitly-converted-return-value-below-GL.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at
@@ -185,7 +186,7 @@ GLSLANG_EXPECT=(
     "glslang/MachineIndependent/Constant.cpp               942bbf00cbf438c67b50fb7e097a7813f1d7761be3f39a2b92f4e2cb5cbf7991"
     "glslang/MachineIndependent/Initialize.cpp             b0dfc8c8fd4c8404741139ac67aa89cc8d1d2a643d1057958e9b872926385a21"
     "glslang/MachineIndependent/Intermediate.cpp           d191969f9d7b30c513b9f5aa0548a4f53fd00b0b67567b81e1b2b58008092adb"
-    "glslang/MachineIndependent/ParseHelper.cpp            12a6e7e25d9a8aff3e3644e1ee3b84560160646dd56c91bef3645344fcac641b"
+    "glslang/MachineIndependent/ParseHelper.cpp            1af0ecc16d5584e897bb71455d76afe02967c366cdb4299cde32b07639435cea"
     "glslang/MachineIndependent/ParseHelper.h              bc20ef162450579bfec29ed86b93ac56d55f95214317ba9fd37c1e580689dd84"
     "glslang/MachineIndependent/Scan.cpp                   ade5ac39bac8ae366aa729c016e48f80cba69c5d704bcabe681ea5fec0dd6c81"
     "glslang/MachineIndependent/ScanContext.h              4076d18be80ad243e0ecbb351835a00c6c77885cc18dcff1b88f693aa008d5eb"
