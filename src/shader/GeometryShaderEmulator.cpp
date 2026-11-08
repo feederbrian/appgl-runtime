@@ -951,6 +951,50 @@ std::int32_t wrapGatherCoord(std::int32_t coord,
     return m;
 }
 
+// GL 4.6 core section 8.14.2 and table 8.20 (compatibility table 8.28 for
+// CLAMP): the texel location a NEAREST lookup selects along one axis,
+// i = wrap(floor(u)), for an image of `size` texels. `border` is set when the
+// location lies outside the image (CLAMP_TO_BORDER); the location returned is
+// then 0 and the caller uses the border colour.
+std::uint32_t wrapNearestTexel(std::int64_t coord, std::uint32_t size,
+                               std::uint32_t wrap, bool& border) {
+    if (size == 0) {
+        border = true;
+        return 0;
+    }
+    const std::int64_t dim = static_cast<std::int64_t>(size);
+    auto mirror = [](std::int64_t a) { return a >= 0 ? a : -(1 + a); };
+    std::int64_t i = coord;
+    switch (wrap) {
+        case kGLClampToBorder:
+            if (coord < 0 || coord >= dim) {
+                border = true;
+                return 0;
+            }
+            break;
+        case kGLClampToEdge:
+        case 0x2900u:  // GL_CLAMP: the edge texel for NEAREST
+            i = std::clamp<std::int64_t>(coord, 0, dim - 1);
+            break;
+        case kGLMirroredRepeat: {
+            std::int64_t m = coord % (2 * dim);
+            if (m < 0) m += 2 * dim;
+            i = (dim - 1) - mirror(m - dim);
+            break;
+        }
+        case 0x8743u:  // GL_MIRROR_CLAMP_TO_EDGE
+            i = std::clamp<std::int64_t>(mirror(coord), 0, dim - 1);
+            break;
+        default: {  // REPEAT
+            std::int64_t m = coord % dim;
+            if (m < 0) m += dim;
+            i = m;
+            break;
+        }
+    }
+    return static_cast<std::uint32_t>(i);
+}
+
 bool compareDepthGather(float ref, float texel, std::uint32_t func) {
     switch (func) {
         case kGLNever: return false;
@@ -7700,6 +7744,38 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                         }
                     }
                 }
+                // The lookup's texel offset (textureOffset and the other
+                // offset lookups; GL 4.6 section 8.14, equation 8.10): a
+                // ConstOffset or Offset image operand after the coordinate
+                // (and the depth reference), in the implicit and the explicit
+                // LOD forms alike.
+                std::int32_t texelOffsetX = 0;
+                std::int32_t texelOffsetY = 0;
+                std::int32_t texelOffsetZ = 0;
+                {
+                    const std::uint32_t operandsIndex = drefSample ? 5u : 4u;
+                    if (wc > operandsIndex + 1u) {
+                        const std::uint32_t operands = w[operandsIndex];
+                        std::uint32_t cursor = operandsIndex + 1u;
+                        if ((operands & 0x1u) != 0u) ++cursor;       // Bias
+                        if ((operands & 0x2u) != 0u) ++cursor;       // Lod
+                        if ((operands & 0x4u) != 0u) cursor += 2u;   // Grad
+                        if ((operands & 0x8u) != 0u && cursor + 1u < wc) {
+                            (void)constantVec3AsInt(module_, w[cursor],
+                                                    texelOffsetX, texelOffsetY,
+                                                    texelOffsetZ);
+                        } else if ((operands & 0x10u) != 0u && cursor + 1u < wc) {
+                            Value offsetValue;
+                            if (tryGetValue(w[cursor], offsetValue)) {
+                                texelOffsetX = valueLaneAsInt(offsetValue, 0);
+                                texelOffsetY = offsetValue.componentCount() >= 2
+                                    ? valueLaneAsInt(offsetValue, 1) : 0;
+                                texelOffsetZ = offsetValue.componentCount() >= 3
+                                    ? valueLaneAsInt(offsetValue, 2) : 0;
+                            }
+                        }
+                    }
+                }
                 float dref = 0.0f;
                 if (drefSample) {
                     Value drefValue;
@@ -7741,6 +7817,7 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 Value coord;
                 std::uint32_t u = 0, v = 0;
                 std::uint32_t layer = 0;
+                bool borderTexel = false;
                 if (tryGetValue(w[3], coord)) {
                     float uF = coord.f[0];
                     float vF = coord.componentCount() >= 2 ? coord.f[1] : 0.0f;
@@ -7831,21 +7908,61 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                                 zWrapped * static_cast<float>(mipLayerFaces)),
                             mipLayerFaces - 1u);
                     }
-                    uF = wrap(uF);
-                    vF = wrap(vF);
-                    if (mipWidth > 0) {
-                        int iu = static_cast<int>(uF * mipWidth);
-                        if (iu < 0) iu = 0;
-                        if (iu >= static_cast<int>(mipWidth))
-                            iu = static_cast<int>(mipWidth) - 1;
-                        u = static_cast<std::uint32_t>(iu);
-                    }
-                    if (mipHeight > 0) {
-                        int iv = static_cast<int>(vF * mipHeight);
-                        if (iv < 0) iv = 0;
-                        if (iv >= static_cast<int>(mipHeight))
-                            iv = static_cast<int>(mipHeight) - 1;
-                        v = static_cast<std::uint32_t>(iv);
+                    // GL 4.6 section 8.14.2: a NEAREST lookup selects
+                    // i = wrap(floor(u)), u = ws * s + du (equation 8.10, du
+                    // the texel offset), wrap() by the axis's wrap mode
+                    // (table 8.20); a location outside the image under
+                    // CLAMP_TO_BORDER is a border texel. Normalized one-, two-
+                    // and three-dimensional and array lookups; rectangle and
+                    // cube lookups keep the selection below.
+                    const bool rectSampler =
+                        slot.samplerType == GL_SAMPLER_2D_RECT ||
+                        slot.samplerType == GL_INT_SAMPLER_2D_RECT ||
+                        slot.samplerType == GL_UNSIGNED_INT_SAMPLER_2D_RECT ||
+                        slot.samplerType == GL_SAMPLER_2D_RECT_SHADOW;
+                    const bool selectByWrapMode =
+                        !samplerCube && !samplerCubeArray && !rectSampler &&
+                        mipWidth > 0 && std::isfinite(uF) &&
+                        std::isfinite(vF) && std::isfinite(wF);
+                    if (selectByWrapMode) {
+                        bool outside = false;
+                        u = wrapNearestTexel(
+                            static_cast<std::int64_t>(
+                                std::floor(uF * static_cast<float>(mipWidth))) +
+                                texelOffsetX,
+                            mipWidth, slot.wrapS, outside);
+                        if (mipHeight > 0) {
+                            v = wrapNearestTexel(
+                                static_cast<std::int64_t>(
+                                    std::floor(vF * static_cast<float>(mipHeight))) +
+                                    texelOffsetY,
+                                mipHeight, slot.wrapT, outside);
+                        }
+                        if (sampler3D) {
+                            layer = wrapNearestTexel(
+                                static_cast<std::int64_t>(
+                                    std::floor(wF * static_cast<float>(mipLayerFaces))) +
+                                    texelOffsetZ,
+                                mipLayerFaces, slot.wrapR, outside);
+                        }
+                        borderTexel = outside;
+                    } else {
+                        uF = wrap(uF);
+                        vF = wrap(vF);
+                        if (mipWidth > 0) {
+                            int iu = static_cast<int>(uF * mipWidth);
+                            if (iu < 0) iu = 0;
+                            if (iu >= static_cast<int>(mipWidth))
+                                iu = static_cast<int>(mipWidth) - 1;
+                            u = static_cast<std::uint32_t>(iu);
+                        }
+                        if (mipHeight > 0) {
+                            int iv = static_cast<int>(vF * mipHeight);
+                            if (iv < 0) iv = 0;
+                            if (iv >= static_cast<int>(mipHeight))
+                                iv = static_cast<int>(mipHeight) - 1;
+                            v = static_cast<std::uint32_t>(iv);
+                        }
                     }
                 }
                 // Decode texel based on internalFormat. Minimal set
@@ -7890,7 +8007,29 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                     static_cast<std::size_t>(layer) * bpi +
                     static_cast<std::size_t>(v) * bpr +
                     static_cast<std::size_t>(u) * bytesPerTexel;
-                if (off + bytesPerTexel <= slot.data.size()) {
+                if (borderTexel) {
+                    // GL 4.6 section 8.14.2: TEXTURE_BORDER_COLOR stands for
+                    // the non-existent texel.
+                    out.kind = vec4KindForResultType(module_, w[0]);
+                    for (int c = 0; c < 4; ++c) {
+                        if (out.isFloatKind()) {
+                            out.f[c] = slot.borderColor[c];
+                            out.d[c] = static_cast<double>(slot.borderColor[c]);
+                        } else {
+                            out.i[c] = static_cast<std::int32_t>(
+                                slot.borderColor[c]);
+                        }
+                    }
+                    if (drefSample) {
+                        const float depth = valueLaneAsFloat(out, 0);
+                        out.kind = Value::Kind::Float;
+                        out.f[0] = compareDepthGather(
+                            dref, depth, slot.compareFunc) ? 1.0f : 0.0f;
+                        out.f[1] = 0.0f;
+                        out.f[2] = 0.0f;
+                        out.f[3] = 1.0f;
+                    }
+                } else if (off + bytesPerTexel <= slot.data.size()) {
                     std::uint32_t raw = 0;
                     std::memcpy(&raw, slot.data.data() + off,
                                 std::min<std::size_t>(bytesPerTexel,
