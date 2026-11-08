@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 5 Nov 2026 01:04:10 -0800
-Subject: [PATCH 70/82] Refuse a precise redeclaration of an enclosing variable
+Subject: [PATCH 70/83] Refuse a precise redeclaration of an enclosing variable
  in a function
 
 The precise qualifier "may be used to qualify a built-in or previously
