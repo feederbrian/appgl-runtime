@@ -9808,6 +9808,16 @@ void GLContext::endImmediate() {
         maskMissingFboDepthStencilAttachmentsForDraw(*impl_, info);
         info.frontFace = impl_->state->rasterState().frontFace;
         info.polygonOffsetEnabled = polygonOffsetEnabledForBatch;
+        // Polygon stipple masks the fragments of polygons rasterized in
+        // FILL mode (GL 4.6 compatibility section 14.6.2): the primitives
+        // of this draw when its primitive class before the point and line
+        // expansion is triangles.
+        info.polygonStippleEnabled =
+            polygonOffsetPrimitiveMode == GL_TRIANGLES &&
+            impl_->state->isEnabled(GL_POLYGON_STIPPLE);
+        if (info.polygonStippleEnabled) {
+            info.polygonStipple = impl_->polygonStipple;
+        }
         info.polygonOffsetFactor = rasterStateForPolygonMode.polygonOffsetFactor;
         info.polygonOffsetUnits = rasterStateForPolygonMode.polygonOffsetUnits;
         info.polygonOffsetClamp = rasterStateForPolygonMode.polygonOffsetClamp;
@@ -13100,6 +13110,14 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         info.polygonOffsetFactor = raster.polygonOffsetFactor;
         info.polygonOffsetUnits = raster.polygonOffsetUnits;
         info.polygonOffsetClamp = raster.polygonOffsetClamp;
+        // Polygon stipple (GL 4.6 compatibility section 14.6.2): the
+        // batch of polygons rasterized in FILL mode.
+        info.polygonStippleEnabled =
+            batchMode == GL_TRIANGLES &&
+            impl_->state->isEnabled(GL_POLYGON_STIPPLE);
+        if (info.polygonStippleEnabled) {
+            info.polygonStipple = impl_->polygonStipple;
+        }
         // Fragment colour clamping (GL 4.6 compatibility sections 15.2.3
         // and 18.1.1): the fragment functions clamp the final colour.
         info.clampFragmentColor = impl_->fragmentColorClampActive();

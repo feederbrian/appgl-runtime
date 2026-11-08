@@ -21367,6 +21367,16 @@ struct AppGLImmediateTextureState {
     // is clamped to [0, 1] before the alpha test. In what was a padding
     // word: same size and offset.
     uint clampColor;
+    // Polygon stipple (GL 4.6 compatibility section 14.6.2): nonzero for
+    // a polygon drawn in FILL mode while POLYGON_STIPPLE is enabled. A
+    // fragment in render target row y has window y stippleRowBase - y and
+    // is kept only where bit (x mod 32) of row (y mod 32) of the pattern
+    // is 1.
+    uint stippleEnabled;
+    int stippleRowBase;
+    uint stipplePad0;
+    uint stipplePad1;
+    uint stipple[32];
 };
 
 static bool appgl_immediate_alpha_test_pass(float alpha,
@@ -21395,6 +21405,20 @@ static bool appgl_immediate_alpha_test_pass(float alpha,
     }
 }
 
+static void appgl_immediate_polygon_stipple(
+    float4 position,
+    constant AppGLImmediateTextureState& textureState) {
+    if (textureState.stippleEnabled == 0u) {
+        return;
+    }
+    const uint x = uint(int(floor(position.x))) & 31u;
+    const uint y = uint(textureState.stippleRowBase -
+                        int(floor(position.y))) & 31u;
+    if (((textureState.stipple[y] >> x) & 1u) == 0u) {
+        discard_fragment();
+    }
+}
+
 static void appgl_immediate_alpha_test(float alpha,
                                        constant AppGLImmediateTextureState& textureState) {
     if (!appgl_immediate_alpha_test_pass(alpha, textureState)) {
@@ -21404,9 +21428,12 @@ static void appgl_immediate_alpha_test(float alpha,
 
 // The final fragment colour (GL 4.6 compatibility sections 15.2.3 and
 // 18.1.1): clamped to [0, 1] when fragment colour clamping is in effect,
-// then the alpha test (section 17.3.2) on its alpha.
+// then the alpha test (section 17.3.2) on its alpha. A fragment the
+// polygon stipple masks out (section 14.6.2) is discarded first.
 static float4 appgl_immediate_finish(float4 color,
+                                     float4 position,
                                      constant AppGLImmediateTextureState& textureState) {
+    appgl_immediate_polygon_stipple(position, textureState);
     if (textureState.clampColor != 0u) {
         color = clamp(color, 0.0f, 1.0f);
     }
@@ -22015,7 +22042,7 @@ fragment float4 appgl_immediate_color_fs(
     AppGLImmediateOut in [[stage_in]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
-    return appgl_immediate_finish(in.color, textureState);
+    return appgl_immediate_finish(in.color, in.position, textureState);
 }
 
 fragment AppGLImmediateMRT2Out appgl_immediate_color_mrt2_fs(
@@ -22023,7 +22050,7 @@ fragment AppGLImmediateMRT2Out appgl_immediate_color_mrt2_fs(
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
 ) {
     return appgl_immediate_mrt2_color(
-        appgl_immediate_finish(in.color, textureState));
+        appgl_immediate_finish(in.color, in.position, textureState));
 }
 
 fragment float4 appgl_immediate_textured_fs(
@@ -22045,7 +22072,7 @@ fragment float4 appgl_immediate_textured_fs(
     }
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
-    return appgl_immediate_finish(color, textureState);
+    return appgl_immediate_finish(color, in.position, textureState);
 }
 
 fragment AppGLImmediateMRT2Out appgl_immediate_textured_mrt2_fs(
@@ -22068,7 +22095,7 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_mrt2_fs(
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
     return appgl_immediate_mrt2_color(
-        appgl_immediate_finish(color, textureState));
+        appgl_immediate_finish(color, in.position, textureState));
 }
 
 fragment float4 appgl_immediate_textured_1d_fs(
@@ -22087,7 +22114,7 @@ fragment float4 appgl_immediate_textured_1d_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    return appgl_immediate_finish(color, textureState);
+    return appgl_immediate_finish(color, in.position, textureState);
 }
 
 fragment AppGLImmediateMRT2Out appgl_immediate_textured_1d_mrt2_fs(
@@ -22107,7 +22134,7 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_1d_mrt2_fs(
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
     return appgl_immediate_mrt2_color(
-        appgl_immediate_finish(color, textureState));
+        appgl_immediate_finish(color, in.position, textureState));
 }
 
 fragment float4 appgl_immediate_textured_3d_fs(
@@ -22128,7 +22155,7 @@ fragment float4 appgl_immediate_textured_3d_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    return appgl_immediate_finish(color, textureState);
+    return appgl_immediate_finish(color, in.position, textureState);
 }
 
 fragment AppGLImmediateMRT2Out appgl_immediate_textured_3d_mrt2_fs(
@@ -22150,7 +22177,7 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_3d_mrt2_fs(
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
     return appgl_immediate_mrt2_color(
-        appgl_immediate_finish(color, textureState));
+        appgl_immediate_finish(color, in.position, textureState));
 }
 
 fragment float4 appgl_immediate_textured_cube_fs(
@@ -22166,7 +22193,7 @@ fragment float4 appgl_immediate_textured_cube_fs(
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
-    return appgl_immediate_finish(color, textureState);
+    return appgl_immediate_finish(color, in.position, textureState);
 }
 
 fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
@@ -22183,7 +22210,7 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
     return appgl_immediate_mrt2_color(
-        appgl_immediate_finish(color, textureState));
+        appgl_immediate_finish(color, in.position, textureState));
 }
 
 // Fragment coverage limited by the sample mask (GL 4.6 section 14.9.3):
@@ -22222,7 +22249,7 @@ fragment AppGLImmediateMaskedOut appgl_immediate_color_masked_fs(
     constant AppGLImmediateTextureState& textureState [[buffer(0)]],
     constant uint& sampleMask [[buffer(1)]]
 ) {
-    return appgl_immediate_masked(appgl_immediate_finish(in.color, textureState), sampleMask);
+    return appgl_immediate_masked(appgl_immediate_finish(in.color, in.position, textureState), sampleMask);
 }
 
 fragment AppGLImmediateMaskedMRT2Out appgl_immediate_color_mrt2_masked_fs(
@@ -22231,7 +22258,7 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_color_mrt2_masked_fs(
     constant uint& sampleMask [[buffer(1)]]
 ) {
     return appgl_immediate_masked_mrt2(sampleMask,
-        appgl_immediate_finish(in.color, textureState));
+        appgl_immediate_finish(in.color, in.position, textureState));
 }
 
 fragment AppGLImmediateMaskedOut appgl_immediate_textured_masked_fs(
@@ -22254,7 +22281,7 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_masked_fs(
     }
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
-    return appgl_immediate_masked(appgl_immediate_finish(color, textureState), sampleMask);
+    return appgl_immediate_masked(appgl_immediate_finish(color, in.position, textureState), sampleMask);
 }
 
 fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_mrt2_masked_fs(
@@ -22278,7 +22305,7 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_mrt2_masked_fs(
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
     return appgl_immediate_masked_mrt2(sampleMask,
-        appgl_immediate_finish(color, textureState));
+        appgl_immediate_finish(color, in.position, textureState));
 }
 
 fragment AppGLImmediateMaskedOut appgl_immediate_textured_1d_masked_fs(
@@ -22298,7 +22325,7 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_1d_masked_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    return appgl_immediate_masked(appgl_immediate_finish(color, textureState), sampleMask);
+    return appgl_immediate_masked(appgl_immediate_finish(color, in.position, textureState), sampleMask);
 }
 
 fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_1d_mrt2_masked_fs(
@@ -22319,7 +22346,7 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_1d_mrt2_masked_fs(
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
     return appgl_immediate_masked_mrt2(sampleMask,
-        appgl_immediate_finish(color, textureState));
+        appgl_immediate_finish(color, in.position, textureState));
 }
 
 fragment AppGLImmediateMaskedOut appgl_immediate_textured_3d_masked_fs(
@@ -22341,7 +22368,7 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_3d_masked_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    return appgl_immediate_masked(appgl_immediate_finish(color, textureState), sampleMask);
+    return appgl_immediate_masked(appgl_immediate_finish(color, in.position, textureState), sampleMask);
 }
 
 fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_3d_mrt2_masked_fs(
@@ -22364,7 +22391,7 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_3d_mrt2_masked_fs(
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
     return appgl_immediate_masked_mrt2(sampleMask,
-        appgl_immediate_finish(color, textureState));
+        appgl_immediate_finish(color, in.position, textureState));
 }
 
 fragment AppGLImmediateMaskedOut appgl_immediate_textured_cube_masked_fs(
@@ -22381,7 +22408,7 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_cube_masked_fs(
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
-    return appgl_immediate_masked(appgl_immediate_finish(color, textureState), sampleMask);
+    return appgl_immediate_masked(appgl_immediate_finish(color, in.position, textureState), sampleMask);
 }
 
 fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_fs(
@@ -22399,7 +22426,7 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
     return appgl_immediate_masked_mrt2(sampleMask,
-        appgl_immediate_finish(color, textureState));
+        appgl_immediate_finish(color, in.position, textureState));
 }
 )MSL";
         NSError* error = nil;
@@ -25698,10 +25725,14 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             std::uint32_t alphaTestFunc;
             float alphaTestRef;
             std::uint32_t clampColor;
+            std::uint32_t stippleEnabled;
+            std::int32_t stippleRowBase;
+            std::uint32_t stipplePad[2];
+            std::uint32_t stipple[32];
         };
         static_assert(sizeof(ImmediateStageState) == 160,
                       "ImmediateStageState must match AppGLImmediateStage");
-        static_assert(sizeof(ImmediateTextureState) == 336,
+        static_assert(sizeof(ImmediateTextureState) == 480,
                       "ImmediateTextureState must match AppGLImmediateTextureState");
         const bool compatAlphaTestState =
             appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
@@ -25847,6 +25878,25 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             static_cast<std::uint32_t>(info.alphaTestFunc);
         textureState.alphaTestRef = info.alphaTestRef;
         textureState.clampColor = info.clampFragmentColor ? 1u : 0u;
+        // Polygon stipple: render target row y holds window y
+        // stippleRowBase - y under the viewport this draw sets (rows run
+        // down from the top while the clip origin is LOWER_LEFT; under
+        // UPPER_LEFT the viewport's rows are mirrored about its centre).
+        if (info.polygonStippleEnabled) {
+            GLint rowBase = static_cast<GLint>(rtHeight) - 1;
+            if (info.clipOrigin == GL_UPPER_LEFT) {
+                const GLint glY = std::max<GLint>(0, info.viewportY);
+                const GLint availH = std::max<GLint>(
+                    0, static_cast<GLint>(rtHeight) - glY);
+                const GLint glH = std::min<GLint>(
+                    static_cast<GLint>(info.viewportHeight), availH);
+                rowBase = 2 * glY + glH - 1;
+            }
+            textureState.stippleEnabled = 1u;
+            textureState.stippleRowBase = rowBase;
+            std::memcpy(textureState.stipple, info.polygonStipple.data(),
+                        sizeof(textureState.stipple));
+        }
         [encoder setFragmentBytes:&textureState
                             length:sizeof(textureState)
                            atIndex:0];

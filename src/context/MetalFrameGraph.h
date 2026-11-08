@@ -1105,6 +1105,12 @@ struct ImmediateDrawInfo {
     // sections 15.2.3 and 18.1.1) is in effect: the final fragment colour
     // is clamped to [0, 1] before the per-fragment operations.
     bool clampFragmentColor = false;
+    // Polygon stipple (GL 4.6 compatibility section 14.6.2): the draw
+    // holds polygons rasterized in FILL mode while POLYGON_STIPPLE is
+    // enabled; polygonStipple is the pattern, row r first, bit x of a row
+    // for column x.
+    bool polygonStippleEnabled = false;
+    std::array<std::uint32_t, 32> polygonStipple{};
     TranslatedDrawInfo::BlendState blend;
     // Blend state per draw buffer when it differs from draw buffer 0's, as
     // in TranslatedDrawInfo; this route draws to attachments 0 and 1.
