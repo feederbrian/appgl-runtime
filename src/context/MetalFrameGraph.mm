@@ -6922,14 +6922,17 @@ static std::string translatedFragmentMslWithLowerLeftPointCoord(
 //     which means that even when per-sample FS fires via (1) the
 //     interpolated input is still the same at every sample in a
 //     pixel — producing 1 unique color per pixel column rather than
-//     `samples` unique. GLSL §4.3.4.1 says when sample shading is
-//     enabled, inputs that don't carry `centroid` or `flat` are
-//     interpolated at the sample location; Metal expresses this
-//     as `sample_perspective` / `sample_no_perspective`. We use
-//     `sample_perspective` (matches the typical GLSL `smooth` /
-//     default perspective-corrected interpolation) and leave
-//     already-qualified varyings (`flat`, `centroid_*`, any prior
-//     `sample_*`) alone.
+//     `samples` unique. GL 4.6 section 14.3.1.1: when the sample
+//     shading fraction is 1.0, a separate set of colors and other
+//     associated data is evaluated for each sample, at the sample
+//     location; Metal expresses this as `sample_perspective` /
+//     `sample_no_perspective`. A bare input gets `sample_perspective`
+//     (the GLSL `smooth` default), and a `centroid_perspective`,
+//     `centroid_no_perspective` or `center_no_perspective` input the
+//     sample form of its perspective: the location of a covered
+//     sample lies inside both the pixel and the primitive, as the
+//     centroid qualifier asks for lower fractions. `flat` and
+//     `sample_*` inputs keep their qualifier.
 //
 // Entry-point shape from SPIRV-Cross on macOS:
 //   struct main0_in { float4 v_color [[user(locn0)]]; };
@@ -6981,10 +6984,11 @@ static std::string rewriteFragmentMSLForPerSample(const std::string& fsMsl)
 
     // Step (2): sample_perspective qualifier on main0_in varyings.
     // Locate the `struct main0_in {` block and rewrite each
-    // `[[user(locnN)]]` inside to `[[user(locnN), sample_perspective]]`.
-    // Leave already-qualified `[[user(locnN), flat]]` /
-    // `[[user(locnN), centroid_*]]` / `[[user(locnN), sample_*]]`
-    // unchanged — only the bare attribute gets the qualifier.
+    // `[[user(locnN)]]` inside to `[[user(locnN), sample_perspective]]`,
+    // a `centroid_perspective` attribute to `sample_perspective` and a
+    // `centroid_no_perspective` or `center_no_perspective` attribute to
+    // `sample_no_perspective`; `flat` and `sample_*` attributes, and any
+    // other qualifier list, stay as they are.
     do {
         const std::size_t structPos = working.find("struct main0_in");
         if (structPos == std::string::npos) break;
@@ -7038,7 +7042,9 @@ static std::string rewriteFragmentMSLForPerSample(const std::string& fsMsl)
                 scan = cursor + 3;
             } else {
                 // Already qualified. Walk to the attribute's closing
-                // `]]` and copy verbatim.
+                // `]]`; the qualifier list between the `)` and the
+                // `]]` is rewritten when it names one centroid or
+                // noperspective sampling and copied verbatim otherwise.
                 std::size_t end = cursor + 1;
                 while (end + 1 < closeBrace &&
                        !(working[end] == ']' && working[end + 1] == ']')) {
@@ -7050,7 +7056,17 @@ static std::string rewriteFragmentMSLForPerSample(const std::string& fsMsl)
                     scan = closeBrace;
                     break;
                 }
-                out.append(working, scan, (end + 2) - scan);
+                std::string qualifiers =
+                    working.substr(cursor + 1, end - (cursor + 1));
+                if (qualifiers == ", centroid_perspective") {
+                    qualifiers = ", sample_perspective";
+                } else if (qualifiers == ", centroid_no_perspective" ||
+                           qualifiers == ", center_no_perspective") {
+                    qualifiers = ", sample_no_perspective";
+                }
+                out.append(working, scan, (cursor + 1) - scan);
+                out.append(qualifiers);
+                out.append("]]");
                 scan = end + 2;
             }
         }
