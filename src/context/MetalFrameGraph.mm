@@ -5646,7 +5646,12 @@ static bool vertexPullDecodeForFormat(MTLVertexFormat format,
 // enum that covers both. We map the common factors and return
 // `MTLBlendFactorZero` (the documented default) for anything we don't
 // recognise.
-static MTLBlendFactor glBlendFactorToMTL(GLenum f) {
+// `secondSource`: the fragment function writes a second colour for colour
+// number 0 (an output with index 1). The four factors of the second source
+// (GL 4.6 core section 17.3.6.3, table 17.2) take Metal's second-source
+// factors then; without such an output the blend result is not defined
+// (section 17.3.6.4) and they keep the zero factor.
+static MTLBlendFactor glBlendFactorToMTL(GLenum f, bool secondSource = false) {
     switch (f) {
         case GL_ZERO:                     return MTLBlendFactorZero;
         case GL_ONE:                      return MTLBlendFactorOne;
@@ -5663,6 +5668,14 @@ static MTLBlendFactor glBlendFactorToMTL(GLenum f) {
         case GL_CONSTANT_ALPHA:           return MTLBlendFactorBlendAlpha;
         case GL_ONE_MINUS_CONSTANT_ALPHA: return MTLBlendFactorOneMinusBlendAlpha;
         case GL_SRC_ALPHA_SATURATE:       return MTLBlendFactorSourceAlphaSaturated;
+        case GL_SRC1_COLOR:
+            return secondSource ? MTLBlendFactorSource1Color : MTLBlendFactorZero;
+        case GL_ONE_MINUS_SRC1_COLOR:
+            return secondSource ? MTLBlendFactorOneMinusSource1Color : MTLBlendFactorZero;
+        case GL_SRC1_ALPHA:
+            return secondSource ? MTLBlendFactorSource1Alpha : MTLBlendFactorZero;
+        case GL_ONE_MINUS_SRC1_ALPHA:
+            return secondSource ? MTLBlendFactorOneMinusSource1Alpha : MTLBlendFactorZero;
         default:                          return MTLBlendFactorZero;
     }
 }
@@ -5716,7 +5729,8 @@ static void configurePipelineColorAttachmentBlend(
     MTLRenderPipelineColorAttachmentDescriptor* colorDesc,
     MTLPixelFormat colorFormat,
     const TranslatedDrawInfo::BlendState& blend,
-    TranslatedDrawInfo::FboColorAlphaMode alphaMode)
+    TranslatedDrawInfo::FboColorAlphaMode alphaMode,
+    bool secondSource = false)
 {
     if (colorDesc == nil) {
         return;
@@ -5729,13 +5743,13 @@ static void configurePipelineColorAttachmentBlend(
          !effective.advancedEquation &&
          !integerColorTarget) ? YES : NO;
     colorDesc.sourceRGBBlendFactor =
-        glBlendFactorToMTL(effective.srcRGB);
+        glBlendFactorToMTL(effective.srcRGB, secondSource);
     colorDesc.destinationRGBBlendFactor =
-        glBlendFactorToMTL(effective.dstRGB);
+        glBlendFactorToMTL(effective.dstRGB, secondSource);
     colorDesc.sourceAlphaBlendFactor =
-        glBlendFactorToMTL(effective.srcAlpha);
+        glBlendFactorToMTL(effective.srcAlpha, secondSource);
     colorDesc.destinationAlphaBlendFactor =
-        glBlendFactorToMTL(effective.dstAlpha);
+        glBlendFactorToMTL(effective.dstAlpha, secondSource);
     colorDesc.rgbBlendOperation = glBlendEqToMTL(effective.equationRGB);
     colorDesc.alphaBlendOperation = glBlendEqToMTL(effective.equationAlpha);
     MTLColorWriteMask writeMask = MTLColorWriteMaskNone;
@@ -6608,6 +6622,28 @@ static std::uint64_t computePipelineCacheKeyPrefix(
             mix(static_cast<std::uint32_t>(slot.dstAlpha));
             mix(static_cast<std::uint32_t>(slot.equationRGB));
             mix(static_cast<std::uint32_t>(slot.equationAlpha));
+        }
+    }
+    // Metal's four second-source factors do not fit the four-bit factor
+    // fields above (they share the low bits of other factors): a draw that
+    // uses one of them keys on the GL factors of draw buffer 0 as well. A
+    // draw without one mixes nothing here and keeps its key.
+    {
+        auto secondSourceFactor = [](GLenum factor) {
+            return factor == GL_SRC1_COLOR ||
+                   factor == GL_ONE_MINUS_SRC1_COLOR ||
+                   factor == GL_SRC1_ALPHA ||
+                   factor == GL_ONE_MINUS_SRC1_ALPHA;
+        };
+        if (secondSourceFactor(keyBlend.srcRGB) ||
+            secondSourceFactor(keyBlend.dstRGB) ||
+            secondSourceFactor(keyBlend.srcAlpha) ||
+            secondSourceFactor(keyBlend.dstAlpha)) {
+            mix(0x44534231u);
+            mix(static_cast<std::uint32_t>(keyBlend.srcRGB));
+            mix(static_cast<std::uint32_t>(keyBlend.dstRGB));
+            mix(static_cast<std::uint32_t>(keyBlend.srcAlpha));
+            mix(static_cast<std::uint32_t>(keyBlend.dstAlpha));
         }
     }
     key |= static_cast<std::uint64_t>(hash & 0x0FFFFFFFu);  // 28 bits (bit 28 = rasterizerDiscard)
@@ -11180,11 +11216,17 @@ struct MetalFrameGraph::Impl {
             // RGB/L/RG slots map DST_ALPHA to 1 and INTENSITY maps it to
             // destination intensity while real-alpha slots keep storage
             // alpha.
+            // Dual-source blending: SPIRV-Cross gives the output with index 1
+            // of colour number 0 the attribute [[color(0), index(1)]].
+            const bool fragmentWritesSecondSource =
+                info.fragmentMSL != nullptr &&
+                info.fragmentMSL->find(", index(1)]]") != std::string::npos;
             configurePipelineColorAttachmentBlend(
                 desc.colorAttachments[0],
                 colorFormat,
                 info.blend,
-                info.fboColorAlphaModes[0]);
+                info.fboColorAlphaModes[0],
+                fragmentWritesSecondSource);
             // GL 4.6 §17.3.3: alpha-to-coverage/alpha-to-one apply when the
             // target is multisample and MULTISAMPLE is enabled. These were
             // never wired; the rows testing them passed only against a
