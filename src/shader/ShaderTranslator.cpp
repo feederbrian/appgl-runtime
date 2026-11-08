@@ -6434,6 +6434,8 @@ bool rewriteMultisampleStorageImageWritesToSidecars(
         std::string name;
         std::uint32_t metalSlot = 0;
         bool arrayed = false;
+        // An array of images (its elements take consecutive slots).
+        bool elementArray = false;
     };
     std::vector<StorageMSVar> variables;
     std::set<std::pair<std::string, std::uint32_t>> seen;
@@ -6508,6 +6510,21 @@ bool rewriteMultisampleStorageImageWritesToSidecars(
                    std::isspace(static_cast<unsigned char>(msl[nameStart]))) {
                 ++nameStart;
             }
+            // An array of images, `array<texture2d_ms<T, A>, N> name`: the
+            // name follows the array's closing bracket.
+            bool elementArray = false;
+            if (nameStart < search && msl[nameStart] == ',') {
+                const std::size_t arrayClose = msl.find('>', nameStart);
+                if (arrayClose != std::string::npos && arrayClose < search) {
+                    nameStart = arrayClose + 1;
+                    while (nameStart < search &&
+                           std::isspace(static_cast<unsigned char>(
+                               msl[nameStart]))) {
+                        ++nameStart;
+                    }
+                    elementArray = true;
+                }
+            }
             std::size_t nameEnd = nameStart;
             while (nameEnd < search && isIdentifierChar(msl[nameEnd])) {
                 ++nameEnd;
@@ -6515,7 +6532,8 @@ bool rewriteMultisampleStorageImageWritesToSidecars(
             if (nameEnd > nameStart) {
                 std::string name = msl.substr(nameStart, nameEnd - nameStart);
                 if (seen.insert({name, metalSlot}).second) {
-                    variables.push_back({std::move(name), metalSlot, arrayed});
+                    variables.push_back(
+                        {std::move(name), metalSlot, arrayed, elementArray});
                 }
             }
 
@@ -6714,21 +6732,67 @@ bool rewriteMultisampleStorageImageWritesToSidecars(
         return keyCoord + "|" + keyLayer;
     };
 
-    for (const auto& var : variables) {
-        const std::string sampleCountElement =
-            "appgl_ms_storage_image_samples[" +
-            std::to_string(var.metalSlot) + "]";
-        const std::string sampleCount =
-            "max(" + sampleCountElement + ", 1u)";
-        const std::string needle = var.name + ".write(";
-        std::unordered_map<std::string, std::uint32_t> implicitSampleByLayer;
-        std::size_t pos = 0;
-        while ((pos = msl.find(needle, pos)) != std::string::npos) {
-            if (pos > 0 && isIdentifierChar(msl[pos - 1])) {
-                pos += needle.size();
+    // The next call of `method` on the image at or after `from`: where the
+    // call begins, its opening parenthesis, the object it is called on and
+    // the element of the per-image sample counts that object reads. For an
+    // array of images the call is `name[index].method(`, and element `index`
+    // takes the slot `first slot + index`, so its own sample count.
+    auto nextCall = [&](const StorageMSVar& var, const std::string& method,
+                        std::size_t from, std::size_t& callBegin,
+                        std::size_t& open, std::string& object,
+                        std::string& countElement) -> bool {
+        if (var.elementArray) {
+            const std::string element = var.name + "[";
+            const std::string call = "." + method + "(";
+            std::size_t at = from;
+            while ((at = msl.find(element, at)) != std::string::npos) {
+                std::size_t bracketClose = std::string::npos;
+                if ((at > 0 && isIdentifierChar(msl[at - 1])) ||
+                    !findMatchingBracket(msl, at + var.name.size(),
+                                         bracketClose) ||
+                    msl.compare(bracketClose + 1u, call.size(), call) != 0) {
+                    at += element.size();
+                    continue;
+                }
+                const std::size_t indexBegin = at + element.size();
+                const std::string index =
+                    msl.substr(indexBegin, bracketClose - indexBegin);
+                callBegin = at;
+                open = bracketClose + call.size();
+                object = msl.substr(at, bracketClose + 1u - at);
+                countElement = "appgl_ms_storage_image_samples[" +
+                    std::to_string(var.metalSlot) + "u + uint(" + index + ")]";
+                return true;
+            }
+            return false;
+        }
+        const std::string needle = var.name + "." + method + "(";
+        std::size_t at = from;
+        while ((at = msl.find(needle, at)) != std::string::npos) {
+            if (at > 0 && isIdentifierChar(msl[at - 1])) {
+                at += needle.size();
                 continue;
             }
-            const std::size_t open = pos + needle.size() - 1u;
+            callBegin = at;
+            open = at + needle.size() - 1u;
+            object = var.name;
+            countElement = "appgl_ms_storage_image_samples[" +
+                std::to_string(var.metalSlot) + "]";
+            return true;
+        }
+        return false;
+    };
+
+    for (const auto& var : variables) {
+        std::string sampleCountElement;
+        std::string object;
+        std::unordered_map<std::string, std::uint32_t> implicitSampleByLayer;
+        std::size_t pos = 0;
+        std::size_t open = 0;
+        while (nextCall(var, "write", pos, pos, open, object,
+                        sampleCountElement)) {
+            const std::string sampleCount =
+                "max(" + sampleCountElement + ", 1u)";
             std::size_t close = std::string::npos;
             if (!findMatchingParen(msl, open, close)) {
                 break;
@@ -6764,7 +6828,7 @@ bool rewriteMultisampleStorageImageWritesToSidecars(
                       " + uint(" + sample + "))"
                 : "(uint(" + sample + ") + (" + sampleCountElement + " * 0u))";
             const std::string replacement =
-                var.name + ".write(" + value + ", " + coord +
+                object + ".write(" + value + ", " + coord +
                 ", " + sidecarSlice + ")";
             msl.replace(pos, close + 1u - pos, replacement);
             pos += replacement.size();
