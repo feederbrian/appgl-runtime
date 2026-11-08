@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sun, 8 Nov 2026 00:31:38 -0800
+Subject: [PATCH 85/85] Accept a structure defined in a structure in a 1.10
+ source
+
+GLSL 1.10 section 4.1.8 supports embedded structure definitions:
+"embedded structures must have a declarator. A name given to an
+embedded struct is scoped at the same level as the struct it is
+embedded in." GLSL 1.20 removed them, and the front end refused a
+nested structure definition at every version.
+
+A desktop source declared at 1.10 that the client compiles at a later
+version under the relaxed Vulkan rules may now define a structure
+inside a structure. A structure defined inside a block stays an
+error, and every other source keeps the refusal.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index a503229..54fdb15 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -6765,7 +6765,13 @@ void TParseContext::nestedBlockCheck(const TSourceLoc& loc, const bool allowedIn
+ 
+ void TParseContext::nestedStructCheck(const TSourceLoc& loc)
+ {
+-    if (structNestingLevel > 0 || blockNestingLevel > 0)
++    // [appgl-local] GLSL 1.10 section 4.1.8 supports embedded structure definitions ("embedded structures
++    // must have a declarator. A name given to an embedded struct is scoped at the same level as the struct it
++    // is embedded in"); GLSL 1.20 removed them. A desktop source declared at 1.10 that the client compiles at
++    // a later version under the relaxed rules may define a structure inside a structure, not inside a block.
++    const bool embeddedStructure = structNestingLevel > 0 && blockNestingLevel == 0 &&
++                                   intermediate.relaxedDeclaredVersion() == 110;
++    if ((structNestingLevel > 0 || blockNestingLevel > 0) && ! embeddedStructure)
+         error(loc, "cannot nest a structure definition inside a structure or block", "", "");
+     ++structNestingLevel;
+ }
+-- 
+2.50.1 (Apple Git-155)
+

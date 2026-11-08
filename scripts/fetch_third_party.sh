@@ -61,7 +61,7 @@ GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="dd59613602ec35c6acc3800806e995e204a28335"
+GLSLANG_FORK_PIN="68c7033d5d881b3d4e6a4ba95551a6e78f173abe"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -171,6 +171,7 @@ GLSLANG_PATCHES=(
     "glslang-0082-Size-control-outputs-at-link-when-a-unit-declares-no.patch"
     "glslang-0083-Keep-the-GLSL-1.10-conversion-rules-for-a-source-dec.patch"
     "glslang-0084-Keep-separate-variable-and-function-names-for-a-1.10.patch"
+    "glslang-0085-Accept-a-structure-defined-in-a-structure-in-a-1.10-.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at
@@ -183,7 +184,7 @@ GLSLANG_EXPECT=(
     "glslang/MachineIndependent/Constant.cpp               942bbf00cbf438c67b50fb7e097a7813f1d7761be3f39a2b92f4e2cb5cbf7991"
     "glslang/MachineIndependent/Initialize.cpp             b0dfc8c8fd4c8404741139ac67aa89cc8d1d2a643d1057958e9b872926385a21"
     "glslang/MachineIndependent/Intermediate.cpp           d191969f9d7b30c513b9f5aa0548a4f53fd00b0b67567b81e1b2b58008092adb"
-    "glslang/MachineIndependent/ParseHelper.cpp            97a94ff7c808f6a95b424f35f6e8c90f0393b3bc0d84c4e0b60be57ea2d93e1b"
+    "glslang/MachineIndependent/ParseHelper.cpp            12a6e7e25d9a8aff3e3644e1ee3b84560160646dd56c91bef3645344fcac641b"
     "glslang/MachineIndependent/ParseHelper.h              bc20ef162450579bfec29ed86b93ac56d55f95214317ba9fd37c1e580689dd84"
     "glslang/MachineIndependent/Scan.cpp                   5306b2e70dd3616f9624f3de054341ff0fcb592862bfa3cf13981d25db208a33"
     "glslang/MachineIndependent/ShaderLang.cpp             90088f8312034978a79149749261623e30fb269371403134951d592c8590a7a4"

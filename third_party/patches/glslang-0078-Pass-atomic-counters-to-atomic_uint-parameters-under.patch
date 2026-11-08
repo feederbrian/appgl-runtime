@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 5 Nov 2026 08:06:34 -0800
-Subject: [PATCH 78/84] Pass atomic counters to atomic_uint parameters under
+Subject: [PATCH 78/85] Pass atomic counters to atomic_uint parameters under
  relaxed rules
 
 Under the relaxed Vulkan rules, which compile OpenGL GLSL, every
