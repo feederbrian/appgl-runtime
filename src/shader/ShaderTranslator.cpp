@@ -6834,6 +6834,37 @@ bool rewriteMultisampleStorageImageWritesToSidecars(
             pos += replacement.size();
             changed = true;
         }
+
+        // A load of the same image reads the companion too: the slice of the
+        // sample, layer * samples + sample when arrayed (the array texture's
+        // read takes a mipmap level where the multisample read took the
+        // sample). The sample count is named in both forms, so a stage that
+        // only loads the image is bound to the companion as well.
+        pos = 0;
+        while (nextCall(var, "read", pos, pos, open, object,
+                        sampleCountElement)) {
+            std::size_t close = std::string::npos;
+            if (!findMatchingParen(msl, open, close)) {
+                break;
+            }
+            const auto args = splitTopLevelCommas(
+                msl.substr(open + 1u, close - open - 1u));
+            if ((!var.arrayed && args.size() != 2u) ||
+                (var.arrayed && args.size() != 3u)) {
+                pos = close + 1u;
+                continue;
+            }
+            const std::string sidecarSlice = var.arrayed
+                ? "(uint(" + args[1] + ") * max(" + sampleCountElement +
+                      ", 1u) + uint(" + args[2] + "))"
+                : "(uint(" + args[1] + ") + (" + sampleCountElement +
+                      " * 0u))";
+            const std::string replacement =
+                object + ".read(" + args[0] + ", " + sidecarSlice + ")";
+            msl.replace(pos, close + 1u - pos, replacement);
+            pos += replacement.size();
+            changed = true;
+        }
     }
 
     return changed;
