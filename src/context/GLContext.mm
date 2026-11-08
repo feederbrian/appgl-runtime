@@ -33779,6 +33779,148 @@ struct GLContext::Impl {
             image.nativeBpp);
     }
 
+    // A multisample renderbuffer or texture takes no upload: a staged colour
+    // write (the CPU staging of a blit) reached only the renderbuffer's CPU
+    // copy, and replaced the texture's Metal storage with a new, unwritten
+    // one, so the draws, resolves and copies that read the Metal image did
+    // not see it (GL 4.6 core section 18.3.1: a blit from a single-sample
+    // source into a multisample one replicates each source pixel in every
+    // destination sample). The written pixels are sent with a draw that gives
+    // every sample of each pixel the pixel's value: the written region when
+    // the Metal image held the rest of the image, the whole CPU copy when the
+    // copy was the image's current contents. The Metal image is then the
+    // image's contents, its rows stored as a draw under the clip origin
+    // stores them, and the CPU copy stops being read. False for an integer
+    // format (the CPU copy holds 8-bit unsigned pixels) and for a format the
+    // frame graph declines; the write then stays where it went before.
+    bool writeMultisampleRenderbufferColorToMetal(
+        GLRenderbufferObject& renderbuffer,
+        GLint x, GLint y, GLsizei width, GLsizei height,
+        bool wholeImage) {
+        if (frameGraph == nullptr || renderbuffer.metalTexture == nullptr ||
+            renderbuffer.width <= 0 || renderbuffer.height <= 0 ||
+            isIntegerInternalFormat(renderbuffer.internalFormat)) {
+            return false;
+        }
+        id<MTLTexture> metalTex =
+            (__bridge id<MTLTexture>)renderbuffer.metalTexture;
+        if (metalTex == nil || metalTex.sampleCount <= 1) {
+            return false;
+        }
+        const std::size_t imageBytes =
+            static_cast<std::size_t>(renderbuffer.width) *
+            static_cast<std::size_t>(renderbuffer.height) * 4u;
+        if (renderbuffer.rgba8.size() < imageBytes) {
+            return false;
+        }
+        const GLint minX = wholeImage ? 0 : std::max<GLint>(x, 0);
+        const GLint minY = wholeImage ? 0 : std::max<GLint>(y, 0);
+        const GLint maxX = wholeImage
+            ? renderbuffer.width
+            : std::min<GLint>(x + width, renderbuffer.width);
+        const GLint maxY = wholeImage
+            ? renderbuffer.height
+            : std::min<GLint>(y + height, renderbuffer.height);
+        if (minX >= maxX || minY >= maxY) {
+            return false;
+        }
+        const GLsizei regionWidth = maxX - minX;
+        const GLsizei regionHeight = maxY - minY;
+        std::vector<std::uint8_t> region(
+            static_cast<std::size_t>(regionWidth) *
+            static_cast<std::size_t>(regionHeight) * 4u);
+        for (GLsizei row = 0; row < regionHeight; ++row) {
+            std::memcpy(region.data() +
+                            static_cast<std::size_t>(row) *
+                            static_cast<std::size_t>(regionWidth) * 4u,
+                        renderbuffer.rgba8.data() +
+                            (static_cast<std::size_t>(minY + row) *
+                             static_cast<std::size_t>(renderbuffer.width) +
+                             static_cast<std::size_t>(minX)) * 4u,
+                        static_cast<std::size_t>(regionWidth) * 4u);
+        }
+        const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
+        if (!frameGraph->writeMultisampleColorRegion(
+                renderbuffer.metalTexture, 0u, minX, minY,
+                regionWidth, regionHeight, region.data(), lowerLeft)) {
+            return false;
+        }
+        invalidateRenderbufferColorShadow(renderbuffer);
+        renderbuffer.framebufferReadbackYFlip = lowerLeft;
+        return true;
+    }
+
+    bool writeMultisampleTextureColorToMetal(
+        GLTextureObject& texture,
+        GLuint textureName,
+        const GLTextureImageLevel* image,
+        GLsizei imageWidth, GLsizei imageHeight, GLsizei layer,
+        GLint x, GLint y, GLsizei width, GLsizei height,
+        bool wholeImage) {
+        if (frameGraph == nullptr || image == nullptr ||
+            texture.metalTexture == nullptr ||
+            (texture.target != GL_TEXTURE_2D_MULTISAMPLE &&
+             texture.target != GL_TEXTURE_2D_MULTISAMPLE_ARRAY) ||
+            imageWidth <= 0 || imageHeight <= 0 || layer < 0 ||
+            isIntegerInternalFormat(image->desc.internalFormat)) {
+            return false;
+        }
+        id<MTLTexture> metalTex =
+            (__bridge id<MTLTexture>)texture.metalTexture;
+        if (metalTex == nil || metalTex.sampleCount <= 1) {
+            return false;
+        }
+        const std::size_t layerBytes =
+            static_cast<std::size_t>(imageWidth) *
+            static_cast<std::size_t>(imageHeight) * 4u;
+        if (image->rgba8.size() <
+            layerBytes * (static_cast<std::size_t>(layer) + 1u)) {
+            return false;
+        }
+        const GLint minX = wholeImage ? 0 : std::max<GLint>(x, 0);
+        const GLint minY = wholeImage ? 0 : std::max<GLint>(y, 0);
+        const GLint maxX = wholeImage
+            ? imageWidth : std::min<GLint>(x + width, imageWidth);
+        const GLint maxY = wholeImage
+            ? imageHeight : std::min<GLint>(y + height, imageHeight);
+        if (minX >= maxX || minY >= maxY) {
+            return false;
+        }
+        const GLsizei regionWidth = maxX - minX;
+        const GLsizei regionHeight = maxY - minY;
+        // The CPU copy stores window row y at row height - 1 - y under the
+        // lower-left clip origin and at row y under the upper-left one (the
+        // write above); the Metal rows follow the same order.
+        const bool lowerLeft = state->clipOrigin() != GL_UPPER_LEFT;
+        std::vector<std::uint8_t> region(
+            static_cast<std::size_t>(regionWidth) *
+            static_cast<std::size_t>(regionHeight) * 4u);
+        for (GLsizei row = 0; row < regionHeight; ++row) {
+            const GLint glY = minY + row;
+            const GLint storageY = lowerLeft ? (imageHeight - 1 - glY) : glY;
+            std::memcpy(region.data() +
+                            static_cast<std::size_t>(row) *
+                            static_cast<std::size_t>(regionWidth) * 4u,
+                        image->rgba8.data() +
+                            ((static_cast<std::size_t>(layer) *
+                                  static_cast<std::size_t>(imageHeight) +
+                              static_cast<std::size_t>(storageY)) *
+                                 static_cast<std::size_t>(imageWidth) +
+                             static_cast<std::size_t>(minX)) * 4u,
+                        static_cast<std::size_t>(regionWidth) * 4u);
+        }
+        prepareLazyFboCanonicalClearForTextureGpuWrite(
+            textureName, "write-color-attachment-pixels-multisample");
+        if (!frameGraph->writeMultisampleColorRegion(
+                texture.metalTexture, static_cast<std::uint32_t>(layer),
+                minX, minY, regionWidth, regionHeight, region.data(),
+                lowerLeft)) {
+            return false;
+        }
+        texture.colorShadowAuthoritative = false;
+        return true;
+    }
+
     bool writeColorAttachmentPixels(const GLFramebufferAttachment& attachment, GLint x, GLint y, GLsizei width, GLsizei height, const std::uint8_t* pixels) {
         std::uint8_t* dest = nullptr;
         GLsizei destWidth = 0;
@@ -33793,6 +33935,7 @@ struct GLContext::Impl {
         bool writableThroughView = false;
         bool writableViewClassRawWrite = false;
         std::size_t writableViewClassBytes = 0;
+        bool cpuCopyWasCurrent = false;
 
         if (attachment.kind == GLFramebufferAttachment::Kind::Texture) {
             const ResolvedTextureAttachment resolved =
@@ -33801,6 +33944,8 @@ struct GLContext::Impl {
             if (!resolved.valid || writableTexture == nullptr) {
                 return false;
             }
+            cpuCopyWasCurrent =
+                writableTexture->colorShadowAuthoritative != 0;
             writableAttachedTexture = resolved.attachedTexture;
             writableThroughView = resolved.throughView;
             writableTextureName = resolved.storageName;
@@ -33900,6 +34045,8 @@ struct GLContext::Impl {
             if (renderbuffer == nullptr || !renderbuffer->storageDefined || !isColorFormat(renderbuffer->internalFormat)) {
                 return false;
             }
+            cpuCopyWasCurrent = renderbuffer->colorShadowAuthoritative ||
+                                renderbuffer->rgba8ShadowClearPending;
             if (renderbuffer->rgba8.empty() &&
                 renderbuffer->metalTexture != nullptr) {
                 id<MTLTexture> metalTex =
@@ -34124,6 +34271,10 @@ struct GLContext::Impl {
                     }
                 }
             }
+            if (writeMultisampleRenderbufferColorToMetal(
+                    *renderbuffer, x, y, width, height, cpuCopyWasCurrent)) {
+                return true;
+            }
             renderbuffer->framebufferReadbackYFlip = false;
             renderbuffer->colorShadowAuthoritative = true;
             clearRenderbufferColorShadowCoverage(*renderbuffer);
@@ -34188,6 +34339,13 @@ struct GLContext::Impl {
         if (writableTexture != nullptr) {
             if (writableImage != nullptr) {
                 clearTextureLazyFboCanonicalClear(*writableImage);
+            }
+            if (!writableThroughView &&
+                writeMultisampleTextureColorToMetal(
+                    *writableTexture, writableTextureName, writableImage,
+                    destWidth, destHeight, destLayer, x, y, width, height,
+                    cpuCopyWasCurrent)) {
+                return true;
             }
             writableTexture->colorShadowAuthoritative = true;
             const bool replaced =

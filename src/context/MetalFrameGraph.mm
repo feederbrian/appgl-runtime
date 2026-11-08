@@ -8028,6 +8028,13 @@ struct MetalFrameGraph::Impl {
             releaseOwnedObjCObject(entry.second);
         }
         depthStencilUploadPSOCache.clear();
+        releaseOwnedObjCObject(multisampleColorRegionWriteLibrary);
+        releaseOwnedObjCObject(multisampleColorRegionWriteVertexFn);
+        releaseOwnedObjCObject(multisampleColorRegionWriteFragmentFn);
+        for (auto& entry : multisampleColorRegionWritePSOCache) {
+            releaseOwnedObjCObject(entry.second);
+        }
+        multisampleColorRegionWritePSOCache.clear();
         releaseOwnedObjCObject(multisampleColorRegionClearLibrary);
         releaseOwnedObjCObject(multisampleColorRegionClearVertexFn);
         releaseOwnedObjCObject(multisampleColorRegionClearFragmentFn);
@@ -23108,6 +23115,232 @@ fragment float4 appgl_ms_color_region_clear_fs(
         return state;
     }
 
+    // A multisample colour image takes no upload. A region of 8-bit RGBA
+    // pixels is written into it with a draw that gives every covered sample
+    // of each pixel the pixel's value (GL 4.6 core section 18.3.1: the value
+    // of a single-sample source is replicated in each destination sample).
+    // rgba8Pixels holds width x height pixels, row 0 the region's bottom
+    // row; flipRows stores window row y at Metal row height - 1 - y,
+    // otherwise at row y. Floating-point and normalized formats only: an
+    // integer format takes no floating-point colour, and an sRGB format
+    // would encode the values on the store.
+    static bool multisampleColorRegionWriteFormat(MTLPixelFormat format) {
+        switch (format) {
+            case MTLPixelFormatR8Unorm:
+            case MTLPixelFormatRG8Unorm:
+            case MTLPixelFormatRGBA8Unorm:
+            case MTLPixelFormatBGRA8Unorm:
+            case MTLPixelFormatR16Unorm:
+            case MTLPixelFormatRG16Unorm:
+            case MTLPixelFormatRGBA16Unorm:
+            case MTLPixelFormatR16Float:
+            case MTLPixelFormatRG16Float:
+            case MTLPixelFormatRGBA16Float:
+            case MTLPixelFormatR32Float:
+            case MTLPixelFormatRG32Float:
+            case MTLPixelFormatRGBA32Float:
+            case MTLPixelFormatRGB10A2Unorm:
+            case MTLPixelFormatRG11B10Float:
+                return true;
+            default:
+                return false;
+        }
+    }
+
+    bool ensureMultisampleColorRegionWriteLibrary() {
+        if (multisampleColorRegionWriteLibrary != nil) {
+            return true;
+        }
+        NSString* source = @R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+
+struct AppGLColorRegionParams {
+    uint originX;
+    uint originY;
+    uint width;
+    uint height;
+    uint flipRows;
+};
+
+struct AppGLColorRegionVSOut {
+    float4 position [[position]];
+};
+
+vertex AppGLColorRegionVSOut appgl_color_region_vs(uint vertexID [[vertex_id]]) {
+    constexpr float2 positions[3] = {
+        float2(-1.0, -1.0),
+        float2( 3.0, -1.0),
+        float2(-1.0,  3.0)
+    };
+    AppGLColorRegionVSOut out;
+    out.position = float4(positions[vertexID], 0.0, 1.0);
+    return out;
+}
+
+// One pixel of the region's 8-bit RGBA values (row 0 the region's bottom
+// row) as the fragment's colour; every covered sample takes it.
+fragment float4 appgl_color_region_fs(
+    AppGLColorRegionVSOut in [[stage_in]],
+    device const uchar4* pixels [[buffer(0)]],
+    constant AppGLColorRegionParams& p [[buffer(1)]])
+{
+    const uint px = uint(in.position.x);
+    const uint py = uint(in.position.y);
+    const uint localX = px - p.originX;
+    const uint localY = py - p.originY;
+    if (localX >= p.width || localY >= p.height) {
+        discard_fragment();
+    }
+    const uint row = p.flipRows != 0u ? (p.height - 1u - localY) : localY;
+    return float4(pixels[row * p.width + localX]) / 255.0f;
+}
+)MSL";
+        NSError* error = nil;
+        multisampleColorRegionWriteLibrary =
+            [device newLibraryWithSource:source options:nil error:&error];
+        if (multisampleColorRegionWriteLibrary == nil) {
+            NSLog(@"[AppGL] MS colour region write library build failed: %@",
+                  error);
+            return false;
+        }
+        multisampleColorRegionWriteVertexFn =
+            [multisampleColorRegionWriteLibrary
+                newFunctionWithName:@"appgl_color_region_vs"];
+        multisampleColorRegionWriteFragmentFn =
+            [multisampleColorRegionWriteLibrary
+                newFunctionWithName:@"appgl_color_region_fs"];
+        return multisampleColorRegionWriteVertexFn != nil &&
+               multisampleColorRegionWriteFragmentFn != nil;
+    }
+
+    bool writeMultisampleColorRegion(void* texVoid,
+                                     std::uint32_t slice,
+                                     GLint x, GLint y,
+                                     GLsizei width, GLsizei height,
+                                     const std::uint8_t* rgba8Pixels,
+                                     bool flipRows) {
+        if (texVoid == nullptr || rgba8Pixels == nullptr ||
+            device == nil || commandQueue == nil ||
+            width <= 0 || height <= 0 || x < 0 || y < 0) {
+            return false;
+        }
+        id<MTLTexture> tex = (__bridge id<MTLTexture>)texVoid;
+        if (tex == nil || tex.sampleCount <= 1 ||
+            !multisampleColorRegionWriteFormat(tex.pixelFormat) ||
+            x + width > static_cast<GLint>(tex.width) ||
+            y + height > static_cast<GLint>(tex.height)) {
+            return false;
+        }
+        const bool arrayed =
+            tex.textureType == MTLTextureType2DMultisampleArray;
+        if (slice >= (arrayed ? tex.arrayLength : 1u)) {
+            return false;
+        }
+        if (!ensureMultisampleColorRegionWriteLibrary()) {
+            return false;
+        }
+        const std::uint64_t key =
+            static_cast<std::uint64_t>(tex.pixelFormat) |
+            (static_cast<std::uint64_t>(tex.sampleCount) << 32);
+        id<MTLRenderPipelineState> pso = nil;
+        auto it = multisampleColorRegionWritePSOCache.find(key);
+        if (it != multisampleColorRegionWritePSOCache.end()) {
+            pso = it->second;
+        } else {
+            MTLRenderPipelineDescriptor* desc =
+                [[MTLRenderPipelineDescriptor alloc] init];
+            ScopedOwnedObjCObject descRelease(desc);
+            desc.vertexFunction = multisampleColorRegionWriteVertexFn;
+            desc.fragmentFunction = multisampleColorRegionWriteFragmentFn;
+            desc.rasterSampleCount = tex.sampleCount;
+            desc.colorAttachments[0].pixelFormat = tex.pixelFormat;
+            NSError* error = nil;
+            pso = [device newRenderPipelineStateWithDescriptor:desc
+                                                         error:&error];
+            if (pso == nil) {
+                NSLog(@"[AppGL] MS colour region write PSO build failed: %@",
+                      error);
+                return false;
+            }
+            multisampleColorRegionWritePSOCache[key] = pso;
+        }
+        id<MTLBuffer> pixelBuffer =
+            [device newBufferWithBytes:rgba8Pixels
+                                length:static_cast<NSUInteger>(width) *
+                                       static_cast<NSUInteger>(height) * 4u
+                               options:MTLResourceStorageModeShared];
+        if (pixelBuffer == nil) {
+            return false;
+        }
+        ScopedOwnedObjCObject pixelBufferRelease(pixelBuffer);
+        struct ColorRegionParams {
+            std::uint32_t originX;
+            std::uint32_t originY;
+            std::uint32_t width;
+            std::uint32_t height;
+            std::uint32_t flipRows;
+        };
+        const NSUInteger metalY = flipRows
+            ? tex.height - static_cast<NSUInteger>(y + height)
+            : static_cast<NSUInteger>(y);
+        const ColorRegionParams params = {
+            static_cast<std::uint32_t>(x),
+            static_cast<std::uint32_t>(metalY),
+            static_cast<std::uint32_t>(width),
+            static_cast<std::uint32_t>(height),
+            flipRows ? 1u : 0u
+        };
+
+        materializePendingFboClearsForTexture(texVoid);
+        flushForReadback();
+        auto lease = makeCommandBufferDrainingAutorelease(
+            AppGLCommandReason::RenderbufferMirror);
+        id<MTLCommandBuffer> cmd = lease.get();
+        if (cmd == nil) {
+            return false;
+        }
+        attachErrorHandler(cmd, @"msColorRegionWrite");
+
+        MTLRenderPassDescriptor* pass = getReusablePassDescriptor();
+        pass.colorAttachments[0].texture = tex;
+        pass.colorAttachments[0].level = 0;
+        pass.colorAttachments[0].slice = slice;
+        pass.colorAttachments[0].loadAction = MTLLoadActionLoad;
+        pass.colorAttachments[0].storeAction = MTLStoreActionStore;
+
+        id<MTLRenderCommandEncoder> enc =
+            [cmd renderCommandEncoderWithDescriptor:pass];
+        if (enc == nil) {
+            return false;
+        }
+        [enc setRenderPipelineState:pso];
+        [enc setViewport:(MTLViewport){
+            0.0, 0.0,
+            static_cast<double>(tex.width),
+            static_cast<double>(tex.height),
+            0.0, 1.0
+        }];
+        [enc setScissorRect:(MTLScissorRect){
+            static_cast<NSUInteger>(x),
+            metalY,
+            static_cast<NSUInteger>(width),
+            static_cast<NSUInteger>(height)
+        }];
+        [enc setFragmentBuffer:pixelBuffer offset:0 atIndex:0];
+        [enc setFragmentBytes:&params length:sizeof(params) atIndex:1];
+        [enc setCullMode:MTLCullModeNone];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle
+                vertexStart:0
+                vertexCount:3];
+        [enc endEncoding];
+
+        const bool completed =
+            lease.commitAndWait(AppGLCommandReason::RenderbufferMirror);
+        resetCachedEncoderState();
+        return completed;
+    }
+
     bool clearMultisampleTextureColorRegion(void* texVoid,
                                             std::uint32_t level,
                                             std::uint32_t slice,
@@ -33253,6 +33486,11 @@ private:
         msaaDepthCopyPSOCache;
     std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
         msaaDsShaderBlitPSOCache;
+    id<MTLLibrary> multisampleColorRegionWriteLibrary = nil;
+    id<MTLFunction> multisampleColorRegionWriteVertexFn = nil;
+    id<MTLFunction> multisampleColorRegionWriteFragmentFn = nil;
+    std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
+        multisampleColorRegionWritePSOCache;
     id<MTLLibrary> multisampleColorRegionClearLibrary = nil;
     id<MTLFunction> multisampleColorRegionClearVertexFn = nil;
     id<MTLFunction> multisampleColorRegionClearFragmentFn = nil;
@@ -37722,6 +37960,19 @@ bool MetalFrameGraph::writeDefaultDepthStencilRegion(
 
 void* MetalFrameGraph::defaultDepthStencilTextureForReadback() {
     return (__bridge void*)impl_->defaultDepthStencilTextureForReadback();
+}
+
+bool MetalFrameGraph::writeMultisampleColorRegion(
+    void* tex,
+    std::uint32_t slice,
+    GLint x,
+    GLint y,
+    GLsizei width,
+    GLsizei height,
+    const std::uint8_t* rgba8Pixels,
+    bool flipRows) {
+    return impl_->writeMultisampleColorRegion(
+        tex, slice, x, y, width, height, rgba8Pixels, flipRows);
 }
 
 bool MetalFrameGraph::writeDefaultColorRegion(

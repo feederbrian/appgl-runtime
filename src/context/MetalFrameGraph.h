@@ -1714,6 +1714,17 @@ public:
     // framebuffer has no such target. The frame graph keeps ownership; a
     // reader copies what it needs before the next draw.
     void* defaultDepthStencilTextureForReadback();
+    // Writes width x height 8-bit RGBA pixels (row 0 the region's bottom row)
+    // into a region of a multisample colour image of a floating-point or
+    // normalized format, every covered sample of each pixel taking the
+    // pixel's value; flipRows stores window row y at Metal row
+    // height - 1 - y.
+    bool writeMultisampleColorRegion(void* tex,
+                                     std::uint32_t slice,
+                                     GLint x, GLint y,
+                                     GLsizei width, GLsizei height,
+                                     const std::uint8_t* rgba8Pixels,
+                                     bool flipRows);
     bool writeDefaultColorRegion(GLint x, GLint y,
                                  GLsizei width, GLsizei height,
                                  const std::uint8_t* rgbaPixels,
