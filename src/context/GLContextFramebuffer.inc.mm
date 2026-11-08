@@ -612,18 +612,13 @@ bool GLContext::framebufferTexture(
             return false;
         }
     }
-    if (attachment == GL_DEPTH_ATTACHMENT && !isDepthFormat(textureObject->desc.internalFormat)) {
-        pushError(GL_INVALID_OPERATION);
-        return false;
-    }
-    if (attachment == GL_STENCIL_ATTACHMENT && !isStencilFormat(textureObject->desc.internalFormat)) {
-        pushError(GL_INVALID_OPERATION);
-        return false;
-    }
-    if (isColorAttachment(attachment) && !isColorFormat(textureObject->desc.internalFormat)) {
-        pushError(GL_INVALID_OPERATION);
-        return false;
-    }
+    // An image whose format does not fit the attachment point is attached
+    // without an error. GL 4.6 core section 9.2.8 lists no error for the
+    // format of the image; section 9.4.1 makes the attachment incomplete
+    // instead (a colour attachment needs a colour-renderable format, the
+    // depth and stencil attachments a depth- or stencil-renderable one),
+    // and CheckFramebufferStatus reports it. The draw targets leave such an
+    // image unbound (resolveFBOColorTarget).
 
     GLFramebufferAttachment stored;
     stored.kind = GLFramebufferAttachment::Kind::Texture;
@@ -815,18 +810,9 @@ bool GLContext::framebufferRenderbuffer(GLenum target, GLenum attachment, GLenum
         pushError(GL_INVALID_OPERATION);
         return false;
     }
-    if (attachment == GL_DEPTH_ATTACHMENT && renderbufferObject->storageDefined && !isDepthFormat(renderbufferObject->internalFormat)) {
-        pushError(GL_INVALID_OPERATION);
-        return false;
-    }
-    if (attachment == GL_STENCIL_ATTACHMENT && renderbufferObject->storageDefined && !isStencilFormat(renderbufferObject->internalFormat)) {
-        pushError(GL_INVALID_OPERATION);
-        return false;
-    }
-    if (isColorAttachment(attachment) && renderbufferObject->storageDefined && !isColorFormat(renderbufferObject->internalFormat)) {
-        pushError(GL_INVALID_OPERATION);
-        return false;
-    }
+    // As for a texture image: GL 4.6 core section 9.2.7 lists no error for
+    // the format of the renderbuffer, and section 9.4.1 makes an image
+    // whose format does not fit the attachment point incomplete.
 
     GLFramebufferAttachment stored;
     stored.kind = GLFramebufferAttachment::Kind::Renderbuffer;

@@ -28059,6 +28059,13 @@ struct GLContext::Impl {
         const GLFramebufferAttachment* stencilAtt =
             framebufferAttachment(*fbo, GL_STENCIL_ATTACHMENT);
         if (stencilAtt == nullptr) return nullptr;
+        {
+            const GLenum stencilFormat =
+                framebufferAttachmentImageFormat(*stencilAtt);
+            if (stencilFormat != 0 && !isStencilFormat(stencilFormat)) {
+                return nullptr;
+            }
+        }
         const GLFramebufferAttachment* depthAtt =
             framebufferAttachment(*fbo, GL_DEPTH_ATTACHMENT);
         if (depthAtt == nullptr) return nullptr;
@@ -28100,6 +28107,41 @@ struct GLContext::Impl {
             return tex->metalTexture;
         }
         return nullptr;
+    }
+
+    // The internal format of the image an attachment names, the format
+    // the framebuffer completeness rules read (0 when there is no image).
+    // An image whose format does not fit its attachment point leaves the
+    // framebuffer incomplete (GL 4.6 core section 9.4.1); the draw targets
+    // below never bind it, so no colour pass is given a depth or stencil
+    // texture and no depth or stencil pass a colour one.
+    GLenum framebufferAttachmentImageFormat(
+        const GLFramebufferAttachment& attachment) const {
+        if (objects == nullptr) {
+            return 0;
+        }
+        if (attachment.kind == GLFramebufferAttachment::Kind::Texture) {
+            const GLTextureObject* texture =
+                objects->textures().get(attachment.object);
+            if (texture == nullptr) {
+                return 0;
+            }
+            if (texture->desc.internalFormat != 0) {
+                return texture->desc.internalFormat;
+            }
+            const auto level = texture->levels.find(attachment.level);
+            return (level != texture->levels.end() && level->second.defined)
+                ? level->second.desc.internalFormat
+                : 0;
+        }
+        if (attachment.kind == GLFramebufferAttachment::Kind::Renderbuffer) {
+            const GLRenderbufferObject* renderbuffer =
+                objects->renderbuffers().get(attachment.object);
+            return (renderbuffer != nullptr && renderbuffer->storageDefined)
+                ? renderbuffer->internalFormat
+                : 0;
+        }
+        return 0;
     }
 
     void* resolveFBOColorTarget(GLsizei& outWidth, GLsizei& outHeight,
@@ -28167,6 +28209,7 @@ struct GLContext::Impl {
             if (buf == GL_NONE) continue;
             const GLFramebufferAttachment* att = framebufferAttachment(*fbo, buf);
             if (att == nullptr) continue;
+            if (!isColorFormat(framebufferAttachmentImageFormat(*att))) continue;
             void* tex = nullptr;
             GLsizei w = 0, h = 0;
             bool hasSize = false;
@@ -28354,6 +28397,16 @@ struct GLContext::Impl {
         auto tryResolveDepthStencil = [&](GLenum point) -> void* {
             const GLFramebufferAttachment* att = framebufferAttachment(*fbo, point);
             if (att == nullptr) return nullptr;
+            {
+                const GLenum format = framebufferAttachmentImageFormat(*att);
+                const bool fits =
+                    format == 0 ||
+                    (point == GL_DEPTH_ATTACHMENT && isDepthFormat(format)) ||
+                    (point == GL_STENCIL_ATTACHMENT && isStencilFormat(format)) ||
+                    (point == GL_DEPTH_STENCIL_ATTACHMENT &&
+                     (isDepthFormat(format) || isStencilFormat(format)));
+                if (!fits) return nullptr;
+            }
             if (att->kind == GLFramebufferAttachment::Kind::Renderbuffer) {
                 const GLRenderbufferObject* rb = objects->renderbuffers().get(att->object);
                 if (rb == nullptr || rb->metalTexture == nullptr) return nullptr;
