@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 7 Nov 2026 20:39:37 -0800
+Subject: [PATCH 79/79] MSL: pass the sample of a multisample image store
+
+A store to a multisample storage image names the sample it writes in
+the Sample image operand of OpImageWrite. Metal has no store to a
+multisample texture, so a consumer that keeps such an image in a
+two-dimensional array texture with a slice per sample addresses the
+slice from that sample. The store path outside the compute kernels'
+own multisample path read the Bias and Lod operands only and dropped
+the sample: the consumer could not tell the samples of a texel apart.
+
+For a multisample image the store now reads the image operands up to
+Sample and passes the sample as the last argument of the store, after
+the coordinate and the array layer, in the form the load already
+has. Compute kernels keep their own path, whose stores carry the
+slice; stores to other images are unchanged. This applies to every
+client.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index b0cb9e21..50437819 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -14671,6 +14671,25 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 		}
+ 		else
+ 		{
++			// [appgl-local] A store to a multisample image names its sample in the Sample image
++			// operand (after Grad, ConstOffset, Offset and ConstOffsets in operand order). Metal has
++			// no store to a multisample texture: the runtime keeps such an image in a two-dimensional
++			// array texture with a slice per sample (a slice per layer and sample when arrayed) and
++			// addresses the slice from the sample. So the sample is passed on as the last argument
++			// of the store, as it is for a load (to_function_args); without it every sample of a
++			// texel would be stored to one slice.
++			if (img_type.image.ms)
++			{
++				uint32_t sample = 0;
++				uint32_t ignored = 0;
++				test(ignored, ImageOperandsGradMask);
++				test(ignored, ImageOperandsGradMask);
++				test(ignored, ImageOperandsConstOffsetMask);
++				test(ignored, ImageOperandsOffsetMask);
++				test(ignored, ImageOperandsConstOffsetsMask);
++				test(sample, ImageOperandsSampleMask);
++				args.sample = sample;
++			}
+ 			expr += join(to_expression(img_id), ".write(",
+ 			             remap_swizzle(store_type, texel_type.vecsize, to_expression(texel_id)), ", ",
+ 			             CompilerMSL::to_function_args(args, &forward), ")");
+-- 
+2.50.1 (Apple Git-155)
+

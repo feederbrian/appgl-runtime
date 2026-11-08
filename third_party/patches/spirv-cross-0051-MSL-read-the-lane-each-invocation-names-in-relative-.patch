@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 1 Oct 2026 19:08:52 -0700
-Subject: [PATCH 51/78] MSL: read the lane each invocation names in relative
+Subject: [PATCH 51/79] MSL: read the lane each invocation names in relative
  shuffles
 
 OpGroupNonUniformShuffleXor, ShuffleUp and ShuffleDown take a mask or
