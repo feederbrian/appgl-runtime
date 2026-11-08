@@ -6229,6 +6229,10 @@ void GLContext::beginImmediate(GLenum mode) {
         case GL_LINE_STRIP:
         case GL_LINE_LOOP:
         case GL_POINTS:
+        // GL 4.6 compatibility section 10.7: the mode is one of the primitive
+        // types of section 10.1, separate patches (10.1.15) among them; End
+        // sends a patch to the tessellation stages (endImmediate).
+        case GL_PATCHES:
             break;
         default:
             if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
@@ -6613,6 +6617,81 @@ void GLContext::endImmediate() {
             pushError(GL_INVALID_OPERATION, "glEnd",
                       "immediate-mode color draw cannot target integer color attachment");
         }
+        return;
+    }
+
+    // GL 4.6 compatibility section 10.7: the vertices between Begin and End
+    // are transferred as a drawing command transfers them, and a patch
+    // (section 10.1.15) goes to the tessellation stages, which only the
+    // drawing-command route holds. The client vertex, colour, secondary colour
+    // and texture coordinate 0 arrays point at a copy of the vertices for
+    // that one draw and are restored after it; a list being compiled has
+    // recorded the Begin / End already and does not record the draw again.
+    if (mode == GL_PATCHES) {
+        const GLuint patchProgramName = impl_->state->currentProgram();
+        const GLProgramObject* patchProgram = patchProgramName != 0
+            ? impl_->objects->programs().get(patchProgramName)
+            : nullptr;
+        const GLuint patchPipelineName = impl_->state->currentProgramPipeline();
+        const GLProgramPipelineObject* patchPipeline =
+            (patchProgramName == 0 && patchPipelineName != 0)
+                ? impl_->objects->programPipelines().get(patchPipelineName)
+                : nullptr;
+        const bool evaluationShaderActive =
+            (patchProgram != nullptr && patchProgram->hasExecutable() &&
+             patchProgram->hasTessellation) ||
+            (patchPipeline != nullptr && patchPipeline->tessEvalProgram != 0);
+        struct PatchVertex {
+            float position[4];
+            float color[4];
+            float texcoord[4];
+            float secondaryColor[4];
+        };
+        std::vector<PatchVertex> patchVertices(captured.size());
+        for (std::size_t i = 0; i < captured.size(); ++i) {
+            std::memcpy(patchVertices[i].position, captured[i].position,
+                        sizeof(patchVertices[i].position));
+            std::memcpy(patchVertices[i].color, captured[i].color,
+                        sizeof(patchVertices[i].color));
+            std::memcpy(patchVertices[i].texcoord, captured[i].texcoord,
+                        sizeof(patchVertices[i].texcoord));
+            std::memcpy(patchVertices[i].secondaryColor,
+                        impl_->fixedFunctionCurrentSecondaryColor,
+                        sizeof(patchVertices[i].secondaryColor));
+        }
+        impl_->immediate.vertices.clear();
+        impl_->immediate.materialSnapshots.clear();
+        impl_->immediate.captureGenericAttribSnapshots = false;
+        impl_->immediate.genericAttribSnapshots.clear();
+        impl_->immediate.normalSnapshots.clear();
+        impl_->immediate.edgeFlags.clear();
+        if (!evaluationShaderActive) {
+            pushError(GL_INVALID_OPERATION, "glEnd",
+                      "GL_PATCHES needs an active tessellation evaluation shader");
+            return;
+        }
+        const auto savedVertexArray = impl_->legacyVertexArray;
+        const auto savedColorArray = impl_->legacyColorArray;
+        const auto savedSecondaryColorArray = impl_->legacySecondaryColorArray;
+        const auto savedTexCoordArray0 = impl_->legacyTexCoordArrays[0];
+        const bool savedCompiling = impl_->displayLists.compiling;
+        const GLsizei patchStride = static_cast<GLsizei>(sizeof(PatchVertex));
+        impl_->legacyVertexArray = {true, 4, GL_FLOAT, patchStride,
+                                    patchVertices.front().position, 0};
+        impl_->legacyColorArray = {true, 4, GL_FLOAT, patchStride,
+                                   patchVertices.front().color, 0};
+        impl_->legacySecondaryColorArray = {true, 3, GL_FLOAT, patchStride,
+                                            patchVertices.front().secondaryColor, 0};
+        impl_->legacyTexCoordArrays[0] = {true, 4, GL_FLOAT, patchStride,
+                                          patchVertices.front().texcoord, 0};
+        impl_->displayLists.compiling = false;
+        (void)drawArrays(GL_PATCHES, 0,
+                         static_cast<GLsizei>(patchVertices.size()), 0);
+        impl_->displayLists.compiling = savedCompiling;
+        impl_->legacyVertexArray = savedVertexArray;
+        impl_->legacyColorArray = savedColorArray;
+        impl_->legacySecondaryColorArray = savedSecondaryColorArray;
+        impl_->legacyTexCoordArrays[0] = savedTexCoordArray0;
         return;
     }
 
