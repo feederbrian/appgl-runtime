@@ -30699,6 +30699,41 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         [enc setRenderPipelineState:renderPSO];
         bindVertexTextures(enc, info.tessEvalTextures);
         bindFragmentTextures(enc, info.fragmentTextures);
+        // A function that queries a buffer texture's size reads it from the
+        // sizes sidecar the translator declares at the graphics slot when the
+        // slot is free (ShaderTranslator.cpp injectTextureBufferSizeSidecar);
+        // bind it as the translated draw does. On the per-patch path the
+        // evaluation function's per-control-point buffer holds that slot and
+        // its text declares no sidecar there.
+        {
+            const std::string kSizesAtGraphicsSlot =
+                "_appgl_TextureBufferSizes [[buffer(" +
+                std::to_string(kAppGLGraphicsTextureBufferSizesBufferSlot) + ")]]";
+            auto declaresSizes = [&](const std::string* msl) {
+                return msl != nullptr &&
+                       msl->find(kSizesAtGraphicsSlot) != std::string::npos;
+            };
+            if (declaresSizes(info.tessEvalMSL)) {
+                std::vector<std::uint32_t> sizes;
+                buildTextureBufferLogicalSizes(info.tessEvalTextures, sizes);
+                if (!sizes.empty()) {
+                    [enc setVertexBytes:sizes.data()
+                                 length:static_cast<NSUInteger>(
+                                            sizes.size() * sizeof(sizes[0]))
+                                atIndex:kAppGLGraphicsTextureBufferSizesBufferSlot];
+                }
+            }
+            if (declaresSizes(info.fragmentMSL)) {
+                std::vector<std::uint32_t> sizes;
+                buildTextureBufferLogicalSizes(info.fragmentTextures, sizes);
+                if (!sizes.empty()) {
+                    [enc setFragmentBytes:sizes.data()
+                                   length:static_cast<NSUInteger>(
+                                              sizes.size() * sizeof(sizes[0]))
+                                  atIndex:kAppGLGraphicsTextureBufferSizesBufferSlot];
+                }
+            }
+        }
         if (info.tessEvalRenderUniformData != nullptr &&
             info.tessEvalRenderUniformSize > 0) {
             setVertexBytesOrCopy(enc, currentCommandBufferLease,
