@@ -1003,6 +1003,9 @@ struct ImmediateDrawInfo {
     GLfloat textureAlphaScale = 1.0f;
     GLint textureWrapS = GL_REPEAT;
     GLint textureWrapT = GL_REPEAT;
+    // Wrap mode R of slot 0's texture: the border rules of a
+    // three-dimensional lookup test the r coordinate with it.
+    GLint textureWrapR = GL_REPEAT;
     GLint textureMinFilter = GL_NEAREST_MIPMAP_LINEAR;
     GLint textureMagFilter = GL_LINEAR;
     std::array<GLfloat, 4> textureBorderColor = {0.0f, 0.0f, 0.0f, 0.0f};
@@ -1029,6 +1032,7 @@ struct ImmediateDrawInfo {
     GLfloat textureAlphaScale1 = 1.0f;
     GLint textureWrapS1 = GL_REPEAT;
     GLint textureWrapT1 = GL_REPEAT;
+    GLint textureWrapR1 = GL_REPEAT;
     GLint textureMinFilter1 = GL_NEAREST_MIPMAP_LINEAR;
     GLint textureMagFilter1 = GL_LINEAR;
     std::array<GLfloat, 4> textureBorderColor1 = {0.0f, 0.0f, 0.0f, 0.0f};

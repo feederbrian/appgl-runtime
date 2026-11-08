@@ -21347,6 +21347,14 @@ struct AppGLImmediateStage {
     uint operandAlpha0;
     uint operandAlpha1;
     uint operandAlpha2;
+    // Wrap mode R: the border rules of a three-dimensional lookup test
+    // the r coordinate with it.
+    uint wrapR;
+    // Unused words that keep the structure a whole number of 16-byte
+    // blocks.
+    uint stagePad0;
+    uint stagePad1;
+    uint stagePad2;
 };
 
 struct AppGLImmediateTextureState {
@@ -21776,6 +21784,50 @@ static float4 appgl_immediate_apply_border(float4 sample,
     return mix(sample, stage.borderColor, borderFactor);
 }
 
+// The border rules of a three-dimensional lookup (GL 4.6 compatibility
+// section 8.14.2, table 8.28), as appgl_immediate_apply_border's with the
+// r coordinate tested against wrap mode R as well: CLAMP_TO_BORDER on an
+// axis whose coordinate leaves [0, 1] gives the border colour, and under
+// LINEAR filtering GL_CLAMP takes the border into the footprint of each
+// such axis, the texel's weight halving with each one.
+static float4 appgl_immediate_apply_border_3d(float4 sample,
+                                              float3 coord,
+                                              AppGLImmediateStage stage) {
+    constexpr uint kWrapClamp = 0x2900u;
+    constexpr uint kWrapClampToBorder = 0x812Du;
+    constexpr uint kFilterLinear = 0x2601u;
+    const bool outS = appgl_immediate_coord_oob(coord.x);
+    const bool outT = appgl_immediate_coord_oob(coord.y);
+    const bool outR = appgl_immediate_coord_oob(coord.z);
+    if ((stage.wrapS == kWrapClampToBorder && outS) ||
+        (stage.wrapT == kWrapClampToBorder && outT) ||
+        (stage.wrapR == kWrapClampToBorder && outR)) {
+        return stage.borderColor;
+    }
+    const bool linear =
+        stage.minFilter == kFilterLinear ||
+        stage.magFilter == kFilterLinear;
+    if (!linear) {
+        return sample;
+    }
+    uint clampAxes = 0u;
+    if (stage.wrapS == kWrapClamp && outS) {
+        clampAxes += 1u;
+    }
+    if (stage.wrapT == kWrapClamp && outT) {
+        clampAxes += 1u;
+    }
+    if (stage.wrapR == kWrapClamp && outR) {
+        clampAxes += 1u;
+    }
+    if (clampAxes == 0u) {
+        return sample;
+    }
+    const float borderFactor = clampAxes == 1u ? 0.5f
+        : (clampAxes == 2u ? 0.75f : 0.875f);
+    return mix(sample, stage.borderColor, borderFactor);
+}
+
 static float4 appgl_immediate_sample_2d_texture(
     float4 texcoord,
     texture2d<float> tex,
@@ -21971,10 +22023,9 @@ fragment float4 appgl_immediate_textured_3d_fs(
     if (stage0.sampleYFlip != 0u) {
         coord.y = 1.0f - coord.y;
     }
-    const float4 sample = appgl_immediate_apply_border(
+    const float4 sample = appgl_immediate_apply_border_3d(
         tex.sample(samp, coord, bias(stage0.lodBias)),
-        coord.xy,
-        true,
+        coord,
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
@@ -21993,10 +22044,9 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_3d_mrt2_fs(
     if (stage0.sampleYFlip != 0u) {
         coord.y = 1.0f - coord.y;
     }
-    const float4 sample = appgl_immediate_apply_border(
+    const float4 sample = appgl_immediate_apply_border_3d(
         tex.sample(samp, coord, bias(stage0.lodBias)),
-        coord.xy,
-        true,
+        coord,
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
@@ -22186,10 +22236,9 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_3d_masked_fs(
     if (stage0.sampleYFlip != 0u) {
         coord.y = 1.0f - coord.y;
     }
-    const float4 sample = appgl_immediate_apply_border(
+    const float4 sample = appgl_immediate_apply_border_3d(
         tex.sample(samp, coord, bias(stage0.lodBias)),
-        coord.xy,
-        true,
+        coord,
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
@@ -22209,10 +22258,9 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_3d_mrt2_masked_fs(
     if (stage0.sampleYFlip != 0u) {
         coord.y = 1.0f - coord.y;
     }
-    const float4 sample = appgl_immediate_apply_border(
+    const float4 sample = appgl_immediate_apply_border_3d(
         tex.sample(samp, coord, bias(stage0.lodBias)),
-        coord.xy,
-        true,
+        coord,
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
@@ -25541,6 +25589,8 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             std::uint32_t sourceAlpha[3];
             std::uint32_t operandRGB[3];
             std::uint32_t operandAlpha[3];
+            std::uint32_t wrapR;
+            std::uint32_t stagePad[3];
         };
         struct ImmediateTextureState {
             ImmediateStageState stage[2];
@@ -25549,9 +25599,9 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             float alphaTestRef;
             std::uint32_t clampColor;
         };
-        static_assert(sizeof(ImmediateStageState) == 144,
+        static_assert(sizeof(ImmediateStageState) == 160,
                       "ImmediateStageState must match AppGLImmediateStage");
-        static_assert(sizeof(ImmediateTextureState) == 304,
+        static_assert(sizeof(ImmediateTextureState) == 336,
                       "ImmediateTextureState must match AppGLImmediateTextureState");
         const bool compatAlphaTestState =
             appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
@@ -25686,6 +25736,10 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         // fragment functions add each slot's bias to their lookups.
         textureState.stage[0].lodBias = info.textureLodBias;
         textureState.stage[1].lodBias = info.textureLodBias1;
+        textureState.stage[0].wrapR =
+            static_cast<std::uint32_t>(info.textureWrapR);
+        textureState.stage[1].wrapR =
+            static_cast<std::uint32_t>(info.textureWrapR1);
         textureState.alphaTestEnabled = compatAlphaTestState ? 1u : 0u;
         textureState.alphaTestFunc =
             static_cast<std::uint32_t>(info.alphaTestFunc);

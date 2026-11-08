@@ -9473,6 +9473,7 @@ void GLContext::endImmediate() {
     if (fixedFunctionTextureParamsValid) {
         info.textureWrapS = fixedFunctionTextureParams.wrapS;
         info.textureWrapT = fixedFunctionTextureParams.wrapT;
+        info.textureWrapR = fixedFunctionTextureParams.wrapR;
         info.textureMinFilter = fixedFunctionTextureParams.minFilter;
         info.textureMagFilter = fixedFunctionTextureParams.magFilter;
         info.textureBorderColor = appglImmediateResolvedBorderColor(
@@ -9484,6 +9485,7 @@ void GLContext::endImmediate() {
     if (fixedFunctionTextureParamsValid1) {
         info.textureWrapS1 = fixedFunctionTextureParams1.wrapS;
         info.textureWrapT1 = fixedFunctionTextureParams1.wrapT;
+        info.textureWrapR1 = fixedFunctionTextureParams1.wrapR;
         info.textureMinFilter1 = fixedFunctionTextureParams1.minFilter;
         info.textureMagFilter1 = fixedFunctionTextureParams1.magFilter;
         info.textureBorderColor1 = appglImmediateResolvedBorderColor(
@@ -12749,6 +12751,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         if (fixedFunctionTextureParamsValid) {
             info.textureWrapS = fixedFunctionTextureParams.wrapS;
             info.textureWrapT = fixedFunctionTextureParams.wrapT;
+            info.textureWrapR = fixedFunctionTextureParams.wrapR;
             info.textureMinFilter = fixedFunctionTextureParams.minFilter;
             info.textureMagFilter = fixedFunctionTextureParams.magFilter;
             info.textureBorderColor = appglImmediateResolvedBorderColor(
@@ -12760,6 +12763,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         if (fixedFunctionTextureParamsValid1) {
             info.textureWrapS1 = fixedFunctionTextureParams1.wrapS;
             info.textureWrapT1 = fixedFunctionTextureParams1.wrapT;
+            info.textureWrapR1 = fixedFunctionTextureParams1.wrapR;
             info.textureMinFilter1 = fixedFunctionTextureParams1.minFilter;
             info.textureMagFilter1 = fixedFunctionTextureParams1.magFilter;
             info.textureBorderColor1 = appglImmediateResolvedBorderColor(
