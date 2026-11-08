@@ -1006,6 +1006,10 @@ struct ImmediateDrawInfo {
     // Wrap mode R of slot 0's texture: the border rules of a
     // three-dimensional lookup test the r coordinate with it.
     GLint textureWrapR = GL_REPEAT;
+    // Slot 0 holds a cube map whose lookups keep to the selected face:
+    // seamless cube map filtering is disabled and the face's wrap modes
+    // are CLAMP_TO_EDGE (GL 4.6 compatibility section 8.13.1).
+    bool textureCubeFaceClamp = false;
     GLint textureMinFilter = GL_NEAREST_MIPMAP_LINEAR;
     GLint textureMagFilter = GL_LINEAR;
     std::array<GLfloat, 4> textureBorderColor = {0.0f, 0.0f, 0.0f, 0.0f};

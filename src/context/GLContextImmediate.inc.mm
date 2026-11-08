@@ -9474,6 +9474,14 @@ void GLContext::endImmediate() {
         info.textureWrapS = fixedFunctionTextureParams.wrapS;
         info.textureWrapT = fixedFunctionTextureParams.wrapT;
         info.textureWrapR = fixedFunctionTextureParams.wrapR;
+        // GL 4.6 compatibility section 8.13.1: with seamless filtering
+        // disabled a cube map lookup keeps to the selected face; the
+        // fragment function does so exactly for CLAMP_TO_EDGE.
+        info.textureCubeFaceClamp =
+            fixedFunctionTextureTarget == GL_TEXTURE_CUBE_MAP &&
+            !impl_->state->isEnabled(GL_TEXTURE_CUBE_MAP_SEAMLESS) &&
+            fixedFunctionTextureParams.wrapS == GL_CLAMP_TO_EDGE &&
+            fixedFunctionTextureParams.wrapT == GL_CLAMP_TO_EDGE;
         info.textureMinFilter = fixedFunctionTextureParams.minFilter;
         info.textureMagFilter = fixedFunctionTextureParams.magFilter;
         info.textureBorderColor = appglImmediateResolvedBorderColor(
@@ -12752,6 +12760,12 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             info.textureWrapS = fixedFunctionTextureParams.wrapS;
             info.textureWrapT = fixedFunctionTextureParams.wrapT;
             info.textureWrapR = fixedFunctionTextureParams.wrapR;
+            // GL 4.6 compatibility section 8.13.1, as in glEnd's draw.
+            info.textureCubeFaceClamp =
+                fixedFunctionTextureTarget == GL_TEXTURE_CUBE_MAP &&
+                !impl_->state->isEnabled(GL_TEXTURE_CUBE_MAP_SEAMLESS) &&
+                fixedFunctionTextureParams.wrapS == GL_CLAMP_TO_EDGE &&
+                fixedFunctionTextureParams.wrapT == GL_CLAMP_TO_EDGE;
             info.textureMinFilter = fixedFunctionTextureParams.minFilter;
             info.textureMagFilter = fixedFunctionTextureParams.magFilter;
             info.textureBorderColor = appglImmediateResolvedBorderColor(

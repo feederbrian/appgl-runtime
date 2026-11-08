@@ -21350,9 +21350,10 @@ struct AppGLImmediateStage {
     // Wrap mode R: the border rules of a three-dimensional lookup test
     // the r coordinate with it.
     uint wrapR;
+    // Nonzero when a cube map lookup keeps to the selected face.
+    uint cubeFaceClamp;
     // Unused words that keep the structure a whole number of 16-byte
     // blocks.
-    uint stagePad0;
     uint stagePad1;
     uint stagePad2;
 };
@@ -21878,6 +21879,104 @@ static float4 appgl_immediate_sample_2d_texture(
         stage);
 }
 
+// A cube map lookup (GL 4.6 compatibility section 8.13). While seamless
+// filtering is disabled (section 8.13.1) the texel is selected in the
+// determined face's image with that face's wrap modes; for CLAMP_TO_EDGE
+// the face coordinates are kept between the centres of the face's edge
+// texels at the level the lookup reads, so the filter footprint stays
+// on the face (a face of one texel samples its centre). The level is
+// the one the derivatives of the unclamped direction select, and the
+// lookup takes those derivatives scaled by two to the power of the bias,
+// so the clamp does not change the level of detail. A tie between the
+// major axes takes x before y before z, and the clamped direction then
+// has a single major axis, the one chosen.
+static float appgl_immediate_cube_raw_lod(float3 c,
+                                          float3 dPdx,
+                                          float3 dPdy,
+                                          float width) {
+    const float3 a = abs(c);
+    float majorCoord;
+    float2 minor;
+    float2 dMinorDx;
+    float2 dMinorDy;
+    float dMajorDx;
+    float dMajorDy;
+    if (a.x >= a.y && a.x >= a.z) {
+        majorCoord = c.x;
+        minor = c.yz;
+        dMinorDx = dPdx.yz;
+        dMinorDy = dPdy.yz;
+        dMajorDx = sign(majorCoord) * dPdx.x;
+        dMajorDy = sign(majorCoord) * dPdy.x;
+    } else if (a.y >= a.z) {
+        majorCoord = c.y;
+        minor = c.xz;
+        dMinorDx = dPdx.xz;
+        dMinorDy = dPdy.xz;
+        dMajorDx = sign(majorCoord) * dPdx.y;
+        dMajorDy = sign(majorCoord) * dPdy.y;
+    } else {
+        majorCoord = c.z;
+        minor = c.xy;
+        dMinorDx = dPdx.xy;
+        dMinorDy = dPdy.xy;
+        dMajorDx = sign(majorCoord) * dPdx.z;
+        dMajorDy = sign(majorCoord) * dPdy.z;
+    }
+    const float major = max(abs(majorCoord), 1.0e-20f);
+    const float denominator = major * major;
+    const float2 projectedDx =
+        0.5f * (dMinorDx * major - minor * dMajorDx) / denominator;
+    const float2 projectedDy =
+        0.5f * (dMinorDy * major - minor * dMajorDy) / denominator;
+    const float rho = max(length(projectedDx), length(projectedDy)) *
+        max(width, 1.0f);
+    return log2(max(rho, 1.0e-20f));
+}
+
+static float4 appgl_immediate_sample_cube(texturecube<float> tex,
+                                          sampler samp,
+                                          float3 c,
+                                          AppGLImmediateStage stage) {
+    if (stage.cubeFaceClamp == 0u) {
+        return tex.sample(samp, c, bias(stage.lodBias));
+    }
+    constexpr uint kNearestMipmapNearest = 0x2700u;
+    constexpr uint kLinearMipmapNearest = 0x2701u;
+    constexpr uint kNearestMipmapLinear = 0x2702u;
+    constexpr uint kLinearMipmapLinear = 0x2703u;
+    const float3 dPdx = dfdx(c);
+    const float3 dPdy = dfdy(c);
+    const uint levels = max(tex.get_num_mip_levels(), 1u);
+    const bool mipNearest = stage.minFilter == kNearestMipmapNearest ||
+        stage.minFilter == kLinearMipmapNearest;
+    const bool mipLinear = stage.minFilter == kNearestMipmapLinear ||
+        stage.minFilter == kLinearMipmapLinear;
+    uint level = 0u;
+    if ((mipNearest || mipLinear) && levels > 1u) {
+        const float lod = clamp(
+            appgl_immediate_cube_raw_lod(
+                c, dPdx, dPdy, float(tex.get_width())) + stage.lodBias,
+            0.0f, float(levels - 1u));
+        level = uint(mipLinear ? ceil(lod) : rint(lod));
+    }
+    const float width = float(max(tex.get_width(level), 1u));
+    const float3 a = abs(c);
+    const float major = max(a.x, max(a.y, a.z));
+    const float edge = major * max(0.0f, 1.0f - 1.0f / width);
+    float3 clamped = clamp(c, float3(-edge), float3(edge));
+    if (a.x >= a.y && a.x >= a.z) {
+        clamped.x = c.x;
+    } else if (a.y >= a.z) {
+        clamped.y = c.y;
+    } else {
+        clamped.z = c.z;
+    }
+    const float scale = exp2(stage.lodBias);
+    return tex.sample(samp, clamped,
+                      gradientcube(dPdx * scale, dPdy * scale));
+}
+
 vertex AppGLImmediateOut appgl_immediate_vs(
     AppGLImmediateIn in [[stage_in]],
     constant float4x4& mvp [[buffer(1)]],
@@ -22062,8 +22161,8 @@ fragment float4 appgl_immediate_textured_cube_fs(
 ) {
     const float3 coord = appgl_immediate_projected_str(
         appgl_immediate_stage_texcoord(in, textureState.stage[0]));
-    const float4 sample =
-        tex.sample(samp, coord, bias(textureState.stage[0].lodBias));
+    const float4 sample = appgl_immediate_sample_cube(
+        tex, samp, coord, textureState.stage[0]);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
@@ -22078,8 +22177,8 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
 ) {
     const float3 coord = appgl_immediate_projected_str(
         appgl_immediate_stage_texcoord(in, textureState.stage[0]));
-    const float4 sample =
-        tex.sample(samp, coord, bias(textureState.stage[0].lodBias));
+    const float4 sample = appgl_immediate_sample_cube(
+        tex, samp, coord, textureState.stage[0]);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
@@ -22277,8 +22376,8 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_cube_masked_fs(
 ) {
     const float3 coord = appgl_immediate_projected_str(
         appgl_immediate_stage_texcoord(in, textureState.stage[0]));
-    const float4 sample =
-        tex.sample(samp, coord, bias(textureState.stage[0].lodBias));
+    const float4 sample = appgl_immediate_sample_cube(
+        tex, samp, coord, textureState.stage[0]);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
@@ -22294,8 +22393,8 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
 ) {
     const float3 coord = appgl_immediate_projected_str(
         appgl_immediate_stage_texcoord(in, textureState.stage[0]));
-    const float4 sample =
-        tex.sample(samp, coord, bias(textureState.stage[0].lodBias));
+    const float4 sample = appgl_immediate_sample_cube(
+        tex, samp, coord, textureState.stage[0]);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
@@ -25590,7 +25689,8 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             std::uint32_t operandRGB[3];
             std::uint32_t operandAlpha[3];
             std::uint32_t wrapR;
-            std::uint32_t stagePad[3];
+            std::uint32_t cubeFaceClamp;
+            std::uint32_t stagePad[2];
         };
         struct ImmediateTextureState {
             ImmediateStageState stage[2];
@@ -25740,6 +25840,8 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
             static_cast<std::uint32_t>(info.textureWrapR);
         textureState.stage[1].wrapR =
             static_cast<std::uint32_t>(info.textureWrapR1);
+        textureState.stage[0].cubeFaceClamp =
+            info.textureCubeFaceClamp ? 1u : 0u;
         textureState.alphaTestEnabled = compatAlphaTestState ? 1u : 0u;
         textureState.alphaTestFunc =
             static_cast<std::uint32_t>(info.alphaTestFunc);
