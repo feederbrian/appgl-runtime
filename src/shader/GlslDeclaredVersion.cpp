@@ -1503,6 +1503,20 @@ std::vector<GlslDeclaredVersionHit> scanGlslDeclaredVersion(
             }
         }
     }
+    // R1, every version, section 3.7: "Identifiers starting with "gl_" are
+    // reserved for use by OpenGL, and may not be declared in a shader as either
+    // a variable or a function." The compatibility rewrite renames the legacy
+    // built-ins it replaces before the front end reads the text, so a function
+    // the source names after one of them would reach the front end under the
+    // replacement name; the source as the application handed it over decides
+    // here. A function of the scan's function table that follows a type (a
+    // declaration or a definition) and whose name no #define names; the hit
+    // drops a name under an undecided conditional, and a name after an
+    // #include is not read.
+    for (const FunctionInfo& f : functions) {
+        if (!f.afterType || f.nameIsMacro || f.name >= firstIncludeToken) continue;
+        if (toks[f.name].text.compare(0, 3, "gl_") == 0) hit("R1-reserved-function-name", f.name);
+    }
     // P1, GLSL section 3.3 at every version: '#pragma optimize(on|off)' and
     // '#pragma debug(on|off)' can only be used outside function definitions.
     // A file-scope '{' that follows the ')' of a list opened after a name
@@ -1765,6 +1779,7 @@ std::string glslDeclaredVersionDiagnostic(std::string_view source, GlslDeclaredV
         {"B4-matrix-from-matrix-110", "constructing a matrix from a matrix requires GLSL 1.20"},
         {"B5-array-op-110", "comparing, assigning or selecting whole arrays requires GLSL 1.20"},
         {"B6-const-call-110", "a const initializer must be a constant expression in GLSL 1.10"},
+        {"R1-reserved-function-name", "identifiers starting with \"gl_\" are reserved and cannot name a function"},
         {"C1-fragcolor-fragdata", "a fragment shader may not statically assign both gl_FragColor and gl_FragData"},
         {"C2-fragcolor-user-output",
          "a fragment shader may not statically assign both gl_FragColor and a user-defined output"},
