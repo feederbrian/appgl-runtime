@@ -1349,6 +1349,17 @@ void GLContext::setLogicOp(GLenum opcode) {
     }
 }
 
+std::uint8_t GLContext::pointSpriteCoordReplaceMask() const {
+    std::uint8_t mask = 0;
+    const std::size_t units = std::min<std::size_t>(impl_->texEnvUnits.size(), 8u);
+    for (std::size_t unit = 0; unit < units; ++unit) {
+        if (impl_->texEnvUnits[unit].coordReplace == GL_TRUE) {
+            mask = static_cast<std::uint8_t>(mask | (1u << unit));
+        }
+    }
+    return mask;
+}
+
 void GLContext::setLineStipple(GLint factor, GLushort pattern) {
     impl_->fixedFunctionLineStippleFactor =
         std::clamp<GLint>(factor, 1, 256);

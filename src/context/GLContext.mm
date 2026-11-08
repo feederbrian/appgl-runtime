@@ -55511,6 +55511,12 @@ static void populateTranslatedDrawFixedFunctionState(
         tdi.fixedPointSize = 1.0f;
     }
     tdi.fixedPointSize = std::max<GLfloat>(1.0f, tdi.fixedPointSize);
+    // GL 4.6 compatibility section 14.4.1: while POINT_SPRITE is enabled
+    // the units whose COORD_REPLACE is TRUE take the point sprite
+    // coordinates.
+    if (context != nullptr && state.isEnabled(GL_POINT_SPRITE)) {
+        tdi.pointSpriteCoordReplaceMask = context->pointSpriteCoordReplaceMask();
+    }
     tdi.pointSpriteCoordOrigin = state.rasterState().pointSpriteCoordOrigin;
     // Polygon stipple (GL 4.6 compatibility section 14.6.2) masks the
     // fragments of polygons rasterized in FILL mode.

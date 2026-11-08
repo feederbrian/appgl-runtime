@@ -7694,6 +7694,117 @@ static std::string rewriteFragmentMSLForAlphaToOneAux(const std::string& fsMsl,
     return working;
 }
 
+// Point sprite coordinate replacement (GL 4.6 compatibility section
+// 14.4.1): for a point, each texture unit whose COORD_REPLACE is TRUE
+// takes the coordinates (s, t, 0, 1) of the fragment in the sprite, t
+// counted from the top of the point under the UPPER_LEFT coordinate
+// origin and from the bottom under LOWER_LEFT. The translated fragment
+// function reads unit i's coordinate set gl_TexCoord[i] from the input
+// appgl_TexCoord_<i>; each read of a replaced unit takes the sprite
+// coordinates from Metal's [[point_coord]] (origin at the top left)
+// instead, so the input is no longer read. The coordinates are taken
+// first in the function, before the function changes any parameter.
+static std::string rewriteFragmentMSLForCoordReplace(const std::string& fsMsl,
+                                                     std::uint8_t unitMask,
+                                                     bool lowerLeftOrigin,
+                                                     bool* rewritten)
+{
+    if (rewritten != nullptr) {
+        *rewritten = false;
+    }
+    if (unitMask == 0u ||
+        fsMsl.find("_appglCoordReplace") != std::string::npos) {
+        return fsMsl;
+    }
+    std::string working = fsMsl;
+    const std::size_t openParen = working.find("main0(");
+    if (openParen == std::string::npos) {
+        return fsMsl;
+    }
+    std::size_t sigLineStart = working.rfind('\n', openParen);
+    sigLineStart = (sigLineStart == std::string::npos) ? 0 : sigLineStart + 1;
+    const std::size_t fragmentKeyword = working.find("fragment", sigLineStart);
+    if (fragmentKeyword == std::string::npos || fragmentKeyword > openParen) {
+        return fsMsl;
+    }
+    const std::size_t paramStart = openParen + 6;
+    std::size_t depth = 1;
+    std::size_t paramEnd = paramStart;
+    while (paramEnd < working.size() && depth > 0) {
+        const char c = working[paramEnd];
+        if (c == '(') ++depth;
+        else if (c == ')') { --depth; if (depth == 0) break; }
+        ++paramEnd;
+    }
+    if (depth != 0 || paramEnd >= working.size()) {
+        return fsMsl;
+    }
+    const std::size_t bodyOpen = working.find('{', paramEnd);
+    if (bodyOpen == std::string::npos) {
+        return fsMsl;
+    }
+    // Every read of a replaced unit's input in the function takes the
+    // sprite coordinates.
+    std::size_t replaced = 0;
+    for (unsigned unit = 0; unit < 8u; ++unit) {
+        if ((unitMask & (1u << unit)) == 0u) {
+            continue;
+        }
+        const std::string read = "in.appgl_TexCoord_" + std::to_string(unit);
+        std::size_t pos = working.find(read, bodyOpen);
+        while (pos != std::string::npos) {
+            const std::size_t after = pos + read.size();
+            if (after < working.size() && appglMslIdentifierChar(working[after])) {
+                pos = working.find(read, after);
+                continue;
+            }
+            working.replace(pos, read.size(), "_appglCoordReplace");
+            ++replaced;
+            pos = working.find(read, pos + std::strlen("_appglCoordReplace"));
+        }
+    }
+    if (replaced == 0) {
+        return fsMsl;
+    }
+    const std::string paramSlice =
+        working.substr(paramStart, paramEnd - paramStart);
+    std::string pointCoordExpr = "_appglPointCoord";
+    const std::size_t pointCoordAttr = paramSlice.find("[[point_coord]]");
+    if (pointCoordAttr != std::string::npos) {
+        std::size_t nameEnd = pointCoordAttr;
+        while (nameEnd > 0 &&
+               std::isspace(static_cast<unsigned char>(paramSlice[nameEnd - 1]))) {
+            --nameEnd;
+        }
+        std::size_t nameStart = nameEnd;
+        while (nameStart > 0 &&
+               appglMslIdentifierChar(paramSlice[nameStart - 1])) {
+            --nameStart;
+        }
+        if (nameStart == nameEnd) {
+            return fsMsl;
+        }
+        pointCoordExpr = paramSlice.substr(nameStart, nameEnd - nameStart);
+    }
+    std::string declaration = "\n    const float4 _appglCoordReplace = float4(";
+    declaration.append(pointCoordExpr);
+    declaration.append(lowerLeftOrigin ? ".x, 1.0 - " : ".x, ");
+    declaration.append(pointCoordExpr);
+    declaration.append(".y, 0.0, 1.0);");
+    working.insert(bodyOpen + 1, declaration);
+    if (pointCoordAttr == std::string::npos) {
+        const bool hasExistingParams =
+            paramSlice.find_first_not_of(" \t\n\r") != std::string::npos;
+        working.insert(paramEnd,
+                       std::string(hasExistingParams ? ", " : "") +
+                           "float2 _appglPointCoord [[point_coord]]");
+    }
+    if (rewritten != nullptr) {
+        *rewritten = true;
+    }
+    return working;
+}
+
 static const char* appglAdvancedBlendMSLHelpers()
 {
     return R"MSL(
@@ -10533,6 +10644,28 @@ struct MetalFrameGraph::Impl {
             id<MTLTexture> extraTex = (__bridge id<MTLTexture>)rawTex;
             drawColorFormats[ei + 1] = extraTex.pixelFormat;
         }
+        // Point sprite coordinate replacement (GL 4.6 compatibility section
+        // 14.4.1) for the units the draw names.
+        std::string coordReplaceFragmentMSL;
+        bool coordReplaceFragmentRewritten = false;
+        if (hasFragmentStage && info.mode == GL_POINTS &&
+            info.pointSpriteCoordReplaceMask != 0u &&
+            !info.rasterizerDiscard) {
+            coordReplaceFragmentMSL = rewriteFragmentMSLForCoordReplace(
+                *info.fragmentMSL, info.pointSpriteCoordReplaceMask,
+                info.pointSpriteCoordOrigin == GL_LOWER_LEFT,
+                &coordReplaceFragmentRewritten);
+            if (coordReplaceFragmentRewritten) {
+                info.fragmentMSL = &coordReplaceFragmentMSL;
+                info.programMslVolatile = true;
+                info.mslPredicateCacheValid = false;
+                info.fragmentMslUsesArgumentBuffer =
+                    coordReplaceFragmentMSL.find(
+                        "spvDescriptorSetBuffer") != std::string::npos;
+                info.metalFragmentFunction = nullptr;
+                info.metalFragmentFunctionOut = nullptr;
+            }
+        }
         std::string colorOutputAbiFragmentMSL;
         bool fragmentOutputAbiRewritten = false;
         if (hasFragmentStage) {
@@ -10676,6 +10809,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("single_view_multiview");
             } else if (alphaTestFragmentRewritten) {
                 rejectTranslatedPlan("alpha_test");
+            } else if (coordReplaceFragmentRewritten) {
+                rejectTranslatedPlan("coord_replace");
             } else if (fragmentOutputAbiRewritten) {
                 rejectTranslatedPlan("fragment_output_abi");
             } else if (polygonStippleFragmentRewritten) {

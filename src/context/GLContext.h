@@ -915,6 +915,9 @@ public:
     void setWindowRasterPosition(GLfloat x, GLfloat y, GLfloat z = 0.0f);
     void setSecondaryColorCompat(GLfloat r, GLfloat g, GLfloat b);
     void setLogicOp(GLenum opcode);
+    // The texture units (bit i for unit i, the first eight) whose
+    // COORD_REPLACE is TRUE.
+    std::uint8_t pointSpriteCoordReplaceMask() const;
     void setLineStipple(GLint factor, GLushort pattern);
     // Polygon stipple (GL 4.6 compatibility section 14.6.2): the pattern
     // as 32 rows of 32 bits, row 0 first, bit x of a row for column x.

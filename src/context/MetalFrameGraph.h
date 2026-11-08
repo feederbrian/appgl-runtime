@@ -504,6 +504,11 @@ struct TranslatedDrawInfo {
     // declare [[point_size]], so GL_POINTS draws splice this value into a
     // draw-local MSL variant when the shader did not write gl_PointSize.
     GLfloat fixedPointSize = 1.0f;
+    // GL 4.6 compatibility section 14.4.1: the texture units whose
+    // COORD_REPLACE is TRUE while POINT_SPRITE is enabled, bit i for unit
+    // i: a point's fragments take the point sprite coordinates (s, t, 0, 1)
+    // as those units' texture coordinates.
+    std::uint8_t pointSpriteCoordReplaceMask = 0;
     GLenum pointSpriteCoordOrigin = GL_UPPER_LEFT;
     // Polygon stipple (GL 4.6 compatibility section 14.6.2): enabled with
     // both faces in FILL mode. The frame graph applies it to a draw of

@@ -564,6 +564,9 @@ bool activeTextureUnitSupportsTexGen(GLContext& context) {
     return context.state().activeTextureUnit() < static_cast<GLuint>(maxTextureCoords);
 }
 
+#ifndef GL_POINT_SPRITE
+#define GL_POINT_SPRITE 0x8861
+#endif
 bool isValidEnableCap(GLenum cap) {
     if (cap >= GL_LIGHT0 && cap <= GL_LIGHT7) {
         return true;
@@ -620,6 +623,10 @@ bool isValidEnableCap(GLenum cap) {
         // just enabled.
         case GL_POINT_SMOOTH:
         case GL_POLYGON_STIPPLE:
+        // GL 4.6 compatibility section 14.4.1: point sprite rasterization
+        // is enabled and disabled with POINT_SPRITE, and IsEnabled reports
+        // it; coordinate replacement applies while it is enabled.
+        case GL_POINT_SPRITE:
         case GL_PRIMITIVE_RESTART:
         case GL_PRIMITIVE_RESTART_FIXED_INDEX:
         case GL_PROGRAM_POINT_SIZE:
@@ -696,18 +703,8 @@ bool isValidEnableCap(GLenum cap) {
 //                                their own texture coordinates in the
 //                                vertex stage — so silent accept is the
 //                                correct no-op semantic.
-//   GL_POINT_SPRITE   (0x8861) — compat-profile point-sprite mode. Phase
-//                                8X Group 4d follow-up²⁰ — the fw¹⁹
-//                                verification memo §5.1 pinned this as
-//                                the loudest remaining uncovered cap
-//                                enum, with ~5,030+ errorLog hits at
-//                                the pre-crash sample. Spring's particle
-//                                and billboard code enabled point-sprite
-//                                mode in the GL 2.x / compat era; in
-//                                core 3.2+ point sprites are the default
-//                                (there's no toggle — `gl_PointCoord` is
-//                                always available in the fragment stage),
-//                                so silent accept is correct.
+//   (GL_POINT_SPRITE is a tracked enable: the compatibility profile's
+//   coordinate replacement applies while it is enabled.)
 //   GL_MAP1_VERTEX_3  (0x0D97) — evaluator map enables used by Piglit's
 //   GL_MAP1_VERTEX_4  (0x0D98)   display-list fdo31590 smoke. AppGL does
 //   GL_MAP2_VERTEX_3  (0x0DB7)   not implement evaluator-generated
@@ -767,7 +764,6 @@ bool isCompatNoOpEnableCap(GLenum cap) {
     switch (cap) {
         case GL_ALPHA_TEST:
             return !appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest);
-        case GL_POINT_SPRITE:
         case GL_MAP1_VERTEX_3:
         case GL_MAP1_VERTEX_4:
         case GL_MAP2_VERTEX_3:
