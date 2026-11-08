@@ -268,6 +268,12 @@ struct AccessChainResult {
     // components sit one MatrixStride apart in the buffer instead of back
     // to back.
     std::uint32_t componentStride = 0;
+    // A runtime index of the chain lay outside the array, vector or matrix
+    // it selects in, and the walk took element 0 for that step. GLSL 4.60
+    // section 5.11: an out-of-bounds read returns an undefined value and an
+    // out-of-bounds write may be discarded; OpStore discards a write through
+    // a marked chain.
+    bool runtimeIndexOutOfRange = false;
 };
 
 // ─── UBO array dispatch (Sprint 17 Day 4+ BONUS-2) ──────────────────

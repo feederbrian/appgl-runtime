@@ -1810,6 +1810,7 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
         chainedBase = true;
         chainedType = parent.leafTypeId;
         chainedOffset = parent.scalarOffset;
+        r.runtimeIndexOutOfRange = parent.runtimeIndexOutOfRange;
         base = parent.rootVarId;
     }
     r.rootVarId = base;
@@ -1992,6 +1993,31 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
             } else {
                 bail("access-chain index is neither constant nor runtime value");
                 return r;
+            }
+        }
+        // A runtime index outside the array, vector or matrix it selects in
+        // takes element 0 for this step and marks the chain (GLSL 4.60
+        // sections 4.1.9 and 5.11: the access is undefined, a read returns an
+        // undefined value, a write may be discarded, the program does not
+        // stop). Only variables held in this interpreter's own storage; a
+        // buffer-backed block is addressed by its own walk below.
+        if (cIt == module_.constants.end() &&
+            !(rootIsSSBO || rootIsAtomicCounter || rootIsUboArray || rootIsUBO)) {
+            std::int64_t extent = 0;
+            if (t.kind == TypeInfo::Kind::Array) {
+                auto lengthIt = module_.constants.find(t.arrayLengthConstId);
+                if (lengthIt != module_.constants.end()) {
+                    extent = lengthIt->second.i[0];
+                }
+            } else if (t.kind == TypeInfo::Kind::Vec2 ||
+                       t.kind == TypeInfo::Kind::Vec3 ||
+                       t.kind == TypeInfo::Kind::Vec4 ||
+                       t.kind == TypeInfo::Kind::Matrix) {
+                extent = static_cast<std::int64_t>(t.count);
+            }
+            if (extent > 0 && (idx < 0 || idx >= extent)) {
+                r.runtimeIndexOutOfRange = true;
+                idx = 0;
             }
         }
         if (t.kind == TypeInfo::Kind::Array ||
@@ -7201,6 +7227,17 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                         ? aliasIt->second
                         : w[0];
                 }();
+                {
+                    // An out-of-bounds write may be discarded (GLSL 4.60
+                    // section 5.11); the chain took element 0 for its
+                    // out-of-range index and must not overwrite it.
+                    auto outOfRangeIt = accessChains_.find(ptrId);
+                    if (outOfRangeIt != accessChains_.end() &&
+                        outOfRangeIt->second.runtimeIndexOutOfRange) {
+                        pc += wc;
+                        break;
+                    }
+                }
                 auto storeAggregateIt = aggregateValues_.find(w[1]);
                 if (storeAggregateIt != aggregateValues_.end()) {
                     auto vIt = module_.variables.find(ptrId);
