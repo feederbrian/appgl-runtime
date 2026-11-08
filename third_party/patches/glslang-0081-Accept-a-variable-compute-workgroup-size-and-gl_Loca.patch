@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 7 Nov 2026 04:20:43 -0800
-Subject: [PATCH 81/81] Accept a variable compute workgroup size and
+Subject: [PATCH 81/82] Accept a variable compute workgroup size and
  gl_LocalGroupSizeARB
 
 GL_ARB_compute_variable_group_size lets a compute shader declare

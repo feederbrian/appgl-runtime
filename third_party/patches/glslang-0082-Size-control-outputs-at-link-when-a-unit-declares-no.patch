@@ -1,0 +1,102 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 7 Nov 2026 22:34:19 -0800
+Subject: [PATCH 82/82] Size control outputs at link when a unit declares no
+ vertex count
+
+GLSL 4.60 section 4.4.2 gives the output patch vertex count of a
+program to gl_out and to every per-vertex output array of its
+tessellation control shaders, and requires the count in at least one
+control shader of the program, not in each. A control shader that
+declares no count may still index those arrays with gl_InvocationID;
+the arrays take their size when the units of the stage are linked.
+
+Under the relaxed rules for a desktop source, a variable index into an
+unsized per-vertex output array of a control shader that has not
+declared the count is now accepted. The Vulkan client and ES sources
+keep the error, as do the other stages and arrays, and length() still
+needs the count. When the stage is linked and its count is known,
+every unit's unsized per-vertex output arrays take it; an implicit
+size above the count is left to the checks that report it.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp  | 16 +++++++++---
+ glslang/MachineIndependent/linkValidate.cpp | 29 +++++++++++++++++++++
+ 2 files changed, 42 insertions(+), 3 deletions(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 6064979..1111d64 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -658,9 +658,19 @@ TIntermTyped* TParseContext::handleBracketDereference(const TSourceLoc& loc, TIn
+         if (base->getType().isUnsizedArray()) {
+             // we have a variable index into an unsized array, which is okay,
+             // depending on the situation
+-            if (base->getAsSymbolNode() && isIoResizeArray(base->getType()))
+-                error(loc, "", "[", "array must be sized by a redeclaration or layout qualifier before being indexed with a variable");
+-            else {
++            // [appgl-local] GLSL 4.60 section 4.4.2 (tessellation control outputs): the output patch vertex
++            // count sizes gl_out and every per-vertex output array of a tessellation control shader, and it is
++            // the program's: "such a declaration is not required in all tessellation control shaders". Under the
++            // relaxed rules for a desktop source, a control shader that has declared no count indexes those
++            // arrays with a variable and the link gives them the count (TIntermediate::finalCheck). Every other
++            // client and array keeps the rule.
++            const bool controlOutputSizedByProgram =
++                language == EShLangTessControl && spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed &&
++                profile != EEsProfile && intermediate.getVertices() == TQualifier::layoutNotSet;
++            if (base->getAsSymbolNode() && isIoResizeArray(base->getType())) {
++                if (! controlOutputSizedByProgram)
++                    error(loc, "", "[", "array must be sized by a redeclaration or layout qualifier before being indexed with a variable");
++            } else {
+                 // it is okay for a run-time sized array
+                 checkRuntimeSizable(loc, *base);
+             }
+diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
+index 09e2127..7531509 100644
+--- a/glslang/MachineIndependent/linkValidate.cpp
++++ b/glslang/MachineIndependent/linkValidate.cpp
+@@ -1686,11 +1686,40 @@ void TIntermediate::sharedBlockCheck(TInfoSink& infoSink)
+ // Also, lock in defaults of things not set.
+ // Defer adopting implicit array sizes to later, after all stages are merged.
+ //
++// [appgl-local] GLSL 4.60 section 4.4.2 (tessellation control outputs): the program's output patch vertex count
++// sizes gl_out and every per-vertex output array of its tessellation control shaders, and a unit that declares no
++// count leaves them unsized. Once the units are merged each such array takes the count. The symbol nodes of one
++// variable share its array sizes, so resizing any node resizes the variable in its unit. An implicit size larger
++// than the count is left to the checks that report it.
++namespace {
++class TTessControlOutputArraySizer : public TIntermTraverser {
++public:
++    explicit TTessControlOutputArraySizer(int vertexCount) : vertexCount(vertexCount) { }
++    void visitSymbol(TIntermSymbol* symbol) override
++    {
++        TType& type = symbol->getWritableType();
++        const TQualifier& qualifier = type.getQualifier();
++        if (! type.isArray() || ! type.isUnsizedArray() || qualifier.storage != EvqVaryingOut || qualifier.patch)
++            return;
++        if (type.isImplicitlySizedArray() && type.getImplicitArraySize() > vertexCount)
++            return;
++        type.changeOuterArraySize(vertexCount);
++    }
++private:
++    int vertexCount;
++};
++}
++
+ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+ {
+     if (getTreeRoot() == nullptr)
+         return;
+ 
++    if (language == EShLangTessControl && vertices != TQualifier::layoutNotSet) {
++        TTessControlOutputArraySizer sizer(vertices);
++        getTreeRoot()->traverse(&sizer);
++    }
++
+     if (numEntryPoints < 1) {
+         if (getSource() == EShSourceGlsl)
+             error(infoSink, "Missing entry point: Each stage requires one entry point");
+-- 
+2.50.1 (Apple Git-155)
+
