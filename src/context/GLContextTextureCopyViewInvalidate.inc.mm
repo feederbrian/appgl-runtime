@@ -409,6 +409,259 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
     // No-op for zero-sized copies.
     if (zeroSizedCopy) return true;
 
+    // A copy between two multisample textures moves every sample of the
+    // region (GL 4.6 core section 18.3.2: the copy moves the texel data of
+    // the images, in a manner similar to a memory copy). A multisample
+    // texture keeps its samples in its Metal texture alone: its CPU copy
+    // holds one value per texel, and the route below writes that copy and
+    // releases the destination's Metal texture, which is then not made
+    // again, so every sample the destination held would be lost. The copy
+    // is made on the GPU instead, after every command recorded before it:
+    // in one blit per layer when the two levels keep their rows in the same
+    // order (the level's framebuffer row order), row by row when not. Two
+    // formats of the same texel size that are not the same Metal format
+    // are copied through a texture of the source's format, viewed in the
+    // destination's format. Texture views, sparse textures, depth and
+    // stencil formats, renderbuffers and a pair of a multisample texture
+    // and a multisample array texture keep the route below.
+    if (srcIsTex && dstIsTex && srcTarget == dstTarget && srcIsMSTarget &&
+        isColorFormat(srcInternal) && isColorFormat(dstInternal)) {
+        GLTextureObject* msSrc = impl_->objects->textures().get(srcName);
+        GLTextureObject* msDst = impl_->objects->textures().get(dstName);
+        const bool plainStorage =
+            msSrc != nullptr && msDst != nullptr &&
+            msSrc->viewSourceTexture == 0 && msDst->viewSourceTexture == 0 &&
+            !msSrc->sparseTexture && !msDst->sparseTexture;
+        if (plainStorage && msSrc->metalTexture == nullptr) {
+            (void)impl_->replaceMetalTexture(*msSrc, srcName);
+        }
+        if (plainStorage && msDst->metalTexture == nullptr) {
+            (void)impl_->replaceMetalTexture(*msDst, dstName);
+        }
+        id<MTLTexture> srcMs = plainStorage
+            ? (__bridge id<MTLTexture>)msSrc->metalTexture : nil;
+        id<MTLTexture> dstMs = plainStorage
+            ? (__bridge id<MTLTexture>)msDst->metalTexture : nil;
+        auto texelBytes = [](MTLPixelFormat format) -> NSUInteger {
+            switch (format) {
+                case MTLPixelFormatA8Unorm:
+                case MTLPixelFormatR8Unorm: case MTLPixelFormatR8Snorm:
+                case MTLPixelFormatR8Uint: case MTLPixelFormatR8Sint:
+                    return 1;
+                case MTLPixelFormatRG8Unorm: case MTLPixelFormatRG8Snorm:
+                case MTLPixelFormatRG8Uint: case MTLPixelFormatRG8Sint:
+                case MTLPixelFormatR16Unorm: case MTLPixelFormatR16Snorm:
+                case MTLPixelFormatR16Uint: case MTLPixelFormatR16Sint:
+                case MTLPixelFormatR16Float:
+                    return 2;
+                case MTLPixelFormatRGBA8Unorm: case MTLPixelFormatRGBA8Unorm_sRGB:
+                case MTLPixelFormatRGBA8Snorm: case MTLPixelFormatRGBA8Uint:
+                case MTLPixelFormatRGBA8Sint: case MTLPixelFormatBGRA8Unorm:
+                case MTLPixelFormatBGRA8Unorm_sRGB:
+                case MTLPixelFormatRG16Unorm: case MTLPixelFormatRG16Snorm:
+                case MTLPixelFormatRG16Uint: case MTLPixelFormatRG16Sint:
+                case MTLPixelFormatRG16Float:
+                case MTLPixelFormatR32Uint: case MTLPixelFormatR32Sint:
+                case MTLPixelFormatR32Float:
+                case MTLPixelFormatRGB10A2Unorm: case MTLPixelFormatRGB10A2Uint:
+                case MTLPixelFormatRG11B10Float:
+                    return 4;
+                case MTLPixelFormatRGBA16Unorm: case MTLPixelFormatRGBA16Snorm:
+                case MTLPixelFormatRGBA16Uint: case MTLPixelFormatRGBA16Sint:
+                case MTLPixelFormatRGBA16Float:
+                case MTLPixelFormatRG32Uint: case MTLPixelFormatRG32Sint:
+                case MTLPixelFormatRG32Float:
+                    return 8;
+                case MTLPixelFormatRGBA32Uint: case MTLPixelFormatRGBA32Sint:
+                case MTLPixelFormatRGBA32Float:
+                    return 16;
+                default:
+                    return 0;
+            }
+        };
+        const bool gpuCopy =
+            srcMs != nil && dstMs != nil && impl_->device != nil &&
+            srcMs.sampleCount > 1 && srcMs.sampleCount == dstMs.sampleCount &&
+            srcMs.textureType == dstMs.textureType &&
+            !srcMs.framebufferOnly && !dstMs.framebufferOnly &&
+            texelBytes(srcMs.pixelFormat) != 0 &&
+            texelBytes(srcMs.pixelFormat) == texelBytes(dstMs.pixelFormat);
+        if (gpuCopy) {
+            auto levelShape = [](const GLTextureObject& texture, GLsizei& width,
+                                 GLsizei& height, GLsizei& layers,
+                                 bool& rowsFlipped) {
+                width = texture.desc.width;
+                height = texture.desc.height;
+                layers = texture.target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY
+                    ? std::max<GLsizei>(texture.desc.depth, 1)
+                    : 1;
+                rowsFlipped = false;
+                const auto level = texture.levels.find(0);
+                if (level != texture.levels.end() && level->second.defined) {
+                    width = level->second.desc.width;
+                    height = level->second.desc.height;
+                    rowsFlipped = level->second.framebufferYFlipped;
+                }
+            };
+            GLsizei srcW = 0, srcH = 0, srcLayers = 1;
+            GLsizei dstW = 0, dstH = 0, dstLayers = 1;
+            bool srcRowsFlipped = false, dstRowsFlipped = false;
+            levelShape(*msSrc, srcW, srcH, srcLayers, srcRowsFlipped);
+            levelShape(*msDst, dstW, dstH, dstLayers, dstRowsFlipped);
+            auto outside = [](GLint offset, GLsizei extent, GLsizei size) {
+                return offset < 0 ||
+                    static_cast<std::int64_t>(offset) + extent > size;
+            };
+            // GL 4.6 core section 18.3.2: a region outside either image is
+            // INVALID_VALUE (the route below makes the same checks).
+            if (outside(srcX, srcWidth, srcW) || outside(srcY, srcHeight, srcH) ||
+                outside(srcZ, srcDepth, srcLayers) ||
+                outside(dstX, srcWidth, dstW) || outside(dstY, srcHeight, dstH) ||
+                outside(dstZ, srcDepth, dstLayers)) {
+                pushError(GL_INVALID_VALUE);
+                return false;
+            }
+            impl_->prepareLazyFboCanonicalClearForTextureGpuWrite(
+                dstName, "copy-image-sub-data");
+            // Every command recorded before the copy is submitted first, so
+            // the copy reads what earlier draws wrote and earlier reads of
+            // the destination see it unchanged.
+            if (impl_->frameGraph != nullptr) {
+                (void)impl_->frameGraph->commitRecordedWork();
+            }
+            auto lease =
+                impl_->makeCommandBuffer(AppGLCommandReason::CopyImageBlit);
+            id<MTLCommandBuffer> copyCommands = lease.get();
+            if (copyCommands == nil) {
+                pushError(GL_OUT_OF_MEMORY);
+                return false;
+            }
+            // The row of the Metal texture that holds GL row `row` of a
+            // level of `height` rows.
+            auto metalRow = [](bool rowsFlipped, GLsizei height, GLint row) {
+                return static_cast<NSUInteger>(rowsFlipped ? height - 1 - row : row);
+            };
+            // GL rows [fromY, fromY + srcHeight) of a layer of `from` into GL
+            // rows [toY, toY + srcHeight) of a layer of `to`.
+            auto copyRows = [&](id<MTLBlitCommandEncoder> blit,
+                                id<MTLTexture> from, bool fromFlipped,
+                                GLsizei fromHeight, GLint fromX, GLint fromY,
+                                NSUInteger fromSlice, id<MTLTexture> to,
+                                bool toFlipped, GLsizei toHeight, GLint toX,
+                                GLint toY, NSUInteger toSlice) {
+                if (fromFlipped == toFlipped) {
+                    const GLint fromFirst =
+                        fromFlipped ? fromHeight - fromY - srcHeight : fromY;
+                    const GLint toFirst =
+                        toFlipped ? toHeight - toY - srcHeight : toY;
+                    [blit copyFromTexture:from
+                              sourceSlice:fromSlice
+                              sourceLevel:0
+                             sourceOrigin:MTLOriginMake(
+                                 static_cast<NSUInteger>(fromX),
+                                 static_cast<NSUInteger>(fromFirst), 0)
+                               sourceSize:MTLSizeMake(
+                                 static_cast<NSUInteger>(srcWidth),
+                                 static_cast<NSUInteger>(srcHeight), 1)
+                                toTexture:to
+                         destinationSlice:toSlice
+                         destinationLevel:0
+                        destinationOrigin:MTLOriginMake(
+                                 static_cast<NSUInteger>(toX),
+                                 static_cast<NSUInteger>(toFirst), 0)];
+                    return;
+                }
+                for (GLsizei row = 0; row < srcHeight; ++row) {
+                    [blit copyFromTexture:from
+                              sourceSlice:fromSlice
+                              sourceLevel:0
+                             sourceOrigin:MTLOriginMake(
+                                 static_cast<NSUInteger>(fromX),
+                                 metalRow(fromFlipped, fromHeight, fromY + row), 0)
+                               sourceSize:MTLSizeMake(
+                                 static_cast<NSUInteger>(srcWidth), 1, 1)
+                                toTexture:to
+                         destinationSlice:toSlice
+                         destinationLevel:0
+                        destinationOrigin:MTLOriginMake(
+                                 static_cast<NSUInteger>(toX),
+                                 metalRow(toFlipped, toHeight, toY + row), 0)];
+                }
+            };
+            id<MTLTexture> staging = nil;
+            id<MTLTexture> stagingView = nil;
+            if (srcMs.pixelFormat != dstMs.pixelFormat) {
+                MTLTextureDescriptor* stagingDesc = [[MTLTextureDescriptor alloc] init];
+                ScopedOwnedMetalObject stagingDescRelease(stagingDesc);
+                stagingDesc.textureType = srcDepth > 1
+                    ? MTLTextureType2DMultisampleArray
+                    : MTLTextureType2DMultisample;
+                stagingDesc.pixelFormat = srcMs.pixelFormat;
+                stagingDesc.width = static_cast<NSUInteger>(srcWidth);
+                stagingDesc.height = static_cast<NSUInteger>(srcHeight);
+                stagingDesc.depth = 1;
+                stagingDesc.arrayLength =
+                    static_cast<NSUInteger>(std::max<GLsizei>(srcDepth, 1));
+                stagingDesc.mipmapLevelCount = 1;
+                stagingDesc.sampleCount = srcMs.sampleCount;
+                stagingDesc.storageMode = MTLStorageModePrivate;
+                stagingDesc.usage = MTLTextureUsageRenderTarget |
+                                    MTLTextureUsageShaderRead |
+                                    MTLTextureUsagePixelFormatView;
+                staging = [impl_->device newTextureWithDescriptor:stagingDesc];
+                if (staging != nil) {
+                    stagingView =
+                        [staging newTextureViewWithPixelFormat:dstMs.pixelFormat];
+                }
+            }
+            ScopedOwnedMetalObject stagingRelease(staging);
+            ScopedOwnedMetalObject stagingViewRelease(stagingView);
+            if (srcMs.pixelFormat != dstMs.pixelFormat && stagingView == nil) {
+                pushError(GL_OUT_OF_MEMORY);
+                return false;
+            }
+            if (stagingView == nil) {
+                id<MTLBlitCommandEncoder> blit = [copyCommands blitCommandEncoder];
+                for (GLsizei z = 0; z < srcDepth; ++z) {
+                    copyRows(blit, srcMs, srcRowsFlipped, srcH, srcX, srcY,
+                             static_cast<NSUInteger>(srcZ + z), dstMs,
+                             dstRowsFlipped, dstH, dstX, dstY,
+                             static_cast<NSUInteger>(dstZ + z));
+                }
+                [blit endEncoding];
+            } else {
+                // The staging texture keeps the region's rows in GL order.
+                id<MTLBlitCommandEncoder> into = [copyCommands blitCommandEncoder];
+                for (GLsizei z = 0; z < srcDepth; ++z) {
+                    copyRows(into, srcMs, srcRowsFlipped, srcH, srcX, srcY,
+                             static_cast<NSUInteger>(srcZ + z), staging,
+                             false, srcHeight, 0, 0,
+                             static_cast<NSUInteger>(z));
+                }
+                [into endEncoding];
+                id<MTLBlitCommandEncoder> out = [copyCommands blitCommandEncoder];
+                for (GLsizei z = 0; z < srcDepth; ++z) {
+                    copyRows(out, stagingView, false, srcHeight, 0, 0,
+                             static_cast<NSUInteger>(z), dstMs, dstRowsFlipped,
+                             dstH, dstX, dstY,
+                             static_cast<NSUInteger>(dstZ + z));
+                }
+                [out endEncoding];
+            }
+            lease.commitAndWait(AppGLCommandReason::CopyImageBlit);
+            impl_->finishLazyFboCanonicalClearTextureGpuWrite(
+                dstName, "copy-image-sub-data");
+            msDst->colorShadowBehindMetal = true;
+            msDst->colorShadowAuthoritative = false;
+            impl_->markGpuResourceWrites({
+                {Impl::GpuResourceAccess::Kind::Texture,
+                 dstName,
+                 kProducerCopyWrite}
+            });
+            return true;
+        }
+    }
+
     // A copy with a compressed side moves blocks (GL 4.6 section 18.3.2:
     // "This copy does not perform on-the-fly compression or
     // decompression"): a block of a compressed image is one texel of an
