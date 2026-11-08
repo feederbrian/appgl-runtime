@@ -1,0 +1,180 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sun, 8 Nov 2026 00:18:55 -0800
+Subject: [PATCH 84/84] Keep separate variable and function names for a 1.10
+ source
+
+GLSL 1.10 section 4.2: "All variables in the same scope share the
+same name space. Functions names are always identifiable as function
+names based on context, and they have their own name space." A 1.10
+compile already keeps the two apart. A desktop source declared at
+1.10 that the client compiles at a later version under the relaxed
+Vulkan rules now keeps them apart as well, so a variable and a
+function may share a name.
+
+A constant's use folds to its value and loses its name; where a user
+function shares the name, the name is kept with the folded node, so
+the name followed by a parenthesis still calls the function. The
+grammar action is edited identically in glslang.y and in the
+generated glslang_tab.cpp.
+
+With separate name spaces a structure's name still may not be a
+function's, in either order: the constructor of a structure is called
+as a function is (section 5.4.3), so a call could not tell the two
+apart.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 22 ++++++++++++++++++++--
+ glslang/MachineIndependent/ParseHelper.h   |  5 +++++
+ glslang/MachineIndependent/ShaderLang.cpp  |  6 ++++++
+ glslang/MachineIndependent/SymbolTable.h   | 15 ++++++++++++---
+ glslang/MachineIndependent/glslang.y       |  3 +++
+ glslang/MachineIndependent/glslang_tab.cpp |  3 +++
+ 6 files changed, 49 insertions(+), 5 deletions(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 60f0cec..a503229 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -537,9 +537,20 @@ TIntermTyped* TParseContext::handleVariable(const TSourceLoc& loc, TSymbol* symb
+             }
+         }
+ 
+-        if (variable->getType().getQualifier().isFrontEndConstant())
++        if (variable->getType().getQualifier().isFrontEndConstant()) {
+             node = intermediate.addConstantUnion(variable->getConstArray(), variable->getType(), loc);
+-        else
++            // [appgl-local] GLSL 1.10 section 4.2: function names "are always identifiable as function
++            // names based on context, and they have their own name space". A constant's use folds to its
++            // value and loses its name; keep the name where a user function shares it, for a call through
++            // that name.
++            if (intermediate.relaxedDeclaredVersion() == 110 && string != nullptr) {
++                bool builtInName = false;
++                TVector<const TFunction*> functions;
++                symbolTable.findFunctionNameList(*string + "(", functions, builtInName);
++                if (! functions.empty() && ! builtInName)
++                    constantUseNames[node] = string;
++            }
++        } else
+             node = intermediate.addSymbol(*variable, loc);
+     }
+ 
+@@ -554,6 +565,13 @@ TIntermTyped* TParseContext::handleVariable(const TSourceLoc& loc, TSymbol* symb
+     return node;
+ }
+ 
++// [appgl-local] The name of the user function a folded constant's use shares, or nullptr (constantUseNames).
++const TString* TParseContext::constantUseFunctionName(const TIntermTyped* node) const
++{
++    const auto it = constantUseNames.find(node);
++    return it == constantUseNames.end() ? nullptr : it->second;
++}
++
+ //
+ // Handle seeing a base[index] dereference in the grammar.
+ //
+diff --git a/glslang/MachineIndependent/ParseHelper.h b/glslang/MachineIndependent/ParseHelper.h
+index b36e0b8..2cc8000 100644
+--- a/glslang/MachineIndependent/ParseHelper.h
++++ b/glslang/MachineIndependent/ParseHelper.h
+@@ -331,6 +331,7 @@ public:
+ 
+     void handlePragma(const TSourceLoc&, const TVector<TString>&) override;
+     TIntermTyped* handleVariable(const TSourceLoc&, TSymbol* symbol, const TString* string);
++    const TString* constantUseFunctionName(const TIntermTyped*) const;  // [appgl-local]
+     TIntermTyped* handleBracketDereference(const TSourceLoc&, TIntermTyped* base, TIntermTyped* index);
+     void handleIndexLimits(const TSourceLoc&, TIntermTyped* base, TIntermTyped* index);
+ 
+@@ -666,6 +667,10 @@ protected:
+     // name and storage qualifier ("gl_PerVertex/out"). A member of such a block cannot be
+     // redeclared again outside the block redeclaration.
+     TSet<TString> redeclaredBuiltinBlocks;
++
++    // [appgl-local] A front-end constant read where its name also names a user function, under separate
++    // name spaces: the folded node and the name, so that the name followed by '(' still calls the function.
++    TMap<const TIntermTyped*, const TString*> constantUseNames;
+ };
+ 
+ } // end namespace glslang
+diff --git a/glslang/MachineIndependent/ShaderLang.cpp b/glslang/MachineIndependent/ShaderLang.cpp
+index 3b5910d..e00a413 100644
+--- a/glslang/MachineIndependent/ShaderLang.cpp
++++ b/glslang/MachineIndependent/ShaderLang.cpp
+@@ -943,6 +943,12 @@ bool ProcessDeferred(
+     std::unique_ptr<TSymbolTable> symbolTable(new TSymbolTable);
+     if (cachedTable)
+         symbolTable->adoptLevels(*cachedTable);
++    // [appgl-local] GLSL 1.10 section 4.2: "All variables in the same scope share the same name space.
++    // Functions names are always identifiable as function names based on context, and they have their own
++    // name space." A 1.10 compile keeps the two apart (InitializeStageSymbolTable); so does a desktop source
++    // declared at 1.10 that the client compiles at a later version under the relaxed rules.
++    if (intermediate.relaxedDeclaredVersion() == 110)
++        symbolTable->setSeparateNameSpaces();
+ 
+     if (intermediate.getUniqueId() != 0)
+         symbolTable->overwriteUniqueId(intermediate.getUniqueId());
+diff --git a/glslang/MachineIndependent/SymbolTable.h b/glslang/MachineIndependent/SymbolTable.h
+index 9161927..d707459 100644
+--- a/glslang/MachineIndependent/SymbolTable.h
++++ b/glslang/MachineIndependent/SymbolTable.h
+@@ -460,7 +460,13 @@ public:
+             const TString& insertName = symbol.getMangledName();
+             if (symbol.getAsFunction()) {
+                 // make sure there isn't a variable of this name
+-                if (! separateNameSpaces && level.find(name) != level.end())
++                // [appgl-local] with separate name spaces (GLSL 1.10), nor a structure of this name: a
++                // structure's constructor is called as a function is (GLSL 1.10 section 5.4.3), so a call
++                // could not tell the two apart
++                const tLevel::const_iterator sameName = level.find(name);
++                if (sameName != level.end() &&
++                    (! separateNameSpaces ||
++                     (sameName->second->getAsVariable() != nullptr && sameName->second->getAsVariable()->isUserType())))
+                     return false;
+ 
+                 // insert, and whatever happens is okay
+@@ -725,8 +731,11 @@ public:
+     {
+         symbol.setUniqueId(++uniqueId);
+ 
+-        // make sure there isn't a function of this variable name
+-        if (! separateNameSpaces && ! symbol.getAsFunction() && table[currentLevel()]->hasFunctionName(symbol.getName()))
++        // make sure there isn't a function of this variable name ([appgl-local] with separate name spaces
++        // (GLSL 1.10) a structure's name still may not be a function's: its constructor is called as one is)
++        const bool userTypeName = symbol.getAsVariable() != nullptr && symbol.getAsVariable()->isUserType();
++        if ((! separateNameSpaces || userTypeName) && ! symbol.getAsFunction() &&
++            table[currentLevel()]->hasFunctionName(symbol.getName()))
+             return false;
+ 
+         // check for not overloading or redefining a built-in function
+diff --git a/glslang/MachineIndependent/glslang.y b/glslang/MachineIndependent/glslang.y
+index 7dfbde1..23a5f3d 100644
+--- a/glslang/MachineIndependent/glslang.y
++++ b/glslang/MachineIndependent/glslang.y
+@@ -567,6 +567,9 @@ function_identifier
+                 parseContext.reservedErrorCheck(symbol->getLoc(), symbol->getName());
+                 TFunction *function = new TFunction(&symbol->getName(), TType(EbtVoid));
+                 $$.function = function;
++            } else if (const TString* name = parseContext.constantUseFunctionName($1)) {
++                // [appgl-local] a user function named as a constant in scope (separate name spaces)
++                $$.function = new TFunction(name, TType(EbtVoid));
+             } else
+                 parseContext.error($1->getLoc(), "function call, method, or subroutine call expected", "", "");
+         }
+diff --git a/glslang/MachineIndependent/glslang_tab.cpp b/glslang/MachineIndependent/glslang_tab.cpp
+index 2a162f1..10d0d43 100644
+--- a/glslang/MachineIndependent/glslang_tab.cpp
++++ b/glslang/MachineIndependent/glslang_tab.cpp
+@@ -5822,6 +5822,9 @@ yyreduce:
+                 parseContext.reservedErrorCheck(symbol->getLoc(), symbol->getName());
+                 TFunction *function = new TFunction(&symbol->getName(), TType(EbtVoid));
+                 (yyval.interm).function = function;
++            } else if (const TString* name = parseContext.constantUseFunctionName((yyvsp[0].interm.intermTypedNode))) {
++                // [appgl-local] a user function named as a constant in scope (separate name spaces)
++                (yyval.interm).function = new TFunction(name, TType(EbtVoid));
+             } else
+                 parseContext.error((yyvsp[0].interm.intermTypedNode)->getLoc(), "function call, method, or subroutine call expected", "", "");
+         }
+-- 
+2.50.1 (Apple Git-155)
+
