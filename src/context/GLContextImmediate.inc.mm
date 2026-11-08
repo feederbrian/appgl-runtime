@@ -8648,6 +8648,7 @@ void GLContext::endImmediate() {
             impl_->state->isEnabled(GL_DEPTH_TEST) ||
             impl_->state->isEnabled(GL_STENCIL_TEST) ||
             impl_->state->isEnabled(GL_COLOR_LOGIC_OP) ||
+            impl_->state->isEnabled(GL_POLYGON_STIPPLE) ||
             impl_->state->isEnabled(GL_FOG) ||
             impl_->state->isEnabled(GL_LIGHTING)) {
             return false;
@@ -9881,6 +9882,7 @@ void GLContext::endImmediate() {
             drawVerts == nullptr ||
             drawCount < 3 ||
             impl_->state->isEnabled(GL_STENCIL_TEST) ||
+            impl_->state->isEnabled(GL_POLYGON_STIPPLE) ||
             polygonOffsetEnabledForBatch ||
             !impl_->state->isEnabled(GL_DEPTH_TEST)) {
             return false;
@@ -13218,6 +13220,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 !lineVertices.empty() ||
                 !pointVertices.empty() ||
 	            impl_->state->isEnabled(GL_BLEND) ||
+	            impl_->state->isEnabled(GL_COLOR_LOGIC_OP) ||
+	            impl_->state->isEnabled(GL_POLYGON_STIPPLE) ||
 	            hasFixedFunctionTextureForShadow()) {
 	            return false;
         }
