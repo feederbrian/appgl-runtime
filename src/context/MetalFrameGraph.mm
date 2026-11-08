@@ -6876,6 +6876,47 @@ static std::string translatedVertexMslWithoutSingleViewMultiviewLayer(
     return rewritten;
 }
 
+// The component widths of a colour buffer the colour logical operation
+// acts on (GL 4.6 compatibility section 17.3.9), R, G, B and A eight bits
+// each; 0 for a buffer it has no effect on (floating point, sRGB-encoded)
+// and for the signed normalized and integer formats the fixed-function
+// draw does not combine.
+static std::uint32_t appglImmediateLogicOpBits(MTLPixelFormat format) {
+    auto widths = [](std::uint32_t r, std::uint32_t g, std::uint32_t b,
+                     std::uint32_t a) {
+        return r | (g << 8u) | (b << 16u) | (a << 24u);
+    };
+    switch (format) {
+        case MTLPixelFormatRGBA8Unorm:
+        case MTLPixelFormatBGRA8Unorm:
+            return widths(8u, 8u, 8u, 8u);
+        case MTLPixelFormatR8Unorm:
+            return widths(8u, 0u, 0u, 0u);
+        case MTLPixelFormatRG8Unorm:
+            return widths(8u, 8u, 0u, 0u);
+        case MTLPixelFormatA8Unorm:
+            return widths(0u, 0u, 0u, 8u);
+        case MTLPixelFormatR16Unorm:
+            return widths(16u, 0u, 0u, 0u);
+        case MTLPixelFormatRG16Unorm:
+            return widths(16u, 16u, 0u, 0u);
+        case MTLPixelFormatRGBA16Unorm:
+            return widths(16u, 16u, 16u, 16u);
+        case MTLPixelFormatRGB10A2Unorm:
+        case MTLPixelFormatBGR10A2Unorm:
+            return widths(10u, 10u, 10u, 2u);
+        case MTLPixelFormatB5G6R5Unorm:
+            return widths(5u, 6u, 5u, 0u);
+        case MTLPixelFormatA1BGR5Unorm:
+        case MTLPixelFormatBGR5A1Unorm:
+            return widths(5u, 5u, 5u, 1u);
+        case MTLPixelFormatABGR4Unorm:
+            return widths(4u, 4u, 4u, 4u);
+        default:
+            return 0u;
+    }
+}
+
 static std::string translatedFragmentMslWithLowerLeftPointCoord(
     const std::string& fragmentMSL)
 {
@@ -8132,6 +8173,13 @@ struct MetalFrameGraph::Impl {
         for (id<MTLFunction> fn : immediateModeMaskedFragmentFns) {
             releaseOwnedObjCObject(fn);
         }
+        for (auto& fn : immediateModeLogicOpFragmentFns) {
+            releaseOwnedObjCObject(fn);
+        }
+        for (auto& fn : immediateModeLogicOpMaskedFragmentFns) {
+            releaseOwnedObjCObject(fn);
+        }
+        releaseOwnedObjCObject(immediateModeLogicOpLibrary);
         releaseOwnedObjCObject(immediateModeColorPipelineState);
         releaseOwnedObjCObject(immediateModeTextured2DPipelineState);
         releaseOwnedObjCObject(immediateModeTextured1DPipelineState);
@@ -21585,6 +21633,83 @@ static float4 appgl_immediate_finish(float4 color,
     return color;
 }
 
+// Colour logical operation (GL 4.6 compatibility section 17.3.9, table
+// 17.3) on a fixed-point colour buffer: the fragment's colour, clamped to
+// [0, 1] and converted to fixed point (section 17.3.7), and the value the
+// buffer holds are combined bit by bit at the buffer's component widths,
+// and the result replaces the buffer's value. bits holds the widths of
+// R, G, B and A, eight bits each; a width of 0 (a component the buffer
+// does not hold, or a buffer the operation has no effect on) keeps the
+// colour. The library is built a second time with
+// APPGL_IMMEDIATE_LOGIC_OP set: its fragment functions read the colour
+// attachments they write and combine with them.
+#ifndef APPGL_IMMEDIATE_LOGIC_OP
+#define APPGL_IMMEDIATE_LOGIC_OP 0
+#endif
+#if APPGL_IMMEDIATE_LOGIC_OP
+static float appgl_immediate_logic_op_component(float s,
+                                                float d,
+                                                uint op,
+                                                uint bits) {
+    if (bits == 0u || bits > 16u) {
+        return s;
+    }
+    const uint mask = (1u << bits) - 1u;
+    const float maxValue = float(mask);
+    const uint si = uint(rint(clamp(s, 0.0f, 1.0f) * maxValue));
+    const uint di = uint(rint(clamp(d, 0.0f, 1.0f) * maxValue));
+    uint r;
+    switch (op) {
+        case 0x1500u: r = 0u; break;               // CLEAR
+        case 0x1501u: r = si & di; break;          // AND
+        case 0x1502u: r = si & ~di; break;         // AND_REVERSE
+        case 0x1503u: r = si; break;               // COPY
+        case 0x1504u: r = ~si & di; break;         // AND_INVERTED
+        case 0x1505u: r = di; break;               // NOOP
+        case 0x1506u: r = si ^ di; break;          // XOR
+        case 0x1507u: r = si | di; break;          // OR
+        case 0x1508u: r = ~(si | di); break;       // NOR
+        case 0x1509u: r = ~(si ^ di); break;       // EQUIV
+        case 0x150Au: r = ~di; break;              // INVERT
+        case 0x150Bu: r = si | ~di; break;         // OR_REVERSE
+        case 0x150Cu: r = ~si; break;              // COPY_INVERTED
+        case 0x150Du: r = ~si | di; break;         // OR_INVERTED
+        case 0x150Eu: r = ~(si & di); break;       // NAND
+        case 0x150Fu: r = mask; break;             // SET
+        default: r = si; break;
+    }
+    return float(r & mask) / maxValue;
+}
+
+static float4 appgl_immediate_logic_op(float4 src,
+                                       float4 dst,
+                                       uint op,
+                                       uint bits) {
+    return float4(
+        appgl_immediate_logic_op_component(src.r, dst.r, op, bits & 0xFFu),
+        appgl_immediate_logic_op_component(src.g, dst.g, op, (bits >> 8u) & 0xFFu),
+        appgl_immediate_logic_op_component(src.b, dst.b, op, (bits >> 16u) & 0xFFu),
+        appgl_immediate_logic_op_component(src.a, dst.a, op, (bits >> 24u) & 0xFFu));
+}
+
+#define APPGL_IMMEDIATE_LOGIC_OP_PARAMS \
+    , constant uint4& appglLogicOp [[buffer(2)]], \
+    float4 appglLogicOpDst0 [[color(0)]]
+#define APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS \
+    , constant uint4& appglLogicOp [[buffer(2)]], \
+    float4 appglLogicOpDst0 [[color(0)]], \
+    float4 appglLogicOpDst1 [[color(1)]]
+#define APPGL_IMMEDIATE_OUT(c) \
+    appgl_immediate_logic_op(c, appglLogicOpDst0, appglLogicOp.x, appglLogicOp.y)
+#define APPGL_IMMEDIATE_MRT2_OUT(c) \
+    appgl_immediate_logic_op_mrt2(c, appglLogicOpDst0, appglLogicOpDst1, appglLogicOp)
+#else
+#define APPGL_IMMEDIATE_LOGIC_OP_PARAMS
+#define APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS
+#define APPGL_IMMEDIATE_OUT(c) (c)
+#define APPGL_IMMEDIATE_MRT2_OUT(c) appgl_immediate_mrt2_color(c)
+#endif
+
 // A combiner argument source. PRIMARY_COLOR is the fragment's colour before
 // any texture unit, PREVIOUS the result of the unit before this one (the
 // primary colour for the first unit), TEXTURE this unit's texture and
@@ -22182,18 +22307,33 @@ static AppGLImmediateMRT2Out appgl_immediate_mrt2_color(float4 color) {
     return out;
 }
 
+#if APPGL_IMMEDIATE_LOGIC_OP
+static AppGLImmediateMRT2Out appgl_immediate_logic_op_mrt2(float4 color,
+                                                           float4 dst0,
+                                                           float4 dst1,
+                                                           uint4 state) {
+    AppGLImmediateMRT2Out out = appgl_immediate_mrt2_color(color);
+    out.color0 = appgl_immediate_logic_op(out.color0, dst0, state.x, state.y);
+    out.color1 = appgl_immediate_logic_op(out.color1, dst1, state.x, state.z);
+    return out;
+}
+#endif
+
 fragment float4 appgl_immediate_color_fs(
     AppGLImmediateOut in [[stage_in]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
+    APPGL_IMMEDIATE_LOGIC_OP_PARAMS
 ) {
-    return appgl_immediate_finish(in.color, in.position, textureState);
+    return APPGL_IMMEDIATE_OUT(
+        appgl_immediate_finish(in.color, in.position, textureState));
 }
 
 fragment AppGLImmediateMRT2Out appgl_immediate_color_mrt2_fs(
     AppGLImmediateOut in [[stage_in]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
+    APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS
 ) {
-    return appgl_immediate_mrt2_color(
+    return APPGL_IMMEDIATE_MRT2_OUT(
         appgl_immediate_finish(in.color, in.position, textureState));
 }
 
@@ -22204,6 +22344,7 @@ fragment float4 appgl_immediate_textured_fs(
     sampler samp [[sampler(0)]],
     sampler samp1 [[sampler(1)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
+    APPGL_IMMEDIATE_LOGIC_OP_PARAMS
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const AppGLImmediateStage stage1 = textureState.stage[1];
@@ -22216,7 +22357,8 @@ fragment float4 appgl_immediate_textured_fs(
     }
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
-    return appgl_immediate_finish(color, in.position, textureState);
+    return APPGL_IMMEDIATE_OUT(
+        appgl_immediate_finish(color, in.position, textureState));
 }
 
 fragment AppGLImmediateMRT2Out appgl_immediate_textured_mrt2_fs(
@@ -22226,6 +22368,7 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_mrt2_fs(
     sampler samp [[sampler(0)]],
     sampler samp1 [[sampler(1)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
+    APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const AppGLImmediateStage stage1 = textureState.stage[1];
@@ -22238,7 +22381,7 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_mrt2_fs(
     }
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
-    return appgl_immediate_mrt2_color(
+    return APPGL_IMMEDIATE_MRT2_OUT(
         appgl_immediate_finish(color, in.position, textureState));
 }
 
@@ -22247,6 +22390,7 @@ fragment float4 appgl_immediate_textured_1d_fs(
     texture1d<float> tex [[texture(0)]],
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
+    APPGL_IMMEDIATE_LOGIC_OP_PARAMS
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const float2 st = appgl_immediate_projected_st(
@@ -22258,7 +22402,8 @@ fragment float4 appgl_immediate_textured_1d_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    return appgl_immediate_finish(color, in.position, textureState);
+    return APPGL_IMMEDIATE_OUT(
+        appgl_immediate_finish(color, in.position, textureState));
 }
 
 fragment AppGLImmediateMRT2Out appgl_immediate_textured_1d_mrt2_fs(
@@ -22266,6 +22411,7 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_1d_mrt2_fs(
     texture1d<float> tex [[texture(0)]],
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
+    APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const float2 st = appgl_immediate_projected_st(
@@ -22277,7 +22423,7 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_1d_mrt2_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    return appgl_immediate_mrt2_color(
+    return APPGL_IMMEDIATE_MRT2_OUT(
         appgl_immediate_finish(color, in.position, textureState));
 }
 
@@ -22286,6 +22432,7 @@ fragment float4 appgl_immediate_textured_3d_fs(
     texture3d<float> tex [[texture(0)]],
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
+    APPGL_IMMEDIATE_LOGIC_OP_PARAMS
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     float3 coord = appgl_immediate_projected_str(
@@ -22299,7 +22446,8 @@ fragment float4 appgl_immediate_textured_3d_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    return appgl_immediate_finish(color, in.position, textureState);
+    return APPGL_IMMEDIATE_OUT(
+        appgl_immediate_finish(color, in.position, textureState));
 }
 
 fragment AppGLImmediateMRT2Out appgl_immediate_textured_3d_mrt2_fs(
@@ -22307,6 +22455,7 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_3d_mrt2_fs(
     texture3d<float> tex [[texture(0)]],
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
+    APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     float3 coord = appgl_immediate_projected_str(
@@ -22320,7 +22469,7 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_3d_mrt2_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    return appgl_immediate_mrt2_color(
+    return APPGL_IMMEDIATE_MRT2_OUT(
         appgl_immediate_finish(color, in.position, textureState));
 }
 
@@ -22329,6 +22478,7 @@ fragment float4 appgl_immediate_textured_cube_fs(
     texturecube<float> tex [[texture(0)]],
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
+    APPGL_IMMEDIATE_LOGIC_OP_PARAMS
 ) {
     const float3 coord = appgl_immediate_projected_str(
         appgl_immediate_stage_texcoord(in, textureState.stage[0]));
@@ -22337,7 +22487,8 @@ fragment float4 appgl_immediate_textured_cube_fs(
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
-    return appgl_immediate_finish(color, in.position, textureState);
+    return APPGL_IMMEDIATE_OUT(
+        appgl_immediate_finish(color, in.position, textureState));
 }
 
 fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
@@ -22345,6 +22496,7 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
     texturecube<float> tex [[texture(0)]],
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
+    APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS
 ) {
     const float3 coord = appgl_immediate_projected_str(
         appgl_immediate_stage_texcoord(in, textureState.stage[0]));
@@ -22353,7 +22505,7 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
-    return appgl_immediate_mrt2_color(
+    return APPGL_IMMEDIATE_MRT2_OUT(
         appgl_immediate_finish(color, in.position, textureState));
 }
 
@@ -22380,10 +22532,12 @@ static AppGLImmediateMaskedOut appgl_immediate_masked(float4 color, uint mask) {
     return out;
 }
 
-static AppGLImmediateMaskedMRT2Out appgl_immediate_masked_mrt2(uint mask, float4 color) {
+// The two-target result (each target's colour after the colour logical
+// operation of the logic-op build) with the sample mask.
+static AppGLImmediateMaskedMRT2Out appgl_immediate_masked_mrt2(uint mask, AppGLImmediateMRT2Out result) {
     AppGLImmediateMaskedMRT2Out out;
-    out.color0 = color;
-    out.color1 = color;
+    out.color0 = result.color0;
+    out.color1 = result.color1;
     out.mask = mask;
     return out;
 }
@@ -22392,17 +22546,20 @@ fragment AppGLImmediateMaskedOut appgl_immediate_color_masked_fs(
     AppGLImmediateOut in [[stage_in]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]],
     constant uint& sampleMask [[buffer(1)]]
+    APPGL_IMMEDIATE_LOGIC_OP_PARAMS
 ) {
-    return appgl_immediate_masked(appgl_immediate_finish(in.color, in.position, textureState), sampleMask);
+    return appgl_immediate_masked(APPGL_IMMEDIATE_OUT(
+        appgl_immediate_finish(in.color, in.position, textureState)), sampleMask);
 }
 
 fragment AppGLImmediateMaskedMRT2Out appgl_immediate_color_mrt2_masked_fs(
     AppGLImmediateOut in [[stage_in]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]],
     constant uint& sampleMask [[buffer(1)]]
+    APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS
 ) {
-    return appgl_immediate_masked_mrt2(sampleMask,
-        appgl_immediate_finish(in.color, in.position, textureState));
+    return appgl_immediate_masked_mrt2(sampleMask, APPGL_IMMEDIATE_MRT2_OUT(
+        appgl_immediate_finish(in.color, in.position, textureState)));
 }
 
 fragment AppGLImmediateMaskedOut appgl_immediate_textured_masked_fs(
@@ -22413,6 +22570,7 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_masked_fs(
     sampler samp1 [[sampler(1)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]],
     constant uint& sampleMask [[buffer(1)]]
+    APPGL_IMMEDIATE_LOGIC_OP_PARAMS
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const AppGLImmediateStage stage1 = textureState.stage[1];
@@ -22425,7 +22583,8 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_masked_fs(
     }
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
-    return appgl_immediate_masked(appgl_immediate_finish(color, in.position, textureState), sampleMask);
+    return appgl_immediate_masked(APPGL_IMMEDIATE_OUT(
+        appgl_immediate_finish(color, in.position, textureState)), sampleMask);
 }
 
 fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_mrt2_masked_fs(
@@ -22436,6 +22595,7 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_mrt2_masked_fs(
     sampler samp1 [[sampler(1)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]],
     constant uint& sampleMask [[buffer(1)]]
+    APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const AppGLImmediateStage stage1 = textureState.stage[1];
@@ -22448,8 +22608,8 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_mrt2_masked_fs(
     }
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, sample1, stage0, stage1);
-    return appgl_immediate_masked_mrt2(sampleMask,
-        appgl_immediate_finish(color, in.position, textureState));
+    return appgl_immediate_masked_mrt2(sampleMask, APPGL_IMMEDIATE_MRT2_OUT(
+        appgl_immediate_finish(color, in.position, textureState)));
 }
 
 fragment AppGLImmediateMaskedOut appgl_immediate_textured_1d_masked_fs(
@@ -22458,6 +22618,7 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_1d_masked_fs(
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]],
     constant uint& sampleMask [[buffer(1)]]
+    APPGL_IMMEDIATE_LOGIC_OP_PARAMS
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const float2 st = appgl_immediate_projected_st(
@@ -22469,7 +22630,8 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_1d_masked_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    return appgl_immediate_masked(appgl_immediate_finish(color, in.position, textureState), sampleMask);
+    return appgl_immediate_masked(APPGL_IMMEDIATE_OUT(
+        appgl_immediate_finish(color, in.position, textureState)), sampleMask);
 }
 
 fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_1d_mrt2_masked_fs(
@@ -22478,6 +22640,7 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_1d_mrt2_masked_fs(
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]],
     constant uint& sampleMask [[buffer(1)]]
+    APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     const float2 st = appgl_immediate_projected_st(
@@ -22489,8 +22652,8 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_1d_mrt2_masked_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    return appgl_immediate_masked_mrt2(sampleMask,
-        appgl_immediate_finish(color, in.position, textureState));
+    return appgl_immediate_masked_mrt2(sampleMask, APPGL_IMMEDIATE_MRT2_OUT(
+        appgl_immediate_finish(color, in.position, textureState)));
 }
 
 fragment AppGLImmediateMaskedOut appgl_immediate_textured_3d_masked_fs(
@@ -22499,6 +22662,7 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_3d_masked_fs(
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]],
     constant uint& sampleMask [[buffer(1)]]
+    APPGL_IMMEDIATE_LOGIC_OP_PARAMS
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     float3 coord = appgl_immediate_projected_str(
@@ -22512,7 +22676,8 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_3d_masked_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    return appgl_immediate_masked(appgl_immediate_finish(color, in.position, textureState), sampleMask);
+    return appgl_immediate_masked(APPGL_IMMEDIATE_OUT(
+        appgl_immediate_finish(color, in.position, textureState)), sampleMask);
 }
 
 fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_3d_mrt2_masked_fs(
@@ -22521,6 +22686,7 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_3d_mrt2_masked_fs(
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]],
     constant uint& sampleMask [[buffer(1)]]
+    APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS
 ) {
     const AppGLImmediateStage stage0 = textureState.stage[0];
     float3 coord = appgl_immediate_projected_str(
@@ -22534,8 +22700,8 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_3d_mrt2_masked_fs(
         stage0);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
-    return appgl_immediate_masked_mrt2(sampleMask,
-        appgl_immediate_finish(color, in.position, textureState));
+    return appgl_immediate_masked_mrt2(sampleMask, APPGL_IMMEDIATE_MRT2_OUT(
+        appgl_immediate_finish(color, in.position, textureState)));
 }
 
 fragment AppGLImmediateMaskedOut appgl_immediate_textured_cube_masked_fs(
@@ -22544,6 +22710,7 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_cube_masked_fs(
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]],
     constant uint& sampleMask [[buffer(1)]]
+    APPGL_IMMEDIATE_LOGIC_OP_PARAMS
 ) {
     const float3 coord = appgl_immediate_projected_str(
         appgl_immediate_stage_texcoord(in, textureState.stage[0]));
@@ -22552,7 +22719,8 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_cube_masked_fs(
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
-    return appgl_immediate_masked(appgl_immediate_finish(color, in.position, textureState), sampleMask);
+    return appgl_immediate_masked(APPGL_IMMEDIATE_OUT(
+        appgl_immediate_finish(color, in.position, textureState)), sampleMask);
 }
 
 fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_fs(
@@ -22561,6 +22729,7 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
     sampler samp [[sampler(0)]],
     constant AppGLImmediateTextureState& textureState [[buffer(0)]],
     constant uint& sampleMask [[buffer(1)]]
+    APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS
 ) {
     const float3 coord = appgl_immediate_projected_str(
         appgl_immediate_stage_texcoord(in, textureState.stage[0]));
@@ -22569,11 +22738,12 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
-    return appgl_immediate_masked_mrt2(sampleMask,
-        appgl_immediate_finish(color, in.position, textureState));
+    return appgl_immediate_masked_mrt2(sampleMask, APPGL_IMMEDIATE_MRT2_OUT(
+        appgl_immediate_finish(color, in.position, textureState)));
 }
 )MSL";
         NSError* error = nil;
+        immediateModeLibrarySource = source;
         immediateModeLibrary = [device newLibraryWithSource:source options:nil error:&error];
         if (immediateModeLibrary == nil) {
             NSLog(@"[AppGL] immediate-mode library build failed: %@", error);
@@ -22624,6 +22794,53 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
             && immediateModeTexturedCubeMRT2FragmentFn != nil;
     }
 
+    // The immediate-mode library built with APPGL_IMMEDIATE_LOGIC_OP: its
+    // fragment functions, named as in the plain build, read the colour
+    // attachments they write and apply the colour logical operation
+    // (GL 4.6 compatibility section 17.3.9). Built on the first draw
+    // that needs it.
+    bool ensureImmediateModeLogicOpLibrary() {
+        if (immediateModeLogicOpLibrary != nil) {
+            return true;
+        }
+        if (!ensureImmediateModeLibrary() || immediateModeLibrarySource == nil) {
+            return false;
+        }
+        MTLCompileOptions* options = [[MTLCompileOptions alloc] init];
+        ScopedOwnedObjCObject optionsRelease(options);
+        options.preprocessorMacros = @{@"APPGL_IMMEDIATE_LOGIC_OP": @"1"};
+        NSError* error = nil;
+        immediateModeLogicOpLibrary =
+            [device newLibraryWithSource:immediateModeLibrarySource
+                                 options:options
+                                   error:&error];
+        if (immediateModeLogicOpLibrary == nil) {
+            NSLog(@"[AppGL] immediate-mode logic-op library build failed: %@", error);
+            return false;
+        }
+        static const char* const kNames[kImmediateModeFragmentFunctionCount] = {
+            "appgl_immediate_color_fs", "appgl_immediate_color_mrt2_fs",
+            "appgl_immediate_textured_fs", "appgl_immediate_textured_mrt2_fs",
+            "appgl_immediate_textured_1d_fs", "appgl_immediate_textured_1d_mrt2_fs",
+            "appgl_immediate_textured_3d_fs", "appgl_immediate_textured_3d_mrt2_fs",
+            "appgl_immediate_textured_cube_fs", "appgl_immediate_textured_cube_mrt2_fs",
+        };
+        bool all = true;
+        for (std::size_t i = 0; i < kImmediateModeFragmentFunctionCount; ++i) {
+            immediateModeLogicOpFragmentFns[i] = [immediateModeLogicOpLibrary
+                newFunctionWithName:[NSString stringWithUTF8String:kNames[i]]];
+            all = all && immediateModeLogicOpFragmentFns[i] != nil;
+        }
+        // The sample-masked forms, for a draw that applies both.
+        for (std::size_t i = 0; i < kImmediateModeFragmentFunctionCount; ++i) {
+            const std::string masked = std::string(kNames[i], std::strlen(kNames[i]) - 3) + "_masked_fs";
+            immediateModeLogicOpMaskedFragmentFns[i] = [immediateModeLogicOpLibrary
+                newFunctionWithName:[NSString stringWithUTF8String:masked.c_str()]];
+            all = all && immediateModeLogicOpMaskedFragmentFns[i] != nil;
+        }
+        return all;
+    }
+
     static std::uint64_t computeImmediateModePipelineKey(
         MTLPixelFormat colorFormat0,
         MTLPixelFormat colorFormat1,
@@ -22633,7 +22850,8 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
         const TranslatedDrawInfo::BlendState& blend0,
         const TranslatedDrawInfo::BlendState& blend1,
         bool useMRT2,
-        bool sampleMasked)
+        bool sampleMasked,
+        bool logicOp = false)
     {
         std::uint64_t key = 0;
         key |= static_cast<std::uint64_t>(colorFormat0 & 0xFF) << 56;
@@ -22655,6 +22873,9 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
             key ^= value + 0x9e3779b97f4a7c15ULL + (key << 6u) + (key >> 2u);
         };
         mix(useMRT2 ? 1ULL : 0ULL);
+        if (logicOp) {
+            mix(0x4C4F474943ULL);
+        }
         if (useMRT2) {
             mix(static_cast<std::uint64_t>(colorFormat1));
             mix(blend1.enabled ? 1ULL : 0ULL);
@@ -22685,11 +22906,12 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
                                       const TranslatedDrawInfo::BlendState& blend0,
                                       const TranslatedDrawInfo::BlendState& blend1,
                                       bool useMRT2,
-                                      bool sampleMasked) {
+                                      bool sampleMasked,
+                                      bool logicOp = false) {
         const std::uint64_t pipelineKey =
             computeImmediateModePipelineKey(
                 colorFormat0, colorFormat1, depthFormat, stencilFormat,
-                sampleCount, blend0, blend1, useMRT2, sampleMasked);
+                sampleCount, blend0, blend1, useMRT2, sampleMasked, logicOp);
         if (immediateModeColorPipelineState != nil
             && immediateModeTextured2DPipelineState != nil
             && immediateModeTextured1DPipelineState != nil
@@ -22756,8 +22978,15 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
         auto fragmentFunction = [&](id<MTLFunction> single,
                                     id<MTLFunction> twoTargets,
                                     std::size_t maskedIndex) -> id<MTLFunction> {
+            const std::size_t index = maskedIndex + (useMRT2 ? 1u : 0u);
             if (sampleMasked) {
-                return immediateModeMaskedFragmentFns[maskedIndex + (useMRT2 ? 1u : 0u)];
+                return logicOp ? immediateModeLogicOpMaskedFragmentFns[index]
+                               : immediateModeMaskedFragmentFns[index];
+            }
+            // A draw that applies a colour logical operation takes the
+            // functions of the logic-op build of the library (same order).
+            if (logicOp) {
+                return immediateModeLogicOpFragmentFns[index];
             }
             return useMRT2 ? twoTargets : single;
         };
@@ -25542,6 +25771,21 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                                             : info.blend,
                 useMRT2 ? info.fboColorAlphaModes[1]
                         : TranslatedDrawInfo::FboColorAlphaMode::Stored);
+        // Colour logical operation (GL 4.6 compatibility section 17.3.9):
+        // an operation other than COPY on a fixed-point colour buffer takes
+        // the logic-op build of the fragment functions. COPY writes the
+        // colour as it is, as does a buffer the operation has no effect on
+        // (floating point, sRGB-encoded); blending is off either way.
+        const std::uint32_t logicOpBits0 = info.logicOpEnabled
+            ? appglImmediateLogicOpBits(colorFormat) : 0u;
+        const std::uint32_t logicOpBits1 = info.logicOpEnabled && useMRT2
+            ? appglImmediateLogicOpBits(colorFormat1) : 0u;
+        const bool logicOpActive =
+            info.logicOpEnabled && info.logicOp != GL_COPY &&
+            (logicOpBits0 != 0u || logicOpBits1 != 0u);
+        if (logicOpActive && !ensureImmediateModeLogicOpLibrary()) {
+            return false;
+        }
         if (!ensureImmediateModePipelines(
                 colorFormat,
                 colorFormat1,
@@ -25551,7 +25795,8 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                 immediateBlend0,
                 immediateBlend1,
                 useMRT2,
-                sampleMasked)) {
+                sampleMasked,
+                logicOpActive)) {
             return false;
         }
 
@@ -26044,6 +26289,17 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         [encoder setFragmentBytes:&textureState
                             length:sizeof(textureState)
                            atIndex:0];
+        if (logicOpActive) {
+            const std::uint32_t logicOpState[4] = {
+                static_cast<std::uint32_t>(info.logicOp),
+                logicOpBits0,
+                logicOpBits1,
+                0u,
+            };
+            [encoder setFragmentBytes:logicOpState
+                                length:sizeof(logicOpState)
+                               atIndex:2];
+        }
         if (sampleMasked) {
             const std::uint32_t sampleMask = info.sampleMask;
             [encoder setFragmentBytes:&sampleMask
@@ -33701,6 +33957,13 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         for (id<MTLFunction> fn : immediateModeMaskedFragmentFns) {
             addFunction(fn);
         }
+        addLibrary(immediateModeLogicOpLibrary);
+        for (auto fn : immediateModeLogicOpFragmentFns) {
+            addFunction(fn);
+        }
+        for (auto fn : immediateModeLogicOpMaskedFragmentFns) {
+            addFunction(fn);
+        }
         addRenderPipeline(immediateModeColorPipelineState);
         addRenderPipeline(immediateModeTextured2DPipelineState);
         addRenderPipeline(immediateModeTextured1DPipelineState);
@@ -34121,6 +34384,16 @@ private:
     id<MTLRenderPipelineState> immediateModeTextured3DPipelineState = nil;
     id<MTLRenderPipelineState> immediateModeTexturedCubePipelineState = nil;
     std::uint64_t immediateModePipelineKey = 0;
+    // The immediate-mode library's source and its logic-op build (see
+    // ensureImmediateModeLogicOpLibrary): the ten fragment functions in
+    // the order colour, colour MRT2, 2D, 2D MRT2, 1D, 1D MRT2, 3D, 3D MRT2,
+    // cube, cube MRT2.
+    static constexpr std::size_t kImmediateModeFragmentFunctionCount = 10;
+    NSString* immediateModeLibrarySource = nil;
+    id<MTLLibrary> immediateModeLogicOpLibrary = nil;
+    id<MTLFunction> immediateModeLogicOpFragmentFns[kImmediateModeFragmentFunctionCount] = {};
+    // The masked forms of the ten (the same order) in the logic-op build.
+    id<MTLFunction> immediateModeLogicOpMaskedFragmentFns[kImmediateModeFragmentFunctionCount] = {};
     id<MTLSamplerState> immediateModeSamplerState = nil;
     id<MTLLibrary> depthStencilUploadLibrary = nil;
     id<MTLFunction> depthStencilUploadVertexFn = nil;

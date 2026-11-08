@@ -9825,6 +9825,9 @@ void GLContext::endImmediate() {
         if (info.polygonStippleEnabled) {
             info.polygonStipple = impl_->polygonStipple;
         }
+        // Colour logical operation (GL 4.6 compatibility section 17.3.9).
+        info.logicOpEnabled = impl_->state->isEnabled(GL_COLOR_LOGIC_OP);
+        info.logicOp = impl_->fixedFunctionLogicOp;
         info.polygonOffsetFactor = rasterStateForPolygonMode.polygonOffsetFactor;
         info.polygonOffsetUnits = rasterStateForPolygonMode.polygonOffsetUnits;
         info.polygonOffsetClamp = rasterStateForPolygonMode.polygonOffsetClamp;
@@ -13125,6 +13128,9 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         if (info.polygonStippleEnabled) {
             info.polygonStipple = impl_->polygonStipple;
         }
+        // Colour logical operation (GL 4.6 compatibility section 17.3.9).
+        info.logicOpEnabled = impl_->state->isEnabled(GL_COLOR_LOGIC_OP);
+        info.logicOp = impl_->fixedFunctionLogicOp;
         // Fragment colour clamping (GL 4.6 compatibility sections 15.2.3
         // and 18.1.1): the fragment functions clamp the final colour.
         info.clampFragmentColor = impl_->fragmentColorClampActive();

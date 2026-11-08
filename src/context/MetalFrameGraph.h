@@ -1118,6 +1118,11 @@ struct ImmediateDrawInfo {
     bool polygonStippleEnabled = false;
     std::array<std::uint32_t, 32> polygonStipple{};
     TranslatedDrawInfo::BlendState blend;
+    // Colour logical operation (GL 4.6 compatibility section 17.3.9):
+    // COLOR_LOGIC_OP and the operation LogicOp selected. Blending is off
+    // while it is enabled (blend.enabled says so).
+    bool logicOpEnabled = false;
+    GLenum logicOp = GL_COPY;
     // Blend state per draw buffer when it differs from draw buffer 0's, as
     // in TranslatedDrawInfo; this route draws to attachments 0 and 1.
     bool drawBufferBlendDiffers = false;
