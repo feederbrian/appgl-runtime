@@ -9568,7 +9568,12 @@ void GLContext::endImmediate() {
             drawCount, impl_->currentImmediateGenericAttribSnapshot());
         drawGenericAttribs = currentValueSnapshots.data();
     }
-    if (impl_->encodeImmediateTranslatedProgramDraw(
+    // Points and lines expanded into triangles above are not polygons:
+    // polygon stipple does not apply to them (GL 4.6 compatibility
+    // section 14.6.2).
+    impl_->immediateTranslatedDrawHoldsNoPolygons =
+        polygonOffsetPrimitiveMode != GL_TRIANGLES;
+    const bool drawnAsTranslatedProgram = impl_->encodeImmediateTranslatedProgramDraw(
             drawMode,
             drawVerts,
             drawCount,
@@ -9586,7 +9591,9 @@ void GLContext::endImmediate() {
                 ? sizeof(ImmediateGenericAttribSnapshot)
                 : 0,
             drawGenericAttribs != nullptr ? drawCount : 0,
-            &drawMvp)) {
+            &drawMvp);
+    impl_->immediateTranslatedDrawHoldsNoPolygons = false;
+    if (drawnAsTranslatedProgram) {
         return;
     }
     if (immediateTargetsIntegerColorAttachment) {

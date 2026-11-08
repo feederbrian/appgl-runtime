@@ -505,6 +505,12 @@ struct TranslatedDrawInfo {
     // draw-local MSL variant when the shader did not write gl_PointSize.
     GLfloat fixedPointSize = 1.0f;
     GLenum pointSpriteCoordOrigin = GL_UPPER_LEFT;
+    // Polygon stipple (GL 4.6 compatibility section 14.6.2): enabled with
+    // both faces in FILL mode. The frame graph applies it to a draw of
+    // polygons; polygonStipple is the pattern, row r first, bit x of a row
+    // for column x.
+    bool polygonStippleEnabled = false;
+    std::array<std::uint32_t, 32> polygonStipple{};
     // GL 4.6 core section 13.7: the client-defined clip half-spaces enabled
     // through CLIP_DISTANCEi, bit i for half-space i. Metal clips by every
     // element of a vertex function's clip distance array, so a draw whose

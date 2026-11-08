@@ -41540,6 +41540,9 @@ fragment float4 appgl_bptc_readback_fs(
         rows.fill(0xffffffffu);
         return rows;
     }();
+    // A glEnd draw of a program whose points or lines the immediate route
+    // expanded into triangles: polygon stipple does not apply to it.
+    bool immediateTranslatedDrawHoldsNoPolygons = false;
     static constexpr GLsizei kMaxSelectNameStackDepth = 64;
     struct SelectionState {
         GLenum renderMode = GL_RENDER;
@@ -55509,6 +55512,14 @@ static void populateTranslatedDrawFixedFunctionState(
     }
     tdi.fixedPointSize = std::max<GLfloat>(1.0f, tdi.fixedPointSize);
     tdi.pointSpriteCoordOrigin = state.rasterState().pointSpriteCoordOrigin;
+    // Polygon stipple (GL 4.6 compatibility section 14.6.2) masks the
+    // fragments of polygons rasterized in FILL mode.
+    if (context != nullptr && state.isEnabled(GL_POLYGON_STIPPLE) &&
+        state.rasterState().polygonModeFront == GL_FILL &&
+        state.rasterState().polygonModeBack == GL_FILL) {
+        tdi.polygonStippleEnabled = true;
+        tdi.polygonStipple = context->polygonStipplePattern();
+    }
     const auto& alphaTest = state.alphaTestState();
     tdi.alphaTestEnabled =
         appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
@@ -60374,6 +60385,9 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
         *state,
         effectiveFragmentShadingRateForProgram(*owner, program),
         owner);
+    if (immediateTranslatedDrawHoldsNoPolygons) {
+        tdi.polygonStippleEnabled = false;
+    }
     assignTranslatedDrawProgramMsl(tdi, *program);
     tdi.vertexReflection = &program->vertexReflection;
     tdi.fragmentReflection = &program->fragmentReflection;

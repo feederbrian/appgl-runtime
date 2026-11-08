@@ -7376,6 +7376,121 @@ static std::string rewriteFragmentMSLForExpandedPrimitiveID(const std::string& f
     return working;
 }
 
+// Polygon stipple (GL 4.6 compatibility section 14.6.2): a polygon's
+// fragment at window coordinates (xw, yw) is kept only where bit
+// (xw mod 32, yw mod 32) of the pattern is 1. The window y is the one
+// gl_FragCoord holds (section 15.2.2): Metal's [[position]].y taken
+// through the fragment coordinate parameters the encoder binds for
+// gl_FragCoord. The test runs first in the fragment function, before
+// the function changes any parameter; the pattern is part of the text.
+static std::string rewriteFragmentMSLForPolygonStipple(
+    const std::string& fsMsl,
+    const std::array<std::uint32_t, 32>& pattern,
+    bool* rewritten)
+{
+    if (rewritten != nullptr) {
+        *rewritten = false;
+    }
+    if (fsMsl.find("_appglPolygonStipple") != std::string::npos) {
+        return fsMsl;
+    }
+    std::string working = fsMsl;
+    const std::size_t openParen = working.find("main0(");
+    if (openParen == std::string::npos) {
+        return fsMsl;
+    }
+    std::size_t sigLineStart = working.rfind('\n', openParen);
+    sigLineStart = (sigLineStart == std::string::npos) ? 0 : sigLineStart + 1;
+    const std::size_t fragmentKeyword = working.find("fragment", sigLineStart);
+    if (fragmentKeyword == std::string::npos || fragmentKeyword > openParen) {
+        return fsMsl;
+    }
+    const std::size_t paramStart = openParen + 6;
+    std::size_t depth = 1;
+    std::size_t paramEnd = paramStart;
+    while (paramEnd < working.size() && depth > 0) {
+        const char c = working[paramEnd];
+        if (c == '(') ++depth;
+        else if (c == ')') { --depth; if (depth == 0) break; }
+        ++paramEnd;
+    }
+    if (depth != 0 || paramEnd >= working.size()) {
+        return fsMsl;
+    }
+    const std::string paramSlice =
+        working.substr(paramStart, paramEnd - paramStart);
+    const bool hasExistingParams =
+        paramSlice.find_first_not_of(" \t\n\r") != std::string::npos;
+    std::string positionExpr = "_appglPolygonStipplePos";
+    std::string addedParams;
+    const std::size_t positionAttr = paramSlice.find("[[position]]");
+    if (positionAttr != std::string::npos) {
+        std::size_t nameEnd = positionAttr;
+        while (nameEnd > 0 &&
+               std::isspace(static_cast<unsigned char>(paramSlice[nameEnd - 1]))) {
+            --nameEnd;
+        }
+        std::size_t nameStart = nameEnd;
+        while (nameStart > 0 &&
+               appglMslIdentifierChar(paramSlice[nameStart - 1])) {
+            --nameStart;
+        }
+        if (nameStart == nameEnd) {
+            return fsMsl;
+        }
+        positionExpr = paramSlice.substr(nameStart, nameEnd - nameStart);
+    } else {
+        addedParams.append("float4 _appglPolygonStipplePos [[position]]");
+    }
+    if (working.find("_appgl_FragCoordParams") == std::string::npos) {
+        if (!addedParams.empty()) {
+            addedParams.append(", ");
+        }
+        addedParams.append("constant float4& _appgl_FragCoordParams [[buffer(");
+        addedParams.append(std::to_string(
+            static_cast<unsigned long long>(kAppGLFragCoordParamsBufferSlot)));
+        addedParams.append(")]]");
+    }
+    if (!addedParams.empty()) {
+        working.insert(paramEnd, (hasExistingParams ? ", " : "") + addedParams);
+        paramEnd += (hasExistingParams ? 2u : 0u) + addedParams.size();
+    }
+    const std::size_t bodyStart = working.find('{', paramEnd);
+    if (bodyStart == std::string::npos) {
+        return fsMsl;
+    }
+    std::string test;
+    test.append("\n    {\n        const uint _appglStippleX = uint(int(floor(");
+    test.append(positionExpr);
+    test.append(".x))) & 31u;\n        const uint _appglStippleY = uint(int(floor(");
+    test.append("_appgl_FragCoordParams.x + _appgl_FragCoordParams.y * ");
+    test.append(positionExpr);
+    test.append(".y))) & 31u;\n");
+    test.append("        if (((_appglPolygonStipple[_appglStippleY] >> _appglStippleX) & 1u) == 0u) {\n");
+    test.append("            discard_fragment();\n        }\n    }");
+    working.insert(bodyStart + 1, test);
+    std::string table = "constant uint _appglPolygonStipple[32] = {";
+    for (std::size_t row = 0; row < pattern.size(); ++row) {
+        char word[16];
+        std::snprintf(word, sizeof(word), "%s0x%08Xu", row == 0 ? "" : ", ",
+                      static_cast<unsigned>(pattern[row]));
+        table.append(word);
+    }
+    table.append("};\n");
+    const std::size_t usingPos = working.find("using namespace metal;");
+    if (usingPos != std::string::npos) {
+        const std::size_t lineEnd = working.find('\n', usingPos);
+        working.insert(lineEnd == std::string::npos ? working.size() : lineEnd + 1,
+                       table);
+    } else {
+        working.insert(0, table);
+    }
+    if (rewritten != nullptr) {
+        *rewritten = true;
+    }
+    return working;
+}
+
 static std::string rewriteFragmentMSLForAlphaTest(const std::string& fsMsl,
                                                   GLenum func,
                                                   GLfloat ref,
@@ -10388,6 +10503,33 @@ struct MetalFrameGraph::Impl {
                 info.metalFragmentFunctionOut = nullptr;
             }
         }
+        // Polygon stipple (GL 4.6 compatibility section 14.6.2) applies to
+        // polygon primitives rasterized in FILL mode.
+        std::string polygonStippleFragmentMSL;
+        bool polygonStippleFragmentRewritten = false;
+        const bool drawRasterizesPolygons =
+            info.mode == GL_TRIANGLES || info.mode == GL_TRIANGLE_STRIP ||
+            info.mode == GL_TRIANGLE_FAN || info.mode == GL_QUADS ||
+            info.mode == GL_QUAD_STRIP || info.mode == GL_POLYGON ||
+            info.mode == GL_TRIANGLES_ADJACENCY ||
+            info.mode == GL_TRIANGLE_STRIP_ADJACENCY;
+        if (hasFragmentStage && info.polygonStippleEnabled &&
+            drawRasterizesPolygons && !info.polygonModePoints &&
+            !info.wireframe && !info.rasterizerDiscard) {
+            polygonStippleFragmentMSL = rewriteFragmentMSLForPolygonStipple(
+                *info.fragmentMSL, info.polygonStipple,
+                &polygonStippleFragmentRewritten);
+            if (polygonStippleFragmentRewritten) {
+                info.fragmentMSL = &polygonStippleFragmentMSL;
+                info.programMslVolatile = true;
+                info.mslPredicateCacheValid = false;
+                info.fragmentMslUsesArgumentBuffer =
+                    polygonStippleFragmentMSL.find(
+                        "spvDescriptorSetBuffer") != std::string::npos;
+                info.metalFragmentFunction = nullptr;
+                info.metalFragmentFunctionOut = nullptr;
+            }
+        }
 
         // Phase 8X Group 4d follow-up¹⁴ — map-based cache lookup.
         // The cache key encodes (colorFormat, blend tuple, per-
@@ -10488,6 +10630,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("alpha_test");
             } else if (fragmentOutputAbiRewritten) {
                 rejectTranslatedPlan("fragment_output_abi");
+            } else if (polygonStippleFragmentRewritten) {
+                rejectTranslatedPlan("polygon_stipple");
             } else if (hasAdditionalColorTargets) {
                 rejectTranslatedPlan("mrt_extra_color");
             } else if (forceArgBufEnv) {
