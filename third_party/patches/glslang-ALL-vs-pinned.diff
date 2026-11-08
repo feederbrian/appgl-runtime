@@ -1375,7 +1375,7 @@ index 68e57e3..9846e07 100644
      TConstUnionArray unionArray(1);
      unionArray[0].setDConst(d);
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..0f92b0d 100644
+index 99771e1..54b1d47 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -72,13 +72,21 @@ TParseContext::TParseContext(TSymbolTable& symbolTable, TIntermediate& interm, b
@@ -3586,7 +3586,33 @@ index 99771e1..0f92b0d 100644
          error(loc, "cannot declare a default, include a type or full declaration", "binding", "");
      if (qualifier.hasAnyLocation())
          error(loc, "cannot declare a default, use a full declaration", "location/component/index", "");
-@@ -11634,6 +12994,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
+@@ -11599,6 +12959,25 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
+         (expression->getBasicType() != EbtInt && expression->getBasicType() != EbtUint) ||
+         expression->getType().isArray() || expression->getType().isMatrix() || expression->getType().isVector())
+             error(loc, "condition must be a scalar integer expression", "switch", "");
++    // [appgl-local] A case label is tested for equal value with the init-expression (GLSL 1.30 section
++    // 6.2); the equality operators need the two types to match or one operand to convert to the other's
++    // type (section 5.9), and before GLSL 4.00 no implicit conversion exists between signed and unsigned
++    // integers (section 4.1.10). GLSL 4.30 section 6.2 converts an int label to a uint init-expression,
++    // which canImplicitlyPromote allows from 4.00. Under the relaxed rules that compile desktop OpenGL GLSL a
++    // desktop source refuses a case label of the other signedness where neither type converts to the other.
++    else if (! isEsProfile() && spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed) {
++        const TBasicType selectorType = expression->getBasicType();
++        for (TIntermNode* node : *switchSequenceStack.back()) {
++            TIntermBranch* label = node->getAsBranchNode();
++            if (label == nullptr || label->getFlowOp() != EOpCase || label->getExpression() == nullptr)
++                continue;
++            const TBasicType labelType = label->getExpression()->getBasicType();
++            if (labelType != selectorType && (labelType == EbtInt || labelType == EbtUint) &&
++                ! intermediate.canImplicitlyPromote(labelType, selectorType, EOpCase) &&
++                ! intermediate.canImplicitlyPromote(selectorType, labelType, EOpCase))
++                error(label->getLoc(), "case label type does not match the init-expression type", "case", "");
++        }
++    }
+ 
+     // If there is nothing to do, drop the switch but still execute the expression
+     TIntermSequence* switchSequence = switchSequenceStack.back();
+@@ -11634,6 +13013,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
      return switchNode;
  }
  

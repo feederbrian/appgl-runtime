@@ -1,0 +1,56 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sun, 8 Nov 2026 01:08:49 -0800
+Subject: [PATCH 88/88] Refuse a case label of the other signedness without a
+ conversion
+
+A case label is tested for equal value with the init-expression of
+its switch (GLSL 1.30 section 6.2). The equality operators need the
+operand types to match, or an implicit conversion that makes them
+match (section 5.9), and before GLSL 4.00 no implicit conversion
+exists between signed and unsigned integers (section 4.1.10). GLSL
+4.30 section 6.2 converts an int label to a uint init-expression,
+which the conversion table allows from 4.00 on.
+
+Under the relaxed Vulkan rules that compile desktop OpenGL GLSL, a
+desktop source now refuses a case label whose signedness differs
+from the init-expression's when neither type converts to the other.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp | 19 +++++++++++++++++++
+ 1 file changed, 19 insertions(+)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 0f92b0d..54b1d47 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -12959,6 +12959,25 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
+         (expression->getBasicType() != EbtInt && expression->getBasicType() != EbtUint) ||
+         expression->getType().isArray() || expression->getType().isMatrix() || expression->getType().isVector())
+             error(loc, "condition must be a scalar integer expression", "switch", "");
++    // [appgl-local] A case label is tested for equal value with the init-expression (GLSL 1.30 section
++    // 6.2); the equality operators need the two types to match or one operand to convert to the other's
++    // type (section 5.9), and before GLSL 4.00 no implicit conversion exists between signed and unsigned
++    // integers (section 4.1.10). GLSL 4.30 section 6.2 converts an int label to a uint init-expression,
++    // which canImplicitlyPromote allows from 4.00. Under the relaxed rules that compile desktop OpenGL GLSL a
++    // desktop source refuses a case label of the other signedness where neither type converts to the other.
++    else if (! isEsProfile() && spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed) {
++        const TBasicType selectorType = expression->getBasicType();
++        for (TIntermNode* node : *switchSequenceStack.back()) {
++            TIntermBranch* label = node->getAsBranchNode();
++            if (label == nullptr || label->getFlowOp() != EOpCase || label->getExpression() == nullptr)
++                continue;
++            const TBasicType labelType = label->getExpression()->getBasicType();
++            if (labelType != selectorType && (labelType == EbtInt || labelType == EbtUint) &&
++                ! intermediate.canImplicitlyPromote(labelType, selectorType, EOpCase) &&
++                ! intermediate.canImplicitlyPromote(selectorType, labelType, EOpCase))
++                error(label->getLoc(), "case label type does not match the init-expression type", "case", "");
++        }
++    }
+ 
+     // If there is nothing to do, drop the switch but still execute the expression
+     TIntermSequence* switchSequence = switchSequenceStack.back();
+-- 
+2.50.1 (Apple Git-155)
+
