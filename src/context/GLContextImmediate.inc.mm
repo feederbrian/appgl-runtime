@@ -8348,6 +8348,12 @@ void GLContext::endImmediate() {
         if (!appglCompatProfileEnabled()) {
             return false;
         }
+        // The copy writes every sample of a pixel alike; a draw whose
+        // sample mask removes a sample (GL 4.6 section 14.9.3) is held
+        // by the GPU draw alone.
+        if (impl_->fragmentCoverageSampleMaskForDraw() != 0xFFFFFFFFu) {
+            return false;
+        }
         // This mirror paints every draw buffer with draw buffer 0's blend
         // enable and write mask; when a framebuffer object's draw buffers
         // differ, only the GPU draw holds the right result.
@@ -9624,6 +9630,9 @@ void GLContext::endImmediate() {
         // Fragment colour clamping (GL 4.6 compatibility sections 15.2.3
         // and 18.1.1): the fragment functions clamp the final colour.
         info.clampFragmentColor = impl_->fragmentColorClampActive();
+        // The fragment coverage mask the draw applies (GL 4.6 section
+        // 14.9.3); all ones unless it removes a sample.
+        info.sampleMask = impl_->fragmentCoverageSampleMaskForDraw();
         const auto& alphaTest = impl_->state->alphaTestState();
         info.alphaTestEnabled =
             appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
@@ -12902,6 +12911,9 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         // Fragment colour clamping (GL 4.6 compatibility sections 15.2.3
         // and 18.1.1): the fragment functions clamp the final colour.
         info.clampFragmentColor = impl_->fragmentColorClampActive();
+        // The fragment coverage mask the draw applies (GL 4.6 section
+        // 14.9.3); all ones unless it removes a sample.
+        info.sampleMask = impl_->fragmentCoverageSampleMaskForDraw();
         const auto& alphaTest = impl_->state->alphaTestState();
         info.alphaTestEnabled =
             appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
@@ -12944,6 +12956,12 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     };
 
     auto paintSimpleRectToShadow = [&]() -> bool {
+            // The copy writes every sample of a pixel alike; a draw whose
+            // sample mask removes a sample (GL 4.6 section 14.9.3) is
+            // held by the GPU draw alone.
+            if (impl_->fragmentCoverageSampleMaskForDraw() != 0xFFFFFFFFu) {
+                return false;
+            }
             auto hasFixedFunctionTextureForShadow = [&]() -> bool {
                 void* probeSamplerState = nullptr;
                 GLenum probeInternalFormat = 0;

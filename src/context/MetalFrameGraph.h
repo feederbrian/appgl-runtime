@@ -1087,6 +1087,12 @@ struct ImmediateDrawInfo {
     bool alphaTestEnabled = false;
     GLenum alphaTestFunc = GL_ALWAYS;
     GLfloat alphaTestRef = 0.0f;
+    // The fragment coverage mask of GL 4.6 section 14.9.3 as the draw
+    // applies it: all ones when it removes no sample of the draw
+    // framebuffer, else the SAMPLE_COVERAGE and SAMPLE_MASK masks
+    // combined. A draw into a multisample target whose mask removes a
+    // sample writes it as the fragment's sample mask output.
+    std::uint32_t sampleMask = 0xFFFFFFFFu;
     // Fragment colour clamping (CLAMP_FRAGMENT_COLOR; GL 4.6 compatibility
     // sections 15.2.3 and 18.1.1) is in effect: the final fragment colour
     // is clamped to [0, 1] before the per-fragment operations.

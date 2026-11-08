@@ -27636,6 +27636,33 @@ struct GLContext::Impl {
         return 0;
     }
 
+    // GL 4.6 section 14.9.3: with multisample rasterization enabled and a
+    // draw framebuffer whose SAMPLE_BUFFERS is one, the fragment coverage
+    // is ANDed with the SAMPLE_COVERAGE and SAMPLE_MASK masks. The mask a
+    // fixed-function draw applies: all ones when it removes no sample of
+    // the draw framebuffer, else the combined mask; for a framebuffer of
+    // one sample, bit 0 decides for every sample the image stores.
+    std::uint32_t fragmentCoverageSampleMaskForDraw() const {
+        if (state == nullptr || !state->isEnabled(GL_MULTISAMPLE)) {
+            return 0xFFFFFFFFu;
+        }
+        const GLuint drawName = state->boundDrawFramebuffer();
+        const GLsizei samples = drawName == 0
+            ? defaultFramebufferSampleCount()
+            : framebufferObjectSampleCount(drawName);
+        if (samples <= 0) {
+            return 0xFFFFFFFFu;
+        }
+        const std::uint32_t mask = combinedFragmentSampleMask(*state);
+        const std::uint32_t full = samples >= 32
+            ? 0xFFFFFFFFu
+            : ((1u << static_cast<std::uint32_t>(samples)) - 1u);
+        if ((mask & full) == full) {
+            return 0xFFFFFFFFu;
+        }
+        return samples == 1 ? 0u : mask;
+    }
+
     // Every translated draw reaches the encoder through
     // encodeTranslatedDrawAndMarkFbo. When the bound draw framebuffer is a
     // framebuffer object without images whose default width and height are

@@ -8014,6 +8014,9 @@ struct MetalFrameGraph::Impl {
         releaseOwnedObjCObject(immediateModeTextured3DMRT2FragmentFn);
         releaseOwnedObjCObject(immediateModeTexturedCubeFragmentFn);
         releaseOwnedObjCObject(immediateModeTexturedCubeMRT2FragmentFn);
+        for (id<MTLFunction> fn : immediateModeMaskedFragmentFns) {
+            releaseOwnedObjCObject(fn);
+        }
         releaseOwnedObjCObject(immediateModeColorPipelineState);
         releaseOwnedObjCObject(immediateModeTextured2DPipelineState);
         releaseOwnedObjCObject(immediateModeTextured1DPipelineState);
@@ -22033,6 +22036,224 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
     return appgl_immediate_mrt2_color(
         appgl_immediate_finish(color, textureState));
 }
+
+// Fragment coverage limited by the sample mask (GL 4.6 section 14.9.3):
+// Metal's pipeline has no sample mask state, so a draw whose coverage
+// SAMPLE_MASK or SAMPLE_COVERAGE limits takes these variants of the entry
+// points above, which write the mask (fragment buffer 1) as the sample
+// mask output; Metal ANDs it with the rasterized coverage.
+struct AppGLImmediateMaskedOut {
+    float4 color [[color(0)]];
+    uint mask [[sample_mask]];
+};
+
+struct AppGLImmediateMaskedMRT2Out {
+    float4 color0 [[color(0)]];
+    float4 color1 [[color(1)]];
+    uint mask [[sample_mask]];
+};
+
+static AppGLImmediateMaskedOut appgl_immediate_masked(float4 color, uint mask) {
+    AppGLImmediateMaskedOut out;
+    out.color = color;
+    out.mask = mask;
+    return out;
+}
+
+static AppGLImmediateMaskedMRT2Out appgl_immediate_masked_mrt2(uint mask, float4 color) {
+    AppGLImmediateMaskedMRT2Out out;
+    out.color0 = color;
+    out.color1 = color;
+    out.mask = mask;
+    return out;
+}
+
+fragment AppGLImmediateMaskedOut appgl_immediate_color_masked_fs(
+    AppGLImmediateOut in [[stage_in]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant uint& sampleMask [[buffer(1)]]
+) {
+    return appgl_immediate_masked(appgl_immediate_finish(in.color, textureState), sampleMask);
+}
+
+fragment AppGLImmediateMaskedMRT2Out appgl_immediate_color_mrt2_masked_fs(
+    AppGLImmediateOut in [[stage_in]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant uint& sampleMask [[buffer(1)]]
+) {
+    return appgl_immediate_masked_mrt2(sampleMask,
+        appgl_immediate_finish(in.color, textureState));
+}
+
+fragment AppGLImmediateMaskedOut appgl_immediate_textured_masked_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture2d<float> tex [[texture(0)]],
+    texture2d<float> tex1 [[texture(1)]],
+    sampler samp [[sampler(0)]],
+    sampler samp1 [[sampler(1)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant uint& sampleMask [[buffer(1)]]
+) {
+    const AppGLImmediateStage stage0 = textureState.stage[0];
+    const AppGLImmediateStage stage1 = textureState.stage[1];
+    const float4 sample = appgl_immediate_sample_2d_texture(
+        appgl_immediate_stage_texcoord(in, stage0), tex, samp, stage0);
+    float4 sample1 = float4(0.0f);
+    if (stage1.enabled != 0u) {
+        sample1 = appgl_immediate_sample_2d_texture(
+            appgl_immediate_stage_texcoord(in, stage1), tex1, samp1, stage1);
+    }
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, sample1, stage0, stage1);
+    return appgl_immediate_masked(appgl_immediate_finish(color, textureState), sampleMask);
+}
+
+fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_mrt2_masked_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture2d<float> tex [[texture(0)]],
+    texture2d<float> tex1 [[texture(1)]],
+    sampler samp [[sampler(0)]],
+    sampler samp1 [[sampler(1)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant uint& sampleMask [[buffer(1)]]
+) {
+    const AppGLImmediateStage stage0 = textureState.stage[0];
+    const AppGLImmediateStage stage1 = textureState.stage[1];
+    const float4 sample = appgl_immediate_sample_2d_texture(
+        appgl_immediate_stage_texcoord(in, stage0), tex, samp, stage0);
+    float4 sample1 = float4(0.0f);
+    if (stage1.enabled != 0u) {
+        sample1 = appgl_immediate_sample_2d_texture(
+            appgl_immediate_stage_texcoord(in, stage1), tex1, samp1, stage1);
+    }
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, sample1, stage0, stage1);
+    return appgl_immediate_masked_mrt2(sampleMask,
+        appgl_immediate_finish(color, textureState));
+}
+
+fragment AppGLImmediateMaskedOut appgl_immediate_textured_1d_masked_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture1d<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant uint& sampleMask [[buffer(1)]]
+) {
+    const AppGLImmediateStage stage0 = textureState.stage[0];
+    const float2 st = appgl_immediate_projected_st(
+        appgl_immediate_stage_texcoord(in, stage0));
+    const float4 sample = appgl_immediate_apply_border(
+        tex.sample(samp, st.x),
+        float2(st.x, 0.5f),
+        false,
+        stage0);
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
+    return appgl_immediate_masked(appgl_immediate_finish(color, textureState), sampleMask);
+}
+
+fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_1d_mrt2_masked_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture1d<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant uint& sampleMask [[buffer(1)]]
+) {
+    const AppGLImmediateStage stage0 = textureState.stage[0];
+    const float2 st = appgl_immediate_projected_st(
+        appgl_immediate_stage_texcoord(in, stage0));
+    const float4 sample = appgl_immediate_apply_border(
+        tex.sample(samp, st.x),
+        float2(st.x, 0.5f),
+        false,
+        stage0);
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
+    return appgl_immediate_masked_mrt2(sampleMask,
+        appgl_immediate_finish(color, textureState));
+}
+
+fragment AppGLImmediateMaskedOut appgl_immediate_textured_3d_masked_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture3d<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant uint& sampleMask [[buffer(1)]]
+) {
+    const AppGLImmediateStage stage0 = textureState.stage[0];
+    float3 coord = appgl_immediate_projected_str(
+        appgl_immediate_stage_texcoord(in, stage0));
+    if (stage0.sampleYFlip != 0u) {
+        coord.y = 1.0f - coord.y;
+    }
+    const float4 sample = appgl_immediate_apply_border(
+        tex.sample(samp, coord, bias(stage0.lodBias)),
+        coord.xy,
+        true,
+        stage0);
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
+    return appgl_immediate_masked(appgl_immediate_finish(color, textureState), sampleMask);
+}
+
+fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_3d_mrt2_masked_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture3d<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant uint& sampleMask [[buffer(1)]]
+) {
+    const AppGLImmediateStage stage0 = textureState.stage[0];
+    float3 coord = appgl_immediate_projected_str(
+        appgl_immediate_stage_texcoord(in, stage0));
+    if (stage0.sampleYFlip != 0u) {
+        coord.y = 1.0f - coord.y;
+    }
+    const float4 sample = appgl_immediate_apply_border(
+        tex.sample(samp, coord, bias(stage0.lodBias)),
+        coord.xy,
+        true,
+        stage0);
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
+    return appgl_immediate_masked_mrt2(sampleMask,
+        appgl_immediate_finish(color, textureState));
+}
+
+fragment AppGLImmediateMaskedOut appgl_immediate_textured_cube_masked_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texturecube<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant uint& sampleMask [[buffer(1)]]
+) {
+    const float3 coord = appgl_immediate_projected_str(
+        appgl_immediate_stage_texcoord(in, textureState.stage[0]));
+    const float4 sample =
+        tex.sample(samp, coord, bias(textureState.stage[0].lodBias));
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, float4(0.0f),
+        textureState.stage[0], textureState.stage[1]);
+    return appgl_immediate_masked(appgl_immediate_finish(color, textureState), sampleMask);
+}
+
+fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texturecube<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant uint& sampleMask [[buffer(1)]]
+) {
+    const float3 coord = appgl_immediate_projected_str(
+        appgl_immediate_stage_texcoord(in, textureState.stage[0]));
+    const float4 sample =
+        tex.sample(samp, coord, bias(textureState.stage[0].lodBias));
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, float4(0.0f),
+        textureState.stage[0], textureState.stage[1]);
+    return appgl_immediate_masked_mrt2(sampleMask,
+        appgl_immediate_finish(color, textureState));
+}
 )MSL";
         NSError* error = nil;
         immediateModeLibrary = [device newLibraryWithSource:source options:nil error:&error];
@@ -22051,7 +22272,28 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
         immediateModeTextured3DMRT2FragmentFn = [immediateModeLibrary newFunctionWithName:@"appgl_immediate_textured_3d_mrt2_fs"];
         immediateModeTexturedCubeFragmentFn = [immediateModeLibrary newFunctionWithName:@"appgl_immediate_textured_cube_fs"];
         immediateModeTexturedCubeMRT2FragmentFn = [immediateModeLibrary newFunctionWithName:@"appgl_immediate_textured_cube_mrt2_fs"];
-        return immediateModeVertexFn != nil
+        // The masked variants, in the order of immediateModeMaskedFragmentFns.
+        static NSString* const kMaskedFragmentNames[kImmediateModeMaskedFragmentCount] = {
+            @"appgl_immediate_color_masked_fs",
+            @"appgl_immediate_color_mrt2_masked_fs",
+            @"appgl_immediate_textured_masked_fs",
+            @"appgl_immediate_textured_mrt2_masked_fs",
+            @"appgl_immediate_textured_1d_masked_fs",
+            @"appgl_immediate_textured_1d_mrt2_masked_fs",
+            @"appgl_immediate_textured_3d_masked_fs",
+            @"appgl_immediate_textured_3d_mrt2_masked_fs",
+            @"appgl_immediate_textured_cube_masked_fs",
+            @"appgl_immediate_textured_cube_mrt2_masked_fs",
+        };
+        bool maskedFragmentFunctionsLoaded = true;
+        for (std::size_t i = 0; i < kImmediateModeMaskedFragmentCount; ++i) {
+            immediateModeMaskedFragmentFns[i] =
+                [immediateModeLibrary newFunctionWithName:kMaskedFragmentNames[i]];
+            maskedFragmentFunctionsLoaded = maskedFragmentFunctionsLoaded &&
+                immediateModeMaskedFragmentFns[i] != nil;
+        }
+        return maskedFragmentFunctionsLoaded
+            && immediateModeVertexFn != nil
             && immediateModeColorFragmentFn != nil
             && immediateModeColorMRT2FragmentFn != nil
             && immediateModeTextured2DFragmentFn != nil
@@ -22072,7 +22314,8 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
         NSUInteger sampleCount,
         const TranslatedDrawInfo::BlendState& blend0,
         const TranslatedDrawInfo::BlendState& blend1,
-        bool useMRT2)
+        bool useMRT2,
+        bool sampleMasked)
     {
         std::uint64_t key = 0;
         key |= static_cast<std::uint64_t>(colorFormat0 & 0xFF) << 56;
@@ -22108,6 +22351,11 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
             mix(static_cast<std::uint64_t>(glBlendFactorToMTL(blend1.srcAlpha)));
             mix(static_cast<std::uint64_t>(glBlendFactorToMTL(blend1.dstAlpha)));
         }
+        // The masked fragment functions make other pipelines; an unmasked
+        // draw keeps the key it had.
+        if (sampleMasked) {
+            mix(0x6d61736b6564ULL);
+        }
         return key;
     }
 
@@ -22118,11 +22366,12 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
                                       NSUInteger sampleCount,
                                       const TranslatedDrawInfo::BlendState& blend0,
                                       const TranslatedDrawInfo::BlendState& blend1,
-                                      bool useMRT2) {
+                                      bool useMRT2,
+                                      bool sampleMasked) {
         const std::uint64_t pipelineKey =
             computeImmediateModePipelineKey(
                 colorFormat0, colorFormat1, depthFormat, stencilFormat,
-                sampleCount, blend0, blend1, useMRT2);
+                sampleCount, blend0, blend1, useMRT2, sampleMasked);
         if (immediateModeColorPipelineState != nil
             && immediateModeTextured2DPipelineState != nil
             && immediateModeTextured1DPipelineState != nil
@@ -22184,16 +22433,26 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
             return state;
         };
 
-        id<MTLRenderPipelineState> colorState = makePipeline(
-            useMRT2 ? immediateModeColorMRT2FragmentFn : immediateModeColorFragmentFn);
-        id<MTLRenderPipelineState> textured2DState = makePipeline(
-            useMRT2 ? immediateModeTextured2DMRT2FragmentFn : immediateModeTextured2DFragmentFn);
-        id<MTLRenderPipelineState> textured1DState = makePipeline(
-            useMRT2 ? immediateModeTextured1DMRT2FragmentFn : immediateModeTextured1DFragmentFn);
-        id<MTLRenderPipelineState> textured3DState = makePipeline(
-            useMRT2 ? immediateModeTextured3DMRT2FragmentFn : immediateModeTextured3DFragmentFn);
-        id<MTLRenderPipelineState> texturedCubeState = makePipeline(
-            useMRT2 ? immediateModeTexturedCubeMRT2FragmentFn : immediateModeTexturedCubeFragmentFn);
+        // A draw whose sample mask removes a sample takes the masked form
+        // of each fragment function (immediateModeMaskedFragmentFns' order).
+        auto fragmentFunction = [&](id<MTLFunction> single,
+                                    id<MTLFunction> twoTargets,
+                                    std::size_t maskedIndex) -> id<MTLFunction> {
+            if (sampleMasked) {
+                return immediateModeMaskedFragmentFns[maskedIndex + (useMRT2 ? 1u : 0u)];
+            }
+            return useMRT2 ? twoTargets : single;
+        };
+        id<MTLRenderPipelineState> colorState = makePipeline(fragmentFunction(
+            immediateModeColorFragmentFn, immediateModeColorMRT2FragmentFn, 0));
+        id<MTLRenderPipelineState> textured2DState = makePipeline(fragmentFunction(
+            immediateModeTextured2DFragmentFn, immediateModeTextured2DMRT2FragmentFn, 2));
+        id<MTLRenderPipelineState> textured1DState = makePipeline(fragmentFunction(
+            immediateModeTextured1DFragmentFn, immediateModeTextured1DMRT2FragmentFn, 4));
+        id<MTLRenderPipelineState> textured3DState = makePipeline(fragmentFunction(
+            immediateModeTextured3DFragmentFn, immediateModeTextured3DMRT2FragmentFn, 6));
+        id<MTLRenderPipelineState> texturedCubeState = makePipeline(fragmentFunction(
+            immediateModeTexturedCubeFragmentFn, immediateModeTexturedCubeMRT2FragmentFn, 8));
         if (colorState == nil || textured2DState == nil ||
             textured1DState == nil || textured3DState == nil ||
             texturedCubeState == nil) {
@@ -24944,6 +25203,16 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         }
         const NSUInteger attachmentSampleCount =
             colorTexture != nil ? std::max<NSUInteger>(colorTexture.sampleCount, 1u) : 1u;
+        // GL 4.6 section 14.9.3: the fragment coverage is ANDed with the
+        // sample mask. Metal has no pipeline state for it, so a draw whose
+        // mask removes one of the target's samples writes it as the
+        // fragment's sample mask output (the masked fragment functions).
+        const std::uint32_t fullSampleMask = attachmentSampleCount >= 32
+            ? 0xFFFFFFFFu
+            : ((1u << static_cast<std::uint32_t>(attachmentSampleCount)) - 1u);
+        const bool sampleMasked =
+            attachmentSampleCount > 1 &&
+            (info.sampleMask & fullSampleMask) != fullSampleMask;
         const TranslatedDrawInfo::BlendState immediateBlend0 =
             effectiveBlendStateForFboAlphaMode(
                 info.blend,
@@ -24963,7 +25232,8 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
                 attachmentSampleCount,
                 immediateBlend0,
                 immediateBlend1,
-                useMRT2)) {
+                useMRT2,
+                sampleMasked)) {
             return false;
         }
 
@@ -25424,6 +25694,12 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         [encoder setFragmentBytes:&textureState
                             length:sizeof(textureState)
                            atIndex:0];
+        if (sampleMasked) {
+            const std::uint32_t sampleMask = info.sampleMask;
+            [encoder setFragmentBytes:&sampleMask
+                                length:sizeof(sampleMask)
+                               atIndex:1];
+        }
 
         // GL executes commands in order: an in-place upload to a texture
         // this draw samples has to land after the draw. Record the reads so
@@ -33072,6 +33348,9 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         addFunction(immediateModeTextured3DMRT2FragmentFn);
         addFunction(immediateModeTexturedCubeFragmentFn);
         addFunction(immediateModeTexturedCubeMRT2FragmentFn);
+        for (id<MTLFunction> fn : immediateModeMaskedFragmentFns) {
+            addFunction(fn);
+        }
         addRenderPipeline(immediateModeColorPipelineState);
         addRenderPipeline(immediateModeTextured2DPipelineState);
         addRenderPipeline(immediateModeTextured1DPipelineState);
@@ -33480,6 +33759,12 @@ private:
     id<MTLFunction> immediateModeTextured3DMRT2FragmentFn = nil;
     id<MTLFunction> immediateModeTexturedCubeFragmentFn = nil;
     id<MTLFunction> immediateModeTexturedCubeMRT2FragmentFn = nil;
+    // The sample-masked forms of the ten fragment functions above, in
+    // their order (colour, then 2D, 1D, 3D and cube textured), each
+    // single-target function followed by its two-target form.
+    static constexpr std::size_t kImmediateModeMaskedFragmentCount = 10;
+    std::array<id<MTLFunction>, kImmediateModeMaskedFragmentCount>
+        immediateModeMaskedFragmentFns{};
     id<MTLRenderPipelineState> immediateModeColorPipelineState = nil;
     id<MTLRenderPipelineState> immediateModeTextured2DPipelineState = nil;
     id<MTLRenderPipelineState> immediateModeTextured1DPipelineState = nil;
