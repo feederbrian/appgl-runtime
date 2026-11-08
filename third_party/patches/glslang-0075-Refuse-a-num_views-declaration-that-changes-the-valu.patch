@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 5 Nov 2026 02:04:40 -0800
-Subject: [PATCH 75/85] Refuse a num_views declaration that changes the value
+Subject: [PATCH 75/86] Refuse a num_views declaration that changes the value
 
 OVR_multiview: "If this layout qualifier is declared more than once in
 the same shader, all those declarations must set num_views to the same

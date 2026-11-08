@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 5 Nov 2026 01:24:56 -0800
-Subject: [PATCH 72/85] Reserve the gl_ prefix for structure names too
+Subject: [PATCH 72/86] Reserve the gl_ prefix for structure names too
 
 "Identifiers starting with "gl_" are reserved, and in general, may not
 be declared in a shader; this results in a compile-time error" (GLSL
