@@ -59,6 +59,7 @@ namespace spv {
         OpCompositeExtract = 81, OpCompositeConstruct = 80,
         OpTranspose = 84,
         OpVectorShuffle = 79,
+        OpVectorExtractDynamic = 77, OpVectorInsertDynamic = 78,
         OpVectorTimesScalar = 142, OpMatrixTimesScalar = 143,
         OpVectorTimesMatrix = 144, OpMatrixTimesVector = 145,
         OpMatrixTimesMatrix = 146, OpOuterProduct = 147, OpDot = 148,
@@ -10184,6 +10185,81 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 pc += wc;
                 break;
             }
+            case spv::OpVectorExtractDynamic:
+            case spv::OpVectorInsertDynamic: {
+                // Extract: w[0]=type, w[1]=resultId, w[2]=vector, w[3]=index.
+                // Insert:  w[0]=type, w[1]=resultId, w[2]=vector,
+                //          w[3]=component, w[4]=index.
+                // SPIR-V: the index is a scalar integer read as unsigned and
+                // selects one component; the result is undefined for an index
+                // at or past the component count. A read then takes component
+                // 0 and a write leaves the vector as it was.
+                const bool insert = opcode == spv::OpVectorInsertDynamic;
+                Value vec;
+                Value component;
+                Value indexValue;
+                if (!tryGetValue(w[2], vec) ||
+                    (insert && !tryGetValue(w[3], component)) ||
+                    !tryGetValue(w[insert ? 4 : 3], indexValue)) {
+                    bail(insert ? "OpVectorInsertDynamic: unknown operand"
+                                : "OpVectorExtractDynamic: unknown operand");
+                    break;
+                }
+                const int count = vec.componentCount();
+                const std::uint64_t index =
+                    static_cast<std::uint64_t>(indexValue.wideAs(0, true));
+                const bool inRange = index < static_cast<std::uint64_t>(count);
+                const int lane = inRange ? static_cast<int>(index) : 0;
+                if (insert) {
+                    Value r = vec;
+                    if (inRange) {
+                        if (r.isFloatKind()) {
+                            r.f[lane] = component.isFloatKind()
+                                ? component.f[0]
+                                : static_cast<float>(component.i[0]);
+                            r.d[lane] = component.isFloatKind()
+                                ? realLane(component, 0)
+                                : static_cast<double>(r.f[lane]);
+                            if (component.hasDouble) r.hasDouble = true;
+                        } else {
+                            r.i[lane] = component.kind == Value::Kind::Bool
+                                ? (component.bval ? 1 : 0)
+                                : component.i[0];
+                            r.l[lane] = component.kind == Value::Kind::Bool
+                                ? static_cast<std::int64_t>(r.i[lane])
+                                : component.wide(0);
+                            if (component.has64) r.has64 = true;
+                        }
+                    }
+                    valueStore_[w[1]] = r;
+                } else {
+                    Value r;
+                    auto typeIt = module_.types.find(w[0]);
+                    const TypeInfo::Kind resultKind = typeIt != module_.types.end()
+                        ? typeIt->second.kind : TypeInfo::Kind::Unknown;
+                    if (resultKind == TypeInfo::Kind::Bool) {
+                        r = Value::makeBool(vec.isFloatKind()
+                            ? vec.f[lane] != 0.0f : vec.i[lane] != 0);
+                    } else if (vec.isFloatKind()) {
+                        r.kind = Value::Kind::Float;
+                        r.f[0] = vec.f[lane];
+                        r.d[0] = realLane(vec, lane);
+                        r.hasDouble = vec.hasDouble;
+                    } else {
+                        r.kind = (resultKind == TypeInfo::Kind::UInt ||
+                                  vec.kind == Value::Kind::UInt2 ||
+                                  vec.kind == Value::Kind::UInt3 ||
+                                  vec.kind == Value::Kind::UInt4)
+                            ? Value::Kind::UInt : Value::Kind::Int;
+                        r.i[0] = vec.i[lane];
+                        r.l[0] = vec.wide(lane);
+                        r.has64 = vec.has64;
+                    }
+                    valueStore_[w[1]] = r;
+                }
+                pc += wc;
+                break;
+            }
             case spv::OpVectorShuffle: {
                 // w[0]=type, w[1]=resultId, w[2]=v1, w[3]=v2, w[4..]=indices
                 Value v1, v2;
@@ -11766,6 +11842,8 @@ bool isSupportedGsOpcode(std::uint32_t op) {
         case spv::OpCompositeExtract:
         case spv::OpCompositeConstruct:
         case spv::OpVectorShuffle:
+        case spv::OpVectorExtractDynamic:
+        case spv::OpVectorInsertDynamic:
         case spv::OpArrayLength:
         case spv::OpBitcast:
         // ─ Float arith ─
