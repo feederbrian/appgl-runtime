@@ -918,6 +918,18 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
                     continue;
                 }
                 tb.metalTexture = sidecarInfo.metalTexture;
+                // A layer of a multisample array texture bound without
+                // layering is a two-dimensional multisample image (8.26):
+                // bind the companion slices of that layer's samples.
+                if (texObj->target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY &&
+                    ib.layered == GL_FALSE) {
+                    tb.metalTexture = extensions::sparse_texture::
+                        multisampleStorageImageSidecarLayerView(
+                            extensionContext, *texObj, ib.layer);
+                    if (tb.metalTexture == nullptr) {
+                        continue;
+                    }
+                }
                 const std::uint32_t slot =
                     img.metalBinding + static_cast<std::uint32_t>(arrayElement);
                 if (slot >= msImageSampleCounts.size()) {
@@ -1647,6 +1659,18 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
                     continue;
                 }
                 tb.metalTexture = sidecarInfo.metalTexture;
+                // A layer of a multisample array texture bound without
+                // layering is a two-dimensional multisample image (8.26):
+                // bind the companion slices of that layer's samples.
+                if (texObj->target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY &&
+                    ib.layered == GL_FALSE) {
+                    tb.metalTexture = extensions::sparse_texture::
+                        multisampleStorageImageSidecarLayerView(
+                            extensionContext, *texObj, ib.layer);
+                    if (tb.metalTexture == nullptr) {
+                        continue;
+                    }
+                }
                 const std::uint32_t slot =
                     img.metalBinding + static_cast<std::uint32_t>(arrayElement);
                 if (slot >= msImageSampleCountsIndirect.size()) {

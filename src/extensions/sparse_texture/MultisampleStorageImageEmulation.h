@@ -43,6 +43,16 @@ bool getMultisampleStorageImageSidecar(ExtensionContext& ctx,
                                        const GLTextureObject& texture,
                                        MultisampleStorageImageSidecarInfo& outInfo);
 
+// The companion slices of one layer's samples, as a two-dimensional array
+// texture with a slice per sample. A layer of a multisample array texture
+// bound to an image unit without layering is a two-dimensional multisample
+// image (OpenGL 4.6 section 8.26): its sample s is slice s of the view.
+// Null when the texture has no companion or the layer does not exist. The
+// view is cached with the companion and released with it.
+void* multisampleStorageImageSidecarLayerView(ExtensionContext& ctx,
+                                              const GLTextureObject& texture,
+                                              GLint layer);
+
 void resetMultisampleStorageImageSidecar(ExtensionContext& ctx,
                                          GLTextureObject& texture);
 void destroyMultisampleStorageImageSidecar(ExtensionContext& ctx,

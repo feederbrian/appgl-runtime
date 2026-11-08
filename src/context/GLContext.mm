@@ -25289,6 +25289,17 @@ struct GLContext::Impl {
                                 optionalMSReadSidecarBinding.textureName = ib.texture;
                                 optionalMSReadSidecarBinding.metalTexture =
                                     sidecarInfo.metalTexture;
+                                // A layer of a multisample array texture bound
+                                // without layering is a two-dimensional
+                                // multisample image (8.26): read the companion
+                                // slices of that layer's samples.
+                                if (texObj->target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY &&
+                                    ib.layered == GL_FALSE) {
+                                    optionalMSReadSidecarBinding.metalTexture =
+                                        extensions::sparse_texture::
+                                            multisampleStorageImageSidecarLayerView(
+                                                extensionContext, *texObj, ib.layer);
+                                }
                                 optionalMSReadSidecarBinding.metalSamplerState = nullptr;
                                 optionalMSReadSidecarBinding.metalSlot =
                                     imageMetalSlot +
@@ -25329,6 +25340,23 @@ struct GLContext::Impl {
                             continue;
                         }
                         tb.metalTexture = sidecarInfo.metalTexture;
+                        // A layer of a multisample array texture bound
+                        // without layering is a two-dimensional multisample
+                        // image (8.26): bind the companion slices of that
+                        // layer's samples.
+                        if (texObj->target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY &&
+                            ib.layered == GL_FALSE) {
+                            tb.metalTexture =
+                                extensions::sparse_texture::
+                                    multisampleStorageImageSidecarLayerView(
+                                        extensionContext, *texObj, ib.layer);
+                            if (tb.metalTexture == nullptr) {
+                                if (trace) std::fprintf(stderr,
+                                    " SKIP=ms_storage_layer_view_unavailable tex=%u layer=%d\n",
+                                    ib.texture, ib.layer);
+                                continue;
+                            }
+                        }
                         if (msImageSampleCounts != nullptr) {
                             if (imageMetalSlot >= msImageSampleCounts->size()) {
                                 msImageSampleCounts->resize(

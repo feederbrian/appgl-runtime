@@ -25,6 +25,8 @@ constexpr NSUInteger kMetalMaxTextureArrayLength = 2048;
 
 struct SidecarState {
     MultisampleStorageImageSidecarInfo info;
+    // Views of the slices of one layer's samples, by layer (retained).
+    std::unordered_map<GLint, void*> layerViews;
 };
 
 struct ContextState {
@@ -46,6 +48,13 @@ void releaseRetainedMetalObject(void* object) {
     if (object != nullptr) {
         CFRelease(object);
     }
+}
+
+void releaseLayerViews(SidecarState& state) {
+    for (auto& entry : state.layerViews) {
+        releaseRetainedMetalObject(entry.second);
+    }
+    state.layerViews.clear();
 }
 
 void releaseObjectiveCObject(id object) {
@@ -349,6 +358,7 @@ bool ensureMultisampleStorageImageSidecar(
     std::lock_guard<std::mutex> lock(stateMutex());
     ContextState& state = contextStateForLocked(ctx);
     SidecarState& entry = state.sidecars[&texture];
+    releaseLayerViews(entry);
     releaseRetainedMetalObject(entry.info.metalTexture);
     entry.info = newInfo;
     if (outInfo != nullptr) {
@@ -375,6 +385,45 @@ bool getMultisampleStorageImageSidecar(
     return true;
 }
 
+void* multisampleStorageImageSidecarLayerView(ExtensionContext& ctx,
+                                              const GLTextureObject& texture,
+                                              GLint layer) {
+    std::lock_guard<std::mutex> lock(stateMutex());
+    auto contextIt = contextStates().find(&ctx.context());
+    if (contextIt == contextStates().end()) {
+        return nullptr;
+    }
+    auto sidecarIt = contextIt->second.sidecars.find(&texture);
+    if (sidecarIt == contextIt->second.sidecars.end() ||
+        sidecarIt->second.info.metalTexture == nullptr) {
+        return nullptr;
+    }
+    SidecarState& state = sidecarIt->second;
+    const MultisampleStorageImageSidecarInfo& info = state.info;
+    if (layer < 0 || layer >= info.layers || info.samples <= 0) {
+        return nullptr;
+    }
+    auto viewIt = state.layerViews.find(layer);
+    if (viewIt != state.layerViews.end()) {
+        return viewIt->second;
+    }
+    id<MTLTexture> sidecar = (__bridge id<MTLTexture>)info.metalTexture;
+    const NSUInteger samples = static_cast<NSUInteger>(info.samples);
+    id<MTLTexture> view =
+        [sidecar newTextureViewWithPixelFormat:sidecar.pixelFormat
+                                   textureType:MTLTextureType2DArray
+                                        levels:NSMakeRange(0, 1)
+                                        slices:NSMakeRange(
+                                            static_cast<NSUInteger>(layer) * samples,
+                                            samples)];
+    if (view == nil) {
+        return nullptr;
+    }
+    void* retainedView = transferRetainedMetalObject(view);
+    state.layerViews[layer] = retainedView;
+    return retainedView;
+}
+
 void resetMultisampleStorageImageSidecar(ExtensionContext& ctx,
                                          GLTextureObject& texture) {
     std::lock_guard<std::mutex> lock(stateMutex());
@@ -386,6 +435,7 @@ void resetMultisampleStorageImageSidecar(ExtensionContext& ctx,
     if (sidecarIt == contextIt->second.sidecars.end()) {
         return;
     }
+    releaseLayerViews(sidecarIt->second);
     releaseRetainedMetalObject(sidecarIt->second.info.metalTexture);
     sidecarIt->second.info = {};
 }
@@ -401,6 +451,7 @@ void destroyMultisampleStorageImageSidecar(ExtensionContext& ctx,
     if (sidecarIt == contextIt->second.sidecars.end()) {
         return;
     }
+    releaseLayerViews(sidecarIt->second);
     releaseRetainedMetalObject(sidecarIt->second.info.metalTexture);
     contextIt->second.sidecars.erase(sidecarIt);
 }
@@ -412,6 +463,7 @@ void destroyMultisampleStorageImageSidecars(ExtensionContext& ctx) {
         return;
     }
     for (auto& entry : contextIt->second.sidecars) {
+        releaseLayerViews(entry.second);
         releaseRetainedMetalObject(entry.second.info.metalTexture);
     }
     contextStates().erase(contextIt);
