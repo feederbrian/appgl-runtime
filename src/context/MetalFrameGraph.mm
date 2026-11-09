@@ -26038,6 +26038,28 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                                        stencilValue, writeStencil);
     }
 
+    // The default framebuffer's depth / stencil render target written with a
+    // stencil value per pixel (the writer above writes one reference value
+    // per draw), the depth with it when writeDepth is set; the values are
+    // laid out as for writeDefaultDepthStencilRegion.
+    bool writeDefaultDepthStencilRegionPixels(GLint x, GLint y,
+                                              GLsizei width, GLsizei height,
+                                              const GLfloat* depthPixels,
+                                              bool writeDepth,
+                                              const std::uint8_t* stencilPixels,
+                                              bool writeStencil) {
+        ensureDrawableResources();
+        if (hasPendingClear) {
+            flushPendingClear();
+        }
+        id<MTLTexture> target = defaultDepthStencilRenderTargetTexture();
+        return writeDepthStencilRegionPixels((__bridge void*)target, 0u,
+                                             x, y, width, height,
+                                             depthPixels, writeDepth, 1.0f,
+                                             stencilPixels, 0u, writeStencil,
+                                             true);
+    }
+
     // For a pixel read of the default framebuffer's depth or stencil after
     // a draw on the GPU (GL 4.6 section 18.2.3: ReadPixels obtains the
     // values from the depth or stencil buffer, regardless of how they were
@@ -39478,6 +39500,20 @@ bool MetalFrameGraph::writeDefaultDepthStencilRegion(
     return impl_->writeDefaultDepthStencilRegion(
         x, y, width, height, depthPixels, writeDepth,
         stencilValue, writeStencil);
+}
+
+bool MetalFrameGraph::writeDefaultDepthStencilRegionPixels(
+    GLint x,
+    GLint y,
+    GLsizei width,
+    GLsizei height,
+    const GLfloat* depthPixels,
+    bool writeDepth,
+    const std::uint8_t* stencilPixels,
+    bool writeStencil) {
+    return impl_->writeDefaultDepthStencilRegionPixels(
+        x, y, width, height, depthPixels, writeDepth, stencilPixels,
+        writeStencil);
 }
 
 bool MetalFrameGraph::writeDepthStencilRegionPixels(

@@ -1763,6 +1763,14 @@ public:
                                        std::uint8_t stencilValue,
                                        bool writeStencil,
                                        bool flipRows);
+    // writeDefaultDepthStencilRegion with a stencil value per pixel
+    // (stencilPixels: width x height values, row 0 the region's bottom row).
+    bool writeDefaultDepthStencilRegionPixels(GLint x, GLint y,
+                                              GLsizei width, GLsizei height,
+                                              const GLfloat* depthPixels,
+                                              bool writeDepth,
+                                              const std::uint8_t* stencilPixels,
+                                              bool writeStencil);
     // The default framebuffer's depth / stencil render target (the
     // multisample one when the default framebuffer is multisampled) once
     // the work recorded so far has completed: pending clears are landed and

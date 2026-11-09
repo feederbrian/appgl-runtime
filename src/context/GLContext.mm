@@ -36221,6 +36221,37 @@ fragment float4 appgl_bptc_readback_fs(
                                     minX, minY, uploadWidth, uploadHeight,
                                     copyDepth ? depthUpload.data() : nullptr,
                                     copyDepth, stencilValue, copyStencil);
+                            } else {
+                                // A region holding more than one stencil
+                                // value: the writer above writes one value
+                                // per draw, so each pixel's value is taken
+                                // from the copy and written by the fragment,
+                                // the depth with it. The stencil-tested draws
+                                // that follow read the render target (GL 4.6
+                                // core section 18.3.1: the blit writes the
+                                // source's stencil values into the draw
+                                // framebuffer's stencil buffer).
+                                std::vector<std::uint8_t> stencilUpload(
+                                    static_cast<std::size_t>(uploadWidth) *
+                                    static_cast<std::size_t>(uploadHeight));
+                                for (GLsizei row = 0; row < uploadHeight; ++row) {
+                                    const std::size_t srcOffset =
+                                        static_cast<std::size_t>(minY + row) *
+                                        static_cast<std::size_t>(
+                                            defaultFramebufferDepthStencilShadowWidth) +
+                                        static_cast<std::size_t>(minX);
+                                    std::memcpy(
+                                        stencilUpload.data() +
+                                            static_cast<std::size_t>(row) *
+                                            static_cast<std::size_t>(uploadWidth),
+                                        defaultFramebufferStencil8.data() +
+                                            srcOffset,
+                                        static_cast<std::size_t>(uploadWidth));
+                                }
+                                (void)frameGraph->writeDefaultDepthStencilRegionPixels(
+                                    minX, minY, uploadWidth, uploadHeight,
+                                    copyDepth ? depthUpload.data() : nullptr,
+                                    copyDepth, stencilUpload.data(), true);
                             }
                         }
                     }
