@@ -9200,6 +9200,75 @@ void threadTextureLodBiasParamsThroughHelpers(
     }
 }
 
+// textureQueryLod (GL_ARB_texture_query_lod; GLSL 4.60 section 8.9.1)
+// returns in y the level of detail lambda prime of GL 4.6 core section
+// 8.14.1 equation 8.8, after the texture's TEXTURE_LOD_BIAS and before the
+// TEXTURE_MIN_LOD / TEXTURE_MAX_LOD clamp, and in x the level a lookup with
+// the same coordinate accesses, from that value clamped. SPIRV-Cross emits
+// them as Metal's calculate_unclamped_lod and calculate_clamped_lod of the
+// coordinate, which see only its derivatives, while the texture's bias
+// reaches the colour lookups of this program through the bias buffer. So
+// the unclamped call gains the bias, and the clamped call reads the
+// coordinate scaled by two to the power of the bias: scaling the
+// derivatives raises the level of detail they give by the bias before
+// Metal clamps it, as a lookup's bias option does. A cube map's direction
+// gives the same level at any scale, so the clamped call of a cube map
+// keeps its coordinate. A call that already reads the bias is left as it
+// is. Returns the number of calls rewritten.
+std::size_t rewriteTextureLodQueryBias(
+    std::string& msl,
+    const std::vector<TextureReductionParam>& params,
+    const std::string& biasName) {
+    std::size_t rewritten = 0;
+    for (const TextureReductionParam& param : params) {
+        const std::string bias =
+            biasName + "[" + std::to_string(param.slot) + "u]";
+        const bool scaleCoordinate =
+            param.kind == TextureReductionTextureKind::Texture2D ||
+            param.kind == TextureReductionTextureKind::Texture2DArray ||
+            param.kind == TextureReductionTextureKind::Texture3D;
+        for (const bool clamped : {true, false}) {
+            if (clamped && !scaleCoordinate) {
+                continue;
+            }
+            const std::string call = clamped ? ".calculate_clamped_lod("
+                                             : ".calculate_unclamped_lod(";
+            const std::string needle = param.name + call;
+            std::size_t pos = 0;
+            while ((pos = msl.find(needle, pos)) != std::string::npos) {
+                if (pos > 0 && isIdentifierChar(msl[pos - 1])) {
+                    pos += needle.size();
+                    continue;
+                }
+                const std::size_t open = pos + needle.size() - 1;
+                std::size_t close = 0;
+                if (!findMatchingParen(msl, open, close)) {
+                    break;
+                }
+                const std::string inner = msl.substr(open + 1, close - open - 1);
+                const std::vector<std::string> args = splitTopLevelCommas(inner);
+                const std::string addedBias = " + " + bias + ")";
+                const bool alreadyBiased =
+                    inner.find(biasName) != std::string::npos ||
+                    msl.compare(close + 1, addedBias.size(), addedBias) == 0;
+                if (args.size() != 2u || alreadyBiased) {
+                    pos = close + 1;
+                    continue;
+                }
+                const std::string replacement = clamped
+                    ? param.name + call + args[0] + ", (" + args[1] +
+                          ") * exp2(" + bias + "))"
+                    : "(" + param.name + call + args[0] + ", " + args[1] +
+                          ")" + addedBias;
+                msl.replace(pos, close + 1 - pos, replacement);
+                pos += replacement.size();
+                ++rewritten;
+            }
+        }
+    }
+    return rewritten;
+}
+
 bool injectTextureLodBiases(std::string& msl,
                             bool applyImplicitLodBias) {
     static constexpr const char* kParamName = "_appgl_TextureLodBiases";
@@ -9207,8 +9276,11 @@ bool injectTextureLodBiases(std::string& msl,
         "_appgl_ImplicitLodBiasCorrection";
     const bool hasReductionLodBiasReference =
         msl.find(kParamName) != std::string::npos;
+    const bool hasLodQuery =
+        msl.find(".calculate_clamped_lod(") != std::string::npos ||
+        msl.find(".calculate_unclamped_lod(") != std::string::npos;
     if (!hasReductionLodBiasReference &&
-        msl.find(".sample(") == std::string::npos) {
+        msl.find(".sample(") == std::string::npos && !hasLodQuery) {
         return false;
     }
     const std::string originalMsl = msl;
@@ -9217,6 +9289,8 @@ bool injectTextureLodBiases(std::string& msl,
     if (params.empty()) {
         return false;
     }
+    const std::size_t lodQueryRewrites =
+        hasLodQuery ? rewriteTextureLodQueryBias(msl, params, kParamName) : 0u;
 
     struct Replacement {
         std::size_t begin = 0;
@@ -9320,7 +9394,8 @@ bool injectTextureLodBiases(std::string& msl,
             pos = close + 1;
         }
     }
-    if (replacements.empty() && !hasReductionLodBiasReference) {
+    if (replacements.empty() && !hasReductionLodBiasReference &&
+        lodQueryRewrites == 0u) {
         return false;
     }
 
