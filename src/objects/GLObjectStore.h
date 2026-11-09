@@ -200,6 +200,11 @@ struct GLBufferObject {
     bool r5ExpandedIndexEvicted = false;
     GLProducerPendingState producerPending;
     bool gpuAuthoredSinceCpuWrite = false;
+    // A pixel pack into the buffer (ReadPixels, GetTexImage and their kind
+    // with the buffer bound to PIXEL_PACK_BUFFER) writes its Metal storage,
+    // not the CPU shadow: the shadow lacks those bytes until a reader of it
+    // brings it up to date from the storage.
+    bool packWroteMetalStorage = false;
 
     // S24 rename-on-write hazard tracking. A buffer bound into a draw as
     // a LIVE MTLBuffer pointer (>4KB UBO, vertex/index) is hazardous

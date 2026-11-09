@@ -15519,6 +15519,12 @@ struct GLContext::Impl {
         // backing (rare — software-only buffers, zero-sized PBOs).
         std::uint8_t* metalDest = mutableBufferContents(*buf);
         if (metalDest != nullptr) {
+            // The caller writes the storage, not the shadow: the shadow's
+            // readers take the storage's bytes first
+            // (refreshShadowAfterGpuProducers).
+            if (buf->metalBuffer != nullptr) {
+                buf->packWroteMetalStorage = true;
+            }
             return {metalDest + offset, true};
         }
         if (buf->shadowBytes.size() < offset + requiredBytes) {
@@ -26138,7 +26144,21 @@ struct GLContext::Impl {
     // top of, calls this first: wait for the producer, then bring the shadow up to date.
     // Buffers with no pending producer return at the first test.
     void refreshShadowAfterGpuProducers(GLBufferObject& object) {
-        if (!object.producerPending.hasAny(kProducerAll) || object.metalBuffer == nullptr) {
+        // A pixel pack wrote the storage directly (resolvePackPBO): the
+        // shadow takes the storage's bytes too. GL 4.6 section 2.1: the
+        // commands take effect in the order issued, so an unpack from the
+        // buffer reads what an earlier pack into it wrote. No GPU work is
+        // involved: the drain below waits only for a pending producer.
+        const bool packWrote = object.packWroteMetalStorage;
+        object.packWroteMetalStorage = false;
+        if (packWrote && std::getenv("APPGL_TRACE_PACK_SHADOW") != nullptr) {
+            std::fprintf(stderr,
+                "[PACK-SHADOW] the shadow of a buffer of %zu bytes takes "
+                "the bytes a pixel pack wrote to its storage\n",
+                object.shadowBytes.size());
+        }
+        if ((!packWrote && !object.producerPending.hasAny(kProducerAll)) ||
+            object.metalBuffer == nullptr) {
             return;
         }
         drainPendingGpuProducers(object);
@@ -26197,6 +26217,7 @@ struct GLContext::Impl {
             !object.mapped &&
             !object.sparseStorage &&
             !object.textureBufferSource &&
+            !object.packWroteMetalStorage &&
             object.clientStore == nullptr &&
             object.fp64TransportSidecars.empty() &&
             device != nil;
