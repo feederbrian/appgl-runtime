@@ -11539,6 +11539,32 @@ struct GLContext::Impl {
         std::vector<std::uint8_t>().swap(image->rgba8);
     }
 
+    // A lookup of a depth or stencil texture can read a copy of its
+    // contents instead of a view of its storage: the single-channel colour
+    // copy that a lookup without depth comparison reads, or the reflected
+    // copy of a combined depth-stencil texture drawn with a lower-left
+    // origin. resolveSwizzledTexture keeps either in metalSwizzledView and
+    // makes it again only when swizzleDirty is set. A clear of the texture
+    // as a framebuffer attachment changes the contents the copy was made
+    // from, and a lookup issued after the clear returns the cleared values
+    // (OpenGL 4.6 core profile, sections 2.1 and 17.4.3.1), so the clear
+    // marks the copy to be made again at the next lookup.
+    void markDepthStencilSamplingCopyStale(GLTextureObject& texture,
+                                           GLuint textureName,
+                                           const char* writer) const {
+        if (texture.metalSwizzledView == nullptr) {
+            return;
+        }
+        texture.swizzleDirty = true;
+        static const bool trace =
+            appglEnvEnabledDefaultOff("APPGL_TRACE_SAMPLING_COPY");
+        if (trace) {
+            std::fprintf(stderr,
+                         "[APPGL_SAMPLING_COPY] stale texture=%u after=%s\n",
+                         textureName, writer);
+        }
+    }
+
     void appendAttachmentRead(GpuResourceReadSet& reads,
                               const GLFramebufferAttachment& attachment,
                               std::uint32_t bits = kProducerAll) const {
@@ -31595,6 +31621,8 @@ struct GLContext::Impl {
                 }
                 maybeDropStaleDepth32FRgba8ShadowForAttachment(
                     *texture, attachment);
+                markDepthStencilSamplingCopyStale(
+                    *texture, attachment.object, "depth-clear");
                 return frameGraph->clearTextureDepth(
                     texture->metalTexture, mipLevel, slice, arrayLen, depth);
             }
@@ -31820,6 +31848,8 @@ struct GLContext::Impl {
                 texture->depthStencilShadowAuthoritative = false;
                 maybeDropStaleDepth32FRgba8ShadowForAttachment(
                     *texture, attachment);
+                markDepthStencilSamplingCopyStale(
+                    *texture, attachment.object, "stencil-clear");
                 return frameGraph->clearTextureStencil(
                     texture->metalTexture, mipLevel, slice, arrayLen,
                     static_cast<std::uint32_t>(value));

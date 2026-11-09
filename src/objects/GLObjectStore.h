@@ -447,9 +447,14 @@ struct GLTextureObject {
     // GL_TEXTURE_SWIZZLE — lazy MTLTexture view with swizzle channels.
     // Created on demand when non-default swizzle is detected at draw time
     // via `newTextureViewWithPixelFormat:textureType:levels:slices:swizzle:`.
-    // The view shares the same storage as `metalTexture` (no data copy).
-    // `swizzleDirty` is set whenever any GL_TEXTURE_SWIZZLE_* parameter
-    // changes, so the view is rebuilt on the next draw.
+    // The view shares the same storage as `metalTexture` (no data copy),
+    // except for depth and stencil textures, where the cached object can
+    // be a copy of the texture's contents (the single-channel colour copy
+    // a lookup without depth comparison reads, or the reflected copy of a
+    // combined depth-stencil texture). `swizzleDirty` is set whenever any
+    // GL_TEXTURE_SWIZZLE_* parameter changes, and a write that changes the
+    // contents such a copy was made from must set it too, so the view or
+    // the copy is made again on the next draw or dispatch.
     void* metalSwizzledView = nullptr;
     bool swizzleDirty = true;
     // ARB_framebuffer_sRGB §17.3.9 — a Metal render target whose pixel
