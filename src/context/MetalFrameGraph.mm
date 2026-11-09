@@ -9678,10 +9678,29 @@ struct MetalFrameGraph::Impl {
         return true;
     }
 
-    // Flush a deferred clear into a standalone render pass. Called by
-    // copyPixels and present when a clear is pending but no draws occurred.
+    // Flush a deferred clear into a standalone render pass. Called where a
+    // clear of the default framebuffer that no draw has taken as its load
+    // action must land first: present, the readbacks and the region writers.
     void flushPendingClear() {
         if (!hasPendingClear || device == nil) return;
+
+        // The clear is a render pass of its own on the current command
+        // buffer, and a command buffer encodes one pass at a time: a pass
+        // still open (the pass a framebuffer object keeps open across its
+        // draws, or one the caller did not end) is ended first, with the
+        // draws deferred into it.
+        if (currentRenderEncoder != nil) {
+            static const bool trace =
+                appglEnvEnabledDefaultOff("APPGL_TRACE_PENDING_CLEAR");
+            if (trace) {
+                std::fprintf(stderr,
+                             "[APPGL_PENDING_CLEAR] open pass ended before "
+                             "the clear pass (framebuffer object pass %d)\n",
+                             fboPassActive ? 1 : 0);
+            }
+        }
+        endRenderPass();
+        if (!hasPendingClear) return;
 
         ensureDrawableResources();
         if (currentCommandBuffer == nil) {
