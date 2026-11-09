@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 13:38:49 -0800
-Subject: [PATCH 72/79] Walk each function body once in call-following analyses
+Subject: [PATCH 72/80] Walk each function body once in call-following analyses
 
 The analyses that follow function calls (traverse_all_reachable_opcodes
 with an OpcodeHandler) walked a callee's body once for every call that

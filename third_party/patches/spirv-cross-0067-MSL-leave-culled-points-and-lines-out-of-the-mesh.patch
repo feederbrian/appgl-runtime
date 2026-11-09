@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 06:38:09 -0700
-Subject: [PATCH 67/79] MSL: leave culled points and lines out of the mesh
+Subject: [PATCH 67/80] MSL: leave culled points and lines out of the mesh
 
 Metal states that a mesh primitive whose [[primitive_culled]] value
 is true is not rendered. For triangles that is what happens. For

@@ -2106,7 +2106,7 @@ index 349fb8d3..a36592e5 100644
  	std::string bitcast_glsl(const SPIRType &result_type, uint32_t arg);
  	virtual std::string bitcast_glsl_op(const SPIRType &result_type, const SPIRType &argument_type);
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 5f68dd06..50437819 100644
+index 5f68dd06..7ee27478 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
 @@ -26,6 +26,8 @@
@@ -4181,7 +4181,7 @@ index 5f68dd06..50437819 100644
  		}
  
  		bool row_major = has_member_decoration(ib_type.self, index, DecorationRowMajor);
-@@ -5765,6 +7154,1545 @@ string CompilerMSL::unpack_expression_type(string expr_str, const SPIRType &type
+@@ -5765,6 +7154,1589 @@ string CompilerMSL::unpack_expression_type(string expr_str, const SPIRType &type
  	}
  }
  
@@ -4218,67 +4218,98 @@ index 5f68dd06..50437819 100644
 +		return "appgl_df64";
 +}
 +
-+string CompilerMSL::appgl_fp64_float_literal(float value) const
++// [appgl-local] Hex text of a 32-bit word, for the bit patterns of emulated doubles.
++static string appgl_fp64_hex_word(uint32_t v)
 +{
-+	// AppGL fork: format_float() spells a non-finite float as "inf"/"nan", and the
-+	// trailing "f" then produced "inf.0f", which is not valid MSL and made the whole
-+	// module fail to compile. Emit an MSL-legal constant expression instead.
-+	if (std::isnan(value))
-+		return "(0.0f / 0.0f)";
-+	if (std::isinf(value))
-+		return value < 0.0f ? "(-1.0f / 0.0f)" : "(1.0f / 0.0f)";
-+
-+	auto literal = format_float(value);
-+	literal += "f";
-+	return literal;
++	static const char digits[] = "0123456789abcdef";
++	string text = "0x";
++	for (int i = 7; i >= 0; i--)
++		text += digits[(v >> (4 * i)) & 0xfu];
++	return text + "u";
 +}
 +
 +string CompilerMSL::appgl_fp64_constant_component(const SPIRConstant &c, uint32_t col, uint32_t row)
 +{
-+	double value = c.scalar_f64(col, row);
-+	if (std::isnan(value))
-+		return "appgl_df64_from_dd(float2(0.0f / 0.0f, 0.0f))";
-+	else if (value == std::numeric_limits<double>::infinity())
-+		return "appgl_df64_from_dd(float2(1.0f / 0.0f, 0.0f))";
-+	else if (value == -std::numeric_limits<double>::infinity())
-+		return "appgl_df64_from_dd(float2(-1.0f / 0.0f, 0.0f))";
-+
-+	// AppGL fork: a finite double whose magnitude exceeds the float32 range makes
-+	// hi overflow to +/-inf and lo become -/+inf, which the df64 pair cannot carry.
-+	// Saturate to the signed infinity (matching what the runtime encoder already
-+	// produces for such values) rather than emitting a nonsense (inf, -inf) pair.
-+	float hi = static_cast<float>(value);
-+	if (std::isinf(hi))
-+		return value < 0.0 ? "appgl_df64_from_dd(float2(-1.0f / 0.0f, 0.0f))"
-+		                   : "appgl_df64_from_dd(float2(1.0f / 0.0f, 0.0f))";
-+
-+	float lo = static_cast<float>(value - static_cast<double>(hi));
-+	if (!std::isfinite(lo))
-+		lo = 0.0f;
-+	return join("appgl_df64_from_dd(float2(", appgl_fp64_float_literal(hi), ", ",
-+	            appgl_fp64_float_literal(lo), "))");
++	// AppGL fork: an emulated double holds its IEEE binary64 bit pattern, the
++	// low 32 bits first (the component order of packDouble2x32), so a double
++	// constant is written as its exact pattern. No value is narrowed: a
++	// constant past the float32 range, a denormal, an infinity and a NaN keep
++	// their binary64 bits.
++	const uint64_t bits = c.scalar_u64(col, row);
++	return join("appgl_df64_from_words(", appgl_fp64_hex_word(uint32_t(bits & 0xffffffffu)), ", ",
++	            appgl_fp64_hex_word(uint32_t(bits >> 32)), ")");
 +}
 +
 +void CompilerMSL::emit_appgl_fp64_emulation_helpers()
 +{
 +	static const char *lines[] = {
++		"// An emulated double is its IEEE binary64 bit pattern: words.x holds bits",
++		"// 0-31 and words.y bits 32-63 (the sign, the 11-bit exponent and the top 20",
++		"// fraction bits). That is the component order of packDouble2x32 and the",
++		"// layout of a double in a buffer or a vertex attribute, so storage,",
++		"// transport between stages, comparison, classification and conversion read",
++		"// and write the pattern exactly. Only arithmetic unpacks it into a pair of",
++		"// float32 limbs (appgl_df64_to_dd) and rounds the pair's exact value back to",
++		"// the nearest binary64 (appgl_df64_from_dd).",
++		"inline ulong appgl_b64_bits(uint2 w) { return (ulong(w.y) << 32ul) | ulong(w.x); }",
++		"inline uint2 appgl_b64_words(ulong b) { return uint2(uint(b & 0xfffffffful), uint(b >> 32ul)); }",
++		"// float32 bits -> binary64 bits, exactly: every float32 value is a binary64",
++		"// value. A NaN keeps its payload; a float32 denormal is a normal binary64.",
++		"inline uint2 appgl_b64_from_f32_bits(uint f)",
++		"{",
++		"    const uint s = f & 0x80000000u;",
++		"    const uint e = (f >> 23u) & 0xffu;",
++		"    const uint m = f & 0x007fffffu;",
++		"    if (e == 0xffu) return uint2(m << 29u, s | 0x7ff00000u | (m >> 3u));",
++		"    if (e == 0u)",
++		"    {",
++		"        if (m == 0u) return uint2(0u, s);",
++		"        const uint p = 31u - clz(m);",
++		"        const uint f23 = (m << (23u - p)) & 0x007fffffu;",
++		"        return uint2(f23 << 29u, s | ((p + 874u) << 20u) | (f23 >> 3u));",
++		"    }",
++		"    return uint2(m << 29u, s | ((e + 896u) << 20u) | (m >> 3u));",
++		"}",
++		"// A 64-bit magnitude -> binary64 bits with the given sign, rounded to the",
++		"// nearest binary64, ties to even (exact below 2^53). Zero is +0.",
++		"inline uint2 appgl_b64_from_u64(ulong m, uint sign)",
++		"{",
++		"    if (m == 0ul) return uint2(0u, 0u);",
++		"    const uint top = uint(m >> 32ul);",
++		"    uint p = (top != 0u) ? (63u - clz(top)) : (31u - clz(uint(m)));",
++		"    ulong mant;",
++		"    if (p <= 52u)",
++		"        mant = m << ulong(52u - p);",
++		"    else",
++		"    {",
++		"        const ulong sh = ulong(p - 52u);",
++		"        mant = m >> sh;",
++		"        const ulong rem = m & ((1ul << sh) - 1ul);",
++		"        const ulong mid = 1ul << (sh - 1ul);",
++		"        if (rem > mid || (rem == mid && (mant & 1ul) != 0ul))",
++		"        {",
++		"            mant += 1ul;",
++		"            if (mant == (1ul << 53ul)) { mant >>= 1ul; p += 1u; }",
++		"        }",
++		"    }",
++		"    return appgl_b64_words((ulong(sign) << 32ul) | (ulong(p + 1023u) << 52ul) | (mant & 0x000ffffffffffffful));",
++		"}",
++		"",
 +		"struct appgl_df64 {",
 +		"    alignas(8) uint2 words;",
 +		"    appgl_df64() = default;",
 +		"    explicit appgl_df64(uint2 w) : words(w) {}",
 +		"    // GLSL bool -> double is exactly 1.0 or 0.0. SPIRV-Cross emits that",
 +		"    // conversion as a constructor cast, and without this overload it binds",
-+		"    // to the uint2 word constructor instead: `true` becomes words (1,1),",
-+		"    // which reinterprets as two float32 denormals (~1.4e-45), not 1.0.",
-+		"    appgl_df64(bool v) : words(as_type<uint2>(float2(v ? 1.0f : 0.0f, 0.0f))) {}",
++		"    // to the uint2 word constructor instead.",
++		"    appgl_df64(bool v) : words(uint2(0u, v ? 0x3ff00000u : 0u)) {}",
 +		"    // Numeric value constructors. Generic SPIRV-Cross templates write",
 +		"    // T(2); without an exact-match numeric constructor that literal",
 +		"    // resolved through the bool constructor above and 2 became 1.0",
-+		"    // (spvReflect computed i - 1*(n.i)*n). float32 holds these",
-+		"    // template constants exactly.",
-+		"    appgl_df64(float v) : words(as_type<uint2>(float2(v, 0.0f))) {}",
-+		"    appgl_df64(int v) : words(as_type<uint2>(float2(float(v), 0.0f))) {}",
-+		"    appgl_df64(uint v) : words(as_type<uint2>(float2(float(v), 0.0f))) {}",
++		"    // (spvReflect computed i - 1*(n.i)*n). Each converts exactly.",
++		"    appgl_df64(float v) : words(appgl_b64_from_f32_bits(as_type<uint>(v))) {}",
++		"    appgl_df64(int v) : words(appgl_b64_from_u64(ulong(v < 0 ? (0u - uint(v)) : uint(v)), v < 0 ? 0x80000000u : 0u)) {}",
++		"    appgl_df64(uint v) : words(appgl_b64_from_u64(ulong(v), 0u)) {}",
 +		"};",
 +		"",
 +		"struct appgl_df64x2 {",
@@ -4496,34 +4527,144 @@ index 5f68dd06..50437819 100644
 +		"    return value.words;",
 +		"}",
 +		"",
++		"// float32 bits of mag * 2^e2 with the given sign, rounded to the nearest",
++		"// float32, ties to even, over the float32 range: denormals below 2^-126 (on",
++		"// the 2^-149 grid), infinity from 2^128 on.",
++		"inline uint appgl_f32_bits_rn(ulong mag, int e2, uint sign)",
++		"{",
++		"    if (mag == 0ul) return sign;",
++		"    const uint top = uint(mag >> 32ul);",
++		"    const int p = (top != 0u) ? (63 - int(clz(top))) : (31 - int(clz(uint(mag))));",
++		"    const int q = max(p + e2 - 23, -149);",
++		"    const int sh = q - e2;",
++		"    ulong r;",
++		"    if (sh <= 0)",
++		"        r = mag << ulong(-sh);",
++		"    else if (sh > 64)",
++		"        return sign;",
++		"    else",
++		"    {",
++		"        const ulong rem = (sh == 64) ? mag : (mag & ((1ul << ulong(sh)) - 1ul));",
++		"        r = (sh == 64) ? 0ul : (mag >> ulong(sh));",
++		"        const ulong mid = 1ul << ulong(sh - 1);",
++		"        if (rem > mid || (rem == mid && (r & 1ul) != 0ul)) r += 1ul;",
++		"    }",
++		"    int e = q + 23;",
++		"    if (r >= (1ul << 24ul)) { r >>= 1ul; e += 1; }",
++		"    if (r < (1ul << 23ul)) return sign | uint(r);",
++		"    if (e > 127) return sign | 0x7f800000u;",
++		"    return sign | (uint(e + 127) << 23u) | (uint(r) & 0x007fffffu);",
++		"}",
++		"",
++		"// The pair of float32 limbs arithmetic computes in -> the nearest binary64",
++		"// to the pair's exact value, ties to even. The sign of a zero is the high",
++		"// limb's; an infinity or NaN in either limb gives the IEEE result.",
 +		"inline appgl_df64 appgl_df64_from_dd(float2 value)",
 +		"{",
-+		"    return appgl_df64(as_type<uint2>(value));",
++		"    const uint hb = as_type<uint>(value.x);",
++		"    const uint lb = as_type<uint>(value.y);",
++		"    const uint hm = hb & 0x7fffffffu;",
++		"    const uint lm = lb & 0x7fffffffu;",
++		"    if (hm > 0x7f800000u) return appgl_df64(appgl_b64_from_f32_bits(hb));",
++		"    if (lm > 0x7f800000u) return appgl_df64(appgl_b64_from_f32_bits(lb));",
++		"    if (hm == 0x7f800000u)",
++		"        return appgl_df64(appgl_b64_from_f32_bits((lm == 0x7f800000u && ((hb ^ lb) & 0x80000000u) != 0u) ? 0x7fc00000u : hb));",
++		"    if (lm == 0x7f800000u) return appgl_df64(appgl_b64_from_f32_bits(lb));",
++		"    if (lm == 0u) return appgl_df64(appgl_b64_from_f32_bits(hb));",
++		"    if (hm == 0u) return appgl_df64(appgl_b64_from_f32_bits(lb));",
++		"    // Both limbs finite and non-zero. The larger one's significand sits at",
++		"    // bits 63..39 of a 64-bit accumulator; the smaller one is added at its",
++		"    // own weight, its bits below the accumulator kept as a sticky bit.",
++		"    const bool hbig = hm >= lm;",
++		"    const uint ab = hbig ? hb : lb;",
++		"    const uint bb = hbig ? lb : hb;",
++		"    const uint aexp = (ab >> 23u) & 0xffu;",
++		"    const uint bexp = (bb >> 23u) & 0xffu;",
++		"    const ulong am = (aexp == 0u) ? ulong(ab & 0x007fffffu) : ulong((ab & 0x007fffffu) | 0x00800000u);",
++		"    const ulong bm = (bexp == 0u) ? ulong(bb & 0x007fffffu) : ulong((bb & 0x007fffffu) | 0x00800000u);",
++		"    const int ae = (aexp == 0u) ? -149 : (int(aexp) - 150);",
++		"    const int be = (bexp == 0u) ? -149 : (int(bexp) - 150);",
++		"    const int eb = ae - 39;",
++		"    ulong acc = am << 39ul;",
++		"    const int sh = be - eb;",
++		"    ulong t = 0ul;",
++		"    bool sticky = false;",
++		"    if (sh >= 0)",
++		"        t = bm << ulong(sh);",
++		"    else if (sh > -64)",
++		"    {",
++		"        t = bm >> ulong(-sh);",
++		"        sticky = (bm & ((1ul << ulong(-sh)) - 1ul)) != 0ul;",
++		"    }",
++		"    else",
++		"        sticky = true;",
++		"    if (((ab ^ bb) & 0x80000000u) == 0u)",
++		"        acc += t;",
++		"    else",
++		"    {",
++		"        acc -= t;",
++		"        if (sticky) acc -= 1ul;",
++		"    }",
++		"    if (acc == 0ul) return appgl_df64(uint2(0u, 0u));",
++		"    const uint top = uint(acc >> 32ul);",
++		"    const int p = (top != 0u) ? (63 - int(clz(top))) : (31 - int(clz(uint(acc))));",
++		"    int e = eb + p;",
++		"    ulong mant;",
++		"    if (p <= 52)",
++		"        mant = acc << ulong(52 - p);",
++		"    else",
++		"    {",
++		"        const ulong rsh = ulong(p - 52);",
++		"        mant = acc >> rsh;",
++		"        const ulong rem = acc & ((1ul << rsh) - 1ul);",
++		"        const ulong mid = 1ul << (rsh - 1ul);",
++		"        if (rem > mid || (rem == mid && (sticky || (mant & 1ul) != 0ul)))",
++		"        {",
++		"            mant += 1ul;",
++		"            if (mant == (1ul << 53ul)) { mant >>= 1ul; e += 1; }",
++		"        }",
++		"    }",
++		"    return appgl_df64(appgl_b64_words((ulong(ab & 0x80000000u) << 32ul) | (ulong(e + 1023) << 52ul) | (mant & 0x000ffffffffffffful)));",
 +		"}",
 +		"",
++		"// binary64 -> the pair arithmetic computes in: the high limb is the value",
++		"// rounded to the nearest float32 and the low limb the exact remainder",
++		"// rounded to the nearest float32 (the remainder is +0 when the high limb is",
++		"// an infinity or a NaN): the pair the host encoded before the payload, bit",
++		"// for bit. About 48 significant bits and float32's exponent range: a value",
++		"// past FLT_MAX unpacks to an infinity, one below float32's smallest denormal",
++		"// to a zero of its sign.",
 +		"inline float2 appgl_df64_to_dd(appgl_df64 value)",
 +		"{",
-+		"    return as_type<float2>(value.words);",
++		"    const uint s = value.words.y & 0x80000000u;",
++		"    const uint be = (value.words.y >> 20u) & 0x7ffu;",
++		"    const ulong frac = appgl_b64_bits(value.words) & 0x000ffffffffffffful;",
++		"    if (be == 0x7ffu)",
++		"        return float2(as_type<float>(frac == 0ul ? (s | 0x7f800000u) : (s | 0x7fc00000u | uint(frac >> 29ul))), 0.0f);",
++		"    if (be == 0u) return float2(as_type<float>(s), as_type<float>(frac == 0ul ? 0u : s));",
++		"    const ulong sig = frac | 0x0010000000000000ul;",
++		"    const int e2 = int(be) - 1075;",
++		"    const uint hb = appgl_f32_bits_rn(sig, e2, s);",
++		"    const uint hexp = (hb >> 23u) & 0xffu;",
++		"    if (hexp == 0xffu) return float2(as_type<float>(hb), 0.0f);",
++		"    if ((hb & 0x7fffffffu) == 0u) return float2(as_type<float>(hb), as_type<float>(hb));",
++		"    const ulong hsig = (hexp == 0u) ? ulong(hb & 0x007fffffu) : ulong((hb & 0x007fffffu) | 0x00800000u);",
++		"    const int hq = (hexp == 0u) ? -149 : (int(hexp) - 150);",
++		"    const ulong hv = hsig << ulong(hq - e2);",
++		"    const uint rs = (sig >= hv) ? s : (s ^ 0x80000000u);",
++		"    const ulong rmag = (sig >= hv) ? (sig - hv) : (hv - sig);",
++		"    return float2(as_type<float>(hb), as_type<float>(rmag == 0ul ? 0u : appgl_f32_bits_rn(rmag, e2, rs)));",
 +		"}",
 +		"",
-+		"// int -> df64, exactly. Routing through a single float32 first caps the",
-+		"// value at 24 mantissa bits, so anything >= 2^24 arrives already rounded.",
-+		"// Splitting on a 16-bit boundary keeps both halves exactly representable;",
-+		"// a quick-two-sum then renormalises the limb pair.",
++		"// int / uint -> double, exactly: every 32-bit integer is a binary64 value.",
 +		"inline appgl_df64 appgl_df64_from_int(int value)",
 +		"{",
-+		"    float hi = float(value >> 16) * 65536.0f;",
-+		"    float lo = float(value & 0xffff);",
-+		"    float s = hi + lo;",
-+		"    return appgl_df64_from_dd(float2(s, lo - (s - hi)));",
++		"    return appgl_df64(value);",
 +		"}",
 +		"",
 +		"inline appgl_df64 appgl_df64_from_uint(uint value)",
 +		"{",
-+		"    float hi = float(value >> 16u) * 65536.0f;",
-+		"    float lo = float(value & 0xffffu);",
-+		"    float s = hi + lo;",
-+		"    return appgl_df64_from_dd(float2(s, lo - (s - hi)));",
++		"    return appgl_df64(value);",
 +		"}",
 +		"",
 +		"inline appgl_df64x2 appgl_df64_from_int(int2 value)",
@@ -4556,85 +4697,16 @@ index 5f68dd06..50437819 100644
 +		"    return appgl_df64x4(appgl_df64_from_uint(value.x), appgl_df64_from_uint(value.y), appgl_df64_from_uint(value.z), appgl_df64_from_uint(value.w));",
 +		"}",
 +		"",
-+		"// Correctly rounded float32 of a 64-bit magnitude, in integer arithmetic: the",
-+		"// top 24 significant bits, ties to even. float(uint) is exact below 2^24 and",
-+		"// ldexp is exact, so nothing here depends on the GPU's integer-to-float",
-+		"// rounding.",
-+		"inline float appgl_u64_to_f32(ulong m)",
-+		"{",
-+		"    if (m == 0ul) return 0.0f;",
-+		"    const uint hi32 = uint(m >> 32ul);",
-+		"    int msb = (hi32 != 0u) ? (63 - int(clz(hi32))) : (31 - int(clz(uint(m))));",
-+		"    if (msb < 24) return float(uint(m));",
-+		"    int s = msb - 23;",
-+		"    ulong lead = m >> ulong(s);",
-+		"    const ulong rem = m & ((1ul << ulong(s)) - 1ul);",
-+		"    const ulong midpoint = 1ul << ulong(s - 1);",
-+		"    if (rem > midpoint || (rem == midpoint && (lead & 1ul) != 0ul))",
-+		"    {",
-+		"        lead += 1ul;",
-+		"        if (lead == (1ul << 24ul)) { lead >>= 1ul; s += 1; }",
-+		"    }",
-+		"    return ldexp(float(uint(lead)), s);",
-+		"}",
-+		"",
-+		"// 64-bit magnitude -> df64 limb pair, bit-identical to the pair the CPU",
-+		"// uploads for the double that magnitude converts to: the value is rounded",
-+		"// to 53 significant bits first (ties to even), the leading limb is that",
-+		"// value rounded to 24 bits, the trailing limb is the exact remainder rounded",
-+		"// to 24 bits. Kept as mantissa and shift because 2^64 does not fit a ulong.",
-+		"inline float2 appgl_u64_to_dd(ulong m)",
-+		"{",
-+		"    if (m == 0ul) return float2(0.0f, 0.0f);",
-+		"    const uint hi32 = uint(m >> 32ul);",
-+		"    int msb = (hi32 != 0u) ? (63 - int(clz(hi32))) : (31 - int(clz(uint(m))));",
-+		"    ulong mant = m;",
-+		"    int shift = 0;",
-+		"    if (msb > 52)",
-+		"    {",
-+		"        shift = msb - 52;",
-+		"        mant = m >> ulong(shift);",
-+		"        const ulong rem = m & ((1ul << ulong(shift)) - 1ul);",
-+		"        const ulong midpoint = 1ul << ulong(shift - 1);",
-+		"        if (rem > midpoint || (rem == midpoint && (mant & 1ul) != 0ul))",
-+		"        {",
-+		"            mant += 1ul;",
-+		"            if (mant == (1ul << 53ul)) { mant >>= 1ul; shift += 1; }",
-+		"        }",
-+		"        msb = 52;",
-+		"    }",
-+		"    ulong lead = mant;",
-+		"    int lshift = 0;",
-+		"    if (msb > 23)",
-+		"    {",
-+		"        lshift = msb - 23;",
-+		"        lead = mant >> ulong(lshift);",
-+		"        const ulong rem = mant & ((1ul << ulong(lshift)) - 1ul);",
-+		"        const ulong midpoint = 1ul << ulong(lshift - 1);",
-+		"        if (rem > midpoint || (rem == midpoint && (lead & 1ul) != 0ul))",
-+		"        {",
-+		"            lead += 1ul;",
-+		"            if (lead == (1ul << 24ul)) { lead >>= 1ul; lshift += 1; }",
-+		"        }",
-+		"    }",
-+		"    const float hi = ldexp(float(uint(lead)), lshift + shift);",
-+		"    const long r = long(mant) - long(lead << ulong(lshift));",
-+		"    float lo = 0.0f;",
-+		"    if (r > 0l) lo = ldexp(appgl_u64_to_f32(ulong(r)), shift);",
-+		"    else if (r < 0l) lo = -ldexp(appgl_u64_to_f32(ulong(-r)), shift);",
-+		"    return float2(hi, lo);",
-+		"}",
-+		"",
++		"// 64-bit integers -> double: rounded to the nearest binary64, ties to even.",
 +		"inline appgl_df64 appgl_df64_from_ulong(ulong value)",
 +		"{",
-+		"    return appgl_df64_from_dd(appgl_u64_to_dd(value));",
++		"    return appgl_df64(appgl_b64_from_u64(value, 0u));",
 +		"}",
 +		"",
 +		"inline appgl_df64 appgl_df64_from_long(long value)",
 +		"{",
-+		"    if (value >= 0l) return appgl_df64_from_dd(appgl_u64_to_dd(ulong(value)));",
-+		"    const float2 dd = appgl_u64_to_dd(ulong(-(value + 1l)) + 1ul);",
-+		"    return appgl_df64_from_dd(float2(-dd.x, (dd.y == 0.0f) ? 0.0f : -dd.y));",
++		"    if (value >= 0l) return appgl_df64(appgl_b64_from_u64(ulong(value), 0u));",
++		"    return appgl_df64(appgl_b64_from_u64(0ul - ulong(value), 0x80000000u));",
 +		"}",
 +		"",
 +		"inline appgl_df64x2 appgl_df64_from_long(long2 value)",
@@ -4669,7 +4741,7 @@ index 5f68dd06..50437819 100644
 +		"",
 +		"inline appgl_df64 appgl_df64_from_float(float value)",
 +		"{",
-+		"    return appgl_df64_from_dd(float2(value, 0.0f));",
++		"    return appgl_df64(value);",
 +		"}",
 +		"",
 +		"inline appgl_df64x2 appgl_df64_from_float(float2 value)",
@@ -4687,23 +4759,17 @@ index 5f68dd06..50437819 100644
 +		"    return appgl_df64x4(appgl_df64_from_float(value.x), appgl_df64_from_float(value.y), appgl_df64_from_float(value.z), appgl_df64_from_float(value.w));",
 +		"}",
 +		"",
++		"// double -> float: the binary64 pattern rounded to the nearest float32, ties",
++		"// to even, as the IEEE conversion rounds: the sign of a zero, infinities and",
++		"// NaN carry over, a value past the float32 range becomes an infinity.",
 +		"inline float appgl_df64_to_float(appgl_df64 value)",
 +		"{",
-+		"    const float2 v = appgl_df64_to_dd(value);",
-+		"    // (-0.0f) + (+0.0f) is (+0.0f) under round-to-nearest, so summing the",
-+		"    // limbs erases the sign of a negative zero. When the value IS zero the",
-+		"    // sign lives entirely in the high limb -- return it untouched. This is",
-+		"    // the narrowing half of the conversion zero-sign tests.",
-+		"    if (((value.words.x | value.words.y) & 0x7fffffffu) == 0u) return v.x;",
-+		"    // Summing the limbs can overflow to +/-inf at the float32 boundary even",
-+		"    // though the value is representable: for the largest finite binary64 that",
-+		"    // rounds to FLT_MAX, hi is already FLT_MAX and lo is a large positive",
-+		"    // residual, so hi+lo rounds to inf while the correct binary64->binary32",
-+		"    // result is FLT_MAX. A genuinely overflowing value has hi == inf already,",
-+		"    // so trusting hi alone when the sum overflows and hi does not is exact.",
-+		"    const float sum = v.x + v.y;",
-+		"    if (isinf(sum) && !isinf(v.x)) return v.x;",
-+		"    return sum;",
++		"    const uint s = value.words.y & 0x80000000u;",
++		"    const uint be = (value.words.y >> 20u) & 0x7ffu;",
++		"    const ulong frac = appgl_b64_bits(value.words) & 0x000ffffffffffffful;",
++		"    if (be == 0x7ffu) return as_type<float>(frac == 0ul ? (s | 0x7f800000u) : (s | 0x7fc00000u | uint(frac >> 29ul)));",
++		"    if (be == 0u) return as_type<float>(s);",
++		"    return as_type<float>(appgl_f32_bits_rn(frac | 0x0010000000000000ul, int(be) - 1075, s));",
 +		"}",
 +		"",
 +		"inline float2 appgl_df64_to_float(appgl_df64x2 value)",
@@ -4780,41 +4846,53 @@ index 5f68dd06..50437819 100644
 +		"    return appgl_dd_add(float2(q1, 0.0f), float2(q2, 0.0f));",
 +		"}",
 +		"",
-+		"// appgl-df64-helpers: exact-dd rev 20260824 (LaneA)",
-+		"// Sign/zero/NaN classification is done on the stored bit patterns, never on",
-+		"// hi+lo. Apple GPUs flush float32 denormals to zero in arithmetic AND in",
-+		"// comparison (measured: for a denormal d, d+0.0f == +0.0f, d*2^20 == +/-0,",
-+		"// (d < 0.0f) == false, (d == 0.0f) == true), so any classification routed",
-+		"// through float arithmetic loses the sign of every denormal-magnitude value.",
-+		"inline bool appgl_df64_signbit(appgl_df64 value) { return (value.words.x & 0x80000000u) != 0u; }",
-+		"inline bool appgl_df64_iszero(appgl_df64 value) { return ((value.words.x | value.words.y) & 0x7fffffffu) == 0u; }",
++		"// Sign, zero and NaN are read from the binary64 pattern, never from float",
++		"// arithmetic: Apple GPUs flush float32 denormals to zero in arithmetic and in",
++		"// comparison.",
++		"inline bool appgl_df64_signbit(appgl_df64 value) { return (value.words.y & 0x80000000u) != 0u; }",
++		"inline bool appgl_df64_iszero(appgl_df64 value) { return ((value.words.y & 0x7fffffffu) | value.words.x) == 0u; }",
 +		"inline bool appgl_df64_nan_any(appgl_df64 value)",
 +		"{",
-+		"    return ((value.words.x & 0x7fffffffu) > 0x7f800000u) || ((value.words.y & 0x7fffffffu) > 0x7f800000u);",
++		"    const uint hm = value.words.y & 0x7fffffffu;",
++		"    return hm > 0x7ff00000u || (hm == 0x7ff00000u && value.words.x != 0u);",
 +		"}",
 +		"inline bool appgl_df64_negative(appgl_df64 value)",
 +		"{",
-+		"    return ((value.words.x & 0x7fffffffu) != 0u) ? appgl_df64_signbit(value)",
-+		"                                                 : ((value.words.y & 0x80000000u) != 0u);",
++		"    return appgl_df64_signbit(value) && !appgl_df64_iszero(value);",
++		"}",
++		"// +1.0 or -1.0",
++		"inline bool appgl_df64_is_unit(appgl_df64 value)",
++		"{",
++		"    return value.words.x == 0u && (value.words.y & 0x7fffffffu) == 0x3ff00000u;",
 +		"}",
 +		"",
 +		"inline appgl_df64 appgl_df64_neg(appgl_df64 value)",
 +		"{",
-+		"    return appgl_df64(value.words ^ uint2(0x80000000u, 0x80000000u));",
++		"    return appgl_df64(uint2(value.words.x, value.words.y ^ 0x80000000u));",
 +		"}",
 +		"",
++		"// Arithmetic: both operands unpacked to limb pairs, the pair result rounded",
++		"// back to binary64. A result that is one of the operands (x + 0, x * 1,",
++		"// x / 1) keeps that operand's pattern, as binary64 arithmetic does; the sum",
++		"// of two zeros is -0 only when both are -0.",
 +		"inline appgl_df64 appgl_df64_add(appgl_df64 a, appgl_df64 b)",
 +		"{",
++		"    const bool az = appgl_df64_iszero(a);",
++		"    const bool bz = appgl_df64_iszero(b);",
++		"    if (bz) return az ? appgl_df64(uint2(0u, a.words.y & b.words.y & 0x80000000u)) : a;",
++		"    if (az) return b;",
 +		"    return appgl_df64_from_dd(appgl_dd_add(appgl_df64_to_dd(a), appgl_df64_to_dd(b)));",
 +		"}",
 +		"",
 +		"inline appgl_df64 appgl_df64_sub(appgl_df64 a, appgl_df64 b)",
 +		"{",
-+		"    return appgl_df64_from_dd(appgl_dd_sub(appgl_df64_to_dd(a), appgl_df64_to_dd(b)));",
++		"    return appgl_df64_add(a, appgl_df64_neg(b));",
 +		"}",
 +		"",
 +		"inline appgl_df64 appgl_df64_mul(appgl_df64 a, appgl_df64 b)",
 +		"{",
++		"    if (appgl_df64_is_unit(b)) return appgl_df64_signbit(b) ? appgl_df64_neg(a) : a;",
++		"    if (appgl_df64_is_unit(a)) return appgl_df64_signbit(a) ? appgl_df64_neg(b) : b;",
 +		"    const float2 da = appgl_df64_to_dd(a);",
 +		"    const float2 db = appgl_df64_to_dd(b);",
 +		"    // A non-finite product must come out a clean inf: TwoProd's error",
@@ -4827,23 +4905,22 @@ index 5f68dd06..50437819 100644
 +		"",
 +		"inline appgl_df64 appgl_df64_div(appgl_df64 a, appgl_df64 b)",
 +		"{",
++		"    if (appgl_df64_is_unit(b)) return appgl_df64_signbit(b) ? appgl_df64_neg(a) : a;",
 +		"    return appgl_df64_from_dd(appgl_dd_div(appgl_df64_to_dd(a), appgl_df64_to_dd(b)));",
 +		"}",
 +		"",
 +		"inline appgl_df64 appgl_df64_sqrt(appgl_df64 value)",
 +		"{",
-+		"    const uint hmag = value.words.x & 0x7fffffffu;",
-+		"    if (hmag > 0x7f800000u) return value;                                  // NaN",
-+		"    if (hmag == 0x7f800000u)",
-+		"        return appgl_df64_signbit(value) ? appgl_df64_from_dd(float2(0.0f / 0.0f, 0.0f))",
-+		"                                         : appgl_df64_from_dd(float2(1.0f / 0.0f, 0.0f));",
++		"    if (appgl_df64_nan_any(value)) return value;",
 +		"    if (appgl_df64_iszero(value)) return value;                            // sqrt(+/-0) = +/-0",
-+		"    if (appgl_df64_negative(value)) return appgl_df64_from_dd(float2(0.0f / 0.0f, 0.0f));",
-+		"    if (hmag < 0x00800000u) return appgl_df64_from_dd(float2(0.0f, 0.0f));  // denormal hi: flushed by the GPU",
-+		"    // One Newton step on the float32 seed lifts the result from ~24 to ~48",
-+		"    // significant bits, i.e. the full precision the df64 pair can carry.",
-+		"    // sqrt(a) ~= s + (a - s*s) / (2*sqrt(a)),  s = a * rsqrt(a)",
++		"    if (appgl_df64_signbit(value)) return appgl_df64(uint2(0u, 0x7ff80000u)); // negative: NaN",
 +		"    const float2 a = appgl_df64_to_dd(value);",
++		"    const uint hmag = as_type<uint>(a.x);",
++		"    if (hmag == 0x7f800000u) return appgl_df64(uint2(0u, 0x7ff00000u));   // +inf, or past the pair's range",
++		"    if (hmag < 0x00800000u) return appgl_df64(uint2(0u, 0u));             // below the pair's normal range",
++		"    // One Newton step on the float32 seed lifts the result from ~24 to ~48",
++		"    // significant bits, i.e. the full precision the limb pair can carry.",
++		"    // sqrt(a) ~= s + (a - s*s) / (2*sqrt(a)),  s = a * rsqrt(a)",
 +		"    const float xr = rsqrt(a.x);",
 +		"    const float s = a.x * xr;",
 +		"    const float2 d = appgl_dd_sub(a, appgl_dd_mul(float2(s, 0.0f), float2(s, 0.0f)));",
@@ -4853,117 +4930,101 @@ index 5f68dd06..50437819 100644
 +		"",
 +		"inline appgl_df64 appgl_df64_abs(appgl_df64 value)",
 +		"{",
-+		"    if (appgl_df64_iszero(value)) return appgl_df64(uint2(0u, 0u));        // abs(-0.0) = +0.0",
-+		"    return appgl_df64_negative(value) ? appgl_df64_neg(value) : value;",
++		"    return appgl_df64(uint2(value.words.x, value.words.y & 0x7fffffffu));",
 +		"}",
 +		"",
-+		"// Rounding operates on both dd components. Collapsing to hi+lo first caps the",
-+		"// integer resolution at 2^24: floor(16777217.5) returned 16777218 and",
-+		"// floor(1e15 + 0.5) returned 999999986991104 (both measured on Apple M1 Max).",
++		"// Integer parts are computed on the binary64 pattern, exactly, over the whole",
++		"// binary64 range. A value of 2^52 or more (and an infinity or NaN) is its own",
++		"// integer part; a zero result keeps the operand's sign.",
++		"inline appgl_df64 appgl_df64_trunc(appgl_df64 value)",
++		"{",
++		"    const int e = int((value.words.y >> 20u) & 0x7ffu) - 1023;",
++		"    if (e >= 52) return value;",
++		"    if (e < 0) return appgl_df64(uint2(0u, value.words.y & 0x80000000u));",
++		"    return appgl_df64(appgl_b64_words(appgl_b64_bits(value.words) & ~((1ul << ulong(52 - e)) - 1ul)));",
++		"}",
++		"// |value| below 2^52: its integer part as an integer, and whether a fraction remains",
++		"inline ulong appgl_b64_int_part(appgl_df64 value, thread bool& fraction)",
++		"{",
++		"    const int e = int((value.words.y >> 20u) & 0x7ffu) - 1023;",
++		"    const ulong b = appgl_b64_bits(value.words);",
++		"    if (e < 0)",
++		"    {",
++		"        fraction = (b & 0x7ffffffffffffffful) != 0ul;",
++		"        return 0ul;",
++		"    }",
++		"    const ulong sig = (b & 0x000ffffffffffffful) | 0x0010000000000000ul;",
++		"    fraction = (sig & ((1ul << ulong(52 - e)) - 1ul)) != 0ul;",
++		"    return sig >> ulong(52 - e);",
++		"}",
 +		"inline appgl_df64 appgl_df64_floor(appgl_df64 value)",
 +		"{",
-+		"    const uint hmag = value.words.x & 0x7fffffffu;",
-+		"    if (hmag >= 0x7f800000u) return value;                                 // inf / NaN",
-+		"    if (hmag < 0x00800000u)                                                // |value| < 2^-126",
-+		"    {",
-+		"        if (appgl_df64_iszero(value)) return value;",
-+		"        return appgl_df64_negative(value) ? appgl_df64_from_dd(float2(-1.0f, 0.0f))",
-+		"                                          : appgl_df64_from_dd(float2(0.0f, 0.0f));",
-+		"    }",
-+		"    const float2 a = appgl_df64_to_dd(value);",
-+		"    const float hi = floor(a.x);",
-+		"    if (hi != a.x) return appgl_df64_from_dd(float2(hi, 0.0f));",
-+		"    return appgl_df64_from_dd(appgl_dd_quick_two_sum(hi, floor(a.y)));",
++		"    if (int((value.words.y >> 20u) & 0x7ffu) - 1023 >= 52) return value;",
++		"    bool fraction = false;",
++		"    const ulong m = appgl_b64_int_part(value, fraction);",
++		"    if (!fraction) return appgl_df64_trunc(value);",
++		"    return appgl_df64_signbit(value) ? appgl_df64(appgl_b64_from_u64(m + 1ul, 0x80000000u))",
++		"                                     : appgl_df64(appgl_b64_from_u64(m, 0u));",
 +		"}",
 +		"inline appgl_df64 appgl_df64_ceil(appgl_df64 value)",
 +		"{",
-+		"    const uint hmag = value.words.x & 0x7fffffffu;",
-+		"    if (hmag >= 0x7f800000u) return value;",
-+		"    if (hmag < 0x00800000u)",
-+		"    {",
-+		"        if (appgl_df64_iszero(value)) return value;",
-+		"        return appgl_df64_negative(value) ? appgl_df64(uint2(0x80000000u, 0u))",
-+		"                                          : appgl_df64_from_dd(float2(1.0f, 0.0f));",
-+		"    }",
-+		"    const float2 a = appgl_df64_to_dd(value);",
-+		"    const float hi = ceil(a.x);",
-+		"    if (hi != a.x) return appgl_df64_from_dd(float2(hi, 0.0f));",
-+		"    return appgl_df64_from_dd(appgl_dd_quick_two_sum(hi, ceil(a.y)));",
++		"    if (int((value.words.y >> 20u) & 0x7ffu) - 1023 >= 52) return value;",
++		"    bool fraction = false;",
++		"    const ulong m = appgl_b64_int_part(value, fraction);",
++		"    if (!fraction) return appgl_df64_trunc(value);",
++		"    if (appgl_df64_signbit(value))",
++		"        return m == 0ul ? appgl_df64(uint2(0u, 0x80000000u)) : appgl_df64(appgl_b64_from_u64(m, 0x80000000u));",
++		"    return appgl_df64(appgl_b64_from_u64(m + 1ul, 0u));",
 +		"}",
-+		"inline appgl_df64 appgl_df64_trunc(appgl_df64 value)",
-+		"{",
-+		"    return appgl_df64_negative(value) ? appgl_df64_ceil(value) : appgl_df64_floor(value);",
-+		"}",
++		"// round: halfway cases away from zero",
 +		"inline appgl_df64 appgl_df64_round(appgl_df64 value)",
 +		"{",
-+		"    const uint hmag = value.words.x & 0x7fffffffu;",
-+		"    if (hmag >= 0x7f800000u) return value;",
-+		"    if (hmag < 0x00800000u) return appgl_df64(uint2(value.words.x & 0x80000000u, 0u));",
-+		"    const float2 a = appgl_df64_to_dd(value);",
-+		"    const float hi = round(a.x);",
-+		"    if (hi != a.x)",
-+		"    {",
-+		"        const float delta = hi - a.x;",
-+		"        if (delta == 0.5f && a.y < 0.0f) return appgl_df64_from_dd(float2(hi - 1.0f, 0.0f));",
-+		"        if (delta == -0.5f && a.y > 0.0f) return appgl_df64_from_dd(float2(hi + 1.0f, 0.0f));",
-+		"        return appgl_df64_from_dd(float2(hi, 0.0f));",
-+		"    }",
-+		"    // Ties are resolved away from zero for the WHOLE value, so the tie in the",
-+		"    // low component must follow the sign of the high component, not its own:",
-+		"    // round(16777218 + -0.5) is 16777218, but round(-0.5) alone is -1.",
-+		"    float lo = round(a.y);",
-+		"    if (abs(a.y) == 0.5f) lo = (a.x < 0.0f) ? floor(a.y) : ceil(a.y);",
-+		"    return appgl_df64_from_dd(appgl_dd_quick_two_sum(hi, lo));",
++		"    const int e = int((value.words.y >> 20u) & 0x7ffu) - 1023;",
++		"    if (e >= 52) return value;",
++		"    const uint s = value.words.y & 0x80000000u;",
++		"    if (e < -1) return appgl_df64(uint2(0u, s));",
++		"    const ulong sig = (appgl_b64_bits(value.words) & 0x000ffffffffffffful) | 0x0010000000000000ul;",
++		"    const ulong r = (sig >> ulong(52 - e)) + ((sig >> ulong(51 - e)) & 1ul);",
++		"    return r == 0ul ? appgl_df64(uint2(0u, s)) : appgl_df64(appgl_b64_from_u64(r, s));",
 +		"}",
 +		"inline appgl_df64 appgl_df64_sign(appgl_df64 value)",
 +		"{",
 +		"    if (appgl_df64_nan_any(value)) return value;",
 +		"    if (appgl_df64_iszero(value)) return appgl_df64(uint2(0u, 0u));",
-+		"    return appgl_df64_negative(value) ? appgl_df64_from_dd(float2(-1.0f, 0.0f))",
-+		"                                      : appgl_df64_from_dd(float2(1.0f, 0.0f));",
++		"    return appgl_df64(uint2(0u, (value.words.y & 0x80000000u) | 0x3ff00000u));",
 +		"}",
 +		"",
-+		"// Integer part of a float32 bit pattern, modulo 2^32. Decoded from the",
-+		"// stored bits, so the limb 4294967296.0, which is outside uint, wraps to 0",
-+		"// and a negative limb comes back as its two's complement.",
-+		"inline uint appgl_f32_bits_to_uint(uint bits)",
++		"// |value| truncated toward zero, as a 64-bit magnitude; `over` when it needs",
++		"// more than 64 bits (an infinity among them).",
++		"inline ulong appgl_b64_trunc_mag(appgl_df64 value, thread bool& over)",
 +		"{",
-+		"    const int shift = int((bits >> 23u) & 0xffu) - 150;",
-+		"    const uint mant = (bits & 0x007fffffu) | 0x00800000u;",
-+		"    uint mag = 0u;",
-+		"    if (shift >= 0)",
-+		"        mag = (shift < 32) ? (mant << uint(shift)) : 0u;",
-+		"    else if (shift > -24)",
-+		"        mag = mant >> uint(-shift);",
-+		"    return ((bits & 0x80000000u) != 0u) ? (0u - mag) : mag;",
++		"    const int e = int((value.words.y >> 20u) & 0x7ffu) - 1023;",
++		"    over = e >= 64;",
++		"    if (e < 0) return 0ul;",
++		"    if (over) return 0xfffffffffffffffful;",
++		"    const ulong sig = (appgl_b64_bits(value.words) & 0x000ffffffffffffful) | 0x0010000000000000ul;",
++		"    return (e >= 52) ? (sig << ulong(e - 52)) : (sig >> ulong(52 - e));",
 +		"}",
 +		"",
-+		"// df64 -> uint / int, exactly. Collapsing the pair to one float32 first",
-+		"// keeps 24 significant bits: 2147483647.0 (limbs 2^31 and -1) would convert",
-+		"// to 2147483648. The pair is truncated toward zero as a pair, which leaves",
-+		"// both limbs integer-valued, and the limbs are then added as integers. The",
-+		"// sum is modular, so it is exact for every in-range value even when the",
-+		"// leading limb alone is one past the range and the trailing limb is",
-+		"// negative. GLSL leaves NaN and out-of-range sources undefined: NaN",
-+		"// converts to 0 and everything else clamps to the nearest end of the range.",
++		"// double -> uint / int, exactly: truncated toward zero on the binary64",
++		"// pattern. GLSL leaves NaN and out-of-range sources undefined: NaN converts",
++		"// to 0 and everything else clamps to the nearest end of the range.",
 +		"inline uint appgl_df64_to_uint(appgl_df64 value)",
 +		"{",
-+		"    if (appgl_df64_nan_any(value)) return 0u;",
-+		"    const appgl_df64 t = appgl_df64_trunc(value);",
-+		"    const float2 a = appgl_df64_to_dd(t);",
-+		"    if (a.x < 0.0f) return 0u;",
-+		"    if (a.x > 4294967296.0f || (a.x == 4294967296.0f && a.y >= 0.0f)) return 0xffffffffu;",
-+		"    return appgl_f32_bits_to_uint(t.words.x) + appgl_f32_bits_to_uint(t.words.y);",
++		"    if (appgl_df64_nan_any(value) || appgl_df64_signbit(value)) return 0u;",
++		"    bool over = false;",
++		"    const ulong m = appgl_b64_trunc_mag(value, over);",
++		"    return (over || m > 0xfffffffful) ? 0xffffffffu : uint(m);",
 +		"}",
 +		"",
 +		"inline int appgl_df64_to_int(appgl_df64 value)",
 +		"{",
 +		"    if (appgl_df64_nan_any(value)) return 0;",
-+		"    const appgl_df64 t = appgl_df64_trunc(value);",
-+		"    const float2 a = appgl_df64_to_dd(t);",
-+		"    if (a.x > 2147483648.0f || (a.x == 2147483648.0f && a.y >= 0.0f)) return 2147483647;",
-+		"    if (a.x < -2147483648.0f || (a.x == -2147483648.0f && a.y < 0.0f)) return -2147483647 - 1;",
-+		"    return as_type<int>(appgl_f32_bits_to_uint(t.words.x) + appgl_f32_bits_to_uint(t.words.y));",
++		"    bool over = false;",
++		"    const ulong m = appgl_b64_trunc_mag(value, over);",
++		"    if (appgl_df64_signbit(value))",
++		"        return (over || m > 0x80000000ul) ? (-2147483647 - 1) : as_type<int>(0u - uint(m));",
++		"    return (over || m > 0x7ffffffful) ? 2147483647 : int(uint(m));",
 +		"}",
 +		"",
 +		"inline uint2 appgl_df64_to_uint(appgl_df64x2 v) { return uint2(appgl_df64_to_uint(v.x), appgl_df64_to_uint(v.y)); }",
@@ -4973,44 +5034,24 @@ index 5f68dd06..50437819 100644
 +		"inline int3 appgl_df64_to_int(appgl_df64x3 v) { return int3(appgl_df64_to_int(v.x), appgl_df64_to_int(v.y), appgl_df64_to_int(v.z)); }",
 +		"inline int4 appgl_df64_to_int(appgl_df64x4 v) { return int4(appgl_df64_to_int(v.x), appgl_df64_to_int(v.y), appgl_df64_to_int(v.z), appgl_df64_to_int(v.w)); }",
 +		"",
-+		"// Integer part of a float32 bit pattern, modulo 2^64: the 64-bit form of",
-+		"// appgl_f32_bits_to_uint, so a limb of 2^64 wraps to 0 and a negative limb",
-+		"// comes back as its two's complement.",
-+		"inline ulong appgl_f32_bits_to_ulong(uint bits)",
-+		"{",
-+		"    const int shift = int((bits >> 23u) & 0xffu) - 150;",
-+		"    const ulong mant = ulong((bits & 0x007fffffu) | 0x00800000u);",
-+		"    ulong mag = 0ul;",
-+		"    if (shift >= 0)",
-+		"        mag = (shift < 64) ? (mant << ulong(shift)) : 0ul;",
-+		"    else if (shift > -24)",
-+		"        mag = mant >> ulong(-shift);",
-+		"    return ((bits & 0x80000000u) != 0u) ? (0ul - mag) : mag;",
-+		"}",
-+		"",
-+		"// df64 -> ulong / long, exactly, as the 32-bit forms: the pair is truncated",
-+		"// toward zero as a pair, both limbs are decoded as integers and added modulo",
-+		"// 2^64, which is exact for every in-range value even when the leading limb",
-+		"// alone is one past the range and the trailing limb is negative. NaN",
-+		"// converts to 0; out-of-range values clamp to the nearest end of the range.",
++		"// double -> ulong / long, exactly, as the 32-bit forms: NaN converts to 0 and",
++		"// out-of-range values clamp to the nearest end of the range.",
 +		"inline ulong appgl_df64_to_ulong(appgl_df64 value)",
 +		"{",
-+		"    if (appgl_df64_nan_any(value)) return 0ul;",
-+		"    const appgl_df64 t = appgl_df64_trunc(value);",
-+		"    const float2 a = appgl_df64_to_dd(t);",
-+		"    if (a.x < 0.0f) return 0ul;",
-+		"    if (a.x > 18446744073709551616.0f || (a.x == 18446744073709551616.0f && a.y >= 0.0f)) return 0xfffffffffffffffful;",
-+		"    return appgl_f32_bits_to_ulong(t.words.x) + appgl_f32_bits_to_ulong(t.words.y);",
++		"    if (appgl_df64_nan_any(value) || appgl_df64_signbit(value)) return 0ul;",
++		"    bool over = false;",
++		"    const ulong m = appgl_b64_trunc_mag(value, over);",
++		"    return over ? 0xfffffffffffffffful : m;",
 +		"}",
 +		"",
 +		"inline long appgl_df64_to_long(appgl_df64 value)",
 +		"{",
 +		"    if (appgl_df64_nan_any(value)) return 0l;",
-+		"    const appgl_df64 t = appgl_df64_trunc(value);",
-+		"    const float2 a = appgl_df64_to_dd(t);",
-+		"    if (a.x > 9223372036854775808.0f || (a.x == 9223372036854775808.0f && a.y >= 0.0f)) return 9223372036854775807l;",
-+		"    if (a.x < -9223372036854775808.0f || (a.x == -9223372036854775808.0f && a.y < 0.0f)) return -9223372036854775807l - 1l;",
-+		"    return as_type<long>(appgl_f32_bits_to_ulong(t.words.x) + appgl_f32_bits_to_ulong(t.words.y));",
++		"    bool over = false;",
++		"    const ulong m = appgl_b64_trunc_mag(value, over);",
++		"    if (appgl_df64_signbit(value))",
++		"        return (over || m > 0x8000000000000000ul) ? (-9223372036854775807l - 1l) : as_type<long>(0ul - m);",
++		"    return (over || m > 0x7ffffffffffffffful) ? 9223372036854775807l : as_type<long>(m);",
 +		"}",
 +		"",
 +		"inline ulong2 appgl_df64_to_ulong(appgl_df64x2 v) { return ulong2(appgl_df64_to_ulong(v.x), appgl_df64_to_ulong(v.y)); }",
@@ -5020,35 +5061,24 @@ index 5f68dd06..50437819 100644
 +		"inline long3 appgl_df64_to_long(appgl_df64x3 v) { return long3(appgl_df64_to_long(v.x), appgl_df64_to_long(v.y), appgl_df64_to_long(v.z)); }",
 +		"inline long4 appgl_df64_to_long(appgl_df64x4 v) { return long4(appgl_df64_to_long(v.x), appgl_df64_to_long(v.y), appgl_df64_to_long(v.z), appgl_df64_to_long(v.w)); }",
 +		"",
-+		"// Ordered comparison of two float32 bit patterns: -1 / 0 / +1.",
-+		"// Done on bits because float compare treats every denormal as zero on Apple",
-+		"// GPUs, which made distinct denormal-magnitude df64 values compare EQUAL.",
-+		"inline int appgl_f32_cmp_bits(uint a, uint b)",
-+		"{",
-+		"    if (((a | b) & 0x7fffffffu) == 0u) return 0;          // +0 == -0",
-+		"    const bool an = (a & 0x80000000u) != 0u;",
-+		"    const bool bn = (b & 0x80000000u) != 0u;",
-+		"    if (an != bn) return an ? -1 : 1;",
-+		"    const uint am = a & 0x7fffffffu;",
-+		"    const uint bm = b & 0x7fffffffu;",
-+		"    if (am == bm) return 0;",
-+		"    const bool less = an ? (am > bm) : (am < bm);",
-+		"    return less ? -1 : 1;",
-+		"}",
-+		"",
++		"// Ordered comparison on the binary64 pattern: false when either operand is a",
++		"// NaN, +0 equal to -0, otherwise sign and magnitude in order.",
 +		"inline bool appgl_df64_eq(appgl_df64 a, appgl_df64 b)",
 +		"{",
 +		"    if (appgl_df64_nan_any(a) || appgl_df64_nan_any(b)) return false;",
-+		"    return appgl_f32_cmp_bits(a.words.x, b.words.x) == 0 &&",
-+		"           appgl_f32_cmp_bits(a.words.y, b.words.y) == 0;",
++		"    if (appgl_df64_iszero(a) && appgl_df64_iszero(b)) return true;",
++		"    return a.words.x == b.words.x && a.words.y == b.words.y;",
 +		"}",
 +		"",
 +		"inline bool appgl_df64_lt(appgl_df64 a, appgl_df64 b)",
 +		"{",
 +		"    if (appgl_df64_nan_any(a) || appgl_df64_nan_any(b)) return false;",
-+		"    const int c = appgl_f32_cmp_bits(a.words.x, b.words.x);",
-+		"    if (c != 0) return c < 0;",
-+		"    return appgl_f32_cmp_bits(a.words.y, b.words.y) < 0;",
++		"    if (appgl_df64_iszero(a) && appgl_df64_iszero(b)) return false;",
++		"    const bool an = appgl_df64_signbit(a);",
++		"    if (an != appgl_df64_signbit(b)) return an;",
++		"    const ulong am = appgl_b64_bits(a.words) & 0x7ffffffffffffffful;",
++		"    const ulong bm = appgl_b64_bits(b.words) & 0x7ffffffffffffffful;",
++		"    return an ? (am > bm) : (am < bm);",
 +		"}",
 +		"",
 +		"inline bool appgl_df64_gt(appgl_df64 a, appgl_df64 b) { return appgl_df64_lt(b, a); }",
@@ -5070,7 +5100,15 @@ index 5f68dd06..50437819 100644
 +		"inline appgl_df64 appgl_df64_max(appgl_df64 a, appgl_df64 b) { return appgl_df64_lt(a, b) ? b : a; }",
 +		"inline appgl_df64 appgl_df64_clamp(appgl_df64 v, appgl_df64 lo, appgl_df64 hi) { return appgl_df64_min(appgl_df64_max(v, lo), hi); }",
 +		"inline appgl_df64 appgl_df64_mix(appgl_df64 a, appgl_df64 b, appgl_df64 t) { return appgl_df64_add(a, appgl_df64_mul(appgl_df64_sub(b, a), t)); }",
-+		"inline appgl_df64 appgl_df64_madd(appgl_df64 a, appgl_df64 b, appgl_df64 c) { return appgl_df64_add(appgl_df64_mul(a, b), c); }",
++		"// a * b + c with the product kept as an unrounded limb pair, one rounding at the end.",
++		"inline appgl_df64 appgl_df64_madd(appgl_df64 a, appgl_df64 b, appgl_df64 c)",
++		"{",
++		"    const float2 da = appgl_df64_to_dd(a);",
++		"    const float2 db = appgl_df64_to_dd(b);",
++		"    const float p = da.x * db.x;",
++		"    const float2 prod = isinf(p) ? float2(p, 0.0f) : appgl_dd_mul(da, db);",
++		"    return appgl_df64_from_dd(appgl_dd_add(prod, appgl_df64_to_dd(c)));",
++		"}",
 +		"",
 +		"inline appgl_df64x2 appgl_df64_neg(appgl_df64x2 v) { return appgl_df64x2(appgl_df64_neg(v.x), appgl_df64_neg(v.y)); }",
 +		"inline appgl_df64x3 appgl_df64_neg(appgl_df64x3 v) { return appgl_df64x3(appgl_df64_neg(v.x), appgl_df64_neg(v.y), appgl_df64_neg(v.z)); }",
@@ -5383,32 +5421,28 @@ index 5f68dd06..50437819 100644
 +		"inline appgl_df64x2 rsqrt(appgl_df64x2 v) { return appgl_df64x2(appgl_df64_rsqrt(v.x), appgl_df64_rsqrt(v.y)); }",
 +		"inline appgl_df64x3 rsqrt(appgl_df64x3 v) { return appgl_df64x3(appgl_df64_rsqrt(v.x), appgl_df64_rsqrt(v.y), appgl_df64_rsqrt(v.z)); }",
 +		"inline appgl_df64x4 rsqrt(appgl_df64x4 v) { return appgl_df64x4(appgl_df64_rsqrt(v.x), appgl_df64_rsqrt(v.y), appgl_df64_rsqrt(v.z), appgl_df64_rsqrt(v.w)); }",
-+		"inline bool isnan(appgl_df64 v) { const float2 a = appgl_df64_to_dd(v); return isnan(a.x); }",
-+		"inline bool isinf(appgl_df64 v) { const float2 a = appgl_df64_to_dd(v); return isinf(a.x); }",
++		"inline bool isnan(appgl_df64 v) { return appgl_df64_nan_any(v); }",
++		"inline bool isinf(appgl_df64 v) { return (v.words.y & 0x7fffffffu) == 0x7ff00000u && v.words.x == 0u; }",
 +		"inline bool2 isnan(appgl_df64x2 v) { return bool2(isnan(v.x), isnan(v.y)); }",
 +		"inline bool2 isinf(appgl_df64x2 v) { return bool2(isinf(v.x), isinf(v.y)); }",
 +		"inline bool3 isnan(appgl_df64x3 v) { return bool3(isnan(v.x), isnan(v.y), isnan(v.z)); }",
 +		"inline bool3 isinf(appgl_df64x3 v) { return bool3(isinf(v.x), isinf(v.y), isinf(v.z)); }",
 +		"inline bool4 isnan(appgl_df64x4 v) { return bool4(isnan(v.x), isnan(v.y), isnan(v.z), isnan(v.w)); }",
 +		"inline bool4 isinf(appgl_df64x4 v) { return bool4(isinf(v.x), isinf(v.y), isinf(v.z), isinf(v.w)); }",
++		"// roundEven, on the binary64 pattern: halfway cases to the even integer, a",
++		"// zero result keeps the operand's sign (roundEven(-0.5) is -0.0).",
 +		"inline appgl_df64 rint(appgl_df64 v)",
 +		"{",
-+		"    const appgl_df64 f = appgl_df64_floor(v);",
-+		"    const appgl_df64 d = appgl_df64_sub(v, f);",
-+		"    const appgl_df64 half_ = appgl_df64_from_dd(float2(0.5f, 0.0f));",
-+		"    const appgl_df64 one_ = appgl_df64_from_dd(float2(1.0f, 0.0f));",
-+		"    appgl_df64 r;",
-+		"    if (appgl_df64_lt(d, half_)) r = f;",
-+		"    else if (appgl_df64_gt(d, half_)) r = appgl_df64_add(f, one_);",
-+		"    else {",
-+		"        // Tie: round to even.",
-+		"        const appgl_df64 fh = appgl_df64_mul(f, half_);",
-+		"        r = appgl_df64_eq(appgl_df64_floor(fh), fh) ? f : appgl_df64_add(f, one_);",
-+		"    }",
-+		"    // A zero result keeps the operand's sign: roundEven(-0.5) is -0.0.",
-+		"    if (appgl_df64_iszero(r) && appgl_df64_negative(v))",
-+		"        return appgl_df64(uint2(0x80000000u, 0u));",
-+		"    return r;",
++		"    const int e = int((v.words.y >> 20u) & 0x7ffu) - 1023;",
++		"    if (e >= 52) return v;",
++		"    const uint s = v.words.y & 0x80000000u;",
++		"    if (e < -1) return appgl_df64(uint2(0u, s));",
++		"    const ulong sig = (appgl_b64_bits(v.words) & 0x000ffffffffffffful) | 0x0010000000000000ul;",
++		"    const ulong m = sig >> ulong(52 - e);",
++		"    const ulong rest = sig & ((1ul << ulong(52 - e)) - 1ul);",
++		"    const ulong mid = 1ul << ulong(51 - e);",
++		"    const ulong r = m + ((rest > mid || (rest == mid && (m & 1ul) != 0ul)) ? 1ul : 0ul);",
++		"    return r == 0ul ? appgl_df64(uint2(0u, s)) : appgl_df64(appgl_b64_from_u64(r, s));",
 +		"}",
 +		"inline appgl_df64x2 rint(appgl_df64x2 v) { return appgl_df64x2(rint(v.x), rint(v.y)); }",
 +		"inline appgl_df64x3 rint(appgl_df64x3 v) { return appgl_df64x3(rint(v.x), rint(v.y), rint(v.z)); }",
@@ -5506,15 +5540,25 @@ index 5f68dd06..50437819 100644
 +		"inline appgl_df64x2 modf(appgl_df64x2 v, thread appgl_df64x2& intpart) { intpart = appgl_df64_trunc(v); return appgl_df64x2(appgl_df64_sub(v.x, intpart.x), appgl_df64_sub(v.y, intpart.y)); }",
 +		"inline appgl_df64x3 modf(appgl_df64x3 v, thread appgl_df64x3& intpart) { intpart = appgl_df64_trunc(v); return appgl_df64x3(appgl_df64_sub(v.x, intpart.x), appgl_df64_sub(v.y, intpart.y), appgl_df64_sub(v.z, intpart.z)); }",
 +		"inline appgl_df64x4 modf(appgl_df64x4 v, thread appgl_df64x4& intpart) { intpart = appgl_df64_trunc(v); return appgl_df64x4(appgl_df64_sub(v.x, intpart.x), appgl_df64_sub(v.y, intpart.y), appgl_df64_sub(v.z, intpart.z), appgl_df64_sub(v.w, intpart.w)); }",
++		"// frexp on the binary64 pattern: the significand in [0.5, 1) with the",
++		"// operand's sign, and the exponent, both exact over the whole binary64 range",
++		"// (a denormal is normalised). Zero, infinity and NaN return the operand with",
++		"// exponent 0.",
 +		"inline appgl_df64 frexp(appgl_df64 v, thread int& e)",
 +		"{",
-+		"    const float2 a = appgl_df64_to_dd(v);",
-+		"    if (appgl_df64_iszero(v) || isnan(a.x) || isinf(a.x)) { e = 0; return v; }",
-+		"    int eh = 0;",
-+		"    frexp(a.x, eh);",
-+		"    e = eh;",
-+		"    const float scale_ = ldexp(1.0f, -eh);",
-+		"    return appgl_df64_from_dd(appgl_dd_quick_two_sum(a.x * scale_, a.y * scale_));",
++		"    const uint be = (v.words.y >> 20u) & 0x7ffu;",
++		"    if (be == 0x7ffu || appgl_df64_iszero(v)) { e = 0; return v; }",
++		"    const ulong b = appgl_b64_bits(v.words);",
++		"    if (be == 0u)",
++		"    {",
++		"        const ulong frac = b & 0x000ffffffffffffful;",
++		"        const uint top = uint(frac >> 32ul);",
++		"        const int p = (top != 0u) ? (63 - int(clz(top))) : (31 - int(clz(uint(frac))));",
++		"        e = p - 1073;",
++		"        return appgl_df64(appgl_b64_words((b & 0x8000000000000000ul) | (1022ul << 52ul) | ((frac << ulong(52 - p)) & 0x000ffffffffffffful)));",
++		"    }",
++		"    e = int(be) - 1022;",
++		"    return appgl_df64(appgl_b64_words((b & 0x800ffffffffffffful) | (1022ul << 52ul)));",
 +		"}",
 +		"inline appgl_df64x2 frexp(appgl_df64x2 v, thread int2& e)",
 +		"{",
@@ -5727,7 +5771,7 @@ index 5f68dd06..50437819 100644
  // Emits the file header info
  void CompilerMSL::emit_header()
  {
-@@ -5779,7 +8707,8 @@ void CompilerMSL::emit_header()
+@@ -5779,7 +8751,8 @@ void CompilerMSL::emit_header()
  		add_pragma_line("#pragma clang diagnostic ignored \"-Wsometimes-uninitialized\"", false);
  
  	// Disable warning about missing braces for array<T> template to make arrays a value type
@@ -5737,7 +5781,7 @@ index 5f68dd06..50437819 100644
  		add_pragma_line("#pragma clang diagnostic ignored \"-Wmissing-braces\"", false);
  
  	// Floating point fast math compile declarations
-@@ -5820,6 +8749,9 @@ void CompilerMSL::emit_header()
+@@ -5820,6 +8793,9 @@ void CompilerMSL::emit_header()
  	statement("using namespace metal;");
  	statement("");
  
@@ -5747,7 +5791,7 @@ index 5f68dd06..50437819 100644
  	for (auto &td : typedef_lines)
  		statement(td);
  
-@@ -5911,6 +8843,25 @@ void CompilerMSL::emit_custom_templates()
+@@ -5911,6 +8887,25 @@ void CompilerMSL::emit_custom_templates()
  			statement("");
  			break;
  
@@ -5773,7 +5817,7 @@ index 5f68dd06..50437819 100644
  		case SPVFuncImplStorageMatrix:
  			statement("template<typename T, int Cols, int Rows=Cols>");
  			statement("struct spvStorageMatrix");
-@@ -6033,6 +8984,772 @@ void CompilerMSL::emit_custom_templates()
+@@ -6033,6 +9028,772 @@ void CompilerMSL::emit_custom_templates()
  	}
  }
  
@@ -6097,7 +6141,7 @@ index 5f68dd06..50437819 100644
 +	"    uint2 active = as_type<uint2>((simd_vote::vote_t)simd_active_threads_mask());",
 +	"    uint top = simd_max(lid);",
 +	"    uint first = lid & ~(N - 1u);",
-+	"    appgl_df64 result = appgl_df64(uint2(0x7f800000u, 0u));",
++	"    appgl_df64 result = appgl_df64(uint2(0u, 0x7ff00000u));",
 +	"    for (uint i = 0u; i < (N < 64u ? N : 64u); i++)",
 +	"    {",
 +	"        uint lane = first + i;",
@@ -6136,7 +6180,7 @@ index 5f68dd06..50437819 100644
 +	"    uint2 active = as_type<uint2>((simd_vote::vote_t)simd_active_threads_mask());",
 +	"    uint top = simd_max(lid);",
 +	"    uint first = lid & ~(N - 1u);",
-+	"    appgl_df64 result = appgl_df64(uint2(0xff800000u, 0u));",
++	"    appgl_df64 result = appgl_df64(uint2(0u, 0xfff00000u));",
 +	"    for (uint i = 0u; i < (N < 64u ? N : 64u); i++)",
 +	"    {",
 +	"        uint lane = first + i;",
@@ -6420,13 +6464,13 @@ index 5f68dd06..50437819 100644
 +	"",
 +	"struct spvSubgroupDf64MinOp",
 +	"{",
-+	"    static appgl_df64 identity() { return appgl_df64(uint2(0x7f800000u, 0u)); }",
++	"    static appgl_df64 identity() { return appgl_df64(uint2(0u, 0x7ff00000u)); }",
 +	"    static appgl_df64 combine(appgl_df64 a, appgl_df64 b) { return appgl_df64_min(a, b); }",
 +	"};",
 +	"",
 +	"struct spvSubgroupDf64MaxOp",
 +	"{",
-+	"    static appgl_df64 identity() { return appgl_df64(uint2(0xff800000u, 0u)); }",
++	"    static appgl_df64 identity() { return appgl_df64(uint2(0u, 0xfff00000u)); }",
 +	"    static appgl_df64 combine(appgl_df64 a, appgl_df64 b) { return appgl_df64_max(a, b); }",
 +	"};",
 +	"",
@@ -6546,7 +6590,7 @@ index 5f68dd06..50437819 100644
  // Emits any needed custom function bodies.
  // Metal helper functions must be static force-inline, i.e. static inline __attribute__((always_inline))
  // otherwise they will cause problems when linked together in a single Metallib.
-@@ -6065,11 +9782,15 @@ void CompilerMSL::emit_custom_functions()
+@@ -6065,11 +9826,15 @@ void CompilerMSL::emit_custom_functions()
  	}
  
  	if (spv_function_implementations.count(SPVFuncImplGatherSwizzle) ||
@@ -6563,7 +6607,7 @@ index 5f68dd06..50437819 100644
  	if (spv_function_implementations.count(SPVFuncImplGatherCompareSwizzle) ||
  	    spv_function_implementations.count(SPVFuncImplGatherCompareConstOffsets))
  	{
-@@ -6083,9 +9804,48 @@ void CompilerMSL::emit_custom_functions()
+@@ -6083,9 +9848,48 @@ void CompilerMSL::emit_custom_functions()
  		spv_function_implementations.insert(SPVFuncImplGetSwizzle);
  	}
  
@@ -6614,7 +6658,7 @@ index 5f68dd06..50437819 100644
  		{
  		case SPVFuncImplSMod:
  			statement("// Implementation of signed integer mod accurate to SPIR-V specification");
-@@ -6159,6 +9919,92 @@ void CompilerMSL::emit_custom_functions()
+@@ -6159,6 +9963,92 @@ void CompilerMSL::emit_custom_functions()
  			statement("");
  			break;
  
@@ -6707,7 +6751,7 @@ index 5f68dd06..50437819 100644
  		case SPVFuncImplSSign:
  			statement("// Implementation of the GLSL sign() function for integer types");
  			statement("template<typename T, typename E = typename enable_if<is_integral<T>::value>::type>");
-@@ -6329,7 +10175,7 @@ void CompilerMSL::emit_custom_functions()
+@@ -6329,7 +10219,7 @@ void CompilerMSL::emit_custom_functions()
  			break;
  		}
  
@@ -6716,7 +6760,7 @@ index 5f68dd06..50437819 100644
  		case SPVFuncImplImage2DAtomicCoords:
  		{
  			if (msl_options.supports_msl_version(1, 2))
-@@ -6347,10 +10193,13 @@ void CompilerMSL::emit_custom_functions()
+@@ -6347,10 +10237,13 @@ void CompilerMSL::emit_custom_functions()
  				statement("constant uint spvLinearTextureAlignment = ", msl_options.r32ui_linear_texture_alignment,
  				          ";");
  			}
@@ -6733,7 +6777,7 @@ index 5f68dd06..50437819 100644
  			statement("");
  			break;
  		}
-@@ -6848,6 +10697,60 @@ void CompilerMSL::emit_custom_functions()
+@@ -6848,6 +10741,60 @@ void CompilerMSL::emit_custom_functions()
  			}
  			break;
  
@@ -6794,7 +6838,7 @@ index 5f68dd06..50437819 100644
  		case SPVFuncImplSubgroupBroadcast:
  			// Metal doesn't allow broadcasting boolean values directly, but we can work around that by broadcasting
  			// them as integers.
-@@ -6878,6 +10781,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -6878,6 +10825,9 @@ void CompilerMSL::emit_custom_functions()
  				statement("return (vec<bool, N>)simd_broadcast((vec<ushort, N>)value, lane);");
  			end_scope();
  			statement("");
@@ -6804,7 +6848,7 @@ index 5f68dd06..50437819 100644
  			break;
  
  		case SPVFuncImplSubgroupBroadcastFirst:
-@@ -6908,6 +10814,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -6908,6 +10858,9 @@ void CompilerMSL::emit_custom_functions()
  				statement("return (vec<bool, N>)simd_broadcast_first((vec<ushort, N>)value);");
  			end_scope();
  			statement("");
@@ -6814,7 +6858,7 @@ index 5f68dd06..50437819 100644
  			break;
  
  		case SPVFuncImplSubgroupBallot:
-@@ -6935,6 +10844,19 @@ void CompilerMSL::emit_custom_functions()
+@@ -6935,6 +10888,19 @@ void CompilerMSL::emit_custom_functions()
  			statement("");
  			break;
  
@@ -6834,7 +6878,7 @@ index 5f68dd06..50437819 100644
  		case SPVFuncImplSubgroupBallotBitExtract:
  			statement("inline bool spvSubgroupBallotBitExtract(uint4 ballot, uint bit)");
  			begin_scope();
-@@ -7065,6 +10987,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -7065,6 +11031,9 @@ void CompilerMSL::emit_custom_functions()
  				statement("return simd_all(all(value == (vec<bool, N>)simd_broadcast_first((vec<ushort, N>)value)));");
  			end_scope();
  			statement("");
@@ -6844,7 +6888,7 @@ index 5f68dd06..50437819 100644
  			break;
  
  		case SPVFuncImplSubgroupShuffle:
-@@ -7129,9 +11054,28 @@ void CompilerMSL::emit_custom_functions()
+@@ -7129,9 +11098,28 @@ void CompilerMSL::emit_custom_functions()
  				end_scope();
  				statement("");
  			}
@@ -6873,7 +6917,7 @@ index 5f68dd06..50437819 100644
  			statement("template<typename T>");
  			statement("inline T spvSubgroupShuffleXor(T value, ushort mask)");
  			begin_scope();
-@@ -7159,9 +11103,26 @@ void CompilerMSL::emit_custom_functions()
+@@ -7159,9 +11147,26 @@ void CompilerMSL::emit_custom_functions()
  				statement("return (vec<bool, N>)simd_shuffle_xor((vec<ushort, N>)value, mask);");
  			end_scope();
  			statement("");
@@ -6900,7 +6944,7 @@ index 5f68dd06..50437819 100644
  			statement("template<typename T>");
  			statement("inline T spvSubgroupShuffleUp(T value, ushort delta)");
  			begin_scope();
-@@ -7189,9 +11150,26 @@ void CompilerMSL::emit_custom_functions()
+@@ -7189,9 +11194,26 @@ void CompilerMSL::emit_custom_functions()
  				statement("return (vec<bool, N>)simd_shuffle_up((vec<ushort, N>)value, delta);");
  			end_scope();
  			statement("");
@@ -6927,7 +6971,7 @@ index 5f68dd06..50437819 100644
  			statement("template<typename T>");
  			statement("inline T spvSubgroupShuffleDown(T value, ushort delta)");
  			begin_scope();
-@@ -7219,6 +11197,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -7219,6 +11241,9 @@ void CompilerMSL::emit_custom_functions()
  				statement("return (vec<bool, N>)simd_shuffle_down((vec<ushort, N>)value, delta);");
  			end_scope();
  			statement("");
@@ -6937,7 +6981,7 @@ index 5f68dd06..50437819 100644
  			break;
  
  		case SPVFuncImplSubgroupRotate:
-@@ -7249,6 +11230,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -7249,6 +11274,9 @@ void CompilerMSL::emit_custom_functions()
  				statement("return (vec<bool, N>)simd_shuffle_rotate_down((vec<ushort, N>)value, delta);");
  			end_scope();
  			statement("");
@@ -6947,7 +6991,7 @@ index 5f68dd06..50437819 100644
  			break;
  
  			// C++ disallows partial specializations of function templates,
-@@ -7334,6 +11318,8 @@ void CompilerMSL::emit_custom_functions()
+@@ -7334,6 +11362,8 @@ void CompilerMSL::emit_custom_functions()
  			statement("return spvClustered" #spv "Detail<N, 0>::op(value, lid);"); \
  			end_scope(); \
  			statement(""); \
@@ -6956,7 +7000,7 @@ index 5f68dd06..50437819 100644
  			break
  #define BINOP(msl, op, l, r) l " " #op " " r
  #define BINFUNC(msl, op, l, r) #msl "(" l ", " r ")"
-@@ -7350,6 +11336,23 @@ void CompilerMSL::emit_custom_functions()
+@@ -7350,6 +11380,23 @@ void CompilerMSL::emit_custom_functions()
  #undef BINOP
  #undef BINFUNC
  
@@ -6980,7 +7024,7 @@ index 5f68dd06..50437819 100644
  		case SPVFuncImplQuadBroadcast:
  			statement("template<typename T>");
  			statement("inline T spvQuadBroadcast(T value, uint lane)");
-@@ -7369,6 +11372,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -7369,6 +11416,9 @@ void CompilerMSL::emit_custom_functions()
  			statement("return (vec<bool, N>)quad_broadcast((vec<ushort, N>)value, lane);");
  			end_scope();
  			statement("");
@@ -6990,7 +7034,7 @@ index 5f68dd06..50437819 100644
  			break;
  
  		case SPVFuncImplQuadSwap:
-@@ -7400,6 +11406,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -7400,6 +11450,9 @@ void CompilerMSL::emit_custom_functions()
  			statement("return (vec<bool, N>)quad_shuffle_xor((vec<ushort, N>)value, dir + 1);");
  			end_scope();
  			statement("");
@@ -7000,7 +7044,7 @@ index 5f68dd06..50437819 100644
  			break;
  
  		case SPVFuncImplReflectScalar:
-@@ -8235,6 +12244,15 @@ void CompilerMSL::emit_custom_functions()
+@@ -8235,6 +12288,15 @@ void CompilerMSL::emit_custom_functions()
  			statement("");
  			break;
  
@@ -7016,7 +7060,7 @@ index 5f68dd06..50437819 100644
  		case SPVFuncImplPaddedArrayElement:
  			// .data is used in access chain.
  			statement("template <typename T, int stride>");
-@@ -8419,21 +12437,48 @@ void CompilerMSL::emit_resources()
+@@ -8419,21 +12481,48 @@ void CompilerMSL::emit_resources()
  	emit_interface_block(stage_in_var_id);
  	emit_interface_block(patch_stage_in_var_id);
  
@@ -7073,7 +7117,7 @@ index 5f68dd06..50437819 100644
  		statement("");
  	}
  }
-@@ -9375,59 +13420,192 @@ bool CompilerMSL::access_chain_needs_stage_io_builtin_translation(uint32_t base)
+@@ -9375,59 +13464,192 @@ bool CompilerMSL::access_chain_needs_stage_io_builtin_translation(uint32_t base)
  	return redirect_builtin;
  }
  
@@ -7298,7 +7342,7 @@ index 5f68dd06..50437819 100644
  }
  
  
-@@ -9510,10 +13688,30 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9510,10 +13732,30 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  			}
  			else
  			{
@@ -7333,7 +7377,7 @@ index 5f68dd06..50437819 100644
  			}
  		}
  		break;
-@@ -9526,7 +13724,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9526,7 +13768,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  
  	case OpLogicalEqual:
  	case OpFOrdEqual:
@@ -7345,7 +7389,7 @@ index 5f68dd06..50437819 100644
  		break;
  
  	case OpINotEqual:
-@@ -9535,11 +13736,25 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9535,11 +13780,25 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  
  	case OpLogicalNotEqual:
  	case OpFOrdNotEqual:
@@ -7376,7 +7420,7 @@ index 5f68dd06..50437819 100644
  		break;
  
  	case OpUGreaterThan:
-@@ -9551,7 +13766,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9551,7 +13810,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  
  	case OpFOrdGreaterThan:
@@ -7388,7 +7432,7 @@ index 5f68dd06..50437819 100644
  		break;
  
  	case OpUGreaterThanEqual:
-@@ -9563,7 +13781,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9563,7 +13825,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  
  	case OpFOrdGreaterThanEqual:
@@ -7400,7 +7444,7 @@ index 5f68dd06..50437819 100644
  		break;
  
  	case OpULessThan:
-@@ -9575,7 +13796,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9575,7 +13840,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  
  	case OpFOrdLessThan:
@@ -7412,7 +7456,7 @@ index 5f68dd06..50437819 100644
  		break;
  
  	case OpULessThanEqual:
-@@ -9587,33 +13811,54 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9587,33 +13855,54 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  
  	case OpFOrdLessThanEqual:
@@ -7474,7 +7518,7 @@ index 5f68dd06..50437819 100644
  		break;
  
  	// Pointer math
-@@ -9629,6 +13874,90 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9629,6 +13918,90 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		MSL_PTR_BOP(-);
  		break;
  
@@ -7565,7 +7609,7 @@ index 5f68dd06..50437819 100644
  	// Derivatives
  	case OpDPdx:
  	case OpDPdxFine:
-@@ -9684,6 +14013,50 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9684,6 +14057,50 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  	}
  
@@ -7616,7 +7660,7 @@ index 5f68dd06..50437819 100644
  	case OpSMod:
  		MSL_BFOP(spvSMod);
  		break;
-@@ -9693,28 +14066,59 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9693,28 +14110,59 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  
  	case OpFMul:
@@ -7680,7 +7724,7 @@ index 5f68dd06..50437819 100644
  		break;
  
  	// Atomics
-@@ -9830,8 +14234,14 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9830,8 +14278,14 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  	// Reads == Fetches in Metal
  	case OpImageRead:
  	{
@@ -7696,7 +7740,7 @@ index 5f68dd06..50437819 100644
  		auto &type = expression_type(img_id);
  		auto *p_var = maybe_get_backing_variable(img_id);
  		if (type.image.dim != DimSubpassData)
-@@ -9852,11 +14262,187 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9852,13 +14306,189 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  			statement("spvImageFence(", to_expression(img_id), ");");
  		}
  
@@ -7705,6 +7749,8 @@ index 5f68dd06..50437819 100644
 -	}
 -
 -	// Emulate texture2D atomic operations
+-	case OpImageTexelPointer:
+-	{
 +		auto &img_type = get<SPIRType>(type.self);
 +		const bool appgl_ms_storage_image_sidecar =
 +		    get_execution_model() == ExecutionModelGLCompute &&
@@ -7886,10 +7932,12 @@ index 5f68dd06..50437819 100644
 +	}
 +
 +	// Emulate image atomic operations
- 	case OpImageTexelPointer:
- 	{
++	case OpImageTexelPointer:
++	{
  		// When using the pointer, we need to know which variable it is actually loaded from.
-@@ -9867,11 +14453,76 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 		auto *var = maybe_get_backing_variable(ops[2]);
+ 		if (var && atomic_image_vars_emulated.count(var->self))
+@@ -9867,11 +14497,76 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  			uint32_t id = ops[1];
  
  			std::string coord = to_expression(ops[3]);
@@ -7968,7 +8016,7 @@ index 5f68dd06..50437819 100644
  
  			auto &e = set<SPIRExpression>(id, join(to_expression(ops[2]), "_atomic[", coord, "]"), result_type, true);
  			e.loaded_from = var ? var->self : ID(0);
-@@ -9955,9 +14606,94 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9955,9 +14650,94 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		string expr;
  		if (needs_frag_discard_checks())
  			expr = join("(", builtin_to_glsl(BuiltInHelperInvocation, StorageClassInput), " ? ((void)0) : ");
@@ -8066,7 +8114,7 @@ index 5f68dd06..50437819 100644
  		if (needs_frag_discard_checks())
  			expr += ")";
  		statement(expr, ";");
-@@ -9995,9 +14731,17 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -9995,9 +14775,17 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		}
  
  		string expr = type_to_glsl(rslt_type) + "(";
@@ -8087,7 +8135,7 @@ index 5f68dd06..50437819 100644
  			expr += ", " + img_exp + ".get_height(" + lod + ")";
  
  		if (img_dim == Dim3D)
-@@ -10085,6 +14829,32 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10085,6 +14873,32 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		MSL_ImgQry(samples);
  		break;
  
@@ -8120,7 +8168,7 @@ index 5f68dd06..50437819 100644
  	case OpImage:
  	{
  		uint32_t result_type = ops[0];
-@@ -10143,6 +14913,63 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10143,6 +14957,63 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		if (is_out_of_bounds_tessellation_level(ops[0]))
  			break;
  
@@ -8184,7 +8232,7 @@ index 5f68dd06..50437819 100644
  		if (needs_frag_discard_checks() &&
  		    (type.storage == StorageClassStorageBuffer || type.storage == StorageClassUniform))
  		{
-@@ -10166,6 +14993,93 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10166,6 +15037,93 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		if (has_decoration(ops[0], DecorationBuiltIn) && get_decoration(ops[0], DecorationBuiltIn) == BuiltInPointSize)
  			writes_to_point_size = true;
  
@@ -8278,7 +8326,7 @@ index 5f68dd06..50437819 100644
  		break;
  	}
  
-@@ -10210,6 +15124,12 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10210,6 +15168,12 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  	case OpVectorTimesMatrix:
  	case OpMatrixTimesVector:
  	{
@@ -8291,7 +8339,7 @@ index 5f68dd06..50437819 100644
  		if (!msl_options.invariant_float_math && !has_legacy_nocontract(ops[0], ops[1]))
  		{
  			CompilerGLSL::emit_instruction(instruction);
-@@ -10252,6 +15172,12 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10252,6 +15216,12 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  
  	case OpMatrixTimesMatrix:
  	{
@@ -8304,7 +8352,7 @@ index 5f68dd06..50437819 100644
  		if (!msl_options.invariant_float_math && !has_legacy_nocontract(ops[0], ops[1]))
  		{
  			CompilerGLSL::emit_instruction(instruction);
-@@ -10389,24 +15315,31 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10389,24 +15359,31 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  
  	case OpIMul32x16INTEL:
@@ -8348,7 +8396,7 @@ index 5f68dd06..50437819 100644
  		inherit_expression_dependencies(id, a);
  		inherit_expression_dependencies(id, b);
  		break;
-@@ -10704,6 +15637,50 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10704,6 +15681,50 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  	}
  
@@ -8399,7 +8447,7 @@ index 5f68dd06..50437819 100644
  	case OpAssumeTrueKHR:
  	{
  		auto condition = ops[0];
-@@ -10969,8 +15946,448 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -10969,8 +15990,448 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  
  void CompilerMSL::emit_texture_op(const Instruction &i, bool sparse)
  {
@@ -8849,7 +8897,7 @@ index 5f68dd06..50437819 100644
  
  	if (msl_options.use_framebuffer_fetch_subpasses)
  	{
-@@ -11385,6 +16802,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11385,6 +16846,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  
  	bool is_atomic_compare_exchange_strong = op1_is_pointer && op1;
  
@@ -8862,7 +8910,7 @@ index 5f68dd06..50437819 100644
  	bool check_discard = opcode != OpAtomicLoad && needs_frag_discard_checks() &&
  	                     ptr_type.storage != StorageClassWorkgroup;
  
-@@ -11533,7 +16956,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11533,7 +17000,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  		exp += ", &";
  		exp += to_name(vec4_temporary_id ? vec4_temporary_id : result_id);
  		exp += ", ";
@@ -8876,7 +8924,7 @@ index 5f68dd06..50437819 100644
  
  		if (!use_native_image_atomic)
  		{
-@@ -11557,6 +16985,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11557,6 +17029,12 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  				emit_uninitialized_temporary_expression(vec4_temporary_id + 1, vec4_temporary_id);
  		}
  
@@ -8889,7 +8937,7 @@ index 5f68dd06..50437819 100644
  		statement("do");
  		begin_scope();
  
-@@ -11566,10 +17000,17 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11566,10 +17044,17 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  		else
  			scalar_expression = to_expression(result_id);
  
@@ -8909,7 +8957,7 @@ index 5f68dd06..50437819 100644
  
  		// Vulkan: (section 9.29: ...  and values returned by atomic instructions in helper invocations are undefined)
  		if (check_discard)
-@@ -11591,11 +17032,30 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11591,11 +17076,30 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  			if (op1_is_literal)
  				exp += to_string(op1);
  			else
@@ -8942,7 +8990,7 @@ index 5f68dd06..50437819 100644
  
  		if (!use_native_image_atomic)
  		{
-@@ -11624,8 +17084,13 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11624,8 +17128,13 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  		if (expected_type != type.basetype)
  			exp = bitcast_expression(type, expected_type, exp);
  
@@ -8956,7 +9004,7 @@ index 5f68dd06..50437819 100644
  		else
  			statement(exp, ";");
  	}
-@@ -11633,6 +17098,19 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -11633,6 +17142,19 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  	flush_all_atomic_capable_variables();
  }
  
@@ -8976,10 +9024,14 @@ index 5f68dd06..50437819 100644
  // Metal only supports relaxed memory order for now
  const char *CompilerMSL::get_memory_order(uint32_t)
  {
-@@ -11654,6 +17132,76 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -11654,31 +17176,101 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  
  	auto &restype = get<SPIRType>(result_type);
  
+-	// Only precise:: preserves NaN in trancendentals (supposedly, cannot find documentation for this).
+-	const auto drop_nan_inf = FPFastMathModeNotInfMask | FPFastMathModeNotNaNMask;
+-	bool preserve_nan = (get_fp_fast_math_flags_for_op(result_type, id) & drop_nan_inf) != drop_nan_inf;
+-	const char *preserve_str = preserve_nan ? "precise" : "fast";
 +	if (msl_options.appgl_fp64_emulation)
 +	{
 +		if (op == GLSLstd450PackDouble2x32 && appgl_fp64_emulation_enabled_for_type(restype))
@@ -8987,13 +9039,32 @@ index 5f68dd06..50437819 100644
 +			emit_unary_func_op(result_type, id, args[0], "appgl_df64_from_words2");
 +			return;
 +		}
-+
+ 
+-	// TODO: Emit the default behavior to match existing code. Might need to be revisited.
+-	// Only fp32 has the precise:: override.
+-#define EMIT_PRECISE_OVERRIDE(glsl_op, op) \
+-	case GLSLstd450##glsl_op: \
+-		if (restype.basetype == SPIRType::Float && preserve_nan) \
+-			emit_unary_func_op(result_type, id, args[0], "precise::" op); \
+-		else \
+-			CompilerGLSL::emit_glsl_op(result_type, id, eop, args, count); \
+-		break
 +		if (op == GLSLstd450UnpackDouble2x32 && appgl_fp64_emulation_enabled_for_type(expression_type(args[0])))
 +		{
 +			emit_unary_func_op(result_type, id, args[0], "appgl_df64_words");
 +			return;
 +		}
-+
+ 
+-	switch (op)
+-	{
+-	EMIT_PRECISE_OVERRIDE(Cos, "cos");
+-	EMIT_PRECISE_OVERRIDE(Sin, "sin");
+-	EMIT_PRECISE_OVERRIDE(Tan, "tan");
+-	EMIT_PRECISE_OVERRIDE(Acos, "acos");
+-	EMIT_PRECISE_OVERRIDE(Asin, "asin");
+-	EMIT_PRECISE_OVERRIDE(Atan, "atan");
+-	EMIT_PRECISE_OVERRIDE(Exp, "exp");
+-	EMIT_PRECISE_OVERRIDE(Exp2, "exp2");
 +		if (appgl_fp64_emulation_enabled_for_type(restype))
 +		{
 +			switch (op)
@@ -9050,10 +9121,35 @@ index 5f68dd06..50437819 100644
 +		}
 +	}
 +
- 	// Only precise:: preserves NaN in trancendentals (supposedly, cannot find documentation for this).
- 	const auto drop_nan_inf = FPFastMathModeNotInfMask | FPFastMathModeNotNaNMask;
- 	bool preserve_nan = (get_fp_fast_math_flags_for_op(result_type, id) & drop_nan_inf) != drop_nan_inf;
-@@ -11730,6 +17278,10 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
++	// Only precise:: preserves NaN in trancendentals (supposedly, cannot find documentation for this).
++	const auto drop_nan_inf = FPFastMathModeNotInfMask | FPFastMathModeNotNaNMask;
++	bool preserve_nan = (get_fp_fast_math_flags_for_op(result_type, id) & drop_nan_inf) != drop_nan_inf;
++	const char *preserve_str = preserve_nan ? "precise" : "fast";
++
++	// TODO: Emit the default behavior to match existing code. Might need to be revisited.
++	// Only fp32 has the precise:: override.
++#define EMIT_PRECISE_OVERRIDE(glsl_op, op) \
++	case GLSLstd450##glsl_op: \
++		if (restype.basetype == SPIRType::Float && preserve_nan) \
++			emit_unary_func_op(result_type, id, args[0], "precise::" op); \
++		else \
++			CompilerGLSL::emit_glsl_op(result_type, id, eop, args, count); \
++		break
++
++	switch (op)
++	{
++	EMIT_PRECISE_OVERRIDE(Cos, "cos");
++	EMIT_PRECISE_OVERRIDE(Sin, "sin");
++	EMIT_PRECISE_OVERRIDE(Tan, "tan");
++	EMIT_PRECISE_OVERRIDE(Acos, "acos");
++	EMIT_PRECISE_OVERRIDE(Asin, "asin");
++	EMIT_PRECISE_OVERRIDE(Atan, "atan");
++	EMIT_PRECISE_OVERRIDE(Exp, "exp");
++	EMIT_PRECISE_OVERRIDE(Exp2, "exp2");
+ 	EMIT_PRECISE_OVERRIDE(Log, "log");
+ 	EMIT_PRECISE_OVERRIDE(Log2, "log2");
+ 	EMIT_PRECISE_OVERRIDE(Sqrt, "sqrt");
+@@ -11730,6 +17322,10 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  		else
  			emit_unary_func_op(result_type, id, args[0], "precise::tanh");
  		break;
@@ -9064,7 +9160,7 @@ index 5f68dd06..50437819 100644
  	case GLSLstd450Atan2:
  		if (restype.basetype == SPIRType::Half)
  		{
-@@ -11774,17 +17326,19 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -11774,17 +17370,19 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  		emit_unary_func_op_cast(result_type, id, args[0], "spvFindUMSB", uint_type, uint_type);
  		break;
  
@@ -9088,7 +9184,7 @@ index 5f68dd06..50437819 100644
  		break;
  
  	case GLSLstd450PackHalf2x16:
-@@ -11895,7 +17449,6 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -11895,7 +17493,6 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  		// We can't just emit the expression normally, because the qualified name contains a call to the default
  		// interpolate method, or refers to a local variable. We saved the interface index we need; use it to construct
  		// the base for the method call.
@@ -9096,7 +9192,7 @@ index 5f68dd06..50437819 100644
  		string component;
  		if (has_extended_decoration(args[0], SPIRVCrossDecorationInterpolantComponentExpr))
  		{
-@@ -11906,16 +17459,14 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -11906,16 +17503,14 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  			else
  				component = join(".", index_to_swizzle(c->scalar()));
  		}
@@ -9116,7 +9212,7 @@ index 5f68dd06..50437819 100644
  		string component;
  		if (has_extended_decoration(args[0], SPIRVCrossDecorationInterpolantComponentExpr))
  		{
-@@ -11927,15 +17478,15 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -11927,15 +17522,15 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  				component = join(".", index_to_swizzle(c->scalar()));
  		}
  		emit_op(result_type, id,
@@ -9136,7 +9232,7 @@ index 5f68dd06..50437819 100644
  		string component;
  		if (has_extended_decoration(args[0], SPIRVCrossDecorationInterpolantComponentExpr))
  		{
-@@ -11947,12 +17498,27 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -11947,12 +17542,27 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  				component = join(".", index_to_swizzle(c->scalar()));
  		}
  		// Like Direct3D, Metal puts the (0, 0) at the upper-left corner, not the center as SPIR-V and GLSL do.
@@ -9169,7 +9265,7 @@ index 5f68dd06..50437819 100644
  		break;
  	}
  
-@@ -12115,6 +17681,51 @@ void CompilerMSL::emit_interface_block(uint32_t ib_var_id)
+@@ -12115,6 +17725,51 @@ void CompilerMSL::emit_interface_block(uint32_t ib_var_id)
  
  // Emits the declaration signature of the specified function.
  // If this is the entry point function, Metal-specific return value and function arguments are added.
@@ -9221,7 +9317,7 @@ index 5f68dd06..50437819 100644
  void CompilerMSL::emit_function_prototype(SPIRFunction &func, const Bitset &)
  {
  	if (func.self != ir.default_entry_point)
-@@ -12126,8 +17737,10 @@ void CompilerMSL::emit_function_prototype(SPIRFunction &func, const Bitset &)
+@@ -12126,8 +17781,10 @@ void CompilerMSL::emit_function_prototype(SPIRFunction &func, const Bitset &)
  	processing_entry_point = func.self == ir.default_entry_point;
  
  	// Metal helper functions must be static force-inline otherwise they will cause problems when linked together in a single Metallib.
@@ -9233,7 +9329,7 @@ index 5f68dd06..50437819 100644
  
  	auto &type = get<SPIRType>(func.return_type);
  
-@@ -12290,6 +17903,23 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
+@@ -12290,6 +17947,23 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
  		is_dynamic_img_sampler = has_extended_decoration(var->self, SPIRVCrossDecorationDynamicImageSampler);
  	}
  
@@ -9257,7 +9353,7 @@ index 5f68dd06..50437819 100644
  	// Special-case gather. We have to alter the component being looked up in the swizzle case.
  	if (msl_options.swizzle_texture_samples && args.base.is_gather && !is_dynamic_img_sampler &&
  	    (!constexpr_sampler || !constexpr_sampler->ycbcr_conversion_enable))
-@@ -12420,13 +18050,17 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
+@@ -12420,13 +18094,17 @@ string CompilerMSL::to_function_name(const TextureFunctionNameArguments &args)
  	{
  		fname = to_expression(combined ? combined->image : img) + ".";
  
@@ -9279,7 +9375,7 @@ index 5f68dd06..50437819 100644
  
  		if (args.has_dref)
  			fname += "_compare";
-@@ -12470,18 +18104,31 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12470,18 +18148,31 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  
  	string farg_str;
  	bool forward = true;
@@ -9313,7 +9409,7 @@ index 5f68dd06..50437819 100644
  		         msl_options.swizzle_texture_samples && args.base.is_gather)
  		{
  			auto *combined = maybe_get<SPIRCombinedImageSampler>(img);
-@@ -12489,18 +18136,18 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12489,18 +18180,18 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  		}
  
  		// Gathers with constant offsets call a special function, so include the texture.
@@ -9335,7 +9431,7 @@ index 5f68dd06..50437819 100644
  		    msl_options.swizzle_texture_samples && args.base.is_gather)
  		{
  			// Add the swizzle constant from the swizzle buffer.
-@@ -12509,14 +18156,14 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12509,14 +18200,14 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  		}
  
  		// Const offsets gather puts the const offsets before the other args.
@@ -9352,7 +9448,7 @@ index 5f68dd06..50437819 100644
  		{
  			forward = forward && should_forward(args.component);
  			farg_str += ", " + to_component_argument(args.component);
-@@ -12604,6 +18251,21 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12604,6 +18295,21 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  		alt_coord_component = 2;
  		break;
  
@@ -9374,7 +9470,7 @@ index 5f68dd06..50437819 100644
  	case Dim3D:
  		if (coord_type.vecsize > 3)
  			tex_coords = enclose_expression(tex_coords) + ".xyz";
-@@ -12761,8 +18423,16 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12761,8 +18467,16 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  			// We will detect a compile-time constant 0 value for gradient and promote that to level(0) on MSL.
  			bool constant_zero_x = !grad_x || expression_is_constant_null(grad_x);
  			bool constant_zero_y = !grad_y || expression_is_constant_null(grad_y);
@@ -9393,7 +9489,7 @@ index 5f68dd06..50437819 100644
  			{
  				lod = 0;
  				grad_x = 0;
-@@ -12794,20 +18464,35 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12794,20 +18508,35 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  
  	// LOD Options
  	// Metal does not support LOD for 1D textures.
@@ -9431,7 +9527,7 @@ index 5f68dd06..50437819 100644
  		else if (msl_options.sample_dref_lod_array_as_grad && args.dref && imgtype.image.arrayed)
  		{
  			if (msl_options.is_macos() && !msl_options.supports_msl_version(2, 3))
-@@ -12880,7 +18565,10 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12880,7 +18609,10 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  	}
  
  	// Metal does not support LOD for 1D textures.
@@ -9443,7 +9539,7 @@ index 5f68dd06..50437819 100644
  	{
  		forward = forward && should_forward(grad_x);
  		forward = forward && should_forward(grad_y);
-@@ -12950,6 +18638,7 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12950,6 +18682,7 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  			break;
  
  		case Dim2D:
@@ -9451,7 +9547,7 @@ index 5f68dd06..50437819 100644
  			if (offset_type->vecsize > 2)
  				offset_expr = enclose_expression(offset_expr) + ".xy";
  
-@@ -12971,10 +18660,10 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
+@@ -12971,10 +18704,10 @@ string CompilerMSL::to_function_args(const TextureFunctionArguments &args, bool
  	if (args.component && !args.has_array_offsets)
  	{
  		// If 2D has gather component, ensure it also has an offset arg
@@ -9464,7 +9560,7 @@ index 5f68dd06..50437819 100644
  		{
  			forward = forward && should_forward(args.component);
  
-@@ -13596,6 +19285,11 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -13596,6 +19329,11 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
  
  	SPIRType row_major_physical_type { OpTypeMatrix };
  	const SPIRType *declared_type = &physical_type;
@@ -9476,7 +9572,7 @@ index 5f68dd06..50437819 100644
  
  	// If a struct is being declared with physical layout,
  	// do not use array<T> wrappers.
-@@ -13695,9 +19389,14 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -13695,9 +19433,14 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
  		BuiltIn builtin = BuiltInMax;
  		if (is_member_builtin(type, index, &builtin))
  		{
@@ -9493,7 +9589,7 @@ index 5f68dd06..50437819 100644
  				is_using_builtin_array = false;
  				return "";
  			}
-@@ -13705,7 +19404,8 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -13705,7 +19448,8 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
  			SPIRType metallic_type = *declared_type;
  			if (builtin == BuiltInCullPrimitiveEXT)
  				metallic_type.basetype = SPIRType::Boolean;
@@ -9503,7 +9599,7 @@ index 5f68dd06..50437819 100644
  				metallic_type.basetype = SPIRType::UInt;
  
  			is_using_builtin_array = true;
-@@ -13750,13 +19450,22 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -13750,13 +19494,22 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
  		orig_type.columns = 1;
  		decl_type = type_to_glsl(orig_type, orig_id, true);
  
@@ -9527,7 +9623,7 @@ index 5f68dd06..50437819 100644
  
  	if (physical_type.basetype == SPIRType::Struct &&
  	    has_decoration(physical_type.self, DecorationArrayStride) &&
-@@ -13803,8 +19512,20 @@ void CompilerMSL::emit_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -13803,8 +19556,20 @@ void CompilerMSL::emit_struct_member(const SPIRType &type, uint32_t member_type_
  	{
  		if (!has_active_builtin(builtin, StorageClassOutput) && !has_active_builtin(builtin, StorageClassInput))
  		{
@@ -9550,7 +9646,7 @@ index 5f68dd06..50437819 100644
  		}
  	}
  
-@@ -13868,7 +19589,13 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
+@@ -13868,7 +19633,13 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
  			return string(" [[attribute(") + convert_to_string(locn) + ")]]";
  	}
  
@@ -9565,7 +9661,7 @@ index 5f68dd06..50437819 100644
  	                                 (execution.model == ExecutionModelVertex && !msl_options.vertex_for_tessellation);
  
  	// Vertex, mesh and tessellation evaluation function outputs
-@@ -13927,6 +19654,19 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
+@@ -13927,6 +19698,19 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
  		return "";
  	}
  
@@ -9585,7 +9681,7 @@ index 5f68dd06..50437819 100644
  	// Tessellation control function inputs
  	if (is_tesc_shader() && type.storage == StorageClassInput)
  	{
-@@ -14032,6 +19772,7 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
+@@ -14032,6 +19816,7 @@ string CompilerMSL::member_attribute_qualifier(const SPIRType &type, uint32_t in
  			case BuiltInLayer:
  			case BuiltInBaryCoordKHR:
  			case BuiltInBaryCoordNoPerspKHR:
@@ -9593,7 +9689,7 @@ index 5f68dd06..50437819 100644
  				quals = builtin_qualifier(builtin);
  				break;
  
-@@ -14327,6 +20068,12 @@ bool CompilerMSL::entry_point_returns_stage_output() const
+@@ -14327,6 +20112,12 @@ bool CompilerMSL::entry_point_returns_stage_output() const
  {
  	if (get_execution_model() == ExecutionModelVertex && msl_options.vertex_for_tessellation)
  		return false;
@@ -9606,7 +9702,7 @@ index 5f68dd06..50437819 100644
  	bool ep_should_return_output = !get_is_rasterization_disabled();
  	return stage_out_var_id && ep_should_return_output;
  }
-@@ -14362,9 +20109,24 @@ string CompilerMSL::func_type_decl(SPIRType &type)
+@@ -14362,9 +20153,24 @@ string CompilerMSL::func_type_decl(SPIRType &type)
  	case ExecutionModelTessellationEvaluation:
  		if (!msl_options.supports_msl_version(1, 2))
  			SPIRV_CROSS_THROW("Tessellation requires Metal 1.2.");
@@ -9633,7 +9729,7 @@ index 5f68dd06..50437819 100644
  			entry_type = join("[[ patch(", is_tessellating_triangles() ? "triangle" : "quad", ") ]] vertex");
  		else
  			entry_type = join("[[ patch(", is_tessellating_triangles() ? "triangle" : "quad", ", ",
-@@ -14389,6 +20151,20 @@ string CompilerMSL::func_type_decl(SPIRType &type)
+@@ -14389,6 +20195,20 @@ string CompilerMSL::func_type_decl(SPIRType &type)
  	case ExecutionModelTaskEXT:
  		entry_type = "[[object]]";
  		break;
@@ -9654,7 +9750,7 @@ index 5f68dd06..50437819 100644
  	default:
  		entry_type = "unknown";
  		break;
-@@ -14409,7 +20185,17 @@ bool CompilerMSL::is_tese_shader() const
+@@ -14409,7 +20229,17 @@ bool CompilerMSL::is_tese_shader() const
  
  bool CompilerMSL::is_mesh_shader() const
  {
@@ -9673,7 +9769,7 @@ index 5f68dd06..50437819 100644
  }
  
  bool CompilerMSL::uses_explicit_early_fragment_test()
-@@ -14566,8 +20352,11 @@ string CompilerMSL::get_type_address_space(const SPIRType &type, uint32_t id, bo
+@@ -14566,8 +20396,11 @@ string CompilerMSL::get_type_address_space(const SPIRType &type, uint32_t id, bo
  				addr_space = "device";
  		}
  
@@ -9686,7 +9782,7 @@ index 5f68dd06..50437819 100644
  		break;
  
  	case StorageClassTaskPayloadWorkgroupEXT:
-@@ -14624,7 +20413,9 @@ string CompilerMSL::entry_point_arg_stage_in()
+@@ -14624,7 +20457,9 @@ string CompilerMSL::entry_point_arg_stage_in()
  	string decl;
  
  	if ((is_tesc_shader() && msl_options.multi_patch_workgroup) ||
@@ -9697,7 +9793,7 @@ index 5f68dd06..50437819 100644
  		return decl;
  
  	// Stage-in structure
-@@ -14650,6 +20441,28 @@ string CompilerMSL::entry_point_arg_stage_in()
+@@ -14650,6 +20485,28 @@ string CompilerMSL::entry_point_arg_stage_in()
  // and false for builtins that should be passed or calculated some other way.
  bool CompilerMSL::is_direct_input_builtin(BuiltIn bi_type)
  {
@@ -9726,7 +9822,7 @@ index 5f68dd06..50437819 100644
  	switch (bi_type)
  	{
  	// Vertex function in
-@@ -14679,6 +20492,7 @@ bool CompilerMSL::is_direct_input_builtin(BuiltIn bi_type)
+@@ -14679,6 +20536,7 @@ bool CompilerMSL::is_direct_input_builtin(BuiltIn bi_type)
  	case BuiltInHelperInvocation:
  	case BuiltInBaryCoordKHR:
  	case BuiltInBaryCoordNoPerspKHR:
@@ -9734,7 +9830,7 @@ index 5f68dd06..50437819 100644
  		return false;
  	case BuiltInViewIndex:
  		return get_execution_model() == ExecutionModelFragment && msl_options.multiview &&
-@@ -14798,7 +20612,14 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14798,7 +20656,14 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  			if (!ep_args.empty())
  				ep_args += ", ";
  
@@ -9750,7 +9846,7 @@ index 5f68dd06..50437819 100644
  		}
  	});
  
-@@ -14832,10 +20653,32 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14832,10 +20697,32 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  		{
  			if (!ep_args.empty())
  				ep_args += ", ";
@@ -9784,7 +9880,7 @@ index 5f68dd06..50437819 100644
  		if (is_tesc_shader())
  		{
  			if (!ep_args.empty())
-@@ -14852,6 +20695,25 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14852,6 +20739,25 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  			    join("device uint* spvIndirectParams [[buffer(", msl_options.indirect_params_buffer_index, ")]]");
  		}
  
@@ -9810,7 +9906,7 @@ index 5f68dd06..50437819 100644
  		if (get_execution_model() == ExecutionModelVertex && msl_options.vertex_for_tessellation &&
  		    (active_input_builtins.get(BuiltInVertexIndex) || active_input_builtins.get(BuiltInVertexId)) &&
  		    msl_options.vertex_index_type != Options::IndexType::None)
-@@ -14893,6 +20755,20 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14893,6 +20799,20 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  			ep_args += join("device ", get_tess_factor_struct_name(), "* ", tess_factor_buffer_var_name, " [[buffer(",
  			                convert_to_string(msl_options.shader_tess_factor_buffer_index), ")]]");
  
@@ -9831,7 +9927,7 @@ index 5f68dd06..50437819 100644
  			// Initializer for tess factors must be handled specially since it's never declared as a normal variable.
  			uint32_t outer_factor_initializer_id = 0;
  			uint32_t inner_factor_initializer_id = 0;
-@@ -14983,6 +20859,21 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14983,6 +20903,21 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  				ep_args += ", ";
  			ep_args += join("const device ", get_tess_factor_struct_name(), "* ", tess_factor_buffer_var_name,
  			                " [[buffer(", convert_to_string(msl_options.shader_tess_factor_buffer_index), ")]]");
@@ -9853,7 +9949,7 @@ index 5f68dd06..50437819 100644
  		}
  
  		if (stage_in_var_id)
-@@ -14996,6 +20887,26 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
+@@ -14996,6 +20931,26 @@ void CompilerMSL::entry_point_args_builtin(string &ep_args)
  
  	if (is_mesh_shader())
  	{
@@ -9880,7 +9976,7 @@ index 5f68dd06..50437819 100644
  		if (!ep_args.empty())
  			ep_args += ", ";
  		ep_args += join("spvMesh_t spvMesh");
-@@ -15300,9 +21211,8 @@ void CompilerMSL::entry_point_args_discrete_descriptors(string &ep_args)
+@@ -15300,9 +21255,8 @@ void CompilerMSL::entry_point_args_discrete_descriptors(string &ep_args)
  
  			if (!type.array.empty())
  			{
@@ -9892,7 +9988,7 @@ index 5f68dd06..50437819 100644
  				is_using_builtin_array = true;
  				uint32_t array_size = get_resource_array_size(type, var_id);
  				for (uint32_t i = 0; i < array_size; ++i)
-@@ -15437,14 +21347,370 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+@@ -15437,14 +21391,370 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
  			          " >= ", to_expression(builtin_stage_input_size_id), "))");
  			statement("    return;");
  		});
@@ -10267,7 +10363,7 @@ index 5f68dd06..50437819 100644
  	}
  
  	// Look for sampled images and buffer. Add hooks to set up the swizzle constants or array lengths.
-@@ -15534,7 +21800,16 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+@@ -15534,7 +21844,16 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
  
  		if (var.storage == StorageClassInput && is_builtin_variable(var) && active_input_builtins.get(bi_type))
  		{
@@ -10285,7 +10381,7 @@ index 5f68dd06..50437819 100644
  			{
  			case BuiltInSamplePosition:
  				entry_func.fixup_hooks_in.push_back([=]() {
-@@ -15565,6 +21840,21 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+@@ -15565,6 +21884,21 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
  			case BuiltInPrimitiveId:
  				// This is natively supported by fragment and tessellation evaluation shaders.
  				// In tessellation control shaders, this is direct-mapped without multi-patch workgroups.
@@ -10307,7 +10403,7 @@ index 5f68dd06..50437819 100644
  				if (!is_tesc_shader() || !msl_options.multi_patch_workgroup)
  					break;
  
-@@ -15579,10 +21869,33 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+@@ -15579,10 +21913,33 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
  				{
  					if (msl_options.raw_buffer_tese_input)
  					{
@@ -10343,7 +10439,7 @@ index 5f68dd06..50437819 100644
  						    });
  					}
  					else
-@@ -15603,6 +21916,27 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+@@ -15603,6 +21960,27 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
  				}
  				break;
  			case BuiltInTessCoord:
@@ -10371,7 +10467,7 @@ index 5f68dd06..50437819 100644
  				if (get_entry_point().flags.get(ExecutionModeQuads))
  				{
  					// The entry point will only have a float2 TessCoord variable.
-@@ -15854,7 +22188,29 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+@@ -15854,7 +22232,29 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
  				});
  				break;
  			case BuiltInViewIndex:
@@ -10402,7 +10498,7 @@ index 5f68dd06..50437819 100644
  				{
  					// According to the Vulkan spec, when not running under a multiview
  					// render pass, ViewIndex is 0.
-@@ -16013,8 +22369,18 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
+@@ -16013,8 +22413,18 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
  				break;
  			case BuiltInDrawIndex:
  				entry_func.fixup_hooks_in.push_back([=]() {
@@ -10423,7 +10519,7 @@ index 5f68dd06..50437819 100644
  				});
  				break;
  			default:
-@@ -16687,6 +23053,61 @@ const std::unordered_set<std::string> &CompilerMSL::get_reserved_keyword_set()
+@@ -16687,6 +23097,61 @@ const std::unordered_set<std::string> &CompilerMSL::get_reserved_keyword_set()
  		"thread",
  		"threadgroup",
  		"signed",
@@ -10485,7 +10581,7 @@ index 5f68dd06..50437819 100644
  	};
  
  	return keywords;
-@@ -16859,8 +23280,12 @@ void CompilerMSL::replace_illegal_names()
+@@ -16859,8 +23324,12 @@ void CompilerMSL::replace_illegal_names()
  		if (!meta)
  			return;
  
@@ -10499,7 +10595,7 @@ index 5f68dd06..50437819 100644
  			dec.alias += "0";
  	});
  
-@@ -16949,6 +23374,7 @@ string CompilerMSL::to_qualifiers_glsl(uint32_t id)
+@@ -16949,6 +23418,7 @@ string CompilerMSL::to_qualifiers_glsl(uint32_t id)
  string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
  {
  	string type_name;
@@ -10507,7 +10603,7 @@ index 5f68dd06..50437819 100644
  
  	// Pointer?
  	if (is_pointer(type) || type_is_array_of_pointers(type))
-@@ -17154,7 +23580,13 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
+@@ -17154,7 +23624,13 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
  		type_name = "float";
  		break;
  	case SPIRType::Double:
@@ -10522,7 +10618,7 @@ index 5f68dd06..50437819 100644
  		break;
  	case SPIRType::BFloat16:
  		if (!msl_options.supports_msl_version(3, 1))
-@@ -17179,7 +23611,7 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
+@@ -17179,7 +23655,7 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
  	}
  
  	// Matrix?
@@ -10531,7 +10627,7 @@ index 5f68dd06..50437819 100644
  	{
  		auto *var = maybe_get_backing_variable(id);
  		if (var && var->basevariable)
-@@ -17200,7 +23632,7 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
+@@ -17200,7 +23676,7 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
  	}
  
  	// Vector or Matrix?
@@ -10540,7 +10636,7 @@ index 5f68dd06..50437819 100644
  		type_name += to_string(type.vecsize);
  
  	if (type.array.empty() || using_builtin_array())
-@@ -17209,16 +23641,35 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
+@@ -17209,16 +23685,35 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
  	}
  	else
  	{
@@ -10579,7 +10675,7 @@ index 5f68dd06..50437819 100644
  			sizes += ">";
  		}
  
-@@ -17274,6 +23725,33 @@ string CompilerMSL::constant_op_expression(const SPIRConstantOp &cop)
+@@ -17274,6 +23769,33 @@ string CompilerMSL::constant_op_expression(const SPIRConstantOp &cop)
  	}
  }
  
@@ -10613,7 +10709,7 @@ index 5f68dd06..50437819 100644
  bool CompilerMSL::variable_decl_is_remapped_storage(const SPIRVariable &variable, StorageClass storage) const
  {
  	if (variable.storage == storage)
-@@ -17290,8 +23768,11 @@ bool CompilerMSL::variable_decl_is_remapped_storage(const SPIRVariable &variable
+@@ -17290,8 +23812,11 @@ bool CompilerMSL::variable_decl_is_remapped_storage(const SPIRVariable &variable
  			return true;
  		}
  
@@ -10626,7 +10722,7 @@ index 5f68dd06..50437819 100644
  
  		return variable.storage == StorageClassOutput && is_tesc_shader() && is_stage_output_variable_masked(variable);
  	}
-@@ -17338,12 +23819,15 @@ std::string CompilerMSL::sampler_type(const SPIRType &type, uint32_t id, bool me
+@@ -17338,12 +23863,15 @@ std::string CompilerMSL::sampler_type(const SPIRType &type, uint32_t id, bool me
  		if (!msl_options.supports_msl_version(2))
  			SPIRV_CROSS_THROW("MSL 2.0 or greater is required for arrays of samplers.");
  
@@ -10645,7 +10741,7 @@ index 5f68dd06..50437819 100644
  		uint32_t array_size = get_resource_array_size(type, id);
  
  		if (array_size == 0)
-@@ -17393,12 +23877,15 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -17393,12 +23921,15 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  				SPIRV_CROSS_THROW("MSL 2.0 or greater is required for arrays of textures.");
  		}
  
@@ -10664,7 +10760,7 @@ index 5f68dd06..50437819 100644
  		uint32_t array_size = get_resource_array_size(type, id);
  
  		if (array_size == 0)
-@@ -17433,6 +23920,7 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -17433,6 +23964,7 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  		{
  		case Dim1D:
  		case Dim2D:
@@ -10672,7 +10768,7 @@ index 5f68dd06..50437819 100644
  			if (img_type.dim == Dim1D && !msl_options.texture_1D_as_2D)
  			{
  				// Use a native Metal 1D texture
-@@ -17508,10 +23996,22 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -17508,10 +24040,22 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  			{
  				if (!msl_options.supports_msl_version(2, 1))
  					SPIRV_CROSS_THROW("Multisampled array textures are supported from 2.1.");
@@ -10697,7 +10793,7 @@ index 5f68dd06..50437819 100644
  			else if (img_type.arrayed || subpass_array)
  				img_type_name += "texture2d_array";
  			else
-@@ -17527,6 +24027,18 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -17527,6 +24071,18 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  			else
  				img_type_name += (img_type.arrayed ? "texture2d_array" : "texturecube");
  			break;
@@ -10716,7 +10812,7 @@ index 5f68dd06..50437819 100644
  		default:
  			img_type_name += "unknown_texture_type";
  			break;
-@@ -17573,6 +24085,25 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -17573,6 +24129,25 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  
  				img_type_name += "write";
  			}
@@ -10742,10 +10838,11 @@ index 5f68dd06..50437819 100644
  			else
  			{
  				has_access_qualifier = false;
-@@ -17595,6 +24126,140 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -17595,12 +24170,146 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  	return img_type_name;
  }
  
+-void CompilerMSL::emit_subgroup_op(const Instruction &i)
 +// A SIMD-group function answers for the threads that execute it (MSL 6.10.2:
 +// "An active thread is a thread that is executing"; a ballot sets the bits of
 +// inactive threads to 0, simd_is_first and simd_broadcast_first name the first
@@ -10776,12 +10873,15 @@ index 5f68dd06..50437819 100644
 +// discard or a loop exit before the operation, the cases of a switch, and
 +// operations in other functions.
 +void CompilerMSL::analyze_subgroup_branch_masks()
-+{
+ {
+-	const uint32_t *ops = stream(i);
+-	auto op = static_cast<Op>(i.op);
 +	subgroup_mask_branches.clear();
 +	if (!msl_options.is_macos() || !msl_options.supports_msl_version(2, 1) ||
 +	    !msl_relative_shuffles_use_lane_index(get_execution_model(), msl_options))
 +		return;
-+
+ 
+-	if (msl_options.emulate_subgroups)
 +	auto cfg_itr = function_cfgs.find(ir.default_entry_point);
 +	if (cfg_itr == end(function_cfgs) || !cfg_itr->second)
 +		return;
@@ -10880,29 +10980,21 @@ index 5f68dd06..50437819 100644
 +	            to_expression(builtin_subgroup_size_id), ")");
 +}
 +
- void CompilerMSL::emit_subgroup_op(const Instruction &i)
- {
- 	const uint32_t *ops = stream(i);
-@@ -17612,24 +24277,234 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
++void CompilerMSL::emit_subgroup_op(const Instruction &i)
++{
++	const uint32_t *ops = stream(i);
++	auto op = static_cast<Op>(i.op);
++
++	if (msl_options.emulate_subgroups)
+ 	{
+ 		// In this mode, only the GroupNonUniform cap is supported. The only op
+ 		// we need to handle, then, is OpGroupNonUniformElect.
+@@ -17612,6 +24321,216 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
  		return;
  	}
  
--	// Metal 2.0 is required. iOS only supports quad ops on 11.0 (2.0), with
--	// full support in 13.0 (2.2). macOS only supports broadcast and shuffle on
--	// 10.13 (2.0), with full support in 10.14 (2.1).
--	// Note that Apple GPUs before A13 make no distinction between a quad-group
--	// and a SIMD-group; all SIMD-groups are quad-groups on those.
--	if (!msl_options.supports_msl_version(2))
--		SPIRV_CROSS_THROW("Subgroups are only supported in Metal 2.0 and up.");
--
--	// If we need to do implicit bitcasts, make sure we do it with the correct type.
--	uint32_t integer_width = get_integer_width_for_instruction(i);
--	auto int_type = to_signed_basetype(integer_width);
--	auto uint_type = to_unsigned_basetype(integer_width);
--
--	if (msl_options.is_ios() && (!msl_options.supports_msl_version(2, 3) || !msl_options.ios_use_simdgroup_functions))
 +	if (msl_options.appgl_single_invocation_subgroups)
- 	{
++	{
 +		// AppGL fork: the invocation is invocation 0 and the only active one of a
 +		// sub-group of msl_single_invocation_subgroup_size() invocations. Each
 +		// operation is an expression of its own values; no SIMD-group function is
@@ -10910,9 +11002,8 @@ index 5f68dd06..50437819 100644
 +		const uint32_t result_type = ops[0];
 +		const uint32_t id = ops[1];
 +		uint32_t op_idx = 2;
- 		switch (op)
- 		{
--		default:
++		switch (op)
++		{
 +		// These earlier instructions have no scope operand.
 +		case OpSubgroupBallotKHR:
 +		case OpSubgroupFirstInvocationKHR:
@@ -11112,28 +11203,10 @@ index 5f68dd06..50437819 100644
 +		return;
 +	}
 +
-+	// Metal 2.0 is required. iOS only supports quad ops on 11.0 (2.0), with
-+	// full support in 13.0 (2.2). macOS only supports broadcast and shuffle on
-+	// 10.13 (2.0), with full support in 10.14 (2.1).
-+	// Note that Apple GPUs before A13 make no distinction between a quad-group
-+	// and a SIMD-group; all SIMD-groups are quad-groups on those.
-+	if (!msl_options.supports_msl_version(2))
-+		SPIRV_CROSS_THROW("Subgroups are only supported in Metal 2.0 and up.");
-+
-+	// If we need to do implicit bitcasts, make sure we do it with the correct type.
-+	uint32_t integer_width = get_integer_width_for_instruction(i);
-+	auto int_type = to_signed_basetype(integer_width);
-+	auto uint_type = to_unsigned_basetype(integer_width);
-+
-+	if (msl_options.is_ios() && (!msl_options.supports_msl_version(2, 3) || !msl_options.ios_use_simdgroup_functions))
-+	{
-+		switch (op)
-+		{
-+		default:
- 			SPIRV_CROSS_THROW("Subgroup ops beyond broadcast, ballot, and shuffle on iOS require Metal 2.3 and up.");
- 		case OpGroupNonUniformBroadcastFirst:
- 			if (!msl_options.supports_msl_version(2, 2))
-@@ -17713,11 +24588,39 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+ 	// Metal 2.0 is required. iOS only supports quad ops on 11.0 (2.0), with
+ 	// full support in 13.0 (2.2). macOS only supports broadcast and shuffle on
+ 	// 10.13 (2.0), with full support in 10.14 (2.1).
+@@ -17713,11 +24632,39 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
  	if (scope != ScopeSubgroup)
  		SPIRV_CROSS_THROW("Only subgroup scope is supported.");
  
@@ -11173,7 +11246,7 @@ index 5f68dd06..50437819 100644
  		else
  			emit_op(result_type, id, "simd_is_first()", false);
  		break;
-@@ -17729,12 +24632,33 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+@@ -17729,12 +24676,33 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
  
  	case OpGroupNonUniformBroadcastFirst:
  	case OpSubgroupFirstInvocationKHR:
@@ -11209,7 +11282,7 @@ index 5f68dd06..50437819 100644
  		break;
  
  	case OpGroupNonUniformInverseBallot:
-@@ -17779,16 +24703,31 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+@@ -17779,16 +24747,31 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
  		emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffle");
  		break;
  
@@ -11244,7 +11317,7 @@ index 5f68dd06..50437819 100644
  		break;
  
  	case OpGroupNonUniformRotateKHR:
-@@ -18020,6 +24959,248 @@ void CompilerMSL::emit_subgroup_cluster_op_cast(uint32_t result_type, uint32_t r
+@@ -18020,6 +25003,248 @@ void CompilerMSL::emit_subgroup_cluster_op_cast(uint32_t result_type, uint32_t r
  	inherit_expression_dependencies(result_id, op0);
  }
  
@@ -11493,7 +11566,7 @@ index 5f68dd06..50437819 100644
  // Note: Metal forbids bitcasting to/from 'bool' using as_type. This function is used widely
  // for generating casts in the backend. To avoid generating illegal MSL when the canonical
  // function constant type (from deduplicated SpecId) is Boolean, fall back to value-cast in
-@@ -18193,6 +25374,10 @@ string CompilerMSL::builtin_to_glsl(BuiltIn builtin, StorageClass storage)
+@@ -18193,6 +25418,10 @@ string CompilerMSL::builtin_to_glsl(BuiltIn builtin, StorageClass storage)
  			break;
  		if (is_mesh_shader())
  			break;
@@ -11504,7 +11577,7 @@ index 5f68dd06..50437819 100644
  		if (storage != StorageClassInput && current_function && (current_function->self == ir.default_entry_point) &&
  		    !is_stage_output_builtin_masked(builtin))
  			return stage_out_var_name + "." + CompilerGLSL::builtin_to_glsl(builtin, storage);
-@@ -18222,6 +25407,17 @@ string CompilerMSL::builtin_to_glsl(BuiltIn builtin, StorageClass storage)
+@@ -18222,6 +25451,17 @@ string CompilerMSL::builtin_to_glsl(BuiltIn builtin, StorageClass storage)
  			return stage_in_var_name + "." + CompilerGLSL::builtin_to_glsl(builtin, storage);
  		break;
  
@@ -11522,7 +11595,7 @@ index 5f68dd06..50437819 100644
  	case BuiltInTessLevelOuter:
  		if (is_tesc_shader() && storage != StorageClassInput && current_function &&
  		    (current_function->self == ir.default_entry_point))
-@@ -18479,6 +25675,22 @@ string CompilerMSL::builtin_qualifier(BuiltIn builtin)
+@@ -18479,6 +25719,22 @@ string CompilerMSL::builtin_qualifier(BuiltIn builtin)
  	case BuiltInCullPrimitiveEXT:
  		return "primitive_culled";
  
@@ -11545,7 +11618,7 @@ index 5f68dd06..50437819 100644
  	default:
  		return "unsupported-built-in";
  	}
-@@ -18603,6 +25815,13 @@ string CompilerMSL::builtin_type_decl(BuiltIn builtin, uint32_t id)
+@@ -18603,6 +25859,13 @@ string CompilerMSL::builtin_type_decl(BuiltIn builtin, uint32_t id)
  	case BuiltInPrimitiveTriangleIndicesEXT:
  		return "uint3";
  
@@ -11559,7 +11632,7 @@ index 5f68dd06..50437819 100644
  	default:
  		return "unsupported-built-in-type";
  	}
-@@ -18727,8 +25946,13 @@ uint32_t CompilerMSL::get_declared_type_matrix_stride_msl(TypeID type_id, const
+@@ -18727,8 +25990,13 @@ uint32_t CompilerMSL::get_declared_type_matrix_stride_msl(TypeID type_id, const
  	// Otherwise, MatrixStride == alignment, which is the size of the underlying vector type.
  	if (packed)
  		return (type.width / 8) * ((row_major && type.columns > 1) ? type.columns : type.vecsize);
@@ -11575,7 +11648,7 @@ index 5f68dd06..50437819 100644
  }
  
  uint32_t CompilerMSL::get_declared_struct_member_matrix_stride_msl(const SPIRType &type, uint32_t index) const
-@@ -18898,7 +26122,16 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
+@@ -18898,7 +26166,16 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
  		SPIRV_CROSS_THROW("Querying alignment of opaque object.");
  
  	case SPIRType::Double:
@@ -11593,7 +11666,7 @@ index 5f68dd06..50437819 100644
  
  	case SPIRType::Struct:
  	{
-@@ -18927,6 +26160,9 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
+@@ -18927,6 +26204,9 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
  		{
  			// This is the general rule for MSL. Size == alignment.
  			uint32_t vecsize = (row_major && type.columns > 1) ? type.columns : type.vecsize;
@@ -11603,7 +11676,7 @@ index 5f68dd06..50437819 100644
  			return (type.width / 8) * (vecsize == 3 ? 4 : vecsize);
  		}
  	}
-@@ -18961,6 +26197,138 @@ void CompilerMSL::analyze_sampled_image_usage()
+@@ -18961,6 +26241,138 @@ void CompilerMSL::analyze_sampled_image_usage()
  	}
  }
  
@@ -11742,7 +11815,7 @@ index 5f68dd06..50437819 100644
  void CompilerMSL::analyze_workgroup_variables()
  {
  	ir.for_each_typed_id<SPIRVariable>([&](uint32_t, SPIRVariable &var) {
-@@ -19075,7 +26443,7 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -19075,7 +26487,7 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  		check_resource_write(args[0]);
  		break;
  
@@ -11751,7 +11824,7 @@ index 5f68dd06..50437819 100644
  	case OpAtomicExchange:
  	case OpAtomicCompareExchange:
  	case OpAtomicCompareExchangeWeak:
-@@ -19100,13 +26468,17 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -19100,13 +26512,17 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  			self.atomic_image_vars_emulated.insert(it->second);
  		}
  		else
@@ -11769,7 +11842,7 @@ index 5f68dd06..50437819 100644
  		auto it = image_pointers_emulated.find(args[0]);
  		if (it != image_pointers_emulated.end())
  		{
-@@ -19156,6 +26528,22 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -19156,6 +26572,22 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  		}
  		break;
  
@@ -11792,7 +11865,7 @@ index 5f68dd06..50437819 100644
  	case OpGroupNonUniformFAdd:
  	case OpGroupNonUniformFMul:
  	case OpGroupNonUniformFMin:
-@@ -19329,6 +26717,33 @@ void CompilerMSL::OpCodePreprocessor::check_resource_write(uint32_t var_id)
+@@ -19329,6 +26761,33 @@ void CompilerMSL::OpCodePreprocessor::check_resource_write(uint32_t var_id)
  // Returns an enumeration of a SPIR-V function that needs to be output for certain Op codes.
  CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op opcode, const uint32_t *args, uint32_t length)
  {
@@ -11826,7 +11899,7 @@ index 5f68dd06..50437819 100644
  	switch (opcode)
  	{
  	case OpSMod:
-@@ -19384,8 +26799,12 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
+@@ -19384,8 +26843,12 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
  		if (it != image_pointers_emulated.end())
  		{
  			uint32_t tid = get<SPIRVariable>(it->second).basetype;
@@ -11841,7 +11914,7 @@ index 5f68dd06..50437819 100644
  		}
  		break;
  	}
-@@ -19421,6 +26840,16 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
+@@ -19421,6 +26884,16 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
  				return SPVFuncImplFindUMsb;
  			case GLSLstd450SSign:
  				return SPVFuncImplSSign;
@@ -11858,7 +11931,7 @@ index 5f68dd06..50437819 100644
  			case GLSLstd450Reflect:
  			{
  				auto &type = get<SPIRType>(args[0]);
-@@ -19608,6 +27037,48 @@ bool CompilerMSL::MemberSorter::operator()(uint32_t mbr_idx1, uint32_t mbr_idx2)
+@@ -19608,6 +27081,48 @@ bool CompilerMSL::MemberSorter::operator()(uint32_t mbr_idx1, uint32_t mbr_idx2)
  		else
  			return mbr_meta1.location < mbr_meta2.location;
  	}
@@ -11907,7 +11980,7 @@ index 5f68dd06..50437819 100644
  	else
  		return mbr_meta1.offset < mbr_meta2.offset;
  }
-@@ -20700,10 +28171,732 @@ void CompilerMSL::emit_mesh_entry_point()
+@@ -20700,10 +28215,732 @@ void CompilerMSL::emit_mesh_entry_point()
  	ir.default_entry_point = func_id;
  }
  
@@ -12640,7 +12713,7 @@ index 5f68dd06..50437819 100644
  	// predefined thread count or zero, if specialization constant is in use
  	uint32_t num_invocations = 0;
  	if (mode.workgroup_size.id_x == 0 && mode.workgroup_size.id_y == 0 && mode.workgroup_size.id_z == 0)
-@@ -20714,7 +28907,11 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -20714,7 +28951,11 @@ void CompilerMSL::emit_mesh_outputs()
  	begin_scope();
  	statement("return;");
  	end_scope();
@@ -12653,7 +12726,7 @@ index 5f68dd06..50437819 100644
  
  	statement("const uint spvThreadCount [[maybe_unused]] = (gl_WorkGroupSize.x * gl_WorkGroupSize.y * gl_WorkGroupSize.z);");
  
-@@ -20744,6 +28941,15 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -20744,6 +28985,15 @@ void CompilerMSL::emit_mesh_outputs()
  			if (orig_var == 0 && orig_id == (~0u))
  				continue;
  
@@ -12669,7 +12742,7 @@ index 5f68dd06..50437819 100644
  			auto &orig = get<SPIRVariable>(orig_var);
  			auto &orig_type = get<SPIRType>(orig.basetype);
  
-@@ -20774,11 +28980,25 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -20774,11 +29024,25 @@ void CompilerMSL::emit_mesh_outputs()
  					// Declare the Clip/CullDistance as [[user(clip/cullN)]].
  					const uint32_t orig_index = get_member_decoration(type_vert.self, index, DecorationIndex);
  					access += "[" + to_string(orig_index) + "]";
@@ -12696,7 +12769,7 @@ index 5f68dd06..50437819 100644
  			if (options.vertex.flip_vert_y && builtin == BuiltInPosition)
  			{
  				statement("spvV.", to_member_name(type_vert, index), ".y = -(", "spvV.",
-@@ -20791,7 +29011,17 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -20791,7 +29055,17 @@ void CompilerMSL::emit_mesh_outputs()
  
  	if (mesh_out_per_primitive != 0 || builtin_mesh_primitive_indices_id != 0)
  	{
@@ -12715,7 +12788,7 @@ index 5f68dd06..50437819 100644
  		{
  			statement("for (uint spvPI = gl_LocalInvocationIndex; spvPI < spvMeshSizes.y; spvPI += spvThreadCount)");
  		}
-@@ -20805,7 +29035,7 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -20805,7 +29079,7 @@ void CompilerMSL::emit_mesh_outputs()
  
  		begin_scope();
  
@@ -12724,7 +12797,7 @@ index 5f68dd06..50437819 100644
  		{
  			if (mode.flags.get(ExecutionModeOutputTrianglesEXT))
  			{
-@@ -20834,6 +29064,17 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -20834,6 +29108,17 @@ void CompilerMSL::emit_mesh_outputs()
  						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceOrigID);
  				uint32_t orig_id =
  						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceMemberIndex);
@@ -12742,7 +12815,7 @@ index 5f68dd06..50437819 100644
  				auto &orig = get<SPIRVariable>(orig_var);
  				auto &orig_type = get<SPIRType>(orig.basetype);
  
-@@ -20859,10 +29100,45 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -20859,10 +29144,45 @@ void CompilerMSL::emit_mesh_outputs()
  				}
  				statement("spvP.", to_member_name(type_prim, index), " = ", to_name(orig_var), "[spvPI]", access, ";");
  			}
@@ -12790,7 +12863,7 @@ index 5f68dd06..50437819 100644
  }
  
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index de8608f6..c84613be 100644
+index de8608f6..190a1a40 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
 @@ -82,6 +82,48 @@ struct MSLShaderInterfaceVariable
@@ -13281,7 +13354,7 @@ index de8608f6..c84613be 100644
  
  	bool variable_decl_is_remapped_storage(const SPIRVariable &variable, StorageClass storage) const override;
  
-@@ -963,9 +1369,21 @@ protected:
+@@ -963,9 +1369,20 @@ protected:
  	std::string unpack_expression_type(std::string expr_str, const SPIRType &type, uint32_t physical_type_id,
  	                                   bool is_packed, bool row_major) override;
  
@@ -13290,7 +13363,6 @@ index de8608f6..c84613be 100644
 +	bool appgl_fp64_module_uses_emulation() const;
 +	std::string appgl_fp64_msl_type_name(const SPIRType &type) const;
 +	std::string appgl_fp64_constant_component(const SPIRConstant &c, uint32_t col, uint32_t row);
-+	std::string appgl_fp64_float_literal(float value) const;
 +
  	// Returns true for BuiltInSampleMask because gl_SampleMask[] is an array in SPIR-V, but [[sample_mask]] is a scalar in Metal.
  	bool builtin_translates_to_nonarray(BuiltIn builtin) const override;
@@ -13303,7 +13375,7 @@ index de8608f6..c84613be 100644
  	std::string bitcast_glsl_op(const SPIRType &result_type, const SPIRType &argument_type) override;
  	bool emit_complex_bitcast(uint32_t result_id, uint32_t id, uint32_t op0) override;
  	bool skip_argument(uint32_t id) const override;
-@@ -1008,6 +1426,58 @@ protected:
+@@ -1008,6 +1425,58 @@ protected:
  	uint32_t add_interface_block_pointer(uint32_t ib_var_id, StorageClass storage);
  	uint32_t add_meshlet_block(bool per_primitive);
  
@@ -13362,7 +13434,7 @@ index de8608f6..c84613be 100644
  	struct InterfaceBlockMeta
  	{
  		struct LocationMeta
-@@ -1022,10 +1492,30 @@ protected:
+@@ -1022,10 +1491,30 @@ protected:
  		std::unordered_map<uint32_t, LocationMeta> location_meta;
  		bool strip_array = false;
  		bool allow_local_declaration = false;
@@ -13393,7 +13465,7 @@ index de8608f6..c84613be 100644
  	void add_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref, SPIRType &ib_type,
  	                                     SPIRVariable &var, InterfaceBlockMeta &meta);
  	void add_composite_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref,
-@@ -1074,6 +1564,14 @@ protected:
+@@ -1074,6 +1563,14 @@ protected:
  	void fix_up_shader_inputs_outputs();
  
  	bool entry_point_is_vertex() const;
@@ -13408,7 +13480,7 @@ index de8608f6..c84613be 100644
  	bool entry_point_returns_stage_output() const;
  	bool entry_point_requires_const_device_buffers() const;
  	std::string func_type_decl(SPIRType &type);
-@@ -1187,6 +1685,14 @@ protected:
+@@ -1187,6 +1684,14 @@ protected:
  	uint32_t builtin_mesh_primitive_indices_id = 0;
  	uint32_t builtin_mesh_sizes_id = 0;
  	uint32_t builtin_task_grid_id = 0;
@@ -13423,7 +13495,7 @@ index de8608f6..c84613be 100644
  	uint32_t builtin_frag_depth_id = 0;
  	uint32_t swizzle_buffer_id = 0;
  	uint32_t buffer_size_buffer_id = 0;
-@@ -1214,6 +1720,10 @@ protected:
+@@ -1214,6 +1719,10 @@ protected:
  	bool prepare_access_chain_for_scalar_access(std::string &expr, const SPIRType &type, StorageClass storage,
  	                                            bool &is_packed) override;
  	void fix_up_interpolant_access_chain(const uint32_t *ops, uint32_t length);
@@ -13434,7 +13506,7 @@ index de8608f6..c84613be 100644
  	bool check_physical_type_cast(std::string &expr, const SPIRType *type, uint32_t physical_type) override;
  
  	bool emit_tessellation_access_chain(const uint32_t *ops, uint32_t length);
-@@ -1230,6 +1740,28 @@ protected:
+@@ -1230,6 +1739,28 @@ protected:
  	std::set<SPVFuncImpl> spv_function_implementations;
  	// Must be ordered to ensure declarations are in a specific order.
  	std::map<LocationComponentPair, MSLShaderInterfaceVariable> inputs_by_location;
@@ -13463,7 +13535,7 @@ index de8608f6..c84613be 100644
  	std::unordered_map<uint32_t, MSLShaderInterfaceVariable> inputs_by_builtin;
  	std::map<LocationComponentPair, MSLShaderInterfaceVariable> outputs_by_location;
  	std::unordered_map<uint32_t, MSLShaderInterfaceVariable> outputs_by_builtin;
-@@ -1237,6 +1769,16 @@ protected:
+@@ -1237,6 +1768,16 @@ protected:
  	std::unordered_set<uint32_t> location_inputs_in_use_fallback;
  	std::unordered_set<uint32_t> location_outputs_in_use;
  	std::unordered_set<uint32_t> location_outputs_in_use_fallback;
@@ -13480,7 +13552,7 @@ index de8608f6..c84613be 100644
  	std::unordered_map<uint32_t, uint32_t> fragment_output_components;
  	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_input_location;
  	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_output_location;
-@@ -1265,6 +1807,9 @@ protected:
+@@ -1265,6 +1806,9 @@ protected:
  	VariableID mesh_out_per_vertex = 0;
  	VariableID mesh_out_per_primitive = 0;
  	VariableID stage_out_masked_builtin_type_id = 0;
@@ -13490,7 +13562,7 @@ index de8608f6..c84613be 100644
  
  	// Handle HLSL-style 0-based vertex/instance index.
  	enum class TriState
-@@ -1291,6 +1836,9 @@ protected:
+@@ -1291,6 +1835,9 @@ protected:
  	bool needs_local_invocation_index = false;
  	bool needs_subgroup_invocation_id = false;
  	bool needs_subgroup_size = false;
@@ -13500,7 +13572,7 @@ index de8608f6..c84613be 100644
  	bool needs_sample_id = false;
  	bool needs_helper_invocation = false;
  	bool needs_workgroup_zero_init = false;
-@@ -1325,6 +1873,17 @@ protected:
+@@ -1325,6 +1872,17 @@ protected:
  	SmallVector<uint32_t> buffer_aliases_discrete;
  	std::unordered_set<uint32_t> atomic_image_vars_emulated; // Emulate texture2D atomic operations
  	std::unordered_set<uint32_t> pull_model_inputs;
@@ -13518,7 +13590,7 @@ index de8608f6..c84613be 100644
  	std::unordered_set<uint32_t> recursive_inputs;
  
  	SmallVector<SPIRVariable *> entry_point_bindings;
-@@ -1350,6 +1909,15 @@ protected:
+@@ -1350,6 +1908,15 @@ protected:
  	                                             const SPIRVariable &base_var);
  
  	void analyze_argument_buffers();
@@ -13534,7 +13606,7 @@ index de8608f6..c84613be 100644
  	bool descriptor_set_is_argument_buffer(uint32_t desc_set) const;
  	const MSLResourceBinding &get_argument_buffer_resource(uint32_t desc_set, uint32_t arg_idx) const;
  	void add_argument_buffer_padding_buffer_type(SPIRType &struct_type, uint32_t &mbr_idx, uint32_t &arg_buff_index, MSLResourceBinding &rez_bind);
-@@ -1398,6 +1966,11 @@ protected:
+@@ -1398,6 +1965,11 @@ protected:
  		}
  
  		bool handle(Op opcode, const uint32_t *args, uint32_t length) override;
@@ -13546,7 +13618,7 @@ index de8608f6..c84613be 100644
  		CompilerMSL::SPVFuncImpl get_spv_func_impl(Op opcode, const uint32_t *args, uint32_t length);
  		void check_resource_write(uint32_t var_id);
  
-@@ -1426,6 +1999,11 @@ protected:
+@@ -1426,6 +1998,11 @@ protected:
  
  		CompilerMSL &self;
  		bool handle(Op opcode, const uint32_t *args, uint32_t) override;
@@ -13558,7 +13630,7 @@ index de8608f6..c84613be 100644
  	};
  
  	// Sorts the members of a SPIRType and associated Meta info based on a settable sorting
-@@ -1436,7 +2014,15 @@ protected:
+@@ -1436,7 +2013,15 @@ protected:
  		enum SortAspect
  		{
  			LocationThenBuiltInType,
@@ -13575,7 +13647,7 @@ index de8608f6..c84613be 100644
  		};
  
  		void sort();
-@@ -1446,6 +2032,11 @@ protected:
+@@ -1446,6 +2031,11 @@ protected:
  		SPIRType &type;
  		Meta &meta;
  		SortAspect sort_aspect;
