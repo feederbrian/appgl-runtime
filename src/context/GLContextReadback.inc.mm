@@ -1079,6 +1079,16 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
                     src[0] = b; src[1] = g; src[2] = r;
                 } else if (format == GL_BGRA || format == GL_BGRA_INTEGER) {
                     src[0] = b; src[1] = g; src[2] = r; src[3] = a;
+                } else if (format == GL_GREEN || format == GL_GREEN_INTEGER) {
+                    // A single-component format takes the component it
+                    // names (GL 4.6 section 18.2.9: only the corresponding
+                    // single element is written), as the default
+                    // framebuffer's conversion below does.
+                    src[0] = g;
+                } else if (format == GL_BLUE || format == GL_BLUE_INTEGER) {
+                    src[0] = b;
+                } else if (format == GL_ALPHA) {
+                    src[0] = a;
                 } else if (format == GL_LUMINANCE) {
                     const unsigned lum =
                         static_cast<unsigned>(r) +
