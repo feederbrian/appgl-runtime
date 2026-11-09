@@ -9601,6 +9601,12 @@ static TBuiltInResource makeAppGLBuiltInResources() {
     // an array of this many slots, so a redeclaration or an array sized by
     // gl_MaxTextureCoords lines up with it.
     r.maxTextureCoords = 8;
+    // GL_MAX_TEXTURE_UNITS as GLCapabilities advertises it, the
+    // fixed-function texture units; glslang's default is 32. The built-in
+    // constant gl_MaxTextureUnits reports that limit, and gl_TextureEnvColor
+    // is declared with that many elements, so an index computed from the
+    // constant stays inside the array the compatibility rewrite declares.
+    r.maxTextureUnits = 2;
     // Vertex stage.
     r.maxVertexAttribs = 32;
     r.maxVertexUniformComponents = 4096;
