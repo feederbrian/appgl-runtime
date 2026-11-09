@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 8 Nov 2026 00:31:38 -0800
-Subject: [PATCH 85/88] Accept a structure defined in a structure in a 1.10
+Subject: [PATCH 85/89] Accept a structure defined in a structure in a 1.10
  source
 
 GLSL 1.10 section 4.1.8 supports embedded structure definitions:
