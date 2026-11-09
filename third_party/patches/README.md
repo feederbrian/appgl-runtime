@@ -14,7 +14,7 @@ provenance artifact, not the source of truth and not a place to author changes.
 and were verified to reproduce the fork tree exactly (identical tree object).
 
 `SPIRV-Cross` history is NOT linear -- it contains an upstream merge, and
-`format-patch` omits merge commits. Its 81 numbered patches are topic documentation
+`format-patch` omits merge commits. Its 82 numbered patches are topic documentation
 and will fail partway if replayed in isolation. The artifact that provably reproduces
 that tree is `spirv-cross-ALL-vs-upstream.diff`, verified to yield the identical tree
 object. Linearizing would require rebasing the fork onto upstream, which rewrites

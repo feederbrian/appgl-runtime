@@ -1,0 +1,71 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 9 Nov 2026 12:39:33 -0800
+Subject: [PATCH 82/82] MSL: add ldexp for emulated doubles on their binary64
+ bits
+
+GLSLstd450Ldexp on a double is emitted as ldexp(x, e), and the helpers
+that emulate doubles had no overload for their types, so a module that
+used it did not compile.
+
+ldexp now works on the IEEE binary64 bit pattern an emulated double
+carries, the first word holding the 32 least significant bits: the
+exponent is added to the exponent field, a subnormal operand is
+normalized first, a subnormal result is rounded to nearest with ties
+to even, a result too large for the format becomes an infinity, and a
+zero, infinity or NaN operand is returned unchanged. The vector forms
+apply it per component.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 34 ++++++++++++++++++++++++++++++++++
+ 1 file changed, 34 insertions(+)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 220ea63b..1dfc7a12 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -8424,6 +8424,40 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+ 		"inline appgl_df64x2 rint(appgl_df64x2 v) { return appgl_df64x2(rint(v.x), rint(v.y)); }",
+ 		"inline appgl_df64x3 rint(appgl_df64x3 v) { return appgl_df64x3(rint(v.x), rint(v.y), rint(v.z)); }",
+ 		"inline appgl_df64x4 rint(appgl_df64x4 v) { return appgl_df64x4(rint(v.x), rint(v.y), rint(v.z), rint(v.w)); }",
++		"// ldexp on the binary64 bit pattern the payload carries, the first word",
++		"// holding the 32 least significant bits: exact for every finite result,",
++		"// a subnormal result rounded to nearest even, overflow to an infinity;",
++		"// zero, infinity and NaN operands are returned unchanged.",
++		"inline appgl_df64 appgl_df64_ldexp(appgl_df64 v, int e)",
++		"{",
++		"    const ulong b = as_type<ulong>(v.words);",
++		"    const ulong sign = b & 0x8000000000000000ul;",
++		"    const ulong mag = b & 0x7ffffffffffffffful;",
++		"    if (mag == 0ul || mag >= 0x7ff0000000000000ul) return v;",
++		"    int ex = int(mag >> 52);",
++		"    ulong m = mag & 0x000ffffffffffffful;",
++		"    if (ex == 0)",
++		"    {",
++		"        const int lz = int(clz(m)) - 11;",
++		"        m = (m << ulong(lz)) & 0x000ffffffffffffful;",
++		"        ex = 1 - lz;",
++		"    }",
++		"    const int ne = ex + clamp(e, -2200, 2200);",
++		"    if (ne >= 0x7ff) return appgl_df64(as_type<uint2>(sign | 0x7ff0000000000000ul));",
++		"    if (ne >= 1) return appgl_df64(as_type<uint2>(sign | (ulong(ne) << 52) | m));",
++		"    const int shift = 1 - ne;",
++		"    if (shift > 53) return appgl_df64(as_type<uint2>(sign));",
++		"    const ulong full = m | 0x0010000000000000ul;",
++		"    ulong q = full >> ulong(shift);",
++		"    const ulong rem = full & ((1ul << ulong(shift)) - 1ul);",
++		"    const ulong tie = 1ul << ulong(shift - 1);",
++		"    if (rem > tie || (rem == tie && (q & 1ul) != 0ul)) q += 1ul;",
++		"    return appgl_df64(as_type<uint2>(sign | q));",
++		"}",
++		"inline appgl_df64 ldexp(appgl_df64 v, int e) { return appgl_df64_ldexp(v, e); }",
++		"inline appgl_df64x2 ldexp(appgl_df64x2 v, int2 e) { return appgl_df64x2(appgl_df64_ldexp(v.x, e.x), appgl_df64_ldexp(v.y, e.y)); }",
++		"inline appgl_df64x3 ldexp(appgl_df64x3 v, int3 e) { return appgl_df64x3(appgl_df64_ldexp(v.x, e.x), appgl_df64_ldexp(v.y, e.y), appgl_df64_ldexp(v.z, e.z)); }",
++		"inline appgl_df64x4 ldexp(appgl_df64x4 v, int4 e) { return appgl_df64x4(appgl_df64_ldexp(v.x, e.x), appgl_df64_ldexp(v.y, e.y), appgl_df64_ldexp(v.z, e.z), appgl_df64_ldexp(v.w, e.w)); }",
+ 		"inline appgl_df64 fma(appgl_df64 a, appgl_df64 b, appgl_df64 c) { return appgl_df64_madd(a, b, c); }",
+ 		"inline appgl_df64x2 fma(appgl_df64x2 a, appgl_df64x2 b, appgl_df64x2 c) { return appgl_df64_madd(a, b, c); }",
+ 		"inline appgl_df64x3 fma(appgl_df64x3 a, appgl_df64x3 b, appgl_df64x3 c) { return appgl_df64_madd(a, b, c); }",
+-- 
+2.50.1 (Apple Git-155)
+

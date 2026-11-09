@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 14 Sep 2026 01:48:59 -0700
-Subject: [PATCH 38/81] MSL: route df64 normalize to the df64 overloads
+Subject: [PATCH 38/82] MSL: route df64 normalize to the df64 overloads
 
 With AppGL fp64 emulation on, emit_glsl_op's df64 intercept handled
 Sqrt, FAbs, Floor, Ceil, Round, RoundEven, Trunc, FSign, FMin, FMax,
