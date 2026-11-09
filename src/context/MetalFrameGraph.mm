@@ -26715,7 +26715,84 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             isFBODraw && info.fboHeight > 0
                 ? info.fboHeight
                 : static_cast<GLsizei>(colorTexture.height));
-        if (info.viewportWidth > 0 && info.viewportHeight > 0 && rtWidth > 0 && rtHeight > 0) {
+        // GL 4.6 core section 13.8.1: the viewport transformation maps normalized
+        // device coordinates into the viewport rectangle whatever its relation to
+        // the framebuffer (only its width and height are limited, by
+        // MAX_VIEWPORT_DIMS); fragments outside the framebuffer are then
+        // discarded. Under the LOWER_LEFT clip origin a GL viewport that extends
+        // past the render target (one larger than it, or with a negative origin)
+        // is set here as its part inside the target, and the clip-space position
+        // is mapped so that the window coordinates stay the GL viewport's: x and
+        // y are scaled by the ratio of the two rectangles and offset by their
+        // distance, both multiplied into the matrix the vertex function applies
+        // (x' = sx * x + tx * w, y' = sy * y + ty * w). A viewport inside the
+        // target takes the code below unchanged.
+        float viewportScaleX = 1.0f;
+        float viewportScaleY = 1.0f;
+        float viewportOffsetX = 0.0f;
+        float viewportOffsetY = 0.0f;
+        bool viewportMapped = false;
+        if (info.viewportWidth > 0 && info.viewportHeight > 0 && rtWidth > 0 &&
+            rtHeight > 0 && info.clipOrigin != GL_UPPER_LEFT) {
+            const double fullX = static_cast<double>(info.viewportX);
+            const double fullY = static_cast<double>(info.viewportY);
+            const double fullW = static_cast<double>(info.viewportWidth);
+            const double fullH = static_cast<double>(info.viewportHeight);
+            const double targetW = static_cast<double>(rtWidth);
+            const double targetH = static_cast<double>(rtHeight);
+            const bool insideTarget = fullX >= 0.0 && fullY >= 0.0 &&
+                fullX + fullW <= targetW && fullY + fullH <= targetH;
+            // The part of the viewport inside the target, in GL window
+            // coordinates (rows counted up from the bottom).
+            const double insideX0 = std::max(fullX, 0.0);
+            const double insideY0 = std::max(fullY, 0.0);
+            const double insideX1 = std::min(fullX + fullW, targetW);
+            const double insideY1 = std::min(fullY + fullH, targetH);
+            if (!insideTarget && insideX1 > insideX0 && insideY1 > insideY0) {
+                const double insideW = insideX1 - insideX0;
+                const double insideH = insideY1 - insideY0;
+                // Render-target rows run down from the top: a rectangle's top
+                // row is the target's height less its upper GL edge.
+                const double fullTop = targetH - fullY - fullH;
+                const double insideTop = targetH - insideY1;
+                viewportScaleX = static_cast<float>(fullW / insideW);
+                viewportOffsetX = static_cast<float>(
+                    (2.0 * (fullX - insideX0) + fullW - insideW) / insideW);
+                viewportScaleY = static_cast<float>(fullH / insideH);
+                viewportOffsetY = static_cast<float>(
+                    (insideH - fullH - 2.0 * (fullTop - insideTop)) / insideH);
+                MTLViewport vp;
+                vp.originX = insideX0;
+                vp.originY = insideTop;
+                vp.width = insideW;
+                vp.height = insideH;
+                vp.znear = info.depthRangeNear;
+                vp.zfar = info.depthRangeFar;
+                [encoder setViewport:vp];
+                viewportMapped = true;
+                static const bool traceViewport =
+                    std::getenv("APPGL_TRACE_IMMEDIATE_VIEWPORT") != nullptr;
+                if (traceViewport) {
+                    std::fprintf(stderr,
+                        "[APPGL_IMMEDIATE_VIEWPORT] viewport %d %d %d %d target %lu %lu "
+                        "set %.0f %.0f %.0f %.0f scale %g %g offset %g %g\n",
+                        static_cast<int>(info.viewportX),
+                        static_cast<int>(info.viewportY),
+                        static_cast<int>(info.viewportWidth),
+                        static_cast<int>(info.viewportHeight),
+                        static_cast<unsigned long>(rtWidth),
+                        static_cast<unsigned long>(rtHeight),
+                        vp.originX, vp.originY, vp.width, vp.height,
+                        static_cast<double>(viewportScaleX),
+                        static_cast<double>(viewportScaleY),
+                        static_cast<double>(viewportOffsetX),
+                        static_cast<double>(viewportOffsetY));
+                    std::fflush(stderr);
+                }
+            }
+        }
+        if (!viewportMapped && info.viewportWidth > 0 && info.viewportHeight > 0 &&
+            rtWidth > 0 && rtHeight > 0) {
             const GLint glX = std::max<GLint>(0, info.viewportX);
             const GLint glY = std::max<GLint>(0, info.viewportY);
             const GLsizei availW = static_cast<GLsizei>(std::max<GLint>(0, static_cast<GLint>(rtWidth) - glX));
@@ -26788,8 +26865,17 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
 
         // MVP matrix is pushed as a vertex-stage constant (buffer index 1).
         // `Matrix4` stores 16 floats in column-major order, matching MSL's
-        // float4x4 memory layout.
-        const Matrix4 mvp = info.mvp;
+        // float4x4 memory layout. A viewport mapped above multiplies its
+        // clip-space scale and offset in: the first two rows of the matrix
+        // gain those multiples of its last row.
+        Matrix4 mvp = info.mvp;
+        if (viewportMapped) {
+            for (std::size_t column = 0; column < 4; ++column) {
+                float* c = mvp.m.data() + column * 4;
+                c[0] = viewportScaleX * c[0] + viewportOffsetX * c[3];
+                c[1] = viewportScaleY * c[1] + viewportOffsetY * c[3];
+            }
+        }
         [encoder setVertexBytes:mvp.m.data() length:sizeof(float) * 16 atIndex:1];
         const std::uint32_t clipDepthMode =
             static_cast<std::uint32_t>(info.clipDepthMode);
