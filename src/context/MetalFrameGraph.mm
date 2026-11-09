@@ -12903,8 +12903,23 @@ struct MetalFrameGraph::Impl {
                     .count());
             traceOpenedRenderEncoder = true;
             activeRenderPassFragmentShadingRate = info.fragmentShadingRate;
-            readbackSourceTexture = colorTexture;
-            readbackSourceIsBGRA = colorTexture.pixelFormat == MTLPixelFormatBGRA8Unorm;
+            // readbackSourceTexture is what a read of the default
+            // framebuffer's colour copies from (copyPixels), so a pass into
+            // a framebuffer object leaves it on the default framebuffer's
+            // last colour target: ReadPixels obtains the values of the
+            // selected buffer of the read framebuffer, whatever a
+            // framebuffer object was drawn with since (GL 4.6 core section
+            // 18.2.3). The object's target stands in only while no default
+            // target has been recorded.
+            if (!isFBODraw || readbackSourceTexture == nil) {
+                readbackSourceTexture = colorTexture;
+                readbackSourceIsBGRA = colorTexture.pixelFormat == MTLPixelFormatBGRA8Unorm;
+            } else if (traceReadbackEnabled()) {
+                std::fprintf(stderr,
+                    "[READBACK] framebuffer object pass %p keeps the default "
+                    "readback source %p\n",
+                    (void*)colorTexture, (void*)readbackSourceTexture);
+            }
             resetCachedEncoderState();
         }
 
@@ -27058,8 +27073,18 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                     vertexCount:static_cast<NSUInteger>(info.vertexCount)];
 
         [encoder endEncoding];
-        readbackSourceTexture = colorTexture;
-        readbackSourceIsBGRA = colorTexture.pixelFormat == MTLPixelFormatBGRA8Unorm;
+        // As in the serial translated draw: a framebuffer-object pass
+        // leaves the default framebuffer's readback source on that
+        // framebuffer's last colour target.
+        if (!isFBODraw || readbackSourceTexture == nil) {
+            readbackSourceTexture = colorTexture;
+            readbackSourceIsBGRA = colorTexture.pixelFormat == MTLPixelFormatBGRA8Unorm;
+        } else if (traceReadbackEnabled()) {
+            std::fprintf(stderr,
+                "[READBACK] framebuffer object pass %p keeps the default "
+                "readback source %p\n",
+                (void*)colorTexture, (void*)readbackSourceTexture);
+        }
         if (!isFBODraw) {
             markDefaultMsaaColorDirty();
         }
