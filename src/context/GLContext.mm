@@ -64485,8 +64485,9 @@ GLint getResourceProperty(const GLProgramResourceEntry& entry, GLenum prop) {
         case GL_BUFFER_DATA_SIZE:
             // Only valid on block interfaces. For UBOs it's the
             // std140/std430 byte size; we stored it in `offset`.
-            // SSBOs with trailing unbounded arrays legitimately
-            // have byteSize=0, which the spec accepts.
+            // A storage block whose final member is an array with no
+            // declared size counts one element of it (GL 4.6 section
+            // 7.3.1.1); the reflection's byte size does so.
             return entry.offset >= 0 ? entry.offset : 0;
         case GL_NUM_ACTIVE_VARIABLES:
             return static_cast<GLint>(entry.activeVariables.size());

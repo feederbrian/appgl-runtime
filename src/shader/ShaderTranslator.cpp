@@ -17006,11 +17006,13 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
             // Parallel to the UBO reflection path above. Drives the
             // per-instance block-entry expansion in mergeStorageBlocks and
             // reserves consecutive Metal slots matching SPIRV-Cross MSL.
-            // byteSize may be zero if the block contains a trailing
-            // unbounded array (common for SSBOs) — callers must not
-            // rely on it for draw-time binding size.
+            // byteSize is the block's BUFFER_DATA_SIZE (GL 4.6 section
+            // 7.3.1.1): when the final member is an array with no declared
+            // size, the minimum buffer size is computed as if the array held
+            // one element, so one array stride of that member is counted.
+            // It is not the size of the store a draw binds.
             try {
-                rb.byteSize = compiler.get_declared_struct_size(ssboType);
+                rb.byteSize = compiler.get_declared_struct_size_runtime_array(ssboType, 1);
             } catch (...) {
                 rb.byteSize = 0;
             }
