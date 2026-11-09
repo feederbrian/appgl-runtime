@@ -20927,6 +20927,137 @@ struct GLContext::Impl {
         return true;
     }
 
+    // A multisample renderbuffer's Metal image takes no buffer copy, so the
+    // mirrors refuse it, and a CPU depth or stencil write (the staging of a
+    // blit) left the image the draws and resolves read unchanged. Such a
+    // write is sent with a draw that gives every sample of each written pixel
+    // the pixel's value (GL 4.6 core section 18.3.1: the value of a
+    // single-sample source is replicated in each destination sample): the
+    // written region when the Metal image held the rest of the renderbuffer,
+    // the whole CPU copy otherwise. The rows are stored bottom-up, as the
+    // mirrors store them. The renderbuffer's read source is left where it
+    // was: after the write the CPU copy and the Metal image agree on the
+    // written pixels, and each still holds what its readers found there
+    // before.
+    bool mirrorDepthRenderbufferToMultisampleMetal(
+        GLRenderbufferObject& renderbuffer,
+        GLint x, GLint y, GLsizei width, GLsizei height) {
+        if (frameGraph == nullptr || renderbuffer.metalTexture == nullptr ||
+            renderbuffer.width <= 0 || renderbuffer.height <= 0) {
+            return false;
+        }
+        id<MTLTexture> metalTex =
+            (__bridge id<MTLTexture>)renderbuffer.metalTexture;
+        if (metalTex == nil || metalTex.sampleCount <= 1) {
+            return false;
+        }
+        const std::size_t pixelCount =
+            static_cast<std::size_t>(renderbuffer.width) *
+            static_cast<std::size_t>(renderbuffer.height);
+        if (renderbuffer.depth32.size() < pixelCount) {
+            return false;
+        }
+        GLint minX = x;
+        GLint minY = y;
+        GLint maxX = x + width;
+        GLint maxY = y + height;
+        if (!renderbuffer.wasMetalDepthRendered) {
+            minX = 0;
+            minY = 0;
+            maxX = renderbuffer.width;
+            maxY = renderbuffer.height;
+        }
+        minX = std::max<GLint>(minX, 0);
+        minY = std::max<GLint>(minY, 0);
+        maxX = std::min<GLint>(maxX, renderbuffer.width);
+        maxY = std::min<GLint>(maxY, renderbuffer.height);
+        if (minX >= maxX || minY >= maxY) {
+            return false;
+        }
+        const GLsizei regionWidth = maxX - minX;
+        const GLsizei regionHeight = maxY - minY;
+        std::vector<GLfloat> values(
+            static_cast<std::size_t>(regionWidth) *
+            static_cast<std::size_t>(regionHeight));
+        for (GLsizei row = 0; row < regionHeight; ++row) {
+            std::memcpy(values.data() +
+                            static_cast<std::size_t>(row) *
+                            static_cast<std::size_t>(regionWidth),
+                        renderbuffer.depth32.data() +
+                            static_cast<std::size_t>(minY + row) *
+                            static_cast<std::size_t>(renderbuffer.width) +
+                            static_cast<std::size_t>(minX),
+                        static_cast<std::size_t>(regionWidth) *
+                            sizeof(GLfloat));
+        }
+        if (!frameGraph->writeDepthStencilRegionPixels(
+                renderbuffer.metalTexture, 0u, minX, minY,
+                regionWidth, regionHeight, values.data(), true, 1.0f,
+                nullptr, 0u, false, true)) {
+            return false;
+        }
+        return true;
+    }
+
+    bool mirrorStencilRenderbufferToMultisampleMetal(
+        GLRenderbufferObject& renderbuffer,
+        GLint x, GLint y, GLsizei width, GLsizei height) {
+        if (frameGraph == nullptr || renderbuffer.metalTexture == nullptr ||
+            renderbuffer.width <= 0 || renderbuffer.height <= 0) {
+            return false;
+        }
+        id<MTLTexture> metalTex =
+            (__bridge id<MTLTexture>)renderbuffer.metalTexture;
+        if (metalTex == nil || metalTex.sampleCount <= 1) {
+            return false;
+        }
+        const std::size_t pixelCount =
+            static_cast<std::size_t>(renderbuffer.width) *
+            static_cast<std::size_t>(renderbuffer.height);
+        if (renderbuffer.stencil8.size() < pixelCount) {
+            return false;
+        }
+        GLint minX = x;
+        GLint minY = y;
+        GLint maxX = x + width;
+        GLint maxY = y + height;
+        if (!renderbuffer.wasMetalStencilRendered) {
+            minX = 0;
+            minY = 0;
+            maxX = renderbuffer.width;
+            maxY = renderbuffer.height;
+        }
+        minX = std::max<GLint>(minX, 0);
+        minY = std::max<GLint>(minY, 0);
+        maxX = std::min<GLint>(maxX, renderbuffer.width);
+        maxY = std::min<GLint>(maxY, renderbuffer.height);
+        if (minX >= maxX || minY >= maxY) {
+            return false;
+        }
+        const GLsizei regionWidth = maxX - minX;
+        const GLsizei regionHeight = maxY - minY;
+        std::vector<std::uint8_t> values(
+            static_cast<std::size_t>(regionWidth) *
+            static_cast<std::size_t>(regionHeight));
+        for (GLsizei row = 0; row < regionHeight; ++row) {
+            std::memcpy(values.data() +
+                            static_cast<std::size_t>(row) *
+                            static_cast<std::size_t>(regionWidth),
+                        renderbuffer.stencil8.data() +
+                            static_cast<std::size_t>(minY + row) *
+                            static_cast<std::size_t>(renderbuffer.width) +
+                            static_cast<std::size_t>(minX),
+                        static_cast<std::size_t>(regionWidth));
+        }
+        if (!frameGraph->writeDepthStencilRegionPixels(
+                renderbuffer.metalTexture, 0u, minX, minY,
+                regionWidth, regionHeight, nullptr, false, 1.0f,
+                values.data(), 0u, true, true)) {
+            return false;
+        }
+        return true;
+    }
+
     bool mirrorStencilRenderbufferRegionToMetal(GLRenderbufferObject& renderbuffer,
                                                 GLint x, GLint y,
                                                 GLsizei width, GLsizei height,
@@ -34715,9 +34846,15 @@ struct GLContext::Impl {
             if (lowerLeft) {
                 texture->wasFramebufferRenderedTo = true;
             }
+            const bool shadowWasAuthoritative =
+                texture->depthStencilShadowAuthoritative != 0;
             texture->depthStencilShadowAuthoritative = true;
             if (texture->target == GL_TEXTURE_2D_MULTISAMPLE ||
                 texture->target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY) {
+                (void)mirrorDepthStencilTextureToMultisampleMetal(
+                    *texture, image, destWidth, destHeight, layerCount,
+                    destLayer, destLayer + 1, x, y, x + width, y + height,
+                    true, false, shadowWasAuthoritative, lowerLeft);
                 return true;
             }
             return replaceMetalTexture(*texture) || texture->depthStencilShadowAuthoritative;
@@ -34751,7 +34888,9 @@ struct GLContext::Impl {
             }
             const bool mirroredDepth =
                 mirrorDepthRenderbufferRegionToMetal(*renderbuffer, x, y,
-                                                     width, height, pixels);
+                                                     width, height, pixels) ||
+                mirrorDepthRenderbufferToMultisampleMetal(*renderbuffer, x, y,
+                                                          width, height);
             if (mirroredDepth) {
                 renderbuffer->framebufferReadbackYFlip =
                     state->clipOrigin() != GL_UPPER_LEFT;
@@ -34816,9 +34955,15 @@ struct GLContext::Impl {
             if (lowerLeft) {
                 texture->wasFramebufferRenderedTo = true;
             }
+            const bool shadowWasAuthoritative =
+                texture->depthStencilShadowAuthoritative != 0;
             texture->depthStencilShadowAuthoritative = true;
             if (texture->target == GL_TEXTURE_2D_MULTISAMPLE ||
                 texture->target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY) {
+                (void)mirrorDepthStencilTextureToMultisampleMetal(
+                    *texture, image, destWidth, destHeight, layerCount,
+                    destLayer, destLayer + 1, x, y, x + width, y + height,
+                    false, true, shadowWasAuthoritative, lowerLeft);
                 return true;
             }
             return replaceMetalTexture(*texture) || texture->depthStencilShadowAuthoritative;
@@ -34857,6 +35002,15 @@ struct GLContext::Impl {
             const bool mirroredStencil =
                 mirrorStencilRenderbufferRegionToMetal(*renderbuffer, x, y,
                                                        width, height, pixels);
+            if (!mirroredStencil &&
+                mirrorStencilRenderbufferToMultisampleMetal(*renderbuffer, x, y,
+                                                            width, height)) {
+                // The Metal image of the multisample renderbuffer now holds
+                // the CPU copy's values; the readers take it.
+                renderbuffer->framebufferReadbackYFlip =
+                    state->clipOrigin() != GL_UPPER_LEFT;
+                return true;
+            }
             renderbuffer->wasMetalStencilRendered =
                 fullCoverage ? false : mirroredStencil;
             return true;
