@@ -6,18 +6,6 @@
 namespace appgl::extensions::fp64 {
 namespace {
 
-std::uint32_t bitsFromFloat(float value) {
-    std::uint32_t bits = 0;
-    std::memcpy(&bits, &value, sizeof(bits));
-    return bits;
-}
-
-float floatFromBits(std::uint32_t bits) {
-    float value = 0.0f;
-    std::memcpy(&value, &bits, sizeof(value));
-    return value;
-}
-
 std::uint64_t bitsFromDouble(double value) {
     std::uint64_t bits = 0;
     std::memcpy(&bits, &value, sizeof(bits));
@@ -30,19 +18,21 @@ TranslationHelperInfo translationHelperInfo() {
     return {};
 }
 
+// An emulated double travels as its own binary64 bit pattern, so encoding
+// and decoding are exact for every value: the sign of zero, denormals,
+// infinities, NaN payloads and magnitudes past the float32 range included.
 Df64TransportWords encodeDoubleToDf64Transport(double value) {
-    const float hi = static_cast<float>(value);
-    float lo = 0.0f;
-    if (std::isfinite(value) && std::isfinite(hi)) {
-        lo = static_cast<float>(value - static_cast<double>(hi));
-    }
-    return {bitsFromFloat(hi), bitsFromFloat(lo)};
+    const std::uint64_t bits = bitsFromDouble(value);
+    return {static_cast<std::uint32_t>(bits & 0xffffffffu),
+            static_cast<std::uint32_t>(bits >> 32u)};
 }
 
 double decodeDf64TransportToDouble(Df64TransportWords words) {
-    const float hi = floatFromBits(words.hi);
-    const float lo = floatFromBits(words.lo);
-    return static_cast<double>(hi) + static_cast<double>(lo);
+    const std::uint64_t bits = static_cast<std::uint64_t>(words.low) |
+                               (static_cast<std::uint64_t>(words.high) << 32u);
+    double value = 0.0;
+    std::memcpy(&value, &bits, sizeof(value));
+    return value;
 }
 
 bool df64TransportRoundTripMatches(double value) {

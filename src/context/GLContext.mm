@@ -27130,10 +27130,10 @@ struct GLContext::Impl {
                     const auto words =
                         extensions::fp64::encodeDoubleToDf64Transport(value);
                     std::memcpy(sidecar->bytes.data() + byteOffset,
-                                &words.hi, sizeof(words.hi));
+                                &words.low, sizeof(words.low));
                     std::memcpy(sidecar->bytes.data() + byteOffset +
-                                    sizeof(words.hi),
-                                &words.lo, sizeof(words.lo));
+                                    sizeof(words.low),
+                                &words.high, sizeof(words.high));
                 }
                 if (base + stride <= base) {
                     break;
@@ -54530,14 +54530,14 @@ static bool canonicalizeDf64Component(std::uint8_t* ptr,
         GLdouble value = 0.0;
         std::memcpy(&value, ptr, sizeof(value));
         const auto words = extensions::fp64::encodeDoubleToDf64Transport(value);
-        std::memcpy(ptr, &words.hi, sizeof(words.hi));
-        std::memcpy(ptr + sizeof(words.hi), &words.lo, sizeof(words.lo));
+        std::memcpy(ptr, &words.low, sizeof(words.low));
+        std::memcpy(ptr + sizeof(words.low), &words.high, sizeof(words.high));
         return true;
     }
 
     extensions::fp64::Df64TransportWords words;
-    std::memcpy(&words.hi, ptr, sizeof(words.hi));
-    std::memcpy(&words.lo, ptr + sizeof(words.hi), sizeof(words.lo));
+    std::memcpy(&words.low, ptr, sizeof(words.low));
+    std::memcpy(&words.high, ptr + sizeof(words.low), sizeof(words.high));
     const GLdouble value = extensions::fp64::decodeDf64TransportToDouble(words);
     std::memcpy(ptr, &value, sizeof(value));
     return true;
@@ -60592,8 +60592,8 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
                                 extensions::fp64::encodeDoubleToDf64Transport(
                                     value[slot.firstComponent +
                                           static_cast<std::size_t>(c)]);
-                            words[2 * c] = transport.hi;
-                            words[2 * c + 1] = transport.lo;
+                            words[2 * c] = transport.low;
+                            words[2 * c + 1] = transport.high;
                         }
                         std::memcpy(dst, words, sizeof(words));
                         break;

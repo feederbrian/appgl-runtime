@@ -566,8 +566,8 @@ static void assignDf64TransportWords(GLProgramUniformValue& slot,
     for (std::size_t i = 0; i < count; ++i) {
         const auto words =
             extensions::fp64::encodeDoubleToDf64Transport(values[i]);
-        slot.df64TransportWords[i * 2u] = words.hi;
-        slot.df64TransportWords[i * 2u + 1u] = words.lo;
+        slot.df64TransportWords[i * 2u] = words.low;
+        slot.df64TransportWords[i * 2u + 1u] = words.high;
     }
 }
 

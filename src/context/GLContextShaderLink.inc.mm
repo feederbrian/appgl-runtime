@@ -4649,8 +4649,8 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                             const double d = value.doubles[i];
                             value.floats[i] = static_cast<GLfloat>(d);
                             const auto words = extensions::fp64::encodeDoubleToDf64Transport(d);
-                            value.df64TransportWords[i * 2u] = words.hi;
-                            value.df64TransportWords[i * 2u + 1u] = words.lo;
+                            value.df64TransportWords[i * 2u] = words.low;
+                            value.df64TransportWords[i * 2u + 1u] = words.high;
                         }
                     } else {
                         value.doubles.assign(componentCount, 0.0);
@@ -15550,8 +15550,8 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                         if (i < value.floats.size()) value.floats[i] = static_cast<GLfloat>(d);
                         const auto words = extensions::fp64::encodeDoubleToDf64Transport(d);
                         if (i * 2u + 1u < value.df64TransportWords.size()) {
-                            value.df64TransportWords[i * 2u] = words.hi;
-                            value.df64TransportWords[i * 2u + 1u] = words.lo;
+                            value.df64TransportWords[i * 2u] = words.low;
+                            value.df64TransportWords[i * 2u + 1u] = words.high;
                         }
                     }
                 } else if (spirvEntry != nullptr &&
@@ -15588,8 +15588,8 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                             for (std::size_t i = 0; i < cnt; ++i) {
                                 value.floats[i] = static_cast<GLfloat>(value.doubles[i]);
                                 const auto words = extensions::fp64::encodeDoubleToDf64Transport(value.doubles[i]);
-                                value.df64TransportWords[i * 2u] = words.hi;
-                                value.df64TransportWords[i * 2u + 1u] = words.lo;
+                                value.df64TransportWords[i * 2u] = words.low;
+                                value.df64TransportWords[i * 2u + 1u] = words.high;
                             }
                         } else if (!value.ints.empty() && leaf.defaultInts.size() == cnt) {
                             value.ints = leaf.defaultInts;

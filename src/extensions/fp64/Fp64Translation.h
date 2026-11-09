@@ -20,10 +20,11 @@ const char* mslHelperSource();
 const char* mslProbeSource();
 
 struct Df64TransportWords {
-    // Matches appgl_df64_from_dd(float2(hi, lo)) in the MSL helper:
-    // uint2.x carries the high float bits and uint2.y carries the residual.
-    std::uint32_t hi = 0;
-    std::uint32_t lo = 0;
+    // The two 32-bit words of an emulated double: its IEEE binary64 bit
+    // pattern, as the shader's appgl_df64 holds it (uint2.x = low, uint2.y =
+    // high) and as a double lies in memory on this little-endian target.
+    std::uint32_t low = 0;   // bits 0..31
+    std::uint32_t high = 0;  // bits 32..63: sign, exponent, top 20 fraction bits
 };
 
 Df64TransportWords encodeDoubleToDf64Transport(double value);
