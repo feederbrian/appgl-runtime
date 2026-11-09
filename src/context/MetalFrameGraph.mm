@@ -35534,6 +35534,13 @@ private:
         reusablePassDescriptor.stencilAttachment.clearStencil = 0;
         reusablePassDescriptor.visibilityResultBuffer = nil;
         reusablePassDescriptor.renderTargetArrayLength = 0;
+        // Metal constrains a pass's render target to a non-zero
+        // renderTargetWidth x renderTargetHeight, so a size one user set
+        // (a pass on a smaller image) would clip the clears and draws of
+        // every later pass built on this descriptor to it. Zero takes the
+        // size from the pass's own attachments.
+        reusablePassDescriptor.renderTargetWidth = 0;
+        reusablePassDescriptor.renderTargetHeight = 0;
         if (@available(macOS 10.15.4, *)) {
             reusablePassDescriptor.rasterizationRateMap = nil;
         }
