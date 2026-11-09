@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 5 Nov 2026 01:47:42 -0800
-Subject: [PATCH 74/90] Refuse two primitive types in one layout declaration
+Subject: [PATCH 74/91] Refuse two primitive types in one layout declaration
 
 A geometry shader input layout names one primitive type: "The
 identifiers points, lines, lines_adjacency, triangles, and

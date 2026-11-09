@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 27 Sep 2026 14:33:33 -0700
-Subject: [PATCH 30/90] Check built-in block redeclarations and fit geometry
+Subject: [PATCH 30/91] Check built-in block redeclarations and fit geometry
  input sizes
 
 An anonymous redeclaration of a built-in block is located through its

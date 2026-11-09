@@ -61,7 +61,7 @@ GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="2485cb430d193e83abdce24f627ae60e14681c96"
+GLSLANG_FORK_PIN="177d9b160a9550a47abb706fdbb0f910d650c9a0"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -177,6 +177,7 @@ GLSLANG_PATCHES=(
     "glslang-0088-Refuse-a-case-label-of-the-other-signedness-without-.patch"
     "glslang-0089-Refuse-a-layout-qualifier-on-an-attribute-or-varying.patch"
     "glslang-0090-Accept-a-structure-defined-with-a-vertex-input-quali.patch"
+    "glslang-0091-Fold-fma-packDouble2x32-and-unpackDouble2x32-on-cons.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at
@@ -186,7 +187,7 @@ GLSLANG_EXPECT=(
     "SPIRV/GlslangToSpv.cpp                                304ebdd1f938941a3a91382469cd4393a7c447194d2fa821ffe5f7845aa76f28"
     "glslang/Include/BaseTypes.h                           041910096887d3ce44501781b019c5430e58f86da0e32e8366a35392fb2cc75b"
     "glslang/Include/Types.h                               2958aa913a92d4d4e92ae0aceb7a191e4ebaf222173e7c89e5766da84296bc1d"
-    "glslang/MachineIndependent/Constant.cpp               942bbf00cbf438c67b50fb7e097a7813f1d7761be3f39a2b92f4e2cb5cbf7991"
+    "glslang/MachineIndependent/Constant.cpp               b2ae55ae737ae1c902a5f215f7a2d7d403d0a11f1066ee4ab8b8d34bb018fb2d"
     "glslang/MachineIndependent/Initialize.cpp             b0dfc8c8fd4c8404741139ac67aa89cc8d1d2a643d1057958e9b872926385a21"
     "glslang/MachineIndependent/Intermediate.cpp           d191969f9d7b30c513b9f5aa0548a4f53fd00b0b67567b81e1b2b58008092adb"
     "glslang/MachineIndependent/ParseHelper.cpp            00bbc133c4d0d6bc562e719de3ba476317027a67d71ab8466808c86a29b0953d"
