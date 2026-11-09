@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 12:33:44 -0800
-Subject: [PATCH 60/91] Let dead code below GLSL 4.30 call a function without a
+Subject: [PATCH 60/92] Let dead code below GLSL 4.30 call a function without a
  body
 
 A desktop shader below GLSL 4.30 may declare a function without

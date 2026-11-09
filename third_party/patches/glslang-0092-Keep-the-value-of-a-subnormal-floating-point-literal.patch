@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 9 Nov 2026 04:00:56 -0800
+Subject: [PATCH 92/92] Keep the value of a subnormal floating-point literal
+
+A floating-point literal with more than 15 significant digits, or with
+an exponent above 22, is converted by the C library through a string
+stream. A C library may report a subnormal result as a range error
+while the stream still stores the converted value, and the scanner
+treated every failed conversion with a small exponent as an underflow
+to zero, so a literal such as 2.1219957909657664e-311lf became 0.0.
+
+A converted value that is subnormal is now kept; a conversion that
+underflowed to zero still gives 0.0. GLSL 4.60 section 4.7.1 lets an
+implementation flush a subnormal value to zero; keeping the literal
+exact lets a constant expression compare it with the bit pattern
+packDouble2x32 builds. This applies to every client.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/preprocessor/PpScanner.cpp | 8 +++++++-
+ 1 file changed, 7 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/MachineIndependent/preprocessor/PpScanner.cpp b/glslang/MachineIndependent/preprocessor/PpScanner.cpp
+index 20b07cc..25144ac 100644
+--- a/glslang/MachineIndependent/preprocessor/PpScanner.cpp
++++ b/glslang/MachineIndependent/preprocessor/PpScanner.cpp
+@@ -84,6 +84,7 @@ NVIDIA HAS BEEN ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ #define _CRT_SECURE_NO_WARNINGS
+ #endif
+ 
++#include <cmath>
+ #include <cstdlib>
+ #include <cstring>
+ 
+@@ -351,7 +352,12 @@ int TPpContext::lFloatConst(int len, int ch, TPpToken* ppToken)
+             if (!negativeExponent && exponent + numWholeNumberDigits > 300)
+                 ppToken->i64val = 0x7ff0000000000000; // +Infinity
+             // Assume failure combined with a small exponent was overflow.
+-            if (negativeExponent && exponent + numWholeNumberDigits > 300)
++            // [appgl-local] A C library may report a subnormal result as a
++            // range error while the stream still stores the converted value;
++            // such a value is kept, and only a result that underflowed to zero
++            // becomes 0.0.
++            if (negativeExponent && exponent + numWholeNumberDigits > 300 &&
++                std::fpclassify(ppToken->dval) != FP_SUBNORMAL)
+                 ppToken->dval = 0.0;
+             // Unknown reason for failure. Theory is that either
+             //  - the 0.0 is still there, or
+-- 
+2.50.1 (Apple Git-155)
+
