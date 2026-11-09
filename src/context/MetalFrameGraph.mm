@@ -8321,6 +8321,15 @@ struct MetalFrameGraph::Impl {
             releaseOwnedObjCObject(entry.second);
         }
         depthStencilUploadPSOCache.clear();
+        releaseOwnedObjCObject(depthStencilRegionLibrary);
+        releaseOwnedObjCObject(depthStencilRegionVertexFn);
+        releaseOwnedObjCObject(depthStencilRegionDepthFragmentFn);
+        releaseOwnedObjCObject(depthStencilRegionDepthStencilFragmentFn);
+        releaseOwnedObjCObject(depthStencilRegionStencilFragmentFn);
+        for (auto& entry : depthStencilRegionPSOCache) {
+            releaseOwnedObjCObject(entry.second);
+        }
+        depthStencilRegionPSOCache.clear();
         releaseOwnedObjCObject(multisampleColorRegionWriteLibrary);
         releaseOwnedObjCObject(multisampleColorRegionWriteVertexFn);
         releaseOwnedObjCObject(multisampleColorRegionWriteFragmentFn);
@@ -25592,6 +25601,411 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
         return completed;
     }
 
+    // The depth and stencil region writer for what the one above does not
+    // take: a stencil value for each pixel (the fragment writes it as its
+    // stencil reference value), one constant depth for the region, a
+    // depth-only or a stencil-only format, an array slice, and rows kept
+    // in the order given (window row y at Metal row y) as well as reversed
+    // (window row y at Metal row height - 1 - y). x, y, width and height
+    // are the region in window coordinates; depthPixels and stencilPixels
+    // hold width x height values, row 0 the region's bottom row. A
+    // multisample target takes each pixel's value in every covered sample
+    // (GL 4.6 core section 18.3.1: the value of a single-sample source is
+    // replicated in each destination sample), and the aspects not written
+    // are loaded and stored unchanged.
+    bool ensureDepthStencilRegionLibrary() {
+        if (depthStencilRegionLibrary != nil) {
+            return true;
+        }
+        NSString* source = @R"MSL(
+#include <metal_stdlib>
+using namespace metal;
+
+struct AppGLDSRegionParams {
+    uint originX;
+    uint originY;
+    uint width;
+    uint height;
+    uint depthMode;
+    float constantDepth;
+    uint flipRows;
+    uint stencilMode;
+    uint constantStencil;
+};
+
+struct AppGLDSRegionVSOut {
+    float4 position [[position]];
+};
+
+struct AppGLDSRegionDepthOut {
+    float depth [[depth(any)]];
+};
+
+struct AppGLDSRegionDepthStencilOut {
+    float depth [[depth(any)]];
+    uint stencil [[stencil]];
+};
+
+struct AppGLDSRegionStencilOut {
+    uint stencil [[stencil]];
+};
+
+vertex AppGLDSRegionVSOut appgl_ds_region_vs(uint vertexID [[vertex_id]]) {
+    constexpr float2 positions[3] = {
+        float2(-1.0, -1.0),
+        float2( 3.0, -1.0),
+        float2(-1.0,  3.0)
+    };
+    AppGLDSRegionVSOut out;
+    out.position = float4(positions[vertexID], 0.0, 1.0);
+    return out;
+}
+
+// The index of the fragment's pixel in the region's values (row 0 the
+// region's bottom row), or the region's size when the fragment lies
+// outside the region.
+static inline uint appgl_ds_region_index(float4 position,
+                                         constant AppGLDSRegionParams& p) {
+    const uint px = uint(position.x);
+    const uint py = uint(position.y);
+    const uint localX = px - p.originX;
+    const uint localY = py - p.originY;
+    if (localX >= p.width || localY >= p.height) {
+        return p.width * p.height;
+    }
+    const uint row = p.flipRows != 0u ? (p.height - 1u - localY) : localY;
+    return row * p.width + localX;
+}
+
+static inline float appgl_ds_region_depth(uint index,
+                                          device const float* depthPixels,
+                                          constant AppGLDSRegionParams& p) {
+    if (p.depthMode == 1u) {
+        return clamp(depthPixels[index], 0.0f, 1.0f);
+    }
+    return clamp(p.constantDepth, 0.0f, 1.0f);
+}
+
+static inline uint appgl_ds_region_stencil(uint index,
+                                           device const uchar* stencilPixels,
+                                           constant AppGLDSRegionParams& p) {
+    if (p.stencilMode == 1u) {
+        return uint(stencilPixels[index]);
+    }
+    return p.constantStencil & 0xFFu;
+}
+
+fragment AppGLDSRegionDepthOut appgl_ds_region_depth_fs(
+    AppGLDSRegionVSOut in [[stage_in]],
+    device const float* depthPixels [[buffer(0)]],
+    constant AppGLDSRegionParams& p [[buffer(2)]])
+{
+    const uint index = appgl_ds_region_index(in.position, p);
+    if (index >= p.width * p.height) {
+        discard_fragment();
+    }
+    AppGLDSRegionDepthOut out;
+    out.depth = appgl_ds_region_depth(index, depthPixels, p);
+    return out;
+}
+
+fragment AppGLDSRegionDepthStencilOut appgl_ds_region_depth_stencil_fs(
+    AppGLDSRegionVSOut in [[stage_in]],
+    device const float* depthPixels [[buffer(0)]],
+    device const uchar* stencilPixels [[buffer(1)]],
+    constant AppGLDSRegionParams& p [[buffer(2)]])
+{
+    const uint index = appgl_ds_region_index(in.position, p);
+    if (index >= p.width * p.height) {
+        discard_fragment();
+    }
+    AppGLDSRegionDepthStencilOut out;
+    out.depth = appgl_ds_region_depth(index, depthPixels, p);
+    out.stencil = appgl_ds_region_stencil(index, stencilPixels, p);
+    return out;
+}
+
+fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
+    AppGLDSRegionVSOut in [[stage_in]],
+    device const uchar* stencilPixels [[buffer(1)]],
+    constant AppGLDSRegionParams& p [[buffer(2)]])
+{
+    const uint index = appgl_ds_region_index(in.position, p);
+    if (index >= p.width * p.height) {
+        discard_fragment();
+    }
+    AppGLDSRegionStencilOut out;
+    out.stencil = appgl_ds_region_stencil(index, stencilPixels, p);
+    return out;
+}
+)MSL";
+        NSError* error = nil;
+        depthStencilRegionLibrary =
+            [device newLibraryWithSource:source options:nil error:&error];
+        if (depthStencilRegionLibrary == nil) {
+            NSLog(@"[AppGL] depth/stencil region library build failed: %@",
+                  error);
+            return false;
+        }
+        depthStencilRegionVertexFn =
+            [depthStencilRegionLibrary newFunctionWithName:@"appgl_ds_region_vs"];
+        depthStencilRegionDepthFragmentFn =
+            [depthStencilRegionLibrary
+                newFunctionWithName:@"appgl_ds_region_depth_fs"];
+        depthStencilRegionDepthStencilFragmentFn =
+            [depthStencilRegionLibrary
+                newFunctionWithName:@"appgl_ds_region_depth_stencil_fs"];
+        depthStencilRegionStencilFragmentFn =
+            [depthStencilRegionLibrary
+                newFunctionWithName:@"appgl_ds_region_stencil_fs"];
+        return depthStencilRegionVertexFn != nil &&
+               depthStencilRegionDepthFragmentFn != nil &&
+               depthStencilRegionDepthStencilFragmentFn != nil &&
+               depthStencilRegionStencilFragmentFn != nil;
+    }
+
+    static bool depthStencilRegionFormatHasDepth(MTLPixelFormat format) {
+        return format == MTLPixelFormatDepth24Unorm_Stencil8 ||
+               format == MTLPixelFormatDepth32Float_Stencil8 ||
+               format == MTLPixelFormatDepth32Float ||
+               format == MTLPixelFormatDepth16Unorm;
+    }
+
+    static bool depthStencilRegionFormatHasStencil(MTLPixelFormat format) {
+        return format == MTLPixelFormatDepth24Unorm_Stencil8 ||
+               format == MTLPixelFormatDepth32Float_Stencil8 ||
+               format == MTLPixelFormatStencil8;
+    }
+
+    // kind 0: the fragment writes depth (a stencil write, if any, takes
+    // the reference value); kind 1: depth and a stencil value per pixel;
+    // kind 2: a stencil value only (a stencil-only format).
+    id<MTLRenderPipelineState> depthStencilRegionPipelineState(
+        MTLPixelFormat format,
+        NSUInteger sampleCount,
+        int kind) {
+        if (!ensureDepthStencilRegionLibrary()) {
+            return nil;
+        }
+        const std::uint64_t key =
+            static_cast<std::uint64_t>(format) |
+            (static_cast<std::uint64_t>(sampleCount) << 32) |
+            (static_cast<std::uint64_t>(kind) << 48);
+        auto it = depthStencilRegionPSOCache.find(key);
+        if (it != depthStencilRegionPSOCache.end()) {
+            return it->second;
+        }
+        MTLRenderPipelineDescriptor* desc =
+            [[MTLRenderPipelineDescriptor alloc] init];
+        ScopedOwnedObjCObject descRelease(desc);
+        desc.vertexFunction = depthStencilRegionVertexFn;
+        desc.fragmentFunction =
+            kind == 0 ? depthStencilRegionDepthFragmentFn
+                      : (kind == 1 ? depthStencilRegionDepthStencilFragmentFn
+                                   : depthStencilRegionStencilFragmentFn);
+        desc.rasterSampleCount = sampleCount;
+        desc.depthAttachmentPixelFormat =
+            depthStencilRegionFormatHasDepth(format)
+                ? format : MTLPixelFormatInvalid;
+        desc.stencilAttachmentPixelFormat =
+            depthStencilRegionFormatHasStencil(format)
+                ? format : MTLPixelFormatInvalid;
+        NSError* error = nil;
+        id<MTLRenderPipelineState> state =
+            [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (state == nil) {
+            NSLog(@"[AppGL] depth/stencil region PSO build failed (kind=%d): %@",
+                  kind, error);
+            return nil;
+        }
+        depthStencilRegionPSOCache[key] = state;
+        return state;
+    }
+
+    bool writeDepthStencilRegionPixels(void* texVoid,
+                                       std::uint32_t slice,
+                                       GLint x, GLint y,
+                                       GLsizei width, GLsizei height,
+                                       const GLfloat* depthPixels,
+                                       bool writeDepth,
+                                       GLfloat constantDepth,
+                                       const std::uint8_t* stencilPixels,
+                                       std::uint8_t stencilValue,
+                                       bool writeStencil,
+                                       bool flipRows) {
+        if (texVoid == nullptr || device == nil || commandQueue == nil ||
+            width <= 0 || height <= 0 || x < 0 || y < 0 ||
+            (!writeDepth && !writeStencil)) {
+            return false;
+        }
+        id<MTLTexture> tex = (__bridge id<MTLTexture>)texVoid;
+        if (tex == nil ||
+            x + width > static_cast<GLint>(tex.width) ||
+            y + height > static_cast<GLint>(tex.height)) {
+            return false;
+        }
+        const MTLPixelFormat format = tex.pixelFormat;
+        const bool hasDepth = depthStencilRegionFormatHasDepth(format);
+        const bool hasStencil = depthStencilRegionFormatHasStencil(format);
+        if ((writeDepth && !hasDepth) || (writeStencil && !hasStencil) ||
+            (!hasDepth && !hasStencil)) {
+            return false;
+        }
+        const bool arrayed =
+            tex.textureType == MTLTextureType2DArray ||
+            tex.textureType == MTLTextureType2DMultisampleArray;
+        if (slice >= (arrayed ? tex.arrayLength : 1u)) {
+            return false;
+        }
+        const bool perPixelStencil = writeStencil && stencilPixels != nullptr;
+        const int kind = !hasDepth ? 2 : (perPixelStencil ? 1 : 0);
+        id<MTLRenderPipelineState> pso =
+            depthStencilRegionPipelineState(format, tex.sampleCount, kind);
+        if (pso == nil) {
+            return false;
+        }
+        id<MTLDepthStencilState> dsState =
+            makeDepthStencilUploadState(writeDepth, writeStencil);
+        if (dsState == nil) {
+            return false;
+        }
+        ScopedOwnedObjCObject dsStateRelease(dsState);
+
+        const std::size_t pixelCount =
+            static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+        const bool perPixelDepth = writeDepth && depthPixels != nullptr;
+        const float fallbackDepth = 1.0f;
+        id<MTLBuffer> depthBuffer =
+            [device newBufferWithBytes:perPixelDepth
+                                           ? static_cast<const void*>(depthPixels)
+                                           : static_cast<const void*>(&fallbackDepth)
+                                length:perPixelDepth
+                                           ? pixelCount * sizeof(GLfloat)
+                                           : sizeof(GLfloat)
+                               options:MTLResourceStorageModeShared];
+        if (depthBuffer == nil) {
+            return false;
+        }
+        ScopedOwnedObjCObject depthBufferRelease(depthBuffer);
+        const std::uint8_t fallbackStencil[4] = {0, 0, 0, 0};
+        id<MTLBuffer> stencilBuffer =
+            [device newBufferWithBytes:perPixelStencil
+                                           ? static_cast<const void*>(stencilPixels)
+                                           : static_cast<const void*>(fallbackStencil)
+                                length:perPixelStencil
+                                           ? std::max<std::size_t>(pixelCount, 4u)
+                                           : sizeof(fallbackStencil)
+                               options:MTLResourceStorageModeShared];
+        if (stencilBuffer == nil) {
+            return false;
+        }
+        ScopedOwnedObjCObject stencilBufferRelease(stencilBuffer);
+
+        struct RegionParams {
+            std::uint32_t originX;
+            std::uint32_t originY;
+            std::uint32_t width;
+            std::uint32_t height;
+            std::uint32_t depthMode;
+            float constantDepth;
+            std::uint32_t flipRows;
+            std::uint32_t stencilMode;
+            std::uint32_t constantStencil;
+        };
+        const NSUInteger metalY = flipRows
+            ? tex.height - static_cast<NSUInteger>(y + height)
+            : static_cast<NSUInteger>(y);
+        const RegionParams params = {
+            static_cast<std::uint32_t>(x),
+            static_cast<std::uint32_t>(metalY),
+            static_cast<std::uint32_t>(width),
+            static_cast<std::uint32_t>(height),
+            perPixelDepth ? 1u : 2u,
+            constantDepth,
+            flipRows ? 1u : 0u,
+            perPixelStencil ? 1u : 0u,
+            static_cast<std::uint32_t>(stencilValue)
+        };
+
+        materializePendingFboClearsForTexture(texVoid);
+        flushForReadback();
+        auto lease = makeCommandBufferDrainingAutorelease(
+            AppGLCommandReason::RenderbufferMirror);
+        id<MTLCommandBuffer> cmd = lease.get();
+        if (cmd == nil) {
+            return false;
+        }
+        attachErrorHandler(cmd, @"depthStencilRegion");
+
+        // A descriptor of the writer's own, never the frame graph's shared
+        // reusable one: the depth and stencil attachments alone give the
+        // render target its size, and nothing set here reaches the passes
+        // that follow (a render target size left on a shared descriptor
+        // constrains every later pass built on it).
+        MTLRenderPassDescriptor* pass = [MTLRenderPassDescriptor new];
+        ScopedOwnedObjCObject passRelease(pass);
+        if (hasDepth) {
+            pass.depthAttachment.texture = tex;
+            pass.depthAttachment.level = 0;
+            pass.depthAttachment.slice = slice;
+            pass.depthAttachment.loadAction = MTLLoadActionLoad;
+            pass.depthAttachment.storeAction = MTLStoreActionStore;
+            pass.depthAttachment.resolveTexture = nil;
+        } else {
+            pass.depthAttachment.texture = nil;
+            pass.depthAttachment.loadAction = MTLLoadActionDontCare;
+            pass.depthAttachment.storeAction = MTLStoreActionDontCare;
+        }
+        if (hasStencil) {
+            pass.stencilAttachment.texture = tex;
+            pass.stencilAttachment.level = 0;
+            pass.stencilAttachment.slice = slice;
+            pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+            pass.stencilAttachment.storeAction = MTLStoreActionStore;
+            pass.stencilAttachment.resolveTexture = nil;
+        } else {
+            pass.stencilAttachment.texture = nil;
+            pass.stencilAttachment.loadAction = MTLLoadActionDontCare;
+            pass.stencilAttachment.storeAction = MTLStoreActionDontCare;
+        }
+
+        id<MTLRenderCommandEncoder> enc =
+            [cmd renderCommandEncoderWithDescriptor:pass];
+        if (enc == nil) {
+            return false;
+        }
+        [enc setRenderPipelineState:pso];
+        [enc setDepthStencilState:dsState];
+        [enc setViewport:(MTLViewport){
+            0.0, 0.0,
+            static_cast<double>(tex.width),
+            static_cast<double>(tex.height),
+            0.0, 1.0
+        }];
+        [enc setScissorRect:(MTLScissorRect){
+            static_cast<NSUInteger>(x),
+            metalY,
+            static_cast<NSUInteger>(width),
+            static_cast<NSUInteger>(height)
+        }];
+        if (writeStencil && !perPixelStencil) {
+            [enc setStencilReferenceValue:stencilValue];
+        }
+        [enc setFragmentBuffer:depthBuffer offset:0 atIndex:0];
+        [enc setFragmentBuffer:stencilBuffer offset:0 atIndex:1];
+        [enc setFragmentBytes:&params length:sizeof(params) atIndex:2];
+        [enc setCullMode:MTLCullModeNone];
+        [enc drawPrimitives:MTLPrimitiveTypeTriangle
+                vertexStart:0
+                vertexCount:3];
+        [enc endEncoding];
+
+        const bool completed =
+            lease.commitAndWait(AppGLCommandReason::RenderbufferMirror);
+        resetCachedEncoderState();
+        return completed;
+    }
+
     bool writeMultisampleDepthStencilRegion(void* texVoid, GLint x, GLint y,
                                             GLsizei width, GLsizei height,
                                             const GLfloat* depthPixels,
@@ -34570,6 +34984,13 @@ private:
     id<MTLFunction> depthStencilUploadFragmentFn = nil;
     std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
         depthStencilUploadPSOCache;
+    id<MTLLibrary> depthStencilRegionLibrary = nil;
+    id<MTLFunction> depthStencilRegionVertexFn = nil;
+    id<MTLFunction> depthStencilRegionDepthFragmentFn = nil;
+    id<MTLFunction> depthStencilRegionDepthStencilFragmentFn = nil;
+    id<MTLFunction> depthStencilRegionStencilFragmentFn = nil;
+    std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
+        depthStencilRegionPSOCache;
     id<MTLLibrary> msaaDepthCopyLibrary = nil;
     id<MTLFunction> msaaDepthCopyVertexFn = nil;
     id<MTLFunction> msaaDepthCopyFragmentFn = nil;
@@ -39057,6 +39478,26 @@ bool MetalFrameGraph::writeDefaultDepthStencilRegion(
     return impl_->writeDefaultDepthStencilRegion(
         x, y, width, height, depthPixels, writeDepth,
         stencilValue, writeStencil);
+}
+
+bool MetalFrameGraph::writeDepthStencilRegionPixels(
+    void* tex,
+    std::uint32_t slice,
+    GLint x,
+    GLint y,
+    GLsizei width,
+    GLsizei height,
+    const GLfloat* depthPixels,
+    bool writeDepth,
+    GLfloat constantDepth,
+    const std::uint8_t* stencilPixels,
+    std::uint8_t stencilValue,
+    bool writeStencil,
+    bool flipRows) {
+    return impl_->writeDepthStencilRegionPixels(
+        tex, slice, x, y, width, height, depthPixels, writeDepth,
+        constantDepth, stencilPixels, stencilValue, writeStencil,
+        flipRows);
 }
 
 void* MetalFrameGraph::defaultDepthStencilTextureForReadback() {

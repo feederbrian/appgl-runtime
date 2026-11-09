@@ -31264,6 +31264,111 @@ struct GLContext::Impl {
         }
     }
 
+    // A multisample depth / stencil texture keeps the values its CPU writers
+    // (clears, the staging of blits) give it in the level's CPU copy, and its
+    // draws and stencil and depth tests read the Metal image, which takes no
+    // upload: a multisample texture takes no replaceRegion, and
+    // replaceMetalTexture leaves its storage unwritten. Such a write is sent
+    // to the Metal image with a draw that gives every sample of each written
+    // pixel the pixel's value (GL 4.6 core section 18.3.1: a single-sample
+    // value is replicated in each destination sample; section 17.4.3.2: a
+    // clear sets every sample). The written region and aspect are sent when
+    // the Metal image held the rest of the level, and the whole level and
+    // both aspects when the CPU copy was the level's contents before the
+    // write. The rows go where the level's orientation mark puts them, as the
+    // CPU copy stores them. Returns false when the frame graph cannot take
+    // the format; the CPU copy is then the only holder, as before.
+    bool mirrorDepthStencilTextureToMultisampleMetal(
+        GLTextureObject& texture,
+        const GLTextureImageLevel& image,
+        GLsizei width,
+        GLsizei height,
+        GLsizei layerCount,
+        GLsizei firstLayer,
+        GLsizei lastLayer,
+        GLint minX,
+        GLint minY,
+        GLint maxX,
+        GLint maxY,
+        bool depthAspect,
+        bool stencilAspect,
+        bool wholeLevel,
+        bool lowerLeft) {
+        if (frameGraph == nullptr || texture.metalTexture == nullptr ||
+            image.nativeBpp == 0 || image.nativeData.empty() ||
+            width <= 0 || height <= 0) {
+            return false;
+        }
+        id<MTLTexture> metalTex =
+            (__bridge id<MTLTexture>)texture.metalTexture;
+        if (metalTex == nil || metalTex.sampleCount <= 1) {
+            return false;
+        }
+        const bool formatHasDepth = isDepthFormat(image.desc.internalFormat);
+        const bool formatHasStencil =
+            isStencilFormat(image.desc.internalFormat);
+        if (wholeLevel) {
+            minX = 0;
+            minY = 0;
+            maxX = width;
+            maxY = height;
+            firstLayer = 0;
+            lastLayer = layerCount;
+            depthAspect = formatHasDepth;
+            stencilAspect = formatHasStencil;
+        }
+        depthAspect = depthAspect && formatHasDepth;
+        stencilAspect = stencilAspect && formatHasStencil;
+        minX = std::max<GLint>(minX, 0);
+        minY = std::max<GLint>(minY, 0);
+        maxX = std::min<GLint>(maxX, width);
+        maxY = std::min<GLint>(maxY, height);
+        firstLayer = std::max<GLsizei>(firstLayer, 0);
+        lastLayer = std::min<GLsizei>(lastLayer, layerCount);
+        if (minX >= maxX || minY >= maxY || firstLayer >= lastLayer ||
+            (!depthAspect && !stencilAspect)) {
+            return false;
+        }
+        const GLsizei regionWidth = maxX - minX;
+        const GLsizei regionHeight = maxY - minY;
+        const std::size_t regionPixels =
+            static_cast<std::size_t>(regionWidth) *
+            static_cast<std::size_t>(regionHeight);
+        std::vector<GLfloat> depthValues(depthAspect ? regionPixels : 0u);
+        std::vector<std::uint8_t> stencilValues(
+            stencilAspect ? regionPixels : 0u);
+        bool ok = true;
+        for (GLsizei layer = firstLayer; layer < lastLayer && ok; ++layer) {
+            for (GLsizei row = 0; row < regionHeight; ++row) {
+                const GLint glY = minY + row;
+                const GLint storageY = lowerLeft ? (height - 1 - glY) : glY;
+                for (GLsizei col = 0; col < regionWidth; ++col) {
+                    const std::size_t offset = nativeShadowOffset(
+                        image, width, height, layer, minX + col, storageY);
+                    const std::size_t index =
+                        static_cast<std::size_t>(row) *
+                        static_cast<std::size_t>(regionWidth) +
+                        static_cast<std::size_t>(col);
+                    if (depthAspect) {
+                        depthValues[index] = loadNativeDepth(image, offset);
+                    }
+                    if (stencilAspect) {
+                        stencilValues[index] = loadNativeStencil(image, offset);
+                    }
+                }
+            }
+            ok = frameGraph->writeDepthStencilRegionPixels(
+                texture.metalTexture,
+                static_cast<std::uint32_t>(layer),
+                minX, minY, regionWidth, regionHeight,
+                depthAspect ? depthValues.data() : nullptr,
+                depthAspect, 1.0f,
+                stencilAspect ? stencilValues.data() : nullptr,
+                0u, stencilAspect, lowerLeft);
+        }
+        return ok;
+    }
+
     // A cube map texture keeps one CPU image per face (cubeFaceLevels), and
     // that is the image an upload of the texture reads for each face
     // (replaceMetalTexture). The level record the depth clear below writes
@@ -31430,8 +31535,17 @@ struct GLContext::Impl {
                 if (lowerLeft) {
                     texture->wasFramebufferRenderedTo = true;
                 }
+                const bool shadowWasAuthoritative =
+                    texture->depthStencilShadowAuthoritative != 0;
                 texture->depthStencilShadowAuthoritative = true;
                 if (isMSTexture) {
+                    // The draws that follow test against the Metal image
+                    // (GL 4.6 core section 17.4.3.2: the clear sets every
+                    // sample of the cleared pixels).
+                    (void)mirrorDepthStencilTextureToMultisampleMetal(
+                        *texture, image, width, height, layerCount,
+                        firstLayer, lastLayer, minX, minY, maxX, maxY,
+                        true, false, shadowWasAuthoritative, lowerLeft);
                     return true;
                 }
                 return replaceMetalTexture(*texture);
@@ -31687,8 +31801,17 @@ struct GLContext::Impl {
                 if (lowerLeft) {
                     texture->wasFramebufferRenderedTo = true;
                 }
+                const bool shadowWasAuthoritative =
+                    texture->depthStencilShadowAuthoritative != 0;
                 texture->depthStencilShadowAuthoritative = true;
                 if (isMSTexture) {
+                    // The stencil test of the draws that follow reads the
+                    // Metal image (GL 4.6 core section 17.4.3.2: the clear
+                    // sets every sample of the cleared pixels).
+                    (void)mirrorDepthStencilTextureToMultisampleMetal(
+                        *texture, image, width, height, layerCount,
+                        firstLayer, lastLayer, minX, minY, maxX, maxY,
+                        false, true, shadowWasAuthoritative, lowerLeft);
                     return true;
                 }
                 return replaceMetalTexture(*texture);

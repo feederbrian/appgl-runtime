@@ -1743,6 +1743,26 @@ public:
                                         bool writeDepth,
                                         std::uint8_t stencilValue,
                                         bool writeStencil);
+    // Writes a region of a depth / stencil image of any sample count with a
+    // draw: depthPixels and stencilPixels hold width x height values, row 0
+    // the region's bottom row (a null depthPixels writes constantDepth, a
+    // null stencilPixels writes stencilValue); x, y, width and height are
+    // the region in window coordinates; flipRows stores window row y at
+    // Metal row height - 1 - y, otherwise at row y. Each covered sample of a
+    // multisample image takes the pixel's value; the aspect not written is
+    // kept. Takes the packed formats, Depth32Float, Depth16Unorm and
+    // Stencil8.
+    bool writeDepthStencilRegionPixels(void* tex,
+                                       std::uint32_t slice,
+                                       GLint x, GLint y,
+                                       GLsizei width, GLsizei height,
+                                       const GLfloat* depthPixels,
+                                       bool writeDepth,
+                                       GLfloat constantDepth,
+                                       const std::uint8_t* stencilPixels,
+                                       std::uint8_t stencilValue,
+                                       bool writeStencil,
+                                       bool flipRows);
     // The default framebuffer's depth / stencil render target (the
     // multisample one when the default framebuffer is multisampled) once
     // the work recorded so far has completed: pending clears are landed and
