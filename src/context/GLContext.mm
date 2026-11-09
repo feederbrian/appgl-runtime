@@ -60907,6 +60907,24 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     return ok;
 }
 
+// With APPGL_TRACE_LEGACY_CLIENT_ARRAYS set, a draw of the fixed-function
+// vertex array through a program that reads an enabled generic array prints
+// the drawing command and whether the translated client-array route drew it
+// (translated=1) or the route named by otherwise= takes it.
+static void appglTraceLegacyClientGenericArrayDraw(const char* command,
+                                                   bool translated,
+                                                   const char* otherwise)
+{
+    if (std::getenv("APPGL_TRACE_LEGACY_CLIENT_ARRAYS") == nullptr) {
+        return;
+    }
+    std::fprintf(stderr,
+                 "[APPGL_LEGACY_CLIENT] command=%s generic-arrays=1 "
+                 "translated=%d otherwise=%s\n",
+                 command, translated ? 1 : 0, translated ? "-" : otherwise);
+    std::fflush(stderr);
+}
+
 bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
     GLenum mode,
     const void* indices,

@@ -101,6 +101,9 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             vertexArray.size <= 4;
     };
     bool routeLegacyClientArrayThroughTranslatedProgram = false;
+    // Set below for a program that reads the vertex array beside an enabled
+    // generic array; that draw is encoded after the checks every draw takes.
+    bool routeLegacyClientArrayWithGenericArrays = false;
     if (legacyVertexArrayHasUsableSource()) {
         const GLuint programName = impl_->state->currentProgram();
         const GLProgramObject* program = programName != 0
@@ -165,6 +168,57 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 raster.polygonModeFront == GL_FILL &&
                 raster.polygonModeBack == GL_FILL;
         }
+        // GL 4.6 compatibility profile, sections 10.2, 10.4 and 11.1.1: the
+        // fixed-function arrays and the generic arrays are separate state,
+        // and a drawing command transfers to the vertex shader of the
+        // current program every attribute it reads: gl_Vertex from the
+        // vertex array, an input bound to generic attribute i from array i
+        // while that array is enabled. Such a draw takes the translated
+        // client-array route of the instanced draws, which copies the
+        // generic arrays the program reads beside the fixed-function record;
+        // the fixed-function encoder draws the arrays without the program.
+        // Every input must read an enabled generic array or a location the
+        // record feeds, as on the instanced route. A transform feedback
+        // that is active, a program pipeline, a geometry or tessellation
+        // stage, a polygon mode other than FILL, the facing rule above and a
+        // gl_DrawID read past the first draw of a multi-draw keep the routes
+        // they had.
+        if (programName != 0 && first >= 0 &&
+            !isTransformFeedbackActive() &&
+            programUsesCompatVertexInput(program) &&
+            currentGenericVertexArraySuppliesProgramInput(program) &&
+            !program->hasTessellation && !program->gsPresent &&
+            (drawID == 0 || program->shaderDrawIDUniformLocation < 0) &&
+            (!programUsesFrontFacing(fragmentStageProgram) ||
+             fragmentStageProgram->synthesizedMatrixSlots.vertexProgramTwoSide >= 0)) {
+            const GLVertexArrayObject* currentVao =
+                impl_->currentVertexArrayOrDefault();
+            bool inputsFed = currentVao != nullptr;
+            for (const auto& input : program->vertexReflection.vertexInputs) {
+                const GLuint location = input.location;
+                const GLuint sourceLocation = input.sourceLocation;
+                const bool readsGenericArray =
+                    currentVao != nullptr &&
+                    sourceLocation < currentVao->attributes.size() &&
+                    currentVao->attributes[sourceLocation].enabled;
+                const bool recordLocation =
+                    location == 0 || location == 1 || location == 3 ||
+                    location == 4 || location == 8 ||
+                    sourceLocation == 0 || sourceLocation == 1 ||
+                    sourceLocation == 3 || sourceLocation == 4 ||
+                    sourceLocation == 8;
+                if (input.containsFp64 ||
+                    (!readsGenericArray && !recordLocation)) {
+                    inputsFed = false;
+                    break;
+                }
+            }
+            const auto& raster = impl_->state->rasterState();
+            routeLegacyClientArrayWithGenericArrays =
+                inputsFed &&
+                raster.polygonModeFront == GL_FILL &&
+                raster.polygonModeBack == GL_FILL;
+        }
     }
     const bool transformFeedbackActiveForLegacyDraw =
         isTransformFeedbackActive();
@@ -202,6 +256,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
     }();
     if (!suppressLegacyFixedFunctionForTf &&
         !routeLegacyClientArrayThroughTranslatedProgram &&
+        !routeLegacyClientArrayWithGenericArrays &&
         !currentProgramReadsNoVertexAttribute &&
         encodeLegacyClientArrayDraw(mode, first, count, nullptr, 0,
                                     /*indicesAlreadyResolved=*/false,
@@ -393,6 +448,41 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         }
     }
     drawProfile.mark(GLDrawProfileBucket::ProgramResolve);
+    // The draw of routeLegacyClientArrayWithGenericArrays: elements first ..
+    // first + count - 1 (section 10.4) through the current program, the
+    // vertex, colour, secondary colour and unit 0 coordinate arrays in the
+    // fixed-function record and the generic arrays the program reads copied
+    // beside it; gl_VertexID keeps the element index. A draw the route
+    // refuses (an array of another type, an input at a location the record
+    // feeds, a copy above the route's size limit) is drawn by the
+    // fixed-function encoder as before.
+    if (routeLegacyClientArrayWithGenericArrays) {
+        std::vector<std::uint32_t> sequentialIndices(
+            static_cast<std::size_t>(count));
+        for (GLsizei i = 0; i < count; ++i) {
+            sequentialIndices[static_cast<std::size_t>(i)] =
+                static_cast<std::uint32_t>(first) +
+                static_cast<std::uint32_t>(i);
+        }
+        const bool translated =
+            impl_->encodeLegacyClientArrayTranslatedProgramDraw(
+                mode, sequentialIndices.data(), count, GL_UNSIGNED_INT,
+                "drawArrays-legacy-client-generic-arrays",
+                /*instanceCount=*/1, /*baseInstance=*/0,
+                /*shaderBaseVertex=*/0,
+                /*feedEnabledGenericArrays=*/true);
+        appglTraceLegacyClientGenericArrayDraw(
+            "glDrawArrays", translated, "fixed-function");
+        if (translated) {
+            impl_->updatePrimitiveCountersForNonGsDraw(mode, count, 1);
+            return true;
+        }
+        if (encodeLegacyClientArrayDraw(mode, first, count, nullptr, 0,
+                                        /*indicesAlreadyResolved=*/false,
+                                        "glDrawArrays")) {
+            return true;
+        }
+    }
     if (program != nullptr &&
         !program->vertexSpirv.empty() &&
         !program->geometryEmulated &&
