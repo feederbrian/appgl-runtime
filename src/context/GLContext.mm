@@ -11735,6 +11735,67 @@ struct GLContext::Impl {
         }
     }
 
+    // A fixed-function draw (the immediate encoder) renders the colour
+    // attachments of a framebuffer object in the render target's row order,
+    // as glClear and a program's draw do, and those mark the levels they
+    // write. Under the LOWER_LEFT clip origin that order runs from the top,
+    // so the level of each texture attachment the draw writes is marked as
+    // framebuffer-written (its texel row y kept in row height - 1 - y), the
+    // mark ReadPixels, GetTexImage, the copies and the samplers read, as
+    // clearColorAttachment sets it. slotCount is the number of leading draw
+    // buffers the encoder writes: draw buffer 0, and 1 when its target is
+    // set (the encoder's second colour target); an integer target is not
+    // written.
+    void markImmediateDrawColorRows(std::size_t slotCount) const {
+        if (state == nullptr || objects == nullptr) return;
+        if (state->clipOrigin() == GL_UPPER_LEFT) return;
+        const GLuint drawFboName = state->boundDrawFramebuffer();
+        if (drawFboName == 0) return;
+        const GLFramebufferObject* fbo =
+            objects->framebuffers().get(drawFboName);
+        if (fbo == nullptr) return;
+        static const bool traceRows =
+            std::getenv("APPGL_TRACE_IMMEDIATE_ROWS") != nullptr;
+        const std::size_t slots =
+            std::min<std::size_t>(fbo->drawBuffers.size(), slotCount);
+        for (std::size_t slot = 0; slot < slots; ++slot) {
+            const GLenum buffer = fbo->drawBuffers[slot];
+            if (buffer == GL_NONE) continue;
+            const GLFramebufferAttachment* attachment =
+                framebufferAttachment(*fbo, buffer);
+            if (attachment == nullptr ||
+                attachment->kind != GLFramebufferAttachment::Kind::Texture ||
+                attachment->object == 0) {
+                continue;
+            }
+            // The fixed-function colour is a floating-point value: the
+            // encoder does not leave it in an integer target.
+            if (isIntegerInternalFormat(
+                    framebufferAttachmentImageFormat(*attachment))) {
+                continue;
+            }
+            const ResolvedTextureAttachment resolved =
+                resolveTextureAttachmentStorage(*attachment);
+            GLTextureObject* texture = resolved.storageTexture;
+            if (!resolved.valid || texture == nullptr) continue;
+            if (traceRows) {
+                const auto image = texture->levels.find(resolved.level);
+                const bool wasMarked =
+                    image != texture->levels.end() &&
+                    image->second.framebufferYFlipped &&
+                    texture->wasFramebufferRenderedTo;
+                std::fprintf(stderr,
+                    "[APPGL_IMMEDIATE_ROWS] draw buffer %zu texture %u level %d %s\n",
+                    slot, static_cast<unsigned>(attachment->object),
+                    static_cast<int>(resolved.level),
+                    wasMarked ? "already marked" : "marked");
+                std::fflush(stderr);
+            }
+            setTextureLevelFramebufferYFlipped(*texture, resolved.level, true);
+            texture->wasFramebufferRenderedTo = true;
+        }
+    }
+
     void markBoundDrawFramebufferWritesForMetalDraw(
         const MetalDrawInfo& info,
         std::uint32_t extraBits = 0) const {
