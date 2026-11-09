@@ -67,12 +67,26 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
             vertexArray.size < 2 || vertexArray.size > 4) {
             return false;
         }
+        // An input whose generic array is enabled reads that array at any
+        // location (GL 4.6 compatibility profile, section 10.4): the route
+        // copies the generic arrays the program reads beside the
+        // fixed-function record, as for the instanced element draws. The
+        // encoder refuses a draw whose array it cannot copy, and the draw
+        // then keeps the route it had; so does a draw past the first of a
+        // multi-draw whose program reads gl_DrawID.
+        const GLVertexArrayObject* currentVao =
+            impl_->currentVertexArrayOrDefault();
         bool hasPositionInput = false;
         for (const auto& input :
              currentProgramForLegacyTf->vertexReflection.vertexInputs) {
             const GLuint location = input.location;
             const GLuint sourceLocation = input.sourceLocation;
+            const bool readsGenericArray =
+                currentVao != nullptr &&
+                sourceLocation < currentVao->attributes.size() &&
+                currentVao->attributes[sourceLocation].enabled;
             const bool supportedLocation =
+                readsGenericArray ||
                 location == 0 || location == 1 || location == 3 ||
                 location == 4 || location == 8 ||
                 sourceLocation == 0 || sourceLocation == 1 ||
@@ -87,16 +101,11 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
         if (!hasPositionInput) {
             return false;
         }
-        const GLVertexArrayObject* currentVao =
-            impl_->currentVertexArrayOrDefault();
-        if (currentVao != nullptr) {
-            for (const auto& input :
-                 currentProgramForLegacyTf->vertexReflection.vertexInputs) {
-                if (input.sourceLocation < currentVao->attributes.size() &&
-                    currentVao->attributes[input.sourceLocation].enabled) {
-                    return false;
-                }
-            }
+        if (drawID != 0 &&
+            currentProgramForLegacyTf->shaderDrawIDUniformLocation >= 0 &&
+            appglProgramReadsEnabledGenericArray(
+                *currentProgramForLegacyTf, currentVao)) {
+            return false;
         }
         const auto& raster = impl_->state->rasterState();
         return raster.polygonModeFront == GL_FILL &&
@@ -437,12 +446,23 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
         }
     }
     if (routeLegacyClientArrayThroughTranslatedProgram) {
-        if (impl_->encodeLegacyClientArrayTranslatedProgramDraw(
+        const bool translated =
+            impl_->encodeLegacyClientArrayTranslatedProgramDraw(
                 drawElementsMode,
                 drawElementsIndexPtr,
                 drawElementsCount,
                 drawElementsIndexType,
-                "drawElements-legacy-logical-vertex-id")) {
+                "drawElements-legacy-logical-vertex-id",
+                /*instanceCount=*/1, /*baseInstance=*/0,
+                /*shaderBaseVertex=*/0,
+                /*feedEnabledGenericArrays=*/true);
+        if (appglProgramReadsEnabledGenericArray(
+                *currentProgramForLegacyTf,
+                impl_->currentVertexArrayOrDefault())) {
+            appglTraceLegacyClientGenericArrayDraw(
+                "glDrawElements", translated, "fixed-function");
+        }
+        if (translated) {
             return true;
         }
         if (encodeLegacyClientArrayDraw(

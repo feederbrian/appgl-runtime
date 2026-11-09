@@ -61173,6 +61173,25 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
         feedEnabledGenericArrays);
 }
 
+// Whether an input of the program's vertex stage reads a generic array that
+// is enabled in the vertex array object: a drawing command transfers the
+// elements of every enabled array the vertex shader reads (GL 4.6
+// compatibility profile, section 10.4).
+static bool appglProgramReadsEnabledGenericArray(
+    const GLProgramObject& program, const GLVertexArrayObject* vao)
+{
+    if (vao == nullptr) {
+        return false;
+    }
+    for (const auto& input : program.vertexReflection.vertexInputs) {
+        if (input.sourceLocation < vao->attributes.size() &&
+            vao->attributes[input.sourceLocation].enabled) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
                                            GLuint programName,
                                            const appgl::EmulatedDraw& ed,
