@@ -50120,7 +50120,8 @@ bool statementContainsIdentifier(const std::vector<GlslToken>& tokens,
 
 bool resolvedVertexInputDeclarationName(
     const std::vector<GlslToken>& tokens,
-    std::string& nameOut) {
+    std::string& nameOut,
+    std::size_t* storageTokenOut = nullptr) {
     std::size_t pos = 0;
     while (pos < tokens.size() &&
            tokens[pos].ident &&
@@ -50132,6 +50133,9 @@ bool resolvedVertexInputDeclarationName(
          tokens[pos].text != "attribute" &&
          tokens[pos].text != "VERTEX_INPUT")) {
         return false;
+    }
+    if (storageTokenOut != nullptr) {
+        *storageTokenOut = pos;
     }
     ++pos;
     while (pos < tokens.size() &&
@@ -50182,6 +50186,7 @@ struct VertexAttribInjectionTrace {
     std::size_t locationMapCount = 0;
     std::size_t matchedDeclarationCount = 0;
     std::size_t injectedCount = 0;
+    std::size_t keywordRewriteCount = 0;
     std::vector<std::string> matchedNames;
     std::vector<std::string> injectedNames;
 };
@@ -50201,6 +50206,7 @@ std::string injectResolvedVertexAttribLocationsForSpirv(
 
     struct Injection {
         std::size_t pos = 0;
+        std::size_t erase = 0;  // characters of the source the text replaces
         std::string text;
     };
 
@@ -50255,24 +50261,48 @@ std::string injectResolvedVertexAttribLocationsForSpirv(
         const std::vector<GlslToken> tokens =
             collectGlslStatementTokens(source, effectiveBegin, pos);
         std::string name;
+        std::size_t storageToken = 0;
         if (!tokens.empty() &&
             !statementContainsPunctuation(tokens, "{") &&
             !statementContainsPunctuation(tokens, "}") &&
             !statementContainsIdentifier(tokens, "layout") &&
-            resolvedVertexInputDeclarationName(tokens, name)) {
+            resolvedVertexInputDeclarationName(tokens, name, &storageToken)) {
             if (trace != nullptr) {
                 ++trace->matchedDeclarationCount;
                 trace->matchedNames.push_back(name);
             }
             const auto locationIt = locationsByName.find(name);
             if (locationIt != locationsByName.end()) {
-                injections.push_back({
-                    effectiveBegin,
-                    "layout(location = " +
-                        std::to_string(locationIt->second) + ") "
-                });
+                // A layout qualifier is written with an interface qualifier
+                // (GLSL 1.50 section 4.3.8: "layout-qualifier
+                // interface-qualifier declaration", the interface qualifiers
+                // being in, out and uniform), and
+                // GL_ARB_explicit_attrib_location gives the location
+                // qualifier to vertex shader inputs declared with in. A
+                // declaration made with the deprecated attribute keyword
+                // takes none, so the location is written with in in the
+                // keyword's place; so is a declaration made with the
+                // VERTEX_INPUT macro some shaders define as either keyword.
+                // The source here is GLSL 1.30 or later (a desktop source
+                // below 1.40 is rewritten to 3.30 first), where in declares
+                // the same vertex shader input.
+                const GlslToken& storage = tokens[storageToken];
+                const bool keywordInPlace = storage.text == "in";
+                std::string text = "layout(location = " +
+                    std::to_string(locationIt->second) + ") ";
+                std::size_t erase = 0;
+                if (!keywordInPlace) {
+                    text += source.substr(effectiveBegin,
+                                          storage.pos - effectiveBegin);
+                    text += "in";
+                    erase = storage.pos + storage.text.size() - effectiveBegin;
+                }
+                injections.push_back({effectiveBegin, erase, std::move(text)});
                 if (trace != nullptr) {
                     ++trace->injectedCount;
+                    if (!keywordInPlace) {
+                        ++trace->keywordRewriteCount;
+                    }
                     trace->injectedNames.push_back(
                         name + "@" + std::to_string(locationIt->second));
                 }
@@ -50286,7 +50316,7 @@ std::string injectResolvedVertexAttribLocationsForSpirv(
                   return a.pos > b.pos;
               });
     for (const auto& injection : injections) {
-        source.insert(injection.pos, injection.text);
+        source.replace(injection.pos, injection.erase, injection.text);
     }
     if (!injections.empty() &&
         source.find("GL_ARB_explicit_attrib_location") == std::string::npos) {

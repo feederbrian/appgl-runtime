@@ -11225,13 +11225,15 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 linkFragmentHash.c_str());
             std::fprintf(stderr,
                 "[APPGL_ATTRIB] program=%u inject-result resolved=%zu "
-                "explicit=%zu map=%zu matched=%zu injected=%zu\n",
+                "explicit=%zu map=%zu matched=%zu injected=%zu "
+                "attribute-keywords=%zu\n",
                 static_cast<unsigned>(program),
                 attribInjectionTrace.resolvedCount,
                 attribInjectionTrace.explicitCount,
                 attribInjectionTrace.locationMapCount,
                 attribInjectionTrace.matchedDeclarationCount,
-                attribInjectionTrace.injectedCount);
+                attribInjectionTrace.injectedCount,
+                attribInjectionTrace.keywordRewriteCount);
             for (const auto& name : attribInjectionTrace.matchedNames) {
                 std::fprintf(stderr,
                     "[APPGL_ATTRIB]   matched-decl name=%s\n",
