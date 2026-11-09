@@ -2367,12 +2367,44 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
                 }
                 return sawPatchVertices;
             }();
+        // A member of a shader storage block other than the last is sized
+        // before it is indexed with an expression that is not a constant
+        // (GLSL 4.60 section 4.1.9); no other shader of the program can size
+        // it, since a block is not redeclared. A shader that indexes such a
+        // member before it is sized is refused when the program is linked:
+        // the front end raises the refusal per shader with its own message,
+        // and the link compiles the stage again and refuses there (or its
+        // rule for an unsized member that nothing sizes does first). It
+        // defers only when every error the front end raised is that one.
+        const bool onlyStorageMemberIndexErrors = [&]() {
+            const std::string& log = object->compileLog;
+            bool sawMemberIndex = false;
+            for (size_t pos = 0; pos < log.size();) {
+                size_t end = log.find('\n', pos);
+                if (end == std::string::npos) end = log.size();
+                const std::string line = log.substr(pos, end - pos);
+                pos = end + 1;
+                if (line.find("ERROR") == std::string::npos) continue;
+                if (line.find("compilation errors") != std::string::npos ||
+                    line.find("compilation terminated") != std::string::npos) {
+                    continue;
+                }
+                if (line.find("a shader storage block member other than the "
+                              "last is indexed with a variable before it is "
+                              "sized") == std::string::npos) {
+                    return false;
+                }
+                sawMemberIndex = true;
+            }
+            return sawMemberIndex;
+        }();
         const bool sameStageLinkOnlyDiagnostic =
             object->compileLog.find("Missing entry point") != std::string::npos ||
             object->compileLog.find("Each stage requires one entry point") != std::string::npos ||
             object->compileLog.find("No function definition") != std::string::npos ||
             onlyLinkTimeLocationErrors ||
-            onlyProgramPatchVerticesError;
+            onlyProgramPatchVerticesError ||
+            onlyStorageMemberIndexErrors;
         const bool graphicSameStageLinkOnlyFailure =
             sameStageLinkOnlyDiagnostic &&
             (object->stage == GL_VERTEX_SHADER ||
