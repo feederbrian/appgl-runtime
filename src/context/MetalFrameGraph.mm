@@ -5891,6 +5891,23 @@ findFragmentOutputLocation(const TranslatedDrawInfo& info,
     return nullptr;
 }
 
+// The fragment output bound to colour number 0 with blend index 1, by a
+// layout qualifier or by glBindFragDataLocationIndexed: the second colour
+// input of blending for draw buffer 0 (GL 4.6 core section 17.3.6.4).
+static const TranslatedDrawInfo::FragmentOutputLocation*
+findSecondSourceOutputLocation(const TranslatedDrawInfo& info) {
+    for (std::uint32_t i = 0;
+         i < info.fragmentOutputLocationCount &&
+         i < info.fragmentOutputLocations.size();
+         ++i) {
+        const auto& entry = info.fragmentOutputLocations[i];
+        if (entry.location == 0 && entry.locationIndex == 1) {
+            return &entry;
+        }
+    }
+    return nullptr;
+}
+
 static bool parseMslColorOutputField(const std::string& text,
                                      std::size_t cursor,
                                      std::size_t semi,
@@ -6233,6 +6250,94 @@ static bool wrapMslOutputAssignments(std::string& msl,
     return changed;
 }
 
+// Dual-source blending: the second colour input of draw buffer 0 is a
+// fragment output of its own, written to no draw buffer (GL 4.6 core
+// section 17.3.6.4). The backend gives an output whose blend index came
+// from glBindFragDataLocationIndexed a colour location of its own, like any
+// output without a layout qualifier; its field takes Metal's attribute for
+// the second source of colour attachment 0, [[color(0), index(1)]], as the
+// layout-qualified form already has. Nothing changes when draw buffer 0 is
+// not a colour target that blends (section 17.3.6: blending does not apply
+// to an integer colour buffer), when no other field writes [[color(0)]],
+// or when the field already carries the attribute. Returns whether the
+// text changed.
+static bool placeSecondSourceColorOutput(
+    std::string& msl,
+    const TranslatedDrawInfo::FragmentOutputLocation& secondSource,
+    const std::array<MTLPixelFormat, 8>& colorFormats) {
+    if (colorFormats[0] == MTLPixelFormatInvalid ||
+        isIntegerColorFormat(colorFormats[0])) {
+        return false;
+    }
+    const std::size_t structPos = msl.find("struct main0_out");
+    if (structPos == std::string::npos) {
+        return false;
+    }
+    const std::size_t bodyBegin = msl.find('{', structPos);
+    if (bodyBegin == std::string::npos) {
+        return false;
+    }
+    const std::size_t bodyEnd = msl.find("};", bodyBegin);
+    if (bodyEnd == std::string::npos) {
+        return false;
+    }
+    const std::string baseName = stripBracketZeroSuffix(secondSource.name);
+    static const std::string kSecondSourceAttribute = "[[color(0), index(1)]]";
+    static const std::string kFirstColourAttribute = "[[color(0)]]";
+    std::size_t attributeBegin = std::string::npos;
+    std::size_t attributeEnd = std::string::npos;
+    bool otherFieldWritesColourZero = false;
+    std::size_t cursor = bodyBegin + 1;
+    while (cursor < bodyEnd) {
+        const std::size_t semi = msl.find(';', cursor);
+        if (semi == std::string::npos || semi > bodyEnd) {
+            break;
+        }
+        std::string fieldType;
+        std::size_t typeBegin = 0;
+        std::size_t typeEnd = 0;
+        std::string fieldName;
+        std::size_t locBegin = 0;
+        std::size_t locEnd = 0;
+        std::uint32_t loc = 0;
+        if (parseMslColorOutputField(msl, cursor, semi,
+                                     fieldType, typeBegin, typeEnd,
+                                     fieldName, locBegin, locEnd, loc)) {
+            const std::size_t begin = locBegin - std::strlen("[[color(");
+            const std::size_t close = msl.find("]]", locEnd);
+            if (close != std::string::npos && close < semi) {
+                const std::size_t end = close + 2;
+                if (fieldName == secondSource.name || fieldName == baseName) {
+                    if (attributeBegin == std::string::npos) {
+                        attributeBegin = begin;
+                        attributeEnd = end;
+                    }
+                } else if (msl.compare(begin, end - begin,
+                                       kFirstColourAttribute) == 0) {
+                    otherFieldWritesColourZero = true;
+                }
+            }
+        }
+        cursor = semi + 1;
+    }
+    if (attributeBegin == std::string::npos || !otherFieldWritesColourZero ||
+        msl.compare(attributeBegin, attributeEnd - attributeBegin,
+                    kSecondSourceAttribute) == 0) {
+        return false;
+    }
+    msl.replace(attributeBegin, attributeEnd - attributeBegin,
+                kSecondSourceAttribute);
+    static const bool trace =
+        std::getenv("APPGL_TRACE_DUAL_SOURCE") != nullptr;
+    if (trace) {
+        std::fprintf(stderr,
+            "[APPGL_DUAL_SOURCE] output %s takes [[color(0), index(1)]]\n",
+            secondSource.name.c_str());
+        std::fflush(stderr);
+    }
+    return true;
+}
+
 static bool rewriteFragmentMSLForColorOutputABI(
     std::string& msl,
     const TranslatedDrawInfo& info,
@@ -6352,6 +6457,13 @@ static bool rewriteFragmentMSLForColorOutputABI(
         }
 
         cursor = semi + 1;
+    }
+
+    // The output with blend index 1 of colour number 0 is placed after the
+    // moves above, which may have given another output colour number 0.
+    if (const auto* secondSource = findSecondSourceOutputLocation(info)) {
+        changed |= placeSecondSourceColorOutput(msl, *secondSource,
+                                                colorFormats);
     }
 
     for (const auto& cast : outputCasts) {
@@ -10442,12 +10554,18 @@ struct MetalFrameGraph::Impl {
             }
         }
 
+        // A fragment function that writes the second colour input of draw
+        // buffer 0 (blend index 1) takes the alpha force too: Metal's
+        // alpha-to-one flag leaves that output's alpha as the function wrote
+        // it, as it leaves the other outputs' but the first.
         std::string alphaToOneAuxFragmentMSL;
+        const bool alphaToOneSecondSource =
+            findSecondSourceOutputLocation(info) != nullptr;
         if (hasFragmentStage &&
             info.blend.alphaToOne &&
             info.multisampleRasterizationEnabled &&
             !info.rasterizerDiscard &&
-            hasAdditionalColorTargets(info)) {
+            (hasAdditionalColorTargets(info) || alphaToOneSecondSource)) {
             id<MTLTexture> a2oSampleSource =
                 info.fboColorTexture != nullptr
                     ? (__bridge id<MTLTexture>)info.fboColorTexture

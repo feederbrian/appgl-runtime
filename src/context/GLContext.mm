@@ -3283,34 +3283,46 @@ static void refreshProgramMslArgumentBufferMetadata(GLProgramObject& program) {
 
 // GL 4.6 core section 15.2.3: each active user-defined fragment output is
 // written to the fragment colour it was bound to at link -- by a layout
-// qualifier, by glBindFragDataLocation or by the linker -- and section 17.4.1
-// sends that colour to the draw buffer of the same number. The frame graph
-// moves each colour output of the Metal fragment function to the location the
-// program's output table lists for its name; an output with a second blend
-// index, or past the eighth colour, is left where it is.
+// qualifier, by glBindFragDataLocation or glBindFragDataLocationIndexed, or
+// by the linker -- and section 17.4.1 sends that colour to the draw buffer
+// of the same number. The frame graph moves each colour output of the Metal
+// fragment function to the location the program's output table lists for
+// its name. The output bound to colour number 0 with blend index 1 is the
+// second colour input of blending for draw buffer 0 (section 17.3.6.4); it
+// is listed after the index 0 outputs, so it never takes the place of one.
+// Colour number 0 is the only one with a second input here:
+// MAX_DUAL_SOURCE_DRAW_BUFFERS is 1. An output past the eighth colour is
+// left where it is.
 static void assignTranslatedDrawFragmentOutputLocations(
     TranslatedDrawInfo& tdi,
     const std::vector<GLProgramResourceEntry>& fragmentOutputs) {
     tdi.fragmentOutputLocationCount = 0;
-    for (const auto& output : fragmentOutputs) {
-        if ((output.referencedBy & 0x02u) == 0) {
-            continue;
+    for (const bool secondSourcePass : {false, true}) {
+        for (const auto& output : fragmentOutputs) {
+            if ((output.referencedBy & 0x02u) == 0) {
+                continue;
+            }
+            if (output.location < 0 || output.location >= 8) {
+                continue;
+            }
+            if (secondSourcePass) {
+                if (output.locationIndex != 1 || output.location != 0) {
+                    continue;
+                }
+            } else if (output.locationIndex > 0) {
+                continue;
+            }
+            if (tdi.fragmentOutputLocationCount >=
+                tdi.fragmentOutputLocations.size()) {
+                return;
+            }
+            auto& entry =
+                tdi.fragmentOutputLocations[tdi.fragmentOutputLocationCount++];
+            entry.name = output.name;
+            entry.type = output.type;
+            entry.location = output.location;
+            entry.locationIndex = output.locationIndex;
         }
-        if (output.location < 0 || output.location >= 8) {
-            continue;
-        }
-        if (output.locationIndex > 0) {
-            continue;
-        }
-        if (tdi.fragmentOutputLocationCount >= tdi.fragmentOutputLocations.size()) {
-            break;
-        }
-        auto& entry =
-            tdi.fragmentOutputLocations[tdi.fragmentOutputLocationCount++];
-        entry.name = output.name;
-        entry.type = output.type;
-        entry.location = output.location;
-        entry.locationIndex = output.locationIndex;
     }
 }
 
