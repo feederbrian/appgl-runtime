@@ -23,6 +23,10 @@ namespace {
 // will allocate.
 constexpr NSUInteger kMetalMaxTextureArrayLength = 2048;
 
+// The widest two-dimensional texture the runtime creates when the
+// capabilities do not answer: GL_MAX_TEXTURE_SIZE's floor.
+constexpr GLint kFallbackMaxTextureWidth = 8192;
+
 struct SidecarState {
     MultisampleStorageImageSidecarInfo info;
     // Views of the slices of one layer's samples, by layer (retained).
@@ -164,6 +168,7 @@ struct SidecarRequest {
     NSUInteger layers = 0;
     NSUInteger samples = 0;
     NSUInteger arrayLength = 0;
+    NSUInteger columns = 1;
 };
 
 bool requestForTexture(ExtensionContext& ctx,
@@ -218,16 +223,33 @@ bool requestForTexture(ExtensionContext& ctx,
         return false;
     }
     request.arrayLength = request.layers * request.samples;
-    // Refuse, never clamp. A 2048-layer multisample array at 4 samples asks
-    // for 8192 slices and newTextureWithDescriptor aborts the process inside
-    // validateWithDevice. Capping arrayLength while `layers` stays 2048 would
-    // leave every slice above 2047 addressing outside the texture
-    // (multisampleStorageImageSidecarSlice computes layer * samples + sample):
-    // a loud abort traded for a silent wrong read. Without a sidecar the
-    // callers skip the image binding, the documented "sidecar unavailable"
-    // route they already take for an unsupported device.
+    request.columns = 1;
+    // A slice per layer and sample can ask for more slices than a Metal
+    // array texture holds: a 2048-layer multisample array at 4 samples asks
+    // for 8192, and newTextureWithDescriptor aborts the process inside
+    // validateWithDevice for such a descriptor. Capping arrayLength while
+    // `layers` stays 2048 would leave every slice above 2047 addressing
+    // outside the texture: a loud abort traded for a silent wrong read.
+    // Such a texture keeps a slice per layer instead, the samples of each
+    // texel in consecutive columns (x * samples + sample), when that width
+    // fits the widest texture the runtime creates; every access reads the
+    // column count the binders publish beside the sample count. Otherwise
+    // refuse, never clamp: without a sidecar the callers skip the image
+    // binding, the documented "sidecar unavailable" route they already
+    // take for an unsupported device.
     if (request.arrayLength > kMetalMaxTextureArrayLength) {
-        return false;
+        GLint maxWidth = kFallbackMaxTextureWidth;
+        if (!ctx.capabilities().queryInteger(GL_MAX_TEXTURE_SIZE, &maxWidth) ||
+            maxWidth <= 0) {
+            maxWidth = kFallbackMaxTextureWidth;
+        }
+        if (request.layers > kMetalMaxTextureArrayLength ||
+            request.width > static_cast<NSUInteger>(maxWidth) / request.samples) {
+            return false;
+        }
+        request.columns = request.samples;
+        request.width *= request.samples;
+        request.arrayLength = request.layers;
     }
     return request.arrayLength > 0;
 }
@@ -243,6 +265,7 @@ bool matchesRequest(const MultisampleStorageImageSidecarInfo& info,
            info.layers == static_cast<GLsizei>(request.layers) &&
            info.samples == static_cast<GLsizei>(request.samples) &&
            info.arrayLength == static_cast<GLsizei>(request.arrayLength) &&
+           info.columns == static_cast<GLsizei>(request.columns) &&
            info.metalTexture != nullptr;
 }
 
@@ -258,6 +281,7 @@ MultisampleStorageImageSidecarInfo makeInfo(void* retainedTexture,
     info.layers = static_cast<GLsizei>(request.layers);
     info.samples = static_cast<GLsizei>(request.samples);
     info.arrayLength = static_cast<GLsizei>(request.arrayLength);
+    info.columns = static_cast<GLsizei>(request.columns);
     return info;
 }
 
@@ -401,6 +425,12 @@ void* multisampleStorageImageSidecarLayerView(ExtensionContext& ctx,
     SidecarState& state = sidecarIt->second;
     const MultisampleStorageImageSidecarInfo& info = state.info;
     if (layer < 0 || layer >= info.layers || info.samples <= 0) {
+        return nullptr;
+    }
+    // A layer whose samples sit side by side in one slice has no view that
+    // presents them as slices: the binding is skipped, as it was before
+    // such a texture had a companion.
+    if (info.columns > 1) {
         return nullptr;
     }
     auto viewIt = state.layerViews.find(layer);

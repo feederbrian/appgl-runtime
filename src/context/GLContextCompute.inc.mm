@@ -790,8 +790,11 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
                 }
                 hasMSImageSampleCounts = true;
                 msImageSampleCounts[slot] = 0u;
+                // The sampled read addresses a companion by slice: one laid
+                // out by columns is not taken (as before it had one).
                 if (extensions::sparse_texture::getMultisampleStorageImageSidecar(
-                        extensionContext, *texObj, sidecarInfo)) {
+                        extensionContext, *texObj, sidecarInfo) &&
+                    sidecarInfo.columns <= 1) {
                     ComputeDispatchInfo::TextureBinding sidecarBinding;
                     sidecarBinding.metalTexture = sidecarInfo.metalTexture;
                     sidecarBinding.metalSamplerState = nullptr;
@@ -917,6 +920,26 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
                         extensionContext, *texObj, &sidecarInfo)) {
                     continue;
                 }
+                // A companion laid out by columns (above 2048 slices) is
+                // addressed by column only in the runtime's text (the size
+                // query). A kernel that loads, stores or makes an atomic
+                // operation on the image addresses it by slice in the
+                // cross-compiler's text, which marks the access with the
+                // image's slot: such a kernel is refused the binding, as it
+                // was before such a texture had a companion.
+                if (sidecarInfo.columns > 1 &&
+                    programObject->computeMSL.find(
+                        "APPGL_MS_STORAGE_SPARSE_RESIDENCY_SLOT_" +
+                        std::to_string(img.metalBinding) + "_") !=
+                        std::string::npos) {
+                    if (std::getenv("APPGL_TRACE_IMG_BIND") != nullptr) {
+                        std::fprintf(stderr,
+                            "[IMG-BIND] compute tex=%u slot=%u columns=%d "
+                            "SKIP=ms_storage_columns_kernel_slices\n",
+                            ib.texture, img.metalBinding, sidecarInfo.columns);
+                    }
+                    continue;
+                }
                 tb.metalTexture = sidecarInfo.metalTexture;
                 // A layer of a multisample array texture bound without
                 // layering is a two-dimensional multisample image (8.26):
@@ -937,6 +960,25 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
                 }
                 msImageSampleCounts[slot] =
                     static_cast<std::uint32_t>(std::max<GLsizei>(sidecarInfo.samples, 1));
+                {
+                    // The column count, kMultisampleStorageImageColumnsOffset
+                    // entries after the sample count.
+                    const std::size_t columnsAt = static_cast<std::size_t>(slot) +
+                        kMultisampleStorageImageColumnsOffset;
+                    if (columnsAt >= msImageSampleCounts.size()) {
+                        msImageSampleCounts.resize(columnsAt + 1u, 1u);
+                    }
+                    msImageSampleCounts[columnsAt] = static_cast<std::uint32_t>(
+                        std::max<GLsizei>(sidecarInfo.columns, 1));
+                    if (sidecarInfo.columns > 1 &&
+                        std::getenv("APPGL_TRACE_IMG_BIND") != nullptr) {
+                        std::fprintf(stderr,
+                            "[IMG-BIND] compute tex=%u slot=%u MS-SIDECAR "
+                            "samples=%d columns=%d\n",
+                            ib.texture, slot, sidecarInfo.samples,
+                            sidecarInfo.columns);
+                    }
+                }
                 hasMSImageSampleCounts = true;
                 if (usesMSStorageSparseResidency && texObj->metalTexture != nullptr) {
                     ComputeDispatchInfo::TextureBinding sparseResidencyBinding;
@@ -1555,8 +1597,11 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
                 }
                 hasMSImageSampleCountsIndirect = true;
                 msImageSampleCountsIndirect[slot] = 0u;
+                // The sampled read addresses a companion by slice: one laid
+                // out by columns is not taken (as before it had one).
                 if (extensions::sparse_texture::getMultisampleStorageImageSidecar(
-                        extensionContext, *texObj, sidecarInfo)) {
+                        extensionContext, *texObj, sidecarInfo) &&
+                    sidecarInfo.columns <= 1) {
                     ComputeDispatchInfo::TextureBinding sidecarBinding;
                     sidecarBinding.metalTexture = sidecarInfo.metalTexture;
                     sidecarBinding.metalSamplerState = nullptr;
@@ -1658,6 +1703,26 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
                         extensionContext, *texObj, &sidecarInfo)) {
                     continue;
                 }
+                // A companion laid out by columns (above 2048 slices) is
+                // addressed by column only in the runtime's text (the size
+                // query). A kernel that loads, stores or makes an atomic
+                // operation on the image addresses it by slice in the
+                // cross-compiler's text, which marks the access with the
+                // image's slot: such a kernel is refused the binding, as it
+                // was before such a texture had a companion.
+                if (sidecarInfo.columns > 1 &&
+                    programObject->computeMSL.find(
+                        "APPGL_MS_STORAGE_SPARSE_RESIDENCY_SLOT_" +
+                        std::to_string(img.metalBinding) + "_") !=
+                        std::string::npos) {
+                    if (std::getenv("APPGL_TRACE_IMG_BIND") != nullptr) {
+                        std::fprintf(stderr,
+                            "[IMG-BIND] compute tex=%u slot=%u columns=%d "
+                            "SKIP=ms_storage_columns_kernel_slices\n",
+                            ib.texture, img.metalBinding, sidecarInfo.columns);
+                    }
+                    continue;
+                }
                 tb.metalTexture = sidecarInfo.metalTexture;
                 // A layer of a multisample array texture bound without
                 // layering is a two-dimensional multisample image (8.26):
@@ -1679,6 +1744,25 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
                 }
                 msImageSampleCountsIndirect[slot] =
                     static_cast<std::uint32_t>(std::max<GLsizei>(sidecarInfo.samples, 1));
+                {
+                    // The column count, kMultisampleStorageImageColumnsOffset
+                    // entries after the sample count.
+                    const std::size_t columnsAt = static_cast<std::size_t>(slot) +
+                        kMultisampleStorageImageColumnsOffset;
+                    if (columnsAt >= msImageSampleCountsIndirect.size()) {
+                        msImageSampleCountsIndirect.resize(columnsAt + 1u, 1u);
+                    }
+                    msImageSampleCountsIndirect[columnsAt] = static_cast<std::uint32_t>(
+                        std::max<GLsizei>(sidecarInfo.columns, 1));
+                    if (sidecarInfo.columns > 1 &&
+                        std::getenv("APPGL_TRACE_IMG_BIND") != nullptr) {
+                        std::fprintf(stderr,
+                            "[IMG-BIND] compute tex=%u slot=%u MS-SIDECAR "
+                            "samples=%d columns=%d\n",
+                            ib.texture, slot, sidecarInfo.samples,
+                            sidecarInfo.columns);
+                    }
+                }
                 hasMSImageSampleCountsIndirect = true;
                 if (usesMSStorageSparseResidencyIndirect && texObj->metalTexture != nullptr) {
                     ComputeDispatchInfo::TextureBinding sparseResidencyBinding;

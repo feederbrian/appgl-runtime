@@ -6030,6 +6030,11 @@ inline bool lookupIndexedBufferPname(GLenum pname, IndexedBufferPname& out) {
 
 constexpr std::uint32_t kMultisampleSampledSidecarTextureSlotOffset = 64u;
 constexpr std::uint32_t kMultisampleStorageSparseResidencyTextureSlotOffset = 96u;
+// The per-slot sample counts of the multisample storage images carry each
+// companion's column count (MultisampleStorageImageSidecarInfo::columns)
+// this many entries after its sample count (ShaderTranslator.cpp reads it
+// there). An entry never written reads 0 or 1: one column.
+constexpr std::uint32_t kMultisampleStorageImageColumnsOffset = 64u;
 constexpr GLsizeiptr kSparseBufferPageSizeARB = 65536;
 
 static void fillBufferClearPattern(std::uint8_t* dst, std::size_t bytes,
@@ -22591,8 +22596,12 @@ struct GLContext::Impl {
                     if (owner != nullptr) {
                         ExtensionContext extensionContext(*owner);
                         extensions::sparse_texture::MultisampleStorageImageSidecarInfo sidecarInfo;
+                        // The sampled read addresses a companion by slice: one
+                        // laid out by columns is not taken (the fetch reads the
+                        // multisample texture, as before such a texture had one).
                         if (extensions::sparse_texture::getMultisampleStorageImageSidecar(
-                                extensionContext, *texObject, sidecarInfo)) {
+                                extensionContext, *texObject, sidecarInfo) &&
+                            sidecarInfo.columns <= 1) {
                             TranslatedDrawInfo::TextureBinding sidecarBinding;
                             sidecarBinding.textureName = texName;
                             sidecarBinding.metalSamplerState = nullptr;
@@ -25154,6 +25163,20 @@ struct GLContext::Impl {
             info.readImageTextureNames.size() + vertexImageCount + fragmentImageCount);
         info.writtenImageTextureNames.reserve(
             info.writtenImageTextureNames.size() + vertexImageCount + fragmentImageCount);
+        // A companion's column count, kMultisampleStorageImageColumnsOffset
+        // entries after its sample count; written with every count, so an
+        // entry an earlier draw left is never read for another texture.
+        auto setMultisampleStorageImageColumns =
+            [](std::vector<std::uint32_t>& counts, std::uint32_t slot,
+               GLsizei columns) {
+                const std::size_t at = static_cast<std::size_t>(slot) +
+                    kMultisampleStorageImageColumnsOffset;
+                if (at >= counts.size()) {
+                    counts.resize(at + 1u, 0u);
+                }
+                counts[at] = static_cast<std::uint32_t>(
+                    std::max<GLsizei>(columns, 1));
+            };
         auto ensureMultisampleStorageImageSampleCounts =
             [&](const std::string& stageMSL,
                 bool isFragmentStage) -> std::vector<std::uint32_t>* {
@@ -25342,12 +25365,19 @@ struct GLContext::Impl {
                                 optionalMSReadSidecarBinding.metalSlot =
                                     imageMetalSlot +
                                     kMultisampleSampledSidecarTextureSlotOffset;
+                                // No companion (or no view of the layer):
+                                // the sample count stays 0 and the load reads
+                                // the multisample texture itself.
                                 hasOptionalMSReadSidecarBinding =
-                                    sidecarInfo.metalTexture != nullptr;
-                                if (msImageSampleCounts != nullptr) {
+                                    optionalMSReadSidecarBinding.metalTexture != nullptr;
+                                if (msImageSampleCounts != nullptr &&
+                                    hasOptionalMSReadSidecarBinding) {
                                     (*msImageSampleCounts)[imageMetalSlot] =
                                         static_cast<std::uint32_t>(
                                             std::max<GLsizei>(sidecarInfo.samples, 1));
+                                    setMultisampleStorageImageColumns(
+                                        *msImageSampleCounts, imageMetalSlot,
+                                        sidecarInfo.columns);
                                 }
                                 if (trace) {
                                     std::fprintf(stderr,
@@ -25403,12 +25433,16 @@ struct GLContext::Impl {
                             (*msImageSampleCounts)[imageMetalSlot] =
                                 static_cast<std::uint32_t>(
                                     std::max<GLsizei>(sidecarInfo.samples, 1));
+                            setMultisampleStorageImageColumns(
+                                *msImageSampleCounts, imageMetalSlot,
+                                sidecarInfo.columns);
                         }
                         if (trace) {
                             std::fprintf(stderr,
-                                " MS-SIDECAR sidecar=%p samples=%d",
+                                " MS-SIDECAR sidecar=%p samples=%d columns=%d",
                                 sidecarInfo.metalTexture,
-                                sidecarInfo.samples);
+                                sidecarInfo.samples,
+                                sidecarInfo.columns);
                         }
                     } else {
                         // CKPT119: prefer level-restricted view when ib.level > 0

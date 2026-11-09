@@ -58,6 +58,10 @@ constexpr std::uint32_t kMaxMetalBufferSlot = 30u;
 constexpr std::uint32_t kMaxDirectMetalSamplerSlots = 16u;
 constexpr std::uint32_t kMultisampleSampledSidecarTextureSlotOffset = 64u;
 constexpr std::uint32_t kMultisampleStorageSparseResidencyTextureSlotOffset = 96u;
+// The column count of a multisample storage image's companion is published
+// this many entries after its sample count in appgl_ms_storage_image_samples
+// (GLContext.mm's binders write both).
+constexpr std::uint32_t kMultisampleStorageImageColumnsOffset = 64u;
 
 GLenum storageImageTargetForType(const spirv_cross::SPIRType& imageType) {
     if (imageType.basetype != spirv_cross::SPIRType::Image ||
@@ -6426,6 +6430,27 @@ collectTextureVariableSlotsForMetalSlots(
     return variableSlots;
 }
 
+// An arrayed multisample companion (MultisampleStorageImageEmulation.mm)
+// keeps a layer's samples in consecutive slices or, above the slices a
+// Metal array texture holds, in consecutive columns of one slice. With c
+// columns (1, or the sample count; max(c, 1) is passed in) sample s of
+// texel (x, y) of layer l is at (x * c + s % c, y) of slice
+// l * (samples / c) + s / c; one column is the slice addressing of before.
+std::string multisampleCompanionCoord(const std::string& coord,
+                                      const std::string& sample,
+                                      const std::string& columns) {
+    return "uint2(uint2(" + coord + ").x * " + columns + " + uint(" +
+        sample + ") % " + columns + ", uint2(" + coord + ").y)";
+}
+
+std::string multisampleCompanionSlice(const std::string& layer,
+                                      const std::string& sample,
+                                      const std::string& sampleCount,
+                                      const std::string& columns) {
+    return "(uint(" + layer + ") * (" + sampleCount + " / " + columns +
+        ") + uint(" + sample + ") / " + columns + ")";
+}
+
 bool rewriteMultisampleStorageImageWritesToSidecars(
     std::string& msl,
     const std::vector<std::uint32_t>& metalTextureSlots,
@@ -6740,7 +6765,8 @@ bool rewriteMultisampleStorageImageWritesToSidecars(
     auto nextCall = [&](const StorageMSVar& var, const std::string& method,
                         std::size_t from, std::size_t& callBegin,
                         std::size_t& open, std::string& object,
-                        std::string& countElement) -> bool {
+                        std::string& countElement,
+                        std::string& columnsElement) -> bool {
         if (var.elementArray) {
             const std::string element = var.name + "[";
             const std::string call = "." + method + "(";
@@ -6762,6 +6788,10 @@ bool rewriteMultisampleStorageImageWritesToSidecars(
                 object = msl.substr(at, bracketClose + 1u - at);
                 countElement = "appgl_ms_storage_image_samples[" +
                     std::to_string(var.metalSlot) + "u + uint(" + index + ")]";
+                columnsElement = "appgl_ms_storage_image_samples[" +
+                    std::to_string(var.metalSlot +
+                                   kMultisampleStorageImageColumnsOffset) +
+                    "u + uint(" + index + ")]";
                 return true;
             }
             return false;
@@ -6778,6 +6808,9 @@ bool rewriteMultisampleStorageImageWritesToSidecars(
             object = var.name;
             countElement = "appgl_ms_storage_image_samples[" +
                 std::to_string(var.metalSlot) + "]";
+            columnsElement = "appgl_ms_storage_image_samples[" +
+                std::to_string(var.metalSlot +
+                               kMultisampleStorageImageColumnsOffset) + "]";
             return true;
         }
         return false;
@@ -6785,14 +6818,16 @@ bool rewriteMultisampleStorageImageWritesToSidecars(
 
     for (const auto& var : variables) {
         std::string sampleCountElement;
+        std::string columnsElement;
         std::string object;
         std::unordered_map<std::string, std::uint32_t> implicitSampleByLayer;
         std::size_t pos = 0;
         std::size_t open = 0;
         while (nextCall(var, "write", pos, pos, open, object,
-                        sampleCountElement)) {
+                        sampleCountElement, columnsElement)) {
             const std::string sampleCount =
                 "max(" + sampleCountElement + ", 1u)";
+            const std::string columns = "max(" + columnsElement + ", 1u)";
             std::size_t close = std::string::npos;
             if (!findMatchingParen(msl, open, close)) {
                 break;
@@ -6823,12 +6858,14 @@ bool rewriteMultisampleStorageImageWritesToSidecars(
                 sample = std::to_string(ordinal) + "u";
             }
 
+            const std::string sidecarCoord = var.arrayed
+                ? multisampleCompanionCoord(coord, sample, columns)
+                : coord;
             const std::string sidecarSlice = var.arrayed
-                ? "(uint(" + layer + ") * " + sampleCount +
-                      " + uint(" + sample + "))"
+                ? multisampleCompanionSlice(layer, sample, sampleCount, columns)
                 : "(uint(" + sample + ") + (" + sampleCountElement + " * 0u))";
             const std::string replacement =
-                object + ".write(" + value + ", " + coord +
+                object + ".write(" + value + ", " + sidecarCoord +
                 ", " + sidecarSlice + ")";
             msl.replace(pos, close + 1u - pos, replacement);
             pos += replacement.size();
@@ -6842,7 +6879,7 @@ bool rewriteMultisampleStorageImageWritesToSidecars(
         // only loads the image is bound to the companion as well.
         pos = 0;
         while (nextCall(var, "read", pos, pos, open, object,
-                        sampleCountElement)) {
+                        sampleCountElement, columnsElement)) {
             std::size_t close = std::string::npos;
             if (!findMatchingParen(msl, open, close)) {
                 break;
@@ -6854,13 +6891,17 @@ bool rewriteMultisampleStorageImageWritesToSidecars(
                 pos = close + 1u;
                 continue;
             }
+            const std::string columns = "max(" + columnsElement + ", 1u)";
+            const std::string sidecarCoord = var.arrayed
+                ? multisampleCompanionCoord(args[0], args[2], columns)
+                : args[0];
             const std::string sidecarSlice = var.arrayed
-                ? "(uint(" + args[1] + ") * max(" + sampleCountElement +
-                      ", 1u) + uint(" + args[2] + "))"
+                ? multisampleCompanionSlice(args[1], args[2],
+                      "max(" + sampleCountElement + ", 1u)", columns)
                 : "(uint(" + args[1] + ") + (" + sampleCountElement +
                       " * 0u))";
             const std::string replacement =
-                object + ".read(" + args[0] + ", " + sidecarSlice + ")";
+                object + ".read(" + sidecarCoord + ", " + sidecarSlice + ")";
             msl.replace(pos, close + 1u - pos, replacement);
             pos += replacement.size();
             changed = true;
@@ -6980,6 +7021,10 @@ bool rewriteMultisampleStorageImageReadsFromSidecars(
         const std::string sidecarName =
             "appgl_ms_storage_read_sidecar_" +
             std::to_string(var.metalSlot);
+        const std::string columns =
+            "max(appgl_ms_storage_image_samples[" +
+            std::to_string(var.metalSlot +
+                           kMultisampleStorageImageColumnsOffset) + "], 1u)";
         const std::string needle = var.name + ".read(";
         std::size_t pos = 0;
         while ((pos = msl.find(needle, pos)) != std::string::npos) {
@@ -7004,13 +7049,15 @@ bool rewriteMultisampleStorageImageReadsFromSidecars(
 
             const std::string coord = args[0];
             const std::string sample = var.arrayed ? args[2] : args[1];
+            const std::string sidecarCoord = var.arrayed
+                ? multisampleCompanionCoord(coord, sample, columns)
+                : coord;
             const std::string sidecarSlice = var.arrayed
-                ? "(uint(" + args[1] + ") * " + sampleCount +
-                      " + uint(" + sample + "))"
+                ? multisampleCompanionSlice(args[1], sample, sampleCount, columns)
                 : "uint(" + sample + ")";
             const std::string replacement =
                 "((" + sampleCountElement + " == 0u) ? " + original +
-                " : " + sidecarName + ".read(" + coord + ", " +
+                " : " + sidecarName + ".read(" + sidecarCoord + ", " +
                 sidecarSlice + "))";
             msl.replace(pos, close + 1u - pos, replacement);
             pos += replacement.size();
@@ -7059,9 +7106,45 @@ bool rewriteMultisampleStorageImageArraySizes(
                 pos = exprEnd;
                 continue;
             }
+            // Layers: slices * columns / samples (a slice per layer and
+            // sample, or a slice per layer with the samples in columns).
+            const std::string replacement =
+                "(" + expr + " * max(appgl_ms_storage_image_samples[" +
+                std::to_string(metalSlot + kMultisampleStorageImageColumnsOffset) +
+                "], 1u) / max(appgl_ms_storage_image_samples[" +
+                std::to_string(metalSlot) + "], 1u))";
+            msl.replace(exprStart, exprEnd - exprStart, replacement);
+            pos = exprStart + replacement.size();
+            changed = true;
+        }
+        // Width: a companion that keeps the samples in columns is samples
+        // times as wide as the image.
+        const std::string widthNeedle = varName + ".get_width()";
+        pos = 0;
+        while ((pos = msl.find(widthNeedle, pos)) != std::string::npos) {
+            std::size_t exprStart = pos;
+            const std::size_t exprEnd = pos + widthNeedle.size();
+            if (pos > 0 && isIdentifierChar(msl[pos - 1])) {
+                pos += widthNeedle.size();
+                continue;
+            }
+            if (pos > 0 && msl[pos - 1] == '.') {
+                std::size_t prefixStart = pos - 1;
+                while (prefixStart > 0 &&
+                       isIdentifierChar(msl[prefixStart - 1])) {
+                    --prefixStart;
+                }
+                if (prefixStart == pos - 1) {
+                    pos += widthNeedle.size();
+                    continue;
+                }
+                exprStart = prefixStart;
+            }
+            const std::string expr = msl.substr(exprStart, exprEnd - exprStart);
             const std::string replacement =
                 "(" + expr + " / max(appgl_ms_storage_image_samples[" +
-                std::to_string(metalSlot) + "], 1u))";
+                std::to_string(metalSlot + kMultisampleStorageImageColumnsOffset) +
+                "], 1u))";
             msl.replace(exprStart, exprEnd - exprStart, replacement);
             pos = exprStart + replacement.size();
             changed = true;
