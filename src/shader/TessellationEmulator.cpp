@@ -293,6 +293,14 @@ void addTessUniformBuffersFromModule(const std::vector<std::uint32_t>& spirv,
         }
         return baseBinding + (isArray ? inst : 0u);
     };
+    // The key the interpreter reads each block's buffer under
+    // (uniformBlockKeyBases: a block keeps its binding unless it overlaps
+    // another block's range).
+    const auto blockKeys = uniformBlockKeyBases(mod);
+    auto blockKey = [&](std::uint32_t varId, std::uint32_t baseBinding) {
+        const auto it = blockKeys.find(varId);
+        return it != blockKeys.end() ? it->second : baseBinding;
+    };
 
     for (const auto& [varId, info] : mod.variables) {
         if (info.storageClass != spv::StorageClassUniform) continue;
@@ -311,7 +319,7 @@ void addTessUniformBuffersFromModule(const std::vector<std::uint32_t>& spirv,
                 std::string blockName;
                 auto nameIt = mod.names.find(tIt->second.pointeeType);
                 if (nameIt != mod.names.end()) blockName = nameIt->second;
-                addBinding(baseBinding,
+                addBinding(blockKey(varId, baseBinding),
                            remapBinding(baseBinding, blockName, info.name, 0, false));
             }
         } else if (pT->second.kind == TypeInfo::Kind::Array) {
@@ -343,7 +351,7 @@ void addTessUniformBuffersFromModule(const std::vector<std::uint32_t>& spirv,
             auto nameIt = mod.names.find(structType);
             if (nameIt != mod.names.end()) blockName = nameIt->second;
             for (std::uint32_t inst = 0; inst < arrayLen; ++inst) {
-                addBinding(baseBinding + inst,
+                addBinding(blockKey(varId, baseBinding) + inst,
                            remapBinding(baseBinding, blockName, info.name, inst, true));
             }
         }

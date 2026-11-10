@@ -3632,6 +3632,10 @@ bool seedSubgroupBuiltIn(std::uint32_t builtIn, std::vector<float>& storage) {
 }
 
 void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
+    // The key each uniform block reads its buffer under in uniformBuffers_
+    // (uniformBlockKeyBases; the map builders take the same keys).
+    const std::unordered_map<std::uint32_t, std::uint32_t> uniformBlockKeys =
+        uniformBlockKeyBases(module_);
     // Resolve input locations once up front — glslang doesn't emit
     // DecorationLocation when the GLSL omits `layout(location=N)`,
     // so the VS pre-pass needs to assign implicit locations just
@@ -3805,10 +3809,13 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                     if (nameIt != module_.names.end()) blockName = nameIt->second;
                     if (blockName != "_DefaultUniforms") {
                         auto vDec = module_.decorations.find(varId);
+                        const auto keyIt = uniformBlockKeys.find(varId);
                         const std::uint32_t baseBinding =
-                            (vDec != module_.decorations.end() &&
-                             vDec->second.hasBinding)
-                                ? vDec->second.binding : 0u;
+                            keyIt != uniformBlockKeys.end()
+                                ? keyIt->second
+                                : ((vDec != module_.decorations.end() &&
+                                    vDec->second.hasBinding)
+                                       ? vDec->second.binding : 0u);
                         if (uniformBuffers_ != nullptr &&
                             uniformBuffers_->count(baseBinding) != 0) {
                             UniformBufferArrayMeta uboMeta;
@@ -3852,10 +3859,13 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                             continue;
                         }
                         auto vDec = module_.decorations.find(varId);
+                        const auto keyIt = uniformBlockKeys.find(varId);
                         const std::uint32_t baseBinding =
-                            (vDec != module_.decorations.end() &&
-                             vDec->second.hasBinding)
-                                ? vDec->second.binding : 0u;
+                            keyIt != uniformBlockKeys.end()
+                                ? keyIt->second
+                                : ((vDec != module_.decorations.end() &&
+                                    vDec->second.hasBinding)
+                                       ? vDec->second.binding : 0u);
                         if (uniformBuffers_ != nullptr &&
                             uniformBuffers_->count(baseBinding) != 0) {
                             UniformBufferArrayMeta uboMeta;
@@ -13517,6 +13527,14 @@ void addUniformBuffersFromModule(const std::vector<std::uint32_t>& spirv,
         }
         return baseBinding + (isArray ? inst : 0u);
     };
+    // The key the interpreter reads each block's buffer under
+    // (uniformBlockKeyBases: a block keeps its binding unless it overlaps
+    // another block's range).
+    const auto blockKeys = uniformBlockKeyBases(mod);
+    auto blockKey = [&](std::uint32_t varId, std::uint32_t baseBinding) {
+        const auto it = blockKeys.find(varId);
+        return it != blockKeys.end() ? it->second : baseBinding;
+    };
 
     for (const auto& [varId, info] : mod.variables) {
         if (info.storageClass != spv::StorageClassUniform) continue;
@@ -13538,7 +13556,7 @@ void addUniformBuffersFromModule(const std::vector<std::uint32_t>& spirv,
                 auto nameIt = mod.names.find(tIt->second.pointeeType);
                 if (nameIt != mod.names.end()) blockName = nameIt->second;
                 if (blockName == "_DefaultUniforms") continue;
-                addBinding(baseBinding,
+                addBinding(blockKey(varId, baseBinding),
                            remapBinding(baseBinding, blockName, info.name, 0, false));
             }
         } else if (pT->second.kind == TypeInfo::Kind::Array) {
@@ -13571,7 +13589,7 @@ void addUniformBuffersFromModule(const std::vector<std::uint32_t>& spirv,
             if (nameIt != mod.names.end()) blockName = nameIt->second;
             if (blockName == "_DefaultUniforms") continue;
             for (std::uint32_t inst = 0; inst < arrayLen; ++inst) {
-                addBinding(baseBinding + inst,
+                addBinding(blockKey(varId, baseBinding) + inst,
                            remapBinding(baseBinding, blockName, info.name, inst, true));
             }
         }

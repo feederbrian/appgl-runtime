@@ -14,8 +14,11 @@
 // BuiltInTessLevelOuter, etc." without needing to re-run the
 // interpreter's dispatch loop.
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -303,6 +306,94 @@ struct UniformBufferArrayMeta {
     std::uint32_t baseBinding = 0;
     std::uint32_t arrayLen = 1;
 };
+
+// The key each uniform block of a module reads its buffer under in a
+// UniformBufferMap: its Binding decoration (element i of a block array at
+// Binding + i), unless that range overlaps the range of a block with a
+// lower result id. A stage compiled on its own leaves Binding 0 on every
+// block declared without layout(binding), so two such blocks, or two such
+// block arrays, would read one buffer; a block whose range overlaps takes
+// the next free range from kRelocatedUniformBlockKeyBase instead (above any
+// binding a GL program can name). A module without overlapping blocks keeps
+// its bindings as keys. The map builders and the interpreter take their
+// keys from this function, so the two agree. The global uniform block
+// (_DefaultUniforms) is read through the uniform values, not a buffer.
+// APPGL_TRACE_BLOCK_KEYS=1 prints each block that takes a relocated range.
+inline constexpr std::uint32_t kRelocatedUniformBlockKeyBase = 0x40000000u;
+
+inline std::unordered_map<std::uint32_t, std::uint32_t>
+uniformBlockKeyBases(const SpirvModule& mod) {
+    constexpr std::uint32_t kStorageClassUniform = 2;
+    struct Block {
+        std::uint32_t varId = 0;
+        std::uint32_t binding = 0;
+        std::uint32_t count = 1;
+    };
+    std::vector<Block> blocks;
+    for (const auto& [varId, info] : mod.variables) {
+        if (info.storageClass != kStorageClassUniform) continue;
+        const auto pointer = mod.types.find(info.typeId);
+        if (pointer == mod.types.end()) continue;
+        auto type = mod.types.find(pointer->second.pointeeType);
+        std::uint32_t count = 1;
+        while (type != mod.types.end() &&
+               type->second.kind == TypeInfo::Kind::Array) {
+            const auto length =
+                mod.constants.find(type->second.arrayLengthConstId);
+            count *= length != mod.constants.end()
+                ? static_cast<std::uint32_t>(length->second.i[0]) : 0u;
+            type = mod.types.find(type->second.componentType);
+        }
+        if (type == mod.types.end() ||
+            type->second.kind != TypeInfo::Kind::Struct) {
+            continue;
+        }
+        const auto block = mod.decorations.find(type->first);
+        if (block == mod.decorations.end() || !block->second.isBlock ||
+            block->second.isBufferBlock) {
+            continue;
+        }
+        const auto name = mod.names.find(type->first);
+        if (name != mod.names.end() && name->second == "_DefaultUniforms") {
+            continue;
+        }
+        const auto decoration = mod.decorations.find(varId);
+        const std::uint32_t binding =
+            (decoration != mod.decorations.end() &&
+             decoration->second.hasBinding)
+                ? decoration->second.binding : 0u;
+        blocks.push_back({varId, binding, std::max<std::uint32_t>(count, 1u)});
+    }
+    std::sort(blocks.begin(), blocks.end(),
+              [](const Block& a, const Block& b) { return a.varId < b.varId; });
+    std::unordered_map<std::uint32_t, std::uint32_t> bases;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> taken;
+    std::uint32_t nextRelocated = kRelocatedUniformBlockKeyBase;
+    for (const Block& block : blocks) {
+        const bool overlaps = std::any_of(
+            taken.begin(), taken.end(),
+            [&](const std::pair<std::uint32_t, std::uint32_t>& range) {
+                return block.binding < range.second &&
+                       range.first < block.binding + block.count;
+            });
+        std::uint32_t base = block.binding;
+        if (overlaps) {
+            base = nextRelocated;
+            nextRelocated += block.count;
+            static const bool traceKeys =
+                std::getenv("APPGL_TRACE_BLOCK_KEYS") != nullptr;
+            if (traceKeys) {
+                std::fprintf(stderr,
+                    "[APPGL_BLOCK_KEYS] block %u binding %u elements %u key %u\n",
+                    block.varId, block.binding, block.count, base);
+                std::fflush(stderr);
+            }
+        }
+        taken.push_back({base, base + block.count});
+        bases[block.varId] = base;
+    }
+    return bases;
+}
 
 // Sub-groups on the interpreted stages. The interpreter runs one invocation
 // at a time, so each invocation is a sub-group of its own: invocation 0, the
