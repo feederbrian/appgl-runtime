@@ -2249,6 +2249,36 @@ bool GLContext::bitmapCompat(GLsizei width,
         return false;
     }
 
+    // GL 4.6 compatibility sections 14.8 and 18.1: the bitmap is unpacked
+    // as a COLOR_INDEX image of type BITMAP. With a pixel unpack buffer
+    // bound, `bitmap` is an offset into the buffer; a bitmap that would be
+    // read past the end of the buffer, or from a mapped buffer, is an
+    // INVALID_OPERATION error.
+    if (impl_->state->boundBuffer(GL_PIXEL_UNPACK_BUFFER) != 0 &&
+        width > 0 && height > 0) {
+        const auto& store = impl_->state->pixelStore();
+        const std::size_t sourceWidth =
+            static_cast<std::size_t>(store.unpackRowLength > 0
+                ? store.unpackRowLength
+                : width);
+        const std::size_t rowBytes =
+            alignByteCount((sourceWidth + 7u) / 8u, store.unpackAlignment);
+        const std::size_t skipRows =
+            static_cast<std::size_t>(std::max<GLint>(store.unpackSkipRows, 0));
+        const std::size_t skipPixels =
+            static_cast<std::size_t>(std::max<GLint>(store.unpackSkipPixels, 0));
+        const std::size_t requiredBytes =
+            (skipRows + static_cast<std::size_t>(height) - 1u) * rowBytes +
+            (skipPixels + static_cast<std::size_t>(width) + 7u) / 8u;
+        auto [resolvedBitmap, pboOk] =
+            impl_->resolveUnpackPBO(bitmap, requiredBytes, 1u);
+        if (!pboOk) {
+            pushError(GL_INVALID_OPERATION, "glBitmap",
+                      "the bitmap does not fit the pixel unpack buffer, or the buffer is mapped");
+            return false;
+        }
+        bitmap = static_cast<const GLubyte*>(resolvedBitmap);
+    }
     std::vector<std::uint8_t> mask(
         static_cast<std::size_t>(width) *
         static_cast<std::size_t>(height),
@@ -2344,6 +2374,48 @@ bool GLContext::bitmapMaskCompat(GLsizei width,
     if (classicDrawRefusedForMeshPipeline("glBitmap")) {
         advanceRasterPosition();
         return true;
+    }
+    // GL 4.6 compatibility section 14.8: the bitmap's fragments form a
+    // w x h array of pixels with its lower left corner at
+    // (floor(xrp - xbo), floor(yrp - ybo)), one fragment where the bit is
+    // 1, each with the data associated with the raster position (its
+    // colour, window z and texture coordinates); they go through the
+    // per-fragment operations. They are drawn on the GPU into a framebuffer
+    // object, into the default framebuffer when its CPU colour copy no
+    // longer holds its contents, and while a samples query counts the
+    // fragments that pass (section 17.3.5); otherwise the CPU route below
+    // paints the copy and sends the box it drew to the render target.
+    if (impl_->state->boundDrawFramebuffer() != 0 ||
+        !impl_->defaultFramebufferShadowValid ||
+        (impl_->activeQueryTargetMask & kNonGsSampleQueryMask) != 0) {
+        std::vector<float> groups(
+            static_cast<std::size_t>(width) * static_cast<std::size_t>(height));
+        for (std::size_t i = 0; i < groups.size(); ++i) {
+            groups[i] = mask[i] != 0 ? 1.0f : 0.0f;
+        }
+        // The lower left corner is taken as the CPU route takes it
+        // (appglPixelZoomSpan): a raster position computed a hair below an
+        // integer, as glRasterPos2i(16, 16) under glOrtho can give
+        // 15.99998, still floors to that integer.
+        GLint lowerLeftX = 0;
+        GLint lowerLeftY = 0;
+        GLint upperRightX = 0;
+        GLint upperRightY = 0;
+        appglPixelZoomSpan(impl_->fixedFunctionRasterPosition[0] - xorig,
+                           impl_->fixedFunctionRasterPosition[0] - xorig +
+                               static_cast<GLfloat>(width),
+                           lowerLeftX, upperRightX);
+        appglPixelZoomSpan(impl_->fixedFunctionRasterPosition[1] - yorig,
+                           impl_->fixedFunctionRasterPosition[1] - yorig +
+                               static_cast<GLfloat>(height),
+                           lowerLeftY, upperRightY);
+        const bool drawn = drawPixelRectangleOnGpu(
+            static_cast<std::uint32_t>(PixelRectangleDrawInfo::Kind::BitmapMask),
+            groups.data(), width, height,
+            static_cast<GLfloat>(lowerLeftX), static_cast<GLfloat>(lowerLeftY),
+            1.0f, 1.0f);
+        advanceRasterPosition();
+        return drawn;
     }
     impl_->noteDrawInQueryScope();
 
@@ -2566,6 +2638,11 @@ bool GLContext::bitmapMaskCompat(GLsizei width,
         impl_->defaultFramebufferShadowValid = true;
         if (impl_->frameGraph != nullptr && touchedMinX <= touchedMaxX &&
             touchedMinY <= touchedMaxY) {
+            // The box lands after any clear recorded before the bitmap, as
+            // a draw does: a clear still held for the next draw would
+            // otherwise be applied on top of it.
+            impl_->ensureDefaultDrawableForViewportExtent();
+            impl_->encodePendingWork();
             const GLsizei uploadWidth =
                 static_cast<GLsizei>(touchedMaxX - touchedMinX + 1);
             const GLsizei uploadHeight =
@@ -2583,126 +2660,6 @@ bool GLContext::bitmapMaskCompat(GLsizei width,
                 uploadHeight,
                 impl_->defaultFramebufferRGBA8.data() + sourceOffset,
                 sourceRowBytes);
-        }
-    } else {
-        GLFramebufferObject* fbo =
-            impl_->objects->framebuffers().get(impl_->state->boundDrawFramebuffer());
-        if (fbo == nullptr) {
-            ok = false;
-        } else {
-            const bool lowerLeft = impl_->state->clipOrigin() != GL_UPPER_LEFT;
-            for (GLenum drawBuffer : fbo->drawBuffers) {
-                if (drawBuffer == GL_NONE) {
-                    continue;
-                }
-                const GLFramebufferAttachment* attachment =
-                    impl_->framebufferAttachment(*fbo, drawBuffer);
-                if (attachment == nullptr) {
-                    continue;
-                }
-                if (attachment->kind == GLFramebufferAttachment::Kind::Texture) {
-                    const auto resolved =
-                        impl_->resolveTextureAttachmentStorage(*attachment);
-                    GLTextureObject* texture = resolved.storageTexture;
-                    if (!resolved.valid || texture == nullptr) {
-                        continue;
-                    }
-                    auto levelIt = texture->levels.find(resolved.level);
-                    if (levelIt == texture->levels.end() ||
-                        !levelIt->second.defined) {
-                        continue;
-                    }
-                    GLTextureImageLevel& image = levelIt->second;
-                    // GL 4.6 core section 9.2.8: an attached layer of a
-                    // one-dimensional array texture is a one-dimensional
-                    // image. The array keeps its layer count in `height`
-                    // and each layer is one row: the layer's image is that
-                    // row, one texel high.
-                    const bool layerRows =
-                        texture->target == GL_TEXTURE_1D_ARRAY;
-                    const GLsizei targetWidth = std::max<GLsizei>(image.desc.width, 1);
-                    const GLsizei targetHeight =
-                        (texture->target == GL_TEXTURE_1D || layerRows)
-                            ? 1
-                            : std::max<GLsizei>(image.desc.height, 1);
-                    const GLint layer = std::max<GLint>(resolved.layer, 0);
-                    const GLsizei depth = layerRows
-                        ? std::max<GLsizei>(image.desc.height, 1)
-                        : std::max<GLsizei>(image.desc.depth, 1);
-                    if (layer >= depth) {
-                        continue;
-                    }
-                    if ((image.mipShadowEvicted ||
-                         image.lazyFboCanonicalClearPending) &&
-                        !impl_->materializeTextureMipShadowFromMetal(
-                            *texture,
-                            resolved.level,
-                            Impl::TextureMipShadowMaterializeConsumer::UploadRebuild)) {
-                        ok = false;
-                        continue;
-                    }
-                    const std::size_t layerBytes =
-                        static_cast<std::size_t>(targetWidth) *
-                        static_cast<std::size_t>(targetHeight) * 4u;
-                    paintToTarget(image.rgba8,
-                                  targetWidth,
-                                  targetHeight,
-                                  lowerLeft,
-                                  static_cast<std::size_t>(layer) * layerBytes);
-                    impl_->clearTextureLazyFboCanonicalClear(image);
-                    texture->colorShadowAuthoritative = true;
-                    setTextureLevelFramebufferYFlipped(
-                        *texture, resolved.level, lowerLeft);
-                    if (lowerLeft) {
-                        texture->wasFramebufferRenderedTo = true;
-                    }
-                    const bool replaced =
-                        impl_->replaceMetalTexture(*texture);
-                    if (replaced) {
-                        impl_->finishLazyFboCanonicalClearTextureCpuShadowWrite(
-                            attachment->object,
-                            "immediate-texture-paint");
-                    }
-                    ok = replaced && ok;
-                } else if (attachment->kind == GLFramebufferAttachment::Kind::Renderbuffer) {
-                    GLRenderbufferObject* rb =
-                        impl_->objects->renderbuffers().get(attachment->object);
-                    if (rb == nullptr || !rb->storageDefined ||
-                        rb->width <= 0 || rb->height <= 0) {
-                        continue;
-                    }
-                    impl_->materializeRenderbufferRGBA8Clear(*rb);
-                    paintToTarget(rb->rgba8,
-                                  rb->width,
-                                  rb->height,
-                                  lowerLeft,
-                                  0);
-                    rb->rgba8ShadowClearPending = false;
-                    rb->colorShadowAuthoritative = true;
-                    rb->framebufferReadbackYFlip = lowerLeft;
-                    if (rb->metalTexture != nullptr) {
-                        id<MTLTexture> metalTex =
-                            (__bridge id<MTLTexture>)rb->metalTexture;
-                        if (metalTex.sampleCount <= 1 &&
-                            (metalTex.pixelFormat == MTLPixelFormatRGBA8Unorm ||
-                             metalTex.pixelFormat == MTLPixelFormatRGBA8Unorm_sRGB)) {
-                            if (impl_->frameGraph != nullptr) {
-                                impl_->frameGraph->materializePendingFboClearsForTexture(
-                                    rb->metalTexture);
-                            }
-                            MTLRegion fullRegion = MTLRegionMake2D(
-                                0,
-                                0,
-                                static_cast<NSUInteger>(rb->width),
-                                static_cast<NSUInteger>(rb->height));
-                            [metalTex replaceRegion:fullRegion
-                                        mipmapLevel:0
-                                          withBytes:rb->rgba8.data()
-                                        bytesPerRow:static_cast<NSUInteger>(rb->width) * 4u];
-                        }
-                    }
-                }
-            }
         }
     }
 
