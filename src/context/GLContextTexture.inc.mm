@@ -5202,6 +5202,18 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
                 vals[3] = std::clamp(vals[3], 0.0, 1.0) >= 0.5 ? 1.0 : 0.0;
                 break;
             default:
+                // An image whose base internal format is RGB has no alpha
+                // component, and the query returns alpha 1 for it (GL 4.6
+                // compatibility section 8.11.4, table 8.26). Its storage
+                // can be a four-component texture whose fourth component
+                // holds whatever a draw into the level wrote there: blends
+                // read that component as 1, and so do glReadPixels and the
+                // samplers. The copies kept beside the texture answer this
+                // query with alpha 1 already; the read of the texture
+                // itself did not.
+                if (isRGBFamilyWithoutAlpha(readbackInternalFormat)) {
+                    vals[3] = 1.0;
+                }
                 break;
         }
     };
