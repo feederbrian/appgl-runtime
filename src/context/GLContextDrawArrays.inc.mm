@@ -73,24 +73,6 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         }
         return false;
     };
-    auto programUsesFrontFacing = [&](const GLProgramObject* program) {
-        if (program == nullptr) {
-            return false;
-        }
-        if (program->fragmentMSL.find("front_facing") != std::string::npos ||
-            program->fragmentMSL.find("[[front_facing]]") != std::string::npos) {
-            return true;
-        }
-        for (GLuint shaderName : program->attachedShaders) {
-            const GLShaderObject* shader =
-                impl_->objects->shaders().get(shaderName);
-            if (shader != nullptr &&
-                shader->source.find("gl_FrontFacing") != std::string::npos) {
-                return true;
-            }
-        }
-        return false;
-    };
     auto legacyVertexArrayHasUsableSource = [&]() {
         const auto& vertexArray = impl_->legacyVertexArray;
         return appglCompatProfileEnabled() &&
@@ -119,8 +101,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         // translated draw pairs the fragment program's inputs with the
         // vertex program's outputs by name, so the pipeline takes it when
         // both programs are translated and every fragment input is a
-        // vertex output; the facing rule below reads the fragment program.
-        const GLProgramObject* fragmentStageProgram = program;
+        // vertex output.
         if (programName == 0) {
             const GLuint pipelineName =
                 impl_->state->currentProgramPipeline();
@@ -155,14 +136,16 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     }();
                 if (fragmentInputsWritten) {
                     program = vertexStage;
-                    fragmentStageProgram = fragmentStage;
                 }
             }
         }
+        // The program's fragment shader colours the fragments, a program that
+        // reads gl_FrontFacing included: the value is the facing of the
+        // primitive the fragment belongs to, by the sign of its area and
+        // FrontFace (GL 4.6 compatibility sections 15.2.2 and 14.6.1), as
+        // the translated draw gives it.
         if (programUsesCompatVertexInput(program) &&
-            !currentGenericVertexArraySuppliesProgramInput(program) &&
-            (!programUsesFrontFacing(fragmentStageProgram) ||
-             fragmentStageProgram->synthesizedMatrixSlots.vertexProgramTwoSide >= 0)) {
+            !currentGenericVertexArraySuppliesProgramInput(program)) {
             const auto& raster = impl_->state->rasterState();
             routeLegacyClientArrayThroughTranslatedProgram =
                 raster.polygonModeFront == GL_FILL &&
@@ -180,17 +163,14 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         // Every input must read an enabled generic array or a location the
         // record feeds, as on the instanced route. A transform feedback
         // that is active, a program pipeline, a geometry or tessellation
-        // stage, a polygon mode other than FILL, the facing rule above and a
-        // gl_DrawID read past the first draw of a multi-draw keep the routes
-        // they had.
+        // stage, a polygon mode other than FILL and a gl_DrawID read past
+        // the first draw of a multi-draw keep the routes they had.
         if (programName != 0 && first >= 0 &&
             !isTransformFeedbackActive() &&
             programUsesCompatVertexInput(program) &&
             currentGenericVertexArraySuppliesProgramInput(program) &&
             !program->hasTessellation && !program->gsPresent &&
-            (drawID == 0 || program->shaderDrawIDUniformLocation < 0) &&
-            (!programUsesFrontFacing(fragmentStageProgram) ||
-             fragmentStageProgram->synthesizedMatrixSlots.vertexProgramTwoSide >= 0)) {
+            (drawID == 0 || program->shaderDrawIDUniformLocation < 0)) {
             const GLVertexArrayObject* currentVao =
                 impl_->currentVertexArrayOrDefault();
             bool inputsFed = currentVao != nullptr;
