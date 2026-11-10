@@ -5175,7 +5175,27 @@ bool GLContext::copyPixelsCompat(GLint x,
     if (classicDrawRefusedForMeshPipeline("glCopyPixels")) {
         return true;
     }
-    impl_->noteDrawInQueryScope();
+    // A colour copy within the default framebuffer is drawn on the GPU below
+    // when its CPU colour copy no longer holds the framebuffer, while a
+    // samples query counts the fragments that pass (section 17.3.5), and
+    // under blending or the depth or stencil test, which the CPU route does
+    // not apply; a logic op other than COPY keeps the CPU route. An
+    // occlusion query counts the GPU route's samples; the other routes
+    // count one.
+    const bool copyColorOnGpu =
+        type == GL_COLOR &&
+        impl_->state->boundReadFramebuffer() == 0 &&
+        impl_->state->boundDrawFramebuffer() == 0 &&
+        (!impl_->state->isEnabled(GL_COLOR_LOGIC_OP) ||
+         impl_->fixedFunctionLogicOp == GL_COPY) &&
+        (!impl_->defaultFramebufferShadowValid ||
+         (impl_->activeQueryTargetMask & kNonGsSampleQueryMask) != 0 ||
+         impl_->state->isEnabled(GL_BLEND) ||
+         impl_->state->isEnabled(GL_DEPTH_TEST) ||
+         impl_->state->isEnabled(GL_STENCIL_TEST));
+    if (!copyColorOnGpu) {
+        impl_->noteDrawInQueryScope();
+    }
     const GLfloat zoomX = impl_->fixedFunctionPixelZoomX;
     const GLfloat zoomY = impl_->fixedFunctionPixelZoomY;
     if (zoomX == 0.0f || zoomY == 0.0f) {
@@ -5849,6 +5869,46 @@ bool GLContext::copyPixelsCompat(GLint x,
     if (type != GL_COLOR) {
         return true;
     }
+    // GL 4.6 compatibility section 18.3.1: the copied pixels are read from
+    // the read buffer, put through the pixel transfer operations as
+    // ReadPixels would (each component scaled and biased), and written as
+    // DrawPixels would write them from final conversion on: as fragments at
+    // the raster position, zoomed, through the per-fragment operations. The
+    // whole source rectangle is read before any pixel is written: from the
+    // CPU colour copy while it holds the framebuffer, else from the render
+    // target.
+    if (copyColorOnGpu) {
+        impl_->materializeDefaultFbShadowClear();
+        std::vector<std::uint8_t> copied(
+            static_cast<std::size_t>(width) *
+            static_cast<std::size_t>(height) * 4u);
+        if (!impl_->copyDefaultFramebufferShadowPixels(
+                x, y, width, height, copied.data())) {
+            impl_->ensureDefaultDrawableForViewportExtent();
+            impl_->encodePendingWork();
+            if (impl_->frameGraph == nullptr) {
+                return true;
+            }
+            impl_->frameGraph->flushForReadback();
+            if (!impl_->frameGraph->copyRGBA8Pixels(
+                    x, y, width, height, copied.data())) {
+                return true;
+            }
+        }
+        std::vector<float> groups(copied.size());
+        const auto& scale = impl_->pixelTransferColorScale;
+        const auto& bias = impl_->pixelTransferColorBias;
+        for (std::size_t i = 0; i < copied.size(); ++i) {
+            const std::size_t c = i & 3u;
+            groups[i] = static_cast<float>(copied[i]) / 255.0f * scale[c] + bias[c];
+        }
+        return drawPixelRectangleOnGpu(
+            static_cast<std::uint32_t>(PixelRectangleDrawInfo::Kind::Color),
+            groups.data(), width, height,
+            impl_->fixedFunctionRasterPosition[0],
+            impl_->fixedFunctionRasterPosition[1],
+            zoomX, zoomY);
+    }
     if (impl_->state->isEnabled(GL_BLEND) ||
         impl_->state->isEnabled(GL_DEPTH_TEST) ||
         impl_->state->isEnabled(GL_STENCIL_TEST)) {
@@ -5908,6 +5968,25 @@ bool GLContext::copyPixelsCompat(GLint x,
         return true;
     }
 
+    // The CPU route below copies within the default framebuffer's CPU
+    // colour copy; the logic op XOR is applied there to each destination
+    // value (section 17.3.9). A copy left stale by GPU draws is brought up
+    // to date from the render target first, so that the source and the
+    // destination values are the current ones; the written box is sent back
+    // to the render target below.
+    if (!impl_->defaultFramebufferShadowValid && impl_->frameGraph != nullptr) {
+        impl_->ensureDefaultFramebufferShadowAtLeast(0, 0);
+        impl_->ensureDefaultDrawableForViewportExtent();
+        impl_->encodePendingWork();
+        impl_->frameGraph->flushForReadback();
+        if (!impl_->defaultFramebufferRGBA8.empty()) {
+            (void)impl_->frameGraph->copyRGBA8Pixels(
+                0, 0,
+                impl_->defaultFramebufferShadowWidth,
+                impl_->defaultFramebufferShadowHeight,
+                impl_->defaultFramebufferRGBA8.data());
+        }
+    }
     impl_->materializeDefaultFbShadowClear();
     std::vector<std::uint8_t> source(
         static_cast<std::size_t>(width) *
@@ -6030,6 +6109,40 @@ bool GLContext::copyPixelsCompat(GLint x,
         return true;
     }
     impl_->defaultFramebufferShadowValid = true;
+    // The copied pixels are written to the framebuffer (section 18.3.1):
+    // the render target receives the box the CPU copy now holds, after any
+    // clear recorded before it, so that a draw on the GPU that follows
+    // composes with them.
+    if (impl_->frameGraph != nullptr) {
+        impl_->ensureDefaultDrawableForViewportExtent();
+        impl_->encodePendingWork();
+        GLint dstX0 = 0;
+        GLint dstX1 = 0;
+        GLint dstY0 = 0;
+        GLint dstY1 = 0;
+        appglPixelZoomSpan(baseX,
+                           baseX + static_cast<GLfloat>(width) * zoomX,
+                           dstX0,
+                           dstX1);
+        appglPixelZoomSpan(baseY,
+                           baseY + static_cast<GLfloat>(height) * zoomY,
+                           dstY0,
+                           dstY1);
+        dstX0 = std::max<GLint>(dstX0, 0);
+        dstY0 = std::max<GLint>(dstY0, 0);
+        dstX1 = std::min<GLint>(dstX1, impl_->defaultFramebufferShadowWidth);
+        dstY1 = std::min<GLint>(dstY1, impl_->defaultFramebufferShadowHeight);
+        if (dstX0 < dstX1 && dstY0 < dstY1) {
+            const std::size_t rowBytes =
+                static_cast<std::size_t>(impl_->defaultFramebufferShadowWidth) * 4u;
+            (void)impl_->frameGraph->writeDefaultColorRegion(
+                dstX0, dstY0, dstX1 - dstX0, dstY1 - dstY0,
+                impl_->defaultFramebufferRGBA8.data() +
+                    static_cast<std::size_t>(dstY0) * rowBytes +
+                    static_cast<std::size_t>(dstX0) * 4u,
+                rowBytes);
+        }
+    }
     return true;
 }
 
