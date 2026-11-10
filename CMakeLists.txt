@@ -108,6 +108,8 @@ set(APPGL_SOURCES
   src/debug/TraceLog.cpp
   src/loader/DispatchInstall.cpp
   src/objects/GLObjectStore.cpp
+  src/shader/AssemblyProgramLowering.cpp
+  src/shader/AssemblyProgramParser.cpp
   src/shader/CompatShaderRewrite.cpp
   src/shader/GeometryShaderEmulator.cpp
   src/shader/GlslDeclaredVersion.cpp
