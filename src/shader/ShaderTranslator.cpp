@@ -8292,7 +8292,7 @@ bool injectIntegerTextureBorderClamp(std::string& msl) {
 }
 
 // appgl_texred_mode keeps the reduction mode of a packed mode word: the
-// three bits above it (kTextureReductionModeMask) are orientation flags.
+// bits above it (kTextureReductionModeMask) are orientation flags.
 std::string textureReductionHelperSource(
     const std::unordered_set<std::string>& lodBiasedHelpers) {
     std::string source = R"APPGL(
@@ -8307,7 +8307,7 @@ static inline float appgl_texred_center(int i, uint size) {
 }
 
 static inline uint appgl_texred_mode(uint packedMode) {
-    return packedMode & 0x1fffffffu;
+    return packedMode & 0x0000ffffu;
 }
 
 static inline float2 appgl_texred_sample_coord_2d(float2 coord, uint packedMode) {
@@ -8753,23 +8753,30 @@ bool injectTextureReductionMinmax(std::string& msl,
 // or 3D texture parameter of the entry point, and of a helper function
 // that receives that texture under the same name, now passes its
 // coordinate through appgl_texfetch_flip_y, which reads row h - 1 - y of
-// the level the call reads when the binding's mode word carries
-// kTextureReductionModeFetchYFlipBit. Multisample textures keep their own
-// compensation (kMsFetchFlipYHelper); storage images, texel buffers,
+// the level the call reads when the binding's mode word carries the bit of
+// that level (kTextureReductionModeFetchLevelShift): the record is kept
+// per level, and a texture can hold levels of both row orders, so the
+// level a call names decides, not the binding. Multisample textures keep
+// their own compensation (kMsFetchFlipYHelper); storage images, texel buffers,
 // arrays of textures and the textures the translator adds itself are not
 // rewritten, nor is a call whose coordinate is not a uint2 / uint3
 // constructor expression or whose arguments are not those of a sampled
 // read. A read nested in the coordinate of another read keeps its own
 // rewrite and the outer one is left as it is.
 const char* const kTexelFetchOrientationHelper = R"APPGL(
-static inline uint2 appgl_texfetch_flip_y(uint2 c, uint h, uint packedMode)
+static inline bool appgl_texfetch_level_flipped(uint level, uint packedMode)
 {
-    return (packedMode & 0x20000000u) != 0u ? uint2(c.x, (h == 0u ? 0u : h - 1u) - c.y) : c;
+    return ((packedMode >> (16u + min(level, 13u))) & 1u) != 0u;
 }
 
-static inline uint3 appgl_texfetch_flip_y(uint3 c, uint h, uint packedMode)
+static inline uint2 appgl_texfetch_flip_y(uint2 c, uint h, uint level, uint packedMode)
 {
-    return (packedMode & 0x20000000u) != 0u ? uint3(c.x, (h == 0u ? 0u : h - 1u) - c.y, c.z) : c;
+    return appgl_texfetch_level_flipped(level, packedMode) ? uint2(c.x, (h == 0u ? 0u : h - 1u) - c.y) : c;
+}
+
+static inline uint3 appgl_texfetch_flip_y(uint3 c, uint h, uint level, uint packedMode)
+{
+    return appgl_texfetch_level_flipped(level, packedMode) ? uint3(c.x, (h == 0u ? 0u : h - 1u) - c.y, c.z) : c;
 }
 )APPGL";
 
@@ -8887,8 +8894,8 @@ bool injectTexelFetchOrientation(std::string& msl) {
                 args.size() > levelIndex ? args[levelIndex] : std::string("0");
             std::string text = param.name + ".read(" + kHelperName + "(" +
                 args[0] + ", " + param.name + ".get_height(uint(" + level +
-                ")), " + kParamName + "[" + std::to_string(param.slot) +
-                "u])";
+                ")), uint(" + level + "), " + kParamName + "[" +
+                std::to_string(param.slot) + "u])";
             for (std::size_t i = 1; i < args.size(); ++i) {
                 text += ", " + args[i];
             }

@@ -10312,6 +10312,40 @@ static bool textureSampleMipRangeFramebufferYFlipped(
     return true;
 }
 
+// The row order of each level a texel fetch of a binding can name, one bit
+// per level: bit i stands for the level i above the first sampled one
+// (texelFetch adds its lod argument to the base level, GL 4.6 core section
+// 11.1.3.2) and is set when that level is defined and a framebuffer write
+// stored it in the render orientation. The record is the level's own: a
+// draw into one level of a texture whose other levels were uploaded marks
+// that level alone, and an upload into a level of a drawn texture clears
+// that level's mark alone, so the levels of one texture can differ and a
+// fetch follows the level it names. Levels past the last bit share it; the
+// largest texture has one such level there, a single row tall.
+static std::uint32_t textureFetchLevelsFramebufferYFlipped(
+    const GLTextureObject& sampled,
+    const GLTextureObject& storage,
+    GLint sampledFirst)
+{
+    const GLint storageLevelOffset = sampled.viewSourceTexture != 0
+        ? std::max<GLint>(sampled.viewMinLevel, 0)
+        : 0;
+    std::uint32_t levels = 0;
+    for (std::uint32_t bit = 0;
+         bit < kTextureReductionModeFetchLevelCount;
+         ++bit) {
+        const GLint storageLevel = storageLevelOffset +
+            std::max<GLint>(sampledFirst, 0) + static_cast<GLint>(bit);
+        const auto image = storage.levels.find(storageLevel);
+        if (image != storage.levels.end() &&
+            image->second.defined &&
+            image->second.framebufferYFlipped) {
+            levels |= 1u << bit;
+        }
+    }
+    return levels;
+}
+
 }  // namespace
 
 struct GLContext::Impl {
@@ -62587,12 +62621,15 @@ static void markDefaultFramebufferFboColorSampleYFlip(
     if (objects == nullptr) {
         return;
     }
-    // A texel fetch addresses the stored rows as a sample does (GL 4.6 core
-    // section 11.1.3.2: texelFetch reads texel (i, j) of the level), so a
-    // binding whose samples are reflected below has its fetches reflected
-    // too, unless the frame graph keeps gl_FragCoord.y in Metal's row order
-    // for this draw: a framebuffer draw under the lower-left clip origin that
-    // samples one of its own colour targets. Its fetches keep that row order.
+    // A texel fetch addresses the stored rows of the level it names (GL 4.6
+    // core section 11.1.3.2: texelFetch reads texel (i, j) of the level), so
+    // each level a framebuffer write stored in the render orientation has
+    // its fetches reflected, by that level's own record, unless the frame
+    // graph keeps gl_FragCoord.y in Metal's row order for this draw: a
+    // framebuffer draw under the lower-left clip origin that samples one of
+    // its own colour targets. Its fetches keep that row order. A sample
+    // filters over the whole sampled range with one coordinate, so its
+    // reflection stays a property of the range: every level of it marked.
     const bool fetchesFollowStoredRows =
         drawFboName == 0 ||
         tdi.clipOrigin == GL_UPPER_LEFT ||
@@ -62631,8 +62668,10 @@ static void markDefaultFramebufferFboColorSampleYFlip(
         // mirrored. The fixed-function path compensates independently
         // (fixedFunctionTextureSampleYFlip), so both links of a mixed chain
         // now flip exactly once each.
-        if (storage != nullptr &&
-            textureNeedsDefaultFramebufferSampleYFlip(
+        if (storage == nullptr) {
+            continue;
+        }
+        if (textureNeedsDefaultFramebufferSampleYFlip(
                 *sampled,
                 *storage,
                 binding.sampledMipFirst,
@@ -62641,9 +62680,15 @@ static void markDefaultFramebufferFboColorSampleYFlip(
                 textureTargetUsesUnnormalizedSampleY(*sampled)
                     ? kTextureReductionModeSampleYFlipRectBit
                     : kTextureReductionModeSampleYFlipBit;
-            if (fetchesFollowStoredRows) {
-                binding.reductionMode |= kTextureReductionModeFetchYFlipBit;
-            }
+        }
+        if (fetchesFollowStoredRows &&
+            (textureTargetUsesNormalizedSampleY(*sampled) ||
+             textureTargetUsesUnnormalizedSampleY(*sampled)) &&
+            isColorFormat(sampled->desc.internalFormat)) {
+            binding.reductionMode |=
+                textureFetchLevelsFramebufferYFlipped(
+                    *sampled, *storage, binding.sampledMipFirst)
+                << kTextureReductionModeFetchLevelShift;
         }
     }
 }
