@@ -3395,7 +3395,6 @@ bool GLContext::drawPixelsCompat(GLsizei width,
             impl_->fixedFunctionRasterPosition[1],
             zoomX, zoomY);
     }
-    impl_->noteDrawInQueryScope();
 
     auto packedToU8 = [](std::uint32_t value, std::uint32_t maxValue) {
         return static_cast<std::uint8_t>(value * 255u / maxValue);
@@ -3727,6 +3726,64 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         std::memcpy(rgba, out, 4u);
     };
 
+    // GL 4.6 compatibility section 18.1.4: stencil indices, and depth values
+    // with stencil indices, bypass the fragment processing and every
+    // per-fragment operation but the pixel ownership and scissor tests. The
+    // index is written through the front stencil write mask; a depth value
+    // is written unless DepthMask is FALSE, whatever DepthFunc is. The
+    // indices go through the stencil index lookup when MAP_STENCIL is TRUE,
+    // the depth values through the depth scale and bias (section 8.4.5);
+    // final conversion keeps an index's low bits, as many as the stencil
+    // buffer has, and clamps a depth value to [0, 1] (section 18.1.1). Into
+    // a framebuffer object they are drawn on the GPU; the default
+    // framebuffer's CPU route below writes its CPU copies and then sends the
+    // box they hold to the render target the same way.
+    if ((format == GL_STENCIL_INDEX || format == GL_DEPTH_STENCIL) &&
+        impl_->state->boundDrawFramebuffer() != 0) {
+        const bool withDepth = format == GL_DEPTH_STENCIL;
+        const std::size_t groupFloats = withDepth ? 2u : 1u;
+        std::vector<float> groups(
+            static_cast<std::size_t>(width) * static_cast<std::size_t>(height) *
+            groupFloats);
+        auto mappedStencil = [&](std::uint8_t index) -> float {
+            if (!impl_->pixelTransferMapStencil) {
+                return static_cast<float>(index);
+            }
+            const GLfloat mapped =
+                impl_->compatStencilMapValue(static_cast<std::size_t>(index));
+            if (!std::isfinite(mapped) || mapped <= 0.0f) {
+                return 0.0f;
+            }
+            return mapped >= 255.0f ? 255.0f : std::floor(mapped + 0.5f);
+        };
+        for (GLsizei row = 0; row < height; ++row) {
+            const auto* srcRow = source + static_cast<std::size_t>(row) * rowBytes;
+            for (GLsizei col = 0; col < width; ++col) {
+                const auto* pixel = srcRow + static_cast<std::size_t>(col) * pixelBytes;
+                const std::size_t dst =
+                    (static_cast<std::size_t>(row) * static_cast<std::size_t>(width) +
+                     static_cast<std::size_t>(col)) * groupFloats;
+                if (withDepth) {
+                    groups[dst] = std::clamp(
+                        readDepthStencilDepth(pixel) * impl_->pixelTransferDepthScale +
+                            impl_->pixelTransferDepthBias,
+                        0.0f, 1.0f);
+                    groups[dst + 1] = mappedStencil(readDepthStencilStencil(pixel));
+                } else {
+                    groups[dst] = mappedStencil(readStencilIndex(pixel));
+                }
+            }
+        }
+        return drawPixelRectangleOnGpu(
+            static_cast<std::uint32_t>(withDepth
+                ? PixelRectangleDrawInfo::Kind::DepthStencil
+                : PixelRectangleDrawInfo::Kind::Stencil),
+            groups.data(), width, height,
+            impl_->fixedFunctionRasterPosition[0],
+            impl_->fixedFunctionRasterPosition[1],
+            zoomX, zoomY);
+    }
+    impl_->noteDrawInQueryScope();
     const auto& blend = impl_->state->blendState();
     const bool blendEnabled = impl_->state->isEnabled(GL_BLEND);
     auto blendFactor = [](GLenum factor,
@@ -4328,7 +4385,12 @@ bool GLContext::drawPixelsCompat(GLsizei width,
                             static_cast<std::size_t>(dstY) *
                             static_cast<std::size_t>(impl_->defaultFramebufferDepthStencilShadowWidth) +
                             static_cast<std::size_t>(dstX);
-                        impl_->defaultFramebufferStencil8[offset] = readStencilIndex(pixel);
+                        // Section 18.1.4: through the front stencil write mask.
+                        impl_->defaultFramebufferStencil8[offset] =
+                            static_cast<std::uint8_t>(
+                                (impl_->defaultFramebufferStencil8[offset] &
+                                 ~stencilWriteMask) |
+                                (readStencilIndex(pixel) & stencilWriteMask));
                         noteTouched(dstX, dstY);
                         continue;
                     }
@@ -4412,55 +4474,54 @@ bool GLContext::drawPixelsCompat(GLsizei width,
 	    if (format == GL_DEPTH_STENCIL) {
 	        impl_->defaultFramebufferDepthShadowValid = true;
 	        impl_->defaultFramebufferStencilShadowValid = true;
+	        // The box the CPU copies now hold reaches the render target as
+	        // stencil (and depth) groups through the pixel route, after the
+	        // queued clear: the values as written, the scissor and the front
+	        // write mask having applied already (section 18.1.4), so a later
+	        // draw on the GPU tests against them.
 	        if (impl_->state->boundDrawFramebuffer() == 0 &&
 	            impl_->frameGraph != nullptr &&
-                touchedPixels) {
-	            const GLint minX = touchedMinX;
-	            const GLint minY = touchedMinY;
-	            const GLint maxX = touchedMaxX + 1;
-	            const GLint maxY = touchedMaxY + 1;
-	            if (minX < maxX && minY < maxY) {
-	                const GLsizei uploadWidth = maxX - minX;
-	                const GLsizei uploadHeight = maxY - minY;
-	                std::vector<GLfloat> depthUpload(
-	                    static_cast<std::size_t>(uploadWidth) *
-	                    static_cast<std::size_t>(uploadHeight));
-	                for (GLsizei row = 0; row < uploadHeight; ++row) {
-	                    const std::size_t srcOffset =
-	                        static_cast<std::size_t>(minY + row) *
+	            touchedPixels) {
+	            const bool boxWithDepth = format == GL_DEPTH_STENCIL;
+	            const GLsizei boxWidth =
+	                static_cast<GLsizei>(touchedMaxX - touchedMinX + 1);
+	            const GLsizei boxHeight =
+	                static_cast<GLsizei>(touchedMaxY - touchedMinY + 1);
+	            const std::size_t boxFloats = boxWithDepth ? 2u : 1u;
+	            std::vector<float> boxGroups(
+	                static_cast<std::size_t>(boxWidth) *
+	                static_cast<std::size_t>(boxHeight) * boxFloats);
+	            for (GLsizei row = 0; row < boxHeight; ++row) {
+	                for (GLsizei col = 0; col < boxWidth; ++col) {
+	                    const std::size_t offset =
+	                        static_cast<std::size_t>(touchedMinY + row) *
 	                        static_cast<std::size_t>(impl_->defaultFramebufferDepthStencilShadowWidth) +
-	                        static_cast<std::size_t>(minX);
-	                    const std::size_t dstOffset =
-	                        static_cast<std::size_t>(row) *
-	                        static_cast<std::size_t>(uploadWidth);
-	                    std::memcpy(depthUpload.data() + dstOffset,
-	                                impl_->defaultFramebufferDepth32.data() + srcOffset,
-	                                static_cast<std::size_t>(uploadWidth) * sizeof(GLfloat));
-	                }
-	                const std::size_t firstOffset =
-	                    static_cast<std::size_t>(minY) *
-	                    static_cast<std::size_t>(impl_->defaultFramebufferDepthStencilShadowWidth) +
-	                    static_cast<std::size_t>(minX);
-	                const std::uint8_t stencilValue =
-	                    impl_->defaultFramebufferStencil8[firstOffset];
-	                bool uniformStencil = true;
-	                for (GLsizei row = 0; row < uploadHeight && uniformStencil; ++row) {
-	                    for (GLsizei col = 0; col < uploadWidth; ++col) {
-	                        const std::size_t offset =
-	                            static_cast<std::size_t>(minY + row) *
-	                            static_cast<std::size_t>(impl_->defaultFramebufferDepthStencilShadowWidth) +
-	                            static_cast<std::size_t>(minX + col);
-	                        if (impl_->defaultFramebufferStencil8[offset] != stencilValue) {
-	                            uniformStencil = false;
-	                            break;
-	                        }
+	                        static_cast<std::size_t>(touchedMinX + col);
+	                    const std::size_t dst =
+	                        (static_cast<std::size_t>(row) *
+	                         static_cast<std::size_t>(boxWidth) +
+	                         static_cast<std::size_t>(col)) * boxFloats;
+	                    if (boxWithDepth) {
+	                        boxGroups[dst] = impl_->defaultFramebufferDepth32[offset];
+	                        boxGroups[dst + 1] = static_cast<float>(
+	                            impl_->defaultFramebufferStencil8[offset]);
+	                    } else {
+	                        boxGroups[dst] = static_cast<float>(
+	                            impl_->defaultFramebufferStencil8[offset]);
 	                    }
 	                }
-	                if (uniformStencil) {
-	                    (void)impl_->frameGraph->writeDefaultDepthStencilRegion(
-	                        minX, minY, uploadWidth, uploadHeight,
-	                        depthUpload.data(), true, stencilValue, true);
-	                }
+	            }
+	            (void)drawPixelRectangleOnGpu(
+	                static_cast<std::uint32_t>(boxWithDepth
+	                    ? PixelRectangleDrawInfo::Kind::DepthStencil
+	                    : PixelRectangleDrawInfo::Kind::Stencil),
+	                boxGroups.data(), boxWidth, boxHeight,
+	                static_cast<GLfloat>(touchedMinX),
+	                static_cast<GLfloat>(touchedMinY), 1.0f, 1.0f);
+	            // The copies hold what the render target now holds.
+	            impl_->defaultFramebufferStencilShadowValid = true;
+	            if (boxWithDepth) {
+	                impl_->defaultFramebufferDepthShadowValid = true;
 	            }
 	        }
 	    } else if (format == GL_DEPTH_COMPONENT) {
@@ -4498,42 +4559,56 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         }
     } else if (format == GL_STENCIL_INDEX) {
         impl_->defaultFramebufferStencilShadowValid = true;
-        if (impl_->state->boundDrawFramebuffer() == 0 &&
-            impl_->frameGraph != nullptr &&
-            touchedPixels) {
-            const GLint minX = touchedMinX;
-            const GLint minY = touchedMinY;
-            const GLint maxX = touchedMaxX + 1;
-            const GLint maxY = touchedMaxY + 1;
-            if (minX < maxX && minY < maxY) {
-                const GLsizei uploadWidth = maxX - minX;
-                const GLsizei uploadHeight = maxY - minY;
-                const std::size_t firstOffset =
-                    static_cast<std::size_t>(minY) *
-                    static_cast<std::size_t>(impl_->defaultFramebufferDepthStencilShadowWidth) +
-                    static_cast<std::size_t>(minX);
-                const std::uint8_t stencilValue =
-                    impl_->defaultFramebufferStencil8[firstOffset];
-                bool uniformStencil = true;
-                for (GLsizei row = 0; row < uploadHeight && uniformStencil; ++row) {
-                    for (GLsizei col = 0; col < uploadWidth; ++col) {
-                        const std::size_t offset =
-                            static_cast<std::size_t>(minY + row) *
-                            static_cast<std::size_t>(impl_->defaultFramebufferDepthStencilShadowWidth) +
-                            static_cast<std::size_t>(minX + col);
-                        if (impl_->defaultFramebufferStencil8[offset] != stencilValue) {
-                            uniformStencil = false;
-                            break;
-                        }
-                    }
-                }
-                if (uniformStencil) {
-                    (void)impl_->frameGraph->writeDefaultDepthStencilRegion(
-                        minX, minY, uploadWidth, uploadHeight,
-                        nullptr, false, stencilValue, true);
-                }
-            }
-        }
+	        // The box the CPU copies now hold reaches the render target as
+	        // stencil (and depth) groups through the pixel route, after the
+	        // queued clear: the values as written, the scissor and the front
+	        // write mask having applied already (section 18.1.4), so a later
+	        // draw on the GPU tests against them.
+	        if (impl_->state->boundDrawFramebuffer() == 0 &&
+	            impl_->frameGraph != nullptr &&
+	            touchedPixels) {
+	            const bool boxWithDepth = format == GL_DEPTH_STENCIL;
+	            const GLsizei boxWidth =
+	                static_cast<GLsizei>(touchedMaxX - touchedMinX + 1);
+	            const GLsizei boxHeight =
+	                static_cast<GLsizei>(touchedMaxY - touchedMinY + 1);
+	            const std::size_t boxFloats = boxWithDepth ? 2u : 1u;
+	            std::vector<float> boxGroups(
+	                static_cast<std::size_t>(boxWidth) *
+	                static_cast<std::size_t>(boxHeight) * boxFloats);
+	            for (GLsizei row = 0; row < boxHeight; ++row) {
+	                for (GLsizei col = 0; col < boxWidth; ++col) {
+	                    const std::size_t offset =
+	                        static_cast<std::size_t>(touchedMinY + row) *
+	                        static_cast<std::size_t>(impl_->defaultFramebufferDepthStencilShadowWidth) +
+	                        static_cast<std::size_t>(touchedMinX + col);
+	                    const std::size_t dst =
+	                        (static_cast<std::size_t>(row) *
+	                         static_cast<std::size_t>(boxWidth) +
+	                         static_cast<std::size_t>(col)) * boxFloats;
+	                    if (boxWithDepth) {
+	                        boxGroups[dst] = impl_->defaultFramebufferDepth32[offset];
+	                        boxGroups[dst + 1] = static_cast<float>(
+	                            impl_->defaultFramebufferStencil8[offset]);
+	                    } else {
+	                        boxGroups[dst] = static_cast<float>(
+	                            impl_->defaultFramebufferStencil8[offset]);
+	                    }
+	                }
+	            }
+	            (void)drawPixelRectangleOnGpu(
+	                static_cast<std::uint32_t>(boxWithDepth
+	                    ? PixelRectangleDrawInfo::Kind::DepthStencil
+	                    : PixelRectangleDrawInfo::Kind::Stencil),
+	                boxGroups.data(), boxWidth, boxHeight,
+	                static_cast<GLfloat>(touchedMinX),
+	                static_cast<GLfloat>(touchedMinY), 1.0f, 1.0f);
+	            // The copies hold what the render target now holds.
+	            impl_->defaultFramebufferStencilShadowValid = true;
+	            if (boxWithDepth) {
+	                impl_->defaultFramebufferDepthShadowValid = true;
+	            }
+	        }
 	    } else {
 	        impl_->defaultFramebufferShadowValid = true;
         if (colorDrawPixelsNeedsDefaultDepthStencil) {
