@@ -6825,9 +6825,13 @@ static bool rewriteFragmentMSLForColorOutputABI(
 //   [40..37] dstRGB low 4 bits
 //   [36..33] srcAlpha low 4 bits
 //   [32..29] dstAlpha low 4 bits
-//   [28..0]  per-attribute format tuple hash (FNV-1a over the active
-//            vertexAttributeLayouts + extraVertexBuffers[*].attributes
-//            `glType/glComponentCount/glNormalized/glIsInteger` fields)
+//   [28..28] rasterizer discard
+//   [27..25] log2 of the sample count
+//   [24..24] per-sample fragment function
+//   [23..23] fragment function body once per fragment (a framebuffer
+//            without attachments: rewriteFragmentMSLForOncePerFragment)
+//   [22..0]  FNV-1a hash of the remaining state (vertex layouts, extra
+//            colour formats, draw buffer blend states, ...), folded
 //
 // The shader text is mixed in after the structured state bits with a
 // deterministic FNV-1a pass, so common toggles (opaque ↔ alpha-blended
@@ -6850,7 +6854,7 @@ static bool translatedDrawForceArgumentBuffersEnv() {
 // values to the pre-split function.
 static std::uint64_t computePipelineCacheKeyPrefix(
     const TranslatedDrawInfo& info, MTLPixelFormat colorFormat,
-    NSUInteger sampleCount, bool forcePerSampleFS)
+    NSUInteger sampleCount, bool forcePerSampleFS, bool oncePerFragmentFS)
 {
     const TranslatedDrawInfo::BlendState keyBlend =
         effectiveBlendStateForFboAlphaMode(
@@ -6879,6 +6883,11 @@ static std::uint64_t computePipelineCacheKeyPrefix(
     // per-pixel-FS pipeline built from the same MSL source. Bit 24
     // is free (below the 25..27 sample-count field).
     key |= (forcePerSampleFS ? 1ULL : 0ULL) << 24;
+    // Bit 23: the variant of the fragment function whose body runs once
+    // per fragment (rewriteFragmentMSLForOncePerFragment), drawn to a
+    // framebuffer without attachments. The plain function drawn to a real
+    // attachment of the same format and sample count keeps the bit clear.
+    key |= (oncePerFragmentFS ? 1ULL : 0ULL) << 23;
 
     const std::uint64_t eqRGB = static_cast<std::uint64_t>(
         glBlendEqToMTL(keyBlend.equationRGB)) & 0x7ULL;
@@ -6994,12 +7003,13 @@ static std::uint64_t computePipelineCacheKeyPrefix(
             mix(static_cast<std::uint32_t>(keyBlend.dstAlpha));
         }
     }
-    // The hash takes bits 0..23. Bits 24..27 hold the per-sample flag and
-    // the sample count set above: a hash ORed over them absorbs each field
-    // wherever its own bit is already set, and one pipeline then serves
-    // draws at several sample counts, which Metal does not allow. Folded
-    // rather than cut, so every bit of the hash still reaches the key.
-    key |= static_cast<std::uint64_t>((hash ^ (hash >> 24)) & 0x00FFFFFFu);
+    // The hash takes bits 0..22. Bits 23..27 hold the once-per-fragment
+    // flag, the per-sample flag and the sample count set above: a hash ORed
+    // over them absorbs each field wherever its own bit is already set, and
+    // one pipeline then serves two variants of a function, or draws at
+    // several sample counts, which Metal does not allow. Folded rather than
+    // cut, so every bit of the hash still reaches the key.
+    key |= static_cast<std::uint64_t>((hash ^ (hash >> 23)) & 0x007FFFFFu);
     return key;
 }
 
@@ -7040,7 +7050,8 @@ static std::uint64_t computePipelineCacheKey(
 {
     return computePipelineCacheKeyFromPrefix(
         computePipelineCacheKeyPrefix(info, colorFormat, sampleCount,
-                                      forcePerSampleFS),
+                                      forcePerSampleFS,
+                                      /*oncePerFragmentFS=*/false),
         info.vertexMSL,
         info.fragmentMSL);
 }
@@ -7609,6 +7620,176 @@ static std::size_t appglFindMatchingBrace(const std::string& text,
         }
     }
     return std::string::npos;
+}
+
+// A fragment function Metal runs once per covered sample by its own text:
+// it reads the sample id, or an input interpolated at the sample location.
+static bool fragmentMslRunsPerSample(const std::string& fsMsl)
+{
+    return fsMsl.find("[[sample_id]]") != std::string::npos ||
+           fsMsl.find(", sample_perspective") != std::string::npos ||
+           fsMsl.find(", sample_no_perspective") != std::string::npos;
+}
+
+// GL 4.6 section 15.2 lets an implementation run additional fragment shader
+// invocations only as long as the results of rendering otherwise remain
+// unchanged. On a multisample target Metal runs a fragment function with
+// side effects once per covered sample, so without sample shading every
+// write and atomic of its body happens once per sample. This rewrite runs
+// the body in one invocation of each fragment, the one of the lowest covered
+// sample: the [[sample_mask]] input holds the coverage of the whole fragment
+// in each of its invocations, so that invocation is the one whose
+// [[sample_id]] equals the mask's count of trailing zeros. The function
+// keeps or gains both inputs. The other invocations return at once with the
+// outputs value-initialized, except a sample mask output: it takes the
+// fixed-function sample mask the function writes (all bits when the shader
+// writes its own), so the other samples keep their coverage. A
+// discard_fragment() in the body returns at once: GL ends the invocation
+// there, and Metal ran the statements after it in all but one invocation
+// of a discarded multisample fragment. For a target that keeps no sample's
+// colour, depth or stencil (a framebuffer without attachments). A function
+// that already runs per sample, and a text whose anchors are not found, is
+// returned unchanged.
+static std::string rewriteFragmentMSLForOncePerFragment(const std::string& fsMsl)
+{
+    if (fragmentMslRunsPerSample(fsMsl)) return fsMsl;
+    const std::size_t openParen = fsMsl.find("main0(");
+    if (openParen == std::string::npos) return fsMsl;
+    std::size_t depth = 1;
+    std::size_t closeParen = openParen + 6;
+    while (closeParen < fsMsl.size() && depth > 0) {
+        const char c = fsMsl[closeParen];
+        if (c == '(') ++depth;
+        else if (c == ')') { --depth; if (depth == 0) break; }
+        ++closeParen;
+    }
+    if (depth != 0 || closeParen >= fsMsl.size()) return fsMsl;
+    std::size_t bodyOpen = closeParen + 1;
+    while (bodyOpen < fsMsl.size() &&
+           std::isspace(static_cast<unsigned char>(fsMsl[bodyOpen]))) {
+        ++bodyOpen;
+    }
+    if (bodyOpen >= fsMsl.size() || fsMsl[bodyOpen] != '{') return fsMsl;
+    const std::size_t bodyClose = appglFindMatchingBrace(fsMsl, bodyOpen);
+    if (bodyClose == std::string::npos) return fsMsl;
+
+    // The return type: the word between the fragment keyword and main0.
+    std::size_t typeEnd = openParen;
+    while (typeEnd > 0 && std::isspace(static_cast<unsigned char>(fsMsl[typeEnd - 1]))) --typeEnd;
+    std::size_t typeBegin = typeEnd;
+    while (typeBegin > 0 && appglMslIdentifierChar(fsMsl[typeBegin - 1])) --typeBegin;
+    std::size_t keywordEnd = typeBegin;
+    while (keywordEnd > 0 && std::isspace(static_cast<unsigned char>(fsMsl[keywordEnd - 1]))) --keywordEnd;
+    static constexpr std::size_t kKeywordLength = 8;   // "fragment"
+    if (typeBegin == typeEnd || keywordEnd < kKeywordLength ||
+        fsMsl.compare(keywordEnd - kKeywordLength, kKeywordLength, "fragment") != 0 ||
+        (keywordEnd > kKeywordLength &&
+         appglMslIdentifierChar(fsMsl[keywordEnd - kKeywordLength - 1]))) {
+        return fsMsl;
+    }
+    const std::string returnType = fsMsl.substr(typeBegin, typeEnd - typeBegin);
+
+    // The identifier declared just before the first attribute that starts
+    // with `prefix` in [begin, end), or empty.
+    auto nameBefore = [&fsMsl](const char* prefix, std::size_t begin,
+                               std::size_t end) -> std::string {
+        const std::size_t attr = fsMsl.find(prefix, begin);
+        if (attr == std::string::npos || attr >= end) return std::string();
+        std::size_t nameEnd = attr;
+        while (nameEnd > begin && std::isspace(static_cast<unsigned char>(fsMsl[nameEnd - 1]))) --nameEnd;
+        std::size_t nameBegin = nameEnd;
+        while (nameBegin > begin && appglMslIdentifierChar(fsMsl[nameBegin - 1])) --nameBegin;
+        return fsMsl.substr(nameBegin, nameEnd - nameBegin);
+    };
+
+    std::string maskName = nameBefore("[[sample_mask", openParen, closeParen);
+    std::string parameters;
+    if (maskName.empty()) {
+        maskName = "_ap_once_mask";
+        parameters = "uint _ap_once_mask [[sample_mask]], ";
+    }
+    parameters += "uint _ap_once_sample [[sample_id]]";
+    const bool hasParameters =
+        fsMsl.find_first_not_of(" \t\n\r", openParen + 6) < closeParen;
+
+    std::string otherSamples;
+    if (returnType == "void") {
+        otherSamples = "        return;\n";
+    } else {
+        // The sample mask member of the returned structure, if any.
+        std::string maskMember;
+        const std::string structHead = "struct " + returnType;
+        std::size_t structPos = fsMsl.find(structHead);
+        while (structPos != std::string::npos &&
+               structPos + structHead.size() < fsMsl.size() &&
+               appglMslIdentifierChar(fsMsl[structPos + structHead.size()])) {
+            structPos = fsMsl.find(structHead, structPos + 1);
+        }
+        if (structPos != std::string::npos && structPos < openParen) {
+            const std::size_t open = fsMsl.find('{', structPos);
+            const std::size_t close = appglFindMatchingBrace(fsMsl, open);
+            if (close != std::string::npos && close < openParen) {
+                maskMember = nameBefore("[[sample_mask", open, close);
+            }
+        }
+        otherSamples = "        " + returnType + " _ap_once_out = {};\n";
+        if (!maskMember.empty()) {
+            const std::size_t fixedMask =
+                fsMsl.find("appgl_SampleMask [[buffer(", openParen);
+            const bool fixedFunctionMask =
+                maskMember == "appgl_SampleMask" &&
+                fixedMask != std::string::npos && fixedMask < closeParen;
+            otherSamples += "        _ap_once_out." + maskMember + " = " +
+                            (fixedFunctionMask ? std::string("appgl_SampleMask")
+                                               : std::string("0xFFFFFFFFu")) +
+                            ";\n";
+        }
+        otherSamples += "        return _ap_once_out;\n";
+    }
+
+    // The body, each discard_fragment() of it followed by a return. The
+    // translator's discard marks the invocation in the same statement
+    // (`gl_HelperInvocation = true, discard_fragment();`); a block cannot
+    // stand in a comma expression, so that statement becomes the block
+    // whole. Any other comma form keeps the plain function.
+    static constexpr const char* kDiscard = "discard_fragment();";
+    static constexpr const char* kMark = "gl_HelperInvocation = true, ";
+    const std::size_t discardLength = std::strlen(kDiscard);
+    const std::size_t markLength = std::strlen(kMark);
+    const std::string returnText =
+        returnType == "void" ? "return; }" : "return {}; }";
+    const std::string discardAndReturn =
+        "{ discard_fragment(); " + returnText;
+    const std::string markedDiscardAndReturn =
+        "{ gl_HelperInvocation = true; discard_fragment(); " + returnText;
+    std::string body = fsMsl.substr(bodyOpen + 1, bodyClose - bodyOpen - 1);
+    for (std::size_t at = body.find(kDiscard); at != std::string::npos;) {
+        if (at >= markLength &&
+            body.compare(at - markLength, markLength, kMark) == 0) {
+            body.replace(at - markLength, markLength + discardLength,
+                         markedDiscardAndReturn);
+            at = body.find(kDiscard,
+                           at - markLength + markedDiscardAndReturn.size());
+        } else if (at >= 2 && body.compare(at - 2, 2, ", ") == 0) {
+            return fsMsl;
+        } else {
+            body.replace(at, discardLength, discardAndReturn);
+            at = body.find(kDiscard, at + discardAndReturn.size());
+        }
+    }
+
+    std::string out;
+    out.reserve(fsMsl.size() + parameters.size() + otherSamples.size() + 64);
+    out.append(fsMsl, 0, closeParen);
+    if (hasParameters) out.append(", ");
+    out.append(parameters);
+    out.append(fsMsl, closeParen, bodyOpen + 1 - closeParen);
+    out.append("\n    if (_ap_once_sample != ctz(" + maskName + "))\n    {\n");
+    out.append(otherSamples);
+    out.append("    }");
+    out.append(body);
+    out.append(fsMsl, bodyClose, std::string::npos);
+    return out;
 }
 
 static std::string appglFragmentColor0FieldName(const std::string& fsMsl)
@@ -11127,6 +11308,24 @@ struct MetalFrameGraph::Impl {
         const bool forcePerSampleFS =
             info.sampleShadingEnabled && info.minSampleShading > 0.0f &&
             attachmentSampleCount > 1;
+        // GL 4.6 section 15.2: extra fragment shader invocations only while
+        // the results of rendering stay unchanged. Metal runs a fragment
+        // function with side effects once per covered sample, so a draw
+        // with buffer, atomic counter or image bindings into the stand-in
+        // target of a framebuffer without attachments, which keeps no
+        // sample's colour, depth or stencil, has the body of its function
+        // run once per fragment instead (the rewrite in the build below).
+        // Not with sample shading, nor for a function that runs per sample
+        // by its own inputs. The key carries the variant (bit 23).
+        ParallelEncodeBoundaryReason oncePerFragmentSideEffect =
+            ParallelEncodeBoundaryReason::SerialPathOnly;
+        const bool oncePerFragmentFS =
+            isAttachmentlessFBODraw && attachmentSampleCount > 1 &&
+            !forcePerSampleFS && hasFragmentStage &&
+            !info.rasterizerDiscard &&
+            translatedDrawHasParallelUnsafeSideEffect(
+                info, oncePerFragmentSideEffect) &&
+            !fragmentMslRunsPerSample(*info.fragmentMSL);
         const bool forceAdvancedBlendFS =
             hasFragmentStage &&
             info.blend.enabled &&
@@ -11218,6 +11417,10 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("sample_count");
             } else if (translatedPlan->forcePerSampleFS != forcePerSampleFS) {
                 rejectTranslatedPlan("per_sample_fs");
+            } else if (oncePerFragmentFS) {
+                // A plan of the plain function carries the plain key, and
+                // none is stored for the variant (below).
+                rejectTranslatedPlan("once_per_fragment");
             } else if (translatedPlan->hasFragmentStage != hasFragmentStage) {
                 rejectTranslatedPlan("fragment_stage");
             } else if (translatedPlan->useArgumentBuffers) {
@@ -11259,7 +11462,8 @@ struct MetalFrameGraph::Impl {
                 computePipelineCacheKeyMemoized(
                     computePipelineCacheKeyPrefix(info, colorFormat,
                                                   attachmentSampleCount,
-                                                  forcePerSampleFS),
+                                                  forcePerSampleFS,
+                                                  oncePerFragmentFS),
                     info.vertexMSL, info.fragmentMSL,
                     info.programObjectSerial,
                     info.programObjectExecutableGeneration,
@@ -11300,7 +11504,7 @@ struct MetalFrameGraph::Impl {
             depthCompare1DMipTextureSlot(info.fragmentMSL);
         if (info.translatedPlanOut != nullptr) {
             *info.translatedPlanOut = TranslatedDrawPlan{};
-            if (!useArgBuf && !forceArgBufEnv) {
+            if (!useArgBuf && !forceArgBufEnv && !oncePerFragmentFS) {
                 info.translatedPlanOut->valid = true;
                 info.translatedPlanOut->pipelineCacheKey = pipelineCacheKey;
                 info.translatedPlanOut->colorFormat =
@@ -11337,7 +11541,9 @@ struct MetalFrameGraph::Impl {
             } else if (info.translatedPlanRejectReasonOut != nullptr &&
                        info.translatedPlanRejectReasonOut->empty()) {
                 info.translatedPlanRejectReasonOut->assign(
-                    forceArgBufEnv ? "argbuf_env" : "argbuf_plan");
+                    forceArgBufEnv ? "argbuf_env"
+                                   : (useArgBuf ? "argbuf_plan"
+                                                : "once_per_fragment"));
             }
         }
         if (!info.submissionGroup.declared) {
@@ -11609,6 +11815,28 @@ struct MetalFrameGraph::Impl {
                     }
                     rewrittenFragmentMSL = std::move(advancedBlendMSL);
                     fragmentSourceForRewrite = &rewrittenFragmentMSL;
+                }
+                // Last, so it guards the function every rewrite above made.
+                if (oncePerFragmentFS) {
+                    std::string oncePerFragmentMSL =
+                        rewriteFragmentMSLForOncePerFragment(
+                            *fragmentSourceForRewrite);
+                    const bool oncePerFragmentRewritten =
+                        oncePerFragmentMSL != *fragmentSourceForRewrite;
+                    if (oncePerFragmentRewritten) {
+                        rewrittenFragmentMSL = std::move(oncePerFragmentMSL);
+                        fragmentSourceForRewrite = &rewrittenFragmentMSL;
+                    }
+                    if (tracePsoBuildsEnabled()) {
+                        std::fprintf(stderr,
+                            "[APPGL_FS_ONCE] program=%u key=0x%llx "
+                            "samples=%lu rewritten=%d\n",
+                            static_cast<unsigned>(info.program),
+                            static_cast<unsigned long long>(pipelineCacheKey),
+                            static_cast<unsigned long>(attachmentSampleCount),
+                            oncePerFragmentRewritten ? 1 : 0);
+                        std::fflush(stderr);
+                    }
                 }
                 const std::string& fragSource = *fragmentSourceForRewrite;
                 id<MTLLibrary> fragLib = getOrCompileLibrary(fragSource);
@@ -16023,7 +16251,8 @@ struct MetalFrameGraph::Impl {
                 computePipelineCacheKeyMemoized(
                     computePipelineCacheKeyPrefix(source, colorFormat,
                                                   attachmentSampleCount,
-                                                  forcePerSampleFS),
+                                                  forcePerSampleFS,
+                                                  /*oncePerFragmentFS=*/false),
                     source.vertexMSL, source.fragmentMSL,
                     source.programObjectSerial,
                     source.programObjectExecutableGeneration,
@@ -38295,8 +38524,12 @@ private:
         NSUInteger attachmentSampleCount,
         bool forcePerSampleFS,
         bool hasFragmentStage) {
+        // Record-prepared plans serve draws to the default framebuffer only
+        // (framebuffer object draws are rejected before them): never the
+        // once-per-fragment variant.
         const std::uint64_t prefix = computePipelineCacheKeyPrefix(
-            source, colorFormat, attachmentSampleCount, forcePerSampleFS);
+            source, colorFormat, attachmentSampleCount, forcePerSampleFS,
+            /*oncePerFragmentFS=*/false);
         const std::uint64_t identity = recordPlanIdentityKey(
             w2PlanIdentityOmitPrefix ? 0 : prefix,
             source.vertexMSL, source.fragmentMSL);
