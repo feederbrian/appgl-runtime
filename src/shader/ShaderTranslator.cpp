@@ -6049,6 +6049,34 @@ bool rewriteTexelBufferImageAtomicReads(std::string& msl) {
     return changed;
 }
 
+// Where the name of a texture argument or parameter begins after its texture
+// type, whose closing '>' is at typeEnd: past the spaces, and for an array of
+// textures, `array<texturecube<T, A>, N> name` (a helper's parameter
+// `array<...>& name`), past the array's closing '>' and the reference too.
+// Searched below limit.
+std::size_t textureNameStartAfterType(const std::string& msl,
+                                      std::size_t typeEnd,
+                                      std::size_t limit) {
+    std::size_t pos = typeEnd + 1;
+    while (pos < limit &&
+           std::isspace(static_cast<unsigned char>(msl[pos]))) {
+        ++pos;
+    }
+    if (pos < limit && msl[pos] == ',') {
+        const std::size_t arrayClose = msl.find('>', pos);
+        if (arrayClose == std::string::npos || arrayClose >= limit) {
+            return pos;
+        }
+        pos = arrayClose + 1;
+        while (pos < limit &&
+               (msl[pos] == '&' ||
+                std::isspace(static_cast<unsigned char>(msl[pos])))) {
+            ++pos;
+        }
+    }
+    return pos;
+}
+
 // Metal accepts cube-array textures for sampling, but storage-image writes are
 // reliable through a 2D-array view. Rewrite SPIRV-Cross's generated accessors
 // from (coord, face, cube) to (coord, cube * 6 + face) for those image params.
@@ -6098,11 +6126,7 @@ bool retargetCubeArrayStorageImagesAs2DArray(
         if (requireAccessQualifier && !hasAccessQualifier) {
             return;
         }
-        std::size_t nameStart = typeEnd + 1;
-        while (nameStart < search &&
-               std::isspace(static_cast<unsigned char>(msl[nameStart]))) {
-            ++nameStart;
-        }
+        std::size_t nameStart = textureNameStartAfterType(msl, typeEnd, search);
         std::size_t nameEnd = nameStart;
         while (nameEnd < search && isIdentifierChar(msl[nameEnd])) {
             ++nameEnd;
@@ -6152,11 +6176,8 @@ bool retargetCubeArrayStorageImagesAs2DArray(
             if (typeEnd == std::string::npos) {
                 break;
             }
-            std::size_t nameStart = typeEnd + 1;
-            while (nameStart < msl.size() &&
-                   std::isspace(static_cast<unsigned char>(msl[nameStart]))) {
-                ++nameStart;
-            }
+            const std::size_t nameStart =
+                textureNameStartAfterType(msl, typeEnd, msl.size());
             const std::size_t nameEnd = nameStart + varName.size();
             if (nameEnd <= msl.size() &&
                 msl.compare(nameStart, varName.size(), varName) == 0 &&
@@ -6200,6 +6221,45 @@ bool retargetCubeArrayStorageImagesAs2DArray(
             pos += replacement.size();
             changed = true;
         }
+        // An element of an array of cube-array images:
+        // `name[index].accessor(`.
+        const std::string element = varName + "[";
+        const std::string call = std::string(".") + accessor + "(";
+        pos = 0;
+        while ((pos = msl.find(element, pos)) != std::string::npos) {
+            std::size_t bracketClose = std::string::npos;
+            if ((pos > 0 && isIdentifierChar(msl[pos - 1])) ||
+                !findMatchingBracket(msl, pos + varName.size(),
+                                     bracketClose) ||
+                msl.compare(bracketClose + 1, call.size(), call) != 0) {
+                pos += element.size();
+                continue;
+            }
+            const std::string object =
+                msl.substr(pos, bracketClose + 1 - pos);
+            const std::size_t open = bracketClose + call.size();
+            std::size_t close = std::string::npos;
+            if (!findMatchingParen(msl, open, close)) {
+                break;
+            }
+            std::vector<std::string> args =
+                splitTopLevelCommas(msl.substr(open + 1, close - open - 1));
+            if (args.size() != expectedArgs) {
+                pos = close + 1;
+                continue;
+            }
+            std::string replacement = object + call;
+            if (expectedArgs == 4) {
+                replacement += args[0] + ", " + args[1] + ", " +
+                    cubeArrayLayerExpression(args[2], args[3]) + ")";
+            } else {
+                replacement += args[0] + ", " +
+                    cubeArrayLayerExpression(args[1], args[2]) + ")";
+            }
+            msl.replace(pos, close + 1 - pos, replacement);
+            pos += replacement.size();
+            changed = true;
+        }
     };
     auto rewriteArraySize = [&](const std::string& varName) {
         const std::string needle = varName + ".get_array_size()";
@@ -6227,6 +6287,42 @@ bool retargetCubeArrayStorageImagesAs2DArray(
             }
             const std::string replacement = "(" + needle + " / 6u)";
             msl.replace(pos, needle.size(), replacement);
+            pos += replacement.size();
+            changed = true;
+        }
+        // An element of an array of cube-array images.
+        const std::string element = varName + "[";
+        const std::string sizeCall = ".get_array_size()";
+        pos = 0;
+        while ((pos = msl.find(element, pos)) != std::string::npos) {
+            std::size_t bracketClose = std::string::npos;
+            if ((pos > 0 && isIdentifierChar(msl[pos - 1])) ||
+                !findMatchingBracket(msl, pos + varName.size(),
+                                     bracketClose) ||
+                msl.compare(bracketClose + 1, sizeCall.size(), sizeCall) != 0) {
+                pos += element.size();
+                continue;
+            }
+            const std::size_t callEnd = bracketClose + 1 + sizeCall.size();
+            std::size_t suffix = callEnd;
+            while (suffix < msl.size() &&
+                   std::isspace(static_cast<unsigned char>(msl[suffix]))) {
+                ++suffix;
+            }
+            if (suffix < msl.size() && msl[suffix] == ')') {
+                ++suffix;
+                while (suffix < msl.size() &&
+                       std::isspace(static_cast<unsigned char>(msl[suffix]))) {
+                    ++suffix;
+                }
+            }
+            if (msl.compare(suffix, 4, "/ 6") == 0) {
+                pos = callEnd;
+                continue;
+            }
+            const std::string replacement =
+                "(" + msl.substr(pos, callEnd - pos) + " / 6u)";
+            msl.replace(pos, callEnd - pos, replacement);
             pos += replacement.size();
             changed = true;
         }
@@ -6272,11 +6368,7 @@ bool retargetCubeStorageImagesAs2DArray(
         if (requireAccessQualifier && !hasAccessQualifier) {
             return;
         }
-        std::size_t nameStart = typeEnd + 1;
-        while (nameStart < search &&
-               std::isspace(static_cast<unsigned char>(msl[nameStart]))) {
-            ++nameStart;
-        }
+        std::size_t nameStart = textureNameStartAfterType(msl, typeEnd, search);
         std::size_t nameEnd = nameStart;
         while (nameEnd < search && isIdentifierChar(msl[nameEnd])) {
             ++nameEnd;
@@ -6324,11 +6416,8 @@ bool retargetCubeStorageImagesAs2DArray(
             if (typeEnd == std::string::npos) {
                 break;
             }
-            std::size_t nameStart = typeEnd + 1;
-            while (nameStart < msl.size() &&
-                   std::isspace(static_cast<unsigned char>(msl[nameStart]))) {
-                ++nameStart;
-            }
+            const std::size_t nameStart =
+                textureNameStartAfterType(msl, typeEnd, msl.size());
             const std::size_t nameEnd = nameStart + varName.size();
             if (nameEnd <= msl.size() &&
                 msl.compare(nameStart, varName.size(), varName) == 0 &&
@@ -6905,6 +6994,53 @@ bool rewriteMultisampleStorageImageWritesToSidecars(
             msl.replace(pos, close + 1u - pos, replacement);
             pos += replacement.size();
             changed = true;
+        }
+
+        // A native image atomic of the image (a stage translated at MSL 3.1)
+        // names the sample after the coordinate and the layer, as the load
+        // does: it takes the companion's address too. The arguments after
+        // the sample (the operand, or a compare-exchange's expected and
+        // desired values) are kept.
+        static constexpr const char* kTextureAtomicMethods[] = {
+            "atomic_fetch_add", "atomic_fetch_sub", "atomic_fetch_and",
+            "atomic_fetch_or", "atomic_fetch_xor", "atomic_fetch_min",
+            "atomic_fetch_max", "atomic_exchange",
+            "atomic_compare_exchange_weak", "atomic_load"};
+        const std::size_t addressArgs = var.arrayed ? 3u : 2u;
+        for (const char* method : kTextureAtomicMethods) {
+            pos = 0;
+            while (nextCall(var, method, pos, pos, open, object,
+                            sampleCountElement, columnsElement)) {
+                std::size_t close = std::string::npos;
+                if (!findMatchingParen(msl, open, close)) {
+                    break;
+                }
+                const auto args = splitTopLevelCommas(
+                    msl.substr(open + 1u, close - open - 1u));
+                if (args.size() < addressArgs) {
+                    pos = close + 1u;
+                    continue;
+                }
+                const std::string& sample = args[addressArgs - 1u];
+                const std::string columns = "max(" + columnsElement + ", 1u)";
+                const std::string sidecarCoord = var.arrayed
+                    ? multisampleCompanionCoord(args[0], sample, columns)
+                    : args[0];
+                const std::string sidecarSlice = var.arrayed
+                    ? multisampleCompanionSlice(args[1], sample,
+                          "max(" + sampleCountElement + ", 1u)", columns)
+                    : "(uint(" + sample + ") + (" + sampleCountElement +
+                          " * 0u))";
+                std::string replacement = object + "." + method + "(" +
+                    sidecarCoord + ", " + sidecarSlice;
+                for (std::size_t a = addressArgs; a < args.size(); ++a) {
+                    replacement += ", " + args[a];
+                }
+                replacement += ")";
+                msl.replace(pos, close + 1u - pos, replacement);
+                pos += replacement.size();
+                changed = true;
+            }
         }
     }
 
@@ -9662,6 +9798,73 @@ bool spirvModuleDiscardsWithAtomicUpdates(const std::uint32_t* spirv,
         cursor += length;
     }
     return discards && updatesAtomically;
+}
+
+// True when an image atomic of the module addresses an element of an image
+// array: an OpImageTexelPointer whose image is an access chain into a
+// variable whose type is an array of images (or an array of such arrays).
+// Below MSL 3.1 the cross-compiler emulates the atomics of a storage image
+// in a buffer per image variable, and an array of images has no such
+// buffer: it refuses the stage.
+bool spirvModuleHasImageArrayAtomics(const std::uint32_t* spirv,
+                                     std::size_t wordCount) {
+    if (spirv == nullptr || wordCount <= 5) {
+        return false;
+    }
+    std::unordered_set<std::uint32_t> imageTypes;
+    std::unordered_set<std::uint32_t> imageArrayTypes;
+    std::unordered_set<std::uint32_t> imageArrayPointerTypes;
+    // The variables of those types and the access chains into them.
+    std::unordered_set<std::uint32_t> imageArrayPointers;
+    std::size_t cursor = 5;  // SPIR-V header.
+    while (cursor < wordCount) {
+        const std::uint32_t first = spirv[cursor];
+        const std::uint16_t op = static_cast<std::uint16_t>(first & 0xffffu);
+        const std::uint16_t length = static_cast<std::uint16_t>(first >> 16u);
+        if (length == 0 || cursor + length > wordCount) {
+            break;
+        }
+        const std::uint32_t* inst = spirv + cursor;
+        switch (static_cast<spv::Op>(op)) {
+        case spv::OpTypeImage:
+            if (length >= 2) {
+                imageTypes.insert(inst[1]);
+            }
+            break;
+        case spv::OpTypeArray:
+        case spv::OpTypeRuntimeArray:
+            if (length >= 3 && (imageTypes.count(inst[2]) != 0 ||
+                                imageArrayTypes.count(inst[2]) != 0)) {
+                imageArrayTypes.insert(inst[1]);
+            }
+            break;
+        case spv::OpTypePointer:
+            if (length >= 4 && imageArrayTypes.count(inst[3]) != 0) {
+                imageArrayPointerTypes.insert(inst[1]);
+            }
+            break;
+        case spv::OpVariable:
+            if (length >= 3 && imageArrayPointerTypes.count(inst[1]) != 0) {
+                imageArrayPointers.insert(inst[2]);
+            }
+            break;
+        case spv::OpAccessChain:
+        case spv::OpInBoundsAccessChain:
+            if (length >= 4 && imageArrayPointers.count(inst[3]) != 0) {
+                imageArrayPointers.insert(inst[2]);
+            }
+            break;
+        case spv::OpImageTexelPointer:
+            if (length >= 4 && imageArrayPointers.count(inst[3]) != 0) {
+                return true;
+            }
+            break;
+        default:
+            break;
+        }
+        cursor += length;
+    }
+    return false;
 }
 
 bool spirvTypeUsesFp64(spirv_cross::Compiler& compiler,
@@ -13408,6 +13611,28 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             mslOpts.fixed_subgroup_size =
                 static_cast<std::uint32_t>(extensions::kSubgroupSize);
         }
+        // An image atomic on an element of an image array has no emulated
+        // form below MSL 3.1. Metal 3.1 has atomic functions on 1D, 2D and 3D
+        // textures, their arrays and texture buffers, on every Apple GPU this
+        // runtime runs on: such a stage is translated with them, and its
+        // other image atomics take them too. Every other stage keeps its
+        // version and the emulation.
+        if (spirvModuleHasImageArrayAtomics(spirv, wordCount) &&
+            !mslOpts.supports_msl_version(3, 1)) {
+            mslOpts.set_msl_version(3, 1);
+        }
+        // A native image atomic takes the texture the runtime keeps the image
+        // in: a cube image's two-dimensional array texture, a multisample
+        // image's companion array texture (rewritten below with the image's
+        // loads and stores). Without native atomics the options do nothing.
+        mslOpts.appgl_cube_image_atomics_as_2d_array = true;
+        mslOpts.appgl_multisample_image_atomic_sample = true;
+        // A unit without a usable texture binds nothing (section 8.26: the
+        // atomic returns zero and updates no texture), and Metal leaves a
+        // texture function called on a null texture undefined: a native atomic
+        // runs only on a texture that is there, and the retry loop of a native
+        // compare exchange is bounded.
+        mslOpts.appgl_native_image_atomic_guard = true;
         compiler.set_msl_options(mslOpts);
 
         // Phase 7 [metal-tess-TF]: cross-stage wiring (Track 2 scaffold).
