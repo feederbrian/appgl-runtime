@@ -3214,6 +3214,7 @@ bool GLContext::drawPixelsCompat(GLsizei width,
             case GL_LUMINANCE:
             case GL_DEPTH_COMPONENT:
             case GL_STENCIL_INDEX:
+            case GL_COLOR_INDEX:
                 return 1u;
             case GL_RG:
             case GL_LUMINANCE_ALPHA:
@@ -3258,7 +3259,16 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         }
     }();
     const std::size_t componentBytes = bytesPerComponent(type);
-    if (packedPixelBytes == 0u && componentBytes == 0u) {
+    // Type BITMAP holds one bit an element; it is valid only with the
+    // COLOR_INDEX and STENCIL_INDEX formats (GL 4.6 compatibility section
+    // 8.4.4).
+    const bool bitmapType = type == GL_BITMAP;
+    if (bitmapType && format != GL_COLOR_INDEX && format != GL_STENCIL_INDEX) {
+        pushError(GL_INVALID_ENUM, "glDrawPixels",
+                  "type BITMAP requires format COLOR_INDEX or STENCIL_INDEX");
+        return false;
+    }
+    if (!bitmapType && packedPixelBytes == 0u && componentBytes == 0u) {
         pushError(GL_INVALID_ENUM, "glDrawPixels", "type is invalid");
         return false;
     }
@@ -3298,6 +3308,105 @@ bool GLContext::drawPixelsCompat(GLsizei width,
                 }
             }
         }
+    }
+    // A colour index group becomes RGBA through the maps PIXEL_MAP_I_TO_R,
+    // _G, _B and _A (section 8.4.5.3, the GL in RGBA mode): the index is
+    // rounded to the nearest integer and ANDed with 2^n - 1 for a table of
+    // 2^n entries, and the entry so addressed is the component. Index
+    // shifts and offsets are zero here (section 8.4.5.1).
+    auto colorIndexToRGBA = [&](double index, float* rgba) {
+        const long long rounded =
+            std::isfinite(index) ? std::llround(index) : 0ll;
+        for (std::size_t c = 0; c < 4; ++c) {
+            const auto& map = impl_->pixelMapIndexToRGBA[c];
+            if (map.empty()) {
+                rgba[c] = 0.0f;
+                continue;
+            }
+            std::size_t entries = 1;
+            while (entries * 2u <= map.size()) {
+                entries *= 2u;
+            }
+            rgba[c] = map[static_cast<std::size_t>(rounded) & (entries - 1u)];
+        }
+    };
+    // Type BITMAP (section 18.1): each row starts on a multiple of
+    // UNPACK_ALIGNMENT bytes and holds UNPACK_ROW_LENGTH (or width) bits,
+    // the first UNPACK_SKIP_PIXELS of them ignored, in order from the most
+    // significant bit of each byte unless UNPACK_LSB_FIRST is TRUE; each bit
+    // is the index 0 or 1 of a colour index or stencil index group.
+    if (bitmapType) {
+        const auto& bitStore = impl_->state->pixelStore();
+        const std::size_t bitRowLength =
+            static_cast<std::size_t>(bitStore.unpackRowLength > 0
+                ? bitStore.unpackRowLength
+                : width);
+        const std::size_t bitRowBytes =
+            alignByteCount((bitRowLength + 7u) / 8u, bitStore.unpackAlignment);
+        const std::size_t skipRows =
+            static_cast<std::size_t>(std::max<GLint>(bitStore.unpackSkipRows, 0));
+        const std::size_t skipPixels =
+            static_cast<std::size_t>(std::max<GLint>(bitStore.unpackSkipPixels, 0));
+        if (impl_->state->boundBuffer(GL_PIXEL_UNPACK_BUFFER) != 0) {
+            const std::size_t requiredBytes =
+                (skipRows + static_cast<std::size_t>(height) - 1u) * bitRowBytes +
+                (skipPixels + static_cast<std::size_t>(width) + 7u) / 8u;
+            auto [resolvedBits, pboOk] =
+                impl_->resolveUnpackPBO(pixels, requiredBytes, 1u);
+            if (!pboOk) {
+                pushError(GL_INVALID_OPERATION, "glDrawPixels",
+                          "the image does not fit the pixel unpack buffer, or the buffer is mapped");
+                return false;
+            }
+            pixels = resolvedBits;
+        }
+        if (pixels == nullptr ||
+            impl_->fixedFunctionPixelZoomX == 0.0f ||
+            impl_->fixedFunctionPixelZoomY == 0.0f) {
+            return true;
+        }
+        const auto* bits = static_cast<const std::uint8_t*>(pixels) + skipRows * bitRowBytes;
+        const bool lsbFirst = bitStore.unpackLsbFirst == GL_TRUE;
+        const std::size_t groupCount =
+            static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+        const bool colorIndexGroups = format == GL_COLOR_INDEX;
+        std::vector<float> groups(groupCount * (colorIndexGroups ? 4u : 1u));
+        for (GLsizei row = 0; row < height; ++row) {
+            const auto* rowBits = bits + static_cast<std::size_t>(row) * bitRowBytes;
+            for (GLsizei col = 0; col < width; ++col) {
+                const std::size_t bitIndex = skipPixels + static_cast<std::size_t>(col);
+                const std::uint8_t byte = rowBits[bitIndex / 8u];
+                const std::uint8_t bit = lsbFirst
+                    ? static_cast<std::uint8_t>((byte >> (bitIndex & 7u)) & 1u)
+                    : static_cast<std::uint8_t>((byte >> (7u - (bitIndex & 7u))) & 1u);
+                const std::size_t group =
+                    static_cast<std::size_t>(row) * static_cast<std::size_t>(width) +
+                    static_cast<std::size_t>(col);
+                if (colorIndexGroups) {
+                    colorIndexToRGBA(static_cast<double>(bit), &groups[group * 4u]);
+                    continue;
+                }
+                // A stencil index through the stencil index lookup when
+                // MAP_STENCIL is TRUE (section 8.4.5.4).
+                float stencil = static_cast<float>(bit);
+                if (impl_->pixelTransferMapStencil) {
+                    const GLfloat mapped = impl_->compatStencilMapValue(bit);
+                    stencil = (!std::isfinite(mapped) || mapped <= 0.0f)
+                        ? 0.0f
+                        : (mapped >= 255.0f ? 255.0f : std::floor(mapped + 0.5f));
+                }
+                groups[group] = stencil;
+            }
+        }
+        return drawPixelRectangleOnGpu(
+            static_cast<std::uint32_t>(colorIndexGroups
+                ? PixelRectangleDrawInfo::Kind::Color
+                : PixelRectangleDrawInfo::Kind::Stencil),
+            groups.data(), width, height,
+            impl_->fixedFunctionRasterPosition[0],
+            impl_->fixedFunctionRasterPosition[1],
+            impl_->fixedFunctionPixelZoomX,
+            impl_->fixedFunctionPixelZoomY);
     }
     const std::size_t pixelBytes =
         packedPixelBytes != 0u ? packedPixelBytes : componentCount * componentBytes;
@@ -3360,9 +3469,12 @@ bool GLContext::drawPixelsCompat(GLsizei width,
     // to [0, 1] while fragment colour clamping is in effect. Otherwise the
     // CPU route below paints the default framebuffer's colour copy and sends
     // the box it drew to the render target.
+    // The CPU route unpacks RGBA groups only: colour indices are drawn
+    // through the pixel route wherever they go.
     const bool colorGroupsOnGpu =
         colorDrawPixels &&
-        (impl_->state->boundDrawFramebuffer() != 0 ||
+        (format == GL_COLOR_INDEX ||
+         impl_->state->boundDrawFramebuffer() != 0 ||
          !impl_->defaultFramebufferShadowValid ||
          (impl_->activeQueryTargetMask & kNonGsSampleQueryMask) != 0);
     if (colorGroupsOnGpu) {
@@ -3374,13 +3486,23 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         for (GLsizei row = 0; row < height; ++row) {
             const auto* srcRow = source + static_cast<std::size_t>(row) * rowBytes;
             for (GLsizei col = 0; col < width; ++col) {
+                const std::size_t dst =
+                    (static_cast<std::size_t>(row) * static_cast<std::size_t>(width) +
+                     static_cast<std::size_t>(col)) * 4u;
+                if (format == GL_COLOR_INDEX) {
+                    // The index as it is stored (an integer, or a float);
+                    // the scale and bias apply to RGBA groups only.
+                    colorIndexToRGBA(
+                        Impl::readSourceComponentDouble(
+                            srcRow + static_cast<std::size_t>(col) * pixelBytes,
+                            type, 0, true, swapBytes),
+                        &groups[dst]);
+                    continue;
+                }
                 double rgba[4] = {0.0, 0.0, 0.0, 1.0};
                 Impl::readCompatUploadSourceRGBA(
                     srcRow + static_cast<std::size_t>(col) * pixelBytes,
                     format, type, false, swapBytes, rgba);
-                const std::size_t dst =
-                    (static_cast<std::size_t>(row) * static_cast<std::size_t>(width) +
-                     static_cast<std::size_t>(col)) * 4u;
                 for (std::size_t c = 0; c < 4; ++c) {
                     groups[dst + c] = static_cast<float>(
                         rgba[c] * static_cast<double>(scale[c]) +
