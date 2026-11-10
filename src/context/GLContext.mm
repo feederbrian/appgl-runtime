@@ -43782,7 +43782,8 @@ fragment float4 appgl_bptc_readback_fs(
     // translator is actually capable of accepting.
     std::string versionString = appglClaimedVersionString(compatPolicy);
     bool claimedVersionStringSeeded = false;
-    std::string shadingLanguageVersion = "4.60";
+    std::string shadingLanguageVersion =
+        appglShadingLanguageVersion(compatPolicy);
 };
 
 GLContext::GLContext(void* layer, GLbitfield contextFlags)

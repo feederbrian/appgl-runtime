@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace appgl {
@@ -283,6 +284,38 @@ inline int appglContextProfileMask(const CompatPolicy& policy) {
 
 inline int appglContextProfileMask() {
     return appglContextProfileMask(appglCurrentCompatPolicy());
+}
+
+// The string GL_SHADING_LANGUAGE_VERSION reports. It is "4.60" unless the
+// policy advertises the compatibility profile and `value` is one of the
+// released desktop GLSL versions, written as the specification writes
+// them. Any other value, and any value on a core-profile policy, is
+// ignored. The answer changes the reported string only: the #version
+// directives the shader compiler accepts are the same for every value.
+constexpr const char* appglShadingLanguageVersionFromEnv(bool compatProfile,
+                                                         const char* value) {
+    constexpr const char* kReleased[] = {
+        "1.10", "1.20", "1.30", "1.40", "1.50", "3.30", "4.00",
+        "4.10", "4.20", "4.30", "4.40", "4.50", "4.60",
+    };
+    if (compatProfile && value != nullptr) {
+        for (const char* version : kReleased) {
+            if (std::string_view(value) == version) {
+                return version;
+            }
+        }
+    }
+    return "4.60";
+}
+
+// APPGL_COMPAT_GLSL_VERSION is the GLSL counterpart of APPGL_COMPAT_VERSION:
+// a client that chooses a legacy code path from the reported versions can be
+// given the pair a legacy context reports (for example 2.1 and 1.20). Unset,
+// the reported version is "4.60".
+inline const char* appglShadingLanguageVersion(const CompatPolicy& policy) {
+    return appglShadingLanguageVersionFromEnv(
+        policy.advertiseCompatProfile,
+        std::getenv("APPGL_COMPAT_GLSL_VERSION"));
 }
 
 }  // namespace appgl
