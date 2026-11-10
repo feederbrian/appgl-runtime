@@ -10937,6 +10937,22 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 pc += wc;
                 break;
             }
+            // GL_NV_shader_subgroup_partitioned on the same sub-group. The
+            // partition of a value gives each invocation the ballot of the
+            // active invocations whose value equals its own; with one active
+            // invocation that is its own bit, whatever the value. The
+            // instruction has no execution-scope operand: w[2] is the value.
+            case spv::OpGroupNonUniformPartitionNV: {
+                if (wc < 4) { bail("sub-group partition: short instruction"); break; }
+                Value partitioned;
+                if (!tryGetValue(w[2], partitioned)) { bail("sub-group partition: unknown operand"); break; }
+                Value ballot;
+                ballot.kind = Value::Kind::UInt4;
+                ballot.i[0] = 1;
+                valueStore_[w[1]] = ballot;
+                pc += wc;
+                break;
+            }
             // The SPIR-V 1.3 sub-group operations (GL_KHR_shader_subgroup) on
             // the same sub-group: invocation 0 of kInterpreterSubgroupSize,
             // the only active invocation. A reduction, an inclusive scan or a
@@ -11172,11 +11188,19 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                         r = a;
                         break;
                     default:  // the arithmetic and logical operations
+                        // The partitioned forms (GL_NV_shader_subgroup_partitioned)
+                        // combine the invocations of the caller's subset, named
+                        // by a ballot operand, w[5]. The subset of the one
+                        // active invocation is itself, so they are the same
+                        // three cases and the ballot is not read.
                         if (groupOperation == spv::GroupOperationReduce ||
                             groupOperation == spv::GroupOperationInclusiveScan ||
-                            groupOperation == spv::GroupOperationClusteredReduce) {
+                            groupOperation == spv::GroupOperationClusteredReduce ||
+                            groupOperation == spv::GroupOperationPartitionedReduceNV ||
+                            groupOperation == spv::GroupOperationPartitionedInclusiveScanNV) {
                             r = a;
-                        } else if (groupOperation == spv::GroupOperationExclusiveScan) {
+                        } else if (groupOperation == spv::GroupOperationExclusiveScan ||
+                                   groupOperation == spv::GroupOperationPartitionedExclusiveScanNV) {
                             if (!identityOf(opcode, w[0], r)) {
                                 problem = "no identity for the exclusive scan's type";
                             }
@@ -12180,6 +12204,7 @@ bool isSupportedGsOpcode(std::uint32_t op) {
         case spv::OpGroupNonUniformLogicalXor:
         case spv::OpGroupNonUniformQuadBroadcast:
         case spv::OpGroupNonUniformQuadSwap:
+        case spv::OpGroupNonUniformPartitionNV:
         // ─ GS-specific ─
         case spv::OpEmitVertex:
         case spv::OpEndPrimitive:

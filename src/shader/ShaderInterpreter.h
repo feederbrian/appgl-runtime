@@ -415,7 +415,8 @@ inline bool isInterpreterSubgroupBuiltIn(std::uint32_t builtIn) {
 // True when a SPIR-V module declares a sub-group capability: GroupNonUniform
 // and its Vote, Arithmetic, Ballot, Shuffle, ShuffleRelative, Clustered and
 // Quad forms (61-68, GL_KHR_shader_subgroup), SubgroupBallotKHR (4423,
-// GL_ARB_shader_ballot) or SubgroupVoteKHR (4431, GL_ARB_shader_group_vote).
+// GL_ARB_shader_ballot), SubgroupVoteKHR (4431, GL_ARB_shader_group_vote) or
+// GroupNonUniformPartitionedNV (5297, GL_NV_shader_subgroup_partitioned).
 // A module declares its capabilities first, so the scan stops at the first
 // other instruction.
 inline bool spirvDeclaresSubgroupCapability(const std::uint32_t* words,
@@ -429,7 +430,7 @@ inline bool spirvDeclaresSubgroupCapability(const std::uint32_t* words,
         }
         const std::uint32_t capability = words[i + 1];
         if ((capability >= 61 && capability <= 68) ||
-            capability == 4423 || capability == 4431) {
+            capability == 4423 || capability == 4431 || capability == 5297) {
             return true;
         }
         i += wordCount;
