@@ -6865,16 +6865,16 @@ static std::uint64_t computePipelineCacheKeyPrefix(
 
     // Phase 6-1a: mix the MSAA sample count into the cache key so
     // pipelines built for MS attachments don't alias with non-MS
-    // pipelines. Metal supports 1/2/4/8 typically; 3 bits at a free
-    // slot (27..29 — bit 28 was the rasterizer-discard flag, below)
-    // holds the log2 nicely. Encoding: 1 → 0, 2 → 1, 4 → 2, 8 → 3.
+    // pipelines. Metal supports 1/2/4/8 typically; 3 bits (25..27,
+    // above the state hash, which ends at bit 23) hold the log2.
+    // Encoding: 1 -> 0, 2 -> 1, 4 -> 2, 8 -> 3.
     std::uint64_t sampleLog2 = 0;
     if (sampleCount <= 1) sampleLog2 = 0;
     else if (sampleCount == 2) sampleLog2 = 1;
     else if (sampleCount == 4) sampleLog2 = 2;
     else if (sampleCount == 8) sampleLog2 = 3;
     else sampleLog2 = 7;   // anything else — unique bucket
-    key |= (sampleLog2 & 0x7ULL) << 25;   // bits 25..27 (was FNV hash tail)
+    key |= (sampleLog2 & 0x7ULL) << 25;   // bits 25..27
     // Phase 6-1e: distinguish per-sample-FS pipeline from the
     // per-pixel-FS pipeline built from the same MSL source. Bit 24
     // is free (below the 25..27 sample-count field).
@@ -6994,7 +6994,12 @@ static std::uint64_t computePipelineCacheKeyPrefix(
             mix(static_cast<std::uint32_t>(keyBlend.dstAlpha));
         }
     }
-    key |= static_cast<std::uint64_t>(hash & 0x0FFFFFFFu);  // 28 bits (bit 28 = rasterizerDiscard)
+    // The hash takes bits 0..23. Bits 24..27 hold the per-sample flag and
+    // the sample count set above: a hash ORed over them absorbs each field
+    // wherever its own bit is already set, and one pipeline then serves
+    // draws at several sample counts, which Metal does not allow. Folded
+    // rather than cut, so every bit of the hash still reaches the key.
+    key |= static_cast<std::uint64_t>((hash ^ (hash >> 24)) & 0x00FFFFFFu);
     return key;
 }
 
