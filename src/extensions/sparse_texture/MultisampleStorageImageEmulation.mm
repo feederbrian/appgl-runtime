@@ -301,8 +301,20 @@ id<MTLTexture> createSidecarTexture(id<MTLDevice> device,
     desc.sampleCount = 1;
     desc.storageMode = MTLStorageModePrivate;
     desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    // The native image atomics of a multisample r32ui or r32i image land in
+    // the companion: it carries the shader-atomic usage (without it some
+    // Apple GPUs drop the atomics), unless the device refuses it.
+    const bool atomicFormat = request.pixelFormat == MTLPixelFormatR32Uint ||
+                              request.pixelFormat == MTLPixelFormatR32Sint;
+    if (atomicFormat) {
+        desc.usage |= MTLTextureUsageShaderAtomic;
+    }
     desc.allowGPUOptimizedContents = NO;
     id<MTLTexture> texture = [device newTextureWithDescriptor:desc];
+    if (texture == nil && atomicFormat) {
+        desc.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        texture = [device newTextureWithDescriptor:desc];
+    }
     releaseObjectiveCObject(desc);
     return texture;
 }

@@ -17421,12 +17421,27 @@ struct GLContext::Impl {
         if (!isMSAA && isPackedDepthStencilFormat) {
             usage |= MTLTextureUsagePixelFormatView;
         }
+        // A texture atomic of a stage translated with Metal's native texture
+        // atomics (MSL 3.1) needs the shader-atomic usage on its texture:
+        // without it some Apple GPUs drop the atomics. GL declares no image
+        // unit use in advance, so every 32-bit integer texture an image unit
+        // may bind for atomics (r32ui, r32i) carries it.
+        if (!isMSAA && (chosenFormat == MTLPixelFormatR32Uint ||
+                        chosenFormat == MTLPixelFormatR32Sint)) {
+            usage |= MTLTextureUsageShaderAtomic;
+        }
         descriptor.usage = usage;
         descriptor.storageMode = isDepthStencilFormat
             ? MTLStorageModePrivate
             : MTLStorageModeShared;
 
         id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
+        if (texture == nil && (usage & MTLTextureUsageShaderAtomic) != 0) {
+            // A device that refuses the usage for this texture still gets the
+            // texture; only its native atomics are lost.
+            descriptor.usage = usage & ~MTLTextureUsageShaderAtomic;
+            texture = [device newTextureWithDescriptor:descriptor];
+        }
         if (texture == nil) {
             const std::size_t baseTexels =
                 static_cast<std::size_t>(std::max<GLsizei>(descriptorBaseWidth, 1)) *
