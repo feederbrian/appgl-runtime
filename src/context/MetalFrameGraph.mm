@@ -5760,6 +5760,242 @@ static void configurePipelineColorAttachmentBlend(
     colorDesc.writeMask = writeMask;
 }
 
+// The pixel-rectangle functions appended to the fixed-function library
+// (MetalFrameGraph::Impl::pixelRectangleLibrary).
+static NSString* pixelRectangleShaderSource() {
+    return @R"MSL(
+// Pixel rectangles: the groups of glDrawPixels, the bits of glBitmap and
+// the pixels glCopyPixels reads, drawn as one quad (GL 4.6 compatibility
+// sections 18.1, 14.8 and 18.3.1). Appended to the fixed-function library
+// above with APPGL_PIXEL_KIND (0 colour groups, 1 bitmap bits, 2 depth
+// groups, 3 stencil indices, 4 depth and stencil) and APPGL_PIXEL_OUTPUTS
+// (the colour outputs, 1 to 8) defined.
+struct AppGLPixelParams {
+    float2 rasterOrigin;
+    float2 zoom;
+    uint2 size;
+    uint flipY;
+    float targetHeight;
+    float4 rasterColor;
+    uint clampGroups;
+    uint stencilChannel;
+    uint reserved0;
+    uint reserved1;
+};
+
+// The pixel encoder fills the fixed-function state block with its own C++
+// copy of the layout (PixelStageState, PixelTextureState in
+// MetalFrameGraph.mm) and the parameters with PixelParams: a change to a
+// layout on either side must change both.
+static_assert(sizeof(AppGLImmediateStage) == 160,
+              "the pixel encoder's PixelStageState");
+static_assert(sizeof(AppGLImmediateTextureState) == 480,
+              "the pixel encoder's PixelTextureState");
+static_assert(sizeof(AppGLPixelParams) == 64,
+              "the pixel encoder's PixelParams");
+
+// The group a fragment represents (section 18.1.2): group (n, m) covers
+// the window rectangle from (x + zx n, y + zy m) to (x + zx (n + 1),
+// y + zy (m + 1)), either zoom factor may be negative, and a pixel whose
+// centre lies inside it or on its bottom or left boundary takes the
+// group. False outside the image.
+static bool appgl_pixel_group(float4 position,
+                              constant AppGLPixelParams& params,
+                              thread uint2& group) {
+    const float wx = position.x;
+    const float wy = params.flipY != 0u
+        ? params.targetHeight - position.y
+        : position.y;
+    const float u = (wx - params.rasterOrigin.x) / params.zoom.x;
+    const float v = (wy - params.rasterOrigin.y) / params.zoom.y;
+    const float n = params.zoom.x > 0.0f ? floor(u) : ceil(u) - 1.0f;
+    const float m = params.zoom.y > 0.0f ? floor(v) : ceil(v) - 1.0f;
+    if (n < 0.0f || m < 0.0f ||
+        n >= float(params.size.x) || m >= float(params.size.y)) {
+        return false;
+    }
+    group = uint2(uint(n), uint(m));
+    return true;
+}
+
+#if APPGL_PIXEL_KIND <= 2
+struct AppGLPixelOut {
+    float4 color0 [[color(0)]];
+#if APPGL_PIXEL_OUTPUTS > 1
+    float4 color1 [[color(1)]];
+#endif
+#if APPGL_PIXEL_OUTPUTS > 2
+    float4 color2 [[color(2)]];
+#endif
+#if APPGL_PIXEL_OUTPUTS > 3
+    float4 color3 [[color(3)]];
+#endif
+#if APPGL_PIXEL_OUTPUTS > 4
+    float4 color4 [[color(4)]];
+#endif
+#if APPGL_PIXEL_OUTPUTS > 5
+    float4 color5 [[color(5)]];
+#endif
+#if APPGL_PIXEL_OUTPUTS > 6
+    float4 color6 [[color(6)]];
+#endif
+#if APPGL_PIXEL_OUTPUTS > 7
+    float4 color7 [[color(7)]];
+#endif
+#if APPGL_PIXEL_KIND == 2
+    float depth [[depth(any)]];
+#endif
+};
+
+// A fixed-function fragment colour is written to every draw buffer.
+static void appgl_pixel_set_color(thread AppGLPixelOut& out, float4 color) {
+    out.color0 = color;
+#if APPGL_PIXEL_OUTPUTS > 1
+    out.color1 = color;
+#endif
+#if APPGL_PIXEL_OUTPUTS > 2
+    out.color2 = color;
+#endif
+#if APPGL_PIXEL_OUTPUTS > 3
+    out.color3 = color;
+#endif
+#if APPGL_PIXEL_OUTPUTS > 4
+    out.color4 = color;
+#endif
+#if APPGL_PIXEL_OUTPUTS > 5
+    out.color5 = color;
+#endif
+#if APPGL_PIXEL_OUTPUTS > 6
+    out.color6 = color;
+#endif
+#if APPGL_PIXEL_OUTPUTS > 7
+    out.color7 = color;
+#endif
+}
+
+// The fragment's colour before the texture units: a colour group's own
+// components (clamped at final conversion while fragment colour clamping
+// is in effect, section 18.1.1); the raster position's colour for a bitmap
+// fragment (section 14.8) and for a depth group (section 18.1.2). A bitmap
+// fragment exists only where its bit is set; `depth` takes a depth group's
+// value.
+static float4 appgl_pixel_primary(AppGLImmediateOut in,
+                                  texture2d<float> groups,
+                                  constant AppGLPixelParams& params,
+                                  thread float& depth) {
+    uint2 group = uint2(0u);
+    if (!appgl_pixel_group(in.position, params, group)) {
+        discard_fragment();
+    }
+    const float4 value = groups.read(group);
+    depth = 0.0f;
+#if APPGL_PIXEL_KIND == 0
+    return params.clampGroups != 0u ? clamp(value, 0.0f, 1.0f) : value;
+#elif APPGL_PIXEL_KIND == 1
+    if (value.r == 0.0f) {
+        discard_fragment();
+    }
+    return params.rasterColor;
+#else
+    depth = value.r;
+    return params.rasterColor;
+#endif
+}
+
+// The final colour of a pixel-rectangle fragment: clamped to [0, 1] when
+// fragment colour clamping is in effect (section 18.1.1), then the alpha
+// test (section 17.3.2). Polygon rasterization state such as the stipple
+// (section 14.6.2) does not apply to the fragments of a pixel rectangle.
+static float4 appgl_pixel_finish(float4 color,
+                                 constant AppGLImmediateTextureState& textureState) {
+    if (textureState.clampColor != 0u) {
+        color = clamp(color, 0.0f, 1.0f);
+    }
+    appgl_immediate_alpha_test(color.a, textureState);
+    return color;
+}
+
+fragment AppGLPixelOut appgl_pixel_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture2d<float> groups [[texture(2)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant AppGLPixelParams& params [[buffer(1)]]
+) {
+    float depth = 0.0f;
+    const float4 primary = appgl_pixel_primary(in, groups, params, depth);
+    AppGLPixelOut out;
+    appgl_pixel_set_color(out, appgl_pixel_finish(primary, textureState));
+#if APPGL_PIXEL_KIND == 2
+    out.depth = depth;
+#endif
+    return out;
+}
+
+// With texture units applying two-dimensional textures: the texture
+// environment of each unit applies to the fragment colour, with the
+// raster position's texture coordinates (section 18.1.2).
+fragment AppGLPixelOut appgl_pixel_textured_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture2d<float> tex [[texture(0)]],
+    texture2d<float> tex1 [[texture(1)]],
+    texture2d<float> groups [[texture(2)]],
+    sampler samp [[sampler(0)]],
+    sampler samp1 [[sampler(1)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant AppGLPixelParams& params [[buffer(1)]]
+) {
+    float depth = 0.0f;
+    const float4 primary = appgl_pixel_primary(in, groups, params, depth);
+    const AppGLImmediateStage stage0 = textureState.stage[0];
+    const AppGLImmediateStage stage1 = textureState.stage[1];
+    const float4 sample = appgl_immediate_sample_2d_texture(
+        appgl_immediate_stage_texcoord(in, stage0), tex, samp, stage0);
+    float4 sample1 = float4(0.0f);
+    if (stage1.enabled != 0u) {
+        sample1 = appgl_immediate_sample_2d_texture(
+            appgl_immediate_stage_texcoord(in, stage1), tex1, samp1, stage1);
+    }
+    const float4 color = appgl_immediate_apply_stages(
+        primary, sample, sample1, stage0, stage1);
+    AppGLPixelOut out;
+    appgl_pixel_set_color(out, appgl_pixel_finish(color, textureState));
+#if APPGL_PIXEL_KIND == 2
+    out.depth = depth;
+#endif
+    return out;
+}
+#else
+// Stencil indices, and depth values with stencil indices, are written
+// directly (section 18.1.4): the stencil value leaves the fragment
+// function and the stencil state replaces the stored value with it.
+struct AppGLPixelStencilOut {
+#if APPGL_PIXEL_KIND == 4
+    float depth [[depth(any)]];
+#endif
+    uint stencil [[stencil]];
+};
+
+fragment AppGLPixelStencilOut appgl_pixel_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture2d<float> groups [[texture(2)]],
+    constant AppGLPixelParams& params [[buffer(1)]]
+) {
+    uint2 group = uint2(0u);
+    if (!appgl_pixel_group(in.position, params, group)) {
+        discard_fragment();
+    }
+    const float4 value = groups.read(group);
+    AppGLPixelStencilOut out;
+#if APPGL_PIXEL_KIND == 4
+    out.depth = value.r;
+#endif
+    out.stencil = uint(value[min(params.stencilChannel, 3u)]);
+    return out;
+}
+#endif
+)MSL";
+}
+
 static bool isAdvancedBlendEquationKHR(GLenum mode) {
     switch (mode) {
         case GL_MULTIPLY_KHR:
@@ -8381,6 +8617,7 @@ struct MetalFrameGraph::Impl {
         releaseOwnedObjCObject(tessDomainPortLibrary);
         releaseOwnedObjCObject(tessDomainPortTrianglesPSO);
         releaseOwnedObjCObject(tessDomainPortQuadsPSO);
+        releasePixelRectangleResources();
         releaseOwnedObjCObject(immediateModeLibrary);
         releaseOwnedObjCObject(immediateModeVertexFn);
         releaseOwnedObjCObject(immediateModeColorFragmentFn);
@@ -26337,6 +26574,915 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         return true;
     }
 
+    // Pixel rectangles (glDrawPixels, glBitmap, glCopyPixels; GL 4.6
+    // compatibility sections 18.1, 14.8 and 18.3.1): one library per kind
+    // of group and number of colour outputs, each the fixed-function
+    // library's source with the pixel functions appended, built when first
+    // drawn; and their pipeline states, by kind, texturing, colour formats
+    // and blend state, depth and stencil formats and sample count.
+    static constexpr std::size_t kPixelRectangleKinds = 5;
+    static constexpr std::size_t kPixelRectangleMaxOutputs = 8;
+    static constexpr std::size_t kPixelRectanglePipelineLimit = 64;
+    id<MTLLibrary> pixelRectangleLibraries[kPixelRectangleKinds]
+                                          [kPixelRectangleMaxOutputs] = {};
+    bool pixelRectangleLibraryFailed[kPixelRectangleKinds]
+                                    [kPixelRectangleMaxOutputs] = {};
+    std::unordered_map<std::uint64_t, id<MTLRenderPipelineState>>
+        pixelRectanglePipelines;
+
+    void releasePixelRectangleResources() {
+        for (std::size_t k = 0; k < kPixelRectangleKinds; ++k) {
+            for (std::size_t o = 0; o < kPixelRectangleMaxOutputs; ++o) {
+                releaseOwnedObjCObject(pixelRectangleLibraries[k][o]);
+                pixelRectangleLibraries[k][o] = nil;
+            }
+        }
+        for (auto& entry : pixelRectanglePipelines) {
+            releaseOwnedObjCObject(entry.second);
+        }
+        pixelRectanglePipelines.clear();
+    }
+
+    id<MTLLibrary> pixelRectangleLibrary(PixelRectangleDrawInfo::Kind kind,
+                                         std::size_t outputs) {
+        const std::size_t k = static_cast<std::size_t>(kind);
+        if (k >= kPixelRectangleKinds || outputs == 0 ||
+            outputs > kPixelRectangleMaxOutputs) {
+            return nil;
+        }
+        id<MTLLibrary>& library = pixelRectangleLibraries[k][outputs - 1];
+        if (library != nil) {
+            return library;
+        }
+        if (pixelRectangleLibraryFailed[k][outputs - 1] ||
+            !ensureImmediateModeLibrary() ||
+            immediateModeLibrarySource == nil) {
+            return nil;
+        }
+        // The source strings and the error are autoreleased: drained here.
+        @autoreleasepool {
+            NSString* defines = [NSString
+                stringWithFormat:@"\n#define APPGL_PIXEL_KIND %u\n"
+                                 @"#define APPGL_PIXEL_OUTPUTS %u\n",
+                                 static_cast<unsigned>(k),
+                                 static_cast<unsigned>(outputs)];
+            NSString* source = [[immediateModeLibrarySource
+                stringByAppendingString:defines]
+                stringByAppendingString:pixelRectangleShaderSource()];
+            NSError* error = nil;
+            library = [device newLibraryWithSource:source options:nil error:&error];
+            if (library == nil) {
+                pixelRectangleLibraryFailed[k][outputs - 1] = true;
+                NSLog(@"[AppGL] pixel rectangle library build failed: %@", error);
+            }
+        }
+        return library;
+    }
+
+    id<MTLRenderPipelineState> pixelRectanglePipeline(
+        PixelRectangleDrawInfo::Kind kind,
+        bool textured,
+        std::size_t outputs,
+        const std::array<MTLPixelFormat, kPixelRectangleMaxOutputs>& formats,
+        const std::array<TranslatedDrawInfo::BlendState,
+                         kPixelRectangleMaxOutputs>& blends,
+        MTLPixelFormat depthFormat,
+        MTLPixelFormat stencilFormat,
+        NSUInteger sampleCount) {
+        std::uint64_t key = 0xcbf29ce484222325ULL;
+        auto mix = [&key](std::uint64_t value) {
+            key ^= value + 0x9e3779b97f4a7c15ULL + (key << 6u) + (key >> 2u);
+        };
+        mix(static_cast<std::uint64_t>(kind));
+        mix(textured ? 1ULL : 0ULL);
+        mix(static_cast<std::uint64_t>(outputs));
+        for (std::size_t i = 0; i < outputs; ++i) {
+            mix(static_cast<std::uint64_t>(formats[i]));
+            if (formats[i] == MTLPixelFormatInvalid) {
+                continue;
+            }
+            const TranslatedDrawInfo::BlendState& b = blends[i];
+            mix(b.enabled ? 1ULL : 0ULL);
+            mix((b.colorMaskR ? 1ULL : 0ULL) | (b.colorMaskG ? 2ULL : 0ULL) |
+                (b.colorMaskB ? 4ULL : 0ULL) | (b.colorMaskA ? 8ULL : 0ULL));
+            mix(static_cast<std::uint64_t>(glBlendEqToMTL(b.equationRGB)));
+            mix(static_cast<std::uint64_t>(glBlendEqToMTL(b.equationAlpha)));
+            mix(static_cast<std::uint64_t>(glBlendFactorToMTL(b.srcRGB)));
+            mix(static_cast<std::uint64_t>(glBlendFactorToMTL(b.dstRGB)));
+            mix(static_cast<std::uint64_t>(glBlendFactorToMTL(b.srcAlpha)));
+            mix(static_cast<std::uint64_t>(glBlendFactorToMTL(b.dstAlpha)));
+        }
+        mix(static_cast<std::uint64_t>(depthFormat));
+        mix(static_cast<std::uint64_t>(stencilFormat));
+        mix(static_cast<std::uint64_t>(std::max<NSUInteger>(sampleCount, 1u)));
+        auto found = pixelRectanglePipelines.find(key);
+        if (found != pixelRectanglePipelines.end()) {
+            return found->second;
+        }
+        id<MTLLibrary> library = pixelRectangleLibrary(kind, outputs);
+        if (library == nil) {
+            return nil;
+        }
+        id<MTLFunction> vertexFn =
+            [library newFunctionWithName:@"appgl_immediate_vs"];
+        ScopedOwnedObjCObject vertexFnRelease(vertexFn);
+        id<MTLFunction> fragmentFn = [library
+            newFunctionWithName:textured ? @"appgl_pixel_textured_fs"
+                                         : @"appgl_pixel_fs"];
+        ScopedOwnedObjCObject fragmentFnRelease(fragmentFn);
+        if (vertexFn == nil || fragmentFn == nil) {
+            return nil;
+        }
+        // The vertex layout of the fixed-function draws
+        // (ensureImmediateModePipelines): position, colour and the two
+        // texture coordinate sets, four floats each.
+        MTLVertexDescriptor* vertexDescriptor =
+            [MTLVertexDescriptor vertexDescriptor];
+        for (NSUInteger a = 0; a < 4; ++a) {
+            vertexDescriptor.attributes[a].format = MTLVertexFormatFloat4;
+            vertexDescriptor.attributes[a].offset = sizeof(float) * 4 * a;
+            vertexDescriptor.attributes[a].bufferIndex = 0;
+        }
+        vertexDescriptor.layouts[0].stride = sizeof(float) * 16;
+        vertexDescriptor.layouts[0].stepFunction = MTLVertexStepFunctionPerVertex;
+        vertexDescriptor.layouts[0].stepRate = 1;
+        MTLRenderPipelineDescriptor* desc = [[MTLRenderPipelineDescriptor alloc] init];
+        ScopedOwnedObjCObject descRelease(desc);
+        desc.vertexFunction = vertexFn;
+        desc.fragmentFunction = fragmentFn;
+        desc.vertexDescriptor = vertexDescriptor;
+        desc.rasterSampleCount = std::max<NSUInteger>(sampleCount, 1u);
+        for (std::size_t i = 0; i < outputs; ++i) {
+            if (formats[i] == MTLPixelFormatInvalid) {
+                continue;
+            }
+            desc.colorAttachments[i].pixelFormat = formats[i];
+            configurePipelineColorAttachmentBlend(
+                desc.colorAttachments[i],
+                formats[i],
+                blends[i],
+                TranslatedDrawInfo::FboColorAlphaMode::Stored);
+        }
+        desc.depthAttachmentPixelFormat = depthFormat;
+        desc.stencilAttachmentPixelFormat = stencilFormat;
+        NSError* error = nil;
+        id<MTLRenderPipelineState> state =
+            [device newRenderPipelineStateWithDescriptor:desc error:&error];
+        if (state == nil) {
+            NSLog(@"[AppGL] pixel rectangle pipeline build failed: %@", error);
+            return nil;
+        }
+        if (pixelRectanglePipelines.size() >= kPixelRectanglePipelineLimit) {
+            for (auto& entry : pixelRectanglePipelines) {
+                releaseOwnedObjCObject(entry.second);
+            }
+            pixelRectanglePipelines.clear();
+        }
+        pixelRectanglePipelines[key] = state;
+        return state;
+    }
+
+    // One pixel rectangle as a quad into the current draw framebuffer. The
+    // pass is opened as an immediate-mode draw opens it
+    // (encodeImmediateModeDraw): deferred clears land first, a pending clear
+    // of the default framebuffer becomes the pass's load action, and an
+    // active occlusion query counts the samples that pass. The fragments
+    // take the per-fragment state of `info.state` and, for stencil indices
+    // (with or without depth values), only the scissor test and the writes
+    // section 18.1.4 names.
+    bool encodePixelRectangleDraw(const PixelRectangleDrawInfo& info) {
+        using Kind = PixelRectangleDrawInfo::Kind;
+        const ImmediateDrawInfo& state = info.state;
+        if (device == nil || commandQueue == nil) {
+            return false;
+        }
+        if (info.groups == nullptr || info.width <= 0 || info.height <= 0 ||
+            info.windowX0 >= info.windowX1 || info.windowY0 >= info.windowY1 ||
+            info.zoomX == 0.0f || info.zoomY == 0.0f) {
+            return false;
+        }
+        const bool stencilKind =
+            info.kind == Kind::Stencil || info.kind == Kind::DepthStencil;
+        const std::size_t groupFloats = info.kind == Kind::Color
+            ? 4u
+            : (info.kind == Kind::DepthStencil ? 2u : 1u);
+        const MTLPixelFormat groupFormat = info.kind == Kind::Color
+            ? MTLPixelFormatRGBA32Float
+            : (info.kind == Kind::DepthStencil ? MTLPixelFormatRG32Float
+                                               : MTLPixelFormatR32Float);
+        materializeAllPendingFboClears();
+        flushParallelTranslatedDrawBatch(
+            ParallelEncodeBoundaryReason::ImmediateModeDraw);
+        acquireRingSlot();
+        std::array<id<MTLTexture>, kPixelRectangleMaxOutputs> slots{};
+        slots[0] = state.fboColorTexture != nullptr
+            ? (__bridge id<MTLTexture>)(state.fboColorTexture)
+            : nil;
+        bool anyFboColor = slots[0] != nil;
+        for (std::size_t i = 1; i < kPixelRectangleMaxOutputs; ++i) {
+            void* extra = state.fboExtraColorTextures[i - 1];
+            slots[i] = extra != nullptr ? (__bridge id<MTLTexture>)extra : nil;
+            anyFboColor = anyFboColor || slots[i] != nil;
+        }
+        const bool isFBODraw = anyFboColor ||
+            state.fboDepthStencilTexture != nullptr ||
+            state.fboStencilTexture != nullptr;
+        if (!isFBODraw) {
+            ensureDrawableResources();
+        }
+        if (!ensureImmediateModeLibrary()) {
+            return false;
+        }
+        endRenderPass();
+        if (currentCommandBuffer == nil) {
+            ensureCurrentCommandBuffer(AppGLCommandReason::ImmediateModeDraw);
+            if (currentCommandBuffer == nil) {
+                return false;
+            }
+        }
+        if (!rotateImmediateCommandBufferForResourcePressure(state)) {
+            return false;
+        }
+        id<MTLTexture> passDepthStencil = isFBODraw
+            ? (state.fboDepthStencilTexture != nullptr
+                ? (__bridge id<MTLTexture>)(state.fboDepthStencilTexture)
+                : nil)
+            : defaultDepthStencilRenderTargetTexture();
+        id<MTLTexture> passStencilSeparate =
+            (isFBODraw && state.fboStencilTexture != nullptr)
+                ? (__bridge id<MTLTexture>)state.fboStencilTexture
+                : nil;
+        if (!isFBODraw) {
+            if (!acquireDrawableIfNeeded()) {
+                return false;
+            }
+            slots[0] = defaultColorRenderTargetTexture();
+        }
+        std::size_t outputs = 0;
+        id<MTLTexture> sizeTexture = nil;
+        for (std::size_t i = 0; i < kPixelRectangleMaxOutputs; ++i) {
+            if (slots[i] != nil) {
+                outputs = i + 1;
+                if (sizeTexture == nil) {
+                    sizeTexture = slots[i];
+                }
+            }
+        }
+        id<MTLTexture> depthOnlyColor = nil;
+        id<MTLTexture> depthStencilSize =
+            passDepthStencil != nil ? passDepthStencil : passStencilSeparate;
+        if (outputs == 0 && depthStencilSize != nil) {
+            @autoreleasepool {
+                MTLTextureDescriptor* dummyDesc = [MTLTextureDescriptor
+                    texture2DDescriptorWithPixelFormat:MTLPixelFormatRGBA8Unorm
+                                                 width:depthStencilSize.width
+                                                height:depthStencilSize.height
+                                             mipmapped:NO];
+                dummyDesc.storageMode = MTLStorageModePrivate;
+                dummyDesc.usage = MTLTextureUsageRenderTarget;
+                if (depthStencilSize.sampleCount > 1) {
+                    dummyDesc.textureType = MTLTextureType2DMultisample;
+                    dummyDesc.sampleCount = depthStencilSize.sampleCount;
+                }
+                depthOnlyColor = reusableDummyColorTexture(dummyDesc);
+            }
+            slots[0] = depthOnlyColor;
+            sizeTexture = depthOnlyColor;
+            outputs = depthOnlyColor != nil ? 1u : 0u;
+        }
+        if (outputs == 0 || sizeTexture == nil) {
+            return false;
+        }
+        const NSUInteger sampleCount =
+            std::max<NSUInteger>(sizeTexture.sampleCount, 1u);
+        for (std::size_t i = 0; i < outputs; ++i) {
+            if (slots[i] != nil &&
+                std::max<NSUInteger>(slots[i].sampleCount, 1u) != sampleCount) {
+                return false;
+            }
+        }
+        MTLPixelFormat depthFormat = MTLPixelFormatInvalid;
+        MTLPixelFormat stencilFormat = MTLPixelFormatInvalid;
+        if (passDepthStencil != nil) {
+            const MTLPixelFormat pf = passDepthStencil.pixelFormat;
+            if (pf == MTLPixelFormatDepth16Unorm ||
+                pf == MTLPixelFormatDepth32Float ||
+                pf == MTLPixelFormatDepth32Float_Stencil8 ||
+                pf == MTLPixelFormatDepth24Unorm_Stencil8) {
+                depthFormat = pf;
+            }
+            if (passStencilSeparate == nil &&
+                (pf == MTLPixelFormatStencil8 ||
+                 pf == MTLPixelFormatDepth32Float_Stencil8 ||
+                 pf == MTLPixelFormatDepth24Unorm_Stencil8 ||
+                 pf == MTLPixelFormatX32_Stencil8 ||
+                 pf == MTLPixelFormatX24_Stencil8)) {
+                stencilFormat = pf;
+            }
+        }
+        if (passStencilSeparate != nil) {
+            stencilFormat = passStencilSeparate.pixelFormat;
+        }
+        // A stencil index needs a stencil buffer to land in (section
+        // 18.1.4); a depth and stencil group writes its depth only where
+        // there is a depth buffer.
+        if (stencilKind && stencilFormat == MTLPixelFormatInvalid) {
+            return true;
+        }
+        Kind libraryKind = info.kind;
+        std::uint32_t stencilChannel = 0;
+        if (info.kind == Kind::DepthStencil) {
+            stencilChannel = 1;
+            if (depthFormat == MTLPixelFormatInvalid) {
+                libraryKind = Kind::Stencil;
+            }
+        }
+
+        std::array<MTLPixelFormat, kPixelRectangleMaxOutputs> formats;
+        formats.fill(MTLPixelFormatInvalid);
+        std::array<TranslatedDrawInfo::BlendState, kPixelRectangleMaxOutputs>
+            blends{};
+        for (std::size_t i = 0; i < outputs; ++i) {
+            if (slots[i] == nil) {
+                continue;
+            }
+            formats[i] = slots[i].pixelFormat;
+            const TranslatedDrawInfo::BlendState& glBlend =
+                (i > 0 && state.drawBufferBlendDiffers)
+                    ? state.drawBufferBlend[i]
+                    : state.blend;
+            blends[i] = effectiveBlendStateForFboAlphaMode(
+                glBlend,
+                (isFBODraw && slots[i] != depthOnlyColor)
+                    ? state.fboColorAlphaModes[i]
+                    : TranslatedDrawInfo::FboColorAlphaMode::Stored);
+            if (stencilKind || slots[i] == depthOnlyColor) {
+                // Stencil indices write no colour (section 18.1.4).
+                blends[i].enabled = false;
+                blends[i].colorMaskR = false;
+                blends[i].colorMaskG = false;
+                blends[i].colorMaskB = false;
+                blends[i].colorMaskA = false;
+            }
+        }
+        id<MTLTexture> userTexture = state.metalTexture != nullptr
+            ? (__bridge id<MTLTexture>)(state.metalTexture)
+            : nil;
+        id<MTLTexture> userTexture1 = state.metalTexture1 != nullptr
+            ? (__bridge id<MTLTexture>)(state.metalTexture1)
+            : nil;
+        const bool textured = !stencilKind && userTexture != nil &&
+            userTexture.textureType == MTLTextureType2D;
+        const bool textured1 = textured && userTexture1 != nil &&
+            userTexture1.textureType == MTLTextureType2D;
+        id<MTLRenderPipelineState> pipelineState = pixelRectanglePipeline(
+            libraryKind, textured, outputs, formats, blends,
+            depthFormat, stencilFormat, sampleCount);
+        if (pipelineState == nil) {
+            return false;
+        }
+
+        // The groups, row 0 the bottom row of the image, copied into a
+        // texture of a float format that keeps them as they are, ahead of
+        // the pass in the same command buffer.
+        const NSUInteger groupWidth = static_cast<NSUInteger>(info.width);
+        const NSUInteger groupHeight = static_cast<NSUInteger>(info.height);
+        const NSUInteger packedRowBytes =
+            groupWidth * static_cast<NSUInteger>(groupFloats * sizeof(float));
+        const NSUInteger uploadRowBytes = alignBytesPerRow(packedRowBytes);
+        id<MTLTexture> groupTexture = nil;
+        @autoreleasepool {
+            MTLTextureDescriptor* groupDesc = [MTLTextureDescriptor
+                texture2DDescriptorWithPixelFormat:groupFormat
+                                             width:groupWidth
+                                            height:groupHeight
+                                         mipmapped:NO];
+            groupDesc.storageMode = MTLStorageModePrivate;
+            groupDesc.usage = MTLTextureUsageShaderRead;
+            groupTexture = [device newTextureWithDescriptor:groupDesc];
+        }
+        if (groupTexture == nil) {
+            return false;
+        }
+        ScopedOwnedObjCObject groupTextureRelease(groupTexture);
+        id<MTLBuffer> uploadBuffer =
+            [device newBufferWithLength:uploadRowBytes * groupHeight
+                                options:MTLResourceStorageModeShared];
+        if (uploadBuffer == nil) {
+            return false;
+        }
+        ScopedOwnedObjCObject uploadBufferRelease(uploadBuffer);
+        {
+            auto* dst = static_cast<std::uint8_t*>([uploadBuffer contents]);
+            const auto* src = reinterpret_cast<const std::uint8_t*>(info.groups);
+            for (NSUInteger row = 0; row < groupHeight; ++row) {
+                std::memcpy(dst + row * uploadRowBytes,
+                            src + row * packedRowBytes,
+                            packedRowBytes);
+            }
+        }
+        id<MTLBlitCommandEncoder> blit = [currentCommandBuffer blitCommandEncoder];
+        if (blit == nil) {
+            return false;
+        }
+        [blit copyFromBuffer:uploadBuffer
+                sourceOffset:0
+           sourceBytesPerRow:uploadRowBytes
+         sourceBytesPerImage:uploadRowBytes * groupHeight
+                  sourceSize:MTLSizeMake(groupWidth, groupHeight, 1)
+                   toTexture:groupTexture
+            destinationSlice:0
+            destinationLevel:0
+           destinationOrigin:MTLOriginMake(0, 0, 0)];
+        [blit endEncoding];
+
+        MTLRenderPassDescriptor* pass = getReusablePassDescriptor();
+        for (std::size_t i = 0; i < outputs; ++i) {
+            if (slots[i] == nil) {
+                continue;
+            }
+            const bool fromFbo = isFBODraw && slots[i] != depthOnlyColor;
+            MTLRenderPassColorAttachmentDescriptor* color = pass.colorAttachments[i];
+            color.texture = slots[i];
+            color.level = fromFbo ? static_cast<NSUInteger>(state.fboColorLevels[i]) : 0;
+            const NSUInteger slice =
+                fromFbo ? static_cast<NSUInteger>(state.fboColorSlices[i]) : 0;
+            if (slots[i].textureType == MTLTextureType3D) {
+                color.slice = 0;
+                color.depthPlane = slice;
+            } else {
+                color.slice = slice;
+                color.depthPlane = 0;
+            }
+            color.storeAction = MTLStoreActionStore;
+            if (!isFBODraw && i == 0 && hasPendingClear &&
+                (pendingClearMask & GL_COLOR_BUFFER_BIT)) {
+                color.loadAction = MTLLoadActionClear;
+                color.clearColor = pendingClearColor;
+            } else {
+                color.loadAction = MTLLoadActionLoad;
+            }
+        }
+        pass.depthAttachment.texture =
+            depthFormat != MTLPixelFormatInvalid ? passDepthStencil : nil;
+        pass.stencilAttachment.texture =
+            stencilFormat == MTLPixelFormatInvalid
+                ? nil
+                : (passStencilSeparate != nil ? passStencilSeparate
+                                              : passDepthStencil);
+        pass.depthAttachment.level = isFBODraw
+            ? static_cast<NSUInteger>(state.fboDepthStencilLevel)
+            : 0;
+        pass.depthAttachment.slice = isFBODraw
+            ? static_cast<NSUInteger>(state.fboDepthStencilSlice)
+            : 0;
+        pass.stencilAttachment.level = isFBODraw
+            ? static_cast<NSUInteger>(passStencilSeparate != nil
+                  ? state.fboStencilLevel : state.fboDepthStencilLevel)
+            : 0;
+        pass.stencilAttachment.slice = isFBODraw
+            ? static_cast<NSUInteger>(passStencilSeparate != nil
+                  ? state.fboStencilSlice : state.fboDepthStencilSlice)
+            : 0;
+        if (depthFormat != MTLPixelFormatInvalid) {
+            pass.depthAttachment.storeAction = MTLStoreActionStore;
+            if (!isFBODraw && hasPendingClear && (pendingClearMask & GL_DEPTH_BUFFER_BIT)) {
+                pass.depthAttachment.loadAction = MTLLoadActionClear;
+                pass.depthAttachment.clearDepth = pendingClearDepth;
+            } else {
+                pass.depthAttachment.loadAction = MTLLoadActionLoad;
+            }
+        } else {
+            pass.depthAttachment.loadAction = MTLLoadActionDontCare;
+            pass.depthAttachment.storeAction = MTLStoreActionDontCare;
+        }
+        if (stencilFormat != MTLPixelFormatInvalid) {
+            pass.stencilAttachment.storeAction = MTLStoreActionStore;
+            if (!isFBODraw && hasPendingClear && (pendingClearMask & GL_STENCIL_BUFFER_BIT)) {
+                pass.stencilAttachment.loadAction = MTLLoadActionClear;
+                pass.stencilAttachment.clearStencil = pendingClearStencil;
+            } else {
+                pass.stencilAttachment.loadAction = MTLLoadActionLoad;
+            }
+        } else {
+            pass.stencilAttachment.loadAction = MTLLoadActionDontCare;
+            pass.stencilAttachment.storeAction = MTLStoreActionDontCare;
+        }
+        if (!isFBODraw) {
+            hasPendingClear = false;
+        }
+        // An active occlusion query counts the samples of the fragments that
+        // pass (section 17.3.5); stencil indices produce window coordinates
+        // in lieu of fragments (section 18.1.4) and are not counted.
+        const NSInteger occlusionOffset = stencilKind ? -1 : armOcclusionPass(pass);
+        id<MTLRenderCommandEncoder> encoder =
+            [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
+        if (encoder == nil) {
+            return false;
+        }
+        armOcclusionEncoder(encoder, occlusionOffset);
+        [encoder setRenderPipelineState:pipelineState];
+        [encoder setBlendColorRed:state.blend.color[0]
+                            green:state.blend.color[1]
+                             blue:state.blend.color[2]
+                            alpha:state.blend.color[3]];
+        [encoder setCullMode:MTLCullModeNone];
+        [encoder setTriangleFillMode:MTLTriangleFillModeFill];
+        [encoder setDepthBias:0.0f slopeScale:0.0f clamp:0.0f];
+        if (passDepthStencil != nil || passStencilSeparate != nil) {
+            MetalDrawInfo depthInfo;
+            if (stencilKind) {
+                // Section 18.1.4: the stencil index replaces the stored
+                // value through the front stencil mask, with no stencil or
+                // depth test; a depth value is written unless DepthMask is
+                // FALSE, whatever DepthFunc is.
+                depthInfo.depthTestEnabled = info.kind == Kind::DepthStencil;
+                depthInfo.depthFunc = GL_ALWAYS;
+                depthInfo.depthWriteMask =
+                    info.kind == Kind::DepthStencil && state.depthWriteMask;
+                depthInfo.stencilTestEnabled = true;
+                depthInfo.stencilFrontFunc = GL_ALWAYS;
+                depthInfo.stencilFrontRef = 0;
+                depthInfo.stencilFrontValueMask = 0xFFFFFFFFu;
+                depthInfo.stencilFrontFail = GL_REPLACE;
+                depthInfo.stencilFrontDepthFail = GL_REPLACE;
+                depthInfo.stencilFrontDepthPass = GL_REPLACE;
+                depthInfo.stencilFrontWriteMask = state.stencilFrontWriteMask;
+                depthInfo.stencilBackFunc = GL_ALWAYS;
+                depthInfo.stencilBackRef = 0;
+                depthInfo.stencilBackValueMask = 0xFFFFFFFFu;
+                depthInfo.stencilBackFail = GL_REPLACE;
+                depthInfo.stencilBackDepthFail = GL_REPLACE;
+                depthInfo.stencilBackDepthPass = GL_REPLACE;
+                depthInfo.stencilBackWriteMask = state.stencilFrontWriteMask;
+            } else {
+                depthInfo.depthTestEnabled = state.depthTestEnabled;
+                depthInfo.depthFunc = state.depthFunc;
+                depthInfo.depthWriteMask = state.depthWriteMask;
+                depthInfo.stencilTestEnabled = state.stencilTestEnabled;
+                // A pixel rectangle is not a polygon: its fragments take the
+                // front set of stencil state (section 17.3.3), whatever the
+                // facing of the quad.
+                depthInfo.stencilFrontFunc = state.stencilFrontFunc;
+                depthInfo.stencilFrontRef = state.stencilFrontRef;
+                depthInfo.stencilFrontValueMask = state.stencilFrontValueMask;
+                depthInfo.stencilFrontFail = state.stencilFrontFail;
+                depthInfo.stencilFrontDepthFail = state.stencilFrontDepthFail;
+                depthInfo.stencilFrontDepthPass = state.stencilFrontDepthPass;
+                depthInfo.stencilFrontWriteMask = state.stencilFrontWriteMask;
+                depthInfo.stencilBackFunc = state.stencilFrontFunc;
+                depthInfo.stencilBackRef = state.stencilFrontRef;
+                depthInfo.stencilBackValueMask = state.stencilFrontValueMask;
+                depthInfo.stencilBackFail = state.stencilFrontFail;
+                depthInfo.stencilBackDepthFail = state.stencilFrontDepthFail;
+                depthInfo.stencilBackDepthPass = state.stencilFrontDepthPass;
+                depthInfo.stencilBackWriteMask = state.stencilFrontWriteMask;
+            }
+            id<MTLDepthStencilState> dsState = depthStencilStateForDraw(depthInfo);
+            if (dsState != nil) {
+                [encoder setDepthStencilState:dsState];
+            }
+            if (depthInfo.stencilTestEnabled) {
+                const auto ref = static_cast<uint32_t>(depthInfo.stencilFrontRef);
+                [encoder setStencilFrontReferenceValue:ref backReferenceValue:ref];
+            }
+        }
+        const NSUInteger rtWidth = static_cast<NSUInteger>(
+            isFBODraw && state.fboWidth > 0
+                ? state.fboWidth
+                : static_cast<GLsizei>(sizeTexture.width));
+        const NSUInteger rtHeight = static_cast<NSUInteger>(
+            isFBODraw && state.fboHeight > 0
+                ? state.fboHeight
+                : static_cast<GLsizei>(sizeTexture.height));
+        if (rtWidth == 0 || rtHeight == 0) {
+            [encoder endEncoding];
+            return false;
+        }
+        // The whole target is the viewport: the quad's corners are window
+        // coordinates. Window y grows upward from the bottom of the target
+        // for a LOWER_LEFT clip origin, as in encodeImmediateModeDraw.
+        const bool flipY = state.clipOrigin != GL_UPPER_LEFT;
+        {
+            MTLViewport vp;
+            vp.originX = 0.0;
+            vp.originY = 0.0;
+            vp.width = static_cast<double>(rtWidth);
+            vp.height = static_cast<double>(rtHeight);
+            vp.znear = 0.0;
+            vp.zfar = 1.0;
+            [encoder setViewport:vp];
+        }
+        {
+            // The scissor test (section 14.9.2), mapped as for an
+            // immediate-mode draw. A box that holds no pixel of the target
+            // passes no fragment: the pass (and a pending clear it carries)
+            // is kept, the quad is not drawn.
+            MTLScissorRect sr;
+            sr.x = 0;
+            sr.y = 0;
+            sr.width = rtWidth;
+            sr.height = rtHeight;
+            bool scissorEmpty = false;
+            if (state.scissorTestEnabled) {
+                GLsizei glW = state.scissorWidth;
+                GLsizei glH = state.scissorHeight;
+                const GLint metalX = std::max<GLint>(0, state.scissorX);
+                const GLint metalYBottomLeft = std::max<GLint>(0, state.scissorY);
+                GLint metalY = static_cast<GLint>(rtHeight) - metalYBottomLeft - glH;
+                if (metalY < 0) {
+                    glH += metalY;
+                    metalY = 0;
+                }
+                const GLsizei availW = static_cast<GLsizei>(rtWidth) - metalX;
+                const GLsizei availH = static_cast<GLsizei>(rtHeight) - metalY;
+                const GLsizei finalW = std::min<GLsizei>(glW, std::max<GLsizei>(0, availW));
+                const GLsizei finalH = std::min<GLsizei>(glH, std::max<GLsizei>(0, availH));
+                if (state.scissorWidth <= 0 || state.scissorHeight <= 0 ||
+                    finalW <= 0 || finalH <= 0) {
+                    scissorEmpty = true;
+                } else {
+                    sr.x = static_cast<NSUInteger>(metalX);
+                    sr.y = static_cast<NSUInteger>(metalY);
+                    sr.width = static_cast<NSUInteger>(finalW);
+                    sr.height = static_cast<NSUInteger>(finalH);
+                }
+            }
+            if (scissorEmpty) {
+                [encoder endEncoding];
+                // A pass into a framebuffer object leaves the default
+                // framebuffer's readback source (what a read of its colour
+                // copies from) where it was: ReadPixels obtains the values
+                // of the read framebuffer's selected buffer (GL 4.6 core
+                // section 18.2.3). The object's target stands in only while
+                // no default target has been recorded.
+                if (!isFBODraw || readbackSourceTexture == nil) {
+                    readbackSourceTexture = sizeTexture;
+                    readbackSourceIsBGRA =
+                        sizeTexture.pixelFormat == MTLPixelFormatBGRA8Unorm;
+                }
+                if (!isFBODraw) {
+                    markDefaultMsaaColorDirty();
+                }
+                pendingPresent = true;
+                return true;
+            }
+            [encoder setScissorRect:sr];
+        }
+        // The quad: the covered pixels' edges in window coordinates, in clip
+        // space over the whole target, at the raster position's window z,
+        // with its colour and the texture coordinates of units 0 and 1.
+        struct PixelQuadVertex {
+            float position[4];
+            float color[4];
+            float texcoord[4];
+            float texcoord1[4];
+        };
+        static_assert(sizeof(PixelQuadVertex) == 64,
+                      "the fixed-function vertex layout is 64 bytes");
+        auto ndcX = [&](GLint x) {
+            return static_cast<float>(2.0 * static_cast<double>(x) /
+                                      static_cast<double>(rtWidth) - 1.0);
+        };
+        auto ndcY = [&](GLint y) {
+            return static_cast<float>(2.0 * static_cast<double>(y) /
+                                      static_cast<double>(rtHeight) - 1.0);
+        };
+        const float z = std::clamp(info.rasterZ, 0.0f, 1.0f);
+        PixelQuadVertex quad[4];
+        const GLint xs[4] = {info.windowX0, info.windowX1, info.windowX0, info.windowX1};
+        const GLint ys[4] = {info.windowY0, info.windowY0, info.windowY1, info.windowY1};
+        for (int v = 0; v < 4; ++v) {
+            quad[v].position[0] = ndcX(xs[v]);
+            quad[v].position[1] = ndcY(ys[v]);
+            quad[v].position[2] = z;
+            quad[v].position[3] = 1.0f;
+            for (int c = 0; c < 4; ++c) {
+                quad[v].color[c] = info.rasterColor[static_cast<std::size_t>(c)];
+                quad[v].texcoord[c] = info.rasterTexcoord0[static_cast<std::size_t>(c)];
+                quad[v].texcoord1[c] = info.rasterTexcoord1[static_cast<std::size_t>(c)];
+            }
+        }
+        [encoder setVertexBytes:quad length:sizeof(quad) atIndex:0];
+        const Matrix4 identity = Matrix4::identity();
+        [encoder setVertexBytes:identity.m.data() length:sizeof(float) * 16 atIndex:1];
+        const std::uint32_t clipDepthMode = static_cast<std::uint32_t>(GL_ZERO_TO_ONE);
+        [encoder setVertexBytes:&clipDepthMode length:sizeof(clipDepthMode) atIndex:2];
+        const std::uint32_t clipOrigin = static_cast<std::uint32_t>(state.clipOrigin);
+        [encoder setVertexBytes:&clipOrigin length:sizeof(clipOrigin) atIndex:3];
+
+        // The fragment state block of the fixed-function functions
+        // (AppGLImmediateTextureState; the layout encodeImmediateModeDraw
+        // fills): the texture slots, the alpha test and the colour clamp.
+        struct PixelStageState {
+            std::uint32_t enabled;
+            std::uint32_t unit;
+            std::uint32_t envMode;
+            std::uint32_t baseClass;
+            std::uint32_t target;
+            std::uint32_t wrapS;
+            std::uint32_t wrapT;
+            std::uint32_t minFilter;
+            std::uint32_t magFilter;
+            std::uint32_t sampleYFlip;
+            std::uint32_t sampleIsDepth;
+            float lodBias;
+            float borderColor[4];
+            float envColor[4];
+            std::uint32_t combineRGB;
+            std::uint32_t combineAlpha;
+            float rgbScale;
+            float alphaScale;
+            std::uint32_t sourceRGB[3];
+            std::uint32_t sourceAlpha[3];
+            std::uint32_t operandRGB[3];
+            std::uint32_t operandAlpha[3];
+            std::uint32_t wrapR;
+            std::uint32_t cubeFaceClamp;
+            std::uint32_t stagePad[2];
+        };
+        // The polygon stipple words stay zero: the stipple applies to
+        // polygons, not to the fragments of a pixel rectangle (section
+        // 14.6.2).
+        struct PixelTextureState {
+            PixelStageState stage[2];
+            std::uint32_t alphaTestEnabled;
+            std::uint32_t alphaTestFunc;
+            float alphaTestRef;
+            std::uint32_t clampColor;
+            std::uint32_t stippleEnabled;
+            std::int32_t stippleRowBase;
+            std::uint32_t stipplePad[2];
+            std::uint32_t stipple[32];
+        };
+        static_assert(sizeof(PixelStageState) == 160,
+                      "PixelStageState must match AppGLImmediateStage");
+        static_assert(sizeof(PixelTextureState) == 480,
+                      "PixelTextureState must match AppGLImmediateTextureState");
+        auto fillStage = [](PixelStageState& stage,
+                            bool enabled,
+                            GLuint unit,
+                            bool legacyTextureState,
+                            GLenum envMode,
+                            std::uint32_t baseClass,
+                            GLenum target,
+                            GLint wrapS,
+                            GLint wrapT,
+                            GLint minFilter,
+                            GLint magFilter,
+                            bool sampleYFlip,
+                            bool sampleIsDepth,
+                            const std::array<GLfloat, 4>& borderColor,
+                            const std::array<GLfloat, 4>& envColor,
+                            GLenum combineRGB,
+                            GLenum combineAlpha,
+                            GLfloat rgbScale,
+                            GLfloat alphaScale,
+                            const std::array<GLenum, 3>& sourceRGB,
+                            const std::array<GLenum, 3>& sourceAlpha,
+                            const std::array<GLenum, 3>& operandRGB,
+                            const std::array<GLenum, 3>& operandAlpha,
+                            GLfloat lodBias) {
+            stage.enabled = enabled ? 1u : 0u;
+            stage.unit = unit;
+            stage.envMode = legacyTextureState ? static_cast<std::uint32_t>(envMode) : 0u;
+            stage.baseClass = legacyTextureState ? baseClass : 0u;
+            stage.target = (target == GL_TEXTURE_1D || target == GL_TEXTURE_RECTANGLE)
+                ? static_cast<std::uint32_t>(target)
+                : 0u;
+            stage.wrapS = static_cast<std::uint32_t>(wrapS);
+            stage.wrapT = static_cast<std::uint32_t>(wrapT);
+            stage.minFilter = static_cast<std::uint32_t>(minFilter);
+            stage.magFilter = static_cast<std::uint32_t>(magFilter);
+            stage.sampleYFlip = sampleYFlip ? 1u : 0u;
+            stage.sampleIsDepth = legacyTextureState && sampleIsDepth ? 1u : 0u;
+            stage.lodBias = lodBias;
+            for (std::size_t c = 0; c < 4; ++c) {
+                stage.borderColor[c] = borderColor[c];
+                stage.envColor[c] = envColor[c];
+            }
+            stage.combineRGB = legacyTextureState ? static_cast<std::uint32_t>(combineRGB) : 0u;
+            stage.combineAlpha = legacyTextureState ? static_cast<std::uint32_t>(combineAlpha) : 0u;
+            stage.rgbScale = rgbScale;
+            stage.alphaScale = alphaScale;
+            for (std::size_t i = 0; i < 3; ++i) {
+                stage.sourceRGB[i] = legacyTextureState ? static_cast<std::uint32_t>(sourceRGB[i]) : 0u;
+                stage.sourceAlpha[i] = legacyTextureState ? static_cast<std::uint32_t>(sourceAlpha[i]) : 0u;
+                stage.operandRGB[i] = legacyTextureState ? static_cast<std::uint32_t>(operandRGB[i]) : 0u;
+                stage.operandAlpha[i] = legacyTextureState ? static_cast<std::uint32_t>(operandAlpha[i]) : 0u;
+            }
+        };
+        if (!stencilKind) {
+            PixelTextureState textureState = {};
+            fillStage(textureState.stage[0], textured, state.textureUnit,
+                      appglCompatProfileEnabled() && state.textureBaseClass != 0u,
+                      state.textureEnvMode, state.textureBaseClass, state.textureTarget,
+                      state.textureWrapS, state.textureWrapT,
+                      state.textureMinFilter, state.textureMagFilter,
+                      state.textureSampleYFlip, state.textureSampleIsDepth,
+                      state.textureBorderColor, state.textureEnvColor,
+                      state.textureCombineRGB, state.textureCombineAlpha,
+                      state.textureRGBScale, state.textureAlphaScale,
+                      state.textureSourceRGB, state.textureSourceAlpha,
+                      state.textureOperandRGB, state.textureOperandAlpha,
+                      state.textureLodBias);
+            fillStage(textureState.stage[1], textured1, state.textureUnit1,
+                      appglCompatProfileEnabled() && state.textureBaseClass1 != 0u,
+                      state.textureEnvMode1, state.textureBaseClass1, state.textureTarget1,
+                      state.textureWrapS1, state.textureWrapT1,
+                      state.textureMinFilter1, state.textureMagFilter1,
+                      state.textureSampleYFlip1, state.textureSampleIsDepth1,
+                      state.textureBorderColor1, state.textureEnvColor1,
+                      state.textureCombineRGB1, state.textureCombineAlpha1,
+                      state.textureRGBScale1, state.textureAlphaScale1,
+                      state.textureSourceRGB1, state.textureSourceAlpha1,
+                      state.textureOperandRGB1, state.textureOperandAlpha1,
+                      state.textureLodBias1);
+            textureState.alphaTestEnabled =
+                (appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
+                 state.alphaTestEnabled && state.alphaTestFunc != GL_ALWAYS)
+                    ? 1u
+                    : 0u;
+            textureState.alphaTestFunc = static_cast<std::uint32_t>(state.alphaTestFunc);
+            textureState.alphaTestRef = state.alphaTestRef;
+            textureState.clampColor = state.clampFragmentColor ? 1u : 0u;
+            [encoder setFragmentBytes:&textureState length:sizeof(textureState) atIndex:0];
+        }
+        struct PixelParams {
+            float rasterOrigin[2];
+            float zoom[2];
+            std::uint32_t size[2];
+            std::uint32_t flipY;
+            float targetHeight;
+            float rasterColor[4];
+            std::uint32_t clampGroups;
+            std::uint32_t stencilChannel;
+            std::uint32_t reserved[2];
+        };
+        static_assert(sizeof(PixelParams) == 64,
+                      "PixelParams must match AppGLPixelParams");
+        PixelParams params = {};
+        params.rasterOrigin[0] = info.rasterX;
+        params.rasterOrigin[1] = info.rasterY;
+        params.zoom[0] = info.zoomX;
+        params.zoom[1] = info.zoomY;
+        params.size[0] = static_cast<std::uint32_t>(info.width);
+        params.size[1] = static_cast<std::uint32_t>(info.height);
+        params.flipY = flipY ? 1u : 0u;
+        params.targetHeight = static_cast<float>(rtHeight);
+        for (std::size_t c = 0; c < 4; ++c) {
+            params.rasterColor[c] = info.rasterColor[c];
+        }
+        params.clampGroups = info.clampGroups ? 1u : 0u;
+        params.stencilChannel = stencilChannel;
+        [encoder setFragmentBytes:&params length:sizeof(params) atIndex:1];
+        [encoder setFragmentTexture:groupTexture atIndex:2];
+        if (textured) {
+            noteTextureReadForFixedFunctionDraw(userTexture);
+            [encoder setFragmentTexture:userTexture atIndex:0];
+            id<MTLSamplerState> samp = state.metalSamplerState != nullptr
+                ? (__bridge id<MTLSamplerState>)(state.metalSamplerState)
+                : immediateModeDefaultSampler();
+            if (samp != nil) {
+                [encoder setFragmentSamplerState:samp atIndex:0];
+            }
+            // Slot 1 is declared by the textured function and read only
+            // while unit 1 applies a texture; otherwise it repeats slot 0
+            // with the default sampler (as encodeImmediateModeDraw binds it).
+            id<MTLTexture> slot1 = textured1 ? userTexture1 : userTexture;
+            if (textured1) {
+                noteTextureReadForFixedFunctionDraw(userTexture1);
+            }
+            [encoder setFragmentTexture:slot1 atIndex:1];
+            id<MTLSamplerState> samp1 = (textured1 && state.metalSamplerState1 != nullptr)
+                ? (__bridge id<MTLSamplerState>)(state.metalSamplerState1)
+                : immediateModeDefaultSampler();
+            if (samp1 != nil) {
+                [encoder setFragmentSamplerState:samp1 atIndex:1];
+            }
+        }
+        [encoder drawPrimitives:MTLPrimitiveTypeTriangleStrip
+                    vertexStart:0
+                    vertexCount:4];
+        [encoder endEncoding];
+        // As at the empty-scissor exit: a framebuffer-object quad leaves
+        // the default framebuffer's readback source where it was.
+        if (!isFBODraw || readbackSourceTexture == nil) {
+            readbackSourceTexture = sizeTexture;
+            readbackSourceIsBGRA = sizeTexture.pixelFormat == MTLPixelFormatBGRA8Unorm;
+        } else if (traceReadbackEnabled()) {
+            std::fprintf(stderr,
+                "[READBACK] framebuffer object pass %p keeps the default "
+                "readback source %p\n",
+                (void*)sizeTexture, (void*)readbackSourceTexture);
+        }
+        if (!isFBODraw) {
+            markDefaultMsaaColorDirty();
+        }
+        pendingPresent = true;
+        return true;
+    }
+
     bool encodeImmediateModeDraw(const ImmediateDrawInfo& info) {
         FG_TRACE(@"encodeImmediateModeDraw: enter mode=0x%X verts=%zu tex=%p",
                  info.mode, info.vertexCount, info.metalTexture);
@@ -39564,6 +40710,10 @@ bool MetalFrameGraph::encodeTranslatedDraw(TranslatedDrawInfo& info) {
 
 bool MetalFrameGraph::encodeImmediateModeDraw(const ImmediateDrawInfo& info) {
     return impl_->encodeImmediateModeDraw(info);
+}
+
+bool MetalFrameGraph::encodePixelRectangleDraw(const PixelRectangleDrawInfo& info) {
+    return impl_->encodePixelRectangleDraw(info);
 }
 
 bool MetalFrameGraph::clearLayeredTextureDepth(void* tex, std::uint32_t arrayLength, float depth) {

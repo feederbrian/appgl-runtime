@@ -2710,6 +2710,473 @@ bool GLContext::bitmapMaskCompat(GLsizei width,
     return ok;
 }
 
+// One pixel rectangle drawn on the GPU into the current draw framebuffer
+// (GL 4.6 compatibility sections 18.1.2, 14.8 and 18.3.1): `groups` holds
+// width x height groups, row 0 the bottom row, as PixelRectangleDrawInfo
+// describes them for `kind`. Group (n, m) covers the window rectangle from
+// (originX + zoomX n, originY + zoomY m) to (originX + zoomX (n + 1),
+// originY + zoomY (m + 1)); its fragments take the raster position's
+// window z, colour and texture coordinates where the group does not supply
+// them, and the per-fragment state of the context. The quad is drawn after
+// every clear recorded before it, as an immediate-mode draw is. The default
+// framebuffer's CPU copies of what the quad writes are left stale, so that
+// every later reader reads the render target; a framebuffer object's
+// attachments are marked written on the GPU, each colour image records the
+// row order the write leaves, and a colour texture's CPU copies are read
+// back from the texture. Returns false when the frame graph refused the
+// draw.
+bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
+                                        const float* groups,
+                                        GLsizei width,
+                                        GLsizei height,
+                                        GLfloat originX,
+                                        GLfloat originY,
+                                        GLfloat zoomX,
+                                        GLfloat zoomY) {
+    using Kind = PixelRectangleDrawInfo::Kind;
+    if (impl_->frameGraph == nullptr || groups == nullptr ||
+        width <= 0 || height <= 0 || zoomX == 0.0f || zoomY == 0.0f ||
+        kind > static_cast<std::uint32_t>(Kind::DepthStencil)) {
+        return false;
+    }
+    PixelRectangleDrawInfo info;
+    info.kind = static_cast<Kind>(kind);
+    info.groups = groups;
+    info.width = width;
+    info.height = height;
+    // Section 18.1.2: a pixel belongs to the image when its centre c lies
+    // in [low, high) on each axis, low and high the image's edges in the
+    // order of increasing window coordinates.
+    auto coveredSpan = [](double origin, double zoom, GLsizei count,
+                          GLint& lo, GLint& hi) {
+        const double a = origin;
+        const double b = origin + zoom * static_cast<double>(count);
+        constexpr double kLimit = 16777216.0;
+        lo = static_cast<GLint>(
+            std::clamp(std::ceil(std::min(a, b) - 0.5), -kLimit, kLimit));
+        hi = static_cast<GLint>(
+            std::clamp(std::ceil(std::max(a, b) - 0.5), -kLimit, kLimit));
+    };
+    coveredSpan(originX, zoomX, width, info.windowX0, info.windowX1);
+    coveredSpan(originY, zoomY, height, info.windowY0, info.windowY1);
+    if (info.windowX0 >= info.windowX1 || info.windowY0 >= info.windowY1) {
+        return true;
+    }
+    info.rasterX = originX;
+    info.rasterY = originY;
+    info.rasterZ = impl_->fixedFunctionRasterPosition[2];
+    info.zoomX = zoomX;
+    info.zoomY = zoomY;
+    for (std::size_t c = 0; c < 4; ++c) {
+        info.rasterColor[c] = impl_->fixedFunctionRasterColor[c];
+        info.rasterTexcoord0[c] = impl_->fixedFunctionRasterTexcoords[0][c];
+        info.rasterTexcoord1[c] = impl_->fixedFunctionRasterTexcoords[1][c];
+    }
+    info.clampGroups = impl_->fragmentColorClampActive();
+
+    ImmediateDrawInfo& state = info.state;
+    // The texture units apply to the fragments of a colour rectangle, a
+    // bitmap and a depth rectangle with the raster position's texture
+    // coordinates (section 18.1.2). Two-dimensional and rectangle textures
+    // on the two lowest enabled units are applied, as on the immediate-mode
+    // route; a unit whose enabled target is another one passes the fragment
+    // on unaltered here.
+    const bool texturedKind = info.kind == Kind::Color ||
+        info.kind == Kind::BitmapMask || info.kind == Kind::Depth;
+    Impl::ImmediateModeVertex corners[4] = {};
+    for (int v = 0; v < 4; ++v) {
+        corners[v].position[0] = static_cast<float>(
+            (v & 1) ? info.windowX1 : info.windowX0);
+        corners[v].position[1] = static_cast<float>(
+            (v & 2) ? info.windowY1 : info.windowY0);
+        corners[v].position[2] = info.rasterZ;
+        corners[v].position[3] = 1.0f;
+        for (std::size_t c = 0; c < 4; ++c) {
+            corners[v].color[c] = info.rasterColor[c];
+            corners[v].texcoord[c] = info.rasterTexcoord0[c];
+            corners[v].texcoord1[c] = info.rasterTexcoord1[c];
+        }
+    }
+    struct PixelUnitTexture {
+        void* metalTexture = nullptr;
+        void* samplerState = nullptr;
+        GLenum internalFormat = 0;
+        GLenum target = 0;
+        GLTextureParameters params;
+        bool sampleYFlip = false;
+        GLuint unit = 0;
+    };
+    auto resolveUnitTexture = [&](GLuint unit, PixelUnitTexture& out) -> bool {
+        for (GLenum target : {GL_TEXTURE_CUBE_MAP, GL_TEXTURE_3D,
+                              GL_TEXTURE_RECTANGLE, GL_TEXTURE_2D,
+                              GL_TEXTURE_1D}) {
+            if (!impl_->state->isTextureEnableIndexed(target, unit)) {
+                continue;
+            }
+            if (target != GL_TEXTURE_2D && target != GL_TEXTURE_RECTANGLE) {
+                return false;
+            }
+            const GLuint texName = impl_->state->boundTextureOnUnit(unit, target);
+            GLTextureObject* tex = texName != 0
+                ? impl_->objects->textures().get(texName)
+                : impl_->compatDefaultTexture(target);
+            if (tex == nullptr ||
+                !impl_->rebuildReleasedTextureStorage(*tex, texName)) {
+                continue;
+            }
+            const GLTextureParameters effectiveParams =
+                impl_->effectiveFixedFunctionTextureParams(unit, *tex);
+            if (!impl_->sampledTextureCompleteForSampler(*tex, effectiveParams)) {
+                continue;
+            }
+            const GLuint samplerName = impl_->state->boundSampler(unit);
+            GLSamplerObject* sampler = samplerName != 0
+                ? impl_->objects->samplers().get(samplerName)
+                : nullptr;
+            if (sampler != nullptr && sampler->instantiated) {
+                out.samplerState = impl_->samplerStateForTarget(*sampler, target);
+            }
+            if (out.samplerState == nullptr) {
+                (void)impl_->rebuildTextureSamplerState(texName, *tex);
+                out.samplerState = tex->metalSampler;
+            }
+            out.internalFormat = tex->desc.internalFormat;
+            out.target = target;
+            out.params = effectiveParams;
+            out.unit = unit;
+            out.sampleYFlip =
+                target == GL_TEXTURE_2D &&
+                isColorFormat(tex->desc.internalFormat) &&
+                impl_->fixedFunctionTextureSampleYFlip(
+                    unit, *tex, corners, 4, Matrix4::identity());
+            out.metalTexture = impl_->resolveSwizzledTexture(*tex);
+            return out.metalTexture != nullptr;
+        }
+        return false;
+    };
+    PixelUnitTexture unitTextures[2];
+    std::size_t unitTextureCount = 0;
+    if (texturedKind && appglCompatProfileEnabled()) {
+        for (GLuint unit = 0; unit < 2; ++unit) {
+            if (resolveUnitTexture(unit, unitTextures[unitTextureCount])) {
+                ++unitTextureCount;
+            } else {
+                unitTextures[unitTextureCount] = PixelUnitTexture{};
+            }
+        }
+    }
+    auto fillSlot = [&](const PixelUnitTexture& unitTexture, bool second) {
+        const std::uint32_t baseClass = appglImmediateTextureBaseClass(
+            unitTexture.internalFormat, &unitTexture.params);
+        const auto& env = impl_->texEnvUnits[unitTexture.unit];
+        const std::array<GLfloat, 4> envColor = {
+            env.color[0], env.color[1], env.color[2], env.color[3]};
+        const std::array<GLfloat, 4> border =
+            appglImmediateResolvedBorderColor(unitTexture.internalFormat,
+                                              unitTexture.params);
+        const GLfloat lodBias =
+            impl_->fixedFunctionLodBias(unitTexture.unit, unitTexture.params);
+        const bool isDepth =
+            appglImmediateTextureFormatIsDepth(unitTexture.internalFormat);
+        if (!second) {
+            state.metalTexture = unitTexture.metalTexture;
+            state.metalSamplerState = unitTexture.samplerState;
+            state.textureTarget = unitTexture.target;
+            state.textureUnit = unitTexture.unit;
+            state.textureSampleYFlip = unitTexture.sampleYFlip;
+            state.textureWrapS = unitTexture.params.wrapS;
+            state.textureWrapT = unitTexture.params.wrapT;
+            state.textureMinFilter = unitTexture.params.minFilter;
+            state.textureMagFilter = unitTexture.params.magFilter;
+            state.textureBorderColor = border;
+            state.textureLodBias = lodBias;
+            if (baseClass != 0u) {
+                state.textureEnvMode = env.mode;
+                state.textureBaseClass = baseClass;
+                state.textureSampleIsDepth = isDepth;
+                state.textureEnvColor = envColor;
+                state.textureCombineRGB = env.combineRGB;
+                state.textureCombineAlpha = env.combineAlpha;
+                state.textureSourceRGB = env.sourceRGB;
+                state.textureSourceAlpha = env.sourceAlpha;
+                state.textureOperandRGB = env.operandRGB;
+                state.textureOperandAlpha = env.operandAlpha;
+                state.textureRGBScale = env.rgbScale;
+                state.textureAlphaScale = env.alphaScale;
+            }
+            return;
+        }
+        state.metalTexture1 = unitTexture.metalTexture;
+        state.metalSamplerState1 = unitTexture.samplerState;
+        state.textureTarget1 = unitTexture.target;
+        state.textureUnit1 = unitTexture.unit;
+        state.textureSampleYFlip1 = unitTexture.sampleYFlip;
+        state.textureWrapS1 = unitTexture.params.wrapS;
+        state.textureWrapT1 = unitTexture.params.wrapT;
+        state.textureMinFilter1 = unitTexture.params.minFilter;
+        state.textureMagFilter1 = unitTexture.params.magFilter;
+        state.textureBorderColor1 = border;
+        state.textureLodBias1 = lodBias;
+        if (baseClass != 0u) {
+            state.textureEnvMode1 = env.mode;
+            state.textureBaseClass1 = baseClass;
+            state.textureSampleIsDepth1 = isDepth;
+            state.textureEnvColor1 = envColor;
+            state.textureCombineRGB1 = env.combineRGB;
+            state.textureCombineAlpha1 = env.combineAlpha;
+            state.textureSourceRGB1 = env.sourceRGB;
+            state.textureSourceAlpha1 = env.sourceAlpha;
+            state.textureOperandRGB1 = env.operandRGB;
+            state.textureOperandAlpha1 = env.operandAlpha;
+            state.textureRGBScale1 = env.rgbScale;
+            state.textureAlphaScale1 = env.alphaScale;
+        }
+    };
+    if (unitTextureCount > 0) {
+        fillSlot(unitTextures[0], false);
+    }
+    if (unitTextureCount > 1) {
+        fillSlot(unitTextures[1], true);
+    }
+
+    // The draw framebuffer's targets and the per-fragment state, as an
+    // immediate-mode draw takes them (endImmediate).
+    {
+        GLsizei fboW = 0;
+        GLsizei fboH = 0;
+        void* fboDSTex = nullptr;
+        std::uint32_t fboArrayLen = 0;
+        std::uint32_t fboDSSlice = 0;
+        std::uint32_t fboDSLevel = 0;
+        std::array<void*, 7> extraColTex = {};
+        std::array<std::uint32_t, 8> colSlices = {};
+        std::array<std::uint32_t, 8> colLevels = {};
+        std::array<TranslatedDrawInfo::FboColorAlphaMode, 8> colAlphaModes = {};
+        void* fboColTex = impl_->resolveFBOColorTarget(
+            fboW, fboH, fboDSTex, &fboArrayLen, &extraColTex,
+            &colSlices, &colLevels, &colAlphaModes, &fboDSSlice, &fboDSLevel);
+        state.fboColorTexture = fboColTex;
+        state.fboDepthStencilTexture = fboDSTex;
+        state.fboStencilTexture = impl_->resolveFBOSeparateStencilTarget(
+            &state.fboStencilSlice, &state.fboStencilLevel);
+        state.fboExtraColorTextures = extraColTex;
+        state.fboColorSlices = colSlices;
+        state.fboColorLevels = colLevels;
+        state.fboColorAlphaModes = colAlphaModes;
+        state.fboColorSlice = colSlices[0];
+        state.fboColorLevel = colLevels[0];
+        state.fboColorAlphaMode = colAlphaModes[0];
+        state.fboDepthStencilSlice = fboDSSlice;
+        state.fboDepthStencilLevel = fboDSLevel;
+        state.fboWidth = fboW;
+        state.fboHeight = fboH;
+    }
+    if (impl_->state->boundDrawFramebuffer() != 0 &&
+        state.fboColorTexture == nullptr &&
+        state.fboDepthStencilTexture == nullptr &&
+        state.fboStencilTexture == nullptr &&
+        std::all_of(state.fboExtraColorTextures.begin(),
+                    state.fboExtraColorTextures.end(),
+                    [](void* texture) { return texture == nullptr; })) {
+        // A framebuffer object with nothing to draw into.
+        return true;
+    }
+    state.clipOrigin = impl_->state->clipOrigin();
+    state.clipDepthMode = impl_->state->clipDepthMode();
+    state.depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
+    state.depthFunc = impl_->state->depthState().func;
+    state.depthWriteMask = impl_->state->depthState().writeMask != GL_FALSE;
+    {
+        const auto& stencil = impl_->state->stencilState();
+        state.stencilTestEnabled = impl_->state->isEnabled(GL_STENCIL_TEST);
+        state.stencilFrontFunc = stencil.front.func;
+        state.stencilFrontRef = stencil.front.ref;
+        state.stencilFrontValueMask = stencil.front.valueMask;
+        state.stencilFrontFail = stencil.front.fail;
+        state.stencilFrontDepthFail = stencil.front.depthFail;
+        state.stencilFrontDepthPass = stencil.front.depthPass;
+        state.stencilFrontWriteMask = stencil.front.writeMask;
+        state.stencilBackFunc = stencil.back.func;
+        state.stencilBackRef = stencil.back.ref;
+        state.stencilBackValueMask = stencil.back.valueMask;
+        state.stencilBackFail = stencil.back.fail;
+        state.stencilBackDepthFail = stencil.back.depthFail;
+        state.stencilBackDepthPass = stencil.back.depthPass;
+        state.stencilBackWriteMask = stencil.back.writeMask;
+    }
+    maskMissingFboDepthStencilAttachmentsForDraw(*impl_, state);
+    state.frontFace = impl_->state->rasterState().frontFace;
+    state.polygonOffsetEnabled = false;
+    state.clampFragmentColor = impl_->fragmentColorClampActive();
+    const auto& alphaTest = impl_->state->alphaTestState();
+    state.alphaTestEnabled =
+        appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
+        impl_->state->isEnabled(GL_ALPHA_TEST);
+    state.alphaTestFunc = alphaTest.func;
+    state.alphaTestRef = impl_->alphaTestReferenceForDraw();
+    const auto& glBlend = impl_->state->blendState();
+    state.blend.enabled =
+        impl_->state->isEnabled(GL_BLEND) &&
+        !impl_->state->isEnabled(GL_COLOR_LOGIC_OP);
+    state.blend.srcRGB = glBlend.srcRGB;
+    state.blend.dstRGB = glBlend.dstRGB;
+    state.blend.srcAlpha = glBlend.srcAlpha;
+    state.blend.dstAlpha = glBlend.dstAlpha;
+    state.blend.equationRGB = glBlend.equationRGB;
+    state.blend.equationAlpha = glBlend.equationAlpha;
+    std::memcpy(state.blend.color, glBlend.color, sizeof(state.blend.color));
+    state.blend.colorMaskR = glBlend.colorMask[0] != GL_FALSE;
+    state.blend.colorMaskG = glBlend.colorMask[1] != GL_FALSE;
+    state.blend.colorMaskB = glBlend.colorMask[2] != GL_FALSE;
+    state.blend.colorMaskA = glBlend.colorMask[3] != GL_FALSE;
+    state.drawBufferBlendDiffers = fillDrawBufferBlendStates(
+        *impl_->state, state.blend,
+        !impl_->state->isEnabled(GL_COLOR_LOGIC_OP),
+        state.drawBufferBlend);
+    state.scissorTestEnabled = impl_->state->isEnabled(GL_SCISSOR_TEST);
+    {
+        const auto& sc = impl_->state->scissor();
+        state.scissorX = sc.x;
+        state.scissorY = sc.y;
+        state.scissorWidth = sc.width;
+        state.scissorHeight = sc.height;
+    }
+
+    // A glClear of the default framebuffer is held until the next draw
+    // encodes it (encodePendingWork): the quad lands after it, as an
+    // immediate-mode draw does, so that a clear recorded before the pixel
+    // rectangle cannot land on top of it. The drawable is sized for the
+    // viewport first: a resize drops work not yet committed.
+    impl_->ensureDefaultDrawableForViewportExtent();
+    impl_->encodePendingWork();
+    if (!impl_->materializeLazyFboCanonicalClearsForDrawFramebuffer()) {
+        return false;
+    }
+    if (!impl_->frameGraph->encodePixelRectangleDraw(info)) {
+        emitDebugMessage(GL_DEBUG_SOURCE_API,
+                         GL_DEBUG_TYPE_ERROR,
+                         0,
+                         GL_DEBUG_SEVERITY_HIGH,
+                         "pixel rectangle: MetalFrameGraph failed to encode the quad");
+        return false;
+    }
+    const bool stencilKind =
+        info.kind == Kind::Stencil || info.kind == Kind::DepthStencil;
+    const bool depthWritten = stencilKind
+        ? (info.kind == Kind::DepthStencil && state.depthWriteMask)
+        : (state.depthTestEnabled && state.depthWriteMask);
+    const bool stencilWritten = stencilKind || state.stencilTestEnabled;
+    if (impl_->state->boundDrawFramebuffer() == 0) {
+        if (!stencilKind) {
+            // The quad's colour is in the render target only: the CPU colour
+            // copy, and a clear still to be applied to it, no longer hold the
+            // framebuffer's contents.
+            impl_->defaultFramebufferShadowValid = false;
+            impl_->defaultFbShadowClearPending = false;
+        }
+        if (depthWritten) {
+            impl_->defaultFramebufferDepthShadowValid = false;
+        }
+        if (stencilWritten) {
+            impl_->defaultFramebufferStencilShadowValid = false;
+        }
+    } else {
+        impl_->markBoundDrawFramebufferWrites(
+            0, depthWritten, stencilWritten,
+            state.clipOrigin != GL_UPPER_LEFT);
+        if (!stencilKind) {
+            // A framebuffer write leaves an image's rows in render order:
+            // under a LOWER_LEFT clip origin window row 0 is the last row of
+            // the Metal texture. Each colour image the quad drew records that
+            // order (the level and its texture, or the renderbuffer), as the
+            // other framebuffer writes do, so that sampling, GetTexImage and
+            // ReadPixels take its rows the right way up. A texture level
+            // written on the GPU holds its texels in the Metal texture alone,
+            // while GenerateMipmap, partial uploads and the CPU drawing routes
+            // read and write the level's CPU copies: those are read back from
+            // the texture here, so that a later command finds what the quad
+            // drew (GL 4.6 compatibility section 18.1; core section 2.1).
+            const bool lowerLeft = state.clipOrigin != GL_UPPER_LEFT;
+            static const bool tracePixelRectangle =
+                appglEnvEnabledDefaultOff("APPGL_TRACE_PIXEL_RECT");
+            std::vector<std::pair<GLTextureObject*, GLuint>> drawnTextures;
+            if (GLFramebufferObject* fbo =
+                    impl_->objects->framebuffers().get(
+                        impl_->state->boundDrawFramebuffer())) {
+                for (GLenum drawBuffer : fbo->drawBuffers) {
+                    if (drawBuffer == GL_NONE) {
+                        continue;
+                    }
+                    const GLFramebufferAttachment* attachment =
+                        impl_->framebufferAttachment(*fbo, drawBuffer);
+                    if (attachment == nullptr || attachment->object == 0) {
+                        continue;
+                    }
+                    if (attachment->kind ==
+                        GLFramebufferAttachment::Kind::Renderbuffer) {
+                        if (GLRenderbufferObject* rb =
+                                impl_->objects->renderbuffers().get(
+                                    attachment->object)) {
+                            rb->framebufferReadbackYFlip = lowerLeft;
+                        }
+                        continue;
+                    }
+                    if (attachment->kind !=
+                        GLFramebufferAttachment::Kind::Texture) {
+                        continue;
+                    }
+                    const auto resolved =
+                        impl_->resolveTextureAttachmentStorage(*attachment);
+                    GLTextureObject* texture = resolved.storageTexture;
+                    if (!resolved.valid || texture == nullptr) {
+                        continue;
+                    }
+                    setTextureLevelFramebufferYFlipped(
+                        *texture, resolved.level, lowerLeft);
+                    if (lowerLeft) {
+                        texture->wasFramebufferRenderedTo = true;
+                        if (resolved.attachedTexture != nullptr) {
+                            resolved.attachedTexture->wasFramebufferRenderedTo =
+                                true;
+                        }
+                    }
+                    if (tracePixelRectangle) {
+                        std::fprintf(stderr,
+                                     "[APPGL_PIXEL_RECT] framebuffer object "
+                                     "colour texture=%u level=%d layer=%d "
+                                     "lower-left=%d\n",
+                                     attachment->object, resolved.level,
+                                     resolved.layer, lowerLeft ? 1 : 0);
+                    }
+                    if (std::none_of(drawnTextures.begin(), drawnTextures.end(),
+                                     [&](const auto& drawn) {
+                                         return drawn.first == texture;
+                                     })) {
+                        drawnTextures.emplace_back(texture, attachment->object);
+                    }
+                }
+            }
+            for (const auto& [texture, name] : drawnTextures) {
+                // The quad's command buffer completes first: the drain is
+                // taken by the attached name, which a view shares with the
+                // texture whose storage it is.
+                impl_->drainPendingGpuProducers({
+                    {Impl::GpuResourceAccess::Kind::Texture, name,
+                     kProducerAll},
+                });
+                const bool current =
+                    impl_->refreshTextureColorShadowsFromMetal(*texture);
+                if (tracePixelRectangle) {
+                    std::fprintf(stderr,
+                                 "[APPGL_PIXEL_RECT] texture=%u CPU copies %s\n",
+                                 name, current ? "read back" : "left behind");
+                }
+            }
+        }
+    }
+    return true;
+}
+
 bool GLContext::drawPixelsCompat(GLsizei width,
                                  GLsizei height,
                                  GLenum format,
@@ -2731,7 +3198,6 @@ bool GLContext::drawPixelsCompat(GLsizei width,
     if (classicDrawRefusedForMeshPipeline("glDrawPixels")) {
         return true;
     }
-    impl_->noteDrawInQueryScope();
     const bool packedRGB =
         type == GL_UNSIGNED_BYTE_3_3_2 ||
         type == GL_UNSIGNED_BYTE_2_3_3_REV ||
@@ -2876,14 +3342,6 @@ bool GLContext::drawPixelsCompat(GLsizei width,
             }
         }
     }
-    if (pixels == nullptr) {
-        return true;
-    }
-    const GLfloat zoomX = impl_->fixedFunctionPixelZoomX;
-    const GLfloat zoomY = impl_->fixedFunctionPixelZoomY;
-    if (zoomX == 0.0f || zoomY == 0.0f) {
-        return true;
-    }
     const std::size_t pixelBytes =
         packedPixelBytes != 0u ? packedPixelBytes : componentCount * componentBytes;
     const auto& store = impl_->state->pixelStore();
@@ -2892,10 +3350,95 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         static_cast<std::size_t>(store.unpackRowLength > 0 ? store.unpackRowLength : width);
     const std::size_t rowBytes =
         alignByteCount(sourceWidth * pixelBytes, store.unpackAlignment);
+    // GL 4.6 compatibility sections 8.4.4.1 and 18.1: with a pixel unpack
+    // buffer bound, `pixels` is an offset into the buffer. An image that
+    // would be read past the end of the buffer, from a mapped buffer, or
+    // from an offset that is not a multiple of the size of its elements is
+    // an INVALID_OPERATION error.
+    if (impl_->state->boundBuffer(GL_PIXEL_UNPACK_BUFFER) != 0) {
+        const std::size_t skipRows =
+            static_cast<std::size_t>(std::max<GLint>(store.unpackSkipRows, 0));
+        const std::size_t skipPixels =
+            static_cast<std::size_t>(std::max<GLint>(store.unpackSkipPixels, 0));
+        const std::size_t requiredBytes =
+            (skipRows + static_cast<std::size_t>(height) - 1u) * rowBytes +
+            (skipPixels + static_cast<std::size_t>(width)) * pixelBytes;
+        // The size of the GL data type of `type` (table 8.7); 4 for
+        // FLOAT_32_UNSIGNED_INT_24_8_REV, which has none.
+        const std::size_t elementBytes =
+            type == GL_FLOAT_32_UNSIGNED_INT_24_8_REV
+                ? 4u
+                : (packedPixelBytes != 0u ? packedPixelBytes : componentBytes);
+        auto [resolvedPixels, pboOk] = impl_->resolveUnpackPBO(
+            pixels, requiredBytes, std::max<std::size_t>(elementBytes, 1u));
+        if (!pboOk) {
+            pushError(GL_INVALID_OPERATION, "glDrawPixels",
+                      "the image does not fit the pixel unpack buffer, or the buffer is mapped");
+            return false;
+        }
+        pixels = resolvedPixels;
+    }
+    if (pixels == nullptr) {
+        return true;
+    }
+    const GLfloat zoomX = impl_->fixedFunctionPixelZoomX;
+    const GLfloat zoomY = impl_->fixedFunctionPixelZoomY;
+    if (zoomX == 0.0f || zoomY == 0.0f) {
+        return true;
+    }
     const auto* source =
         static_cast<const std::uint8_t*>(pixels) +
         static_cast<std::size_t>(store.unpackSkipRows) * rowBytes +
         static_cast<std::size_t>(store.unpackSkipPixels) * pixelBytes;
+
+    // Colour groups become fragments written to the draw framebuffer (GL 4.6
+    // compatibility sections 18.1.1 and 18.1.2). They are drawn on the GPU
+    // into a framebuffer object; into the default framebuffer when its CPU
+    // colour copy no longer holds its contents (a GPU draw since); and while
+    // a samples query counts the fragments that pass (section 17.3.5). Each
+    // pixel is unpacked into a group, its components converted to floating
+    // point (equations 2.1 and 2.2 for normalized ones) and expanded to RGBA
+    // (sections 8.4.4.3 to 8.4.4.5); the pixel transfer operations scale and
+    // bias each component (section 8.4.5); final conversion clamps the group
+    // to [0, 1] while fragment colour clamping is in effect. Otherwise the
+    // CPU route below paints the default framebuffer's colour copy and sends
+    // the box it drew to the render target.
+    const bool colorGroupsOnGpu =
+        colorDrawPixels &&
+        (impl_->state->boundDrawFramebuffer() != 0 ||
+         !impl_->defaultFramebufferShadowValid ||
+         (impl_->activeQueryTargetMask & kNonGsSampleQueryMask) != 0);
+    if (colorGroupsOnGpu) {
+        const std::size_t groupCount =
+            static_cast<std::size_t>(width) * static_cast<std::size_t>(height);
+        std::vector<float> groups(groupCount * 4u);
+        const auto& scale = impl_->pixelTransferColorScale;
+        const auto& bias = impl_->pixelTransferColorBias;
+        for (GLsizei row = 0; row < height; ++row) {
+            const auto* srcRow = source + static_cast<std::size_t>(row) * rowBytes;
+            for (GLsizei col = 0; col < width; ++col) {
+                double rgba[4] = {0.0, 0.0, 0.0, 1.0};
+                Impl::readCompatUploadSourceRGBA(
+                    srcRow + static_cast<std::size_t>(col) * pixelBytes,
+                    format, type, false, swapBytes, rgba);
+                const std::size_t dst =
+                    (static_cast<std::size_t>(row) * static_cast<std::size_t>(width) +
+                     static_cast<std::size_t>(col)) * 4u;
+                for (std::size_t c = 0; c < 4; ++c) {
+                    groups[dst + c] = static_cast<float>(
+                        rgba[c] * static_cast<double>(scale[c]) +
+                        static_cast<double>(bias[c]));
+                }
+            }
+        }
+        return drawPixelRectangleOnGpu(
+            static_cast<std::uint32_t>(PixelRectangleDrawInfo::Kind::Color),
+            groups.data(), width, height,
+            impl_->fixedFunctionRasterPosition[0],
+            impl_->fixedFunctionRasterPosition[1],
+            zoomX, zoomY);
+    }
+    impl_->noteDrawInQueryScope();
 
     auto packedToU8 = [](std::uint32_t value, std::uint32_t maxValue) {
         return static_cast<std::uint8_t>(value * 255u / maxValue);
@@ -3573,263 +4116,6 @@ bool GLContext::drawPixelsCompat(GLsizei width,
         return true;
     }
 
-    if (colorDrawPixels && impl_->state->boundDrawFramebuffer() != 0) {
-        GLFramebufferObject* fbo =
-            impl_->objects->framebuffers().get(impl_->state->boundDrawFramebuffer());
-        if (fbo == nullptr) {
-            return false;
-        }
-        const bool lowerLeft = impl_->state->clipOrigin() != GL_UPPER_LEFT;
-        auto applyBlendToTarget = [&](std::uint8_t rgba[4],
-                                      std::vector<std::uint8_t>& target,
-                                      std::size_t offset) {
-            if (!blendEnabled) {
-                return;
-            }
-            GLfloat src[4] = {
-                static_cast<GLfloat>(rgba[0]) / 255.0f,
-                static_cast<GLfloat>(rgba[1]) / 255.0f,
-                static_cast<GLfloat>(rgba[2]) / 255.0f,
-                static_cast<GLfloat>(rgba[3]) / 255.0f,
-            };
-            GLfloat dst[4] = {
-                static_cast<GLfloat>(target[offset + 0]) / 255.0f,
-                static_cast<GLfloat>(target[offset + 1]) / 255.0f,
-                static_cast<GLfloat>(target[offset + 2]) / 255.0f,
-                static_cast<GLfloat>(target[offset + 3]) / 255.0f,
-            };
-            GLfloat out[4] = {};
-            for (int c = 0; c < 3; ++c) {
-                const GLfloat sf = blendFactor(blend.srcRGB, c, src, dst, blend.color);
-                const GLfloat df = blendFactor(blend.dstRGB, c, src, dst, blend.color);
-                out[c] = src[c] * sf + dst[c] * df;
-            }
-            const GLfloat saf = blendFactor(blend.srcAlpha, 3, src, dst, blend.color);
-            const GLfloat daf = blendFactor(blend.dstAlpha, 3, src, dst, blend.color);
-            out[3] = src[3] * saf + dst[3] * daf;
-            for (int c = 0; c < 4; ++c) {
-                rgba[c] = normalizedByte(std::clamp(out[c], 0.0f, 1.0f));
-            }
-        };
-        auto paintToColorTarget = [&](std::vector<std::uint8_t>& target,
-                                      GLsizei targetWidth,
-                                      GLsizei targetHeight,
-                                      bool flipY,
-                                      std::size_t layerOffset) {
-            const std::size_t targetBytes =
-                static_cast<std::size_t>(targetWidth) *
-                static_cast<std::size_t>(targetHeight) * 4u;
-            if (target.size() < layerOffset + targetBytes) {
-                target.resize(layerOffset + targetBytes, 0);
-            }
-            const GLfloat baseX = impl_->fixedFunctionRasterPosition[0];
-            const GLfloat baseY = impl_->fixedFunctionRasterPosition[1];
-            for (GLsizei row = 0; row < height; ++row) {
-                const auto* srcRow = source + static_cast<std::size_t>(row) * rowBytes;
-                GLint y0 = 0;
-                GLint y1 = 0;
-                appglPixelZoomSpan(baseY + static_cast<GLfloat>(row) * zoomY,
-                                   baseY + static_cast<GLfloat>(row + 1) * zoomY,
-                                   y0,
-                                   y1);
-                y0 = std::max<GLint>(y0, 0);
-                y1 = std::min<GLint>(y1, targetHeight);
-                if (y0 >= y1) {
-                    continue;
-                }
-                for (GLsizei col = 0; col < width; ++col) {
-                    GLint x0 = 0;
-                    GLint x1 = 0;
-                    appglPixelZoomSpan(baseX + static_cast<GLfloat>(col) * zoomX,
-                                       baseX + static_cast<GLfloat>(col + 1) * zoomX,
-                                       x0,
-                                       x1);
-                    x0 = std::max<GLint>(x0, 0);
-                    x1 = std::min<GLint>(x1, targetWidth);
-                    if (x0 >= x1) {
-                        continue;
-                    }
-                    const auto* pixel =
-                        srcRow + static_cast<std::size_t>(col) * pixelBytes;
-                    std::uint8_t srcRGBA[4];
-                    readColor(pixel, srcRGBA);
-                    sampleCurrentTexture2D(srcRGBA);
-                    for (GLint dstY = y0; dstY < y1; ++dstY) {
-                        if (!insideScissor(x0, dstY) &&
-                            !insideScissor(x1 - 1, dstY)) {
-                            bool rowVisible = false;
-                            for (GLint dstX = x0; dstX < x1; ++dstX) {
-                                if (insideScissor(dstX, dstY)) {
-                                    rowVisible = true;
-                                    break;
-                                }
-                            }
-                            if (!rowVisible) {
-                                continue;
-                            }
-                        }
-                        const GLint storageY =
-                            flipY ? (targetHeight - 1 - dstY) : dstY;
-                        for (GLint dstX = x0; dstX < x1; ++dstX) {
-                            if (!insideScissor(dstX, dstY)) {
-                                continue;
-                            }
-                            const std::size_t offset =
-                                layerOffset +
-                                (static_cast<std::size_t>(storageY) *
-                                 static_cast<std::size_t>(targetWidth) +
-                                 static_cast<std::size_t>(dstX)) * 4u;
-                            std::uint8_t outRGBA[4] = {
-                                srcRGBA[0], srcRGBA[1], srcRGBA[2], srcRGBA[3]
-                            };
-                            applyBlendToTarget(outRGBA, target, offset);
-                            if (blend.colorMask[0] != GL_FALSE) target[offset + 0] = outRGBA[0];
-                            if (blend.colorMask[1] != GL_FALSE) target[offset + 1] = outRGBA[1];
-                            if (blend.colorMask[2] != GL_FALSE) target[offset + 2] = outRGBA[2];
-                            if (blend.colorMask[3] != GL_FALSE) target[offset + 3] = outRGBA[3];
-                        }
-                    }
-                }
-            }
-        };
-
-        bool ok = true;
-        for (GLenum drawBuffer : fbo->drawBuffers) {
-            if (drawBuffer == GL_NONE) {
-                continue;
-            }
-            const GLFramebufferAttachment* attachment =
-                impl_->framebufferAttachment(*fbo, drawBuffer);
-            if (attachment == nullptr) {
-                continue;
-            }
-            if (attachment->kind == GLFramebufferAttachment::Kind::Texture) {
-                const auto resolved =
-                    impl_->resolveTextureAttachmentStorage(*attachment);
-                GLTextureObject* texture = resolved.storageTexture;
-                if (!resolved.valid || texture == nullptr) {
-                    continue;
-                }
-                auto levelIt = texture->levels.find(resolved.level);
-                if (levelIt == texture->levels.end() ||
-                    !levelIt->second.defined) {
-                    continue;
-                }
-                GLTextureImageLevel& image = levelIt->second;
-                // GL 4.6 core section 9.2.8: an attached layer of a
-                // one-dimensional array texture is a one-dimensional image.
-                // The array keeps its layer count in `height` and each
-                // layer is one row: the layer's image is that row, one
-                // texel high.
-                const bool layerRows =
-                    texture->target == GL_TEXTURE_1D_ARRAY;
-                const GLsizei targetWidth =
-                    std::max<GLsizei>(image.desc.width, 1);
-                const GLsizei targetHeight =
-                    (texture->target == GL_TEXTURE_1D || layerRows)
-                        ? 1
-                        : std::max<GLsizei>(image.desc.height, 1);
-                const GLint layer = std::max<GLint>(resolved.layer, 0);
-                const GLsizei depth = layerRows
-                    ? std::max<GLsizei>(image.desc.height, 1)
-                    : std::max<GLsizei>(image.desc.depth, 1);
-                if (layer >= depth) {
-                    continue;
-                }
-                if ((image.mipShadowEvicted ||
-                     image.lazyFboCanonicalClearPending) &&
-                    !impl_->materializeTextureMipShadowFromMetal(
-                        *texture,
-                        resolved.level,
-                        Impl::TextureMipShadowMaterializeConsumer::UploadRebuild)) {
-                    ok = false;
-                    continue;
-                }
-                const std::size_t layerBytes =
-                    static_cast<std::size_t>(targetWidth) *
-                    static_cast<std::size_t>(targetHeight) * 4u;
-                paintToColorTarget(image.rgba8,
-                                   targetWidth,
-                                   targetHeight,
-                                   lowerLeft,
-                                   static_cast<std::size_t>(layer) * layerBytes);
-                if (image.nativeBpp > 0) {
-                    const std::size_t layerOffset =
-                        static_cast<std::size_t>(layer) * layerBytes;
-                    for (GLsizei row = 0; row < targetHeight; ++row) {
-                        for (GLsizei col = 0; col < targetWidth; ++col) {
-                            const std::size_t offset =
-                                layerOffset +
-                                (static_cast<std::size_t>(row) *
-                                 static_cast<std::size_t>(targetWidth) +
-                                 static_cast<std::size_t>(col)) * 4u;
-                            (void)impl_->storeColorNativePixelFromRGBA8(
-                                image,
-                                targetWidth,
-                                targetHeight,
-                                layer,
-                                col,
-                                row,
-                                image.rgba8.data() + offset);
-                        }
-                    }
-                }
-                impl_->clearTextureLazyFboCanonicalClear(image);
-                texture->colorShadowAuthoritative = true;
-                setTextureLevelFramebufferYFlipped(
-                    *texture, resolved.level, lowerLeft);
-                if (lowerLeft) {
-                    texture->wasFramebufferRenderedTo = true;
-                }
-                const bool replaced = impl_->replaceMetalTexture(*texture);
-                if (replaced) {
-                    impl_->finishLazyFboCanonicalClearTextureCpuShadowWrite(
-                        attachment->object,
-                        "immediate-color-paint");
-                }
-                ok = replaced && ok;
-            } else if (attachment->kind == GLFramebufferAttachment::Kind::Renderbuffer) {
-                GLRenderbufferObject* rb =
-                    impl_->objects->renderbuffers().get(attachment->object);
-                if (rb == nullptr || !rb->storageDefined ||
-                    rb->width <= 0 || rb->height <= 0) {
-                    continue;
-                }
-                impl_->materializeRenderbufferRGBA8Clear(*rb);
-                paintToColorTarget(rb->rgba8,
-                                   rb->width,
-                                   rb->height,
-                                   lowerLeft,
-                                   0);
-                rb->rgba8ShadowClearPending = false;
-                rb->colorShadowAuthoritative = true;
-                rb->framebufferReadbackYFlip = lowerLeft;
-                if (rb->metalTexture != nullptr) {
-                    id<MTLTexture> metalTex =
-                        (__bridge id<MTLTexture>)rb->metalTexture;
-                    if (metalTex.sampleCount <= 1 &&
-                        (metalTex.pixelFormat == MTLPixelFormatRGBA8Unorm ||
-                         metalTex.pixelFormat == MTLPixelFormatRGBA8Unorm_sRGB)) {
-                        if (impl_->frameGraph != nullptr) {
-                            impl_->frameGraph->materializePendingFboClearsForTexture(
-                                rb->metalTexture);
-                        }
-                        MTLRegion fullRegion = MTLRegionMake2D(
-                            0,
-                            0,
-                            static_cast<NSUInteger>(rb->width),
-                            static_cast<NSUInteger>(rb->height));
-                        [metalTex replaceRegion:fullRegion
-                                    mipmapLevel:0
-                                      withBytes:rb->rgba8.data()
-                                    bytesPerRow:static_cast<NSUInteger>(rb->width) * 4u];
-                    }
-                }
-            }
-        }
-        return ok;
-    }
-
     if (impl_->state->boundDrawFramebuffer() == 0 &&
         !impl_->resolveDefaultFramebufferMsaaColorIfNeeded()) {
         pushError(GL_INVALID_OPERATION, "glDrawPixels",
@@ -4300,6 +4586,27 @@ bool GLContext::drawPixelsCompat(GLsizei width,
             if (stencilTestEnabled) {
                 impl_->defaultFramebufferStencilShadowValid = true;
             }
+        }
+        // The fragments are written to the framebuffer (GL 4.6 compatibility
+        // section 18.1): the render target receives the box the CPU copy now
+        // holds, after any clear recorded before it, so that a draw on the
+        // GPU that follows composes with the drawn pixels. A multisample
+        // default framebuffer keeps them in the copy alone.
+        if (impl_->state->boundDrawFramebuffer() == 0 &&
+            impl_->frameGraph != nullptr && touchedPixels) {
+            impl_->ensureDefaultDrawableForViewportExtent();
+            impl_->encodePendingWork();
+            const std::size_t shadowRowBytes =
+                static_cast<std::size_t>(impl_->defaultFramebufferShadowWidth) * 4u;
+            (void)impl_->frameGraph->writeDefaultColorRegion(
+                touchedMinX,
+                touchedMinY,
+                static_cast<GLsizei>(touchedMaxX - touchedMinX + 1),
+                static_cast<GLsizei>(touchedMaxY - touchedMinY + 1),
+                impl_->defaultFramebufferRGBA8.data() +
+                    static_cast<std::size_t>(touchedMinY) * shadowRowBytes +
+                    static_cast<std::size_t>(touchedMinX) * 4u,
+                shadowRowBytes);
         }
 	    }
     return true;

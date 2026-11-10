@@ -1139,6 +1139,47 @@ struct ImmediateDrawInfo {
     GLsizei scissorHeight = 0;
 };
 
+// A pixel rectangle drawn as one quad into the current draw framebuffer:
+// the groups of glDrawPixels, the bits of glBitmap and the pixels
+// glCopyPixels reads (GL 4.6 compatibility sections 18.1, 14.8 and
+// 18.3.1). `state` carries the draw framebuffer's targets and the
+// per-fragment state as for an immediate-mode draw (its vertices, matrix
+// and viewport are not read). The quad covers the window pixels from
+// (windowX0, windowY0) to (windowX1, windowY1), the maximum exclusive; each
+// fragment takes the group whose zoomed rectangle holds its centre
+// (section 18.1.2).
+struct PixelRectangleDrawInfo {
+    enum class Kind : std::uint32_t {
+        Color = 0,         // four floats a group: R, G, B, A
+        BitmapMask = 1,    // one float a group: nonzero where a bit is set
+        Depth = 2,         // one float a group: the depth value
+        Stencil = 3,       // one float a group: the stencil index
+        DepthStencil = 4,  // two floats a group: depth, stencil index
+    };
+    Kind kind = Kind::Color;
+    const float* groups = nullptr;  // rows bottom to top, tightly packed
+    GLsizei width = 0;
+    GLsizei height = 0;
+    GLint windowX0 = 0;
+    GLint windowY0 = 0;
+    GLint windowX1 = 0;
+    GLint windowY1 = 0;
+    // The origin of group (0, 0) in window coordinates and the zoom factors
+    // (each nonzero, either may be negative).
+    GLfloat rasterX = 0.0f;
+    GLfloat rasterY = 0.0f;
+    GLfloat rasterZ = 0.0f;
+    GLfloat zoomX = 1.0f;
+    GLfloat zoomY = 1.0f;
+    std::array<GLfloat, 4> rasterColor = {1.0f, 1.0f, 1.0f, 1.0f};
+    std::array<GLfloat, 4> rasterTexcoord0 = {0.0f, 0.0f, 0.0f, 1.0f};
+    std::array<GLfloat, 4> rasterTexcoord1 = {0.0f, 0.0f, 0.0f, 1.0f};
+    // Final conversion clamps colour groups to [0, 1] while fragment colour
+    // clamping is in effect (section 18.1.1).
+    bool clampGroups = false;
+    ImmediateDrawInfo state;
+};
+
 // Compute dispatch descriptor. Populated by GLContext::dispatchCompute
 // from the currently-bound program + SSBO indexed bindings + texture
 // units; consumed by MetalFrameGraph::encodeComputeDispatch which owns
@@ -1602,6 +1643,10 @@ public:
     // triple-buffered ring before the encode. Returns true on success
     // or false if the pipeline state could not be built.
     bool encodeImmediateModeDraw(const ImmediateDrawInfo& info);
+    // Draws one pixel rectangle (glDrawPixels, glBitmap, glCopyPixels) as a
+    // quad into the current draw framebuffer; false when the pass or the
+    // pipeline state could not be built.
+    bool encodePixelRectangleDraw(const PixelRectangleDrawInfo& info);
 
     // Layered-texture clear helpers. Issue an empty render pass with
     // `MTLLoadActionClear` on the supplied MTLTexture, using

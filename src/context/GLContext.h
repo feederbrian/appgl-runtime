@@ -944,6 +944,15 @@ public:
     bool bitmapCompat(GLsizei width, GLsizei height, GLfloat xorig, GLfloat yorig, GLfloat xmove, GLfloat ymove, const GLubyte* bitmap);
     bool bitmapMaskCompat(GLsizei width, GLsizei height, GLfloat xorig, GLfloat yorig, GLfloat xmove, GLfloat ymove, const std::uint8_t* mask);
     bool drawPixelsCompat(GLsizei width, GLsizei height, GLenum format, GLenum type, const void* pixels);
+    // One pixel rectangle drawn on the GPU into the current draw framebuffer
+    // (glDrawPixels, glBitmap, glCopyPixels): `kind` is a
+    // PixelRectangleDrawInfo::Kind, `groups` width x height groups of that
+    // kind, row 0 the bottom row; group (0, 0) at (originX, originY) in
+    // window coordinates, each group zoomX x zoomY pixels.
+    bool drawPixelRectangleOnGpu(std::uint32_t kind, const float* groups,
+                                 GLsizei width, GLsizei height,
+                                 GLfloat originX, GLfloat originY,
+                                 GLfloat zoomX, GLfloat zoomY);
     void setPixelZoomCompat(GLfloat xfactor, GLfloat yfactor);
     bool pixelTransferCompat(GLenum pname, GLfloat param);
     bool pixelMapCompat(GLenum map, GLsizei mapsize, const GLfloat* values);
