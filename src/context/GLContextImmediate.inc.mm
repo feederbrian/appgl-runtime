@@ -10738,9 +10738,10 @@ void GLContext::endImmediate() {
             info.depthTestEnabled && info.depthWriteMask,
             info.stencilTestEnabled,
             info.clipOrigin != GL_UPPER_LEFT);
-        // The encoder wrote draw buffer 0's target, and draw buffer 1's when
-        // it is set: their rows run as glClear leaves them.
-        impl_->markImmediateDrawColorRows(2);
+        // The encoder wrote draw buffer 0's target, draw buffer 1's when it
+        // is set, and every other draw buffer's unless the colour logical
+        // operation is enabled: their rows run as glClear leaves them.
+        impl_->markImmediateDrawColorRows(info.logicOpEnabled ? 2 : 8);
         filledRectShadowPainted = paintImmediateFilledRectToShadow();
         if (impl_->state->boundDrawFramebuffer() == 0 &&
             !filledRectShadowPainted) {
@@ -14647,12 +14648,14 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 impl_->state->depthState().writeMask != GL_FALSE,
             impl_->state->isEnabled(GL_STENCIL_TEST),
             impl_->state->clipOrigin() != GL_UPPER_LEFT);
-        // The encoder wrote draw buffer 0's target, and draw buffer 1's when
-        // it is set, if any batch held a vertex: their rows run as glClear
-        // leaves them.
+        // The encoder wrote draw buffer 0's target, draw buffer 1's when it
+        // is set, and every other draw buffer's unless the colour logical
+        // operation is enabled, if any batch held a vertex: their rows run
+        // as glClear leaves them.
         if (!fillVertices.empty() || !lineVertices.empty() ||
             !pointVertices.empty()) {
-            impl_->markImmediateDrawColorRows(2);
+            impl_->markImmediateDrawColorRows(
+                impl_->state->isEnabled(GL_COLOR_LOGIC_OP) ? 2 : 8);
         }
         // The CPU copy paints the rectangle the four source vertices span;
         // with a client-defined clip plane enabled only the clipped part is

@@ -8633,6 +8633,9 @@ struct MetalFrameGraph::Impl {
         for (id<MTLFunction> fn : immediateModeMaskedFragmentFns) {
             releaseOwnedObjCObject(fn);
         }
+        for (id<MTLFunction> fn : immediateModeEightTargetFragmentFns) {
+            releaseOwnedObjCObject(fn);
+        }
         for (auto& fn : immediateModeLogicOpFragmentFns) {
             releaseOwnedObjCObject(fn);
         }
@@ -23274,6 +23277,249 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
     return appgl_immediate_masked_mrt2(sampleMask, APPGL_IMMEDIATE_MRT2_OUT(
         appgl_immediate_finish(color, in.position, textureState)));
 }
+
+// Draw buffers beyond the second (GL 4.6 compatibility section 17.4.1: the
+// fragment's colour is written to each draw buffer, with that buffer's own
+// blending): the eight-target forms of the fragment functions above write
+// the colour to colour outputs 0 to 7; an output whose attachment the draw
+// leaves unset is dropped. Only the plain build holds them: the logic-op
+// build reads the two targets it writes.
+#if !APPGL_IMMEDIATE_LOGIC_OP
+struct AppGLImmediateMRT8Out {
+    float4 color0 [[color(0)]];
+    float4 color1 [[color(1)]];
+    float4 color2 [[color(2)]];
+    float4 color3 [[color(3)]];
+    float4 color4 [[color(4)]];
+    float4 color5 [[color(5)]];
+    float4 color6 [[color(6)]];
+    float4 color7 [[color(7)]];
+};
+
+struct AppGLImmediateMaskedMRT8Out {
+    float4 color0 [[color(0)]];
+    float4 color1 [[color(1)]];
+    float4 color2 [[color(2)]];
+    float4 color3 [[color(3)]];
+    float4 color4 [[color(4)]];
+    float4 color5 [[color(5)]];
+    float4 color6 [[color(6)]];
+    float4 color7 [[color(7)]];
+    uint mask [[sample_mask]];
+};
+
+static AppGLImmediateMRT8Out appgl_immediate_mrt8_color(float4 color) {
+    AppGLImmediateMRT8Out out;
+    out.color0 = color;
+    out.color1 = color;
+    out.color2 = color;
+    out.color3 = color;
+    out.color4 = color;
+    out.color5 = color;
+    out.color6 = color;
+    out.color7 = color;
+    return out;
+}
+
+static AppGLImmediateMaskedMRT8Out appgl_immediate_masked_mrt8(uint mask, float4 color) {
+    AppGLImmediateMaskedMRT8Out out;
+    out.color0 = color;
+    out.color1 = color;
+    out.color2 = color;
+    out.color3 = color;
+    out.color4 = color;
+    out.color5 = color;
+    out.color6 = color;
+    out.color7 = color;
+    out.mask = mask;
+    return out;
+}
+
+// The final colour of each textured kind of fragment function above.
+static float4 appgl_immediate_textured_2d_color(
+    AppGLImmediateOut in,
+    texture2d<float> tex,
+    texture2d<float> tex1,
+    sampler samp,
+    sampler samp1,
+    constant AppGLImmediateTextureState& textureState) {
+    const AppGLImmediateStage stage0 = textureState.stage[0];
+    const AppGLImmediateStage stage1 = textureState.stage[1];
+    const float4 sample = appgl_immediate_sample_2d_texture(
+        appgl_immediate_stage_texcoord(in, stage0), tex, samp, stage0);
+    float4 sample1 = float4(0.0f);
+    if (stage1.enabled != 0u) {
+        sample1 = appgl_immediate_sample_2d_texture(
+            appgl_immediate_stage_texcoord(in, stage1), tex1, samp1, stage1);
+    }
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, sample1, stage0, stage1);
+    return appgl_immediate_finish(color, in.position, textureState);
+}
+
+static float4 appgl_immediate_textured_1d_color(
+    AppGLImmediateOut in,
+    texture1d<float> tex,
+    sampler samp,
+    constant AppGLImmediateTextureState& textureState) {
+    const AppGLImmediateStage stage0 = textureState.stage[0];
+    const float2 st = appgl_immediate_projected_st(
+        appgl_immediate_stage_texcoord(in, stage0));
+    const float4 sample = appgl_immediate_apply_border(
+        tex.sample(samp, st.x),
+        float2(st.x, 0.5f),
+        false,
+        stage0);
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
+    return appgl_immediate_finish(color, in.position, textureState);
+}
+
+static float4 appgl_immediate_textured_3d_color(
+    AppGLImmediateOut in,
+    texture3d<float> tex,
+    sampler samp,
+    constant AppGLImmediateTextureState& textureState) {
+    const AppGLImmediateStage stage0 = textureState.stage[0];
+    float3 coord = appgl_immediate_projected_str(
+        appgl_immediate_stage_texcoord(in, stage0));
+    if (stage0.sampleYFlip != 0u) {
+        coord.y = 1.0f - coord.y;
+    }
+    const float4 sample = appgl_immediate_apply_border_3d(
+        tex.sample(samp, coord, bias(stage0.lodBias)),
+        coord,
+        stage0);
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, float4(0.0f), stage0, textureState.stage[1]);
+    return appgl_immediate_finish(color, in.position, textureState);
+}
+
+static float4 appgl_immediate_textured_cube_color(
+    AppGLImmediateOut in,
+    texturecube<float> tex,
+    sampler samp,
+    constant AppGLImmediateTextureState& textureState) {
+    const float3 coord = appgl_immediate_projected_str(
+        appgl_immediate_stage_texcoord(in, textureState.stage[0]));
+    const float4 sample = appgl_immediate_sample_cube(
+        tex, samp, coord, textureState.stage[0]);
+    const float4 color = appgl_immediate_apply_stages(
+        in.color, sample, float4(0.0f),
+        textureState.stage[0], textureState.stage[1]);
+    return appgl_immediate_finish(color, in.position, textureState);
+}
+
+fragment AppGLImmediateMRT8Out appgl_immediate_color_mrt8_fs(
+    AppGLImmediateOut in [[stage_in]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]]
+) {
+    return appgl_immediate_mrt8_color(
+        appgl_immediate_finish(in.color, in.position, textureState));
+}
+
+fragment AppGLImmediateMaskedMRT8Out appgl_immediate_color_mrt8_masked_fs(
+    AppGLImmediateOut in [[stage_in]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant uint& sampleMask [[buffer(1)]]
+) {
+    return appgl_immediate_masked_mrt8(
+        sampleMask,
+        appgl_immediate_finish(in.color, in.position, textureState));
+}
+
+fragment AppGLImmediateMRT8Out appgl_immediate_textured_mrt8_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture2d<float> tex [[texture(0)]],
+    texture2d<float> tex1 [[texture(1)]],
+    sampler samp [[sampler(0)]],
+    sampler samp1 [[sampler(1)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]]
+) {
+    return appgl_immediate_mrt8_color(
+        appgl_immediate_textured_2d_color(in, tex, tex1, samp, samp1, textureState));
+}
+
+fragment AppGLImmediateMaskedMRT8Out appgl_immediate_textured_mrt8_masked_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture2d<float> tex [[texture(0)]],
+    texture2d<float> tex1 [[texture(1)]],
+    sampler samp [[sampler(0)]],
+    sampler samp1 [[sampler(1)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant uint& sampleMask [[buffer(1)]]
+) {
+    return appgl_immediate_masked_mrt8(
+        sampleMask,
+        appgl_immediate_textured_2d_color(in, tex, tex1, samp, samp1, textureState));
+}
+
+fragment AppGLImmediateMRT8Out appgl_immediate_textured_1d_mrt8_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture1d<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]]
+) {
+    return appgl_immediate_mrt8_color(
+        appgl_immediate_textured_1d_color(in, tex, samp, textureState));
+}
+
+fragment AppGLImmediateMaskedMRT8Out appgl_immediate_textured_1d_mrt8_masked_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture1d<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant uint& sampleMask [[buffer(1)]]
+) {
+    return appgl_immediate_masked_mrt8(
+        sampleMask,
+        appgl_immediate_textured_1d_color(in, tex, samp, textureState));
+}
+
+fragment AppGLImmediateMRT8Out appgl_immediate_textured_3d_mrt8_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture3d<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]]
+) {
+    return appgl_immediate_mrt8_color(
+        appgl_immediate_textured_3d_color(in, tex, samp, textureState));
+}
+
+fragment AppGLImmediateMaskedMRT8Out appgl_immediate_textured_3d_mrt8_masked_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture3d<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant uint& sampleMask [[buffer(1)]]
+) {
+    return appgl_immediate_masked_mrt8(
+        sampleMask,
+        appgl_immediate_textured_3d_color(in, tex, samp, textureState));
+}
+
+fragment AppGLImmediateMRT8Out appgl_immediate_textured_cube_mrt8_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texturecube<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]]
+) {
+    return appgl_immediate_mrt8_color(
+        appgl_immediate_textured_cube_color(in, tex, samp, textureState));
+}
+
+fragment AppGLImmediateMaskedMRT8Out appgl_immediate_textured_cube_mrt8_masked_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texturecube<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant uint& sampleMask [[buffer(1)]]
+) {
+    return appgl_immediate_masked_mrt8(
+        sampleMask,
+        appgl_immediate_textured_cube_color(in, tex, samp, textureState));
+}
+#endif
 )MSL";
         NSError* error = nil;
         immediateModeLibrarySource = source;
@@ -23312,6 +23558,29 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
                 [immediateModeLibrary newFunctionWithName:kMaskedFragmentNames[i]];
             maskedFragmentFunctionsLoaded = maskedFragmentFunctionsLoaded &&
                 immediateModeMaskedFragmentFns[i] != nil;
+        }
+        // The eight-target forms, in the order of
+        // immediateModeEightTargetFragmentFns.
+        static NSString* const kEightTargetFragmentNames[kImmediateModeEightTargetFragmentCount] = {
+            @"appgl_immediate_color_mrt8_fs",
+            @"appgl_immediate_color_mrt8_masked_fs",
+            @"appgl_immediate_textured_mrt8_fs",
+            @"appgl_immediate_textured_mrt8_masked_fs",
+            @"appgl_immediate_textured_1d_mrt8_fs",
+            @"appgl_immediate_textured_1d_mrt8_masked_fs",
+            @"appgl_immediate_textured_3d_mrt8_fs",
+            @"appgl_immediate_textured_3d_mrt8_masked_fs",
+            @"appgl_immediate_textured_cube_mrt8_fs",
+            @"appgl_immediate_textured_cube_mrt8_masked_fs",
+        };
+        // Without them an eight-target draw keeps the two targets it had.
+        immediateModeEightTargetFunctionsLoaded = true;
+        for (std::size_t i = 0; i < kImmediateModeEightTargetFragmentCount; ++i) {
+            immediateModeEightTargetFragmentFns[i] =
+                [immediateModeLibrary newFunctionWithName:kEightTargetFragmentNames[i]];
+            immediateModeEightTargetFunctionsLoaded =
+                immediateModeEightTargetFunctionsLoaded &&
+                immediateModeEightTargetFragmentFns[i] != nil;
         }
         return maskedFragmentFunctionsLoaded
             && immediateModeVertexFn != nil
@@ -23384,7 +23653,10 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
         const TranslatedDrawInfo::BlendState& blend1,
         bool useMRT2,
         bool sampleMasked,
-        bool logicOp = false)
+        bool logicOp = false,
+        bool useMRT8 = false,
+        const std::array<MTLPixelFormat, 8>* formats8 = nullptr,
+        const std::array<TranslatedDrawInfo::BlendState, 8>* blends8 = nullptr)
     {
         std::uint64_t key = 0;
         key |= static_cast<std::uint64_t>(colorFormat0 & 0xFF) << 56;
@@ -23428,6 +23700,24 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
         if (sampleMasked) {
             mix(0x6d61736b6564ULL);
         }
+        // An eight-target draw: the format and blend state of each draw
+        // buffer past the first; a draw of one or two targets keeps its key.
+        if (useMRT8 && formats8 != nullptr && blends8 != nullptr) {
+            mix(0x4d52543855ULL);
+            for (std::size_t i = 1; i < 8; ++i) {
+                const TranslatedDrawInfo::BlendState& b = (*blends8)[i];
+                mix(static_cast<std::uint64_t>((*formats8)[i]));
+                mix(b.enabled ? 1ULL : 0ULL);
+                mix((b.colorMaskR ? 1ULL : 0ULL) | (b.colorMaskG ? 2ULL : 0ULL) |
+                    (b.colorMaskB ? 4ULL : 0ULL) | (b.colorMaskA ? 8ULL : 0ULL));
+                mix(static_cast<std::uint64_t>(glBlendEqToMTL(b.equationRGB)));
+                mix(static_cast<std::uint64_t>(glBlendEqToMTL(b.equationAlpha)));
+                mix(static_cast<std::uint64_t>(glBlendFactorToMTL(b.srcRGB)));
+                mix(static_cast<std::uint64_t>(glBlendFactorToMTL(b.dstRGB)));
+                mix(static_cast<std::uint64_t>(glBlendFactorToMTL(b.srcAlpha)));
+                mix(static_cast<std::uint64_t>(glBlendFactorToMTL(b.dstAlpha)));
+            }
+        }
         return key;
     }
 
@@ -23440,11 +23730,15 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
                                       const TranslatedDrawInfo::BlendState& blend1,
                                       bool useMRT2,
                                       bool sampleMasked,
-                                      bool logicOp = false) {
+                                      bool logicOp = false,
+                                      bool useMRT8 = false,
+                                      const std::array<MTLPixelFormat, 8>* formats8 = nullptr,
+                                      const std::array<TranslatedDrawInfo::BlendState, 8>* blends8 = nullptr) {
         const std::uint64_t pipelineKey =
             computeImmediateModePipelineKey(
                 colorFormat0, colorFormat1, depthFormat, stencilFormat,
-                sampleCount, blend0, blend1, useMRT2, sampleMasked, logicOp);
+                sampleCount, blend0, blend1, useMRT2, sampleMasked, logicOp,
+                useMRT8, formats8, blends8);
         if (immediateModeColorPipelineState != nil
             && immediateModeTextured2DPipelineState != nil
             && immediateModeTextured1DPipelineState != nil
@@ -23496,6 +23790,20 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
                     blend1,
                     TranslatedDrawInfo::FboColorAlphaMode::Stored);
             }
+            if (useMRT8 && formats8 != nullptr && blends8 != nullptr) {
+                for (NSUInteger i = 1; i < 8; ++i) {
+                    const MTLPixelFormat format = (*formats8)[i];
+                    if ((i == 1 && useMRT2) || format == MTLPixelFormatInvalid) {
+                        continue;
+                    }
+                    desc.colorAttachments[i].pixelFormat = format;
+                    configurePipelineColorAttachmentBlend(
+                        desc.colorAttachments[i],
+                        format,
+                        (*blends8)[i],
+                        TranslatedDrawInfo::FboColorAlphaMode::Stored);
+                }
+            }
             desc.depthAttachmentPixelFormat = depthFormat;
             desc.stencilAttachmentPixelFormat = stencilFormat;
             NSError* error = nil;
@@ -23511,6 +23819,10 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
         auto fragmentFunction = [&](id<MTLFunction> single,
                                     id<MTLFunction> twoTargets,
                                     std::size_t maskedIndex) -> id<MTLFunction> {
+            if (useMRT8 && !logicOp) {
+                return immediateModeEightTargetFragmentFns[
+                    maskedIndex + (sampleMasked ? 1u : 0u)];
+            }
             const std::size_t index = maskedIndex + (useMRT2 ? 1u : 0u);
             if (sampleMasked) {
                 return logicOp ? immediateModeLogicOpMaskedFragmentFns[index]
@@ -27586,6 +27898,35 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 std::max<NSUInteger>(colorTexture.sampleCount, 1u)) {
             return false;
         }
+        // Draw buffers 2 to 7 (GL 4.6 compatibility section 17.4.1): every
+        // draw buffer's target receives the fragment's colour, through the
+        // eight-target fragment functions, unless the colour logical
+        // operation is enabled (its build reads two targets).
+        std::array<id<MTLTexture>, 8> drawTargets{};
+        bool useMRT8 = false;
+        if (isFBODraw && !info.logicOpEnabled &&
+            immediateModeEightTargetFunctionsLoaded) {
+            for (std::size_t slot = 2; slot < drawTargets.size(); ++slot) {
+                if (info.fboExtraColorTextures[slot - 1] == nullptr) {
+                    continue;
+                }
+                id<MTLTexture> target =
+                    (__bridge id<MTLTexture>)(info.fboExtraColorTextures[slot - 1]);
+                // The fixed-function colour is a floating-point value, which
+                // Metal does not write to an integer attachment: such a
+                // target is left unwritten, as every target past the second
+                // was before.
+                if (isIntegerColorFormat(target.pixelFormat)) {
+                    continue;
+                }
+                if (std::max<NSUInteger>(target.sampleCount, 1u) !=
+                    std::max<NSUInteger>(colorTexture.sampleCount, 1u)) {
+                    return false;
+                }
+                drawTargets[slot] = target;
+                useMRT8 = true;
+            }
+        }
 
         const MTLPixelFormat colorFormat = colorTexture.pixelFormat;
         const MTLPixelFormat colorFormat1 =
@@ -27652,6 +27993,25 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         const bool logicOpActive =
             info.logicOpEnabled && info.logicOp != GL_COPY &&
             (logicOpBits0 != 0u || logicOpBits1 != 0u);
+        std::array<MTLPixelFormat, 8> drawFormats{};
+        std::array<TranslatedDrawInfo::BlendState, 8> drawBlends{};
+        if (useMRT8) {
+            drawFormats.fill(MTLPixelFormatInvalid);
+            drawFormats[0] = colorFormat;
+            drawFormats[1] = colorFormat1;
+            drawBlends[0] = immediateBlend0;
+            drawBlends[1] = immediateBlend1;
+            for (std::size_t slot = 2; slot < drawTargets.size(); ++slot) {
+                if (drawTargets[slot] == nil) {
+                    continue;
+                }
+                drawFormats[slot] = drawTargets[slot].pixelFormat;
+                drawBlends[slot] = effectiveBlendStateForFboAlphaMode(
+                    info.drawBufferBlendDiffers ? info.drawBufferBlend[slot]
+                                                : info.blend,
+                    info.fboColorAlphaModes[slot]);
+            }
+        }
         if (logicOpActive && !ensureImmediateModeLogicOpLibrary()) {
             return false;
         }
@@ -27665,7 +28025,10 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 immediateBlend1,
                 useMRT2,
                 sampleMasked,
-                logicOpActive)) {
+                logicOpActive,
+                useMRT8,
+                useMRT8 ? &drawFormats : nullptr,
+                useMRT8 ? &drawBlends : nullptr)) {
             return false;
         }
 
@@ -27709,6 +28072,40 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             }
             pass.colorAttachments[1].storeAction = MTLStoreActionStore;
             pass.colorAttachments[1].loadAction = MTLLoadActionLoad;
+        }
+        if (useMRT8) {
+            std::size_t targetCount = 0;
+            for (std::size_t slot = 2; slot < drawTargets.size(); ++slot) {
+                id<MTLTexture> target = drawTargets[slot];
+                if (target == nil) {
+                    continue;
+                }
+                MTLRenderPassColorAttachmentDescriptor* attachment =
+                    pass.colorAttachments[slot];
+                attachment.texture = target;
+                attachment.level =
+                    static_cast<NSUInteger>(info.fboColorLevels[slot]);
+                const NSUInteger slice =
+                    static_cast<NSUInteger>(info.fboColorSlices[slot]);
+                if (target.textureType == MTLTextureType3D) {
+                    attachment.slice = 0;
+                    attachment.depthPlane = slice;
+                } else {
+                    attachment.slice = slice;
+                    attachment.depthPlane = 0;
+                }
+                attachment.storeAction = MTLStoreActionStore;
+                attachment.loadAction = MTLLoadActionLoad;
+                ++targetCount;
+            }
+            static const bool traceTargets =
+                std::getenv("APPGL_TRACE_IMMEDIATE_TARGETS") != nullptr;
+            if (traceTargets) {
+                std::fprintf(stderr,
+                    "[APPGL_IMMEDIATE_TARGETS] eight-target draw: %zu targets past the second\n",
+                    targetCount);
+                std::fflush(stderr);
+            }
         }
         pass.depthAttachment.texture =
             depthFormat != MTLPixelFormatInvalid ? passDepthStencil : nil;
@@ -35957,6 +36354,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         for (id<MTLFunction> fn : immediateModeMaskedFragmentFns) {
             addFunction(fn);
         }
+        for (id<MTLFunction> fn : immediateModeEightTargetFragmentFns) {
+            addFunction(fn);
+        }
         addLibrary(immediateModeLogicOpLibrary);
         for (auto fn : immediateModeLogicOpFragmentFns) {
             addFunction(fn);
@@ -36378,6 +36778,13 @@ private:
     static constexpr std::size_t kImmediateModeMaskedFragmentCount = 10;
     std::array<id<MTLFunction>, kImmediateModeMaskedFragmentCount>
         immediateModeMaskedFragmentFns{};
+    // The eight-target forms (draw buffers beyond the second; plain build
+    // only): colour, 2D, 1D, 3D and cube textured, each followed by its
+    // sample-masked form.
+    static constexpr std::size_t kImmediateModeEightTargetFragmentCount = 10;
+    std::array<id<MTLFunction>, kImmediateModeEightTargetFragmentCount>
+        immediateModeEightTargetFragmentFns{};
+    bool immediateModeEightTargetFunctionsLoaded = false;
     id<MTLRenderPipelineState> immediateModeColorPipelineState = nil;
     id<MTLRenderPipelineState> immediateModeTextured2DPipelineState = nil;
     id<MTLRenderPipelineState> immediateModeTextured1DPipelineState = nil;
