@@ -308,6 +308,12 @@ void seedBaseExtensions(RegistryState& state) {
     if (hasExtension(state, "GL_ARB_framebuffer_sRGB")) {
         appendExtensionIfMissing(state, "GL_EXT_framebuffer_sRGB");
     }
+    // GL_NV_shader_subgroup_partitioned requires GL_KHR_shader_subgroup: its
+    // name is advertised only beside that one. The shading-language
+    // directive is honoured exactly while the name is in this list.
+    if (hasExtension(state, "GL_KHR_shader_subgroup") && subgroupPartitionedRequested()) {
+        appendExtensionIfMissing(state, "GL_NV_shader_subgroup_partitioned");
+    }
     if (appglAdvertiseCompatProfile()) {
         state.activeExtensions.push_back("GL_ARB_compatibility");
     }
@@ -477,6 +483,9 @@ constexpr SpirvExtensionMapping kSpirvExtensionMappings[] = {
     // The IntegerFunctions2INTEL operations of a SPIR-V module lower like the
     // GLSL built-ins of the same extension.
     {"GL_INTEL_shader_integer_functions2", "SPV_INTEL_shader_integer_functions2"},
+    // OpGroupNonUniformPartitionNV and the partitioned group operations of a
+    // SPIR-V module lower like the GLSL built-ins of the same extension.
+    {"GL_NV_shader_subgroup_partitioned", "SPV_NV_shader_subgroup_partitioned"},
 };
 bool activeExtensionPresentLocked(const RegistryState& state, const char* name) {
     for (const char* ext : state.activeExtensions) {

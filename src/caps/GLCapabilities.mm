@@ -1271,6 +1271,11 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
             for (const auto& feature : extensions::kSubgroupFeatures) {
                 features |= feature.bit;
             }
+            // GL_NV_shader_subgroup_partitioned adds its bit to the same
+            // query, in the stages listed below.
+            if (extensions::subgroupPartitionedRequested()) {
+                features |= extensions::kSubgroupPartitionedFeatureBit;
+            }
             const bool everyStage = extensions::subgroupOperationsInEveryStage();
             GLint64 stages = GL_FRAGMENT_SHADER_BIT | GL_COMPUTE_SHADER_BIT;
             if (everyStage) {

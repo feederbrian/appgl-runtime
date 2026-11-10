@@ -801,6 +801,13 @@ bool subgroupOperationsInEveryStage() {
     return enabled;
 }
 
+bool subgroupPartitionedRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-nv-shader-subgroup-partitioned", {},
+        {"APPGL_ADVERTISE_NV_SHADER_SUBGROUP_PARTITIONED"}, true);
+    return enabled;
+}
+
 bool meshShaderStagesRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "ext-mesh-shader", {}, {"APPGL_EXT_MESH_SHADER"}, true);

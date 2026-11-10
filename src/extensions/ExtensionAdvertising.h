@@ -55,6 +55,20 @@ inline constexpr int kSubgroupSize = 32;
 // functions.
 bool subgroupOperationsInEveryStage();
 
+// GL_NV_shader_subgroup_partitioned: subgroupPartitionNV and the partitioned
+// reductions and scans, in every stage GL_KHR_shader_subgroup lists. The
+// translated fragment and compute stages walk the executing invocations of
+// the SIMD-group in invocation order; a stage with one invocation per
+// sub-group answers for that invocation. It adds one bit to
+// GL_SUBGROUP_SUPPORTED_FEATURES_KHR, its name to the extension string and
+// SPV_NV_shader_subgroup_partitioned to the SPIR-V extension list, all three
+// exactly while GL_KHR_shader_subgroup is advertised and this is true. It
+// is false with APPGL_ADVERTISE_NV_SHADER_SUBGROUP_PARTITIONED=0. While it
+// is false the front end refuses the extension directive and its macro is
+// undefined.
+inline constexpr unsigned int kSubgroupPartitionedFeatureBit = 0x100u;
+bool subgroupPartitionedRequested();
+
 // GL_EXT_mesh_shader: its task and mesh stages, limits, program queries and
 // drawing commands, and its name in the extension string on a device with
 // Metal object and mesh functions (GLCapabilities::meshShaderStagesAvailable).
