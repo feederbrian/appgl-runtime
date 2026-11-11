@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 11 Sep 2026 17:27:29 -0700
-Subject: [PATCH 36/84] MSL: keep OpFOrdNotEqual ordered
+Subject: [PATCH 36/86] MSL: keep OpFOrdNotEqual ordered
 
 Metal's != is unordered: it is true when either side is NaN, while the
 ordered SPIR-V compare must be false there. The branch carried a TODO to

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 29 Sep 2026 23:05:42 -0700
-Subject: [PATCH 48/84] MSL: convert between 64-bit integers and emulated
+Subject: [PATCH 48/86] MSL: convert between 64-bit integers and emulated
  doubles exactly
 
 A 64-bit integer converted to an emulated double went through the
