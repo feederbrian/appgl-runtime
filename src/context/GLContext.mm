@@ -61808,6 +61808,12 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
             program.fragmentMSL,
             program.separableLinked);
     }
+    // A double the fragment function reads crosses the replay as the two
+    // 32-bit words of its binary64 value; the fragment function to bind
+    // reads those words (appgl::carryReplayDoublesAsWords).
+    std::string replayWordFragment;
+    const bool replayDoubleWords = appgl::carryReplayDoublesAsWords(
+        replayDraw, program.fragmentMSL, &replayWordFragment);
 
     // Invalidate the cached synth VS when its layered-ness doesn't
     // match the current draw. Metal won't accept swapping the
@@ -62159,10 +62165,11 @@ bool GLContext::Impl::encodeEmulatedGsDraw(GLProgramObject& program,
             break;
         }
     }
-    if (replayDraw.hasPrimitiveID || needsFp64StageInRewrite) {
+    if (replayDraw.hasPrimitiveID || needsFp64StageInRewrite || replayDoubleWords) {
         if (program.gsPassThroughFragmentMSL.empty()
             || program.gsPassThroughFragmentMSLPrimIdLoc != replayDraw.primitiveIDLocation) {
-            std::string rewrittenFragment = program.fragmentMSL;
+            std::string rewrittenFragment =
+                replayDoubleWords ? replayWordFragment : program.fragmentMSL;
             if (needsFp64StageInRewrite) {
                 rewrittenFragment =
                     appgl::rewriteFragmentMSLForFp64StageIn(rewrittenFragment);

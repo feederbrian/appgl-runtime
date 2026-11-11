@@ -193,6 +193,11 @@ struct EmulatedDraw {
     std::vector<std::uint8_t> varyingStageSlotInterp;
     std::vector<std::uint8_t> varyingStageSlotBaseType;
     std::vector<std::uint8_t> varyingStageSlotScalarByteSize;
+    // The [[user(...)]] name of a slot's output, parallel to the slots;
+    // an empty entry (or an empty vector) names it by its location and
+    // component. The words of a double vector's last components take a
+    // name of their own beside the location's (carryReplayDoublesAsWords).
+    std::vector<std::string> varyingStageSlotUserNames;
     // gl_ClipDistance / gl_CullDistance array sizes captured on the
     // last EmitVertex. Per GL 4.6 §7.1 these are per-vertex float
     // arrays with implementation-defined max length (we advertise 8).
@@ -944,6 +949,23 @@ std::string rewriteFragmentMSLForPrimitiveID(const std::string& fsMsl,
 // these values as float/floatN user varyings, then this rewrite rebuilds
 // appgl_df64 values at each `in.<field>` use site.
 std::string rewriteFragmentMSLForFp64StageIn(const std::string& fsMsl);
+
+// The replay of an emulated geometry or tessellation stage, or of the
+// vertex stage run for transform feedback, carries a double the
+// fragment function reads as the two 32-bit words of its binary64
+// value: the packed vertex holds the words, the pass-through vertex
+// function writes them as unsigned integer outputs, and the fragment
+// input becomes those words. The fragment function as linked reads such
+// an input as `floatN name [[user(locnL), flat]]`, every read wrapped in
+// appgl_df64_from_float; a double vector of three or four components
+// takes a second input for the words of its last components, named so
+// that no location's name is taken. Returns false and changes nothing
+// when no slot qualifies or the fragment inputs would pass 124
+// components; otherwise `draw` is rewritten in place and
+// `rewrittenFragment` receives the fragment function to bind.
+bool carryReplayDoublesAsWords(EmulatedDraw& draw,
+                               const std::string& fragmentMSL,
+                               std::string* rewrittenFragment);
 
 // Walk a SPIR-V module's entry-point function body for
 // OpAccessChain instructions that reach any Uniform-storage

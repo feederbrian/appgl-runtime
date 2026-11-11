@@ -17432,14 +17432,22 @@ std::string synthesisePassThroughVertexMSL(const EmulatedDraw& draw,
         src += mslTypeFor(slotWidths[i], bt);
         src += " vsout_v";
         src += std::to_string(i);
-        src += " [[user(locn";
-        src += std::to_string(loc);
-        // F58-c-2: a component-qualified varying shares its location with
-        // another; SPIRV-Cross names the fragment input `locnN_C`.
-        if (i < draw.varyingStageSlotComponents.size() &&
-            draw.varyingStageSlotComponents[i] != 0) {
-            src += "_";
-            src += std::to_string(draw.varyingStageSlotComponents[i]);
+        src += " [[user(";
+        if (i < draw.varyingStageSlotUserNames.size() &&
+            !draw.varyingStageSlotUserNames[i].empty()) {
+            // The words of a double vector's last components have a name
+            // of their own (carryReplayDoublesAsWords).
+            src += draw.varyingStageSlotUserNames[i];
+        } else {
+            src += "locn";
+            src += std::to_string(loc);
+            // A component-qualified varying shares its location with
+            // another; SPIRV-Cross names the fragment input `locnN_C`.
+            if (i < draw.varyingStageSlotComponents.size() &&
+                draw.varyingStageSlotComponents[i] != 0) {
+                src += "_";
+                src += std::to_string(draw.varyingStageSlotComponents[i]);
+            }
         }
         src += ")";
         src += interpTag(effInterp);
@@ -17864,6 +17872,388 @@ std::string rewriteFragmentMSLForPrimitiveID(const std::string& fsMsl,
         out.insert(structBraceClose, field);
     }
     return out;
+}
+
+namespace {
+
+// One input of a fragment function's `struct main0_in`.
+struct ReplayFragmentInput {
+    std::string type;         // the declared scalar or vector type
+    std::string name;         // the member name
+    std::string user;         // the [[user(...)]] name
+    std::size_t lineBegin = 0;
+    std::size_t lineEnd = 0;  // offset of the declaration's ';'
+    std::uint32_t width = 0;  // components
+};
+
+// Components of an MSL scalar or vector type name; 0 for anything else.
+std::uint32_t replayMslVectorWidth(const std::string& type) {
+    static const char* const kBases[] = {"float", "half", "int", "uint", "short",
+                                         "ushort", "bool", "char", "uchar"};
+    for (const char* base : kBases) {
+        const std::size_t n = std::strlen(base);
+        if (type.compare(0, n, base) != 0) continue;
+        if (type.size() == n) return 1;
+        if (type.size() == n + 1 && type[n] >= '2' && type[n] <= '4') {
+            return static_cast<std::uint32_t>(type[n] - '0');
+        }
+    }
+    return 0;
+}
+
+bool replayIdentChar(char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+}
+
+// The members of `struct main0_in` that carry a [[user(...)]] name, with
+// the total of their components. False when a member's type is not a
+// scalar or a vector (its component count is then not known here).
+bool parseReplayFragmentInputs(const std::string& msl,
+                               std::vector<ReplayFragmentInput>& inputs,
+                               std::uint32_t& components,
+                               std::size_t& bodyFrom) {
+    inputs.clear();
+    components = 0;
+    const std::size_t structPos = msl.find("struct main0_in");
+    if (structPos == std::string::npos) return false;
+    const std::size_t open = msl.find('{', structPos);
+    if (open == std::string::npos) return false;
+    const std::size_t close = msl.find("};", open);
+    if (close == std::string::npos) return false;
+    bodyFrom = close;
+    std::size_t cursor = open + 1;
+    while (cursor < close) {
+        const std::size_t semi = msl.find(';', cursor);
+        if (semi == std::string::npos || semi > close) break;
+        std::size_t lineBegin = msl.rfind('\n', semi);
+        lineBegin = (lineBegin == std::string::npos || lineBegin < cursor)
+            ? cursor : lineBegin + 1;
+        const std::string decl = msl.substr(lineBegin, semi - lineBegin);
+        cursor = semi + 1;
+        const std::size_t userPos = decl.find("[[user(");
+        if (userPos == std::string::npos) continue;
+        const std::size_t userBegin = userPos + std::strlen("[[user(");
+        const std::size_t userEnd = decl.find(')', userBegin);
+        if (userEnd == std::string::npos) return false;
+        std::size_t t = 0;
+        while (t < decl.size() && std::isspace(static_cast<unsigned char>(decl[t]))) ++t;
+        std::size_t tEnd = t;
+        while (tEnd < decl.size() && replayIdentChar(decl[tEnd])) ++tEnd;
+        std::size_t nEnd = userPos;
+        while (nEnd > 0 && std::isspace(static_cast<unsigned char>(decl[nEnd - 1]))) --nEnd;
+        std::size_t nBegin = nEnd;
+        while (nBegin > 0 && replayIdentChar(decl[nBegin - 1])) --nBegin;
+        ReplayFragmentInput in;
+        in.type = decl.substr(t, tEnd - t);
+        in.name = decl.substr(nBegin, nEnd - nBegin);
+        in.user = decl.substr(userBegin, userEnd - userBegin);
+        in.lineBegin = lineBegin;
+        in.lineEnd = semi;
+        in.width = replayMslVectorWidth(in.type);
+        if (in.width == 0 || in.name.empty() || nBegin <= tEnd) return false;
+        components += in.width;
+        inputs.push_back(std::move(in));
+    }
+    return true;
+}
+
+// Occurrences of `needle` in `text` from `from` on whose neighbours are not
+// identifier characters (and, before it, not a member access).
+std::size_t replayCountWhole(const std::string& text, const std::string& needle,
+                             std::size_t from) {
+    std::size_t count = 0;
+    for (std::size_t at = text.find(needle, from); at != std::string::npos;
+         at = text.find(needle, at + needle.size())) {
+        const bool leftOk = at == 0 ||
+            (!replayIdentChar(text[at - 1]) && text[at - 1] != '.');
+        const std::size_t right = at + needle.size();
+        const bool rightOk = right >= text.size() || !replayIdentChar(text[right]);
+        if (leftOk && rightOk) ++count;
+    }
+    return count;
+}
+
+std::string replayReplaceAll(std::string text, const std::string& from,
+                             const std::string& to) {
+    for (std::size_t at = text.find(from); at != std::string::npos;
+         at = text.find(from, at + to.size())) {
+        text.replace(at, from.size(), to);
+    }
+    return text;
+}
+
+}  // namespace
+
+bool carryReplayDoublesAsWords(EmulatedDraw& draw,
+                               const std::string& fragmentMSL,
+                               std::string* rewrittenFragment) {
+    const bool trace = std::getenv("APPGL_TRACE_FP64_TRANSPORT") != nullptr;
+    static std::atomic<int> traceBudget{64};
+    auto note = [&](const std::string& what) {
+        if (trace && traceBudget.fetch_sub(1) > 0) {
+            std::fprintf(stderr, "[APPGL] fp64-transport replay: %s\n", what.c_str());
+        }
+    };
+    if (draw.vertexCount == 0 || draw.floatsPerVertex < 4 || fragmentMSL.empty()) {
+        return false;
+    }
+    std::vector<ReplayFragmentInput> inputs;
+    std::uint32_t components = 0;
+    std::size_t bodyFrom = 0;
+    if (!parseReplayFragmentInputs(fragmentMSL, inputs, components, bodyFrom)) {
+        note("declined: the fragment inputs are not all scalars or vectors");
+        return false;
+    }
+
+    // The replay's slots: its own per-location view, or one slot per
+    // varying when the producer recorded none.
+    std::vector<std::uint32_t> widths = draw.varyingStageSlotWidths;
+    std::vector<std::uint32_t> locations = draw.varyingStageSlotLocations;
+    std::vector<std::uint32_t> comps = draw.varyingStageSlotComponents;
+    std::vector<std::uint8_t> interp = draw.varyingStageSlotInterp;
+    std::vector<std::uint8_t> baseType = draw.varyingStageSlotBaseType;
+    std::vector<std::uint8_t> scalarBytes = draw.varyingStageSlotScalarByteSize;
+    std::vector<std::uint32_t> slotCounts = draw.varyingSlotCounts;
+    if (widths.empty()) {
+        widths = draw.varyingWidths;
+        locations = draw.varyingLocations;
+        comps.assign(widths.size(), 0u);
+        interp = draw.varyingInterp;
+        baseType = draw.varyingBaseType;
+        scalarBytes = draw.varyingScalarByteSize;
+        slotCounts.assign(draw.varyingWidths.size(), 1u);
+    }
+    const std::size_t slots = widths.size();
+    if (locations.size() != slots || interp.size() != slots ||
+        baseType.size() != slots || scalarBytes.size() != slots) {
+        note("declined: the replay's slot records disagree in length");
+        return false;
+    }
+    if (comps.size() != slots) comps.assign(slots, 0u);
+    if (slotCounts.size() != draw.varyingWidths.size()) {
+        slotCounts.assign(draw.varyingWidths.size(), 1u);
+    }
+    std::size_t countedSlots = 0;
+    for (std::uint32_t n : slotCounts) countedSlots += n;
+    if (countedSlots != slots) {
+        note("declined: the slot counts do not cover the slots");
+        return false;
+    }
+    std::size_t userWidth = 0;
+    for (std::uint32_t w : widths) userWidth += w;
+    if (4 + userWidth > draw.floatsPerVertex) {
+        note("declined: the slots are wider than the packed vertex");
+        return false;
+    }
+
+    // A slot crosses as words when the fragment function reads the input
+    // of its name as a double carried in float form, of its width, and
+    // every read of that input is the float-to-double conversion.
+    std::vector<int> fieldOf(slots, -1);
+    std::uint32_t added = 0;
+    for (std::size_t s = 0; s < slots; ++s) {
+        if (scalarBytes[s] != 8 || widths[s] < 1 || widths[s] > 4) continue;
+        std::string user = "locn" + std::to_string(locations[s]);
+        if (comps[s] != 0) user += "_" + std::to_string(comps[s]);
+        for (std::size_t f = 0; f < inputs.size(); ++f) {
+            const ReplayFragmentInput& in = inputs[f];
+            if (in.user != user) continue;
+            if (in.type.compare(0, 5, "float") != 0 || in.width != widths[s]) break;
+            const std::string wrapped = "appgl_df64_from_float(in." + in.name + ")";
+            std::size_t wraps = 0;
+            for (std::size_t at = fragmentMSL.find(wrapped, bodyFrom);
+                 at != std::string::npos;
+                 at = fragmentMSL.find(wrapped, at + wrapped.size())) {
+                ++wraps;
+            }
+            const std::size_t reads =
+                replayCountWhole(fragmentMSL, "in." + in.name, bodyFrom);
+            if (wraps == 0 || wraps != reads) break;
+            fieldOf[s] = static_cast<int>(f);
+            added += widths[s];
+            break;
+        }
+    }
+    if (added == 0) return false;
+    // The fragment input limit of the Metal feature set tables: 124
+    // components on the GPU families this runtime targets.
+    constexpr std::uint32_t kMaxFragmentInputComponents = 124;
+    // The primitive-id input the replay adds after this rewrite counts too.
+    const std::uint32_t reserved = draw.hasPrimitiveID ? 1u : 0u;
+    if (components + added + reserved > kMaxFragmentInputComponents) {
+        note("declined: " + std::to_string(components + added + reserved) +
+             " fragment input components would pass " +
+             std::to_string(kMaxFragmentInputComponents));
+        return false;
+    }
+
+    // The fragment function: each converted input becomes its words.
+    std::string fs = fragmentMSL;
+    {
+        // Rewrite declarations from the last to the first, so offsets hold.
+        std::vector<std::size_t> order;
+        for (std::size_t s = 0; s < slots; ++s) {
+            if (fieldOf[s] >= 0) order.push_back(s);
+        }
+        std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+            return inputs[static_cast<std::size_t>(fieldOf[a])].lineBegin >
+                   inputs[static_cast<std::size_t>(fieldOf[b])].lineBegin;
+        });
+        for (std::size_t s : order) {
+            const ReplayFragmentInput& in = inputs[static_cast<std::size_t>(fieldOf[s])];
+            const std::uint32_t w = widths[s];
+            std::string decl = fs.substr(in.lineBegin, in.lineEnd + 1 - in.lineBegin);
+            const std::size_t typeAt = decl.find(in.type);
+            if (typeAt == std::string::npos) return false;
+            decl.replace(typeAt, in.type.size(), w == 1 ? "uint2" : "uint4");
+            if (w >= 3) {
+                const std::string indent = decl.substr(0, typeAt);
+                decl += "\n" + indent + (w == 3 ? "uint2 " : "uint4 ") + in.name +
+                        "_apw1 [[user(appgl_w1_" + in.user + "), flat]];";
+            }
+            fs.replace(in.lineBegin, in.lineEnd + 1 - in.lineBegin, decl);
+        }
+        for (std::size_t s = 0; s < slots; ++s) {
+            if (fieldOf[s] < 0) continue;
+            const ReplayFragmentInput& in = inputs[static_cast<std::size_t>(fieldOf[s])];
+            const std::string field = "in." + in.name;
+            std::string words;
+            switch (widths[s]) {
+                case 1:
+                    words = "appgl_df64_from_words2(" + field + ")";
+                    break;
+                case 2:
+                    words = "appgl_df64x2(appgl_df64_from_words2(" + field +
+                            ".xy), appgl_df64_from_words2(" + field + ".zw))";
+                    break;
+                case 3:
+                    words = "appgl_df64x3(appgl_df64_from_words2(" + field +
+                            ".xy), appgl_df64_from_words2(" + field +
+                            ".zw), appgl_df64_from_words2(" + field + "_apw1))";
+                    break;
+                default:
+                    words = "appgl_df64x4(appgl_df64_from_words2(" + field +
+                            ".xy), appgl_df64_from_words2(" + field +
+                            ".zw), appgl_df64_from_words2(" + field +
+                            "_apw1.xy), appgl_df64_from_words2(" + field + "_apw1.zw))";
+                    break;
+            }
+            fs = replayReplaceAll(fs, "appgl_df64_from_float(" + field + ")", words);
+        }
+    }
+
+    // The packed vertex and the slot records: a converted slot of w
+    // doubles holds 2w words (the low word first, as packDouble2x32 takes
+    // them); three or four take a second slot for the last components.
+    const std::size_t oldFpv = draw.floatsPerVertex;
+    const std::size_t trailing = oldFpv - 4 - userWidth;
+    std::vector<std::uint32_t> nWidths, nLocations, nComps, nCounts;
+    std::vector<std::uint8_t> nInterp, nBaseType, nScalarBytes;
+    std::vector<std::string> nUserNames;
+    std::vector<std::uint32_t> nVaryingWidths(draw.varyingWidths.size(), 0u);
+    {
+        std::size_t s = 0;
+        for (std::size_t v = 0; v < slotCounts.size(); ++v) {
+            std::uint32_t count = 0;
+            for (std::uint32_t k = 0; k < slotCounts[v]; ++k, ++s) {
+                std::string userName;
+                if (s < draw.varyingStageSlotUserNames.size()) {
+                    userName = draw.varyingStageSlotUserNames[s];
+                }
+                if (fieldOf[s] < 0) {
+                    nWidths.push_back(widths[s]);
+                    nLocations.push_back(locations[s]);
+                    nComps.push_back(comps[s]);
+                    nInterp.push_back(interp[s]);
+                    nBaseType.push_back(baseType[s]);
+                    nScalarBytes.push_back(scalarBytes[s]);
+                    nUserNames.push_back(userName);
+                    nVaryingWidths[v] += widths[s];
+                    ++count;
+                    continue;
+                }
+                const ReplayFragmentInput& in =
+                    inputs[static_cast<std::size_t>(fieldOf[s])];
+                const std::uint32_t w = widths[s];
+                const std::uint32_t first = w == 1 ? 2u : 4u;
+                nWidths.push_back(first);
+                nLocations.push_back(locations[s]);
+                nComps.push_back(comps[s]);
+                nInterp.push_back(1);
+                nBaseType.push_back(2);
+                nScalarBytes.push_back(4);
+                nUserNames.push_back(std::string());
+                nVaryingWidths[v] += first;
+                ++count;
+                if (w >= 3) {
+                    const std::uint32_t second = w == 3 ? 2u : 4u;
+                    nWidths.push_back(second);
+                    nLocations.push_back(locations[s]);
+                    nComps.push_back(comps[s]);
+                    nInterp.push_back(1);
+                    nBaseType.push_back(2);
+                    nScalarBytes.push_back(4);
+                    nUserNames.push_back("appgl_w1_" + in.user);
+                    nVaryingWidths[v] += second;
+                    ++count;
+                }
+            }
+            nCounts.push_back(count);
+        }
+    }
+    std::size_t newUser = 0;
+    for (std::uint32_t w : nWidths) newUser += w;
+    const std::size_t newFpv = 4 + newUser + trailing;
+    const bool haveDoubles =
+        draw.expandedVertexDoubleData.size() >= draw.vertexCount * oldFpv;
+    std::vector<float> packed(draw.vertexCount * newFpv, 0.0f);
+    for (std::size_t vert = 0; vert < draw.vertexCount; ++vert) {
+        const float* src = draw.expandedVertexData.data() + vert * oldFpv;
+        const double* dsrc = haveDoubles
+            ? draw.expandedVertexDoubleData.data() + vert * oldFpv : nullptr;
+        float* dst = packed.data() + vert * newFpv;
+        std::memcpy(dst, src, 4 * sizeof(float));
+        std::size_t from = 4;
+        std::size_t to = 4;
+        for (std::size_t s = 0; s < slots; ++s) {
+            const std::uint32_t w = widths[s];
+            if (fieldOf[s] < 0) {
+                std::memcpy(dst + to, src + from, w * sizeof(float));
+                to += w;
+            } else {
+                for (std::uint32_t c = 0; c < w; ++c) {
+                    const double value = dsrc != nullptr
+                        ? dsrc[from + c] : static_cast<double>(src[from + c]);
+                    std::memcpy(dst + to, &value, sizeof(double));
+                    to += 2;
+                }
+            }
+            from += w;
+        }
+        if (trailing > 0) {
+            std::memcpy(dst + to, src + from, trailing * sizeof(float));
+        }
+    }
+
+    std::size_t converted = 0;
+    for (int f : fieldOf) converted += f >= 0 ? 1u : 0u;
+    note(std::to_string(converted) + " slot(s) carried as binary64 words, " +
+         std::to_string(components + added) + " fragment input components");
+
+    draw.expandedVertexData = std::move(packed);
+    draw.expandedVertexDoubleData.clear();
+    draw.floatsPerVertex = newFpv;
+    draw.varyingWidths = std::move(nVaryingWidths);
+    draw.varyingSlotCounts = std::move(nCounts);
+    draw.varyingStageSlotWidths = std::move(nWidths);
+    draw.varyingStageSlotLocations = std::move(nLocations);
+    draw.varyingStageSlotComponents = std::move(nComps);
+    draw.varyingStageSlotInterp = std::move(nInterp);
+    draw.varyingStageSlotBaseType = std::move(nBaseType);
+    draw.varyingStageSlotScalarByteSize = std::move(nScalarBytes);
+    draw.varyingStageSlotUserNames = std::move(nUserNames);
+    if (rewrittenFragment != nullptr) *rewrittenFragment = std::move(fs);
+    return true;
 }
 
 std::string rewriteFragmentMSLForFp64StageIn(const std::string& fsMsl)
