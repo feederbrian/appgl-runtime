@@ -250,6 +250,10 @@ static bool appglBuildBaseVertexGenericClientDraw(
 }
 
 bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, const void* indices, GLint basevertex, GLuint drawID, bool forceDrawPrepReset) {
+    AssemblyDrawScope assemblyScope(*this, "glDrawElementsBaseVertex");
+    if (!assemblyScope.proceed()) {
+        return false;
+    }
     // GL 4.6 §10.5: mode must be a valid primitive-assembly enum.
     if (!isValidDrawMode(mode)) {
         pushError(GL_INVALID_ENUM);
@@ -950,6 +954,10 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
 }
 
 bool GLContext::drawRangeElementsBaseVertex(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const void* indices, GLint basevertex) {
+    AssemblyDrawScope assemblyScope(*this, "glDrawRangeElementsBaseVertex");
+    if (!assemblyScope.proceed()) {
+        return false;
+    }
     // Per the GL spec, start/end are range hints only. The spec says we MAY
     // use them for validation but MUST NOT reject draws where indices fall
     // outside [start, end]. We validate the basic constraints and delegate
@@ -966,6 +974,10 @@ bool GLContext::drawRangeElementsBaseVertex(GLenum mode, GLuint start, GLuint en
 }
 
 bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLenum type, const void* indices, GLsizei instancecount, GLint basevertex, GLuint baseinstance, GLuint drawID, bool forceDrawPrepReset) {
+    AssemblyDrawScope assemblyScope(*this, "glDrawElementsInstancedBaseVertex");
+    if (!assemblyScope.proceed()) {
+        return false;
+    }
     if (rejectDisplayListCompileInstancedDraw("glDrawElementsInstancedBaseVertex")) {
         return false;
     }
@@ -2024,6 +2036,10 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
 }
 
 bool GLContext::multiDrawArrays(GLenum mode, const GLint* first, const GLsizei* count, GLsizei drawcount) {
+    AssemblyDrawScope assemblyScope(*this, "glMultiDrawArrays");
+    if (!assemblyScope.proceed()) {
+        return false;
+    }
     if (!isValidDrawMode(mode)) {
         pushError(GL_INVALID_ENUM);
         return false;
@@ -2051,6 +2067,10 @@ bool GLContext::multiDrawArrays(GLenum mode, const GLint* first, const GLsizei* 
 }
 
 bool GLContext::multiDrawElements(GLenum mode, const GLsizei* count, GLenum type, const void* const* indices, GLsizei drawcount) {
+    AssemblyDrawScope assemblyScope(*this, "glMultiDrawElements");
+    if (!assemblyScope.proceed()) {
+        return false;
+    }
     if (!isValidDrawMode(mode)) {
         pushError(GL_INVALID_ENUM);
         return false;
@@ -2082,6 +2102,10 @@ bool GLContext::multiDrawElements(GLenum mode, const GLsizei* count, GLenum type
 }
 
 bool GLContext::multiDrawElementsBaseVertex(GLenum mode, const GLsizei* count, GLenum type, const void* const* indices, GLsizei drawcount, const GLint* basevertex) {
+    AssemblyDrawScope assemblyScope(*this, "glMultiDrawElementsBaseVertex");
+    if (!assemblyScope.proceed()) {
+        return false;
+    }
     if (!isValidDrawMode(mode)) {
         pushError(GL_INVALID_ENUM);
         return false;

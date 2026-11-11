@@ -3,6 +3,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <deque>
+#include <array>
 #include <functional>
 #include <memory>
 #include <source_location>
@@ -32,6 +33,10 @@ struct GLTextureObject;
 struct GLQueryObject;
 struct AssemblyProgramObject;
 struct AssemblyProgramTarget;
+struct AssemblyDrawPair;
+namespace assembly {
+struct StateBinding;
+}  // namespace assembly
 class GLContext {
 public:
     enum class FramebufferTextureNameError {
@@ -1561,6 +1566,39 @@ private:
     AssemblyProgramTarget* assemblyTarget(GLenum target);
     AssemblyProgramObject* assemblyBoundObject(GLenum target);
     bool assemblyCommandOutsideBeginEnd(const char* command);
+    // The draw route of the program modes (GLContextAssemblyDraw.inc.mm). A
+    // drawing command opens a scope first: with a program mode enabled, no
+    // GLSL program in use and no pipeline bound, the scope generates
+    // INVALID_OPERATION for a mode whose bound program is not valid, or makes
+    // the GLSL program of the bound programs current until the command
+    // returns. proceed() false: the command draws nothing.
+    class AssemblyDrawScope {
+    public:
+        AssemblyDrawScope(GLContext& context, const char* command);
+        ~AssemblyDrawScope();
+        AssemblyDrawScope(const AssemblyDrawScope&) = delete;
+        AssemblyDrawScope& operator=(const AssemblyDrawScope&) = delete;
+        bool proceed() const { return proceed_; }
+
+    private:
+        GLContext& context_;
+        bool proceed_ = true;
+        bool swapped_ = false;
+        bool outermost_ = false;
+    };
+    bool beginAssemblyDrawScope(const char* command, bool& swapped, bool& outermost);
+    void endAssemblyDrawScope(bool swapped, bool outermost);
+    bool assemblyRasterPosAllowed();
+    bool checkAssemblyProgramModes(const char* command, const AssemblyProgramObject*& vp,
+                                   const AssemblyProgramObject*& fp, bool& assemblyDraws);
+    AssemblyDrawPair* assemblyDrawPair(const AssemblyProgramObject* vp, const AssemblyProgramObject* fp);
+    void releaseAssemblyDrawPair(AssemblyDrawPair& pair);
+    GLuint allocateAssemblyInternalName();
+    void loadAssemblyParameters(GLuint program, GLint location, GLint count,
+                                const AssemblyProgramObject& object);
+    std::array<float, 4> evaluateAssemblyState(const assembly::StateBinding& binding);
+    std::string assemblyFixedFunctionVertexText(const AssemblyProgramObject& fp, std::string& key);
+    std::string assemblyFixedFunctionFragmentText(std::string& key);
     // The link itself. linkProgram takes the inputs the link reads before
     // it runs and keeps them with a successful executable (section 7.5).
     bool linkProgramExecutable(GLuint program);

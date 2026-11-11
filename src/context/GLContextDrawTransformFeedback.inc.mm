@@ -2,6 +2,10 @@
 // It contains the GLContext transform-feedback draw method definitions split out for navigation only.
 
 bool GLContext::drawTransformFeedback(GLenum mode, GLuint id) {
+    AssemblyDrawScope assemblyScope(*this, "glDrawTransformFeedback");
+    if (!assemblyScope.proceed()) {
+        return false;
+    }
     GLTransformFeedbackObject* tfObj = impl_->objects->transformFeedbacks().get(id);
     if (tfObj == nullptr) {
         pushError(GL_INVALID_VALUE);
@@ -25,6 +29,10 @@ bool GLContext::drawTransformFeedback(GLenum mode, GLuint id) {
 }
 
 bool GLContext::drawTransformFeedbackStream(GLenum mode, GLuint id, GLuint stream) {
+    AssemblyDrawScope assemblyScope(*this, "glDrawTransformFeedbackStream");
+    if (!assemblyScope.proceed()) {
+        return false;
+    }
     GLTransformFeedbackObject* tfObj = impl_->objects->transformFeedbacks().get(id);
     if (tfObj == nullptr) {
         pushError(GL_INVALID_VALUE);
@@ -49,6 +57,10 @@ bool GLContext::drawTransformFeedbackStream(GLenum mode, GLuint id, GLuint strea
 }
 
 bool GLContext::drawTransformFeedbackInstanced(GLenum mode, GLuint id, GLsizei instancecount) {
+    AssemblyDrawScope assemblyScope(*this, "glDrawTransformFeedbackInstanced");
+    if (!assemblyScope.proceed()) {
+        return false;
+    }
     if (instancecount < 0) {
         pushError(GL_INVALID_VALUE);
         return false;
@@ -87,6 +99,10 @@ bool GLContext::drawTransformFeedbackInstanced(GLenum mode, GLuint id, GLsizei i
 }
 
 bool GLContext::drawTransformFeedbackStreamInstanced(GLenum mode, GLuint id, GLuint stream, GLsizei instancecount) {
+    AssemblyDrawScope assemblyScope(*this, "glDrawTransformFeedbackStreamInstanced");
+    if (!assemblyScope.proceed()) {
+        return false;
+    }
     if (instancecount < 0) {
         pushError(GL_INVALID_VALUE);
         return false;

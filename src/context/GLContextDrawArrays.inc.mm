@@ -2,6 +2,10 @@
 // It contains the GLContext draw-arrays method body split out for navigation only.
 
 bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawID) {
+    AssemblyDrawScope assemblyScope(*this, "glDrawArrays");
+    if (!assemblyScope.proceed()) {
+        return false;
+    }
     GLDrawProfileScope drawProfile(impl_->drawPathProfile);
     if (!isValidDrawMode(mode)) {
         pushError(GL_INVALID_ENUM);
@@ -3713,6 +3717,10 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
 }
 
 bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsizei instancecount, GLuint baseinstance, GLuint drawID) {
+    AssemblyDrawScope assemblyScope(*this, "glDrawArraysInstanced");
+    if (!assemblyScope.proceed()) {
+        return false;
+    }
     if (rejectDisplayListCompileInstancedDraw("glDrawArraysInstanced")) {
         return false;
     }

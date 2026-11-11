@@ -43790,6 +43790,9 @@ fragment float4 appgl_bptc_readback_fs(
     // program strings loaded, which numbers each load.
     AssemblyProgramContextState assembly;
     std::uint64_t assemblyLoadSerial = 0;
+    // Set once a vertex program was drawn with the fixed-function fragment
+    // stage while a texture target was enabled (one stderr note).
+    bool assemblyTextureNoteGiven = false;
 };
 
 GLContext::GLContext(void* layer, GLbitfield contextFlags)
@@ -66919,6 +66922,7 @@ bool GLContext::getnCompressedTexImage(GLenum target, GLint lod, GLsizei bufSize
 
 // GL_ARB_vertex_program / GL_ARB_fragment_program: the program objects.
 #include "GLContextAssemblyPrograms.inc.mm"
+#include "GLContextAssemblyDraw.inc.mm"
 
 // Phase 3f-3: tess-emul CPU interpreter hook. Given a void* handle
 // stored in `GLBufferObject::metalBuffer`, return the CPU-visible

@@ -1221,6 +1221,9 @@ void GLContext::setRasterPosition(float x, float y, float z, float w) {
         })) {
         return;
     }
+    if (!assemblyRasterPosAllowed()) {
+        return;
+    }
     const Matrix4 mvp = impl_->matrixState.modelViewProjection();
     float clip[4] = {};
     for (int row = 0; row < 4; ++row) {
@@ -6832,6 +6835,14 @@ void GLContext::beginImmediate(GLenum mode) {
         pushError(GL_INVALID_OPERATION);
         return;
     }
+    // With a program mode enabled the primitive is drawn by the bound
+    // programs: Begin generates INVALID_OPERATION for an invalid one and does
+    // not start a primitive. The program's inputs are taken per vertex as a
+    // current GLSL program's are (the scope makes it current until here).
+    AssemblyDrawScope assemblyScope(*this, "glBegin");
+    if (!assemblyScope.proceed()) {
+        return;
+    }
     if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
         Impl::DisplayListCommand command;
         command.kind = Impl::DisplayListCommand::Kind::Begin;
@@ -7107,6 +7118,16 @@ void GLContext::endImmediate() {
         BeginMaterialScope& operator=(const BeginMaterialScope&) = delete;
     } beginMaterialScope(impl_->drawWithBeginMaterial,
                          impl_->beginMaterialCaptured);
+    AssemblyDrawScope assemblyScope(*this, "glEnd");
+    if (!assemblyScope.proceed()) {
+        impl_->immediate.vertices.clear();
+        impl_->immediate.materialSnapshots.clear();
+        impl_->immediate.captureGenericAttribSnapshots = false;
+        impl_->immediate.genericAttribSnapshots.clear();
+        impl_->immediate.normalSnapshots.clear();
+        impl_->immediate.edgeFlags.clear();
+        return;
+    }
     if (!impl_->validateCurrentProgramPipelineForDraw()) {
         impl_->immediate.vertices.clear();
         impl_->immediate.materialSnapshots.clear();

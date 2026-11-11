@@ -2,6 +2,10 @@
 // It contains the GLContext drawElements method body split out for navigation only.
 
 bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void* indices, GLuint drawID) {
+    AssemblyDrawScope assemblyScope(*this, "glDrawElements");
+    if (!assemblyScope.proceed()) {
+        return false;
+    }
     GLDrawProfileScope drawProfile(impl_->drawPathProfile);
     if (!isValidDrawMode(mode)) {
         pushError(GL_INVALID_ENUM);
