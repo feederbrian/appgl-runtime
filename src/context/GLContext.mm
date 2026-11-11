@@ -63575,11 +63575,15 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                          std::string::npos ||
                      tdi.fragmentMSL->find("appgl_ms_storage_sparse_") !=
                          std::string::npos);
-                // A storage-image draw under the vertex mirror keeps its
-                // rows in GL window order and its fragment coordinate
-                // unflipped (MetalFrameGraph's fragment coordinate
-                // payload), so its colour rows are read back without a
-                // flip: the two sides take the same predicate.
+                // A storage-image draw, and a draw its caller marked to be
+                // read back flipped (the replay of tessellation or
+                // geometry output the CPU expanded, the draw of the
+                // primitives the CPU kept after the cull distances),
+                // under the vertex mirror keeps its rows in GL window
+                // order and its fragment coordinate unflipped
+                // (MetalFrameGraph's fragment coordinate payload), so its
+                // colour rows are read back without a flip: the two sides
+                // take the same predicate.
                 const bool usesShaderImageBindings =
                     !tdi.readImageTextureNames.empty() ||
                     !tdi.writtenImageTextureNames.empty();
@@ -63589,6 +63593,7 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                     !usesMSSampledSidecars &&
                     !usesMSStorageSidecars &&
                     !usesShaderImageBindings &&
+                    !tdi.markColorAttachmentReadbackFlip &&
                     translatedDrawUsesFragCoordParams(
                         tdi,
                         hotpathInvariantMslPredicatesEnabled,
@@ -63634,10 +63639,13 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                                 GLFramebufferAttachment::Kind::Renderbuffer) {
                             if (GLRenderbufferObject* rb =
                                     objects->renderbuffers().get(kv.second.object)) {
+                                // A marked draw under the vertex mirror
+                                // wrote its rows in window order.
                                 rb->framebufferReadbackYFlip =
                                     lowerLeftFramebufferReadbackFlip ||
                                     shaderYFixupReadbackFlip ||
-                                    tdi.markColorAttachmentReadbackFlip;
+                                    (tdi.markColorAttachmentReadbackFlip &&
+                                     !clipControlShaderYFixup);
                             }
                             continue;
                         }

@@ -14599,29 +14599,30 @@ struct MetalFrameGraph::Impl {
                         break;
                     }
                 }
-                // A draw that binds a storage image under the vertex
-                // function's Y mirror (clipControlShaderYFixup: the vertex
-                // function negates gl_Position.y and the viewport stays in
-                // GL coordinates) writes its colour rows in GL window
-                // order, and encodeTranslatedDrawAndMarkFbo marks its
-                // colour attachments to be read back without a flip.
-                // Metal's [[position]].y is then the window y that
+                // A draw under the vertex function's Y mirror
+                // (clipControlShaderYFixup: the vertex function negates
+                // gl_Position.y and the viewport stays in GL coordinates)
+                // writes its colour rows in GL window order. When it binds
+                // a storage image, or its caller marked it to be read back
+                // flipped (the replay of tessellation or geometry output
+                // the CPU expanded, the draw of the primitives the CPU kept
+                // after the cull distances), encodeTranslatedDrawAndMarkFbo
+                // marks its colour attachments to be read back without a
+                // flip. Metal's [[position]].y is then the window y that
                 // gl_FragCoord.y holds (GL 4.6 section 15.2.2), so it is
                 // taken as it is: a flipped coordinate addressed the image
-                // texels of each fragment from the mirrored row of the
-                // framebuffer. A draw whose rows are read back flipped
-                // (the replay of CPU-expanded geometry marks them so)
-                // keeps the flip.
-                const bool storageImageRowsFollowWindow =
+                // texels of each fragment, and gave each replayed fragment
+                // the coordinate of the mirrored row of the framebuffer.
+                const bool rowsFollowWindowUnderMirror =
                     clipControlShaderYFixup &&
                     info.clipOrigin != GL_UPPER_LEFT &&
-                    !info.markColorAttachmentReadbackFlip &&
-                    (!info.readImageTextureNames.empty() ||
+                    (info.markColorAttachmentReadbackFlip ||
+                     !info.readImageTextureNames.empty() ||
                      !info.writtenImageTextureNames.empty());
                 const bool flipToLowerLeft =
                     (info.clipOrigin != GL_UPPER_LEFT) &&
                     !fragmentSamplesColorAttachment &&
-                    !storageImageRowsFollowWindow;
+                    !rowsFollowWindowUnderMirror;
                 const auto viewportLowerLeftBase = [&]() -> float {
                     if (colorTexture == nil) {
                         return static_cast<float>(
@@ -14662,7 +14663,7 @@ struct MetalFrameGraph::Impl {
                 const float fragCoordParams[4] = {
                     flipToLowerLeft ? lowerLeftBase : 0.0f,
                     flipToLowerLeft ? -1.0f : 1.0f,
-                    (flipToLowerLeft || storageImageRowsFollowWindow)
+                    (flipToLowerLeft || rowsFollowWindowUnderMirror)
                         ? 1.0f : 0.0f,
                     derivativeYSign,
                 };
