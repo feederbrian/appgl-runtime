@@ -59291,6 +59291,26 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
     std::uint32_t fboArrayLen = 0;
     void* fboColTex = resolveFBOColorTarget(
         fboW, fboH, fboDSTex, &fboArrayLen);
+    // This route draws into the colour image of draw buffer 0 or, with no
+    // framebuffer object bound, into the default framebuffer. A framebuffer
+    // object bound for drawing without a colour image there (one without
+    // images, one with depth or stencil images only, one whose first draw
+    // buffer is NONE) has no target on this route, and the default
+    // framebuffer drawn in its place is the window. GL 4.6 core section 9.2:
+    // the framebuffer bound for drawing is the target for rendering. With
+    // rasterization on, the route declines the draw and the emulated route,
+    // which takes the framebuffer as it is, draws it.
+    if (fboColTex == nullptr && state->boundDrawFramebuffer() != 0 &&
+        !state->isEnabled(GL_RASTERIZER_DISCARD)) {
+        if (std::getenv("APPGL_TRACE_TESS")) {
+            std::fprintf(stderr,
+                "[APPGL] tess-draw declined program=%u: draw framebuffer "
+                "%u has no colour image at draw buffer 0\n",
+                static_cast<unsigned>(programName),
+                static_cast<unsigned>(state->boundDrawFramebuffer()));
+        }
+        return false;
+    }
     if (fboColTex != nullptr || fboDSTex != nullptr) {
         info.fboColorTexture = fboColTex;
         info.fboDepthStencilTexture = fboDSTex;
