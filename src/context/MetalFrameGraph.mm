@@ -7907,6 +7907,130 @@ static std::string appglAlphaTestPassExpression(const std::string& alphaExpr,
     return alphaExpr + op + refLiteral;
 }
 
+// The depth attachment format the translated route's pipeline takes for the
+// draw's target: the format of the framebuffer's depth image, the combined
+// depth and stencil format of the default framebuffer, or none. It is the
+// choice the pipeline descriptor of encodeTranslatedDrawSerial makes for
+// depthAttachmentPixelFormat.
+static MTLPixelFormat translatedDrawDepthAttachmentFormat(
+    const TranslatedDrawInfo& info)
+{
+    if (info.fboDepthStencilTexture != nullptr) {
+        const MTLPixelFormat pf =
+            ((__bridge id<MTLTexture>)info.fboDepthStencilTexture).pixelFormat;
+        if (pf == MTLPixelFormatDepth16Unorm ||
+            pf == MTLPixelFormatDepth32Float ||
+            pf == MTLPixelFormatDepth32Float_Stencil8 ||
+            pf == MTLPixelFormatDepth24Unorm_Stencil8) {
+            return pf;
+        }
+        return MTLPixelFormatInvalid;
+    }
+    if (info.fboColorTexture == nullptr && !info.fboAttachmentless) {
+        return MTLPixelFormatDepth32Float_Stencil8;
+    }
+    return MTLPixelFormatInvalid;
+}
+
+// GL 4.6 core section 17.3.4: with no depth buffer the depth buffer test
+// passes and no depth value is stored, while the fragment shader may still
+// write gl_FragDepth (section 15.2.3). Metal builds no pipeline whose
+// fragment function returns a depth value while the pipeline has no depth
+// attachment format. This rewrite moves the depth output of main0_out into
+// a local variable of main0, the shape the cross-compiler gives the function
+// when its depth output is disabled: every write of the shader stays and
+// reaches no attachment. The text is returned unchanged when main0_out has
+// no depth member of the form `float <name> [[depth(any|greater|less)]];`,
+// when that member is its only one, or when an anchor is missing.
+static std::string rewriteFragmentMSLWithoutDepthOutput(const std::string& fsMsl)
+{
+    const std::size_t structPos = fsMsl.find("struct main0_out");
+    if (structPos == std::string::npos) return fsMsl;
+    const std::size_t structOpen = fsMsl.find('{', structPos);
+    const std::size_t structClose = appglFindMatchingBrace(fsMsl, structOpen);
+    if (structClose == std::string::npos) return fsMsl;
+    const std::size_t attr = fsMsl.find("[[depth(", structOpen);
+    if (attr == std::string::npos || attr > structClose) return fsMsl;
+    const std::size_t secondAttr = fsMsl.find("[[depth(", attr + 1);
+    if (secondAttr != std::string::npos && secondAttr < structClose) return fsMsl;
+    std::size_t lineStart = fsMsl.rfind('\n', attr);
+    lineStart = (lineStart == std::string::npos) ? 0 : lineStart + 1;
+    const std::size_t lineEnd = fsMsl.find('\n', attr);
+    if (lineEnd == std::string::npos || lineEnd > structClose) return fsMsl;
+    const std::string member =
+        appglTrimCopy(fsMsl.substr(lineStart, lineEnd - lineStart));
+    static constexpr const char* kFloat = "float ";
+    const std::size_t floatLen = std::strlen(kFloat);
+    if (member.compare(0, floatLen, kFloat) != 0) return fsMsl;
+    std::size_t nameEnd = floatLen;
+    while (nameEnd < member.size() && appglMslIdentifierChar(member[nameEnd])) {
+        ++nameEnd;
+    }
+    const std::string name = member.substr(floatLen, nameEnd - floatLen);
+    const std::string rest = member.substr(nameEnd);
+    if (name.empty() ||
+        (rest != " [[depth(any)]];" && rest != " [[depth(greater)]];" &&
+         rest != " [[depth(less)]];")) {
+        return fsMsl;
+    }
+    // Another output member must remain: the return type keeps its struct.
+    std::size_t otherMembers = 0;
+    for (std::size_t p = fsMsl.find("[[", structOpen);
+         p != std::string::npos && p < structClose;
+         p = fsMsl.find("[[", p + 2)) {
+        if (p != attr) ++otherMembers;
+    }
+    if (otherMembers == 0) return fsMsl;
+    static constexpr const char* kOutDecl = "main0_out out = {};";
+    const std::size_t outDecl = fsMsl.find(kOutDecl, structClose);
+    if (outDecl == std::string::npos) return fsMsl;
+    const std::size_t outDeclEnd = fsMsl.find('\n', outDecl);
+    if (outDeclEnd == std::string::npos) return fsMsl;
+    std::size_t declLineStart = fsMsl.rfind('\n', outDecl);
+    declLineStart = (declLineStart == std::string::npos) ? 0 : declLineStart + 1;
+    const std::string indent =
+        fsMsl.substr(declLineStart, outDecl - declLineStart);
+    if (indent.find_first_not_of(" \t") != std::string::npos) return fsMsl;
+
+    static constexpr const char* kLocal = "_ap_depth_without_attachment";
+    std::string out;
+    out.reserve(fsMsl.size() + 64);
+    out.append(fsMsl, 0, lineStart);
+    out.append(fsMsl, lineEnd + 1, outDeclEnd + 1 - (lineEnd + 1));
+    out.append(indent);
+    out.append("float ");
+    out.append(kLocal);
+    out.append(" = 0.0;\n");
+    const std::string use = "out." + name;
+    std::size_t pos = outDeclEnd + 1;
+    for (;;) {
+        const std::size_t hit = fsMsl.find(use, pos);
+        if (hit == std::string::npos) {
+            out.append(fsMsl, pos, std::string::npos);
+            break;
+        }
+        const std::size_t after = hit + use.size();
+        const bool whole =
+            (hit == 0 || (!appglMslIdentifierChar(fsMsl[hit - 1]) &&
+                          fsMsl[hit - 1] != '.')) &&
+            (after >= fsMsl.size() || !appglMslIdentifierChar(fsMsl[after]));
+        out.append(fsMsl, pos, hit - pos);
+        out.append(whole ? std::string(kLocal) : use);
+        pos = after;
+    }
+    // Any remaining reference to the member (through another object of
+    // the struct) would not compile: keep the text as it was.
+    const std::string memberAccess = "." + name;
+    for (std::size_t p = out.find(memberAccess); p != std::string::npos;
+         p = out.find(memberAccess, p + 1)) {
+        const std::size_t after = p + memberAccess.size();
+        if (after >= out.size() || !appglMslIdentifierChar(out[after])) {
+            return fsMsl;
+        }
+    }
+    return out;
+}
+
 // GL numbers primitives as the application issued them; Metal numbers the
 // primitives the encoder emitted. The expansion of GL_QUADS / GL_QUAD_STRIP
 // emits two triangles per quad and a GL_POLYGON becomes one fan of n-2
@@ -11284,6 +11408,32 @@ struct MetalFrameGraph::Impl {
             }
         }
 
+        // GL 4.6 core section 17.3.4: without a depth buffer the depth buffer
+        // test passes and no depth value is stored, though the fragment shader
+        // may still write gl_FragDepth (section 15.2.3). Metal builds no
+        // pipeline whose fragment function returns a depth value while it has
+        // no depth attachment format, so a draw into a target without a depth
+        // image takes a variant of the function whose depth output is a local
+        // variable. The variant's text keys its own pipeline.
+        std::string withoutDepthOutputFragmentMSL;
+        bool fragmentDepthOutputRemoved = false;
+        const bool fragmentDepthOutputWithoutAttachment =
+            hasFragmentStage && !info.rasterizerDiscard &&
+            translatedDrawDepthAttachmentFormat(info) == MTLPixelFormatInvalid &&
+            info.fragmentMSL->find("[[depth(") != std::string::npos;
+        if (fragmentDepthOutputWithoutAttachment) {
+            withoutDepthOutputFragmentMSL =
+                rewriteFragmentMSLWithoutDepthOutput(*info.fragmentMSL);
+            if (withoutDepthOutputFragmentMSL != *info.fragmentMSL) {
+                fragmentDepthOutputRemoved = true;
+                info.fragmentMSL = &withoutDepthOutputFragmentMSL;
+                info.programMslVolatile = true;
+                info.mslPredicateCacheValid = false;
+                info.metalFragmentFunction = nullptr;
+                info.metalFragmentFunctionOut = nullptr;
+            }
+        }
+
         // Phase 8X Group 4d follow-up¹⁴ — map-based cache lookup.
         // The cache key encodes (colorFormat, blend tuple, per-
         // attribute format tuple) so a program that draws with
@@ -11405,6 +11555,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("fragment_output_abi");
             } else if (polygonStippleFragmentRewritten) {
                 rejectTranslatedPlan("polygon_stipple");
+            } else if (fragmentDepthOutputRemoved) {
+                rejectTranslatedPlan("fragment_depth_output");
             } else if (hasAdditionalColorTargets) {
                 rejectTranslatedPlan("mrt_extra_color");
             } else if (forceArgBufEnv) {
@@ -11837,6 +11989,16 @@ struct MetalFrameGraph::Impl {
                             oncePerFragmentRewritten ? 1 : 0);
                         std::fflush(stderr);
                     }
+                }
+                if (fragmentDepthOutputWithoutAttachment &&
+                    tracePsoBuildsEnabled()) {
+                    std::fprintf(stderr,
+                        "[APPGL_FS_NO_DEPTH] program=%u key=0x%llx "
+                        "removed=%d\n",
+                        static_cast<unsigned>(info.program),
+                        static_cast<unsigned long long>(pipelineCacheKey),
+                        fragmentDepthOutputRemoved ? 1 : 0);
+                    std::fflush(stderr);
                 }
                 const std::string& fragSource = *fragmentSourceForRewrite;
                 id<MTLLibrary> fragLib = getOrCompileLibrary(fragSource);
