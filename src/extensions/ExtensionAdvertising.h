@@ -78,6 +78,30 @@ bool subgroupPartitionedRequested();
 // not advertised.
 bool meshShaderStagesRequested();
 
+// GL_ARB_vertex_program and GL_ARB_fragment_program: the assembly program
+// objects, their strings, parameters and queries, the two program modes and
+// the draw route that runs the bound programs. In a context of the
+// compatibility profile each name is advertised, and its target, enable and
+// queries are accepted, exactly while its function here is true. False
+// unless APPGL_ADVERTISE_ARB_VERTEX_PROGRAM=1 or
+// APPGL_ADVERTISE_ARB_FRAGMENT_PROGRAM=1.
+bool arbVertexProgramRequested();
+bool arbFragmentProgramRequested();
+// The option profiles over the program languages, each with the language
+// it extends: GL_ARB_fragment_program_shadow (the shadow texture targets of
+// fragment programs), GL_NV_vertex_program2_option and
+// GL_NV_fragment_program_option. With its function false an option line
+// is an unknown option and the name is not advertised. False unless
+// APPGL_ADVERTISE_ARB_FRAGMENT_PROGRAM_SHADOW=1,
+// APPGL_ADVERTISE_NV_VERTEX_PROGRAM2_OPTION=1 or
+// APPGL_ADVERTISE_NV_FRAGMENT_PROGRAM_OPTION=1.
+bool arbFragmentProgramShadowRequested();
+bool nvVertexProgram2OptionRequested();
+bool nvFragmentProgramOptionRequested();
+// The commands both program extensions share: appglGetProcAddress
+// resolves them while either extension is requested.
+bool assemblyProgramCommandsRequested();
+
 // Resolve the launch-time advertising controls once per process. The snapshot
 // is also the audit surface used by the focused probe and conformance preflight.
 const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot();

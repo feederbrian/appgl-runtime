@@ -640,6 +640,26 @@ void APIENTRY glDrawMeshTasksEXT(GLuint num_groups_x, GLuint num_groups_y, GLuin
 void APIENTRY glDrawMeshTasksIndirectEXT(GLintptr indirect);
 void APIENTRY glMultiDrawMeshTasksIndirectEXT(GLintptr indirect, GLsizei drawcount, GLsizei stride);
 void APIENTRY glMultiDrawMeshTasksIndirectCountEXT(GLintptr indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride);
+// GL_ARB_vertex_program / GL_ARB_fragment_program program objects (19 functions)
+void APIENTRY glProgramStringARB(GLenum target, GLenum format, GLsizei len, const void* string);
+void APIENTRY glBindProgramARB(GLenum target, GLuint program);
+void APIENTRY glDeleteProgramsARB(GLsizei n, const GLuint* programs);
+void APIENTRY glGenProgramsARB(GLsizei n, GLuint* programs);
+GLboolean APIENTRY glIsProgramARB(GLuint program);
+void APIENTRY glProgramEnvParameter4dARB(GLenum target, GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w);
+void APIENTRY glProgramEnvParameter4dvARB(GLenum target, GLuint index, const GLdouble* params);
+void APIENTRY glProgramEnvParameter4fARB(GLenum target, GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w);
+void APIENTRY glProgramEnvParameter4fvARB(GLenum target, GLuint index, const GLfloat* params);
+void APIENTRY glProgramLocalParameter4dARB(GLenum target, GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w);
+void APIENTRY glProgramLocalParameter4dvARB(GLenum target, GLuint index, const GLdouble* params);
+void APIENTRY glProgramLocalParameter4fARB(GLenum target, GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w);
+void APIENTRY glProgramLocalParameter4fvARB(GLenum target, GLuint index, const GLfloat* params);
+void APIENTRY glGetProgramEnvParameterdvARB(GLenum target, GLuint index, GLdouble* params);
+void APIENTRY glGetProgramEnvParameterfvARB(GLenum target, GLuint index, GLfloat* params);
+void APIENTRY glGetProgramLocalParameterdvARB(GLenum target, GLuint index, GLdouble* params);
+void APIENTRY glGetProgramLocalParameterfvARB(GLenum target, GLuint index, GLfloat* params);
+void APIENTRY glGetProgramivARB(GLenum target, GLenum pname, GLint* params);
+void APIENTRY glGetProgramStringARB(GLenum target, GLenum pname, void* string);
 }  // namespace impl
 
 class Runtime {

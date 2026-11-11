@@ -780,6 +780,18 @@ static void signedColorComponents(GLenum internalFormat, GLint out[4]) {
 }
 
 bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
+    {
+        // ARB_vertex_program / ARB_fragment_program context state.
+        GLdouble assemblyValues[16];
+        int assemblyCount = 0;
+        if (data != nullptr &&
+            queryAssemblyProgramState(pname, assemblyValues, assemblyCount)) {
+            for (int i = 0; i < assemblyCount; ++i) {
+                data[i] = assemblyValues[i] != 0.0 ? GL_TRUE : GL_FALSE;
+            }
+            return true;
+        }
+    }
     if (isRemovedByForwardCompatibility(pname)) {
         pushError(GL_INVALID_ENUM);
         return false;
@@ -998,6 +1010,18 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
 }
 
 bool GLContext::queryInteger(GLenum pname, GLint* data) {
+    {
+        // ARB_vertex_program / ARB_fragment_program context state.
+        GLdouble assemblyValues[16];
+        int assemblyCount = 0;
+        if (data != nullptr &&
+            queryAssemblyProgramState(pname, assemblyValues, assemblyCount)) {
+            for (int i = 0; i < assemblyCount; ++i) {
+                data[i] = static_cast<GLint>(std::lround(assemblyValues[i]));
+            }
+            return true;
+        }
+    }
     if (isRemovedByForwardCompatibility(pname)) {
         pushError(GL_INVALID_ENUM);
         return false;
@@ -1617,6 +1641,18 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
 }
 
 bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
+    {
+        // ARB_vertex_program / ARB_fragment_program context state.
+        GLdouble assemblyValues[16];
+        int assemblyCount = 0;
+        if (data != nullptr &&
+            queryAssemblyProgramState(pname, assemblyValues, assemblyCount)) {
+            for (int i = 0; i < assemblyCount; ++i) {
+                data[i] = static_cast<GLint64>(std::llround(assemblyValues[i]));
+            }
+            return true;
+        }
+    }
     if (isRemovedByForwardCompatibility(pname)) {
         pushError(GL_INVALID_ENUM);
         return false;
@@ -2067,6 +2103,18 @@ bool GLContext::queryFloat(GLenum pname, GLfloat* data) {
 }
 
 bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
+    {
+        // ARB_vertex_program / ARB_fragment_program context state.
+        GLdouble assemblyValues[16];
+        int assemblyCount = 0;
+        if (data != nullptr &&
+            queryAssemblyProgramState(pname, assemblyValues, assemblyCount)) {
+            for (int i = 0; i < assemblyCount; ++i) {
+                data[i] = static_cast<GLfloat>(assemblyValues[i]);
+            }
+            return true;
+        }
+    }
     if (isRemovedByForwardCompatibility(pname)) {
         pushError(GL_INVALID_ENUM);
         return false;
@@ -2275,6 +2323,18 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
 }
 
 bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
+    {
+        // ARB_vertex_program / ARB_fragment_program context state.
+        GLdouble assemblyValues[16];
+        int assemblyCount = 0;
+        if (data != nullptr &&
+            queryAssemblyProgramState(pname, assemblyValues, assemblyCount)) {
+            for (int i = 0; i < assemblyCount; ++i) {
+                data[i] = assemblyValues[i];
+            }
+            return true;
+        }
+    }
     if (isRemovedByForwardCompatibility(pname)) {
         pushError(GL_INVALID_ENUM);
         return false;

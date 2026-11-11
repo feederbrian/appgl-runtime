@@ -814,4 +814,46 @@ bool meshShaderStagesRequested() {
     return enabled;
 }
 
+bool arbVertexProgramRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-arb-vertex-program", {},
+        {"APPGL_ADVERTISE_ARB_VERTEX_PROGRAM"}, false);
+    return enabled;
+}
+
+bool arbFragmentProgramRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-arb-fragment-program", {},
+        {"APPGL_ADVERTISE_ARB_FRAGMENT_PROGRAM"}, false);
+    return enabled;
+}
+
+bool arbFragmentProgramShadowRequested() {
+    static const bool enabled = arbFragmentProgramRequested() &&
+        feature_flags::isBooleanFlagEnabled(
+            "advertise-arb-fragment-program-shadow", {},
+            {"APPGL_ADVERTISE_ARB_FRAGMENT_PROGRAM_SHADOW"}, false);
+    return enabled;
+}
+
+bool nvVertexProgram2OptionRequested() {
+    static const bool enabled = arbVertexProgramRequested() &&
+        feature_flags::isBooleanFlagEnabled(
+            "advertise-nv-vertex-program2-option", {},
+            {"APPGL_ADVERTISE_NV_VERTEX_PROGRAM2_OPTION"}, false);
+    return enabled;
+}
+
+bool nvFragmentProgramOptionRequested() {
+    static const bool enabled = arbFragmentProgramRequested() &&
+        feature_flags::isBooleanFlagEnabled(
+            "advertise-nv-fragment-program-option", {},
+            {"APPGL_ADVERTISE_NV_FRAGMENT_PROGRAM_OPTION"}, false);
+    return enabled;
+}
+
+bool assemblyProgramCommandsRequested() {
+    return arbVertexProgramRequested() || arbFragmentProgramRequested();
+}
+
 }  // namespace appgl::extensions

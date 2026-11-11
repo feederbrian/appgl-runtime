@@ -151,8 +151,20 @@ public:
     // spec minimum of 2 but we provision 8 to cover BAR's worst case.
     static constexpr unsigned int kMaxTextureUnits = 8;
 
+    // ARB_vertex_program and ARB_fragment_program: the program matrices
+    // MATRIX0_ARB to MATRIX7_ARB, each a stack of four. setMatrixMode accepts
+    // their modes only after setProgramMatrixModesEnabled(true), which the
+    // context calls when one of the two extensions is available.
+    static constexpr GLenum kProgramMatrix0 = 0x88C0;
+    static constexpr unsigned int kProgramMatrices = 8;
+    void setProgramMatrixModesEnabled(bool enabled);
+    Matrix4 programMatrix(unsigned int index) const;
+    // The top of the stack the current matrix mode selects (the
+    // CURRENT_MATRIX_ARB query).
+    Matrix4 currentMatrix() const;
+
 private:
-    enum class StackKind { ModelView, Projection, Texture };
+    enum class StackKind { ModelView, Projection, Texture, Program };
 
     struct Stack {
         std::vector<Matrix4> entries;
@@ -167,6 +179,8 @@ private:
     Stack modelViewStack_;
     Stack projectionStack_;
     std::array<Stack, kMaxTextureUnits> textureStacks_;
+    std::array<Stack, kProgramMatrices> programStacks_;
+    bool programMatrixModes_ = false;
 };
 
 }  // namespace appgl

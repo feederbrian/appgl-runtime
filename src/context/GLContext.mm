@@ -12,6 +12,7 @@
 #include "../runtime/AppGLRuntime.h"
 #include "../extensions/ExtensionContext.h"
 #include "../extensions/ExtensionRegistry.h"
+#include "AssemblyProgramObjects.h"
 #include "../extensions/fp64/Fp64Module.h"
 #include "../extensions/fp64/Fp64StateBinding.h"
 #include "../extensions/fp64/Fp64Translation.h"
@@ -43784,6 +43785,11 @@ fragment float4 appgl_bptc_readback_fs(
     bool claimedVersionStringSeeded = false;
     std::string shadingLanguageVersion =
         appglShadingLanguageVersion(compatPolicy);
+    // GL_ARB_vertex_program / GL_ARB_fragment_program: the program objects of
+    // this context (GLContextAssemblyPrograms.inc.mm) and the count of
+    // program strings loaded, which numbers each load.
+    AssemblyProgramContextState assembly;
+    std::uint64_t assemblyLoadSerial = 0;
 };
 
 GLContext::GLContext(void* layer, GLbitfield contextFlags)
@@ -43795,6 +43801,8 @@ GLContext::GLContext(void* layer, GLbitfield contextFlags)
           false,
           contextFlags)) {
     Runtime::shared().registerContext(this);
+    // The program matrix modes exist while an assembly program extension does.
+    impl_->matrixState.setProgramMatrixModesEnabled(assemblyProgramMatricesSupported());
     ExtensionContext extensionContext(*this);
     extensions::ExtensionRegistry::initializeAll(extensionContext);
 }
@@ -43802,6 +43810,8 @@ GLContext::GLContext(void* layer, GLbitfield contextFlags)
 GLContext::GLContext(GLsizei offscreenWidth, GLsizei offscreenHeight, GLbitfield contextFlags)
     : impl_(std::make_unique<Impl>(this, nullptr, offscreenWidth, offscreenHeight, true, contextFlags)) {
     Runtime::shared().registerContext(this);
+    impl_->matrixState.setProgramMatrixModesEnabled(
+        assemblyProgramMatricesSupported());
     ExtensionContext extensionContext(*this);
     extensions::ExtensionRegistry::initializeAll(extensionContext);
 }
@@ -44730,6 +44740,13 @@ const GLubyte* GLContext::getString(GLenum name) {
             return reinterpret_cast<const GLubyte*>(impl_->shadingLanguageVersion.c_str());
         case GL_EXTENSIONS:
             return reinterpret_cast<const GLubyte*>(extensions::ExtensionRegistry::extensionString().c_str());
+        // ARB_vertex_program / ARB_fragment_program: the last program error.
+        case assembly_tokens::kProgramErrorString:
+            if (const GLubyte* text = assemblyProgramErrorString()) {
+                return text;
+            }
+            pushError(GL_INVALID_ENUM);
+            return nullptr;
         default:
             pushError(GL_INVALID_ENUM);
             return nullptr;
@@ -66899,6 +66916,9 @@ bool GLContext::getnCompressedTexImage(GLenum target, GLint lod, GLsizei bufSize
 #define APPGL_GLCONTEXT_STATE_POLYGON_OFFSET_CLAMP
 #include "GLContextState.inc.mm"
 #undef APPGL_GLCONTEXT_STATE_POLYGON_OFFSET_CLAMP
+
+// GL_ARB_vertex_program / GL_ARB_fragment_program: the program objects.
+#include "GLContextAssemblyPrograms.inc.mm"
 
 // Phase 3f-3: tess-emul CPU interpreter hook. Given a void* handle
 // stored in `GLBufferObject::metalBuffer`, return the CPU-visible

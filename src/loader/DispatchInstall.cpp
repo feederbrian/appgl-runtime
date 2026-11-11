@@ -1124,6 +1124,41 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
         coverage.markImplemented(id, "GL_EXT_mesh_shader drawing command.");
     }
 
+    // GL_ARB_vertex_program / GL_ARB_fragment_program program objects.
+    // appglGetProcAddress resolves them while either extension is requested
+    // (extensions::assemblyProgramCommandsRequested).
+    dispatch.glProgramStringARB = &impl::glProgramStringARB;
+    dispatch.glBindProgramARB = &impl::glBindProgramARB;
+    dispatch.glDeleteProgramsARB = &impl::glDeleteProgramsARB;
+    dispatch.glGenProgramsARB = &impl::glGenProgramsARB;
+    dispatch.glIsProgramARB = &impl::glIsProgramARB;
+    dispatch.glProgramEnvParameter4dARB = &impl::glProgramEnvParameter4dARB;
+    dispatch.glProgramEnvParameter4dvARB = &impl::glProgramEnvParameter4dvARB;
+    dispatch.glProgramEnvParameter4fARB = &impl::glProgramEnvParameter4fARB;
+    dispatch.glProgramEnvParameter4fvARB = &impl::glProgramEnvParameter4fvARB;
+    dispatch.glProgramLocalParameter4dARB = &impl::glProgramLocalParameter4dARB;
+    dispatch.glProgramLocalParameter4dvARB = &impl::glProgramLocalParameter4dvARB;
+    dispatch.glProgramLocalParameter4fARB = &impl::glProgramLocalParameter4fARB;
+    dispatch.glProgramLocalParameter4fvARB = &impl::glProgramLocalParameter4fvARB;
+    dispatch.glGetProgramEnvParameterdvARB = &impl::glGetProgramEnvParameterdvARB;
+    dispatch.glGetProgramEnvParameterfvARB = &impl::glGetProgramEnvParameterfvARB;
+    dispatch.glGetProgramLocalParameterdvARB = &impl::glGetProgramLocalParameterdvARB;
+    dispatch.glGetProgramLocalParameterfvARB = &impl::glGetProgramLocalParameterfvARB;
+    dispatch.glGetProgramivARB = &impl::glGetProgramivARB;
+    dispatch.glGetProgramStringARB = &impl::glGetProgramStringARB;
+    for (auto id : {FunctionId::glProgramStringARB, FunctionId::glBindProgramARB,
+                    FunctionId::glDeleteProgramsARB, FunctionId::glGenProgramsARB,
+                    FunctionId::glIsProgramARB, FunctionId::glProgramEnvParameter4dARB,
+                    FunctionId::glProgramEnvParameter4dvARB, FunctionId::glProgramEnvParameter4fARB,
+                    FunctionId::glProgramEnvParameter4fvARB, FunctionId::glProgramLocalParameter4dARB,
+                    FunctionId::glProgramLocalParameter4dvARB, FunctionId::glProgramLocalParameter4fARB,
+                    FunctionId::glProgramLocalParameter4fvARB, FunctionId::glGetProgramEnvParameterdvARB,
+                    FunctionId::glGetProgramEnvParameterfvARB, FunctionId::glGetProgramLocalParameterdvARB,
+                    FunctionId::glGetProgramLocalParameterfvARB, FunctionId::glGetProgramivARB,
+                    FunctionId::glGetProgramStringARB}) {
+        coverage.markImplemented(id, "ARB vertex or fragment program object command.");
+    }
+
     // Phase A Group 8: wire the remaining <=3.3 entry points so the dispatch
     // table has no unimplementedReturn<> fallback for any manifest function in
     // the promotion-gate window. Queries are live; everything else ships as a

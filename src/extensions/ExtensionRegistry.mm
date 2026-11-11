@@ -337,6 +337,24 @@ void seedBaseExtensions(RegistryState& state) {
         // extension describes fixed-function array state, so it is offered
         // only where that state exists.
         state.activeExtensions.push_back("GL_APPLE_vertex_array_object");
+        // The assembly program languages and their option profiles: program
+        // objects and the fixed-function stages they replace exist only in
+        // the compatibility profile. Each name follows its own flag.
+        if (arbVertexProgramRequested()) {
+            state.activeExtensions.push_back("GL_ARB_vertex_program");
+        }
+        if (arbFragmentProgramRequested()) {
+            state.activeExtensions.push_back("GL_ARB_fragment_program");
+        }
+        if (arbFragmentProgramShadowRequested()) {
+            state.activeExtensions.push_back("GL_ARB_fragment_program_shadow");
+        }
+        if (nvVertexProgram2OptionRequested()) {
+            state.activeExtensions.push_back("GL_NV_vertex_program2_option");
+        }
+        if (nvFragmentProgramOptionRequested()) {
+            state.activeExtensions.push_back("GL_NV_fragment_program_option");
+        }
     }
     if (appglCompatFeatureEnabled(AppGLCompatFeature::GpuShader4)) {
         state.activeExtensions.push_back("GL_EXT_gpu_shader4");

@@ -728,6 +728,25 @@ struct GLDispatchTable {
     PFNGLDRAWMESHTASKSINDIRECTEXTPROC glDrawMeshTasksIndirectEXT = nullptr;
     PFNGLMULTIDRAWMESHTASKSINDIRECTEXTPROC glMultiDrawMeshTasksIndirectEXT = nullptr;
     PFNGLMULTIDRAWMESHTASKSINDIRECTCOUNTEXTPROC glMultiDrawMeshTasksIndirectCountEXT = nullptr;
+    PFNGLBINDPROGRAMARBPROC glBindProgramARB = nullptr;
+    PFNGLDELETEPROGRAMSARBPROC glDeleteProgramsARB = nullptr;
+    PFNGLGENPROGRAMSARBPROC glGenProgramsARB = nullptr;
+    PFNGLGETPROGRAMENVPARAMETERDVARBPROC glGetProgramEnvParameterdvARB = nullptr;
+    PFNGLGETPROGRAMENVPARAMETERFVARBPROC glGetProgramEnvParameterfvARB = nullptr;
+    PFNGLGETPROGRAMLOCALPARAMETERDVARBPROC glGetProgramLocalParameterdvARB = nullptr;
+    PFNGLGETPROGRAMLOCALPARAMETERFVARBPROC glGetProgramLocalParameterfvARB = nullptr;
+    PFNGLGETPROGRAMSTRINGARBPROC glGetProgramStringARB = nullptr;
+    PFNGLGETPROGRAMIVARBPROC glGetProgramivARB = nullptr;
+    PFNGLISPROGRAMARBPROC glIsProgramARB = nullptr;
+    PFNGLPROGRAMENVPARAMETER4DARBPROC glProgramEnvParameter4dARB = nullptr;
+    PFNGLPROGRAMENVPARAMETER4DVARBPROC glProgramEnvParameter4dvARB = nullptr;
+    PFNGLPROGRAMENVPARAMETER4FARBPROC glProgramEnvParameter4fARB = nullptr;
+    PFNGLPROGRAMENVPARAMETER4FVARBPROC glProgramEnvParameter4fvARB = nullptr;
+    PFNGLPROGRAMLOCALPARAMETER4DARBPROC glProgramLocalParameter4dARB = nullptr;
+    PFNGLPROGRAMLOCALPARAMETER4DVARBPROC glProgramLocalParameter4dvARB = nullptr;
+    PFNGLPROGRAMLOCALPARAMETER4FARBPROC glProgramLocalParameter4fARB = nullptr;
+    PFNGLPROGRAMLOCALPARAMETER4FVARBPROC glProgramLocalParameter4fvARB = nullptr;
+    PFNGLPROGRAMSTRINGARBPROC glProgramStringARB = nullptr;
 };
 
 }  // namespace appgl

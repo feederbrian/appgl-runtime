@@ -23,6 +23,7 @@
 #include "../../include/AppGL/AppGL.h"
 #include "../caps/GLCapabilities.h"
 #include "../context/AppGLCommandReasons.h"
+#include "../extensions/ExtensionAdvertising.h"
 #include "../loader/DispatchInstall.h"
 #include "../objects/GLObjectStore.h"
 #include "../shared/JsonUtil.h"
@@ -650,6 +651,15 @@ bool isValidEnableCap(GLenum cap) {
         case GL_DEPTH_CLAMP:
         case GL_BLEND_ADVANCED_COHERENT_KHR:
             return true;
+        // ARB_vertex_program and ARB_fragment_program: the program modes,
+        // capabilities while their extension is advertised (a context of the
+        // compatibility profile with the extension's flag on).
+        case 0x8620:  // VERTEX_PROGRAM_ARB
+            return appglCompatProfileEnabled() &&
+                   extensions::arbVertexProgramRequested();
+        case 0x8804:  // FRAGMENT_PROGRAM_ARB
+            return appglCompatProfileEnabled() &&
+                   extensions::arbFragmentProgramRequested();
         default:
             return false;
     }
@@ -13557,6 +13567,121 @@ void APIENTRY glMultiDrawMeshTasksIndirectCountEXT(GLintptr indirect, GLintptr d
     if (!ctx->multiDrawMeshTasksIndirectCount(indirect, drawcount, maxdrawcount, stride)) return;
     markDrawFunction(FunctionId::glMultiDrawMeshTasksIndirectCountEXT,
                      "MultiDrawMeshTasksIndirectCountEXT reads its draw count on the CPU.");
+}
+
+// GL_ARB_vertex_program and GL_ARB_fragment_program: the program object
+// commands (GLContext, GLContextAssemblyPrograms.inc.mm). The double forms
+// narrow to the single-precision parameters the program objects keep.
+void APIENTRY glProgramStringARB(GLenum target, GLenum format, GLsizei len, const void* string) {
+    auto* ctx = requireCurrentContext("glProgramStringARB");
+    if (!ctx) return;
+    ctx->programStringARB(target, format, len, string);
+}
+void APIENTRY glBindProgramARB(GLenum target, GLuint program) {
+    auto* ctx = requireCurrentContext("glBindProgramARB");
+    if (!ctx) return;
+    ctx->bindProgramARB(target, program);
+}
+void APIENTRY glDeleteProgramsARB(GLsizei n, const GLuint* programs) {
+    auto* ctx = requireCurrentContext("glDeleteProgramsARB");
+    if (!ctx) return;
+    ctx->deleteProgramsARB(n, programs);
+}
+void APIENTRY glGenProgramsARB(GLsizei n, GLuint* programs) {
+    auto* ctx = requireCurrentContext("glGenProgramsARB");
+    if (!ctx) return;
+    ctx->genProgramsARB(n, programs);
+}
+GLboolean APIENTRY glIsProgramARB(GLuint program) {
+    auto* ctx = requireCurrentContext("glIsProgramARB");
+    if (!ctx) return GL_FALSE;
+    return ctx->isProgramARB(program);
+}
+void APIENTRY glProgramEnvParameter4dARB(GLenum target, GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w) {
+    auto* ctx = requireCurrentContext("glProgramEnvParameter4dARB");
+    if (!ctx) return;
+    const GLfloat values[4] = {static_cast<GLfloat>(x), static_cast<GLfloat>(y),
+                               static_cast<GLfloat>(z), static_cast<GLfloat>(w)};
+    ctx->programEnvParameterARB(target, index, values);
+}
+void APIENTRY glProgramEnvParameter4dvARB(GLenum target, GLuint index, const GLdouble* params) {
+    auto* ctx = requireCurrentContext("glProgramEnvParameter4dvARB");
+    if (!ctx || params == nullptr) return;
+    const GLfloat values[4] = {static_cast<GLfloat>(params[0]), static_cast<GLfloat>(params[1]),
+                               static_cast<GLfloat>(params[2]), static_cast<GLfloat>(params[3])};
+    ctx->programEnvParameterARB(target, index, values);
+}
+void APIENTRY glProgramEnvParameter4fARB(GLenum target, GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w) {
+    auto* ctx = requireCurrentContext("glProgramEnvParameter4fARB");
+    if (!ctx) return;
+    const GLfloat values[4] = {x, y, z, w};
+    ctx->programEnvParameterARB(target, index, values);
+}
+void APIENTRY glProgramEnvParameter4fvARB(GLenum target, GLuint index, const GLfloat* params) {
+    auto* ctx = requireCurrentContext("glProgramEnvParameter4fvARB");
+    if (!ctx || params == nullptr) return;
+    ctx->programEnvParameterARB(target, index, params);
+}
+void APIENTRY glProgramLocalParameter4dARB(GLenum target, GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w) {
+    auto* ctx = requireCurrentContext("glProgramLocalParameter4dARB");
+    if (!ctx) return;
+    const GLfloat values[4] = {static_cast<GLfloat>(x), static_cast<GLfloat>(y),
+                               static_cast<GLfloat>(z), static_cast<GLfloat>(w)};
+    ctx->programLocalParameterARB(target, index, values);
+}
+void APIENTRY glProgramLocalParameter4dvARB(GLenum target, GLuint index, const GLdouble* params) {
+    auto* ctx = requireCurrentContext("glProgramLocalParameter4dvARB");
+    if (!ctx || params == nullptr) return;
+    const GLfloat values[4] = {static_cast<GLfloat>(params[0]), static_cast<GLfloat>(params[1]),
+                               static_cast<GLfloat>(params[2]), static_cast<GLfloat>(params[3])};
+    ctx->programLocalParameterARB(target, index, values);
+}
+void APIENTRY glProgramLocalParameter4fARB(GLenum target, GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w) {
+    auto* ctx = requireCurrentContext("glProgramLocalParameter4fARB");
+    if (!ctx) return;
+    const GLfloat values[4] = {x, y, z, w};
+    ctx->programLocalParameterARB(target, index, values);
+}
+void APIENTRY glProgramLocalParameter4fvARB(GLenum target, GLuint index, const GLfloat* params) {
+    auto* ctx = requireCurrentContext("glProgramLocalParameter4fvARB");
+    if (!ctx || params == nullptr) return;
+    ctx->programLocalParameterARB(target, index, params);
+}
+void APIENTRY glGetProgramEnvParameterdvARB(GLenum target, GLuint index, GLdouble* params) {
+    auto* ctx = requireCurrentContext("glGetProgramEnvParameterdvARB");
+    if (!ctx) return;
+    GLfloat values[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    if (ctx->getProgramEnvParameterARB(target, index, values) && params != nullptr) {
+        for (int c = 0; c < 4; ++c) params[c] = static_cast<GLdouble>(values[c]);
+    }
+}
+void APIENTRY glGetProgramEnvParameterfvARB(GLenum target, GLuint index, GLfloat* params) {
+    auto* ctx = requireCurrentContext("glGetProgramEnvParameterfvARB");
+    if (!ctx) return;
+    (void)ctx->getProgramEnvParameterARB(target, index, params);
+}
+void APIENTRY glGetProgramLocalParameterdvARB(GLenum target, GLuint index, GLdouble* params) {
+    auto* ctx = requireCurrentContext("glGetProgramLocalParameterdvARB");
+    if (!ctx) return;
+    GLfloat values[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    if (ctx->getProgramLocalParameterARB(target, index, values) && params != nullptr) {
+        for (int c = 0; c < 4; ++c) params[c] = static_cast<GLdouble>(values[c]);
+    }
+}
+void APIENTRY glGetProgramLocalParameterfvARB(GLenum target, GLuint index, GLfloat* params) {
+    auto* ctx = requireCurrentContext("glGetProgramLocalParameterfvARB");
+    if (!ctx) return;
+    (void)ctx->getProgramLocalParameterARB(target, index, params);
+}
+void APIENTRY glGetProgramivARB(GLenum target, GLenum pname, GLint* params) {
+    auto* ctx = requireCurrentContext("glGetProgramivARB");
+    if (!ctx) return;
+    ctx->getProgramivARB(target, pname, params);
+}
+void APIENTRY glGetProgramStringARB(GLenum target, GLenum pname, void* string) {
+    auto* ctx = requireCurrentContext("glGetProgramStringARB");
+    if (!ctx) return;
+    ctx->getProgramStringARB(target, pname, string);
 }
 
 }  // namespace impl

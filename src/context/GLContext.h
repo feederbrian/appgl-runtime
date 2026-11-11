@@ -30,6 +30,8 @@ struct GLProgramPipelineObject;
 struct GLTextureObject;
 
 struct GLQueryObject;
+struct AssemblyProgramObject;
+struct AssemblyProgramTarget;
 class GLContext {
 public:
     enum class FramebufferTextureNameError {
@@ -1529,8 +1531,36 @@ public:
     // own for this one.
     bool encodeMeshTasksDraw(GLProgramObject& program, const MeshTasksDrawCall& call);
 
+    // GL_ARB_vertex_program and GL_ARB_fragment_program: the program
+    // objects, their strings and parameters and the queries
+    // (GLContextAssemblyPrograms.inc.mm). Each command first checks its
+    // target against the advertised extensions (INVALID_ENUM otherwise).
+    bool assemblyProgramTargetSupported(GLenum target) const;
+    bool assemblyProgramMatricesSupported() const;
+    void programStringARB(GLenum target, GLenum format, GLsizei len, const void* string);
+    void bindProgramARB(GLenum target, GLuint program);
+    void deleteProgramsARB(GLsizei n, const GLuint* programs);
+    void genProgramsARB(GLsizei n, GLuint* programs);
+    GLboolean isProgramARB(GLuint program);
+    void programEnvParameterARB(GLenum target, GLuint index, const GLfloat* values);
+    void programLocalParameterARB(GLenum target, GLuint index, const GLfloat* values);
+    bool getProgramEnvParameterARB(GLenum target, GLuint index, GLfloat* values);
+    bool getProgramLocalParameterARB(GLenum target, GLuint index, GLfloat* values);
+    void getProgramivARB(GLenum target, GLenum pname, GLint* params);
+    void getProgramStringARB(GLenum target, GLenum pname, void* string);
+    // The enables, PROGRAM_ERROR_POSITION_ARB, the program matrix limits and
+    // the current matrix, for the Get commands: false for any other pname and
+    // while neither extension is available. `values` holds sixteen.
+    bool queryAssemblyProgramState(GLenum pname, GLdouble* values, int& count);
+    // PROGRAM_ERROR_STRING_ARB for GetString; null while neither extension is
+    // available.
+    const GLubyte* assemblyProgramErrorString() const;
+
 private:
     GLProgramObject* validateProgramUniformTarget(GLuint program);
+    AssemblyProgramTarget* assemblyTarget(GLenum target);
+    AssemblyProgramObject* assemblyBoundObject(GLenum target);
+    bool assemblyCommandOutsideBeginEnd(const char* command);
     // The link itself. linkProgram takes the inputs the link reads before
     // it runs and keeps them with a successful executable (section 7.5).
     bool linkProgramExecutable(GLuint program);

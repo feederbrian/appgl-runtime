@@ -1276,6 +1276,10 @@ void APIENTRY glGetMultiTexLevelParameterivEXT(GLenum texunit, GLenum target, GL
 }  // extern "C"
 
 namespace appgl::extensions {
+bool assemblyProgramCommandsRequested();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
 bool meshShaderStagesRequested();
 }  // namespace appgl::extensions
 
@@ -3221,10 +3225,29 @@ struct SwitchedProcEntry {
 };
 
 const SwitchedProcEntry kSwitchedProcTable[] = {
+    {"glBindProgramARB", reinterpret_cast<AppGLProc>(&::glBindProgramARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glDeleteProgramsARB", reinterpret_cast<AppGLProc>(&::glDeleteProgramsARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glDrawMeshTasksEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},
+    {"glGenProgramsARB", reinterpret_cast<AppGLProc>(&::glGenProgramsARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glGetProgramEnvParameterdvARB", reinterpret_cast<AppGLProc>(&::glGetProgramEnvParameterdvARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glGetProgramEnvParameterfvARB", reinterpret_cast<AppGLProc>(&::glGetProgramEnvParameterfvARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glGetProgramLocalParameterdvARB", reinterpret_cast<AppGLProc>(&::glGetProgramLocalParameterdvARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glGetProgramLocalParameterfvARB", reinterpret_cast<AppGLProc>(&::glGetProgramLocalParameterfvARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glGetProgramStringARB", reinterpret_cast<AppGLProc>(&::glGetProgramStringARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glGetProgramivARB", reinterpret_cast<AppGLProc>(&::glGetProgramivARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glIsProgramARB", reinterpret_cast<AppGLProc>(&::glIsProgramARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glMultiDrawMeshTasksIndirectCountEXT", reinterpret_cast<AppGLProc>(&::glMultiDrawMeshTasksIndirectCountEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glMultiDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glMultiDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},
+    {"glProgramEnvParameter4dARB", reinterpret_cast<AppGLProc>(&::glProgramEnvParameter4dARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glProgramEnvParameter4dvARB", reinterpret_cast<AppGLProc>(&::glProgramEnvParameter4dvARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glProgramEnvParameter4fARB", reinterpret_cast<AppGLProc>(&::glProgramEnvParameter4fARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glProgramEnvParameter4fvARB", reinterpret_cast<AppGLProc>(&::glProgramEnvParameter4fvARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glProgramLocalParameter4dARB", reinterpret_cast<AppGLProc>(&::glProgramLocalParameter4dARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glProgramLocalParameter4dvARB", reinterpret_cast<AppGLProc>(&::glProgramLocalParameter4dvARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glProgramLocalParameter4fARB", reinterpret_cast<AppGLProc>(&::glProgramLocalParameter4fARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glProgramLocalParameter4fvARB", reinterpret_cast<AppGLProc>(&::glProgramLocalParameter4fvARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glProgramStringARB", reinterpret_cast<AppGLProc>(&::glProgramStringARB), &appgl::extensions::assemblyProgramCommandsRequested},
 };
 
 }  // namespace

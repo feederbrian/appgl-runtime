@@ -6458,3 +6458,173 @@ extern "C" void APIENTRY glMultiDrawMeshTasksIndirectCountEXT(GLintptr indirect,
     }
     appgl::unimplementedReturn<void>(appgl::FunctionId::glMultiDrawMeshTasksIndirectCountEXT, "glMultiDrawMeshTasksIndirectCountEXT");
 }
+
+extern "C" void APIENTRY glBindProgramARB(GLenum target, GLuint program) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindProgramARB, "glBindProgramARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glBindProgramARB) {
+        fn(target, program);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glBindProgramARB, "glBindProgramARB");
+}
+
+extern "C" void APIENTRY glDeleteProgramsARB(GLsizei n, const GLuint *programs) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteProgramsARB, "glDeleteProgramsARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteProgramsARB) {
+        fn(n, programs);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glDeleteProgramsARB, "glDeleteProgramsARB");
+}
+
+extern "C" void APIENTRY glGenProgramsARB(GLsizei n, GLuint *programs) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGenProgramsARB, "glGenProgramsARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGenProgramsARB) {
+        fn(n, programs);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGenProgramsARB, "glGenProgramsARB");
+}
+
+extern "C" void APIENTRY glGetProgramEnvParameterdvARB(GLenum target, GLuint index, GLdouble *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramEnvParameterdvARB, "glGetProgramEnvParameterdvARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramEnvParameterdvARB) {
+        fn(target, index, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetProgramEnvParameterdvARB, "glGetProgramEnvParameterdvARB");
+}
+
+extern "C" void APIENTRY glGetProgramEnvParameterfvARB(GLenum target, GLuint index, GLfloat *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramEnvParameterfvARB, "glGetProgramEnvParameterfvARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramEnvParameterfvARB) {
+        fn(target, index, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetProgramEnvParameterfvARB, "glGetProgramEnvParameterfvARB");
+}
+
+extern "C" void APIENTRY glGetProgramLocalParameterdvARB(GLenum target, GLuint index, GLdouble *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramLocalParameterdvARB, "glGetProgramLocalParameterdvARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramLocalParameterdvARB) {
+        fn(target, index, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetProgramLocalParameterdvARB, "glGetProgramLocalParameterdvARB");
+}
+
+extern "C" void APIENTRY glGetProgramLocalParameterfvARB(GLenum target, GLuint index, GLfloat *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramLocalParameterfvARB, "glGetProgramLocalParameterfvARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramLocalParameterfvARB) {
+        fn(target, index, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetProgramLocalParameterfvARB, "glGetProgramLocalParameterfvARB");
+}
+
+extern "C" void APIENTRY glGetProgramStringARB(GLenum target, GLenum pname, void *string) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramStringARB, "glGetProgramStringARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramStringARB) {
+        fn(target, pname, string);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetProgramStringARB, "glGetProgramStringARB");
+}
+
+extern "C" void APIENTRY glGetProgramivARB(GLenum target, GLenum pname, GLint *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetProgramivARB, "glGetProgramivARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetProgramivARB) {
+        fn(target, pname, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetProgramivARB, "glGetProgramivARB");
+}
+
+extern "C" GLboolean APIENTRY glIsProgramARB(GLuint program) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsProgramARB, "glIsProgramARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glIsProgramARB) {
+        return fn(program);
+    }
+    return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsProgramARB, "glIsProgramARB");
+}
+
+extern "C" void APIENTRY glProgramEnvParameter4dARB(GLenum target, GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramEnvParameter4dARB, "glProgramEnvParameter4dARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramEnvParameter4dARB) {
+        fn(target, index, x, y, z, w);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramEnvParameter4dARB, "glProgramEnvParameter4dARB");
+}
+
+extern "C" void APIENTRY glProgramEnvParameter4dvARB(GLenum target, GLuint index, const GLdouble *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramEnvParameter4dvARB, "glProgramEnvParameter4dvARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramEnvParameter4dvARB) {
+        fn(target, index, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramEnvParameter4dvARB, "glProgramEnvParameter4dvARB");
+}
+
+extern "C" void APIENTRY glProgramEnvParameter4fARB(GLenum target, GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramEnvParameter4fARB, "glProgramEnvParameter4fARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramEnvParameter4fARB) {
+        fn(target, index, x, y, z, w);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramEnvParameter4fARB, "glProgramEnvParameter4fARB");
+}
+
+extern "C" void APIENTRY glProgramEnvParameter4fvARB(GLenum target, GLuint index, const GLfloat *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramEnvParameter4fvARB, "glProgramEnvParameter4fvARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramEnvParameter4fvARB) {
+        fn(target, index, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramEnvParameter4fvARB, "glProgramEnvParameter4fvARB");
+}
+
+extern "C" void APIENTRY glProgramLocalParameter4dARB(GLenum target, GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramLocalParameter4dARB, "glProgramLocalParameter4dARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramLocalParameter4dARB) {
+        fn(target, index, x, y, z, w);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramLocalParameter4dARB, "glProgramLocalParameter4dARB");
+}
+
+extern "C" void APIENTRY glProgramLocalParameter4dvARB(GLenum target, GLuint index, const GLdouble *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramLocalParameter4dvARB, "glProgramLocalParameter4dvARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramLocalParameter4dvARB) {
+        fn(target, index, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramLocalParameter4dvARB, "glProgramLocalParameter4dvARB");
+}
+
+extern "C" void APIENTRY glProgramLocalParameter4fARB(GLenum target, GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramLocalParameter4fARB, "glProgramLocalParameter4fARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramLocalParameter4fARB) {
+        fn(target, index, x, y, z, w);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramLocalParameter4fARB, "glProgramLocalParameter4fARB");
+}
+
+extern "C" void APIENTRY glProgramLocalParameter4fvARB(GLenum target, GLuint index, const GLfloat *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramLocalParameter4fvARB, "glProgramLocalParameter4fvARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramLocalParameter4fvARB) {
+        fn(target, index, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramLocalParameter4fvARB, "glProgramLocalParameter4fvARB");
+}
+
+extern "C" void APIENTRY glProgramStringARB(GLenum target, GLenum format, GLsizei len, const void *string) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramStringARB, "glProgramStringARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramStringARB) {
+        fn(target, format, len, string);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramStringARB, "glProgramStringARB");
+}

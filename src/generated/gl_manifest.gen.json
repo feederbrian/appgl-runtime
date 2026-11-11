@@ -6504,6 +6504,177 @@
       "firstPassingTestId": "",
       "firstPassingBenchmarkId": "",
       "notes": ""
+    },
+    {
+      "name": "glBindProgramARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glDeleteProgramsARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGenProgramsARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetProgramEnvParameterdvARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetProgramEnvParameterfvARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetProgramLocalParameterdvARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetProgramLocalParameterfvARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetProgramStringARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetProgramivARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glIsProgramARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramEnvParameter4dARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramEnvParameter4dvARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramEnvParameter4fARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramEnvParameter4fvARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramLocalParameter4dARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramLocalParameter4dvARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramLocalParameter4fARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramLocalParameter4fvARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramStringARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_vertex_program",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
     }
   ]
 }

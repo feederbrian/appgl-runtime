@@ -15,6 +15,8 @@ namespace {
 constexpr std::size_t kMaxModelViewStackDepth = 32;
 constexpr std::size_t kMaxProjectionStackDepth = 4;
 constexpr std::size_t kMaxTextureStackDepth = 16;
+// MAX_PROGRAM_MATRIX_STACK_DEPTH_ARB: at least one by the program texts.
+constexpr std::size_t kMaxProgramStackDepth = 4;
 
 inline std::size_t idx(std::size_t row, std::size_t col) {
     // Column-major: element (row, col) is at index col * 4 + row.
@@ -275,9 +277,17 @@ MatrixStateMirror::MatrixStateMirror() {
     for (auto& stack : textureStacks_) {
         stack.entries.push_back(Matrix4::identity());
     }
+    for (auto& stack : programStacks_) {
+        stack.entries.push_back(Matrix4::identity());
+    }
 }
 
 bool MatrixStateMirror::setMatrixMode(GLenum mode) {
+    if (programMatrixModes_ && mode >= kProgramMatrix0 &&
+        mode < kProgramMatrix0 + kProgramMatrices) {
+        mode_ = mode;
+        return true;
+    }
     switch (mode) {
         case GL_MODELVIEW:
         case GL_PROJECTION:
@@ -306,6 +316,9 @@ void MatrixStateMirror::setActiveTextureUnit(unsigned int unit) {
 }
 
 MatrixStateMirror::Stack& MatrixStateMirror::currentStack() {
+    if (mode_ >= kProgramMatrix0 && mode_ < kProgramMatrix0 + kProgramMatrices) {
+        return programStacks_[mode_ - kProgramMatrix0];
+    }
     switch (mode_) {
         case GL_PROJECTION:
             return projectionStack_;
@@ -318,6 +331,9 @@ MatrixStateMirror::Stack& MatrixStateMirror::currentStack() {
 }
 
 const MatrixStateMirror::Stack& MatrixStateMirror::currentStack() const {
+    if (mode_ >= kProgramMatrix0 && mode_ < kProgramMatrix0 + kProgramMatrices) {
+        return programStacks_[mode_ - kProgramMatrix0];
+    }
     switch (mode_) {
         case GL_PROJECTION:
             return projectionStack_;
@@ -330,6 +346,9 @@ const MatrixStateMirror::Stack& MatrixStateMirror::currentStack() const {
 }
 
 MatrixStateMirror::StackKind MatrixStateMirror::currentStackKind() const {
+    if (mode_ >= kProgramMatrix0 && mode_ < kProgramMatrix0 + kProgramMatrices) {
+        return StackKind::Program;
+    }
     switch (mode_) {
         case GL_PROJECTION:
             return StackKind::Projection;
@@ -438,6 +457,9 @@ bool MatrixStateMirror::pushMatrix() {
             break;
         case StackKind::Texture:
             cap = kMaxTextureStackDepth;
+            break;
+        case StackKind::Program:
+            cap = kMaxProgramStackDepth;
             break;
     }
     if (stack.entries.size() >= cap) {
@@ -557,6 +579,25 @@ Matrix4 MatrixStateMirror::textureMatrix(unsigned int unit) const {
 
 std::size_t MatrixStateMirror::stackDepth() const {
     return currentStack().entries.size();
+}
+
+void MatrixStateMirror::setProgramMatrixModesEnabled(bool enabled) {
+    programMatrixModes_ = enabled;
+}
+
+Matrix4 MatrixStateMirror::programMatrix(unsigned int index) const {
+    if (index >= kProgramMatrices || programStacks_[index].entries.empty()) {
+        return Matrix4::identity();
+    }
+    return programStacks_[index].entries.back();
+}
+
+Matrix4 MatrixStateMirror::currentMatrix() const {
+    const Stack& stack = currentStack();
+    if (stack.entries.empty()) {
+        return Matrix4::identity();
+    }
+    return stack.entries.back();
 }
 
 }  // namespace appgl
