@@ -1020,6 +1020,10 @@ public:
         // Per-varying payload. Parallel to `inputVaryingNames` below.
         // Each varying is a flat float array (width from varying type).
         std::vector<std::vector<float>> varyings;
+        // The binary64 values of the varyings that carry a double, parallel
+        // to `varyings`; an empty entry means the stage before held no
+        // double for that varying. An input holding a double reads them.
+        std::vector<std::vector<double>> doubleVaryings;
         // gl_ClipDistance[] / gl_CullDistance[] written by the VS for
         // this vertex. Read by the caller's pre-GS culling check (a
         // primitive is discarded before the GS runs iff for some plane
@@ -1659,6 +1663,34 @@ private:
     // Initialise variable storage for entryInterface. Called at
     // execute() start.
     void initVariables(const std::vector<PerVertexInput>& inputs);
+
+    // Writes `width` scalars of an input's double lane, from `doubles`
+    // (from `srcOffset` on) where they are given, else from the float
+    // storage. The lane is created only from given doubles, so an input
+    // no stage before supplied doubles for keeps its float storage alone.
+    void seedInputDoubleSlice(std::uint32_t varId, std::uint32_t base,
+                              std::uint32_t width,
+                              const std::vector<double>* doubles,
+                              std::size_t srcOffset = 0);
+
+    // The binary64 values one per-vertex input carries for a varying, or
+    // null when the stage before supplied none for it.
+    static const std::vector<double>* inputDoubles(const PerVertexInput& in,
+                                                   int varyingIdx) {
+        if (varyingIdx < 0) return nullptr;
+        const std::size_t idx = static_cast<std::size_t>(varyingIdx);
+        return (idx < in.doubleVaryings.size() && !in.doubleVaryings[idx].empty())
+            ? &in.doubleVaryings[idx] : nullptr;
+    }
+
+    // The binary64 value of an output scalar: the variable's double lane
+    // where it has one, else its float value widened.
+    double outputLaneValue(std::uint32_t varId, std::size_t index,
+                           float narrowed) const {
+        auto lIt = varDoubleStorage_.find(varId);
+        return (lIt != varDoubleStorage_.end() && index < lIt->second.size())
+            ? lIt->second[index] : static_cast<double>(narrowed);
+    }
 
     // Capture the current output state as an EmulatedVertex.
     // Sprint 8 #9-C (CKPT95) — `stream` defaults to 0 (OpEmitVertex).
@@ -2460,13 +2492,14 @@ Value Interpreter::loadFromVar(std::uint32_t varId, std::uint32_t off,
         const auto dIt = varDoubleStorage_.find(varId);
         // A uniform's lane also holds its float members (narrowed values);
         // only a 64-bit leaf reads it, so float uniforms keep their
-        // single-precision arithmetic.
+        // single-precision arithmetic. An input's lane is read the same way.
         bool useDoubleLane = dIt != varDoubleStorage_.end();
         if (useDoubleLane) {
             auto vIt = module_.variables.find(varId);
             if (vIt != module_.variables.end() &&
                 (vIt->second.storageClass == spv::StorageClassUniform ||
-                 vIt->second.storageClass == spv::StorageClassUniformConstant)) {
+                 vIt->second.storageClass == spv::StorageClassUniformConstant ||
+                 vIt->second.storageClass == spv::StorageClassInput)) {
                 useDoubleLane = typeHasDoubleLeaf(module_, leafTypeId);
             }
         }
@@ -2516,6 +2549,13 @@ std::vector<Value> Interpreter::loadMatrixColumnsFromVar(
         default: rows = 1; break;
     }
     columns.reserve(matrix.count);
+    // A matrix of doubles reads the variable's double lane, as a vector
+    // of doubles does.
+    const std::vector<double>* lane = nullptr;
+    if (typeHasDoubleLeaf(module_, matrixTypeId)) {
+        auto lIt = varDoubleStorage_.find(varId);
+        if (lIt != varDoubleStorage_.end()) lane = &lIt->second;
+    }
     for (std::uint32_t col = 0; col < matrix.count; ++col) {
         Value v;
         v.kind = rows == 2 ? Value::Kind::Float2
@@ -2526,7 +2566,12 @@ std::vector<Value> Interpreter::loadMatrixColumnsFromVar(
             const std::uint32_t idx = off + col * static_cast<std::uint32_t>(rows)
                                     + static_cast<std::uint32_t>(row);
             v.f[row] = idx < storage.size() ? storage[idx] : 0.0f;
+            if (lane != nullptr) {
+                v.d[row] = idx < lane->size() ? (*lane)[idx]
+                                              : static_cast<double>(v.f[row]);
+            }
         }
+        if (lane != nullptr) v.hasDouble = true;
         columns.push_back(v);
     }
     return columns;
@@ -2614,8 +2659,10 @@ void Interpreter::storeMatrixColumnsToVar(std::uint32_t varId,
 {
     auto& storage = varStorage_[varId];
     std::uint32_t width = 0;
+    bool holdsDouble = false;
     for (const auto& column : columns) {
         width += static_cast<std::uint32_t>(column.componentCount());
+        holdsDouble = holdsDouble || column.hasDouble;
     }
     if (off + width > storage.size()) {
         storage.resize(off + width, 0.0f);
@@ -2627,8 +2674,12 @@ void Interpreter::storeMatrixColumnsToVar(std::uint32_t varId,
         }
     }
     // A variable that carries a double lane keeps it in step with the
-    // float storage; a column that holds a double writes it in full.
+    // float storage; a column that holds a double writes it in full,
+    // and gives a variable without a lane one, as a vector store does.
     auto dIt = varDoubleStorage_.find(varId);
+    if (dIt == varDoubleStorage_.end() && holdsDouble) {
+        dIt = varDoubleStorage_.emplace(varId, std::vector<double>()).first;
+    }
     if (dIt != varDoubleStorage_.end()) {
         auto& dStorage = dIt->second;
         if (off + width > dStorage.size()) {
@@ -3631,6 +3682,52 @@ bool seedSubgroupBuiltIn(std::uint32_t builtIn, std::vector<float>& storage) {
     return true;
 }
 
+void Interpreter::seedInputDoubleSlice(std::uint32_t varId, std::uint32_t base,
+                                       std::uint32_t width,
+                                       const std::vector<double>* doubles,
+                                       std::size_t srcOffset) {
+    auto sIt = varStorage_.find(varId);
+    if (sIt == varStorage_.end()) return;
+    const auto& storage = sIt->second;
+    auto lIt = varDoubleStorage_.find(varId);
+    if (lIt == varDoubleStorage_.end()) {
+        if (doubles == nullptr) return;
+        // The lane starts as the float storage widened, so the slices
+        // written before it existed keep their values.
+        auto& created = varDoubleStorage_[varId];
+        created.resize(storage.size(), 0.0);
+        for (std::size_t k = 0; k < storage.size(); ++k) {
+            created[k] = static_cast<double>(storage[k]);
+        }
+        lIt = varDoubleStorage_.find(varId);
+    }
+    auto& lane = lIt->second;
+    if (lane.size() < storage.size()) {
+        const std::size_t was = lane.size();
+        lane.resize(storage.size(), 0.0);
+        for (std::size_t k = was; k < storage.size(); ++k) {
+            lane[k] = static_cast<double>(storage[k]);
+        }
+    }
+    for (std::uint32_t k = 0; k < width; ++k) {
+        const std::size_t at = static_cast<std::size_t>(base) + k;
+        if (at >= lane.size() || at >= storage.size()) break;
+        const std::size_t from = srcOffset + k;
+        lane[at] = (doubles != nullptr && from < doubles->size())
+            ? (*doubles)[from] : static_cast<double>(storage[at]);
+    }
+    if (doubles != nullptr &&
+        std::getenv("APPGL_TRACE_FP64_TRANSPORT") != nullptr) {
+        static std::atomic<int> traceBudget{32};
+        if (traceBudget.fetch_sub(1) > 0) {
+            std::fprintf(stderr,
+                "[APPGL] fp64-transport input lane: var %u scalars %u..%u "
+                "take the binary64 values of the stage before\n",
+                varId, base, base + width);
+        }
+    }
+}
+
 void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
     // The key each uniform block reads its buffer under in uniformBuffers_
     // (uniformBlockKeyBases; the map builders take the same keys).
@@ -3722,6 +3819,18 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
 	                    storage[k] = src[k];
 	                }
 	            }
+            // An earlier invocation's double lane rides under the
+            // variable's id with the top bit set (two floats' bits per
+            // binary64 value).
+            auto sharedLane = tcsSharedOutputStorage_->find(varId | 0x80000000u);
+            if (sharedLane != tcsSharedOutputStorage_->end()) {
+                auto& lane = varDoubleStorage_[varId];
+                lane.assign(sharedLane->second.size() / 2u, 0.0);
+                for (std::size_t k = 0; k < lane.size(); ++k) {
+                    std::memcpy(&lane[k], &sharedLane->second[2u * k],
+                                sizeof(double));
+                }
+            }
 	        }
 
 	        // Phase 3f-3: SSBO variables don't get flat-scalar storage —
@@ -4230,6 +4339,20 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                     for (std::size_t k = 0; k < src.size() && k < storage.size(); ++k) {
                         storage[k] = src[k];
                     }
+                    // A per-patch double rides beside its float copy as
+                    // "@f64:" + name, two floats' bits per binary64 value.
+                    auto twin = tesPatchInputs_->find("@f64:" + info.name);
+                    if (twin != tesPatchInputs_->end() &&
+                        typeHasDoubleLeaf(module_, tIt->second.pointeeType)) {
+                        std::vector<double> patchDoubles(twin->second.size() / 2u, 0.0);
+                        for (std::size_t k = 0; k < patchDoubles.size(); ++k) {
+                            std::memcpy(&patchDoubles[k], &twin->second[2u * k],
+                                        sizeof(double));
+                        }
+                        seedInputDoubleSlice(varId, 0u,
+                                             static_cast<std::uint32_t>(storage.size()),
+                                             &patchDoubles);
+                    }
                 }
                 continue;
             }
@@ -4616,6 +4739,11 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                                              && base + runningOff + k < storage.size(); ++k) {
                                             storage[base + runningOff + k] = src[k];
                                         }
+                                        if (typeHasDoubleLeaf(module_, memType)) {
+                                            seedInputDoubleSlice(
+                                                varId, base + runningOff, memW,
+                                                inputDoubles(inputs[vi], varyingIdx));
+                                        }
                                     }
                                 }
                             }
@@ -4706,6 +4834,10 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                             const std::uint32_t base = static_cast<std::uint32_t>(vi) * w;
                             for (std::uint32_t k = 0; k < w && base + k < storage.size(); ++k) {
                                 storage[base + k] = (k < src.size()) ? src[k] : 0.0f;
+                            }
+                            if (typeHasDoubleLeaf(module_, tIt->second.pointeeType)) {
+                                seedInputDoubleSlice(varId, base, w,
+                                                     inputDoubles(inputs[vi], varyingIdx));
                             }
                         }
                     }
@@ -5067,6 +5199,7 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
     out.position[2] = 0.0f;
     out.position[3] = 1.0f;
     out.varyings.clear();
+    out.doubleVaryings.clear();
     out.clipDistance.clear();
     out.cullDistance.clear();
 
@@ -5174,6 +5307,7 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
         const std::uint32_t expectedW =
             (k < outputVaryingWidths_.size()) ? outputVaryingWidths_[k] : 0;
         std::vector<float> v(expectedW, 0.0f);
+        std::vector<double> dv(expectedW, 0.0);
         bool resolved = false;
         for (const auto& [varId, info] : module_.variables) {
             if (resolved) break;
@@ -5201,6 +5335,7 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
                                      kk < copyW && base + kk < storage.size();
                                      ++kk) {
                                     v[kk] = storage[base + kk];
+                                    dv[kk] = outputLaneValue(varId, base + kk, v[kk]);
                                 }
                                 resolved = true;
                                 break;
@@ -5254,6 +5389,7 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
                              kk < copyW && base + runningOff + kk < storage.size();
                              ++kk) {
                             v[kk] = storage[base + runningOff + kk];
+                            dv[kk] = outputLaneValue(varId, base + runningOff + kk, v[kk]);
                         }
                         resolved = true;
                         break;
@@ -5263,6 +5399,7 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
             }
         }
         out.varyings.insert(out.varyings.end(), v.begin(), v.end());
+        out.doubleVaryings.insert(out.doubleVaryings.end(), dv.begin(), dv.end());
     }
 
     return foundBuiltInGlOut || !outputVaryingNames_.empty();
@@ -5306,6 +5443,16 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
         // invocations (GL 4.6 §11.2.2 permits this when multiple
         // TCS invocations write the same patch-out).
 	        out[info.name] = sIt->second;
+        // The binary64 values ride beside the float copy as "@f64:" + name,
+        // two floats' bits per value (the uniform map's form).
+        auto lIt = varDoubleStorage_.find(varId);
+        if (lIt != varDoubleStorage_.end()) {
+            std::vector<float> words(lIt->second.size() * 2u, 0.0f);
+            for (std::size_t k = 0; k < lIt->second.size(); ++k) {
+                std::memcpy(&words[2u * k], &lIt->second[k], sizeof(double));
+            }
+            out["@f64:" + info.name] = std::move(words);
+        }
 	    }
 	}
 
@@ -5320,6 +5467,16 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
 	            continue;
 	        }
 	        out[varId] = sIt->second;
+        // A double lane rides beside the float copy under the variable's
+        // id with the top bit set, two floats' bits per binary64 value.
+        auto lIt = varDoubleStorage_.find(varId);
+        if (lIt != varDoubleStorage_.end()) {
+            std::vector<float> words(lIt->second.size() * 2u, 0.0f);
+            for (std::size_t k = 0; k < lIt->second.size(); ++k) {
+                std::memcpy(&words[2u * k], &lIt->second[k], sizeof(double));
+            }
+            out[varId | 0x80000000u] = std::move(words);
+        }
 	    }
 	}
 
@@ -5336,9 +5493,11 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
     for (std::size_t k = 0; k < outputVaryingNames_.size(); ++k) {
         std::vector<float> v;
         v.assign(outputVaryingWidths_[k], 0.0f);
+        std::vector<double> dv(outputVaryingWidths_[k], 0.0);
         if (k < outputVaryingIds_.size() && outputVaryingIds_[k].first != 0) {
-            packOutputByIdentity(outputVaryingIds_[k], v, nullptr);
+            packOutputByIdentity(outputVaryingIds_[k], v, &dv);
             ev.varyings.insert(ev.varyings.end(), v.begin(), v.end());
+            ev.doubleVaryings.insert(ev.doubleVaryings.end(), dv.begin(), dv.end());
             continue;
         }
         const std::string& wantName = outputVaryingNames_[k];
@@ -5352,6 +5511,7 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
                 if (sIt != varStorage_.end()) {
                     for (std::size_t j = 0; j < v.size() && j < sIt->second.size(); ++j) {
                         v[j] = sIt->second[j];
+                        dv[j] = outputLaneValue(varId, j, v[j]);
                     }
                 }
                 matched = true;
@@ -5373,6 +5533,7 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
                     if (sIt != varStorage_.end()) {
                         for (std::size_t j = 0; j < v.size() && runningOff + j < sIt->second.size(); ++j) {
                             v[j] = sIt->second[runningOff + j];
+                            dv[j] = outputLaneValue(varId, runningOff + j, v[j]);
                         }
                     }
                     matched = true;
@@ -5383,6 +5544,7 @@ bool Interpreter::captureTcsOutputForInvocation(std::int32_t invocationID,
             if (matched) break;
         }
         ev.varyings.insert(ev.varyings.end(), v.begin(), v.end());
+        ev.doubleVaryings.insert(ev.doubleVaryings.end(), dv.begin(), dv.end());
     }
     // Capture gl_ClipDistance / gl_CullDistance current storage.
     // A GS that doesn't write these arrays will leave the storage
@@ -5919,9 +6081,11 @@ bool Interpreter::executeTes(EmulatedVertex& out,
     // `[[user(locnN)]]` slots. Block-scoped outputs fall through to
     // the member-name walk shape (2).
     out.varyings.clear();
+    out.doubleVaryings.clear();
     for (std::size_t k = 0; k < outputVaryingNames_.size(); ++k) {
         std::vector<float> v;
         v.assign(outputVaryingWidths_[k], 0.0f);
+        std::vector<double> dv(outputVaryingWidths_[k], 0.0);
         const std::string& wantName = outputVaryingNames_[k];
         const std::uint32_t locVarId = wantName.empty() ? outputVarByLocation(k) : 0u;   // F58-c-3
         bool matched = false;
@@ -5932,6 +6096,7 @@ bool Interpreter::executeTes(EmulatedVertex& out,
                 if (sIt != varStorage_.end()) {
                     for (std::size_t j = 0; j < v.size() && j < sIt->second.size(); ++j) {
                         v[j] = sIt->second[j];
+                        dv[j] = outputLaneValue(varId, j, v[j]);
                     }
                 }
                 matched = true;
@@ -5953,6 +6118,7 @@ bool Interpreter::executeTes(EmulatedVertex& out,
                     if (sIt != varStorage_.end()) {
                         for (std::size_t j = 0; j < v.size() && runningOff + j < sIt->second.size(); ++j) {
                             v[j] = sIt->second[runningOff + j];
+                            dv[j] = outputLaneValue(varId, runningOff + j, v[j]);
                         }
                     }
                     matched = true;
@@ -5963,6 +6129,7 @@ bool Interpreter::executeTes(EmulatedVertex& out,
             if (matched) break;
         }
         out.varyings.insert(out.varyings.end(), v.begin(), v.end());
+        out.doubleVaryings.insert(out.doubleVaryings.end(), dv.begin(), dv.end());
     }
     captureClipCull(out.clipDistance, out.cullDistance);
     if (auto layerValue = captureLayer(); layerValue.has_value()) {
@@ -6506,7 +6673,8 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 auto vIt = module_.variables.find(varId);
                 if (vIt != module_.variables.end() &&
                     (vIt->second.storageClass == spv::StorageClassUniform ||
-                     vIt->second.storageClass == spv::StorageClassUniformConstant)) {
+                     vIt->second.storageClass == spv::StorageClassUniformConstant ||
+                     vIt->second.storageClass == spv::StorageClassInput)) {
                     useDoubleLane = typeHasDoubleLeaf(module_, typeId);
                 }
             }
@@ -7017,6 +7185,12 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                         default: break;
                     }
                 }
+                // Computed in single precision: the column keeps no binary64
+                // value of the operand's.
+                for (int k = 0; k < r.componentCount(); ++k) {
+                    r.d[k] = static_cast<double>(r.f[k]);
+                }
+                r.hasDouble = false;
                 outCols.push_back(r);
             }
             matrixColumns_[resultId] = std::move(outCols);
@@ -7049,7 +7223,11 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                             break;
                         default: break;
                     }
+                    // Computed in single precision: the column keeps no
+                    // binary64 value of the operand's.
+                    col.d[k] = static_cast<double>(col.f[k]);
                 }
+                col.hasDouble = false;
             }
             matrixColumns_[resultId] = std::move(outCols);
             valueStore_.erase(resultId);
@@ -9962,8 +10140,15 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 r.kind = Value::Kind::Float;   // assume scalar extract for MVP
                 if (wc >= 5) {
                     const std::uint32_t idx = w[3];
-                    if (composite.isFloatKind()) r.f[0] = composite.f[idx];
-                    else if (composite.isIntKind()) {
+                    if (composite.isFloatKind()) {
+                        r.f[0] = composite.f[idx];
+                        // A double component keeps its binary64 value, as
+                        // a dynamic extract does.
+                        if (floatScalarByteSizeForType(w[0]) >= 8) {
+                            r.d[0] = realLane(composite, static_cast<int>(idx));
+                            r.hasDouble = composite.hasDouble;
+                        }
+                    } else if (composite.isIntKind()) {
                         r.kind = Value::Kind::Int;
                         r.i[0] = composite.i[idx];
                         r.l[0] = composite.wide(static_cast<int>(idx));
@@ -10182,9 +10367,13 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 if (cols != nullptr) {
                     std::vector<Value> outCols = *cols;
                     for (Value& col : outCols) {
+                        // Negated in single precision: the column keeps no
+                        // binary64 value of the operand's.
                         for (int k = 0; k < col.componentCount(); ++k) {
                             col.f[k] = -col.f[k];
+                            col.d[k] = static_cast<double>(col.f[k]);
                         }
+                        col.hasDouble = false;
                     }
                     matrixColumns_[w[1]] = std::move(outCols);
                     valueStore_.erase(w[1]);
@@ -16175,12 +16364,28 @@ EmulatedDraw emulateGeometryDraw(
                 for (int k = 0; k < 4; ++k) allVertexInputs[vi].position[k] = v[k];
                 std::size_t cursor = 4;
                 allVertexInputs[vi].varyings.resize(priorStageOutput->varyingWidths.size());
+                // The evaluation stage's binary64 values, in the same layout.
+                const double* dv =
+                    priorStageOutput->expandedVertexDoubleData.size() >= vCnt * fpv
+                        ? priorStageOutput->expandedVertexDoubleData.data() + vi * fpv
+                        : nullptr;
+                if (dv != nullptr) {
+                    allVertexInputs[vi].doubleVaryings.resize(
+                        priorStageOutput->varyingWidths.size());
+                }
                 for (std::size_t vk = 0; vk < priorStageOutput->varyingWidths.size(); ++vk) {
                     const std::uint32_t w = priorStageOutput->varyingWidths[vk];
                     auto& dst = allVertexInputs[vi].varyings[vk];
                     dst.assign(w, 0.0f);
                     for (std::uint32_t j = 0; j < w && cursor + j < fpv; ++j) {
                         dst[j] = v[cursor + j];
+                    }
+                    if (dv != nullptr) {
+                        auto& ddst = allVertexInputs[vi].doubleVaryings[vk];
+                        ddst.assign(w, 0.0);
+                        for (std::uint32_t j = 0; j < w && cursor + j < fpv; ++j) {
+                            ddst[j] = dv[cursor + j];
+                        }
                     }
                     cursor += w;
                 }
@@ -16257,12 +16462,20 @@ EmulatedDraw emulateGeometryDraw(
                 }
                 std::size_t cursor = 0;
                 allVertexInputs[vi].varyings.resize(vsOutWidths.size());
+                allVertexInputs[vi].doubleVaryings.resize(vsOutWidths.size());
                 for (std::size_t k = 0; k < vsOutWidths.size(); ++k) {
                     const std::uint32_t w = vsOutWidths[k];
                     auto& dst = allVertexInputs[vi].varyings[k];
                     dst.assign(w, 0.0f);
                     for (std::uint32_t j = 0; j < w && cursor + j < vsOut.varyings.size(); ++j) {
                         dst[j] = vsOut.varyings[cursor + j];
+                    }
+                    if (vsOut.doubleVaryings.size() >= cursor + w) {
+                        allVertexInputs[vi].doubleVaryings[k].assign(
+                            vsOut.doubleVaryings.begin() +
+                                static_cast<std::ptrdiff_t>(cursor),
+                            vsOut.doubleVaryings.begin() +
+                                static_cast<std::ptrdiff_t>(cursor + w));
                     }
                     cursor += w;
                 }
@@ -16819,6 +17032,14 @@ EmulatedDraw emulateGeometryDraw(
                                         &emittedAll[provoking].varyings[varyOff + w],
                                         sizeof(float));
                         }
+                        auto& ddst = emittedAll[i + k].doubleVaryings;
+                        const auto& dsrc = emittedAll[provoking].doubleVaryings;
+                        if (ddst.size() >= varyOff + width &&
+                            dsrc.size() >= varyOff + width) {
+                            for (std::uint32_t w = 0; w < width; ++w) {
+                                ddst[varyOff + w] = dsrc[varyOff + w];
+                            }
+                        }
                     }
                 }
                 ++primIndex;
@@ -16827,6 +17048,14 @@ EmulatedDraw emulateGeometryDraw(
     }
 
     d.expandedVertexData.resize(emittedAll.size() * fpv, 0.0f);
+    // The binary64 values of the double outputs, in the same layout, for
+    // the capture writer and the replay.
+    const bool packDoubles =
+        std::find(d.varyingScalarByteSize.begin(), d.varyingScalarByteSize.end(),
+                  static_cast<std::uint8_t>(8)) != d.varyingScalarByteSize.end();
+    if (packDoubles) {
+        d.expandedVertexDoubleData.assign(emittedAll.size() * fpv, 0.0);
+    }
 
     // Sprint 8 #9-C (CKPT95) — capture per-vertex stream tag and
     // accumulate per-stream totals. Stream-tag survives strip→list
@@ -16847,6 +17076,13 @@ EmulatedDraw emulateGeometryDraw(
         for (int k = 0; k < 4; ++k) dst[k] = emittedAll[v].position[k];
         for (std::size_t j = 0; j < emittedAll[v].varyings.size() && j + 4 < fpv; ++j) {
             std::memcpy(&dst[4 + j], &emittedAll[v].varyings[j], sizeof(float));
+        }
+        if (packDoubles) {
+            double* ddst = d.expandedVertexDoubleData.data() + v * fpv;
+            for (std::size_t j = 0;
+                 j < emittedAll[v].doubleVaryings.size() && j + 4 < fpv; ++j) {
+                ddst[4 + j] = emittedAll[v].doubleVaryings[j];
+            }
         }
         // Append clip then cull after the user varyings.
         const std::size_t clipBase = 4 + totalVaryingWidth;
@@ -18207,6 +18443,12 @@ bool runTesForVertex(
                 for (std::uint32_t j = 0; j < w && srcOff + j < pv.varyings.size(); ++j) {
                     pvi.varyings[k][j] = pv.varyings[srcOff + j];
                 }
+                if (pv.doubleVaryings.size() >= srcOff + w) {
+                    pvi.doubleVaryings.resize(inVaryingWidths->size());
+                    pvi.doubleVaryings[k].assign(
+                        pv.doubleVaryings.begin() + static_cast<std::ptrdiff_t>(srcOff),
+                        pv.doubleVaryings.begin() + static_cast<std::ptrdiff_t>(srcOff + w));
+                }
                 srcOff += w;
             }
         }
@@ -18369,6 +18611,12 @@ bool runTcsForVertex(
                 pvi.varyings[k].assign(w, 0.0f);
                 for (std::uint32_t j = 0; j < w && srcOff + j < pv.varyings.size(); ++j) {
                     pvi.varyings[k][j] = pv.varyings[srcOff + j];
+                }
+                if (pv.doubleVaryings.size() >= srcOff + w) {
+                    pvi.doubleVaryings.resize(inVaryingWidths->size());
+                    pvi.doubleVaryings[k].assign(
+                        pv.doubleVaryings.begin() + static_cast<std::ptrdiff_t>(srcOff),
+                        pv.doubleVaryings.begin() + static_cast<std::ptrdiff_t>(srcOff + w));
                 }
                 srcOff += w;
             }

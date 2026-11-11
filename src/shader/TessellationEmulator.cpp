@@ -2579,6 +2579,9 @@ EmulatedDraw emulateTessellationDraw(
     // Recompute if point-mode path was chosen — indices empty, walk coords.
     d.vertexCount = expandPerPatch * numPatches;
     d.expandedVertexData.assign(d.vertexCount * floatsPerVertex, 0.0f);
+    // The binary64 values of the evaluation stage's outputs, in the same
+    // layout (the capture writer and the replay read them).
+    d.expandedVertexDoubleData.assign(d.vertexCount * floatsPerVertex, 0.0);
 
     // Phase-3c/3d/3e-2: apply position mapping AND varying mappings to
     // each generated domain coord. Non-emulated path sticks with the
@@ -2618,6 +2621,10 @@ EmulatedDraw emulateTessellationDraw(
                     out = vmap.constant[c];
                 }
                 d.expandedVertexData[dst + vOff + c] = out;
+                if (dst + vOff + c < d.expandedVertexDoubleData.size()) {
+                    d.expandedVertexDoubleData[dst + vOff + c] =
+                        static_cast<double>(out);
+                }
             }
             vOff += vmap.numComponents;
         }
@@ -3151,6 +3158,13 @@ EmulatedDraw emulateTessellationDraw(
                     d.expandedVertexData[dst + vOff + c] =
                         (src + c) < outV.varyings.size()
                             ? outV.varyings[src + c] : 0.0f;
+                    if (dst + vOff + c < d.expandedVertexDoubleData.size()) {
+                        d.expandedVertexDoubleData[dst + vOff + c] =
+                            (src + c) < outV.doubleVaryings.size()
+                                ? outV.doubleVaryings[src + c]
+                                : static_cast<double>(
+                                      d.expandedVertexData[dst + vOff + c]);
+                    }
                 }
                 vOff += vmap.numComponents;
                 src += vmap.numComponents;
@@ -3237,6 +3251,16 @@ EmulatedDraw emulateTessellationDraw(
                             floatsPerVertex,
                             d.expandedVertexData.begin() +
                                 static_cast<std::ptrdiff_t>(dstIdx * floatsPerVertex));
+                        if (d.expandedVertexDoubleData.size() >=
+                            (dstIdx + 1) * floatsPerVertex) {
+                            std::copy_n(
+                                d.expandedVertexDoubleData.begin() +
+                                    static_cast<std::ptrdiff_t>(
+                                        firstEmitOfCoord[idx] * floatsPerVertex),
+                                floatsPerVertex,
+                                d.expandedVertexDoubleData.begin() +
+                                    static_cast<std::ptrdiff_t>(dstIdx * floatsPerVertex));
+                        }
                         continue;
                     }
                     emitVertexInterpreted(dstIdx, p, u, v, w);
@@ -3261,6 +3285,9 @@ EmulatedDraw emulateTessellationDraw(
             const std::size_t newFpv = cullBase + layerSlot + pidSlot + viSlot;
             std::vector<float> filtered;
             filtered.reserve(d.expandedVertexData.size());
+            const bool filterDoubles =
+                d.expandedVertexDoubleData.size() >= d.vertexCount * oldFpv;
+            std::vector<double> filteredDoubles;
             for (std::size_t base = 0; base < d.vertexCount; base += primSize) {
                 const std::size_t avail =
                     std::min<std::size_t>(primSize, d.vertexCount - base);
@@ -3290,12 +3317,25 @@ EmulatedDraw emulateTessellationDraw(
                     if (d.hasLayer) filtered.push_back(src[layerBase]);
                     if (d.hasPrimitiveID) filtered.push_back(src[pidBase]);
                     if (d.hasViewportIndex) filtered.push_back(src[viBase]);
+                    if (filterDoubles) {
+                        const double* dsrc =
+                            d.expandedVertexDoubleData.data() + (base + k) * oldFpv;
+                        filteredDoubles.insert(filteredDoubles.end(), dsrc, dsrc + cullBase);
+                        if (d.hasLayer) filteredDoubles.push_back(dsrc[layerBase]);
+                        if (d.hasPrimitiveID) filteredDoubles.push_back(dsrc[pidBase]);
+                        if (d.hasViewportIndex) filteredDoubles.push_back(dsrc[viBase]);
+                    }
                 }
             }
             d.vertexCount = newFpv > 0 ? filtered.size() / newFpv : 0;
             d.floatsPerVertex = newFpv;
             d.cullDistanceLen = 0;
             d.expandedVertexData = std::move(filtered);
+            if (filterDoubles) {
+                d.expandedVertexDoubleData = std::move(filteredDoubles);
+            } else {
+                d.expandedVertexDoubleData.clear();
+            }
         }
     }
 
