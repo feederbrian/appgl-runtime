@@ -1166,33 +1166,44 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
     }
     impl_->touchR5Residency(MetalR5ResidencyTouchKind::Dispatch);
 
-    // GL 4.6 §22.4 — credit COMPUTE_SHADER_INVOCATIONS for every
-    // active query, mirroring the direct-dispatch path above. The
-    // indirect buffer is CPU-mapped on Apple silicon so we can read
-    // the (x, y, z) groups for a real count; if that read fails we
-    // fall back to local-size × 1-group to satisfy EQUAL_OR_GREATER.
-    // CTS `pipeline_statistics_query_tests_ARB.functional_compute_
-    // shader_invocations` runs the query over dispatchCompute +
-    // dispatchComputeIndirect and expects result >= 1 on both.
-    {
-        GLuint64 groups = 0;
-        if (dispatchBuf->metalBuffer != nullptr) {
-            id<MTLBuffer> mtl = (__bridge id<MTLBuffer>)dispatchBuf->metalBuffer;
-            const void* ptr = [mtl contents];
-            if (ptr != nullptr) {
-                const GLuint* args = reinterpret_cast<const GLuint*>(
-                    reinterpret_cast<const std::uint8_t*>(ptr) +
-                    static_cast<std::size_t>(indirect));
-                groups = static_cast<GLuint64>(args[0]) *
-                         static_cast<GLuint64>(args[1]) *
-                         static_cast<GLuint64>(args[2]);
-            }
+    // GL 4.6 section 19.2: a compute shader invocations query counts every
+    // invocation of the dispatch, the work groups of its record times the
+    // work group size. The record is the one the GPU reads: it is read
+    // through the buffer's producer drain, so GPU work queued before the
+    // dispatch that writes the buffer completes first, and a record that
+    // holds no work group adds nothing. Read only while such a query is
+    // active.
+    bool computeInvocationQueryActive = false;
+    impl_->objects->queries().forEach([&](GLuint /*id*/, GLQueryObject& q) {
+        if (q.active && q.target == GL_COMPUTE_SHADER_INVOCATIONS) {
+            computeInvocationQueryActive = true;
         }
-        if (groups == 0) groups = 1;
+    });
+    if (computeInvocationQueryActive) {
+        GLuint record[3] = {0, 0, 0};
+        GLBufferObject* recordBuffer =
+            impl_->objects->buffers().get(dispatchBufName);
+        const bool recordRead = recordBuffer != nullptr &&
+            impl_->readBufferRange(*recordBuffer, indirect,
+                                   static_cast<GLsizeiptr>(sizeof(record)),
+                                   record);
+        const GLuint64 groups = recordRead
+            ? static_cast<GLuint64>(record[0]) *
+                  static_cast<GLuint64>(record[1]) *
+                  static_cast<GLuint64>(record[2])
+            : 0;
         const GLuint64 local = static_cast<GLuint64>(programObject->computeLocalSizeX) *
                                static_cast<GLuint64>(programObject->computeLocalSizeY) *
                                static_cast<GLuint64>(programObject->computeLocalSizeZ);
         const GLuint64 invocations = groups * (local == 0 ? 1 : local);
+        if (std::getenv("APPGL_TRACE_PIPELINE_STATS") != nullptr) {
+            std::fprintf(stderr,
+                "[appgl-pipeline-stats] indirect dispatch: read=%d groups=%u,%u,%u "
+                "local=%llu invocations=%llu\n",
+                recordRead ? 1 : 0, record[0], record[1], record[2],
+                static_cast<unsigned long long>(local),
+                static_cast<unsigned long long>(invocations));
+        }
         impl_->objects->queries().forEach([&](GLuint /*id*/, GLQueryObject& q) {
             if (!q.active || q.target != GL_COMPUTE_SHADER_INVOCATIONS) return;
             q.result += invocations;
