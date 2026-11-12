@@ -74,6 +74,17 @@ bool GLContext::samplerParameterInteger(GLuint sampler, GLenum pname, const GLin
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    // GL_ARB_bindless_texture: a sampler object a texture handle was made with
+    // keeps its parameters (section 3.9.X); the value is checked first.
+    if (bindlessHandleReferencesSampler(sampler)) {
+        GLTextureParameters checked = object->params;
+        if (!setTextureParameterInteger(checked, pname, params, normalizedBorderColor)) {
+            pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
+            return false;
+        }
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     if (!setTextureParameterInteger(object->params, pname, params, normalizedBorderColor)) {
         pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
         return false;
@@ -114,6 +125,17 @@ bool GLContext::samplerParameterFloat(GLuint sampler, GLenum pname, const GLfloa
     }
     GLSamplerObject* object = impl_->objects->samplers().get(sampler);
     if (object == nullptr || !object->instantiated) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    // GL_ARB_bindless_texture: a sampler object a texture handle was made with
+    // keeps its parameters (section 3.9.X); the value is checked first.
+    if (bindlessHandleReferencesSampler(sampler)) {
+        GLTextureParameters checked = object->params;
+        if (!setTextureParameterFloat(checked, pname, params)) {
+            pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
+            return false;
+        }
         pushError(GL_INVALID_OPERATION);
         return false;
     }

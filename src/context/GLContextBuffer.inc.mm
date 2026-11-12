@@ -268,6 +268,12 @@ bool GLContext::bufferData(GLenum target, GLsizeiptr size, const void* data, GLe
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    // GL_ARB_bindless_texture: a buffer a buffer texture uses keeps its data
+    // store while a handle refers to that texture (section 3.9.X).
+    if (bindlessHandleReferencesBufferTexture(name)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     // S25 Rung 1.5 note: respecification stays UNCONDITIONAL — it can
     // reallocate the CPU shadow and replace the Metal backing outside the
     // rename path (storage-replacement class; Rung-2 territory).

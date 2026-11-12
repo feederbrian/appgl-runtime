@@ -736,6 +736,13 @@ bool GLContext::texImage(
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    // GL_ARB_bindless_texture: the images of a texture a handle refers to are
+    // not specified again (section 3.9.X).
+    if (bindlessHandleReferencesTexture(
+            impl_->state->boundTexture(Impl::normalizeTextureBindingTarget(target)))) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     if (object->desc.immutable) {
         pushError(GL_INVALID_OPERATION);
         return false;
@@ -2931,6 +2938,13 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
         // Synthesise one here so the caller path stays defensive.
         object->instantiated = true;
     }
+    // GL_ARB_bindless_texture: the images of a texture a handle refers to are
+    // not specified again (section 3.9.X).
+    if (bindlessHandleReferencesTexture(
+            impl_->state->boundTexture(Impl::normalizeTextureBindingTarget(target)))) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     const int cubeFace = Impl::cubeFaceIndexForTarget(target);
     const GLenum effectiveTarget = cubeFace >= 0 ? GL_TEXTURE_CUBE_MAP : target;
     if (isASTCCompressedInternalFormat(internalformat) &&
@@ -3511,6 +3525,13 @@ bool GLContext::texStorage(
         }
     }
 
+    // GL_ARB_bindless_texture: the images of a texture a handle refers to are
+    // not specified again (section 3.9.X).
+    if (bindlessHandleReferencesTexture(
+            impl_->state->boundTexture(Impl::normalizeTextureBindingTarget(target)))) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     // GL 4.6 §8.19: immutable storage cannot be given to the default
     // texture, which is what zero bound to the target names.
     if (impl_->state->boundTexture(
@@ -3832,6 +3853,13 @@ bool GLContext::texStorageMultisample(
         }
     }
 
+    // GL_ARB_bindless_texture: the images of a texture a handle refers to are
+    // not specified again (section 3.9.X).
+    if (bindlessHandleReferencesTexture(
+            impl_->state->boundTexture(Impl::normalizeTextureBindingTarget(target)))) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     // GL 4.6 §8.19: TexStorage*Multisample cannot give the default texture
     // immutable storage. glTexImage*Multisample reaches this function with
     // immutable == false and may specify the default texture.
@@ -4084,6 +4112,13 @@ bool GLContext::texBufferRange(
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    // GL_ARB_bindless_texture: the images of a texture a handle refers to are
+    // not specified again (section 3.9.X).
+    if (bindlessHandleReferencesTexture(
+            impl_->state->boundTexture(Impl::normalizeTextureBindingTarget(target)))) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     // GL 4.6 §8.9: if `buffer` is non-zero it must name an
     // existing buffer object. Otherwise INVALID_OPERATION.
     if (buffer != 0) {
@@ -4327,6 +4362,18 @@ bool GLContext::texParameterInteger(GLenum target, GLenum pname, const GLint* pa
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    // GL_ARB_bindless_texture: a texture a handle refers to keeps its
+    // parameters (section 3.9.X); the value is checked first (section 2.3.1).
+    if (bindlessHandleReferencesTexture(
+            impl_->state->boundTexture(Impl::normalizeTextureBindingTarget(target)))) {
+        GLTextureParameters checked = object->params;
+        if (!setTextureParameterInteger(checked, pname, params, normalizedBorderColor)) {
+            pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
+            return false;
+        }
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
     // Captured before the write so the level-materialization below can ask
     // whether the value actually MOVED, rather than whether it was merely
     // assigned. See the early-out at the end of this function.
@@ -4539,6 +4586,18 @@ bool GLContext::texParameterFloat(GLenum target, GLenum pname, const GLfloat* pa
     }
     if ((pname == GL_TEXTURE_SPARSE_ARB || pname == GL_VIRTUAL_PAGE_SIZE_INDEX_ARB) &&
         object->desc.immutable) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    // GL_ARB_bindless_texture: a texture a handle refers to keeps its
+    // parameters (section 3.9.X); the value is checked first (section 2.3.1).
+    if (bindlessHandleReferencesTexture(
+            impl_->state->boundTexture(Impl::normalizeTextureBindingTarget(target)))) {
+        GLTextureParameters checked = object->params;
+        if (!setTextureParameterFloat(checked, pname, params)) {
+            pushError(params == nullptr ? GL_INVALID_VALUE : GL_INVALID_ENUM);
+            return false;
+        }
         pushError(GL_INVALID_OPERATION);
         return false;
     }
