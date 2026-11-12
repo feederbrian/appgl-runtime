@@ -791,6 +791,21 @@ const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot() {
             "advertise-intel-shader-integer-functions2",
             "APPGL_ADVERTISE_INTEL_SHADER_INTEGER_FUNCTIONS2",
             true),
+        // GL_ARB_indirect_parameters: MultiDrawArraysIndirectCount and
+        // MultiDrawElementsIndirectCount (core from 4.6; the ARB-suffixed
+        // names resolve to them) take the draw count from the buffer bound
+        // to PARAMETER_BUFFER, read after the GPU work queued before the
+        // command that writes that buffer has completed, and draw at most
+        // maxdrawcount records. Default TRUE. The flag keeps
+        // de-advertisement measurable on the same binary: while it is
+        // false the name is absent from the extension string, its
+        // shading-language macro is undefined and a directive that
+        // requires it fails.
+        resolveAdvertisingFlag(
+            "GL_ARB_indirect_parameters",
+            "advertise-arb-indirect-parameters",
+            "APPGL_ADVERTISE_ARB_INDIRECT_PARAMETERS",
+            true),
     }};
     return snapshot;
 }
