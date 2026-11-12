@@ -133,6 +133,11 @@ struct EmulatedDraw {
     std::vector<double> expandedVertexDoubleData;
     std::size_t vertexCount = 0;
     std::size_t floatsPerVertex = 0;   // 4 (position) + sum of varying widths
+    // The number of times the geometry stage ran for this draw: once per
+    // input primitive it was given, per instance, per invocation of an
+    // instanced geometry shader (GL 4.6 section 11.3.5). Zero when the
+    // geometry stage did not run.
+    std::uint64_t geometryInvocations = 0;
     // Per-output-varying widths (float count), in the order they appear
     // in the payload after the 4-wide position.
     std::vector<std::uint32_t> varyingWidths;

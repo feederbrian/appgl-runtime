@@ -49935,6 +49935,17 @@ bool GLContext::Impl::writeGsXfbAndCheckDiscard(
         return (ed.streamVertexCounts[idx] * writtenVerts / totalVerts) / vpp;
     };
 
+    // GL 4.6 section 11.3.5: the geometry shader queries count the runs of
+    // the geometry stage and the primitives it emits. A draw the geometry
+    // stage did not run leaves both unchanged.
+    if (std::getenv("APPGL_TRACE_PIPELINE_STATS") != nullptr) {
+        std::fprintf(stderr,
+            "[appgl-pipeline-stats] geometry draw: stage=%d invocations=%llu "
+            "primitives=%zu\n",
+            program.gsPresent ? 1 : 0,
+            static_cast<unsigned long long>(ed.geometryInvocations),
+            primsGenerated);
+    }
     if (!APPGL_DCR_SENTINEL_HOOK("APPGL_DCR4E_SKIP_QUERY_UPDATES")) {
         objects->queries().forEach([&](GLuint /*id*/, GLQueryObject& q) {
             if (!q.active) return;
@@ -49966,21 +49977,20 @@ bool GLContext::Impl::writeGsXfbAndCheckDiscard(
                     }
                     break;
                 case GL_GEOMETRY_SHADER_INVOCATIONS:
-                    // GL 4.6 §22.3 — counts once per GS invocation. CTS
-                    // `pipeline_statistics_query_tests_ARB.functional_
-                    // geometry_shader_queries` uses EQUAL_OR_GREATER ≥ 1.
-                    // The emulator runs the GS once per input primitive,
-                    // so any non-zero output means at least one invocation
-                    // happened. Credit 1 per call — the exact invocation
-                    // count would need input-primitive tracking in
-                    // EmulatedDraw (future win).
-                    if (ed.vertexCount > 0) q.result += 1;
+                    // Every run of the geometry stage: once per input
+                    // primitive, per instance, per invocation of an
+                    // instanced geometry shader, as the emulator ran it.
+                    if (program.gsPresent) {
+                        q.result += static_cast<GLuint64>(ed.geometryInvocations);
+                    }
                     break;
                 case GL_GEOMETRY_SHADER_PRIMITIVES_EMITTED:
-                    // GL 4.6 §22.3 — counts every EmitVertex + EndPrimitive
-                    // pair the GS executed. Maps directly to primsGenerated
-                    // (the emulator's expanded-output primitive count).
-                    q.result += static_cast<GLuint64>(primsGenerated);
+                    // The primitives the geometry stage emitted on every
+                    // vertex stream; the letter lets an implementation count
+                    // the streams the GL does not process further.
+                    if (program.gsPresent) {
+                        q.result += static_cast<GLuint64>(primsGenerated);
+                    }
                     break;
                 case GL_TRANSFORM_FEEDBACK_OVERFLOW:
                     if (anyStreamOverflowed()) q.result = 1;

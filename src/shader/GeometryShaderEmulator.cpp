@@ -16534,6 +16534,7 @@ EmulatedDraw emulateGeometryDraw(
             // original single-run path.
             const std::uint32_t gsInvocations = std::max<std::uint32_t>(program.gsInvocations, 1);
             for (std::uint32_t invId = 0; invId < gsInvocations; ++invId) {
+                ++d.geometryInvocations;
                 // Sprint 8 #8 β.3 (CKPT97): tess+GS path uses the prior
                 // stage's varyingNames/Widths as the GS interpreter's
                 // input-side names so block-member lookups
