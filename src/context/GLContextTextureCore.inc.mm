@@ -227,6 +227,8 @@ bool GLContext::deleteTextures(GLsizei count, const GLuint* textures) {
         if (impl_->objects->textures().erase(name)) {
             impl_->state->deleteTextureBindings(name);
             impl_->deleteTextureReferencesFromFramebuffers(name);
+            // GL_ARB_bindless_texture: the texture's handles go with it.
+            impl_->bindlessHandles.textureDeleted(name);
             // GL 4.6 §5.1.2 — deleting a texture also clears any image
             // unit binding that referenced it. CTS
             // `shader_image_load_store.basic-api-bind` asserts that

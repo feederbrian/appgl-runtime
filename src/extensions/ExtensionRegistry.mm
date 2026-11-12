@@ -314,6 +314,12 @@ void seedBaseExtensions(RegistryState& state) {
     if (hasExtension(state, "GL_KHR_shader_subgroup") && subgroupPartitionedRequested()) {
         appendExtensionIfMissing(state, "GL_NV_shader_subgroup_partitioned");
     }
+    // GL_ARB_bindless_texture is advertised exactly while it is requested at
+    // launch; the shading-language directive is honoured exactly while the
+    // name is in this list.
+    if (bindlessTextureRequested()) {
+        appendExtensionIfMissing(state, "GL_ARB_bindless_texture");
+    }
     if (appglAdvertiseCompatProfile()) {
         state.activeExtensions.push_back("GL_ARB_compatibility");
     }

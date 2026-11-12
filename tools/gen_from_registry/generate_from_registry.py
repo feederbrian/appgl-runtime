@@ -1079,6 +1079,122 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_EXT_mesh_shader",
         ("appgl::extensions", "meshShaderStagesRequested"),
     ),
+    # GL_ARB_bindless_texture: texture and image handles, their residency, the
+    # handle uniform commands and the 64-bit vertex attribute commands it takes
+    # from NV_vertex_attrib_integer_64bit, behind the extension's own launch
+    # flag (src/extensions/ExtensionAdvertising.h).
+    (
+        "glGetTextureHandleARB",
+        "GLuint64",
+        "GLuint texture",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
+    (
+        "glGetTextureSamplerHandleARB",
+        "GLuint64",
+        "GLuint texture, GLuint sampler",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
+    (
+        "glMakeTextureHandleResidentARB",
+        "void",
+        "GLuint64 handle",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
+    (
+        "glMakeTextureHandleNonResidentARB",
+        "void",
+        "GLuint64 handle",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
+    (
+        "glGetImageHandleARB",
+        "GLuint64",
+        "GLuint texture, GLint level, GLboolean layered, GLint layer, GLenum format",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
+    (
+        "glMakeImageHandleResidentARB",
+        "void",
+        "GLuint64 handle, GLenum access",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
+    (
+        "glMakeImageHandleNonResidentARB",
+        "void",
+        "GLuint64 handle",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
+    (
+        "glUniformHandleui64ARB",
+        "void",
+        "GLint location, GLuint64 value",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
+    (
+        "glUniformHandleui64vARB",
+        "void",
+        "GLint location, GLsizei count, const GLuint64 *value",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
+    (
+        "glProgramUniformHandleui64ARB",
+        "void",
+        "GLuint program, GLint location, GLuint64 value",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
+    (
+        "glProgramUniformHandleui64vARB",
+        "void",
+        "GLuint program, GLint location, GLsizei count, const GLuint64 *values",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
+    (
+        "glIsTextureHandleResidentARB",
+        "GLboolean",
+        "GLuint64 handle",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
+    (
+        "glIsImageHandleResidentARB",
+        "GLboolean",
+        "GLuint64 handle",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
+    (
+        "glVertexAttribL1ui64ARB",
+        "void",
+        "GLuint index, GLuint64EXT x",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
+    (
+        "glVertexAttribL1ui64vARB",
+        "void",
+        "GLuint index, const GLuint64EXT *v",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
+    (
+        "glGetVertexAttribLui64vARB",
+        "void",
+        "GLuint index, GLenum pname, GLuint64EXT *params",
+        "GL_ARB_bindless_texture",
+        ("appgl::extensions", "bindlessTextureRequested"),
+    ),
     # The program object commands of GL_ARB_vertex_program and
     # GL_ARB_fragment_program (section 2.14.1 of the vertex program text
     # and its query section 6.1.12), shared by both extensions and resolved

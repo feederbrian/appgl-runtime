@@ -8,6 +8,8 @@
 #include "../../third_party/SPIRV-Cross/spirv_cross.hpp"
 #include "../caps/GLCapabilities.h"
 #include "../objects/GLObjectStore.h"
+#include "BindlessTextureHandles.h"
+#include "../extensions/ExtensionAdvertising.h"
 #include "OpaqueUniformElements.h"
 #include "../runtime/AppGLRuntime.h"
 #include "../extensions/ExtensionContext.h"
@@ -42028,6 +42030,10 @@ fragment float4 appgl_bptc_readback_fs(
     std::array<std::array<GLint, 4>, kMaxImmediateDoubleAttribs> immediateIntAttribs{};
     std::array<std::array<GLuint, 4>, kMaxImmediateDoubleAttribs> immediateUIntAttribs{};
     std::array<GLVertexAttributeState::ImmediateKind, kMaxImmediateDoubleAttribs> immediateAttribKinds{};
+    // GL_ARB_bindless_texture: the 64-bit current value VertexAttribL1ui64ARB
+    // sets, and the context's texture and image handles.
+    std::array<GLuint64, kMaxImmediateDoubleAttribs> immediateUint64Attribs{};
+    BindlessTextureHandles bindlessHandles;
 
     GLenum fixedFunctionShadeModel = GL_SMOOTH;
     bool fixedFunctionRasterPositionValid = true;
@@ -64413,6 +64419,12 @@ static bool buildGsPrimitiveRestartExpandedElements(GLenum mode,
 #define APPGL_GLCONTEXT_TEXTURE_BIND_IMAGE
 #include "GLContextTexture.inc.mm"
 #undef APPGL_GLCONTEXT_TEXTURE_BIND_IMAGE
+
+// ---------------------------------------------------------------------------
+// GL_ARB_bindless_texture: texture and image handles
+// ---------------------------------------------------------------------------
+
+#include "GLContextBindlessTexture.inc.mm"
 
 // ---------------------------------------------------------------------------
 // GL 4.2 — Atomic Counter Buffer Queries

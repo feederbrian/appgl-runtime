@@ -1159,6 +1159,43 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
         coverage.markImplemented(id, "ARB vertex or fragment program object command.");
     }
 
+    // GL_ARB_bindless_texture. appglGetProcAddress resolves these only while
+    // the extension is requested at launch (extensions::bindlessTextureRequested).
+    dispatch.glGetTextureHandleARB = &impl::glGetTextureHandleARB;
+    dispatch.glGetTextureSamplerHandleARB = &impl::glGetTextureSamplerHandleARB;
+    dispatch.glMakeTextureHandleResidentARB = &impl::glMakeTextureHandleResidentARB;
+    dispatch.glMakeTextureHandleNonResidentARB = &impl::glMakeTextureHandleNonResidentARB;
+    dispatch.glGetImageHandleARB = &impl::glGetImageHandleARB;
+    dispatch.glMakeImageHandleResidentARB = &impl::glMakeImageHandleResidentARB;
+    dispatch.glMakeImageHandleNonResidentARB = &impl::glMakeImageHandleNonResidentARB;
+    dispatch.glUniformHandleui64ARB = &impl::glUniformHandleui64ARB;
+    dispatch.glUniformHandleui64vARB = &impl::glUniformHandleui64vARB;
+    dispatch.glProgramUniformHandleui64ARB = &impl::glProgramUniformHandleui64ARB;
+    dispatch.glProgramUniformHandleui64vARB = &impl::glProgramUniformHandleui64vARB;
+    dispatch.glIsTextureHandleResidentARB = &impl::glIsTextureHandleResidentARB;
+    dispatch.glIsImageHandleResidentARB = &impl::glIsImageHandleResidentARB;
+    dispatch.glVertexAttribL1ui64ARB = &impl::glVertexAttribL1ui64ARB;
+    dispatch.glVertexAttribL1ui64vARB = &impl::glVertexAttribL1ui64vARB;
+    dispatch.glGetVertexAttribLui64vARB = &impl::glGetVertexAttribLui64vARB;
+    for (auto id : {FunctionId::glGetTextureHandleARB,
+                    FunctionId::glGetTextureSamplerHandleARB,
+                    FunctionId::glMakeTextureHandleResidentARB,
+                    FunctionId::glMakeTextureHandleNonResidentARB,
+                    FunctionId::glGetImageHandleARB,
+                    FunctionId::glMakeImageHandleResidentARB,
+                    FunctionId::glMakeImageHandleNonResidentARB,
+                    FunctionId::glUniformHandleui64ARB,
+                    FunctionId::glUniformHandleui64vARB,
+                    FunctionId::glProgramUniformHandleui64ARB,
+                    FunctionId::glProgramUniformHandleui64vARB,
+                    FunctionId::glIsTextureHandleResidentARB,
+                    FunctionId::glIsImageHandleResidentARB,
+                    FunctionId::glVertexAttribL1ui64ARB,
+                    FunctionId::glVertexAttribL1ui64vARB,
+                    FunctionId::glGetVertexAttribLui64vARB}) {
+        coverage.markImplemented(id, "GL_ARB_bindless_texture command.");
+    }
+
     // Phase A Group 8: wire the remaining <=3.3 entry points so the dispatch
     // table has no unimplementedReturn<> fallback for any manifest function in
     // the promotion-gate window. Queries are live; everything else ships as a

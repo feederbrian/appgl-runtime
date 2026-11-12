@@ -32,6 +32,9 @@ bool GLContext::deleteSamplers(GLsizei count, const GLuint* samplers) {
         }
         if (impl_->objects->samplers().erase(name)) {
             impl_->state->deleteSamplerBindings(name);
+            // GL_ARB_bindless_texture: the handles made from this sampler that are
+            // not resident go; a resident one goes when it is made non-resident.
+            impl_->bindlessHandles.samplerDeleted(name);
             impl_->objects->deferDelete("sampler " + std::to_string(name));
         }
     }

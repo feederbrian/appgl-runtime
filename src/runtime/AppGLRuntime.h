@@ -640,6 +640,23 @@ void APIENTRY glDrawMeshTasksEXT(GLuint num_groups_x, GLuint num_groups_y, GLuin
 void APIENTRY glDrawMeshTasksIndirectEXT(GLintptr indirect);
 void APIENTRY glMultiDrawMeshTasksIndirectEXT(GLintptr indirect, GLsizei drawcount, GLsizei stride);
 void APIENTRY glMultiDrawMeshTasksIndirectCountEXT(GLintptr indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride);
+// GL_ARB_bindless_texture (16 functions)
+GLuint64 APIENTRY glGetTextureHandleARB(GLuint texture);
+GLuint64 APIENTRY glGetTextureSamplerHandleARB(GLuint texture, GLuint sampler);
+void APIENTRY glMakeTextureHandleResidentARB(GLuint64 handle);
+void APIENTRY glMakeTextureHandleNonResidentARB(GLuint64 handle);
+GLuint64 APIENTRY glGetImageHandleARB(GLuint texture, GLint level, GLboolean layered, GLint layer, GLenum format);
+void APIENTRY glMakeImageHandleResidentARB(GLuint64 handle, GLenum access);
+void APIENTRY glMakeImageHandleNonResidentARB(GLuint64 handle);
+void APIENTRY glUniformHandleui64ARB(GLint location, GLuint64 value);
+void APIENTRY glUniformHandleui64vARB(GLint location, GLsizei count, const GLuint64* value);
+void APIENTRY glProgramUniformHandleui64ARB(GLuint program, GLint location, GLuint64 value);
+void APIENTRY glProgramUniformHandleui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64* values);
+GLboolean APIENTRY glIsTextureHandleResidentARB(GLuint64 handle);
+GLboolean APIENTRY glIsImageHandleResidentARB(GLuint64 handle);
+void APIENTRY glVertexAttribL1ui64ARB(GLuint index, GLuint64EXT x);
+void APIENTRY glVertexAttribL1ui64vARB(GLuint index, const GLuint64EXT* v);
+void APIENTRY glGetVertexAttribLui64vARB(GLuint index, GLenum pname, GLuint64EXT* params);
 // GL_ARB_vertex_program / GL_ARB_fragment_program program objects (19 functions)
 void APIENTRY glProgramStringARB(GLenum target, GLenum format, GLsizei len, const void* string);
 void APIENTRY glBindProgramARB(GLenum target, GLuint program);

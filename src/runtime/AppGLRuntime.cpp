@@ -13684,6 +13684,99 @@ void APIENTRY glGetProgramStringARB(GLenum target, GLenum pname, void* string) {
     ctx->getProgramStringARB(target, pname, string);
 }
 
+// ---------------------------------------------------------------------------
+// GL_ARB_bindless_texture (16 functions), resolved by appglGetProcAddress only
+// while extensions::bindlessTextureRequested() is true
+// ---------------------------------------------------------------------------
+
+GLuint64 APIENTRY glGetTextureHandleARB(GLuint texture) {
+    auto* ctx = requireCurrentContext("glGetTextureHandleARB");
+    if (!ctx) return 0;
+    const GLuint64 handle = ctx->getTextureHandle(texture, 0, false);
+    if (handle != 0) markTextureFunction(FunctionId::glGetTextureHandleARB, "GetTextureHandleARB names a texture with its own sampler state.");
+    return handle;
+}
+GLuint64 APIENTRY glGetTextureSamplerHandleARB(GLuint texture, GLuint sampler) {
+    auto* ctx = requireCurrentContext("glGetTextureSamplerHandleARB");
+    if (!ctx) return 0;
+    const GLuint64 handle = ctx->getTextureHandle(texture, sampler, true);
+    if (handle != 0) markTextureFunction(FunctionId::glGetTextureSamplerHandleARB, "GetTextureSamplerHandleARB names a texture with a sampler object's state.");
+    return handle;
+}
+void APIENTRY glMakeTextureHandleResidentARB(GLuint64 handle) {
+    auto* ctx = requireCurrentContext("glMakeTextureHandleResidentARB");
+    if (!ctx) return;
+    if (ctx->makeTextureHandleResident(handle, true)) markTextureFunction(FunctionId::glMakeTextureHandleResidentARB, "Texture handle residency is tracked.");
+}
+void APIENTRY glMakeTextureHandleNonResidentARB(GLuint64 handle) {
+    auto* ctx = requireCurrentContext("glMakeTextureHandleNonResidentARB");
+    if (!ctx) return;
+    if (ctx->makeTextureHandleResident(handle, false)) markTextureFunction(FunctionId::glMakeTextureHandleNonResidentARB, "Texture handle residency is tracked.");
+}
+GLuint64 APIENTRY glGetImageHandleARB(GLuint texture, GLint level, GLboolean layered, GLint layer, GLenum format) {
+    auto* ctx = requireCurrentContext("glGetImageHandleARB");
+    if (!ctx) return 0;
+    const GLuint64 handle = ctx->getImageHandle(texture, level, layered, layer, format);
+    if (handle != 0) markTextureFunction(FunctionId::glGetImageHandleARB, "GetImageHandleARB names a level, layer and format of a texture.");
+    return handle;
+}
+void APIENTRY glMakeImageHandleResidentARB(GLuint64 handle, GLenum access) {
+    auto* ctx = requireCurrentContext("glMakeImageHandleResidentARB");
+    if (!ctx) return;
+    if (ctx->makeImageHandleResident(handle, access)) markTextureFunction(FunctionId::glMakeImageHandleResidentARB, "Image handle residency is tracked.");
+}
+void APIENTRY glMakeImageHandleNonResidentARB(GLuint64 handle) {
+    auto* ctx = requireCurrentContext("glMakeImageHandleNonResidentARB");
+    if (!ctx) return;
+    if (ctx->makeImageHandleNonResident(handle)) markTextureFunction(FunctionId::glMakeImageHandleNonResidentARB, "Image handle residency is tracked.");
+}
+void APIENTRY glUniformHandleui64ARB(GLint location, GLuint64 value) {
+    auto* ctx = requireCurrentContext("glUniformHandleui64ARB");
+    if (!ctx) return;
+    if (ctx->uniformHandle(0, false, location, 1, &value)) markProgramFunction(FunctionId::glUniformHandleui64ARB, "Handle uniforms are checked.");
+}
+void APIENTRY glUniformHandleui64vARB(GLint location, GLsizei count, const GLuint64* value) {
+    auto* ctx = requireCurrentContext("glUniformHandleui64vARB");
+    if (!ctx) return;
+    if (ctx->uniformHandle(0, false, location, count, value)) markProgramFunction(FunctionId::glUniformHandleui64vARB, "Handle uniforms are checked.");
+}
+void APIENTRY glProgramUniformHandleui64ARB(GLuint program, GLint location, GLuint64 value) {
+    auto* ctx = requireCurrentContext("glProgramUniformHandleui64ARB");
+    if (!ctx) return;
+    if (ctx->uniformHandle(program, true, location, 1, &value)) markProgramFunction(FunctionId::glProgramUniformHandleui64ARB, "Handle uniforms are checked.");
+}
+void APIENTRY glProgramUniformHandleui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64* values) {
+    auto* ctx = requireCurrentContext("glProgramUniformHandleui64vARB");
+    if (!ctx) return;
+    if (ctx->uniformHandle(program, true, location, count, values)) markProgramFunction(FunctionId::glProgramUniformHandleui64vARB, "Handle uniforms are checked.");
+}
+GLboolean APIENTRY glIsTextureHandleResidentARB(GLuint64 handle) {
+    auto* ctx = requireCurrentContext("glIsTextureHandleResidentARB");
+    if (!ctx) return GL_FALSE;
+    return ctx->isTextureHandleResident(handle);
+}
+GLboolean APIENTRY glIsImageHandleResidentARB(GLuint64 handle) {
+    auto* ctx = requireCurrentContext("glIsImageHandleResidentARB");
+    if (!ctx) return GL_FALSE;
+    return ctx->isImageHandleResident(handle);
+}
+void APIENTRY glVertexAttribL1ui64ARB(GLuint index, GLuint64EXT x) {
+    auto* ctx = requireCurrentContext("glVertexAttribL1ui64ARB");
+    if (!ctx) return;
+    const GLuint64 v = x;
+    if (ctx->vertexAttribL1ui64(index, &v)) markStateFunction(FunctionId::glVertexAttribL1ui64ARB, "64-bit vertex attribute value stored.");
+}
+void APIENTRY glVertexAttribL1ui64vARB(GLuint index, const GLuint64EXT* v) {
+    auto* ctx = requireCurrentContext("glVertexAttribL1ui64vARB");
+    if (!ctx) return;
+    if (ctx->vertexAttribL1ui64(index, reinterpret_cast<const GLuint64*>(v))) markStateFunction(FunctionId::glVertexAttribL1ui64vARB, "64-bit vertex attribute value stored.");
+}
+void APIENTRY glGetVertexAttribLui64vARB(GLuint index, GLenum pname, GLuint64EXT* params) {
+    auto* ctx = requireCurrentContext("glGetVertexAttribLui64vARB");
+    if (!ctx) return;
+    if (ctx->getVertexAttribLui64v(index, pname, reinterpret_cast<GLuint64*>(params))) markStateFunction(FunctionId::glGetVertexAttribLui64vARB, "64-bit vertex attribute value read back.");
+}
+
 }  // namespace impl
 
 }  // namespace appgl

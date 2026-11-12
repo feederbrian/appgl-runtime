@@ -29,6 +29,7 @@ struct GLProgramObject;
 struct GLProgramBinaryLinkInputs;
 struct GLProgramPipelineObject;
 struct GLTextureObject;
+struct GLTextureParameters;
 
 struct GLQueryObject;
 struct AssemblyProgramObject;
@@ -716,6 +717,31 @@ public:
     // GL 4.6 — Indirect count draws, SPIR-V specialization, polygon offset clamp.
     bool multiDrawArraysIndirectCount(GLenum mode, const void* indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride);
     bool multiDrawElementsIndirectCount(GLenum mode, GLenum type, const void* indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride);
+
+    // GL_ARB_bindless_texture (GLContextBindlessTexture.inc.mm): texture and
+    // image handles, their residency, and the uniform and vertex-attribute
+    // entry points that take a handle. Each returns at once, with no error and
+    // no state, while extensions::bindlessTextureRequested() is false. The
+    // getters return the handle, or zero when an error was generated.
+    GLuint64 getTextureHandle(GLuint texture, GLuint sampler, bool withSampler);
+    bool makeTextureHandleResident(GLuint64 handle, bool resident);
+    GLboolean isTextureHandleResident(GLuint64 handle);
+    GLuint64 getImageHandle(GLuint texture, GLint level, GLboolean layered, GLint layer, GLenum format);
+    bool makeImageHandleResident(GLuint64 handle, GLenum access);
+    bool makeImageHandleNonResident(GLuint64 handle);
+    GLboolean isImageHandleResident(GLuint64 handle);
+    bool uniformHandle(GLuint program, bool programGiven, GLint location, GLsizei count, const GLuint64* values);
+    bool vertexAttribL1ui64(GLuint index, const GLuint64* value);
+    bool getVertexAttribLui64v(GLuint index, GLenum pname, GLuint64* params);
+    // Whether a handle refers to the texture, the sampler object, or a
+    // texture whose buffer is this buffer object: the state changes the
+    // extension refuses while one does.
+    bool bindlessHandleReferencesTexture(GLuint texture) const;
+    bool bindlessHandleReferencesSampler(GLuint sampler) const;
+    bool bindlessHandleReferencesBufferTexture(GLuint buffer) const;
+    // Section 8.17 completeness of a texture with the sampler state a handle
+    // copies (the handle getters' INVALID_OPERATION).
+    bool bindlessTextureComplete(GLuint texture, const GLTextureParameters& state);
 
     // GL_EXT_mesh_shader drawing commands (EXT_mesh_shader section X.6). Each
     // checks the errors the extension lists, then the draw-time state every

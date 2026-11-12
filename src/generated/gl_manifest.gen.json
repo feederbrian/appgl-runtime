@@ -6506,6 +6506,150 @@
       "notes": ""
     },
     {
+      "name": "glGetTextureHandleARB",
+      "subsystem": "direct state access",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetTextureSamplerHandleARB",
+      "subsystem": "direct state access",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glMakeTextureHandleResidentARB",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glMakeTextureHandleNonResidentARB",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetImageHandleARB",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glMakeImageHandleResidentARB",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glMakeImageHandleNonResidentARB",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniformHandleui64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glUniformHandleui64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniformHandleui64ARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glProgramUniformHandleui64vARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glIsTextureHandleResidentARB",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glIsImageHandleResidentARB",
+      "subsystem": "textures and samplers",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glVertexAttribL1ui64ARB",
+      "subsystem": "vertex input and drawing",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glVertexAttribL1ui64vARB",
+      "subsystem": "vertex input and drawing",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetVertexAttribLui64vARB",
+      "subsystem": "vertex input and drawing",
+      "introducedVersion": "GL_ARB_bindless_texture",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
       "name": "glBindProgramARB",
       "subsystem": "shaders and programs",
       "introducedVersion": "GL_ARB_vertex_program",

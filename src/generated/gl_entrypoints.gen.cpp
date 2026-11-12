@@ -6459,6 +6459,145 @@ extern "C" void APIENTRY glMultiDrawMeshTasksIndirectCountEXT(GLintptr indirect,
     appgl::unimplementedReturn<void>(appgl::FunctionId::glMultiDrawMeshTasksIndirectCountEXT, "glMultiDrawMeshTasksIndirectCountEXT");
 }
 
+extern "C" GLuint64 APIENTRY glGetTextureHandleARB(GLuint texture) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureHandleARB, "glGetTextureHandleARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetTextureHandleARB) {
+        return fn(texture);
+    }
+    return appgl::unimplementedReturn<GLuint64>(appgl::FunctionId::glGetTextureHandleARB, "glGetTextureHandleARB");
+}
+
+extern "C" GLuint64 APIENTRY glGetTextureSamplerHandleARB(GLuint texture, GLuint sampler) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureSamplerHandleARB, "glGetTextureSamplerHandleARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetTextureSamplerHandleARB) {
+        return fn(texture, sampler);
+    }
+    return appgl::unimplementedReturn<GLuint64>(appgl::FunctionId::glGetTextureSamplerHandleARB, "glGetTextureSamplerHandleARB");
+}
+
+extern "C" void APIENTRY glMakeTextureHandleResidentARB(GLuint64 handle) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMakeTextureHandleResidentARB, "glMakeTextureHandleResidentARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glMakeTextureHandleResidentARB) {
+        fn(handle);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glMakeTextureHandleResidentARB, "glMakeTextureHandleResidentARB");
+}
+
+extern "C" void APIENTRY glMakeTextureHandleNonResidentARB(GLuint64 handle) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMakeTextureHandleNonResidentARB, "glMakeTextureHandleNonResidentARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glMakeTextureHandleNonResidentARB) {
+        fn(handle);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glMakeTextureHandleNonResidentARB, "glMakeTextureHandleNonResidentARB");
+}
+
+extern "C" GLuint64 APIENTRY glGetImageHandleARB(GLuint texture, GLint level, GLboolean layered, GLint layer, GLenum format) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetImageHandleARB, "glGetImageHandleARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetImageHandleARB) {
+        return fn(texture, level, layered, layer, format);
+    }
+    return appgl::unimplementedReturn<GLuint64>(appgl::FunctionId::glGetImageHandleARB, "glGetImageHandleARB");
+}
+
+extern "C" void APIENTRY glMakeImageHandleResidentARB(GLuint64 handle, GLenum access) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMakeImageHandleResidentARB, "glMakeImageHandleResidentARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glMakeImageHandleResidentARB) {
+        fn(handle, access);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glMakeImageHandleResidentARB, "glMakeImageHandleResidentARB");
+}
+
+extern "C" void APIENTRY glMakeImageHandleNonResidentARB(GLuint64 handle) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glMakeImageHandleNonResidentARB, "glMakeImageHandleNonResidentARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glMakeImageHandleNonResidentARB) {
+        fn(handle);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glMakeImageHandleNonResidentARB, "glMakeImageHandleNonResidentARB");
+}
+
+extern "C" void APIENTRY glUniformHandleui64ARB(GLint location, GLuint64 value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformHandleui64ARB, "glUniformHandleui64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniformHandleui64ARB) {
+        fn(location, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniformHandleui64ARB, "glUniformHandleui64ARB");
+}
+
+extern "C" void APIENTRY glUniformHandleui64vARB(GLint location, GLsizei count, const GLuint64 *value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUniformHandleui64vARB, "glUniformHandleui64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUniformHandleui64vARB) {
+        fn(location, count, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUniformHandleui64vARB, "glUniformHandleui64vARB");
+}
+
+extern "C" void APIENTRY glProgramUniformHandleui64ARB(GLuint program, GLint location, GLuint64 value) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformHandleui64ARB, "glProgramUniformHandleui64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformHandleui64ARB) {
+        fn(program, location, value);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniformHandleui64ARB, "glProgramUniformHandleui64ARB");
+}
+
+extern "C" void APIENTRY glProgramUniformHandleui64vARB(GLuint program, GLint location, GLsizei count, const GLuint64 *values) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glProgramUniformHandleui64vARB, "glProgramUniformHandleui64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glProgramUniformHandleui64vARB) {
+        fn(program, location, count, values);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramUniformHandleui64vARB, "glProgramUniformHandleui64vARB");
+}
+
+extern "C" GLboolean APIENTRY glIsTextureHandleResidentARB(GLuint64 handle) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsTextureHandleResidentARB, "glIsTextureHandleResidentARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glIsTextureHandleResidentARB) {
+        return fn(handle);
+    }
+    return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsTextureHandleResidentARB, "glIsTextureHandleResidentARB");
+}
+
+extern "C" GLboolean APIENTRY glIsImageHandleResidentARB(GLuint64 handle) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glIsImageHandleResidentARB, "glIsImageHandleResidentARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glIsImageHandleResidentARB) {
+        return fn(handle);
+    }
+    return appgl::unimplementedReturn<GLboolean>(appgl::FunctionId::glIsImageHandleResidentARB, "glIsImageHandleResidentARB");
+}
+
+extern "C" void APIENTRY glVertexAttribL1ui64ARB(GLuint index, GLuint64EXT x) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL1ui64ARB, "glVertexAttribL1ui64ARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribL1ui64ARB) {
+        fn(index, x);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glVertexAttribL1ui64ARB, "glVertexAttribL1ui64ARB");
+}
+
+extern "C" void APIENTRY glVertexAttribL1ui64vARB(GLuint index, const GLuint64EXT *v) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glVertexAttribL1ui64vARB, "glVertexAttribL1ui64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glVertexAttribL1ui64vARB) {
+        fn(index, v);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glVertexAttribL1ui64vARB, "glVertexAttribL1ui64vARB");
+}
+
+extern "C" void APIENTRY glGetVertexAttribLui64vARB(GLuint index, GLenum pname, GLuint64EXT *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetVertexAttribLui64vARB, "glGetVertexAttribLui64vARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetVertexAttribLui64vARB) {
+        fn(index, pname, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetVertexAttribLui64vARB, "glGetVertexAttribLui64vARB");
+}
+
 extern "C" void APIENTRY glBindProgramARB(GLenum target, GLuint program) {
     appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glBindProgramARB, "glBindProgramARB");
     if (auto fn = appgl::Runtime::shared().dispatch().glBindProgramARB) {

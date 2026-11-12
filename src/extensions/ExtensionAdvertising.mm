@@ -823,6 +823,12 @@ bool subgroupPartitionedRequested() {
     return enabled;
 }
 
+bool bindlessTextureRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-arb-bindless-texture", {}, {"APPGL_ADVERTISE_ARB_BINDLESS_TEXTURE"}, false);
+    return enabled;
+}
+
 bool meshShaderStagesRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "ext-mesh-shader", {}, {"APPGL_EXT_MESH_SHADER"}, true);

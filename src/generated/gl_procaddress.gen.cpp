@@ -1280,6 +1280,10 @@ bool assemblyProgramCommandsRequested();
 }  // namespace appgl::extensions
 
 namespace appgl::extensions {
+bool bindlessTextureRequested();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
 bool meshShaderStagesRequested();
 }  // namespace appgl::extensions
 
@@ -3230,13 +3234,23 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glDrawMeshTasksEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glGenProgramsARB", reinterpret_cast<AppGLProc>(&::glGenProgramsARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glGetImageHandleARB", reinterpret_cast<AppGLProc>(&::glGetImageHandleARB), &appgl::extensions::bindlessTextureRequested},
     {"glGetProgramEnvParameterdvARB", reinterpret_cast<AppGLProc>(&::glGetProgramEnvParameterdvARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetProgramEnvParameterfvARB", reinterpret_cast<AppGLProc>(&::glGetProgramEnvParameterfvARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetProgramLocalParameterdvARB", reinterpret_cast<AppGLProc>(&::glGetProgramLocalParameterdvARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetProgramLocalParameterfvARB", reinterpret_cast<AppGLProc>(&::glGetProgramLocalParameterfvARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetProgramStringARB", reinterpret_cast<AppGLProc>(&::glGetProgramStringARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetProgramivARB", reinterpret_cast<AppGLProc>(&::glGetProgramivARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glGetTextureHandleARB", reinterpret_cast<AppGLProc>(&::glGetTextureHandleARB), &appgl::extensions::bindlessTextureRequested},
+    {"glGetTextureSamplerHandleARB", reinterpret_cast<AppGLProc>(&::glGetTextureSamplerHandleARB), &appgl::extensions::bindlessTextureRequested},
+    {"glGetVertexAttribLui64vARB", reinterpret_cast<AppGLProc>(&::glGetVertexAttribLui64vARB), &appgl::extensions::bindlessTextureRequested},
+    {"glIsImageHandleResidentARB", reinterpret_cast<AppGLProc>(&::glIsImageHandleResidentARB), &appgl::extensions::bindlessTextureRequested},
     {"glIsProgramARB", reinterpret_cast<AppGLProc>(&::glIsProgramARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glIsTextureHandleResidentARB", reinterpret_cast<AppGLProc>(&::glIsTextureHandleResidentARB), &appgl::extensions::bindlessTextureRequested},
+    {"glMakeImageHandleNonResidentARB", reinterpret_cast<AppGLProc>(&::glMakeImageHandleNonResidentARB), &appgl::extensions::bindlessTextureRequested},
+    {"glMakeImageHandleResidentARB", reinterpret_cast<AppGLProc>(&::glMakeImageHandleResidentARB), &appgl::extensions::bindlessTextureRequested},
+    {"glMakeTextureHandleNonResidentARB", reinterpret_cast<AppGLProc>(&::glMakeTextureHandleNonResidentARB), &appgl::extensions::bindlessTextureRequested},
+    {"glMakeTextureHandleResidentARB", reinterpret_cast<AppGLProc>(&::glMakeTextureHandleResidentARB), &appgl::extensions::bindlessTextureRequested},
     {"glMultiDrawMeshTasksIndirectCountEXT", reinterpret_cast<AppGLProc>(&::glMultiDrawMeshTasksIndirectCountEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glMultiDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glMultiDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glProgramEnvParameter4dARB", reinterpret_cast<AppGLProc>(&::glProgramEnvParameter4dARB), &appgl::extensions::assemblyProgramCommandsRequested},
@@ -3248,6 +3262,12 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glProgramLocalParameter4fARB", reinterpret_cast<AppGLProc>(&::glProgramLocalParameter4fARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glProgramLocalParameter4fvARB", reinterpret_cast<AppGLProc>(&::glProgramLocalParameter4fvARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glProgramStringARB", reinterpret_cast<AppGLProc>(&::glProgramStringARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glProgramUniformHandleui64ARB", reinterpret_cast<AppGLProc>(&::glProgramUniformHandleui64ARB), &appgl::extensions::bindlessTextureRequested},
+    {"glProgramUniformHandleui64vARB", reinterpret_cast<AppGLProc>(&::glProgramUniformHandleui64vARB), &appgl::extensions::bindlessTextureRequested},
+    {"glUniformHandleui64ARB", reinterpret_cast<AppGLProc>(&::glUniformHandleui64ARB), &appgl::extensions::bindlessTextureRequested},
+    {"glUniformHandleui64vARB", reinterpret_cast<AppGLProc>(&::glUniformHandleui64vARB), &appgl::extensions::bindlessTextureRequested},
+    {"glVertexAttribL1ui64ARB", reinterpret_cast<AppGLProc>(&::glVertexAttribL1ui64ARB), &appgl::extensions::bindlessTextureRequested},
+    {"glVertexAttribL1ui64vARB", reinterpret_cast<AppGLProc>(&::glVertexAttribL1ui64vARB), &appgl::extensions::bindlessTextureRequested},
 };
 
 }  // namespace
