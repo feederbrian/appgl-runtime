@@ -56122,7 +56122,12 @@ static void populateTranslatedDrawFixedFunctionState(
         : std::clamp(alphaTest.ref, 0.0f, 1.0f);
 
     const auto& gl = state.blendState();
-    tdi.blend.enabled = state.isEnabled(GL_BLEND);
+    // GL 4.6 core sections 17.3.6 and 17.3.9: while the colour logical
+    // operation is enabled it is as if blending were disabled, whatever BLEND
+    // holds, for every draw buffer; a floating-point buffer, on which the
+    // operation has no effect, is not blended either.
+    const bool logicOpDisablesBlending = state.isEnabled(GL_COLOR_LOGIC_OP);
+    tdi.blend.enabled = state.isEnabled(GL_BLEND) && !logicOpDisablesBlending;
     tdi.blend.alphaToCoverage =
         state.isEnabled(GL_SAMPLE_ALPHA_TO_COVERAGE);
     tdi.blend.alphaToOne = state.isEnabled(GL_SAMPLE_ALPHA_TO_ONE);
@@ -56141,7 +56146,8 @@ static void populateTranslatedDrawFixedFunctionState(
     tdi.blend.colorMaskB = (gl.colorMask[2] != GL_FALSE);
     tdi.blend.colorMaskA = (gl.colorMask[3] != GL_FALSE);
     tdi.drawBufferBlendDiffers = fillDrawBufferBlendStates(
-        state, tdi.blend, /*blendAllowed=*/true, tdi.drawBufferBlend);
+        state, tdi.blend, /*blendAllowed=*/!logicOpDisablesBlending,
+        tdi.drawBufferBlend);
 
     // RC-A02: viewport state.
     const auto& vp = state.viewport();
