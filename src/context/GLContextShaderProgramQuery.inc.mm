@@ -241,9 +241,25 @@ bool GLContext::useProgram(GLuint program) {
             finalizeOutgoingAfterSwitch = true;
         }
     }
+    // GL_EXT_separate_shader_objects: UseProgram is UseShaderProgramEXT of
+    // each stage and ActiveProgramEXT with the same program. A program those
+    // commands bound that is flagged for deletion goes once nothing binds it.
+    GLuint outgoingExtPrograms[4] = {0, 0, 0, 0};
+    if (impl_->state->extStageBindingsSet()) {
+        outgoingExtPrograms[0] = impl_->state->extStageProgram(GL_VERTEX_SHADER);
+        outgoingExtPrograms[1] = impl_->state->extStageProgram(GL_GEOMETRY_SHADER);
+        outgoingExtPrograms[2] = impl_->state->extStageProgram(GL_FRAGMENT_SHADER);
+        outgoingExtPrograms[3] = impl_->state->extActiveProgram();
+    }
     impl_->state->useProgram(program);
+    impl_->state->setExtProgramsFromUseProgram(program);
     if (finalizeOutgoingAfterSwitch) {
         impl_->finalizeDeletedProgramIfUnused(outgoing);
+    }
+    for (const GLuint previous : outgoingExtPrograms) {
+        if (previous != 0 && previous != program && previous != outgoing) {
+            impl_->finalizeDeletedProgramIfUnused(previous);
+        }
     }
     if (program != 0) {
         GLProgramObject* object = impl_->objects->programs().get(program);
@@ -252,6 +268,115 @@ bool GLContext::useProgram(GLuint program) {
         }
     }
     impl_->touchR5Residency(MetalR5ResidencyTouchKind::ProgramBind);
+    return true;
+}
+
+// GL_EXT_separate_shader_objects (EXT_separate_shader_objects.gl.txt, its
+// additions to section 2.20.2 and its Errors). UseShaderProgramEXT makes a
+// successfully linked program the current program of the vertex, geometry
+// or fragment stage, zero leaving the stage to fixed-function processing;
+// ActiveProgramEXT makes one the program the Uniform commands update. Both
+// are compiled into a display list under construction (its issue 9) and
+// refused between Begin and End. A stage binding does not change while
+// transform feedback is active and not paused, as for UseProgram (issue
+// 6a); the active program may (issue 6b). A name that is neither zero nor a
+// program is INVALID_VALUE, a shader's name INVALID_OPERATION (OpenGL 4.6
+// compatibility section 7.3, UseProgram). While the extension's flag is off,
+// or in a context of the core profile, the commands do nothing.
+bool GLContext::extSeparateShaderObjectsAvailable() const {
+    return extensions::extSeparateShaderObjectsRequested() &&
+           appglCompatProfileEnabled();
+}
+
+bool GLContext::useShaderProgramEXT(GLenum type, GLuint program) {
+    if (!extSeparateShaderObjectsAvailable()) {
+        return false;
+    }
+    if (recordDisplayListCallback([type, program](GLContext& replayContext) {
+            (void)replayContext.useShaderProgramEXT(type, program);
+        })) {
+        return true;
+    }
+    if (immediateModeActiveCompat()) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    // GEOMETRY_SHADER_ARB is GEOMETRY_SHADER, and the context lists
+    // GL_ARB_geometry_shader4, so the geometry stage is a stage here.
+    if (type != GL_VERTEX_SHADER && type != GL_GEOMETRY_SHADER &&
+        type != GL_FRAGMENT_SHADER) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
+    if (program != 0) {
+        const GLProgramObject* object = impl_->objects->programs().get(program);
+        if (object == nullptr) {
+            pushError(isShader(program) ? GL_INVALID_OPERATION : GL_INVALID_VALUE);
+            return false;
+        }
+        // A program is successfully linked when its last link succeeded
+        // (LINK_STATUS); an executable alone does not make it one.
+        if (!object->linked || !object->lastLinkSucceeded) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+    }
+    if (isTransformFeedbackActive() && !impl_->isTfPausedOnBoundImpl()) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    const GLuint outgoing = impl_->state->extStageProgram(type);
+    impl_->state->setExtStageProgram(type, program);
+    if (outgoing != 0 && outgoing != program) {
+        impl_->finalizeDeletedProgramIfUnused(outgoing);
+    }
+    impl_->touchR5Residency(MetalR5ResidencyTouchKind::ProgramBind);
+    return true;
+}
+
+bool GLContext::activeProgramEXT(GLuint program) {
+    if (!extSeparateShaderObjectsAvailable()) {
+        return false;
+    }
+    if (recordDisplayListCallback([program](GLContext& replayContext) {
+            (void)replayContext.activeProgramEXT(program);
+        })) {
+        return true;
+    }
+    if (immediateModeActiveCompat()) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    if (program != 0) {
+        const GLProgramObject* object = impl_->objects->programs().get(program);
+        if (object == nullptr) {
+            pushError(isShader(program) ? GL_INVALID_OPERATION : GL_INVALID_VALUE);
+            return false;
+        }
+        // A program is successfully linked when its last link succeeded
+        // (LINK_STATUS); an executable alone does not make it one.
+        if (!object->linked || !object->lastLinkSucceeded) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+    }
+    const GLuint outgoing = impl_->state->extActiveProgram();
+    impl_->state->setExtActiveProgram(program);
+    if (outgoing != 0 && outgoing != program) {
+        impl_->finalizeDeletedProgramIfUnused(outgoing);
+    }
+    return true;
+}
+
+// The current program of each stage the extension names, its New State:
+// VERTEX_SHADER, GEOMETRY_SHADER_ARB and FRAGMENT_SHADER as Get values.
+bool GLContext::queryExtSeparateShaderObjectState(GLenum pname, GLuint& value) const {
+    if ((pname != GL_VERTEX_SHADER && pname != GL_GEOMETRY_SHADER &&
+         pname != GL_FRAGMENT_SHADER) ||
+        !extSeparateShaderObjectsAvailable()) {
+        return false;
+    }
+    value = impl_->state->extStageProgram(pname);
     return true;
 }
 

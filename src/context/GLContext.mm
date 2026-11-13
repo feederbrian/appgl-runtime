@@ -12698,7 +12698,8 @@ struct GLContext::Impl {
         if (object == nullptr || !object->deleteRequested) {
             return;
         }
-        if (state != nullptr && state->currentProgram() == program) {
+        if (state != nullptr && (state->currentProgram() == program ||
+                                 state->extBindingsReferenceProgram(program))) {
             return;
         }
         if (programPipelineReferencesProgram(program)) {

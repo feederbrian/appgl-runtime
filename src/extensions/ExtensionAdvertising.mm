@@ -816,6 +816,13 @@ bool subgroupOperationsInEveryStage() {
     return enabled;
 }
 
+bool extSeparateShaderObjectsRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ext-separate-shader-objects", {},
+        {"APPGL_ADVERTISE_EXT_SEPARATE_SHADER_OBJECTS"}, false);
+    return enabled;
+}
+
 bool subgroupPartitionedRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-shader-subgroup-partitioned", {},

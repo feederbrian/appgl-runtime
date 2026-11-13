@@ -55,6 +55,18 @@ inline constexpr int kSubgroupSize = 32;
 // functions.
 bool subgroupOperationsInEveryStage();
 
+// GL_EXT_separate_shader_objects: UseShaderProgramEXT, ActiveProgramEXT and
+// CreateShaderProgramEXT, the program current for each of the vertex,
+// geometry and fragment stages beside the program UseProgram makes current,
+// the active program the Uniform commands update (ACTIVE_PROGRAM_EXT, which
+// is CURRENT_PROGRAM), the queries of the three stages and the name in the
+// extension string, in a context of the compatibility profile. False unless
+// APPGL_ADVERTISE_EXT_SEPARATE_SHADER_OBJECTS=1: while it is false
+// appglGetProcAddress resolves the commands to null, each command returns at
+// once if called through its exported symbol, VERTEX_SHADER, GEOMETRY_SHADER
+// and FRAGMENT_SHADER are not state queries and the name is not advertised.
+bool extSeparateShaderObjectsRequested();
+
 // GL_NV_shader_subgroup_partitioned: subgroupPartitionNV and the partitioned
 // reductions and scans, in every stage GL_KHR_shader_subgroup lists. The
 // translated fragment and compute stages walk the executing invocations of

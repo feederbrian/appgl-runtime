@@ -6459,6 +6459,32 @@ extern "C" void APIENTRY glMultiDrawMeshTasksIndirectCountEXT(GLintptr indirect,
     appgl::unimplementedReturn<void>(appgl::FunctionId::glMultiDrawMeshTasksIndirectCountEXT, "glMultiDrawMeshTasksIndirectCountEXT");
 }
 
+extern "C" void APIENTRY glUseShaderProgramEXT(GLenum type, GLuint program) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glUseShaderProgramEXT, "glUseShaderProgramEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glUseShaderProgramEXT) {
+        fn(type, program);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glUseShaderProgramEXT, "glUseShaderProgramEXT");
+}
+
+extern "C" void APIENTRY glActiveProgramEXT(GLuint program) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glActiveProgramEXT, "glActiveProgramEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glActiveProgramEXT) {
+        fn(program);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glActiveProgramEXT, "glActiveProgramEXT");
+}
+
+extern "C" GLuint APIENTRY glCreateShaderProgramEXT(GLenum type, const GLchar *string) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glCreateShaderProgramEXT, "glCreateShaderProgramEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glCreateShaderProgramEXT) {
+        return fn(type, string);
+    }
+    return appgl::unimplementedReturn<GLuint>(appgl::FunctionId::glCreateShaderProgramEXT, "glCreateShaderProgramEXT");
+}
+
 extern "C" GLuint64 APIENTRY glGetTextureHandleARB(GLuint texture) {
     appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureHandleARB, "glGetTextureHandleARB");
     if (auto fn = appgl::Runtime::shared().dispatch().glGetTextureHandleARB) {

@@ -368,6 +368,11 @@ public:
     bool getProgramBinary(GLuint program, GLsizei bufSize, GLsizei* length, GLenum* binaryFormat, void* binary);
     bool programBinary(GLuint program, GLenum binaryFormat, const void* binary, GLsizei length);
     bool useProgram(GLuint program);
+    // GL_EXT_separate_shader_objects (GLContextShaderProgramQuery.inc.mm).
+    bool extSeparateShaderObjectsAvailable() const;
+    bool useShaderProgramEXT(GLenum type, GLuint program);
+    bool activeProgramEXT(GLuint program);
+    bool queryExtSeparateShaderObjectState(GLenum pname, GLuint& value) const;
     bool validateProgram(GLuint program);
     bool getProgramiv(GLuint program, GLenum pname, GLint* params);
     bool getProgramInfoLog(GLuint program, GLsizei bufSize, GLsizei* length, GLchar* infoLog);

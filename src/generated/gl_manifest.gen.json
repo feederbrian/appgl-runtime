@@ -6506,6 +6506,33 @@
       "notes": ""
     },
     {
+      "name": "glUseShaderProgramEXT",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_EXT_separate_shader_objects",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glActiveProgramEXT",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_EXT_separate_shader_objects",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glCreateShaderProgramEXT",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_EXT_separate_shader_objects",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
       "name": "glGetTextureHandleARB",
       "subsystem": "direct state access",
       "introducedVersion": "GL_ARB_bindless_texture",

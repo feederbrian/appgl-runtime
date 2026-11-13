@@ -393,6 +393,35 @@ public:
     void setCurrentProgramPipeline(GLuint pipeline);
     GLuint currentProgramPipeline() const;
 
+    // GL_EXT_separate_shader_objects, its Required State: the current
+    // vertex, geometry and fragment shader programs and the active program
+    // the Uniform commands update. UseProgram(p) is UseShaderProgramEXT of
+    // each stage and ActiveProgramEXT with p, so the GL command UseProgram
+    // sets all four (setExtProgramsFromUseProgram); each command of the
+    // extension sets one and leaves the program UseProgram made current as
+    // it was. Until one of them runs the four hold that program, and the
+    // accessors below answer what currentProgram() answers.
+    void setExtProgramsFromUseProgram(GLuint program);
+    void setExtStageProgram(GLenum stage, GLuint program);
+    void setExtActiveProgram(GLuint program);
+    GLuint extStageProgram(GLenum stage) const;
+    GLuint extActiveProgram() const;
+    bool extStageBindingsSet() const;
+    // A program is bound to a stage or active through the extension's
+    // commands: a bound program pipeline object then supplies neither a
+    // stage nor the uniform target (ARB_separate_shader_objects,
+    // Dependencies on EXT_separate_shader_objects).
+    bool extProgramsEstablished() const;
+    // The program is bound to a stage or active through those commands, so
+    // it is part of the current rendering state.
+    bool extBindingsReferenceProgram(GLuint program) const;
+    // CURRENT_PROGRAM, which ACTIVE_PROGRAM_EXT aliases: the program the
+    // last of UseProgram and ActiveProgramEXT named.
+    GLuint currentProgramQueryValue() const;
+    // The program the Uniform commands update: the active program once the
+    // extension's commands have run, else the current program.
+    GLuint uniformCommandProgram() const;
+
     // GL 4.5 ClipControl state.
     void setClipOrigin(GLenum origin);
     GLenum clipOrigin() const;
@@ -496,6 +525,11 @@ private:
     GLenum readBuffer_ = GL_BACK;
     GLuint currentProgram_ = 0;
     GLuint currentProgramPipeline_ = 0;
+    GLuint extVertexProgram_ = 0;
+    GLuint extGeometryProgram_ = 0;
+    GLuint extFragmentProgram_ = 0;
+    GLuint extActiveProgram_ = 0;
+    bool extStageBindingsSet_ = false;
     GLenum provokingVertexMode_ = GL_LAST_VERTEX_CONVENTION;
     GLuint currentVertexArray_ = 0;
     GLuint drawFramebuffer_ = 0;

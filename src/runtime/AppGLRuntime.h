@@ -640,6 +640,10 @@ void APIENTRY glDrawMeshTasksEXT(GLuint num_groups_x, GLuint num_groups_y, GLuin
 void APIENTRY glDrawMeshTasksIndirectEXT(GLintptr indirect);
 void APIENTRY glMultiDrawMeshTasksIndirectEXT(GLintptr indirect, GLsizei drawcount, GLsizei stride);
 void APIENTRY glMultiDrawMeshTasksIndirectCountEXT(GLintptr indirect, GLintptr drawcount, GLsizei maxdrawcount, GLsizei stride);
+// GL_EXT_separate_shader_objects (3 functions)
+void APIENTRY glUseShaderProgramEXT(GLenum type, GLuint program);
+void APIENTRY glActiveProgramEXT(GLuint program);
+GLuint APIENTRY glCreateShaderProgramEXT(GLenum type, const GLchar* string);
 // GL_ARB_bindless_texture (16 functions)
 GLuint64 APIENTRY glGetTextureHandleARB(GLuint texture);
 GLuint64 APIENTRY glGetTextureSamplerHandleARB(GLuint texture, GLuint sampler);

@@ -792,6 +792,15 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
             return true;
         }
     }
+    {
+        // GL_EXT_separate_shader_objects: the current program of a stage.
+        GLuint extStageProgram = 0;
+        if (data != nullptr &&
+            queryExtSeparateShaderObjectState(pname, extStageProgram)) {
+            data[0] = extStageProgram != 0 ? GL_TRUE : GL_FALSE;
+            return true;
+        }
+    }
     if (isRemovedByForwardCompatibility(pname)) {
         pushError(GL_INVALID_ENUM);
         return false;
@@ -1019,6 +1028,15 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
             for (int i = 0; i < assemblyCount; ++i) {
                 data[i] = static_cast<GLint>(std::lround(assemblyValues[i]));
             }
+            return true;
+        }
+    }
+    {
+        // GL_EXT_separate_shader_objects: the current program of a stage.
+        GLuint extStageProgram = 0;
+        if (data != nullptr &&
+            queryExtSeparateShaderObjectState(pname, extStageProgram)) {
+            data[0] = static_cast<GLint>(extStageProgram);
             return true;
         }
     }
@@ -1658,6 +1676,15 @@ bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
             return true;
         }
     }
+    {
+        // GL_EXT_separate_shader_objects: the current program of a stage.
+        GLuint extStageProgram = 0;
+        if (data != nullptr &&
+            queryExtSeparateShaderObjectState(pname, extStageProgram)) {
+            data[0] = static_cast<GLint64>(extStageProgram);
+            return true;
+        }
+    }
     if (isRemovedByForwardCompatibility(pname)) {
         pushError(GL_INVALID_ENUM);
         return false;
@@ -2120,6 +2147,15 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
             return true;
         }
     }
+    {
+        // GL_EXT_separate_shader_objects: the current program of a stage.
+        GLuint extStageProgram = 0;
+        if (data != nullptr &&
+            queryExtSeparateShaderObjectState(pname, extStageProgram)) {
+            data[0] = static_cast<GLfloat>(extStageProgram);
+            return true;
+        }
+    }
     if (isRemovedByForwardCompatibility(pname)) {
         pushError(GL_INVALID_ENUM);
         return false;
@@ -2337,6 +2373,15 @@ bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
             for (int i = 0; i < assemblyCount; ++i) {
                 data[i] = assemblyValues[i];
             }
+            return true;
+        }
+    }
+    {
+        // GL_EXT_separate_shader_objects: the current program of a stage.
+        GLuint extStageProgram = 0;
+        if (data != nullptr &&
+            queryExtSeparateShaderObjectState(pname, extStageProgram)) {
+            data[0] = static_cast<GLdouble>(extStageProgram);
             return true;
         }
     }

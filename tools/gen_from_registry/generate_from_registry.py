@@ -1079,6 +1079,31 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_EXT_mesh_shader",
         ("appgl::extensions", "meshShaderStagesRequested"),
     ),
+    # GL_EXT_separate_shader_objects (its New Procedures and Functions): the
+    # program one stage uses, the program the Uniform commands update and a
+    # program made from one shader string, behind the extension's own launch
+    # flag (src/extensions/ExtensionAdvertising.h).
+    (
+        "glUseShaderProgramEXT",
+        "void",
+        "GLenum type, GLuint program",
+        "GL_EXT_separate_shader_objects",
+        ("appgl::extensions", "extSeparateShaderObjectsRequested"),
+    ),
+    (
+        "glActiveProgramEXT",
+        "void",
+        "GLuint program",
+        "GL_EXT_separate_shader_objects",
+        ("appgl::extensions", "extSeparateShaderObjectsRequested"),
+    ),
+    (
+        "glCreateShaderProgramEXT",
+        "GLuint",
+        "GLenum type, const GLchar *string",
+        "GL_EXT_separate_shader_objects",
+        ("appgl::extensions", "extSeparateShaderObjectsRequested"),
+    ),
     # GL_ARB_bindless_texture: texture and image handles, their residency, the
     # handle uniform commands and the 64-bit vertex attribute commands it takes
     # from NV_vertex_attrib_integer_64bit, behind the extension's own launch

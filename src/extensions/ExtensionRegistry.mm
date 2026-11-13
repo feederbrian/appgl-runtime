@@ -343,6 +343,14 @@ void seedBaseExtensions(RegistryState& state) {
         // extension describes fixed-function array state, so it is offered
         // only where that state exists.
         state.activeExtensions.push_back("GL_APPLE_vertex_array_object");
+        // GL_EXT_separate_shader_objects: a program for each of the vertex,
+        // geometry and fragment stages, the fixed-function stage taking a
+        // stage that has none. The extension is written against the
+        // fixed-function stages, so it is offered in the compatibility
+        // profile only, while its own flag is on.
+        if (extSeparateShaderObjectsRequested()) {
+            state.activeExtensions.push_back("GL_EXT_separate_shader_objects");
+        }
         // The assembly program languages and their option profiles: program
         // objects and the fixed-function stages they replace exist only in
         // the compatibility profile. Each name follows its own flag.

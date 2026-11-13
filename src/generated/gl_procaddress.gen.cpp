@@ -1284,6 +1284,10 @@ bool bindlessTextureRequested();
 }  // namespace appgl::extensions
 
 namespace appgl::extensions {
+bool extSeparateShaderObjectsRequested();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
 bool meshShaderStagesRequested();
 }  // namespace appgl::extensions
 
@@ -3229,7 +3233,9 @@ struct SwitchedProcEntry {
 };
 
 const SwitchedProcEntry kSwitchedProcTable[] = {
+    {"glActiveProgramEXT", reinterpret_cast<AppGLProc>(&::glActiveProgramEXT), &appgl::extensions::extSeparateShaderObjectsRequested},
     {"glBindProgramARB", reinterpret_cast<AppGLProc>(&::glBindProgramARB), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glCreateShaderProgramEXT", reinterpret_cast<AppGLProc>(&::glCreateShaderProgramEXT), &appgl::extensions::extSeparateShaderObjectsRequested},
     {"glDeleteProgramsARB", reinterpret_cast<AppGLProc>(&::glDeleteProgramsARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glDrawMeshTasksEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},
@@ -3266,6 +3272,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glProgramUniformHandleui64vARB", reinterpret_cast<AppGLProc>(&::glProgramUniformHandleui64vARB), &appgl::extensions::bindlessTextureRequested},
     {"glUniformHandleui64ARB", reinterpret_cast<AppGLProc>(&::glUniformHandleui64ARB), &appgl::extensions::bindlessTextureRequested},
     {"glUniformHandleui64vARB", reinterpret_cast<AppGLProc>(&::glUniformHandleui64vARB), &appgl::extensions::bindlessTextureRequested},
+    {"glUseShaderProgramEXT", reinterpret_cast<AppGLProc>(&::glUseShaderProgramEXT), &appgl::extensions::extSeparateShaderObjectsRequested},
     {"glVertexAttribL1ui64ARB", reinterpret_cast<AppGLProc>(&::glVertexAttribL1ui64ARB), &appgl::extensions::bindlessTextureRequested},
     {"glVertexAttribL1ui64vARB", reinterpret_cast<AppGLProc>(&::glVertexAttribL1ui64vARB), &appgl::extensions::bindlessTextureRequested},
 };

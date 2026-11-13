@@ -13569,6 +13569,65 @@ void APIENTRY glMultiDrawMeshTasksIndirectCountEXT(GLintptr indirect, GLintptr d
                      "MultiDrawMeshTasksIndirectCountEXT reads its draw count on the CPU.");
 }
 
+// GL_EXT_separate_shader_objects (GLContext, GLContextShaderProgramQuery.inc.mm),
+// resolved by appglGetProcAddress only while
+// extensions::extSeparateShaderObjectsRequested() is true.
+void APIENTRY glUseShaderProgramEXT(GLenum type, GLuint program) {
+    auto* ctx = requireCurrentContext("glUseShaderProgramEXT");
+    if (!ctx) return;
+    if (ctx->useShaderProgramEXT(type, program)) {
+        markProgramFunction(FunctionId::glUseShaderProgramEXT,
+                            "UseShaderProgramEXT sets the program of one stage.");
+    }
+}
+void APIENTRY glActiveProgramEXT(GLuint program) {
+    auto* ctx = requireCurrentContext("glActiveProgramEXT");
+    if (!ctx) return;
+    if (ctx->activeProgramEXT(program)) {
+        markProgramFunction(FunctionId::glActiveProgramEXT,
+                            "ActiveProgramEXT sets the program the Uniform commands update.");
+    }
+}
+// The command sequence of the extension's section 2.20.2: create the shader,
+// load the string, compile, create the program, attach, link and detach the
+// shader when it compiled, append the shader's info log to the program's,
+// delete the shader and return the program (zero only when the shader
+// cannot be created). The extension does not make the program separable.
+// The command is executed at once, not compiled into a display list.
+GLuint APIENTRY glCreateShaderProgramEXT(GLenum type, const GLchar* string) {
+    auto* ctx = requireCurrentContext("glCreateShaderProgramEXT");
+    if (!ctx || !ctx->extSeparateShaderObjectsAvailable()) return 0;
+    const GLuint shader = ctx->createShader(type);
+    if (shader == 0) {
+        // createShader generated the error for the type.
+        return 0;
+    }
+    const GLchar* const strings[1] = {string};
+    ctx->shaderSource(shader, 1, strings, nullptr);
+    ctx->compileShader(shader);
+    GLint compiled = 0;
+    ctx->getShaderiv(shader, GL_COMPILE_STATUS, &compiled);
+    const GLuint program = ctx->createProgram();
+    if (compiled) {
+        ctx->attachShader(program, shader);
+        ctx->linkProgram(program);
+        ctx->detachShader(program, shader);
+    }
+    const GLShaderObject* shaderObject = ctx->objects().shaders().get(shader);
+    GLProgramObject* programObject = ctx->objects().programs().get(program);
+    if (shaderObject != nullptr && programObject != nullptr &&
+        !shaderObject->compileLog.empty()) {
+        if (!programObject->linkLog.empty() && programObject->linkLog.back() != '\n') {
+            programObject->linkLog += '\n';
+        }
+        programObject->linkLog += shaderObject->compileLog;
+    }
+    ctx->deleteShader(shader);
+    markProgramFunction(FunctionId::glCreateShaderProgramEXT,
+                        "CreateShaderProgramEXT creates, compiles and links one shader.");
+    return program;
+}
+
 // GL_ARB_vertex_program and GL_ARB_fragment_program: the program object
 // commands (GLContext, GLContextAssemblyPrograms.inc.mm). The double forms
 // narrow to the single-precision parameters the program objects keep.

@@ -1635,7 +1635,7 @@ bool GLStateTracker::queryBoolean(GLenum pname, GLboolean* out) const {
         renderbuffer_,
         drawBuffers_,
         readBuffer_,
-        currentProgram_,
+        currentProgramQueryValue(),
         currentVertexArray_,
         drawFramebuffer_,
         readFramebuffer_
@@ -1719,7 +1719,7 @@ bool GLStateTracker::queryInteger(GLenum pname, GLint* out) const {
         renderbuffer_,
         drawBuffers_,
         readBuffer_,
-        currentProgram_,
+        currentProgramQueryValue(),
         currentVertexArray_,
         drawFramebuffer_,
         readFramebuffer_
@@ -1796,7 +1796,7 @@ bool GLStateTracker::queryInteger64(GLenum pname, GLint64* out) const {
         renderbuffer_,
         drawBuffers_,
         readBuffer_,
-        currentProgram_,
+        currentProgramQueryValue(),
         currentVertexArray_,
         drawFramebuffer_,
         readFramebuffer_
@@ -1876,7 +1876,7 @@ bool GLStateTracker::queryFloat(GLenum pname, GLfloat* out) const {
         renderbuffer_,
         drawBuffers_,
         readBuffer_,
-        currentProgram_,
+        currentProgramQueryValue(),
         currentVertexArray_,
         drawFramebuffer_,
         readFramebuffer_
@@ -1953,7 +1953,7 @@ bool GLStateTracker::queryDouble(GLenum pname, GLdouble* out) const {
         renderbuffer_,
         drawBuffers_,
         readBuffer_,
-        currentProgram_,
+        currentProgramQueryValue(),
         currentVertexArray_,
         drawFramebuffer_,
         readFramebuffer_
@@ -2358,6 +2358,80 @@ void GLStateTracker::setCurrentProgramPipeline(GLuint pipeline) {
 
 GLuint GLStateTracker::currentProgramPipeline() const {
     return currentProgramPipeline_;
+}
+
+void GLStateTracker::setExtProgramsFromUseProgram(GLuint program) {
+    // useProgram has marked the program state dirty; the four bindings are
+    // read in its place only while the extension's commands have set them.
+    const bool wereSet = extStageBindingsSet_;
+    extVertexProgram_ = program;
+    extGeometryProgram_ = program;
+    extFragmentProgram_ = program;
+    extActiveProgram_ = program;
+    extStageBindingsSet_ = false;
+    if (wereSet) {
+        markDirty(DirtyBit::Program);
+    }
+}
+
+void GLStateTracker::setExtStageProgram(GLenum stage, GLuint program) {
+    GLuint* binding = stage == GL_VERTEX_SHADER ? &extVertexProgram_
+        : stage == GL_GEOMETRY_SHADER ? &extGeometryProgram_
+        : stage == GL_FRAGMENT_SHADER ? &extFragmentProgram_
+        : nullptr;
+    if (binding == nullptr) {
+        return;
+    }
+    *binding = program;
+    extStageBindingsSet_ = true;
+    markDirty(DirtyBit::Program);
+}
+
+void GLStateTracker::setExtActiveProgram(GLuint program) {
+    extActiveProgram_ = program;
+    extStageBindingsSet_ = true;
+    markDirty(DirtyBit::Program);
+}
+
+GLuint GLStateTracker::extStageProgram(GLenum stage) const {
+    switch (stage) {
+        case GL_VERTEX_SHADER:
+            return extVertexProgram_;
+        case GL_GEOMETRY_SHADER:
+            return extGeometryProgram_;
+        case GL_FRAGMENT_SHADER:
+            return extFragmentProgram_;
+        default:
+            return 0;
+    }
+}
+
+GLuint GLStateTracker::extActiveProgram() const {
+    return extActiveProgram_;
+}
+
+bool GLStateTracker::extStageBindingsSet() const {
+    return extStageBindingsSet_;
+}
+
+bool GLStateTracker::extProgramsEstablished() const {
+    return extStageBindingsSet_ &&
+        (extVertexProgram_ != 0 || extGeometryProgram_ != 0 ||
+         extFragmentProgram_ != 0 || extActiveProgram_ != 0);
+}
+
+bool GLStateTracker::extBindingsReferenceProgram(GLuint program) const {
+    return extStageBindingsSet_ && program != 0 &&
+        (extVertexProgram_ == program || extGeometryProgram_ == program ||
+         extFragmentProgram_ == program || extActiveProgram_ == program);
+}
+
+GLuint GLStateTracker::currentProgramQueryValue() const {
+    return extStageBindingsSet_ ? extActiveProgram_ : currentProgram_;
+}
+
+GLuint GLStateTracker::uniformCommandProgram() const {
+    return extStageBindingsSet_ ? extActiveProgram_ : currentProgram_;
 }
 
 void GLStateTracker::markDirty(DirtyBit bit) {

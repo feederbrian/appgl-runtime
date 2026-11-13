@@ -148,6 +148,7 @@ bool GLContext::deleteProgram(GLuint program) {
     // different program takes over in `useProgram`, that call finishes
     // the deletion for any delete-requested predecessor.
     if (impl_->state->currentProgram() == program ||
+        impl_->state->extBindingsReferenceProgram(program) ||
         impl_->programPipelineReferencesProgram(program)) {
         // Live — defer actual erase until a different program becomes
         // current and until all program pipeline references are gone.
@@ -334,8 +335,8 @@ bool GLContext::setUniformScalarVector(GLint location, UniformElementType elemen
     // current program but a pipeline is bound, target the pipeline's
     // active-shader-program (set by glActiveShaderProgram). CTS
     // `sepshaderobjs.ProgUniformAPI` exercises this fallback.
-    GLuint targetProgram = impl_->state->currentProgram();
-    if (targetProgram == 0) {
+    GLuint targetProgram = impl_->state->uniformCommandProgram();
+    if (targetProgram == 0 && !impl_->state->extProgramsEstablished()) {
         const GLuint pipelineName = impl_->state->currentProgramPipeline();
         if (pipelineName != 0) {
             GLProgramPipelineObject* ppo = impl_->objects->programPipelines().get(pipelineName);
@@ -459,8 +460,8 @@ bool GLContext::setUniformMatrix(GLint location, GLint rows, GLint cols, GLsizei
         return false;
     }
     // §7.3 active-shader-program fallback — same as setUniformScalarVector.
-    GLuint currentProgram = impl_->state->currentProgram();
-    if (currentProgram == 0) {
+    GLuint currentProgram = impl_->state->uniformCommandProgram();
+    if (currentProgram == 0 && !impl_->state->extProgramsEstablished()) {
         const GLuint pipelineName = impl_->state->currentProgramPipeline();
         if (pipelineName != 0) {
             GLProgramPipelineObject* ppo = impl_->objects->programPipelines().get(pipelineName);
@@ -700,8 +701,8 @@ bool GLContext::setUniformDouble(GLint location, GLint vectorSize, GLsizei count
         return false;
     }
     // §7.3 active-shader-program fallback.
-    GLuint currentProgram = impl_->state->currentProgram();
-    if (currentProgram == 0) {
+    GLuint currentProgram = impl_->state->uniformCommandProgram();
+    if (currentProgram == 0 && !impl_->state->extProgramsEstablished()) {
         const GLuint pipelineName = impl_->state->currentProgramPipeline();
         if (pipelineName != 0) {
             GLProgramPipelineObject* ppo = impl_->objects->programPipelines().get(pipelineName);
@@ -753,8 +754,8 @@ bool GLContext::setUniformInt64(GLint location, bool isSigned, GLint vectorSize,
         pushError(GL_INVALID_VALUE);
         return false;
     }
-    GLuint currentProgram = impl_->state->currentProgram();
-    if (currentProgram == 0) {
+    GLuint currentProgram = impl_->state->uniformCommandProgram();
+    if (currentProgram == 0 && !impl_->state->extProgramsEstablished()) {
         const GLuint pipelineName = impl_->state->currentProgramPipeline();
         if (pipelineName != 0) {
             GLProgramPipelineObject* ppo = impl_->objects->programPipelines().get(pipelineName);
@@ -801,8 +802,8 @@ bool GLContext::setUniformDoubleMatrix(GLint location, GLint rows, GLint cols, G
         return false;
     }
     // §7.3 active-shader-program fallback.
-    GLuint currentProgram = impl_->state->currentProgram();
-    if (currentProgram == 0) {
+    GLuint currentProgram = impl_->state->uniformCommandProgram();
+    if (currentProgram == 0 && !impl_->state->extProgramsEstablished()) {
         const GLuint pipelineName = impl_->state->currentProgramPipeline();
         if (pipelineName != 0) {
             GLProgramPipelineObject* ppo = impl_->objects->programPipelines().get(pipelineName);

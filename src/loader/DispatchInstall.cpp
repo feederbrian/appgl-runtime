@@ -1124,6 +1124,17 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
         coverage.markImplemented(id, "GL_EXT_mesh_shader drawing command.");
     }
 
+    // GL_EXT_separate_shader_objects. appglGetProcAddress resolves these only
+    // while the extension is requested at launch
+    // (extensions::extSeparateShaderObjectsRequested).
+    dispatch.glUseShaderProgramEXT = &impl::glUseShaderProgramEXT;
+    dispatch.glActiveProgramEXT = &impl::glActiveProgramEXT;
+    dispatch.glCreateShaderProgramEXT = &impl::glCreateShaderProgramEXT;
+    for (auto id : {FunctionId::glUseShaderProgramEXT, FunctionId::glActiveProgramEXT,
+                    FunctionId::glCreateShaderProgramEXT}) {
+        coverage.markImplemented(id, "GL_EXT_separate_shader_objects command.");
+    }
+
     // GL_ARB_vertex_program / GL_ARB_fragment_program program objects.
     // appglGetProcAddress resolves them while either extension is requested
     // (extensions::assemblyProgramCommandsRequested).
