@@ -699,6 +699,10 @@ static int fogQueryComponents(GLenum pname) {
         case GL_FOG_START:
         case GL_FOG_END:
         case GL_FOG_MODE:
+        // GL 4.6 compatibility table 23.11 and table 23.8: the fog source and
+        // the current fog coordinate.
+        case GL_FOG_COORD_SRC:
+        case GL_CURRENT_FOG_COORD:
             return 1;
         // The point parameters are float state of the same kind: gettable by
         // every Get* width and rounded to nearest for the integer ones, so
@@ -720,7 +724,7 @@ static Destination fogFloatToInteger(GLenum pname, GLfloat value) {
         const double clamped = std::clamp(static_cast<double>(value), -1.0, 1.0);
         return static_cast<Destination>(std::llround(clamped * 2147483647.0));
     }
-    if (pname == GL_FOG_MODE) {
+    if (pname == GL_FOG_MODE || pname == GL_FOG_COORD_SRC) {
         return static_cast<Destination>(value);  // an enum carried through a float
     }
     return static_cast<Destination>(std::floor(static_cast<double>(value) + 0.5));
@@ -2248,6 +2252,14 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
     }
     if (pname == GL_FOG_MODE) {
         *data = static_cast<GLfloat>(impl_->fog.mode);
+        return true;
+    }
+    if (pname == GL_FOG_COORD_SRC) {
+        *data = static_cast<GLfloat>(impl_->fog.coordSource);
+        return true;
+    }
+    if (pname == GL_CURRENT_FOG_COORD) {
+        *data = impl_->fixedFunctionCurrentFogCoord;
         return true;
     }
     /* The point parameters set by glPointParameter*. They were stored and fed

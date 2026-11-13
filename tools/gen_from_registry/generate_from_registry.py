@@ -1828,6 +1828,14 @@ MANUAL_FIXED_FUNCTION_OVERRIDES = {
     "glColor4uiv",
     "glColor4us",
     "glColor4usv",
+    # The FogCoord commands set the current fog coordinate (GL 4.6
+    # compatibility section 10.2.2), between Begin and End and in display
+    # lists as the other current values; the definitions live in
+    # src/runtime/AppGLImmediateMode.cpp.
+    "glFogCoordd",
+    "glFogCoorddv",
+    "glFogCoordf",
+    "glFogCoordfv",
     "glTexCoord1f",
     "glTexCoord1fv",
     "glTexCoord2f",

@@ -125,6 +125,14 @@ bool assemblyProgramCommandsRequested();
 // does not have.
 bool bindlessTextureRequested();
 
+// GL_EXT_fog_coord: the fog coordinate of the compatibility profile (GL 4.6
+// compatibility sections 10.2.2 and 16.4) under the extension's name, in a
+// context of the compatibility profile. True unless
+// APPGL_ADVERTISE_EXT_FOG_COORD=0; while it is false the name is not
+// advertised and its shading-language macro is undefined. The commands and
+// tokens are the compatibility profile's own and stay as they are.
+bool extFogCoordRequested();
+
 // Resolve the launch-time advertising controls once per process. The snapshot
 // is also the audit surface used by the focused probe and conformance preflight.
 const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot();

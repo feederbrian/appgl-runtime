@@ -1576,6 +1576,17 @@ void GLContext::setFogFloatVector(GLenum pname, const GLfloat* params) {
             impl_->fog.color[2] = params[2];
             impl_->fog.color[3] = params[3];
             return;
+        case GL_FOG_COORD_SRC: {
+            // Section 16.4: FRAGMENT_DEPTH or FOG_COORD; any other value
+            // is INVALID_ENUM.
+            const GLenum source = static_cast<GLenum>(params[0]);
+            if (source != GL_FRAGMENT_DEPTH && source != GL_FOG_COORD) {
+                pushError(GL_INVALID_ENUM, "glFog", "fog coordinate source is invalid");
+                return;
+            }
+            impl_->fog.coordSource = source;
+            return;
+        }
         default:
             pushError(GL_INVALID_ENUM, "glFog", "pname is invalid");
             return;
@@ -6983,6 +6994,20 @@ void GLContext::immediateEdgeFlag(bool flag) {
     impl_->immediate.currentEdgeFlag = flag;
 }
 
+void GLContext::immediateFogCoord(float coord) {
+    // Valid inside and outside Begin / End (GL 4.6 compatibility section
+    // 10.2.2). Section 21.4: FogCoord is placed in the display list under
+    // construction; in GL_COMPILE mode the current fog coordinate does not
+    // change until the list is called.
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying &&
+        recordDisplayListCallback([coord](GLContext& replayContext) {
+            replayContext.immediateFogCoord(coord);
+        })) {
+        return;
+    }
+    impl_->fixedFunctionCurrentFogCoord = coord;
+}
+
 void GLContext::immediateColor(float r, float g, float b, float a) {
     // Per GL 1.x spec, glColor* is valid outside begin/end and simply
     // updates the current color register; it's read by the next glVertex*
@@ -8398,7 +8423,14 @@ void GLContext::endImmediate() {
                     v.color[c] = std::clamp(v.color[c], 0.0f, 1.0f);
                 }
             }
-            const float z = std::fabs(v.position[2]);
+            // Section 16.4: c is the fog coordinate the vertex took when
+            // it was specified (section 10.2.2) when the fog source is
+            // FOG_COORD, else the vertex's distance from the eye.
+            const float z = impl_->fog.coordSource == GL_FOG_COORD
+                ? (normalSnapshot != nullptr
+                       ? (*normalSnapshot)[3]
+                       : impl_->fixedFunctionCurrentFogCoord)
+                : impl_->fixedFunctionFogEyeDistance(v.position);
             float factor = 1.0f;
             switch (impl_->fog.mode) {
                 case GL_LINEAR:
@@ -13284,7 +13316,14 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                         v.color[c] = std::clamp(v.color[c], 0.0f, 1.0f);
                     }
                 }
-                const float z = std::fabs(v.position[2]);
+                // Section 16.4: c is the fog coordinate when the fog source
+                // is FOG_COORD, else the vertex's distance from the eye.
+                // The array route takes the current fog coordinate for every
+                // vertex; the elements of an enabled fog coordinate array
+                // (section 10.7.4) are not read here.
+                const float z = impl_->fog.coordSource == GL_FOG_COORD
+                    ? impl_->fixedFunctionCurrentFogCoord
+                    : impl_->fixedFunctionFogEyeDistance(v.position);
                 float factor = 1.0f;
                 switch (impl_->fog.mode) {
                     case GL_LINEAR:
@@ -14073,9 +14112,11 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         const Impl::ImmediateModeVertex& colorVertex =
             !fillVertices.empty() ? fillVertices[0] : source[0];
         // Lighting gives each vertex its own colour (section 12.2.1.1),
-        // as a colour array does: this mirror paints one colour, so it
-        // paints a lit draw only when every vertex has the same.
-        if (colorArrayUsable || clientArrayLit) {
+        // as a colour array does, and fog blends each vertex by its own
+        // distance (section 16.4): this mirror paints one colour, so it
+        // paints a lit or fogged draw only when every vertex has the same.
+        if (colorArrayUsable || clientArrayLit ||
+            impl_->state->isEnabled(GL_FOG)) {
             const auto sameColor = [&](const Impl::ImmediateModeVertex& v) {
                 for (int c = 0; c < 4; ++c) {
                     if (std::fabs(v.color[c] - colorVertex.color[c]) > 1.0e-6f) {

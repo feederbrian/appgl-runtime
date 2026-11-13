@@ -333,6 +333,18 @@
 #ifndef GL_FOG_COLOR
 #define GL_FOG_COLOR 0x0B66
 #endif
+#ifndef GL_FOG_COORD_SRC
+#define GL_FOG_COORD_SRC 0x8450
+#endif
+#ifndef GL_FOG_COORD
+#define GL_FOG_COORD 0x8451
+#endif
+#ifndef GL_FRAGMENT_DEPTH
+#define GL_FRAGMENT_DEPTH 0x8452
+#endif
+#ifndef GL_CURRENT_FOG_COORD
+#define GL_CURRENT_FOG_COORD 0x8453
+#endif
 #ifndef GL_EXP
 #define GL_EXP 0x0800
 #endif
@@ -42084,6 +42096,9 @@ fragment float4 appgl_bptc_readback_fs(
     static constexpr std::size_t kCompatRasterTextureUnits = 8;
     std::array<std::array<GLfloat, 4>, kCompatRasterTextureUnits> fixedFunctionRasterTexcoords{};
     GLfloat fixedFunctionCurrentSecondaryColor[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    // The current fog coordinate (GL 4.6 compatibility section 10.2.2;
+    // initially 0).
+    GLfloat fixedFunctionCurrentFogCoord = 0.0f;
     std::array<std::array<GLfloat, 4>, kCompatRasterTextureUnits> fixedFunctionCurrentTexcoords{};
     GLenum fixedFunctionLogicOp = GL_COPY;
     GLint fixedFunctionLineStippleFactor = 1;
@@ -42667,7 +42682,10 @@ fragment float4 appgl_bptc_readback_fs(
         };
         bool captureGenericAttribSnapshots = false;
         std::vector<GenericAttribSnapshot> genericAttribSnapshots;
-        using NormalSnapshot = std::array<float, 3>;
+        // The normal current when each vertex was specified, and in element
+        // 3 the fog coordinate current then (GL 4.6 compatibility section
+        // 10.2.2): the two ride every expansion of the primitive together.
+        using NormalSnapshot = std::array<float, 4>;
         std::vector<NormalSnapshot> normalSnapshots;
         // GL 2.1 §2.6.2: the edge flag is CURRENT state, not per-primitive
         // — `gl-1.0-edgeflag-const` sets it once OUTSIDE glBegin/glEnd and
@@ -42704,10 +42722,10 @@ fragment float4 appgl_bptc_readback_fs(
         conventional[ImmediateModeCapture::kConventionalNormalRow] = {
             lighting.currentNormal[0], lighting.currentNormal[1],
             lighting.currentNormal[2], 1.0f};
-        // The FogCoord commands keep no current value: the fog coordinate
-        // is its initial value, 0 (table 23.3).
+        // The current fog coordinate (section 10.2.2; table 23.3: initially
+        // 0).
         conventional[ImmediateModeCapture::kConventionalFogCoordRow] = {
-            0.0f, 0.0f, 0.0f, 1.0f};
+            fixedFunctionCurrentFogCoord, 0.0f, 0.0f, 1.0f};
         return snapshot;
     }
     // The snapshot row a conventional vertex shader input reads, by the name
@@ -42791,7 +42809,24 @@ fragment float4 appgl_bptc_readback_fs(
     currentImmediateNormalSnapshot() const {
         return {lighting.currentNormal[0],
                 lighting.currentNormal[1],
-                lighting.currentNormal[2]};
+                lighting.currentNormal[2],
+                fixedFunctionCurrentFogCoord};
+    }
+    // GL 4.6 compatibility section 16.4: with the fog source FRAGMENT_DEPTH,
+    // c is the distance from the eye to the fragment in eye coordinates,
+    // which the section lets an implementation approximate by |ze|. The
+    // fixed-function routes compute it at each vertex from the vertex
+    // position the model-view matrix takes to eye coordinates.
+    float fixedFunctionFogEyeDistance(const float* position) const {
+        const Matrix4 modelView = matrixState.modelView();
+        float eye[3] = {};
+        for (int row = 0; row < 3; ++row) {
+            eye[row] = modelView.m[0 * 4 + row] * position[0] +
+                       modelView.m[1 * 4 + row] * position[1] +
+                       modelView.m[2 * 4 + row] * position[2] +
+                       modelView.m[3 * 4 + row] * position[3];
+        }
+        return std::fabs(eye[2]);
     }
     void ensureImmediateGenericAttribCapture() {
         if (!immediate.active || immediate.captureGenericAttribSnapshots) {
@@ -42983,6 +43018,10 @@ fragment float4 appgl_bptc_readback_fs(
     bool drawWithBeginMaterial = false;
     struct FixedFunctionFogState {
         GLenum mode = GL_EXP;
+        // GL 4.6 compatibility section 16.4: FOG_COORD_SRC selects the fog
+        // coordinate (FOG_COORD) or the eye distance (FRAGMENT_DEPTH, the
+        // initial value) as c.
+        GLenum coordSource = GL_FRAGMENT_DEPTH;
         float density = 1.0f;
         float start = 0.0f;
         float end = 1.0f;

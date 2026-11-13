@@ -337,6 +337,11 @@ void seedBaseExtensions(RegistryState& state) {
         state.activeExtensions.push_back("GL_EXT_stencil_wrap");
         state.activeExtensions.push_back("GL_ARB_depth_buffer_float");
         state.activeExtensions.push_back("GL_ARB_window_pos");
+        // The fog coordinate (GL 4.6 compatibility sections 10.2.2 and
+        // 16.4) under its EXT name, while its flag is on.
+        if (extFogCoordRequested()) {
+            state.activeExtensions.push_back("GL_EXT_fog_coord");
+        }
         // Named vertex array objects over the compatibility client arrays:
         // glBindVertexArrayAPPLE creates an object for any unused name, and
         // Gen, Delete and Is share the core vertex array name space. The

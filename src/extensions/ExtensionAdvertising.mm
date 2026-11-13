@@ -836,6 +836,12 @@ bool bindlessTextureRequested() {
     return enabled;
 }
 
+bool extFogCoordRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ext-fog-coord", {}, {"APPGL_ADVERTISE_EXT_FOG_COORD"}, true);
+    return enabled;
+}
+
 bool meshShaderStagesRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "ext-mesh-shader", {}, {"APPGL_EXT_MESH_SHADER"}, true);

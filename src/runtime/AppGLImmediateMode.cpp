@@ -1274,6 +1274,36 @@ extern "C" void APIENTRY glFogiv(GLenum pname, const GLint* params) {
     glFogfv(pname, converted);
 }
 
+// GL 4.6 compatibility section 10.2.2: FogCoord sets the current fog
+// coordinate. It is valid inside and outside Begin / End; a vertex takes
+// the value current when it is specified, and the command is compiled
+// into the display list under construction.
+extern "C" void APIENTRY glFogCoordf(GLfloat coord) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->immediateFogCoord(coord);
+}
+
+extern "C" void APIENTRY glFogCoordfv(const GLfloat* coord) {
+    if (coord == nullptr) {
+        return;
+    }
+    glFogCoordf(coord[0]);
+}
+
+extern "C" void APIENTRY glFogCoordd(GLdouble coord) {
+    glFogCoordf(static_cast<GLfloat>(coord));
+}
+
+extern "C" void APIENTRY glFogCoorddv(const GLdouble* coord) {
+    if (coord == nullptr) {
+        return;
+    }
+    glFogCoordf(static_cast<GLfloat>(coord[0]));
+}
+
 // ── GL_SELECT / name stack ──────────────────────────────────────────
 
 extern "C" void APIENTRY glSelectBuffer(GLsizei size, GLuint* buffer) {

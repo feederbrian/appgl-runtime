@@ -127,30 +127,6 @@ extern "C" void APIENTRY glFeedbackBuffer(GLsizei size, GLenum type, GLfloat *bu
     return;
 }
 
-extern "C" void APIENTRY glFogCoordd(GLdouble coord) {
-    (void)coord;
-    appgl::Runtime::shared().recordFixedFunctionStub("glFogCoordd");
-    return;
-}
-
-extern "C" void APIENTRY glFogCoorddv(const GLdouble *coord) {
-    (void)coord;
-    appgl::Runtime::shared().recordFixedFunctionStub("glFogCoorddv");
-    return;
-}
-
-extern "C" void APIENTRY glFogCoordf(GLfloat coord) {
-    (void)coord;
-    appgl::Runtime::shared().recordFixedFunctionStub("glFogCoordf");
-    return;
-}
-
-extern "C" void APIENTRY glFogCoordfv(const GLfloat *coord) {
-    (void)coord;
-    appgl::Runtime::shared().recordFixedFunctionStub("glFogCoordfv");
-    return;
-}
-
 extern "C" void APIENTRY glGetClipPlane(GLenum plane, GLdouble *equation) {
     (void)plane;
     (void)equation;
