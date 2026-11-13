@@ -315,6 +315,13 @@ struct LoweredSampler {
     std::string uniformName;
 };
 
+// The int uniform of every lowered fragment stage, and of the fixed-function
+// fragment stage the draw route writes beside a vertex program: while it is
+// nonzero the stage clamps its colour results to [0, 1] (fragment colour
+// clamping, CLAMP_FRAGMENT_COLOR: GL 4.6 compatibility sections 15.2.3 and
+// 18.1.1). The draw sets it from the clamp in effect.
+inline constexpr const char kColorClampUniform[] = "appgl_asm_clamp_color";
+
 struct LoweredProgram {
     bool ok = false;
     std::string error;          // an instruction the lowering does not cover
@@ -330,6 +337,9 @@ struct LoweredProgram {
     bool writesPointSize = false;
     unsigned clipResultsWritten = 0;        // bit n: result.clip[n]
     bool writesDepth = false;               // fragment: result.depth
+    // fragment: the colour clamp uniform the text declares
+    // (kColorClampUniform); "" for a vertex program
+    std::string colorClampUniform;
 };
 
 LoweredProgram lowerToGlsl(const Program& program,

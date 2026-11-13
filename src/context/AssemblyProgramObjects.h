@@ -134,6 +134,8 @@ struct AssemblyDrawPair {
     GLint vertexParameterCount = 0;
     GLint fragmentParameterLocation = -1;
     GLint fragmentParameterCount = 0;
+    // The fragment stage's colour clamp uniform (assembly::kColorClampUniform).
+    GLint colorClampLocation = -1;
     std::uint64_t lastUse = 0;
 };
 

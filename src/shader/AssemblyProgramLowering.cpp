@@ -132,6 +132,11 @@ public:
             out.parameterUniformSize = p_.uniformSlotCount;
             text += "uniform vec4 " + uniformName() + "[" + number(p_.uniformSlotCount) + "];\n";
         }
+        if (!vertex_) {
+            // The colour clamp the draw sets; the epilogue applies it.
+            out.colorClampUniform = kColorClampUniform;
+            text += std::string("uniform int ") + kColorClampUniform + ";\n";
+        }
         for (const TextureUse& use : p_.textures) {
             const char* type = samplerType(use.target);
             if (!type) {
@@ -747,6 +752,22 @@ private:
                 break;
             }
             out += "        " + color + ".xyz = mix(gl_Fog.color.xyz, " + color + ".xyz, clamp(f, 0.0, 1.0));\n    }\n";
+        }
+        // Fragment colour clamping (CLAMP_FRAGMENT_COLOR, GL 4.6 compatibility
+        // sections 15.2.3 and 18.1.1; ARB_color_buffer_float): while the
+        // draw's clamp is in effect every colour result is clamped to [0, 1],
+        // after fog.
+        bool colorWritten = false;
+        for (int n = 0; kResultColorBase + n < kMaxSlots; ++n)
+            colorWritten = colorWritten || written(kResultColorBase + n);
+        if (colorWritten) {
+            out += std::string("    if (") + kColorClampUniform + " != 0) {\n";
+            for (int n = 0; kResultColorBase + n < kMaxSlots; ++n) {
+                if (written(kResultColorBase + n))
+                    out += "        r" + number(kResultColorBase + n) + " = clamp(r" +
+                           number(kResultColorBase + n) + ", 0.0, 1.0);\n";
+            }
+            out += "    }\n";
         }
         for (int n = 0; kResultColorBase + n < kMaxSlots; ++n) {
             if (!written(kResultColorBase + n))

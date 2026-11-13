@@ -291,14 +291,19 @@ std::string assemblyFixedVertexGlsl(const AssemblyFixedVertexState& s, std::stri
 }
 
 // The fixed-function fragment stage for a vertex program drawn without a
-// fragment program: the primary colour, the colour sum and fog.
+// fragment program: the primary colour, the colour sum and fog. While the
+// fragment colour clamp is in effect (the clamp uniform nonzero) the colour
+// sum's result is clamped (GL 4.6 compatibility section 16.3), and the colour,
+// the fog colour and the fog's result are clamped (section 16.4).
 std::string assemblyFixedFragmentGlsl(const AssemblyFixedFragmentState& s, std::string& key) {
+    const std::string clampOn = std::string("(") + assembly::kColorClampUniform + " != 0)";
     std::string body = "    vec4 c = gl_Color;\n";
     key = "fff";
     if (s.colorSum) {
         body += "    c.rgb += gl_SecondaryColor.rgb;\n";
         key += ":sum";
     }
+    body += "    if " + clampOn + " {\n        c = clamp(c, 0.0, 1.0);\n    }\n";
     if (s.fog) {
         key += ":fog" + std::to_string(s.fogMode);
         body += "    float z = gl_FogFragCoord;\n";
@@ -309,9 +314,12 @@ std::string assemblyFixedFragmentGlsl(const AssemblyFixedFragmentState& s, std::
         } else {
             body += "    float f = (gl_Fog.end - z) * gl_Fog.scale;\n";
         }
-        body += "    c.rgb = mix(gl_Fog.color.rgb, c.rgb, clamp(f, 0.0, 1.0));\n";
+        body += "    vec3 fogColor = " + clampOn + " ? clamp(gl_Fog.color.rgb, 0.0, 1.0) : gl_Fog.color.rgb;\n";
+        body += "    c.rgb = mix(fogColor, c.rgb, clamp(f, 0.0, 1.0));\n";
+        body += "    if " + clampOn + " {\n        c = clamp(c, 0.0, 1.0);\n    }\n";
     }
-    return "#version 120\nvoid main()\n{\n" + body + "    gl_FragColor = c;\n}\n";
+    return "#version 120\nuniform int " + std::string(assembly::kColorClampUniform) + ";\nvoid main()\n{\n" + body +
+           "    gl_FragColor = c;\n}\n";
 }
 // END the stage texts
 
@@ -646,6 +654,9 @@ AssemblyDrawPair* GLContext::assemblyDrawPair(const AssemblyProgramObject* vp,
                 }
             }
         }
+        // Both fragment stages, a program's and the fixed-function one,
+        // declare the colour clamp.
+        pair.colorClampLocation = getUniformLocation(pair.program, assembly::kColorClampUniform);
     }
     if (!errorBefore) {
         impl_->errors.clear();
@@ -791,13 +802,21 @@ bool GLContext::beginAssemblyDrawScope(const char* command, bool& swapped, bool&
     if (fp != nullptr) {
         loadAssemblyParameters(pair->program, pair->fragmentParameterLocation, pair->fragmentParameterCount, *fp);
     }
+    // The fragment colour clamp in effect for this draw: CLAMP_FRAGMENT_COLOR
+    // TRUE, or FIXED_ONLY with every enabled colour buffer fixed-point (GL 4.6
+    // compatibility section 18.1.1).
+    const GLint clampColor = impl_->fragmentColorClampActive() ? 1 : 0;
+    if (pair->colorClampLocation >= 0) {
+        (void)setUniformScalarVectorForProgram(pair->program, pair->colorClampLocation, UniformElementType::Int, 1, 1,
+                                               &clampColor);
+    }
     if (!errorBefore) {
         impl_->errors.clear();
     }
     if (std::getenv("APPGL_TRACE_ASSEMBLY_DRAW") != nullptr) {
-        std::fprintf(stderr, "[APPGL assembly-draw] %s program=%u vertex=%s fragment=%s\n", command,
+        std::fprintf(stderr, "[APPGL assembly-draw] %s program=%u vertex=%s fragment=%s clamp=%d\n", command,
                      pair->program, vp != nullptr ? "program" : "fixed-function",
-                     fp != nullptr ? "program" : "fixed-function");
+                     fp != nullptr ? "program" : "fixed-function", clampColor);
     }
     impl_->state->useProgram(pair->program);
     swapped = true;
