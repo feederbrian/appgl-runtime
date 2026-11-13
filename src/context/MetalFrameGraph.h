@@ -52,8 +52,14 @@ constexpr std::uint32_t kDepthCompareFlagFlip2DY = 1u << 0;
 constexpr std::uint32_t kDepthCompareFlagClampCubeFace = 1u << 1;
 constexpr std::uint32_t kDepthCompareFlagUse1DMipSidecars = 1u << 2;
 constexpr std::uint32_t kDepthCompareFlagTextureViewCompat2D = 1u << 3;
+// GL 4.6 section 8.23.1: when the texture's internal format is a fixed-point
+// depth format, the reference value of a texture comparison is clamped to
+// [0, 1]; a floating-point depth format compares it as given. Metal stores
+// both kinds as floating point and clamps neither, so the choice travels with
+// each binding's compare flags and the translated compare applies it.
+constexpr std::uint32_t kDepthCompareFlagClampReference = 1u << 4;
 
-// GL_DEPTH_TEXTURE_MODE, bits 11-12. Bits 0-3 are the flags above and 8-10
+// GL_DEPTH_TEXTURE_MODE, bits 11-12. Bits 0-4 are the flags above and 8-10
 // carry compareFunc, so 11+ is free and the 32-byte DepthCompareControlPayload
 // is unchanged. The mode must ride a PER-DRAW channel rather than being baked
 // at translate time: spec@arb_depth_texture@depth-tex-modes sets the mode nine

@@ -2610,6 +2610,44 @@ std::unordered_set<std::string> collectTextureBufferResourceNames(
     return names;
 }
 
+// The names of the rectangle depth textures a stage samples (a
+// sampler2DRectShadow): the SPIR-V image dimension Rect with the depth flag.
+// The translated texture takes the name the stage gives the variable.
+std::unordered_set<std::string> collectRectangleDepthResourceNames(
+    spirv_cross::Compiler& compiler,
+    const spirv_cross::ShaderResources& resources) {
+    std::unordered_set<std::string> names;
+    auto isRectangleDepth = [&](std::uint32_t typeId) {
+        if (typeId == 0) {
+            return false;
+        }
+        try {
+            const auto& type = compiler.get_type(typeId);
+            return type.image.dim == spv::DimRect && type.image.depth;
+        } catch (...) {
+            return false;
+        }
+    };
+    auto visit = [&](const auto& list) {
+        for (const auto& res : list) {
+            if (!isRectangleDepth(res.type_id) &&
+                !isRectangleDepth(res.base_type_id)) {
+                continue;
+            }
+            if (!res.name.empty()) {
+                names.insert(res.name);
+            }
+            const std::string compilerName = compiler.get_name(res.id);
+            if (!compilerName.empty()) {
+                names.insert(compilerName);
+            }
+        }
+    };
+    visit(resources.sampled_images);
+    visit(resources.separate_images);
+    return names;
+}
+
 bool injectTextureBufferSizeSidecar(
     std::string& msl,
     const std::unordered_set<std::string>& textureBufferNames,
@@ -2682,8 +2720,12 @@ bool injectTextureBufferSizeSidecar(
 // directions to the selected face interior when seamless cube sampling is
 // disabled. The cube inset is derived from the actual lookup LOD, including
 // implicit, bias, and explicit-gradient forms. Returns false with the input
-// untouched when a required rewrite anchor is unavailable.
-bool injectDepthCompareControl(std::string& msl) {
+// untouched when a required rewrite anchor is unavailable. Bit 4 clamps the
+// reference of a comparison against a fixed-point depth format; the textures
+// named in rectangleDepthNames are rectangle textures.
+bool injectDepthCompareControl(
+    std::string& msl,
+    const std::unordered_set<std::string>& rectangleDepthNames) {
     static constexpr const char* kControlName = "_appgl_CmpControls";
     static constexpr const char* kOneDMipName = "_appgl_Cmp1DMips";
     static constexpr const char* kHelperOneDMipName =
@@ -2721,8 +2763,19 @@ bool injectDepthCompareControl(std::string& msl) {
         // The function whose bodies hold the receiver's compares: main0
         // for an entry-point texture, the helper for its depth parameter.
         std::string scope;
+        // An array receiver (depth2d_array, depthcube_array) takes the
+        // layer between the coordinate and the reference value.
+        bool array = false;
+        // A rectangle receiver keeps the reference as the call gives it.
+        bool rectangle = false;
     };
     std::vector<CompareReceiver> receivers;
+    const auto trimmedText = [](const std::string& value) {
+        const std::size_t begin = value.find_first_not_of(" \t\r\n");
+        if (begin == std::string::npos) return std::string();
+        const std::size_t end = value.find_last_not_of(" \t\r\n");
+        return value.substr(begin, end - begin + 1);
+    };
     struct CompareReceiverType {
         const char* needle;
         bool cube;
@@ -2763,6 +2816,11 @@ bool injectDepthCompareControl(std::string& msl) {
                     {},
                     "main0",
                 });
+                receivers.back().array =
+                    std::strcmp(typeNeedle, "depth2d_array<") == 0 ||
+                    receiverType.cubeArray;
+                receivers.back().rectangle =
+                    rectangleDepthNames.count(receivers.back().name) != 0;
             }
             search = nameEnd;
         }
@@ -2807,6 +2865,8 @@ bool injectDepthCompareControl(std::string& msl) {
         helperScan = cube ? depthCubePos : depth2dPos;
         const bool cubeArray = cube &&
             working.compare(helperScan, 16, "depthcube_array<") == 0;
+        const bool twoDArray = !cube &&
+            working.compare(helperScan, 14, "depth2d_array<") == 0;
         const std::size_t typeLength = cube ? 9u : 7u;
         const std::size_t open = working.rfind('(', helperScan);
         const std::size_t prevClose = working.rfind(')', helperScan);
@@ -2883,8 +2943,72 @@ bool injectDepthCompareControl(std::string& msl) {
                 kHelperControlName,
                 helperName,
             });
+            receivers.back().array = cubeArray || twoDArray;
         }
         helperScan = receiverEnd;
+    }
+
+    // A helper's depth parameter is a rectangle receiver when a call of the
+    // helper passes a rectangle texture: an entry-point one, or the parameter
+    // of a helper already marked (a helper calling a helper). Marking a
+    // parameter keeps its compares as written, so a name shared by two
+    // helpers can only keep more references unclamped, never clamp a
+    // rectangle texture's.
+    if (!rectangleDepthNames.empty()) {
+        std::unordered_set<std::string> rectangleNames = rectangleDepthNames;
+        bool grew = true;
+        while (grew) {
+            grew = false;
+            for (auto& receiver : receivers) {
+                if (receiver.helperControlExpr.empty() || receiver.rectangle) {
+                    continue;
+                }
+                const std::string needle = receiver.scope + "(";
+                std::size_t at = 0;
+                while (!receiver.rectangle &&
+                       (at = working.find(needle, at)) != std::string::npos) {
+                    if (at > 0 && isIdentifierChar(working[at - 1])) {
+                        at += needle.size();
+                        continue;
+                    }
+                    const std::size_t open = at + receiver.scope.size();
+                    std::size_t close = 0;
+                    if (!findMatchingParen(working, open, close)) {
+                        break;
+                    }
+                    std::size_t next = close + 1;
+                    while (next < working.size() &&
+                           std::isspace(static_cast<unsigned char>(working[next]))) {
+                        ++next;
+                    }
+                    if (next < working.size() && working[next] != '{') {
+                        int nesting = 0;
+                        std::size_t begin = open + 1;
+                        for (std::size_t i = open + 1; i <= close; ++i) {
+                            const char c = working[i];
+                            if (c == '(' || c == '[') {
+                                ++nesting;
+                            } else if ((c == ')' || c == ']') && nesting > 0) {
+                                --nesting;
+                            } else if ((c == ',' && nesting == 0) || i == close) {
+                                const std::string argument =
+                                    trimmedText(working.substr(begin, i - begin));
+                                if (rectangleNames.count(argument) != 0) {
+                                    receiver.rectangle = true;
+                                    break;
+                                }
+                                begin = i + 1;
+                            }
+                        }
+                    }
+                    at = close + 1;
+                }
+                if (receiver.rectangle) {
+                    rectangleNames.insert(receiver.name);
+                    grew = true;
+                }
+            }
+        }
     }
 
     // A compare call belongs to the function whose body holds it. A helper's
@@ -3116,6 +3240,63 @@ bool injectDepthCompareControl(std::string& msl) {
                     args[1].end <= args[1].start) {
                     pos = argsStart;
                     continue;
+                }
+                // GL 4.6 section 8.23.1: a comparison against a fixed-point
+                // depth format clamps the reference to [0, 1] (bit 4 of the
+                // binding's flags). The reference is wrapped where it stands,
+                // after the coordinate, or after the layer of an array
+                // receiver, before the call's shape is rewritten, so every
+                // shape below keeps it; the call is then parsed again. Three
+                // call families keep the reference as written: a call with an
+                // argument after the reference that is not a level-of-detail
+                // option (a texel offset), a call on a rectangle texture, and
+                // a one-dimensional array call (a promoted coordinate with a
+                // layer). A build that clamped them compared their texels
+                // wrongly with references inside [0, 1], where the clamp
+                // changes no value.
+                {
+                    const std::size_t refIndex = receiver.array ? 3u : 2u;
+                    bool keepReference = receiver.rectangle;
+                    for (std::size_t k = refIndex + 1;
+                         !keepReference && k < args.size(); ++k) {
+                        const std::string after = trimmed(working.substr(
+                            args[k].start, args[k].end - args[k].start));
+                        keepReference =
+                            after.rfind("level(", 0) != 0 &&
+                            after.rfind("bias(", 0) != 0 &&
+                            after.rfind("gradient2d(", 0) != 0 &&
+                            after.rfind("gradientcube(", 0) != 0 &&
+                            after.rfind("min_lod_clamp(", 0) != 0;
+                    }
+                    if (!keepReference && receiver.array && !receiver.cube) {
+                        const std::string coord = trimmed(working.substr(
+                            args[1].start, args[1].end - args[1].start));
+                        keepReference = coord.rfind("float2(", 0) == 0 &&
+                            (coord.find(", 0.5)") != std::string::npos ||
+                             coord.find(", 0.5f)") != std::string::npos);
+                    }
+                    if (!keepReference && args.size() > refIndex &&
+                        args[refIndex].end > args[refIndex].start) {
+                        const std::string refExpr = trimmed(working.substr(
+                            args[refIndex].start,
+                            args[refIndex].end - args[refIndex].start));
+                        if (!refExpr.empty() &&
+                            refExpr.rfind("_appgl_cmpRef(", 0) != 0) {
+                            const std::string refControl =
+                                receiver.helperControlExpr.empty()
+                                    ? (std::string(kControlName) + "[" +
+                                       std::to_string(receiver.slot) + "]")
+                                    : receiver.helperControlExpr;
+                            const std::string wrappedRef =
+                                " _appgl_cmpRef(" + refExpr + ", " +
+                                refControl + ".flags)";
+                            working.replace(
+                                args[refIndex].start,
+                                args[refIndex].end - args[refIndex].start,
+                                wrappedRef);
+                            continue;
+                        }
+                    }
                 }
                 const std::size_t coordStart = args[1].start;
                 const std::size_t coordEnd = args[1].end;
@@ -3838,6 +4019,14 @@ static inline float4 _appgl_cmpExpandMode(float v, uint flags)
         case 3u:  return float4(v, 0.0, 0.0, 1.0);    // RED
         default:  return float4(v, v, v, 1.0);        // LUMINANCE
     }
+}
+
+// GL 4.6 section 8.23.1: the reference value of a comparison against a
+// fixed-point depth texture is clamped to [0, 1] (flags bit 4, set per
+// texture); a floating-point depth texture compares it as given.
+static inline float _appgl_cmpRef(float ref, uint flags)
+{
+    return (flags & 16u) != 0u ? saturate(ref) : ref;
 }
 
 struct _appgl_CmpControl
@@ -14976,6 +15165,8 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
 
         const std::unordered_set<std::string> textureBufferResourceNames =
             collectTextureBufferResourceNames(compiler, resources);
+        const std::unordered_set<std::string> rectangleDepthNames =
+            collectRectangleDepthResourceNames(compiler, resources);
         std::string msl = compiler.compile();
         if (vertexBroadcastsToViews) {
             // The view mask has a fixed buffer slot. A stage whose own
@@ -15100,7 +15291,7 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             // Compare coordinate control also owns nonseamless cube
             // clamping, so it must be present for UPPER_LEFT shaders even
             // though their 2D Y-flip flag stays clear.
-            (void)injectDepthCompareControl(msl);
+            (void)injectDepthCompareControl(msl, rectangleDepthNames);
             (void)rewriteFragmentSamplePositionYForGL(msl);
             (void)rewriteFragmentInterpolateAtOffsetYForGL(msl);
             // Y-flip rider: the derivative of a flipped coordinate.

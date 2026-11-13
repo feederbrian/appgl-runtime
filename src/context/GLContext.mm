@@ -22719,6 +22719,14 @@ struct GLContext::Impl {
                 binding.compareFunc = static_cast<std::uint32_t>(
                     metalCompareFunction(
                         samplerParamsForCompleteness->compareFunc));
+                // GL 4.6 section 8.23.1: a comparison against a fixed-point
+                // depth format clamps the reference to [0, 1]; the two
+                // floating-point depth formats compare it unclamped.
+                if (depthCompareSampling &&
+                    texObject->desc.internalFormat != GL_DEPTH_COMPONENT32F &&
+                    texObject->desc.internalFormat != GL_DEPTH32F_STENCIL8) {
+                    binding.compareFlags |= kDepthCompareFlagClampReference;
+                }
                 switch (samplerParamsForCompleteness->wrapS) {
                     case GL_REPEAT:
                         binding.compare1DSampleState = 0u;
