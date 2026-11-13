@@ -342,6 +342,10 @@ void seedBaseExtensions(RegistryState& state) {
         if (extFogCoordRequested()) {
             state.activeExtensions.push_back("GL_EXT_fog_coord");
         }
+        // The fog distance modes, while their flag is on.
+        if (nvFogDistanceRequested()) {
+            state.activeExtensions.push_back("GL_NV_fog_distance");
+        }
         // Named vertex array objects over the compatibility client arrays:
         // glBindVertexArrayAPPLE creates an object for any unused name, and
         // Gen, Delete and Is share the core vertex array name space. The

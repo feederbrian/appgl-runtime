@@ -133,6 +133,14 @@ bool bindlessTextureRequested();
 // tokens are the compatibility profile's own and stay as they are.
 bool extFogCoordRequested();
 
+// GL_NV_fog_distance: FOG_DISTANCE_MODE_NV selects how the fixed-function
+// fog distance is computed (eye radial, eye plane, eye plane absolute), in a
+// context of the compatibility profile. True unless
+// APPGL_ADVERTISE_NV_FOG_DISTANCE=0; while it is false the name is not
+// advertised, Fog and the Get commands refuse FOG_DISTANCE_MODE_NV with
+// INVALID_ENUM, and the distance is the eye plane absolute one.
+bool nvFogDistanceRequested();
+
 // Resolve the launch-time advertising controls once per process. The snapshot
 // is also the audit surface used by the focused probe and conformance preflight.
 const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot();

@@ -1587,6 +1587,24 @@ void GLContext::setFogFloatVector(GLenum pname, const GLfloat* params) {
             impl_->fog.coordSource = source;
             return;
         }
+        case GL_FOG_DISTANCE_MODE_NV: {
+            // NV_fog_distance: EYE_RADIAL_NV, EYE_PLANE or
+            // EYE_PLANE_ABSOLUTE_NV; any other value is INVALID_ENUM, and so
+            // is the parameter name while the extension is not advertised.
+            if (!extensions::nvFogDistanceRequested() ||
+                !appglCompatProfileEnabled()) {
+                pushError(GL_INVALID_ENUM, "glFog", "pname is invalid");
+                return;
+            }
+            const GLenum distanceMode = static_cast<GLenum>(params[0]);
+            if (distanceMode != GL_EYE_RADIAL_NV && distanceMode != GL_EYE_PLANE &&
+                distanceMode != GL_EYE_PLANE_ABSOLUTE_NV) {
+                pushError(GL_INVALID_ENUM, "glFog", "fog distance mode is invalid");
+                return;
+            }
+            impl_->fog.distanceMode = distanceMode;
+            return;
+        }
         default:
             pushError(GL_INVALID_ENUM, "glFog", "pname is invalid");
             return;

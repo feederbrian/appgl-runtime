@@ -704,6 +704,13 @@ static int fogQueryComponents(GLenum pname) {
         case GL_FOG_COORD_SRC:
         case GL_CURRENT_FOG_COORD:
             return 1;
+        // NV_fog_distance: the distance mode, while the extension is
+        // advertised; otherwise the parameter name is unknown.
+        case GL_FOG_DISTANCE_MODE_NV:
+            return extensions::nvFogDistanceRequested() &&
+                           appglCompatProfileEnabled()
+                       ? 1
+                       : 0;
         // The point parameters are float state of the same kind: gettable by
         // every Get* width and rounded to nearest for the integer ones, so
         // they take the same conversions.
@@ -726,6 +733,9 @@ static Destination fogFloatToInteger(GLenum pname, GLfloat value) {
     }
     if (pname == GL_FOG_MODE || pname == GL_FOG_COORD_SRC) {
         return static_cast<Destination>(value);  // an enum carried through a float
+    }
+    if (pname == GL_FOG_DISTANCE_MODE_NV) {
+        return static_cast<Destination>(value);
     }
     return static_cast<Destination>(std::floor(static_cast<double>(value) + 0.5));
 }
@@ -2260,6 +2270,11 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
     }
     if (pname == GL_CURRENT_FOG_COORD) {
         *data = impl_->fixedFunctionCurrentFogCoord;
+        return true;
+    }
+    if (pname == GL_FOG_DISTANCE_MODE_NV &&
+        extensions::nvFogDistanceRequested() && appglCompatProfileEnabled()) {
+        *data = static_cast<GLfloat>(impl_->fog.distanceMode);
         return true;
     }
     /* The point parameters set by glPointParameter*. They were stored and fed

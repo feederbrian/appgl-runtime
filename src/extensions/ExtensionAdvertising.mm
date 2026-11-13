@@ -842,6 +842,12 @@ bool extFogCoordRequested() {
     return enabled;
 }
 
+bool nvFogDistanceRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-nv-fog-distance", {}, {"APPGL_ADVERTISE_NV_FOG_DISTANCE"}, true);
+    return enabled;
+}
+
 bool meshShaderStagesRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "ext-mesh-shader", {}, {"APPGL_EXT_MESH_SHADER"}, true);

@@ -351,6 +351,15 @@
 #ifndef GL_EXP2
 #define GL_EXP2 0x0801
 #endif
+#ifndef GL_FOG_DISTANCE_MODE_NV
+#define GL_FOG_DISTANCE_MODE_NV 0x855A
+#endif
+#ifndef GL_EYE_RADIAL_NV
+#define GL_EYE_RADIAL_NV 0x855B
+#endif
+#ifndef GL_EYE_PLANE_ABSOLUTE_NV
+#define GL_EYE_PLANE_ABSOLUTE_NV 0x855C
+#endif
 #ifndef GL_LIGHTING
 #define GL_LIGHTING 0x0B50
 #endif
@@ -42826,6 +42835,16 @@ fragment float4 appgl_bptc_readback_fs(
                        modelView.m[2 * 4 + row] * position[2] +
                        modelView.m[3 * 4 + row] * position[3];
         }
+        // NV_fog_distance: EYE_RADIAL_NV is the Euclidean distance from the
+        // eye, EYE_PLANE the signed distance from the eye plane (ze), and
+        // EYE_PLANE_ABSOLUTE_NV its absolute value; the radial distance may
+        // be computed at each vertex and interpolated.
+        if (fog.distanceMode == GL_EYE_RADIAL_NV) {
+            return std::sqrt(eye[0] * eye[0] + eye[1] * eye[1] + eye[2] * eye[2]);
+        }
+        if (fog.distanceMode == GL_EYE_PLANE) {
+            return eye[2];
+        }
         return std::fabs(eye[2]);
     }
     void ensureImmediateGenericAttribCapture() {
@@ -43022,6 +43041,10 @@ fragment float4 appgl_bptc_readback_fs(
         // coordinate (FOG_COORD) or the eye distance (FRAGMENT_DEPTH, the
         // initial value) as c.
         GLenum coordSource = GL_FRAGMENT_DEPTH;
+        // NV_fog_distance: how the eye distance is computed. The initial
+        // value is EYE_PLANE_ABSOLUTE_NV, the |ze| approximation the
+        // compatibility profile allows without the extension.
+        GLenum distanceMode = 0x855C;
         float density = 1.0f;
         float start = 0.0f;
         float end = 1.0f;
