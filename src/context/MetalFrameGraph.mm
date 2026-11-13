@@ -3092,6 +3092,8 @@ struct LeanDirectTranslatedDrawDescriptor {
     GLfloat polygonOffsetFactor = 0.0f;
     GLfloat polygonOffsetUnits = 0.0f;
     GLfloat polygonOffsetClamp = 0.0f;
+    // The constant colour of BlendColor (GL 4.6 core section 17.3.6.5).
+    GLfloat blendColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     GLint viewportX = 0;
     GLint viewportY = 0;
     GLsizei viewportWidth = 0;
@@ -3231,6 +3233,9 @@ struct LeanDirectTranslatedDrawDescriptor {
         polygonOffsetFactor = 0.0f;
         polygonOffsetUnits = 0.0f;
         polygonOffsetClamp = 0.0f;
+        for (GLfloat& component : blendColor) {
+            component = 0.0f;
+        }
         viewportX = 0;
         viewportY = 0;
         viewportWidth = 0;
@@ -13697,6 +13702,13 @@ struct MetalFrameGraph::Impl {
             const float clampV = info.polygonOffsetEnabled ? info.polygonOffsetClamp : 0.0f;
             [currentRenderEncoder setDepthBias:bias slopeScale:slope clamp:clampV];
         }
+        // GL 4.6 core section 17.3.6.5: the constant colour BlendColor sets is
+        // what the CONSTANT_COLOR and CONSTANT_ALPHA blend factors read. Metal
+        // holds it as encoder state, so each draw sets its own state's colour.
+        [currentRenderEncoder setBlendColorRed:info.blend.color[0]
+                                         green:info.blend.color[1]
+                                          blue:info.blend.color[2]
+                                         alpha:info.blend.color[3]];
 
         MTLViewport traceViewport = {0.0, 0.0, 0.0, 0.0, 0.0, 1.0};
         MTLScissorRect traceScissor = {0, 0, 0, 0};
@@ -16980,6 +16992,9 @@ struct MetalFrameGraph::Impl {
         descriptor.polygonOffsetFactor = source.polygonOffsetFactor;
         descriptor.polygonOffsetUnits = source.polygonOffsetUnits;
         descriptor.polygonOffsetClamp = source.polygonOffsetClamp;
+        for (std::size_t component = 0; component < 4; ++component) {
+            descriptor.blendColor[component] = source.blend.color[component];
+        }
         descriptor.viewportX = source.viewportX;
         descriptor.viewportY = source.viewportY;
         descriptor.viewportWidth = source.viewportWidth;
@@ -17218,6 +17233,9 @@ struct MetalFrameGraph::Impl {
         descriptor.polygonOffsetFactor = source.polygonOffsetFactor;
         descriptor.polygonOffsetUnits = source.polygonOffsetUnits;
         descriptor.polygonOffsetClamp = source.polygonOffsetClamp;
+        for (std::size_t component = 0; component < 4; ++component) {
+            descriptor.blendColor[component] = source.blend.color[component];
+        }
         descriptor.viewportX = source.viewportX;
         descriptor.viewportY = source.viewportY;
         descriptor.viewportWidth = source.viewportWidth;
@@ -17721,6 +17739,11 @@ struct MetalFrameGraph::Impl {
                 : 0.0f;
             [encoder setDepthBias:bias slopeScale:slope clamp:clampV];
         }
+        // The constant blend colour of the described draw (section 17.3.6.5).
+        [encoder setBlendColorRed:descriptor.blendColor[0]
+                            green:descriptor.blendColor[1]
+                             blue:descriptor.blendColor[2]
+                            alpha:descriptor.blendColor[3]];
 
         if (descriptor.viewportWidth > 0 &&
             descriptor.viewportHeight > 0) {
@@ -18404,6 +18427,11 @@ struct MetalFrameGraph::Impl {
                 info.polygonOffsetEnabled ? info.polygonOffsetClamp : 0.0f;
             [encoder setDepthBias:bias slopeScale:slope clamp:clampV];
         }
+        // The constant blend colour of the captured draw (section 17.3.6.5).
+        [encoder setBlendColorRed:info.blend.color[0]
+                            green:info.blend.color[1]
+                             blue:info.blend.color[2]
+                            alpha:info.blend.color[3]];
 
         if (info.viewportWidth > 0 && info.viewportHeight > 0) {
             const GLint rtW = static_cast<GLint>(colorTexture.width);
