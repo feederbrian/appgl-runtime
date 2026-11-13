@@ -1104,6 +1104,52 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_EXT_separate_shader_objects",
         ("appgl::extensions", "extSeparateShaderObjectsRequested"),
     ),
+    # GL_ARB_shader_objects: the generic object commands, which take a shader
+    # or a program object by its handle, behind the extension's own launch
+    # flag (src/extensions/ExtensionAdvertising.h). The other commands of the
+    # extension are aliases of the core shader and program commands.
+    (
+        "glDeleteObjectARB",
+        "void",
+        "GLhandleARB obj",
+        "GL_ARB_shader_objects",
+        ("appgl::extensions", "arbShaderObjectsRequested"),
+    ),
+    (
+        "glGetHandleARB",
+        "GLhandleARB",
+        "GLenum pname",
+        "GL_ARB_shader_objects",
+        ("appgl::extensions", "arbShaderObjectsRequested"),
+    ),
+    (
+        "glGetObjectParameterfvARB",
+        "void",
+        "GLhandleARB obj, GLenum pname, GLfloat *params",
+        "GL_ARB_shader_objects",
+        ("appgl::extensions", "arbShaderObjectsRequested"),
+    ),
+    (
+        "glGetObjectParameterivARB",
+        "void",
+        "GLhandleARB obj, GLenum pname, GLint *params",
+        "GL_ARB_shader_objects",
+        ("appgl::extensions", "arbShaderObjectsRequested"),
+    ),
+    (
+        "glGetInfoLogARB",
+        "void",
+        "GLhandleARB obj, GLsizei maxLength, GLsizei *length, GLcharARB *infoLog",
+        "GL_ARB_shader_objects",
+        ("appgl::extensions", "arbShaderObjectsRequested"),
+    ),
+    (
+        "glGetAttachedObjectsARB",
+        "void",
+        "GLhandleARB containerObj, GLsizei maxCount, GLsizei *count, GLhandleARB *obj",
+        "GL_ARB_shader_objects",
+        ("appgl::extensions", "arbShaderObjectsRequested"),
+    ),
     # GL_ARB_bindless_texture: texture and image handles, their residency, the
     # handle uniform commands and the 64-bit vertex attribute commands it takes
     # from NV_vertex_attrib_integer_64bit, behind the extension's own launch
@@ -2626,6 +2672,14 @@ def classify_subsystem(name: str) -> str:
         "glDeleteProgramPipelines",
         "glGenProgramPipelines",
         "glIsProgramPipeline",
+        # ARB_shader_objects: the generic object commands take a shader or a
+        # program object.
+        "glDeleteObjectARB",
+        "glGetHandleARB",
+        "glGetObjectParameterfvARB",
+        "glGetObjectParameterivARB",
+        "glGetInfoLogARB",
+        "glGetAttachedObjectsARB",
     )
     if name.startswith(shader_prefixes) or contains_any(
         "Shader",

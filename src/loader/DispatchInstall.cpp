@@ -1170,6 +1170,24 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
         coverage.markImplemented(id, "ARB vertex or fragment program object command.");
     }
 
+    // GL_ARB_shader_objects generic object commands. appglGetProcAddress
+    // resolves these only while the extension is requested at launch
+    // (extensions::arbShaderObjectsRequested).
+    dispatch.glDeleteObjectARB = &impl::glDeleteObjectARB;
+    dispatch.glGetHandleARB = &impl::glGetHandleARB;
+    dispatch.glGetObjectParameterfvARB = &impl::glGetObjectParameterfvARB;
+    dispatch.glGetObjectParameterivARB = &impl::glGetObjectParameterivARB;
+    dispatch.glGetInfoLogARB = &impl::glGetInfoLogARB;
+    dispatch.glGetAttachedObjectsARB = &impl::glGetAttachedObjectsARB;
+    for (auto id : {FunctionId::glDeleteObjectARB,
+                    FunctionId::glGetHandleARB,
+                    FunctionId::glGetObjectParameterfvARB,
+                    FunctionId::glGetObjectParameterivARB,
+                    FunctionId::glGetInfoLogARB,
+                    FunctionId::glGetAttachedObjectsARB}) {
+        coverage.markImplemented(id, "GL_ARB_shader_objects generic object command.");
+    }
+
     // GL_ARB_bindless_texture. appglGetProcAddress resolves these only while
     // the extension is requested at launch (extensions::bindlessTextureRequested).
     dispatch.glGetTextureHandleARB = &impl::glGetTextureHandleARB;

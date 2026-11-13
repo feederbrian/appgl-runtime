@@ -6485,6 +6485,59 @@ extern "C" GLuint APIENTRY glCreateShaderProgramEXT(GLenum type, const GLchar *s
     return appgl::unimplementedReturn<GLuint>(appgl::FunctionId::glCreateShaderProgramEXT, "glCreateShaderProgramEXT");
 }
 
+extern "C" void APIENTRY glDeleteObjectARB(GLhandleARB obj) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glDeleteObjectARB, "glDeleteObjectARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glDeleteObjectARB) {
+        fn(obj);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glDeleteObjectARB, "glDeleteObjectARB");
+}
+
+extern "C" GLhandleARB APIENTRY glGetHandleARB(GLenum pname) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetHandleARB, "glGetHandleARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetHandleARB) {
+        return fn(pname);
+    }
+    return appgl::unimplementedReturn<GLhandleARB>(appgl::FunctionId::glGetHandleARB, "glGetHandleARB");
+}
+
+extern "C" void APIENTRY glGetObjectParameterfvARB(GLhandleARB obj, GLenum pname, GLfloat *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetObjectParameterfvARB, "glGetObjectParameterfvARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetObjectParameterfvARB) {
+        fn(obj, pname, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetObjectParameterfvARB, "glGetObjectParameterfvARB");
+}
+
+extern "C" void APIENTRY glGetObjectParameterivARB(GLhandleARB obj, GLenum pname, GLint *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetObjectParameterivARB, "glGetObjectParameterivARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetObjectParameterivARB) {
+        fn(obj, pname, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetObjectParameterivARB, "glGetObjectParameterivARB");
+}
+
+extern "C" void APIENTRY glGetInfoLogARB(GLhandleARB obj, GLsizei maxLength, GLsizei *length, GLcharARB *infoLog) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetInfoLogARB, "glGetInfoLogARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetInfoLogARB) {
+        fn(obj, maxLength, length, infoLog);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetInfoLogARB, "glGetInfoLogARB");
+}
+
+extern "C" void APIENTRY glGetAttachedObjectsARB(GLhandleARB containerObj, GLsizei maxCount, GLsizei *count, GLhandleARB *obj) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetAttachedObjectsARB, "glGetAttachedObjectsARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetAttachedObjectsARB) {
+        fn(containerObj, maxCount, count, obj);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetAttachedObjectsARB, "glGetAttachedObjectsARB");
+}
+
 extern "C" GLuint64 APIENTRY glGetTextureHandleARB(GLuint texture) {
     appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetTextureHandleARB, "glGetTextureHandleARB");
     if (auto fn = appgl::Runtime::shared().dispatch().glGetTextureHandleARB) {

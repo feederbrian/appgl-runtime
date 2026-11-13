@@ -731,6 +731,12 @@ struct GLDispatchTable {
     PFNGLUSESHADERPROGRAMEXTPROC glUseShaderProgramEXT = nullptr;
     PFNGLACTIVEPROGRAMEXTPROC glActiveProgramEXT = nullptr;
     PFNGLCREATESHADERPROGRAMEXTPROC glCreateShaderProgramEXT = nullptr;
+    PFNGLDELETEOBJECTARBPROC glDeleteObjectARB = nullptr;
+    PFNGLGETHANDLEARBPROC glGetHandleARB = nullptr;
+    PFNGLGETOBJECTPARAMETERFVARBPROC glGetObjectParameterfvARB = nullptr;
+    PFNGLGETOBJECTPARAMETERIVARBPROC glGetObjectParameterivARB = nullptr;
+    PFNGLGETINFOLOGARBPROC glGetInfoLogARB = nullptr;
+    PFNGLGETATTACHEDOBJECTSARBPROC glGetAttachedObjectsARB = nullptr;
     PFNGLGETTEXTUREHANDLEARBPROC glGetTextureHandleARB = nullptr;
     PFNGLGETTEXTURESAMPLERHANDLEARBPROC glGetTextureSamplerHandleARB = nullptr;
     PFNGLMAKETEXTUREHANDLERESIDENTARBPROC glMakeTextureHandleResidentARB = nullptr;

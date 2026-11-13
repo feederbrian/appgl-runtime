@@ -13748,6 +13748,223 @@ void APIENTRY glGetProgramStringARB(GLenum target, GLenum pname, void* string) {
 }
 
 // ---------------------------------------------------------------------------
+// GL_ARB_shader_objects generic object commands (6 functions), resolved by
+// appglGetProcAddress only while extensions::arbShaderObjectsRequested() is
+// true. A handle carries the 32-bit name of a shader or program object (the
+// handle type is a pointer on this platform). The extension's section 2.5:
+// a handle that names no shader or program object is INVALID_VALUE; its
+// section 6.1.12: a parameter or a command the object's type does not have
+// is INVALID_OPERATION, and nothing is written on an error.
+// ---------------------------------------------------------------------------
+
+namespace {
+constexpr GLenum kProgramObjectArb = 0x8B40;
+constexpr GLenum kShaderObjectArb = 0x8B48;
+constexpr GLenum kObjectTypeArb = 0x8B4E;
+constexpr GLenum kObjectSubtypeArb = 0x8B4F;
+constexpr GLenum kObjectDeleteStatusArb = 0x8B80;
+constexpr GLenum kObjectCompileStatusArb = 0x8B81;
+constexpr GLenum kObjectLinkStatusArb = 0x8B82;
+constexpr GLenum kObjectValidateStatusArb = 0x8B83;
+constexpr GLenum kObjectInfoLogLengthArb = 0x8B84;
+constexpr GLenum kObjectAttachedObjectsArb = 0x8B85;
+constexpr GLenum kObjectActiveUniformsArb = 0x8B86;
+constexpr GLenum kObjectActiveUniformMaxLengthArb = 0x8B87;
+constexpr GLenum kObjectShaderSourceLengthArb = 0x8B88;
+
+GLuint shaderObjectName(GLhandleARB handle) {
+    return static_cast<GLuint>(reinterpret_cast<std::uintptr_t>(handle));
+}
+
+GLhandleARB shaderObjectHandle(GLuint name) {
+    return reinterpret_cast<GLhandleARB>(static_cast<std::uintptr_t>(name));
+}
+
+// While the launch flag is off the six commands return at once, with no
+// error and no state, as for a command the library does not have.
+bool shaderObjectCommandsOff() {
+    return !extensions::arbShaderObjectsRequested();
+}
+
+// ARB_shader_objects section 6.1.12: the value of an object parameter, or
+// the error the parameter takes for an object of that type. Shader and
+// program objects share the core parameter names of the same values.
+bool shaderObjectParameter(const char* label, GLhandleARB obj, GLenum pname, GLint& value) {
+    const GLuint name = shaderObjectName(obj);
+    const bool isShader = name != 0 && glIsShader(name) == GL_TRUE;
+    const bool isProgram = name != 0 && !isShader && glIsProgram(name) == GL_TRUE;
+    auto* ctx = requireCurrentContext(label);
+    if (ctx == nullptr) {
+        return false;
+    }
+    if (!isShader && !isProgram) {
+        ctx->pushError(GL_INVALID_VALUE, label, "the handle names no shader or program object");
+        return false;
+    }
+    switch (pname) {
+        case kObjectTypeArb:
+            value = static_cast<GLint>(isShader ? kShaderObjectArb : kProgramObjectArb);
+            return true;
+        case kObjectSubtypeArb:
+            if (!isShader) {
+                break;
+            }
+            glGetShaderiv(name, GL_SHADER_TYPE, &value);
+            return true;
+        case kObjectDeleteStatusArb:
+        case kObjectInfoLogLengthArb:
+            if (isShader) {
+                glGetShaderiv(name, pname, &value);
+            } else {
+                glGetProgramiv(name, pname, &value);
+            }
+            return true;
+        case kObjectCompileStatusArb:
+        case kObjectShaderSourceLengthArb:
+            if (!isShader) {
+                break;
+            }
+            glGetShaderiv(name, pname, &value);
+            return true;
+        case kObjectLinkStatusArb:
+        case kObjectValidateStatusArb:
+        case kObjectAttachedObjectsArb:
+        case kObjectActiveUniformsArb:
+        case kObjectActiveUniformMaxLengthArb:
+            if (!isProgram) {
+                break;
+            }
+            glGetProgramiv(name, pname, &value);
+            return true;
+        default:
+            ctx->pushError(GL_INVALID_ENUM, label, "pname is not an object parameter");
+            return false;
+    }
+    ctx->pushError(GL_INVALID_OPERATION, label, "the object has no such parameter");
+    return false;
+}
+}  // namespace
+
+void APIENTRY glDeleteObjectARB(GLhandleARB obj) {
+    if (shaderObjectCommandsOff()) {
+        return;
+    }
+    const GLuint name = shaderObjectName(obj);
+    // DeleteObjectARB silently ignores the value zero.
+    if (name == 0) {
+        return;
+    }
+    if (glIsShader(name) == GL_TRUE) {
+        glDeleteShader(name);
+        return;
+    }
+    if (glIsProgram(name) == GL_TRUE) {
+        glDeleteProgram(name);
+        return;
+    }
+    if (auto* ctx = requireCurrentContext("glDeleteObjectARB")) {
+        ctx->pushError(GL_INVALID_VALUE, "glDeleteObjectARB",
+                       "the handle names no shader or program object");
+    }
+}
+
+GLhandleARB APIENTRY glGetHandleARB(GLenum pname) {
+    if (shaderObjectCommandsOff()) {
+        return shaderObjectHandle(0);
+    }
+    // Section 6.1.12: PROGRAM_OBJECT_ARB names the program object in use.
+    if (pname != kProgramObjectArb) {
+        if (auto* ctx = requireCurrentContext("glGetHandleARB")) {
+            ctx->pushError(GL_INVALID_ENUM, "glGetHandleARB", "pname is not a state item");
+        }
+        return shaderObjectHandle(0);
+    }
+    GLint program = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    return shaderObjectHandle(static_cast<GLuint>(program));
+}
+
+void APIENTRY glGetObjectParameterivARB(GLhandleARB obj, GLenum pname, GLint* params) {
+    if (shaderObjectCommandsOff()) {
+        return;
+    }
+    GLint value = 0;
+    if (shaderObjectParameter("glGetObjectParameterivARB", obj, pname, value) && params != nullptr) {
+        params[0] = value;
+    }
+}
+
+void APIENTRY glGetObjectParameterfvARB(GLhandleARB obj, GLenum pname, GLfloat* params) {
+    if (shaderObjectCommandsOff()) {
+        return;
+    }
+    GLint value = 0;
+    if (shaderObjectParameter("glGetObjectParameterfvARB", obj, pname, value) && params != nullptr) {
+        params[0] = static_cast<GLfloat>(value);
+    }
+}
+
+void APIENTRY glGetInfoLogARB(GLhandleARB obj, GLsizei maxLength, GLsizei* length, GLcharARB* infoLog) {
+    if (shaderObjectCommandsOff()) {
+        return;
+    }
+    const GLuint name = shaderObjectName(obj);
+    if (name != 0 && glIsShader(name) == GL_TRUE) {
+        glGetShaderInfoLog(name, maxLength, length, infoLog);
+        return;
+    }
+    if (name != 0 && glIsProgram(name) == GL_TRUE) {
+        glGetProgramInfoLog(name, maxLength, length, infoLog);
+        return;
+    }
+    if (auto* ctx = requireCurrentContext("glGetInfoLogARB")) {
+        ctx->pushError(GL_INVALID_VALUE, "glGetInfoLogARB",
+                       "the handle names no shader or program object");
+    }
+}
+
+void APIENTRY glGetAttachedObjectsARB(GLhandleARB containerObj, GLsizei maxCount, GLsizei* count,
+                                      GLhandleARB* obj) {
+    if (shaderObjectCommandsOff()) {
+        return;
+    }
+    const GLuint name = shaderObjectName(containerObj);
+    auto* ctx = requireCurrentContext("glGetAttachedObjectsARB");
+    if (ctx == nullptr) {
+        return;
+    }
+    if (name == 0 || (glIsProgram(name) != GL_TRUE && glIsShader(name) != GL_TRUE)) {
+        ctx->pushError(GL_INVALID_VALUE, "glGetAttachedObjectsARB",
+                       "the handle names no shader or program object");
+        return;
+    }
+    if (glIsProgram(name) != GL_TRUE) {
+        ctx->pushError(GL_INVALID_OPERATION, "glGetAttachedObjectsARB",
+                       "the container is not a program object");
+        return;
+    }
+    if (maxCount < 0) {
+        ctx->pushError(GL_INVALID_VALUE, "glGetAttachedObjectsARB", "maxCount is negative");
+        return;
+    }
+    // The names the core query returns, each written as a handle.
+    GLint attached = 0;
+    glGetProgramiv(name, GL_ATTACHED_SHADERS, &attached);
+    std::vector<GLuint> names(static_cast<std::size_t>(std::max<GLint>(attached, 0)) + 1u, 0u);
+    GLsizei written = 0;
+    glGetAttachedShaders(name, std::min<GLsizei>(maxCount, static_cast<GLsizei>(names.size())),
+                         &written, names.data());
+    if (obj != nullptr) {
+        for (GLsizei i = 0; i < written; ++i) {
+            obj[i] = shaderObjectHandle(names[static_cast<std::size_t>(i)]);
+        }
+    }
+    if (count != nullptr) {
+        *count = written;
+    }
+}
+
+// ---------------------------------------------------------------------------
 // GL_ARB_bindless_texture (16 functions), resolved by appglGetProcAddress only
 // while extensions::bindlessTextureRequested() is true
 // ---------------------------------------------------------------------------

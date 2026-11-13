@@ -903,4 +903,11 @@ bool assemblyProgramCommandsRequested() {
     return arbVertexProgramRequested() || arbFragmentProgramRequested();
 }
 
+bool arbShaderObjectsRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-arb-shader-objects", {},
+        {"APPGL_ADVERTISE_ARB_SHADER_OBJECTS"}, true);
+    return enabled;
+}
+
 }  // namespace appgl::extensions

@@ -125,6 +125,17 @@ bool nvFragmentProgramOptionRequested();
 // resolves them while either extension is requested.
 bool assemblyProgramCommandsRequested();
 
+// GL_ARB_shader_objects: the generic object commands (DeleteObjectARB,
+// GetHandleARB, GetObjectParameter{fi}vARB, GetInfoLogARB,
+// GetAttachedObjectsARB), whose handles carry the 32-bit name of a shader
+// or program object, and the name, advertised in a context of the
+// compatibility profile. True unless APPGL_ADVERTISE_ARB_SHADER_OBJECTS=0;
+// while it is false appglGetProcAddress resolves the six commands to null,
+// each returns at once if called through its exported symbol, and the
+// name is not advertised. The extension's other commands are aliases of
+// the core shader and program commands and resolve either way.
+bool arbShaderObjectsRequested();
+
 // GL_ARB_bindless_texture: texture and image handles, their residency, the
 // handle uniform commands and the 64-bit vertex attribute commands, and the
 // name in the extension string. False unless

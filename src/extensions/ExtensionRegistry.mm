@@ -341,6 +341,11 @@ void seedBaseExtensions(RegistryState& state) {
         // and implemented wherever the stencil test is.
         state.activeExtensions.push_back("GL_EXT_stencil_wrap");
         state.activeExtensions.push_back("GL_ARB_depth_buffer_float");
+        // The generic object commands over the shader and program objects,
+        // while their flag is on.
+        if (arbShaderObjectsRequested()) {
+            state.activeExtensions.push_back("GL_ARB_shader_objects");
+        }
         state.activeExtensions.push_back("GL_ARB_window_pos");
         // The fog coordinate (GL 4.6 compatibility sections 10.2.2 and
         // 16.4) under its EXT name, while its flag is on.

@@ -6533,6 +6533,60 @@
       "notes": ""
     },
     {
+      "name": "glDeleteObjectARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_shader_objects",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetHandleARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_shader_objects",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetObjectParameterfvARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_shader_objects",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetObjectParameterivARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_shader_objects",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetInfoLogARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_shader_objects",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetAttachedObjectsARB",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_ARB_shader_objects",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
       "name": "glGetTextureHandleARB",
       "subsystem": "direct state access",
       "introducedVersion": "GL_ARB_bindless_texture",

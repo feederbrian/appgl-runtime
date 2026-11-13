@@ -644,6 +644,13 @@ void APIENTRY glMultiDrawMeshTasksIndirectCountEXT(GLintptr indirect, GLintptr d
 void APIENTRY glUseShaderProgramEXT(GLenum type, GLuint program);
 void APIENTRY glActiveProgramEXT(GLuint program);
 GLuint APIENTRY glCreateShaderProgramEXT(GLenum type, const GLchar* string);
+// GL_ARB_shader_objects generic object commands (6 functions)
+void APIENTRY glDeleteObjectARB(GLhandleARB obj);
+GLhandleARB APIENTRY glGetHandleARB(GLenum pname);
+void APIENTRY glGetObjectParameterfvARB(GLhandleARB obj, GLenum pname, GLfloat* params);
+void APIENTRY glGetObjectParameterivARB(GLhandleARB obj, GLenum pname, GLint* params);
+void APIENTRY glGetInfoLogARB(GLhandleARB obj, GLsizei maxLength, GLsizei* length, GLcharARB* infoLog);
+void APIENTRY glGetAttachedObjectsARB(GLhandleARB containerObj, GLsizei maxCount, GLsizei* count, GLhandleARB* obj);
 // GL_ARB_bindless_texture (16 functions)
 GLuint64 APIENTRY glGetTextureHandleARB(GLuint texture);
 GLuint64 APIENTRY glGetTextureSamplerHandleARB(GLuint texture, GLuint sampler);
