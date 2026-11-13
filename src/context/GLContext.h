@@ -989,6 +989,16 @@ public:
     void setPixelZoomCompat(GLfloat xfactor, GLfloat yfactor);
     bool pixelTransferCompat(GLenum pname, GLfloat param);
     bool pixelMapCompat(GLenum map, GLsizei mapsize, const GLfloat* values);
+    // GL 4.6 compatibility section 8.4.3: PixelMap{ui us f}v with the
+    // entries in `type` (FLOAT, UNSIGNED_INT or UNSIGNED_SHORT), and
+    // GetPixelMap{ui us f}v / GetnPixelMap{ui us f}v.
+    bool pixelMapTypedCompat(GLenum map, GLsizei mapsize, GLenum type,
+                             const void* values);
+    void getPixelMapCompat(GLenum map, GLenum type, GLsizei bufSize,
+                           bool robust, void* values);
+    // PIXEL_MAP_x_SIZE: true with the size written when pname names one of
+    // the ten maps' sizes.
+    bool pixelMapSizeCompat(GLenum pname, GLint* data) const;
     void pushAttribCompat(GLbitfield mask);
     void popAttribCompat();
     // The client attribute stack (glPushClientAttrib / glPopClientAttrib):

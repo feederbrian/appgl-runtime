@@ -2055,6 +2055,9 @@ extern "C" void APIENTRY glPixelZoom(GLfloat xfactor, GLfloat yfactor) {
     ctx->setPixelZoomCompat(xfactor, yfactor);
 }
 
+// GL 4.6 compatibility section 8.4.3: the entries are taken in the
+// command's type (from the bound pixel unpack buffer when there is one) and
+// converted as the context's table keeps them.
 extern "C" void APIENTRY glPixelMapfv(GLenum map,
                                       GLsizei mapsize,
                                       const GLfloat* values) {
@@ -2062,35 +2065,77 @@ extern "C" void APIENTRY glPixelMapfv(GLenum map,
     if (ctx == nullptr) {
         return;
     }
-    (void)ctx->pixelMapCompat(map, mapsize, values);
+    (void)ctx->pixelMapTypedCompat(map, mapsize, GL_FLOAT, values);
 }
 
 extern "C" void APIENTRY glPixelMapuiv(GLenum map,
                                        GLsizei mapsize,
                                        const GLuint* values) {
     auto* ctx = immediateContext();
-    if (ctx == nullptr || mapsize < 0 || values == nullptr) {
+    if (ctx == nullptr) {
         return;
     }
-    std::vector<GLfloat> converted(static_cast<std::size_t>(mapsize));
-    for (GLsizei i = 0; i < mapsize; ++i) {
-        converted[static_cast<std::size_t>(i)] = static_cast<GLfloat>(values[i]);
-    }
-    (void)ctx->pixelMapCompat(map, mapsize, converted.data());
+    (void)ctx->pixelMapTypedCompat(map, mapsize, GL_UNSIGNED_INT, values);
 }
 
 extern "C" void APIENTRY glPixelMapusv(GLenum map,
                                        GLsizei mapsize,
                                        const GLushort* values) {
     auto* ctx = immediateContext();
-    if (ctx == nullptr || mapsize < 0 || values == nullptr) {
+    if (ctx == nullptr) {
         return;
     }
-    std::vector<GLfloat> converted(static_cast<std::size_t>(mapsize));
-    for (GLsizei i = 0; i < mapsize; ++i) {
-        converted[static_cast<std::size_t>(i)] = static_cast<GLfloat>(values[i]);
+    (void)ctx->pixelMapTypedCompat(map, mapsize, GL_UNSIGNED_SHORT, values);
+}
+
+// GL 4.6 compatibility section 8.4.3.1: a map's whole table, in the
+// command's type, into client memory or the bound pixel pack buffer.
+extern "C" void APIENTRY glGetPixelMapfv(GLenum map, GLfloat* values) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
     }
-    (void)ctx->pixelMapCompat(map, mapsize, converted.data());
+    ctx->getPixelMapCompat(map, GL_FLOAT, 0, false, values);
+}
+
+extern "C" void APIENTRY glGetPixelMapuiv(GLenum map, GLuint* values) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->getPixelMapCompat(map, GL_UNSIGNED_INT, 0, false, values);
+}
+
+extern "C" void APIENTRY glGetPixelMapusv(GLenum map, GLushort* values) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->getPixelMapCompat(map, GL_UNSIGNED_SHORT, 0, false, values);
+}
+
+extern "C" void APIENTRY glGetnPixelMapfv(GLenum map, GLsizei bufSize, GLfloat* values) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->getPixelMapCompat(map, GL_FLOAT, bufSize, true, values);
+}
+
+extern "C" void APIENTRY glGetnPixelMapuiv(GLenum map, GLsizei bufSize, GLuint* values) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->getPixelMapCompat(map, GL_UNSIGNED_INT, bufSize, true, values);
+}
+
+extern "C" void APIENTRY glGetnPixelMapusv(GLenum map, GLsizei bufSize, GLushort* values) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->getPixelMapCompat(map, GL_UNSIGNED_SHORT, bufSize, true, values);
 }
 
 extern "C" void APIENTRY glPixelTransferf(GLenum pname, GLfloat param) {

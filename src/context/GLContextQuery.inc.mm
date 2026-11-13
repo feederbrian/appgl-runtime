@@ -1055,6 +1055,11 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
     if (queryCompatAdmissionInteger(impl_->compatPolicy, pname, data)) {
         return true;
     }
+    // GL 4.6 compatibility section 8.4.3: PIXEL_MAP_x_SIZE, the size of the
+    // pixel map x (initially 1).
+    if (appglAdvertiseCompatProfile() && pixelMapSizeCompat(pname, data)) {
+        return true;
+    }
     if (isLegacySecondaryColorArrayParameter(pname)) {
         switch (pname) {
             case GL_SECONDARY_COLOR_ARRAY_SIZE:

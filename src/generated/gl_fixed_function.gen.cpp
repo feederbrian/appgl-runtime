@@ -198,27 +198,6 @@ extern "C" void APIENTRY glGetMapiv(GLenum target, GLenum query, GLint *v) {
     return;
 }
 
-extern "C" void APIENTRY glGetPixelMapfv(GLenum map, GLfloat *values) {
-    (void)map;
-    (void)values;
-    appgl::Runtime::shared().recordFixedFunctionStub("glGetPixelMapfv");
-    return;
-}
-
-extern "C" void APIENTRY glGetPixelMapuiv(GLenum map, GLuint *values) {
-    (void)map;
-    (void)values;
-    appgl::Runtime::shared().recordFixedFunctionStub("glGetPixelMapuiv");
-    return;
-}
-
-extern "C" void APIENTRY glGetPixelMapusv(GLenum map, GLushort *values) {
-    (void)map;
-    (void)values;
-    appgl::Runtime::shared().recordFixedFunctionStub("glGetPixelMapusv");
-    return;
-}
-
 extern "C" void APIENTRY glGetnColorTable(GLenum target, GLenum format, GLenum type, GLsizei bufSize, void *table) {
     (void)target;
     (void)format;
@@ -285,30 +264,6 @@ extern "C" void APIENTRY glGetnMinmax(GLenum target, GLboolean reset, GLenum for
     (void)bufSize;
     (void)values;
     appgl::Runtime::shared().recordFixedFunctionStub("glGetnMinmax");
-    return;
-}
-
-extern "C" void APIENTRY glGetnPixelMapfv(GLenum map, GLsizei bufSize, GLfloat *values) {
-    (void)map;
-    (void)bufSize;
-    (void)values;
-    appgl::Runtime::shared().recordFixedFunctionStub("glGetnPixelMapfv");
-    return;
-}
-
-extern "C" void APIENTRY glGetnPixelMapuiv(GLenum map, GLsizei bufSize, GLuint *values) {
-    (void)map;
-    (void)bufSize;
-    (void)values;
-    appgl::Runtime::shared().recordFixedFunctionStub("glGetnPixelMapuiv");
-    return;
-}
-
-extern "C" void APIENTRY glGetnPixelMapusv(GLenum map, GLsizei bufSize, GLushort *values) {
-    (void)map;
-    (void)bufSize;
-    (void)values;
-    appgl::Runtime::shared().recordFixedFunctionStub("glGetnPixelMapusv");
     return;
 }
 

@@ -249,6 +249,30 @@
 #ifndef GL_PIXEL_MAP_S_TO_S
 #define GL_PIXEL_MAP_S_TO_S 0x0C71
 #endif
+#ifndef GL_PIXEL_MAP_I_TO_I
+#define GL_PIXEL_MAP_I_TO_I 0x0C70
+#endif
+#ifndef GL_PIXEL_MAP_R_TO_R
+#define GL_PIXEL_MAP_R_TO_R 0x0C76
+#endif
+#ifndef GL_PIXEL_MAP_G_TO_G
+#define GL_PIXEL_MAP_G_TO_G 0x0C77
+#endif
+#ifndef GL_PIXEL_MAP_B_TO_B
+#define GL_PIXEL_MAP_B_TO_B 0x0C78
+#endif
+#ifndef GL_PIXEL_MAP_A_TO_A
+#define GL_PIXEL_MAP_A_TO_A 0x0C79
+#endif
+#ifndef GL_PIXEL_MAP_I_TO_I_SIZE
+#define GL_PIXEL_MAP_I_TO_I_SIZE 0x0CB0
+#endif
+#ifndef GL_PIXEL_MAP_A_TO_A_SIZE
+#define GL_PIXEL_MAP_A_TO_A_SIZE 0x0CB9
+#endif
+#ifndef GL_MAX_PIXEL_MAP_TABLE
+#define GL_MAX_PIXEL_MAP_TABLE 0x0D34
+#endif
 #ifndef GL_MAP_STENCIL
 #define GL_MAP_STENCIL 0x0D11
 #endif
@@ -43782,6 +43806,12 @@ fragment float4 appgl_bptc_readback_fs(
         std::vector<GLfloat>{1.0f, 1.0f},
     }};
     std::vector<GLfloat> pixelMapStencilToStencil{0.0f, 1.0f};
+    // GL 4.6 compatibility table 8.3: each pixel map's table as the
+    // application last specified it, indexed by the map name minus
+    // PIXEL_MAP_I_TO_I; an empty table is the initial one (one entry, 0).
+    // The index-to-colour and stencil maps also keep their draw-time copies
+    // above.
+    std::array<std::vector<GLfloat>, 10> pixelMapTables{};
 
     GLContext* owner = nullptr;
     std::string vendorString = "AppGL";
@@ -44357,6 +44387,178 @@ bool GLContext::pixelMapCompat(GLenum map, GLsizei mapsize, const GLfloat* value
                   "map is not a supported legacy index-to-color pixel map");
         return false;
     }
+    return true;
+}
+
+namespace {
+// GL 4.6 compatibility table 8.3: the maps whose entries are color or
+// stencil indices (I_TO_I and S_TO_S) rather than color components.
+bool appglPixelMapHoldsIndices(GLenum map) {
+    return map == GL_PIXEL_MAP_I_TO_I || map == GL_PIXEL_MAP_S_TO_S;
+}
+std::size_t appglPixelMapDatumBytes(GLenum type) {
+    return type == GL_UNSIGNED_SHORT ? sizeof(GLushort)
+         : type == GL_UNSIGNED_INT ? sizeof(GLuint) : sizeof(GLfloat);
+}
+}  // namespace
+
+// GL 4.6 compatibility section 8.4.3 (GL 2.1 section 3.6.3, table 3.3): the
+// ten tables take 1 to MAX_PIXEL_MAP_TABLE entries; a table addressed by an
+// index (I_TO_I, S_TO_S and the four I_TO_x maps) takes a power of two. A
+// component entry given as an unsigned integer is converted by equation 2.1
+// (c / (2^b - 1)), a floating-point one is clamped to [0, 1]; an index entry
+// is kept as the integer it gives, a stencil index given as floating point is
+// rounded to the nearest integer. With a pixel unpack buffer bound, values
+// is an offset into it. Between Begin and End the command is an
+// INVALID_OPERATION error (section 10.7.5).
+bool GLContext::pixelMapTypedCompat(GLenum map, GLsizei mapsize, GLenum type,
+                                    const void* values) {
+    const char* name = type == GL_UNSIGNED_SHORT ? "glPixelMapusv"
+                     : type == GL_UNSIGNED_INT ? "glPixelMapuiv" : "glPixelMapfv";
+    if (impl_->immediate.active && !displayListCompiling()) {
+        pushError(GL_INVALID_OPERATION, name,
+                  "cannot be called between glBegin and glEnd");
+        return false;
+    }
+    if (map < GL_PIXEL_MAP_I_TO_I || map > GL_PIXEL_MAP_A_TO_A) {
+        pushError(GL_INVALID_ENUM, name, "map is not a pixel map name");
+        return false;
+    }
+    GLint maxTable = 32;
+    if (impl_->capabilities != nullptr) {
+        GLint queried = 0;
+        if (impl_->capabilities->queryInteger(GL_MAX_PIXEL_MAP_TABLE, &queried) &&
+            queried > 0) {
+            maxTable = queried;
+        }
+    }
+    if (mapsize < 1 || mapsize > maxTable) {
+        pushError(GL_INVALID_VALUE, name,
+                  "mapsize is below one or above MAX_PIXEL_MAP_TABLE");
+        return false;
+    }
+    const bool indexAddressed = map <= GL_PIXEL_MAP_I_TO_A;
+    if (indexAddressed && (mapsize & (mapsize - 1)) != 0) {
+        pushError(GL_INVALID_VALUE, name,
+                  "a map addressed by an index takes a power-of-two size");
+        return false;
+    }
+    const std::size_t datumBytes = appglPixelMapDatumBytes(type);
+    auto [source, sourceOk] = impl_->resolveUnpackPBO(
+        values, static_cast<std::size_t>(mapsize) * datumBytes, datumBytes);
+    if (!sourceOk) {
+        pushError(GL_INVALID_OPERATION, name,
+                  "the pixel unpack buffer cannot supply the table");
+        return false;
+    }
+    if (source == nullptr) {
+        pushError(GL_INVALID_VALUE, name, "values is null");
+        return false;
+    }
+    const bool indices = appglPixelMapHoldsIndices(map);
+    std::vector<GLfloat> table(static_cast<std::size_t>(mapsize));
+    for (std::size_t i = 0; i < table.size(); ++i) {
+        GLfloat v = 0.0f;
+        if (type == GL_UNSIGNED_SHORT) {
+            const GLushort u = static_cast<const GLushort*>(source)[i];
+            v = indices ? static_cast<GLfloat>(u)
+                        : static_cast<GLfloat>(static_cast<double>(u) / 65535.0);
+        } else if (type == GL_UNSIGNED_INT) {
+            const GLuint u = static_cast<const GLuint*>(source)[i];
+            v = indices ? static_cast<GLfloat>(u)
+                        : static_cast<GLfloat>(static_cast<double>(u) / 4294967295.0);
+        } else {
+            const GLfloat f = static_cast<const GLfloat*>(source)[i];
+            v = map == GL_PIXEL_MAP_S_TO_S ? std::nearbyint(f)
+              : indices ? f : std::clamp(f, 0.0f, 1.0f);
+        }
+        table[i] = v;
+    }
+    impl_->pixelMapTables[map - GL_PIXEL_MAP_I_TO_I] = table;
+    if (map == GL_PIXEL_MAP_S_TO_S ||
+        (map >= GL_PIXEL_MAP_I_TO_R && map <= GL_PIXEL_MAP_I_TO_A)) {
+        (void)impl_->setCompatPixelMap(map, mapsize, table.data());
+    }
+    return true;
+}
+
+// GL 4.6 compatibility section 8.4.3.1: the table of map, converted to
+// type by the UNSIGNED_INT / UNSIGNED_SHORT entries of table 18.2 (round
+// (c x (2^b - 1)) for a component; an index as its integer), into client
+// memory or, with a pixel pack buffer bound, at the offset values in it.
+// GetnPixelMap writes no more than bufSize bytes: a larger table is an
+// INVALID_OPERATION error. A Get command executes at once while a list is
+// compiled (section 21.4.1); between Begin and End it is an
+// INVALID_OPERATION error (section 10.7.5).
+void GLContext::getPixelMapCompat(GLenum map, GLenum type, GLsizei bufSize,
+                                  bool robust, void* values) {
+    const char* name = robust
+        ? (type == GL_UNSIGNED_SHORT ? "glGetnPixelMapusv"
+           : type == GL_UNSIGNED_INT ? "glGetnPixelMapuiv" : "glGetnPixelMapfv")
+        : (type == GL_UNSIGNED_SHORT ? "glGetPixelMapusv"
+           : type == GL_UNSIGNED_INT ? "glGetPixelMapuiv" : "glGetPixelMapfv");
+    if (impl_->immediate.active) {
+        pushError(GL_INVALID_OPERATION, name,
+                  "cannot be called between glBegin and glEnd");
+        return;
+    }
+    if (robust && bufSize < 0) {
+        pushError(GL_INVALID_VALUE, name, "bufSize is negative");
+        return;
+    }
+    if (map < GL_PIXEL_MAP_I_TO_I || map > GL_PIXEL_MAP_A_TO_A) {
+        pushError(GL_INVALID_ENUM, name, "map is not a pixel map name");
+        return;
+    }
+    const std::vector<GLfloat>& stored =
+        impl_->pixelMapTables[map - GL_PIXEL_MAP_I_TO_I];
+    const std::vector<GLfloat> initial{0.0f};
+    const std::vector<GLfloat>& table = stored.empty() ? initial : stored;
+    const std::size_t datumBytes = appglPixelMapDatumBytes(type);
+    const std::size_t bytes = table.size() * datumBytes;
+    if (robust && bytes > static_cast<std::size_t>(bufSize)) {
+        pushError(GL_INVALID_OPERATION, name,
+                  "bufSize is smaller than the table");
+        return;
+    }
+    auto [destination, destinationOk] =
+        impl_->resolvePackPBO(values, bytes, datumBytes);
+    if (!destinationOk) {
+        pushError(GL_INVALID_OPERATION, name,
+                  "the pixel pack buffer cannot hold the table");
+        return;
+    }
+    if (destination == nullptr) {
+        return;
+    }
+    const bool indices = appglPixelMapHoldsIndices(map);
+    for (std::size_t i = 0; i < table.size(); ++i) {
+        const GLfloat v = table[i];
+        if (type == GL_UNSIGNED_SHORT) {
+            static_cast<GLushort*>(destination)[i] = indices
+                ? static_cast<GLushort>(std::clamp(v, 0.0f, 65535.0f))
+                : static_cast<GLushort>(std::lround(
+                      std::clamp(v, 0.0f, 1.0f) * 65535.0f));
+        } else if (type == GL_UNSIGNED_INT) {
+            static_cast<GLuint*>(destination)[i] = indices
+                ? static_cast<GLuint>(std::max(v, 0.0f))
+                : static_cast<GLuint>(std::llround(
+                      static_cast<double>(std::clamp(v, 0.0f, 1.0f)) *
+                      4294967295.0));
+        } else {
+            static_cast<GLfloat*>(destination)[i] = v;
+        }
+    }
+}
+
+bool GLContext::pixelMapSizeCompat(GLenum pname, GLint* data) const {
+    if (pname < GL_PIXEL_MAP_I_TO_I_SIZE || pname > GL_PIXEL_MAP_A_TO_A_SIZE ||
+        data == nullptr) {
+        return false;
+    }
+    const std::vector<GLfloat>& table =
+        impl_->pixelMapTables[pname - GL_PIXEL_MAP_I_TO_I_SIZE];
+    *data = table.empty() ? 1 : static_cast<GLint>(table.size());
     return true;
 }
 
