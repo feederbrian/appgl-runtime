@@ -1106,6 +1106,13 @@ public:
     void setInputVaryingComponents(std::vector<std::uint32_t> components) {
         inputVaryingComponents_ = std::move(components);
     }
+    // GLSL 4.60 section 4.3.9: the interface block (its type name) of each
+    // input varying, parallel to the input varying names; an empty name is a
+    // varying outside a block. A block member whose name repeats among the
+    // inputs is matched by its block's name and its own.
+    void setInputVaryingBlockNames(std::vector<std::string> blockNames) {
+        inputVaryingBlockNames_ = std::move(blockNames);
+    }
     // F58-c-3: Location / Component of each requested output varying (parallel
     // to outputVaryingNames_). A blank name — nameless SPIR-V, or a stage whose
     // consumer names the varying differently — is resolved through them.
@@ -1340,6 +1347,7 @@ private:
     std::vector<std::uint32_t> inputVaryingWidths_;
     std::vector<std::uint32_t> inputVaryingLocations_;
     std::vector<std::uint32_t> inputVaryingComponents_;
+    std::vector<std::string> inputVaryingBlockNames_;
     std::vector<std::uint32_t> outputVaryingLocations_;
     std::vector<std::uint32_t> outputVaryingComponents_;
     std::vector<std::string> outputVaryingNames_;
@@ -4730,6 +4738,46 @@ void Interpreter::initVariables(const std::vector<PerVertexInput>& inputs) {
                                         if (inputVaryingNames_[j] == memberName) {
                                             varyingIdx = static_cast<int>(j);
                                             break;
+                                        }
+                                    }
+                                    // GLSL 4.60 section 4.3.9: a member matches the
+                                    // previous stage's output by its block's name and
+                                    // its own name, and two blocks may declare members
+                                    // of one name. When the name occurs more than once
+                                    // among the inputs and their blocks are known, the
+                                    // input of this member's block is taken; a name
+                                    // that occurs once keeps its match.
+                                    if (varyingIdx >= 0 &&
+                                        inputVaryingBlockNames_.size() == inputVaryingNames_.size()) {
+                                        const auto blockNameIt = module_.names.find(pointeeType.componentType);
+                                        const std::string blockName =
+                                            blockNameIt != module_.names.end() ? blockNameIt->second : std::string();
+                                        std::size_t sameName = 0;
+                                        int byBlock = -1;
+                                        for (std::size_t j = 0; j < inputVaryingNames_.size(); ++j) {
+                                            if (inputVaryingNames_[j] != memberName) {
+                                                continue;
+                                            }
+                                            ++sameName;
+                                            if (byBlock < 0 && !blockName.empty() &&
+                                                inputVaryingBlockNames_[j] == blockName) {
+                                                byBlock = static_cast<int>(j);
+                                            }
+                                        }
+                                        if (sameName > 1u) {
+                                            static const bool traceBlockMembers =
+                                                std::getenv("APPGL_TRACE_GS_BLOCK_MEMBERS") != nullptr;
+                                            if (traceBlockMembers && vi == 0) {
+                                                std::fprintf(stderr,
+                                                    "[APPGL_GS_BLOCK_MEMBER] block '%s' member '%s': %zu inputs of that name, "
+                                                    "first match %d (block '%s'), taken %d\n",
+                                                    blockName.c_str(), memberName.c_str(), sameName, varyingIdx,
+                                                    inputVaryingBlockNames_[static_cast<std::size_t>(varyingIdx)].c_str(),
+                                                    byBlock >= 0 ? byBlock : varyingIdx);
+                                            }
+                                            if (byBlock >= 0) {
+                                                varyingIdx = byBlock;
+                                            }
                                         }
                                     }
                                     if (varyingIdx >= 0 &&
@@ -12893,6 +12941,10 @@ struct OutputVaryingDesc {
     // The shader gave this output its location (on the variable, on its
     // block or on the member); false when it is numbered below.
     bool declaredLocation = false;
+    // The type name of the interface block this entry is a member of, empty
+    // for a variable outside a block. GLSL 4.60 section 4.3.9: the next stage
+    // matches a block member by its block's name and its own name.
+    std::string blockName;
 };
 
 std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
@@ -12984,6 +13036,9 @@ std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
                         if (nameIt != mnIt->second.end()) mname = nameIt->second;
                     }
                     if (!mname.empty()) d.name = mname;
+                    if (auto blockIt = mod.names.find(pointeeId); blockIt != mod.names.end()) {
+                        d.blockName = blockIt->second;
+                    }
                     d.width = mod.scalarWidth(st.memberTypes[0]);
                     d.scalarByteSize = scalarByteSizeForType(mod, st.memberTypes[0]);
                     d.baseType = baseTypeForType(mod, st.memberTypes[0]);
@@ -13020,6 +13075,9 @@ std::vector<OutputVaryingDesc> gatherOutputVaryings(const SpirvModule& mod) {
                         }
                         md.name = mname.empty()
                             ? (info.name + "." + std::to_string(m)) : mname;
+                        if (auto blockIt = mod.names.find(pointeeId); blockIt != mod.names.end()) {
+                            md.blockName = blockIt->second;
+                        }
                         md.width = mod.scalarWidth(st.memberTypes[m]);
                         md.scalarByteSize = scalarByteSizeForType(mod, st.memberTypes[m]);
                         md.baseType = baseTypeForType(mod, st.memberTypes[m]);
@@ -16180,9 +16238,14 @@ EmulatedDraw emulateGeometryDraw(
     // identity; a nameless module's blank names would otherwise all match the
     // first Output variable (every varying then carried the position).
     std::vector<std::pair<std::uint32_t, std::uint32_t>> vsOutIds;
+    // The block type name of each vertex output (empty outside a block).
+    std::vector<std::string> vsOutBlockNames;
     if (haveVs) {
         const auto vsOuts = gatherOutputVaryings(vsMod);
         vsOutNames.reserve(vsOuts.size());
+        for (const auto& v : vsOuts) {
+            vsOutBlockNames.push_back(v.blockName);
+        }
         vsOutWidths.reserve(vsOuts.size());
         vsOutLocations.reserve(vsOuts.size());
         for (const auto& v : vsOuts) {
@@ -16594,6 +16657,15 @@ EmulatedDraw emulateGeometryDraw(
                 interp.setInputVaryingComponents(
                     (priorStageOutput != nullptr && priorStageOutput->ok)
                         ? std::vector<std::uint32_t>{} : vsOutComponents);
+                // GLSL 4.60 section 4.3.9: the block of each vertex output, so
+                // a repeated member name finds its own block's output. A prior
+                // tessellation stage hands no block names (the base's match).
+                if ((priorStageOutput == nullptr || !priorStageOutput->ok) &&
+                    vsOutBlockNames.size() == vsOutNames.size()) {
+                    std::vector<std::string> blockNames = vsOutBlockNames;
+                    blockNames.resize(interpGsInNames->size());
+                    interp.setInputVaryingBlockNames(std::move(blockNames));
+                }
                 interp.setUniforms(&gsUniforms);
                 // A prior tessellation stage publishes the per-instance
                 // patch index as the primitive id; otherwise number the
