@@ -3560,6 +3560,169 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                             canRebaseSingleArrayDraw, true, &impl_->coldPathProfile,
                             impl_->frameGraph.get());
                     }
+                    // GL 4.6 compatibility sections 10.2, 10.4 and 10.7.4: a
+                    // drawing command transfers every enabled array an input of
+                    // the vertex shader reads, whichever array the position
+                    // comes from, and the fixed-function arrays are state apart
+                    // from the generic ones. An input of a conventional
+                    // attribute (the colours, a texture coordinate set, the
+                    // normal, the fog coordinate) whose generic array is
+                    // disabled and whose fixed-function array is enabled reads
+                    // that array, one 16-byte slot per vertex; with its array
+                    // disabled it keeps its current value below. A draw whose
+                    // array storage cannot be resolved keeps the current values.
+                    {
+                        using LegacyArray = std::remove_reference_t<
+                            decltype(impl_->legacyColorArray)>;
+                        struct ConventionalSource {
+                            GLuint location = 0;
+                            GLint components = 4;
+                            const LegacyArray* array = nullptr;
+                            bool normalize = false;
+                            const std::uint8_t* base = nullptr;
+                            std::size_t availableBytes = 0;
+                            std::size_t stride = 0;
+                        };
+                        constexpr std::string_view kTexCoordInputPrefix =
+                            "appgl_MultiTexCoord";
+                        std::vector<ConventionalSource> conventionalSources;
+                        bool conventionalSourcesResolved = true;
+                        for (const auto& input :
+                             program->vertexReflection.vertexInputs) {
+                            if (input.containsFp64 ||
+                                input.sourceLocation >= vao->attributes.size() ||
+                                vao->attributes[input.sourceLocation].enabled ||
+                                translatedDrawHasVertexLayoutAt(tdi, input.location)) {
+                                continue;
+                            }
+                            std::string_view inputName(input.name);
+                            if (!inputName.empty() && inputName.front() == '_') {
+                                inputName.remove_prefix(1);
+                            }
+                            ConventionalSource source;
+                            source.location = input.location;
+                            source.components = std::max<GLint>(
+                                1, std::min<GLint>(
+                                       4, shaderVertexInputComponentCount(input.type)));
+                            // Table 10.4: colours and normals of an integer
+                            // type are normalized; texture coordinates and fog
+                            // coordinates are taken as given.
+                            if (inputName == "appgl_Color") {
+                                source.array = &impl_->legacyColorArray;
+                                source.normalize = true;
+                            } else if (inputName == "appgl_SecondaryColor") {
+                                source.array = &impl_->legacySecondaryColorArray;
+                                source.normalize = true;
+                            } else if (inputName == "appgl_Normal") {
+                                source.array = &impl_->legacyNormalArray;
+                                source.normalize = true;
+                            } else if (inputName == "appgl_FogCoord") {
+                                source.array = &impl_->legacyFogCoordArray;
+                            } else if (inputName.size() ==
+                                           kTexCoordInputPrefix.size() + 1 &&
+                                       inputName.compare(
+                                           0, kTexCoordInputPrefix.size(),
+                                           kTexCoordInputPrefix) == 0 &&
+                                       inputName.back() >= '0' &&
+                                       inputName.back() <= '7') {
+                                source.array = &impl_->legacyTexCoordArrays[
+                                    static_cast<std::size_t>(inputName.back() - '0')];
+                            } else {
+                                continue;
+                            }
+                            const LegacyArray& array = *source.array;
+                            if (!array.enabled ||
+                                (array.pointer == nullptr && array.bufferName == 0) ||
+                                !appglLegacyClientArrayTypeConvertibleToFloat(array.type) ||
+                                array.size < 1 || array.size > 4) {
+                                continue;
+                            }
+                            if (array.bufferName != 0) {
+                                GLBufferObject* buffer =
+                                    impl_->objects->buffers().get(array.bufferName);
+                                const std::uintptr_t offset =
+                                    reinterpret_cast<std::uintptr_t>(array.pointer);
+                                if (buffer == nullptr || buffer->shadowBytes.empty() ||
+                                    offset > buffer->shadowBytes.size()) {
+                                    conventionalSourcesResolved = false;
+                                    break;
+                                }
+                                source.base = impl_->bufferBytesForCpuRead(*buffer) +
+                                    static_cast<std::size_t>(offset);
+                                source.availableBytes = buffer->shadowBytes.size() -
+                                    static_cast<std::size_t>(offset);
+                            } else {
+                                source.base =
+                                    static_cast<const std::uint8_t*>(array.pointer);
+                                source.availableBytes =
+                                    std::numeric_limits<std::size_t>::max();
+                            }
+                            source.stride = array.stride > 0
+                                ? static_cast<std::size_t>(array.stride)
+                                : appglLegacyClientArrayElementSize(array.type,
+                                                                    array.size);
+                            conventionalSources.push_back(source);
+                        }
+                        if (conventionalSourcesResolved &&
+                            !conventionalSources.empty() && first >= 0) {
+                            constexpr std::size_t kSlotBytes = 4u * sizeof(float);
+                            static constexpr float kArrayDefaults[4] = {
+                                0.0f, 0.0f, 0.0f, 1.0f};
+                            // Vertex i of the draw reads row baseVertex + i:
+                            // a draw that keeps first as its base reads the
+                            // arrays' elements from row zero.
+                            const GLint baseVertex = std::max<GLint>(tdi.baseVertex, 0);
+                            const std::size_t rowCount =
+                                static_cast<std::size_t>(baseVertex) +
+                                static_cast<std::size_t>(count);
+                            const GLint firstElement = first - baseVertex;
+                            TranslatedDrawInfo::ExtraVertexBuffer conventionalBuffer;
+                            conventionalBuffer.divisor = 0;
+                            conventionalBuffer.constantStep = false;
+                            conventionalBuffer.stride =
+                                kSlotBytes * conventionalSources.size();
+                            conventionalBuffer.ownedData.assign(
+                                conventionalBuffer.stride * rowCount, 0u);
+                            for (std::size_t k = 0; k < conventionalSources.size(); ++k) {
+                                const ConventionalSource& source = conventionalSources[k];
+                                for (std::size_t row = 0; row < rowCount; ++row) {
+                                    float value[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+                                    const GLint element =
+                                        firstElement + static_cast<GLint>(row);
+                                    if (element >= 0) {
+                                        (void)appglLegacyClientArrayReadFloatVector(
+                                            source.base, source.availableBytes,
+                                            static_cast<GLuint>(element), source.stride,
+                                            source.array->size, source.array->type,
+                                            source.normalize, kArrayDefaults, value);
+                                    }
+                                    std::memcpy(conventionalBuffer.ownedData.data() +
+                                                    row * conventionalBuffer.stride +
+                                                    k * kSlotBytes,
+                                                value, sizeof(value));
+                                }
+                                TranslatedDrawInfo::VertexAttributeLayout layout;
+                                layout.location = source.location;
+                                layout.offset = k * kSlotBytes;
+                                layout.glType = GL_FLOAT;
+                                layout.glComponentCount = source.components;
+                                layout.glNormalized = GL_FALSE;
+                                layout.glIsInteger = false;
+                                conventionalBuffer.attributes.push_back(layout);
+                            }
+                            conventionalBuffer.byteCount =
+                                conventionalBuffer.ownedData.size();
+                            tdi.extraVertexBuffers.push_back(
+                                std::move(conventionalBuffer));
+                            phase2PlanInvalidateVaoLayoutSegmentHash(tdi);
+                            if (std::getenv("APPGL_TRACE_CONVENTIONAL_ARRAYS") != nullptr) {
+                                std::fprintf(stderr,
+                                    "[APPGL conventional-arrays] glDrawArrays program=%u "
+                                    "inputs=%zu rows=%zu\n",
+                                    programName, conventionalSources.size(), rowCount);
+                            }
+                        }
+                    }
                     appendCurrentGenericVertexAttributes(
                         tdi, vao, &impl_->coldPathProfile,
                         impl_->immediate.currentColor);
