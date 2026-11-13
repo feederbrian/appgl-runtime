@@ -82,19 +82,20 @@ bool meshShaderStagesRequested();
 // objects, their strings, parameters and queries, the two program modes and
 // the draw route that runs the bound programs. In a context of the
 // compatibility profile each name is advertised, and its target, enable and
-// queries are accepted, exactly while its function here is true. False
-// unless APPGL_ADVERTISE_ARB_VERTEX_PROGRAM=1 or
-// APPGL_ADVERTISE_ARB_FRAGMENT_PROGRAM=1.
+// queries are accepted, exactly while its function here is true. True
+// unless APPGL_ADVERTISE_ARB_VERTEX_PROGRAM=0 or
+// APPGL_ADVERTISE_ARB_FRAGMENT_PROGRAM=0 turns that extension off.
 bool arbVertexProgramRequested();
 bool arbFragmentProgramRequested();
 // The option profiles over the program languages, each with the language
 // it extends: GL_ARB_fragment_program_shadow (the shadow texture targets of
 // fragment programs), GL_NV_vertex_program2_option and
 // GL_NV_fragment_program_option. With its function false an option line
-// is an unknown option and the name is not advertised. False unless
-// APPGL_ADVERTISE_ARB_FRAGMENT_PROGRAM_SHADOW=1,
-// APPGL_ADVERTISE_NV_VERTEX_PROGRAM2_OPTION=1 or
-// APPGL_ADVERTISE_NV_FRAGMENT_PROGRAM_OPTION=1.
+// is an unknown option and the name is not advertised. True while the
+// language it extends is on, unless
+// APPGL_ADVERTISE_ARB_FRAGMENT_PROGRAM_SHADOW=0,
+// APPGL_ADVERTISE_NV_VERTEX_PROGRAM2_OPTION=0 or
+// APPGL_ADVERTISE_NV_FRAGMENT_PROGRAM_OPTION=0 turns it off.
 bool arbFragmentProgramShadowRequested();
 bool nvVertexProgram2OptionRequested();
 bool nvFragmentProgramOptionRequested();
