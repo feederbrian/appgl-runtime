@@ -1,8 +1,23 @@
 diff --git a/SPIRV/GlslangToSpv.cpp b/SPIRV/GlslangToSpv.cpp
-index 9dbd527..1be1582 100644
+index 9dbd527..a9c2f8f 100644
 --- a/SPIRV/GlslangToSpv.cpp
 +++ b/SPIRV/GlslangToSpv.cpp
-@@ -715,6 +715,9 @@ spv::BuiltIn TGlslangToSpvTraverser::TranslateBuiltInDecoration(glslang::TBuiltI
+@@ -262,6 +262,14 @@ protected:
+     bool linkageOnly;                  // true when visiting the set of objects in the AST present only for
+                                        // establishing interface, whether or not they were statically used
+     std::set<spv::Id> iOSet;           // all input/output variables from either static use or declaration of interface
++    // [appgl-local] GL_ARB_bindless_texture on the relaxed desktop client (TIntermediate::appglBindlessUnit): sampler
++    // and image values are 64-bit handles held as uvec2, and lookups index the runtime's descriptor tables
++    bool appglBindless = false;
++    std::unordered_map<std::string, spv::Id> appglBindlessTables;
++    unsigned appglBindlessNextBinding = 0;
++    bool appglIsHandle(const glslang::TType& type) const;
++    bool appglOpaqueAreHandles(const glslang::TType& type) const;
++    spv::Id appglBindlessTableElement(const glslang::TType& valueType, spv::Id handle, bool atomic);
+     const glslang::TIntermediate* glslangIntermediate;
+     bool nanMinMaxClamp;               // true if use NMin/NMax/NClamp instead of FMin/FMax/FClamp
+     spv::Id stdBuiltins;
+@@ -715,6 +723,9 @@ spv::BuiltIn TGlslangToSpvTraverser::TranslateBuiltInDecoration(glslang::TBuiltI
  
      case glslang::EbvNumWorkGroups:        return spv::BuiltIn::NumWorkgroups;
      case glslang::EbvWorkGroupSize:        return spv::BuiltIn::WorkgroupSize;
@@ -12,7 +27,25 @@ index 9dbd527..1be1582 100644
      case glslang::EbvWorkGroupId:          return spv::BuiltIn::WorkgroupId;
      case glslang::EbvLocalInvocationId:    return spv::BuiltIn::LocalInvocationId;
      case glslang::EbvLocalInvocationIndex: return spv::BuiltIn::LocalInvocationIndex;
-@@ -2789,6 +2792,24 @@ bool TGlslangToSpvTraverser::visitUnary(glslang::TVisit /* visit */, glslang::TI
+@@ -1400,7 +1411,8 @@ spv::StorageClass TGlslangToSpvTraverser::TranslateStorageClass(const glslang::T
+             type.getQualifier().storage == glslang::EvqUniform) {
+         if (type.isAtomic())
+             return spv::StorageClass::AtomicCounter;
+-        if (type.containsOpaque() && !glslangIntermediate->getBindlessMode()) {
++        if (type.containsOpaque() && !glslangIntermediate->getBindlessMode() &&
++            !(appglBindless && appglOpaqueAreHandles(type))) {
+             if (type.getQualifier().storage == glslang::EvqResourceHeap ||
+                 type.getQualifier().storage == glslang::EvqSamplerHeap)
+                 return spv::StorageClass::Uniform;
+@@ -1660,6 +1672,7 @@ TGlslangToSpvTraverser::TGlslangToSpvTraverser(unsigned int spvVersion,
+     bool isMeshShaderExt = (glslangIntermediate->getRequestedExtensions().find(glslang::E_GL_EXT_mesh_shader) !=
+                             glslangIntermediate->getRequestedExtensions().end());
+     spv::ExecutionModel executionModel = TranslateExecutionModel(glslangIntermediate->getStage(), isMeshShaderExt);
++    appglBindless = glslangIntermediate->appglBindlessUnit();
+ 
+     builder.clearAccessChain();
+     builder.setSource(TranslateSourceLanguage(glslangIntermediate->getSource(), glslangIntermediate->getProfile()),
+@@ -2789,6 +2802,24 @@ bool TGlslangToSpvTraverser::visitUnary(glslang::TVisit /* visit */, glslang::TI
          // So, this has to be block.lastMember.length().
          // SPV wants "block" and member number as the operands, go get them.
  
@@ -37,7 +70,30 @@ index 9dbd527..1be1582 100644
          uint32_t bits = node->getType().contains64BitInt() ? 64 : 32;
  
          spv::Id length;
-@@ -3108,6 +3129,19 @@ bool TGlslangToSpvTraverser::visitUnary(glslang::TVisit /* visit */, glslang::TI
+@@ -2950,6 +2981,22 @@ bool TGlslangToSpvTraverser::visitUnary(glslang::TVisit /* visit */, glslang::TI
+                                   TranslateNoContractionDecoration(node->getType().getQualifier()),
+                                   TranslateNonUniformDecoration(node->getType().getQualifier()) };
+ 
++    // [appgl-local] GL_ARB_bindless_texture section 5.4.1: a sampler or image built from a uvec2 (or an ivec2) is
++    // that pair of words, and uvec2 of a sampler or image value is its pair (ParseHelper: constructBuiltIn).
++    if (! result && appglBindless) {
++        if (node->getOp() == glslang::EOpPackUint2x32 && appglIsHandle(node->getType()))
++            result = node->getOperand()->getBasicType() == glslang::EbtUint
++                         ? operand
++                         : builder.createUnaryOp(spv::Op::OpBitcast, resultType(), operand);
++        else if (node->getOp() == glslang::EOpUnpackUint2x32 && appglIsHandle(node->getOperand()->getType()))
++            result = operand;
++        if (result) {
++            builder.clearAccessChain();
++            builder.setAccessChainRValue(result);
++            return false;
++        }
++    }
++
+     // it could be a conversion
+     if (! result) {
+         result = createConversion(node->getOp(), decorations, resultType(), operand,
+@@ -3108,6 +3155,19 @@ bool TGlslangToSpvTraverser::visitUnary(glslang::TVisit /* visit */, glslang::TI
          builder.setAccessChainRValue(result);
          return false;
  
@@ -57,7 +113,7 @@ index 9dbd527..1be1582 100644
      default:
          logger->missingFunctionality("unknown glslang unary");
          return true;  // pick up operand as placeholder result
-@@ -3311,7 +3345,9 @@ bool TGlslangToSpvTraverser::visitAggregate(glslang::TVisit visit, glslang::TInt
+@@ -3311,7 +3371,9 @@ bool TGlslangToSpvTraverser::visitAggregate(glslang::TVisit visit, glslang::TInt
          if (result) {
              builder.clearAccessChain();
              builder.setAccessChainRValue(result);
@@ -68,7 +124,249 @@ index 9dbd527..1be1582 100644
              logger->missingFunctionality("missing user function; linker needs to catch that");
  
          return false;
-@@ -7716,8 +7752,14 @@ spv::Id TGlslangToSpvTraverser::handleUserFunctionCall(const glslang::TIntermAgg
+@@ -5288,13 +5350,130 @@ spv::Id TGlslangToSpvTraverser::createSpvVariable(const glslang::TIntermSymbol*
+ 
+     std::vector<spv::Decoration> topLevelDecorations;
+     glslang::TQualifier typeQualifier = node->getType().getQualifier();
+-    TranslateMemoryDecoration(typeQualifier, topLevelDecorations, glslangIntermediate->usingVulkanMemoryModel());
++    // [appgl-local] a handle is a value: the image's memory qualifiers apply where it is looked up (the table)
++    if (! appglIsHandle(node->getType()))
++        TranslateMemoryDecoration(typeQualifier, topLevelDecorations, glslangIntermediate->usingVulkanMemoryModel());
+     for (auto deco : topLevelDecorations) {
+         builder.addDecoration(var, deco);
+     }
+     return var;
+ }
+ 
++// [appgl-local] GL_ARB_bindless_texture on the relaxed desktop client: a sampler or image value of a module whose
++// unit enables the extension is its 64-bit handle (a combined sampler or an image; not a separate texture or
++// sampler, a subpass input or an attachment).
++bool TGlslangToSpvTraverser::appglIsHandle(const glslang::TType& type) const
++{
++    if (! appglBindless || type.getBasicType() != glslang::EbtSampler)
++        return false;
++    const glslang::TSampler& sampler = type.getSampler();
++    return (sampler.isCombined() || sampler.isImage()) && ! sampler.isSubpass() && ! sampler.isAttachmentEXT() &&
++           ! sampler.isTileAttachmentQCOM();
++}
++
++// Every opaque part of the type is a handle value.
++bool TGlslangToSpvTraverser::appglOpaqueAreHandles(const glslang::TType& type) const
++{
++    if (type.getBasicType() == glslang::EbtSampler)
++        return appglIsHandle(type);
++    if (type.getBasicType() == glslang::EbtStruct || type.getBasicType() == glslang::EbtBlock) {
++        for (const glslang::TTypeLoc& member : *type.getStruct()) {
++            if (member.type->containsOpaque() && ! appglOpaqueAreHandles(*member.type))
++                return false;
++        }
++        return true;
++    }
++    return ! type.isOpaque();
++}
++
++// The table element a handle value names, for a lookup of the value's type. The runtime binds one descriptor table
++// per kind of lookup: an unsized array of combined image samplers or of storage images, descriptor set 7, named
++// appgl_bt_<form> where the form is s (sampler) or i (image), the dimensionality, Array, MS, Shadow, the sampled
++// type (f, i, u), and for an image its access (rw, r, w) and an "a" when atomics are made through it. A table of an
++// image for atomics holds 32-bit integer textures (an R32F texture's integer storage: the runtime makes it so). The
++// entry is bits 0-15 of the handle's low word; every table has 65536 entries, so any value indexes inside its table,
++// and an entry the runtime has not filled is zero: nothing is read or written there.
++spv::Id TGlslangToSpvTraverser::appglBindlessTableElement(const glslang::TType& valueType, spv::Id handle, bool atomic)
++{
++    const glslang::TSampler& sampler = valueType.getSampler();
++    const glslang::TQualifier& qualifier = valueType.getQualifier();
++    glslang::TBasicType sampledType = sampler.type;
++    if (atomic && sampler.isImage() && sampledType == glslang::EbtFloat)
++        sampledType = glslang::EbtUint;
++    std::string access;
++    if (sampler.isImage()) {
++        if (atomic)
++            access = "rwa";
++        else if (qualifier.isReadOnly() && ! qualifier.isWriteOnly())
++            access = "r";
++        else if (qualifier.isWriteOnly() && ! qualifier.isReadOnly())
++            access = "w";
++        else
++            access = "rw";
++    }
++    static const char* const dims[] = { "1D", "2D", "3D", "Cube", "Rect", "Buffer", "Subpass" };
++    std::string form = std::string(sampler.isImage() ? "i" : "s") +
++                       (sampler.dim >= glslang::Esd1D && sampler.dim <= glslang::EsdSubpass ? dims[sampler.dim - glslang::Esd1D] : "X") +
++                       (sampler.isArrayed() ? "Array" : "") + (sampler.isMultiSample() ? "MS" : "") +
++                       (sampler.isShadow() ? "Shadow" : "") + "_" +
++                       (sampledType == glslang::EbtInt ? "i" : sampledType == glslang::EbtUint ? "u" : "f") +
++                       (access.empty() ? "" : "_" + access);
++    spv::Id elementType;
++    {
++        spv::Id componentType = sampledType == glslang::EbtInt ? builder.makeIntType(32)
++                              : sampledType == glslang::EbtUint ? builder.makeUintType(32)
++                                                                 : builder.makeFloatType(32);
++        const spv::ImageFormat format = ! atomic ? spv::ImageFormat::Unknown
++                                      : sampledType == glslang::EbtInt ? spv::ImageFormat::R32i : spv::ImageFormat::R32ui;
++        spv::Id imageType = builder.makeImageType(componentType, TranslateDimensionality(sampler), sampler.isShadow(),
++                                                  sampler.isArrayed(), sampler.isMultiSample(),
++                                                  sampler.isImageClass() ? 2 : 1, format, "");
++        elementType = sampler.isCombined() ? builder.makeSampledImageType(imageType, "") : imageType;
++    }
++    spv::Id table;
++    auto found = appglBindlessTables.find(form);
++    if (found != appglBindlessTables.end()) {
++        table = found->second;
++    } else {
++        builder.addIncorporatedExtension("SPV_EXT_descriptor_indexing", spv::Spv_1_5);
++        builder.addCapability(spv::Capability::RuntimeDescriptorArrayEXT);
++        builder.addCapability(spv::Capability::ShaderNonUniformEXT);
++        if (sampler.isImage()) {
++            builder.addCapability(spv::Capability::StorageImageArrayNonUniformIndexingEXT);
++            if (! atomic) {
++                builder.addCapability(spv::Capability::StorageImageReadWithoutFormat);
++                builder.addCapability(spv::Capability::StorageImageWriteWithoutFormat);
++            }
++        } else {
++            builder.addCapability(spv::Capability::SampledImageArrayNonUniformIndexingEXT);
++        }
++        const std::string name = "appgl_bt_" + form;
++        table = builder.createVariable(spv::NoPrecision, spv::StorageClass::UniformConstant,
++                                       builder.makeRuntimeArray(elementType), name.c_str());
++        builder.addDecoration(table, spv::Decoration::DescriptorSet, 7);
++        builder.addDecoration(table, spv::Decoration::Binding, (int)appglBindlessNextBinding++);
++        if (access == "r")
++            builder.addDecoration(table, spv::Decoration::NonWritable);
++        else if (access == "w")
++            builder.addDecoration(table, spv::Decoration::NonReadable);
++        if (glslangIntermediate->getSpv().spv >= glslang::EShTargetSpv_1_4)
++            iOSet.insert(table);
++        appglBindlessTables[form] = table;
++    }
++    spv::Id uintType = builder.makeUintType(32);
++    spv::Id entry = builder.createBinOp(spv::Op::OpBitwiseAnd, uintType,
++                                        builder.createCompositeExtract(handle, uintType, 0),
++                                        builder.makeUintConstant(0xFFFFu));
++    builder.addDecoration(entry, spv::Decoration::NonUniformEXT);
++    // the access chain's result type is the element's pointer (Builder::createAccessChain types its result from the
++    // builder's current access chain, which is the handle's)
++    spv::Id element = builder.createOp(spv::Op::OpAccessChain,
++                                       builder.makePointer(spv::StorageClass::UniformConstant, elementType),
++                                       std::vector<spv::Id>{ table, entry });
++    builder.addDecoration(element, spv::Decoration::NonUniformEXT);
++    return element;
++}
++
+ // Return type Id of the sampled type.
+ spv::Id TGlslangToSpvTraverser::getSampledType(const glslang::TSampler& sampler)
+ {
+@@ -5490,6 +5669,12 @@ spv::Id TGlslangToSpvTraverser::convertGlslangToSpvType(const glslang::TType& ty
+             const glslang::TSampler& sampler = type.getSampler();
+             std::string debugName;
+ 
++            // [appgl-local] GL_ARB_bindless_texture: the value's 64-bit handle, the low word in x (section 5.4.1)
++            if (appglIsHandle(type)) {
++                spvType = builder.makeVectorType(builder.makeUintType(32), 2);
++                break;
++            }
++
+             if (sampler.isPureSampler()) {
+                 if (options.emitNonSemanticShaderDebugInfo) {
+                     if (glslangIntermediate->getSource() == glslang::EShSourceGlsl) {
+@@ -6260,7 +6445,7 @@ void TGlslangToSpvTraverser::decorateStructType(const glslang::TType& type,
+         builder.addMemberDecoration(spvType, member, TranslateInvariantDecoration(memberQualifier));
+ 
+         if (type.getBasicType() == glslang::EbtBlock &&
+-            qualifier.storage == glslang::EvqBuffer) {
++            qualifier.storage == glslang::EvqBuffer && ! appglIsHandle(glslangMember)) {
+             // Add memory decorations only to top-level members of shader storage block
+             std::vector<spv::Decoration> memory;
+             TranslateMemoryDecoration(memberQualifier, memory, glslangIntermediate->usingVulkanMemoryModel());
+@@ -6777,7 +6962,8 @@ bool TGlslangToSpvTraverser::originalParam(glslang::TStorageQualifier qualifier,
+         return true;
+     if (glslangIntermediate->getSource() == glslang::EShSourceHlsl)
+         return paramType.getBasicType() == glslang::EbtBlock;
+-    return (paramType.containsOpaque() && !glslangIntermediate->getBindlessMode()) ||       // sampler, etc.
++    return (paramType.containsOpaque() && !glslangIntermediate->getBindlessMode() &&
++            !(appglBindless && appglOpaqueAreHandles(paramType))) ||                         // sampler, etc.
+            paramType.getQualifier().isSpirvByReference() ||                                    // spirv_by_reference
+            (paramType.getBasicType() == glslang::EbtBlock && qualifier == glslang::EvqBuffer); // SSBO
+ }
+@@ -6790,7 +6976,8 @@ void TGlslangToSpvTraverser::makeFunctions(const glslang::TIntermSequence& glslF
+         spv::Decoration paramPrecision = TranslatePrecisionDecoration(type);
+         if (paramPrecision != spv::NoPrecision)
+             decorations.push_back(paramPrecision);
+-        TranslateMemoryDecoration(type.getQualifier(), decorations, useVulkanMemoryModel);
++        if (! appglIsHandle(type))  // [appgl-local] a handle is a value
++            TranslateMemoryDecoration(type.getQualifier(), decorations, useVulkanMemoryModel);
+         if (type.isReference()) {
+             // Original and non-writable params pass the pointer directly and
+             // use restrict/aliased, others are stored to a pointer in Function
+@@ -7089,6 +7276,25 @@ void TGlslangToSpvTraverser::translateArguments(const glslang::TIntermAggregate&
+             break;
+         }
+ 
++        // [appgl-local] GL_ARB_bindless_texture: the sampler or image operand of a built-in is a handle value; the
++        // built-in takes the resource the handle's table entry names (an atomic, the element's pointer)
++        if (i == 0 && (node.isTexture() || node.isImage()) &&
++            appglIsHandle(glslangArguments[0]->getAsTyped()->getType())) {
++            const glslang::TType& valueType = glslangArguments[0]->getAsTyped()->getType();
++            spv::Id handle = accessChainLoad(valueType);
++            spv::Id element = appglBindlessTableElement(valueType, handle, lvalue);
++            if (lvalue) {
++                arguments.push_back(element);
++                lvalueCoherentFlags = spv::Builder::AccessChain::CoherentFlags();
++                lvalueCoherentFlags |= TranslateCoherent(valueType);
++            } else {
++                spv::Id resource = builder.createLoad(element, spv::NoPrecision);
++                builder.addDecoration(resource, spv::Decoration::NonUniformEXT);
++                arguments.push_back(resource);
++            }
++            continue;
++        }
++
+         if (lvalue) {
+             spv::Id lvalue_id = builder.accessChainGetLValue();
+             arguments.push_back(lvalue_id);
+@@ -7112,6 +7318,15 @@ void TGlslangToSpvTraverser::translateArguments(glslang::TIntermUnary& node, std
+ {
+     builder.clearAccessChain();
+     node.getOperand()->traverse(this);
++    // [appgl-local] GL_ARB_bindless_texture: a query through a handle value reads the table's resource
++    if ((node.isTexture() || node.isImage()) && appglIsHandle(node.getOperand()->getType())) {
++        spv::Id handle = accessChainLoad(node.getOperand()->getType());
++        spv::Id resource =
++            builder.createLoad(appglBindlessTableElement(node.getOperand()->getType(), handle, false), spv::NoPrecision);
++        builder.addDecoration(resource, spv::Decoration::NonUniformEXT);
++        arguments.push_back(resource);
++        return;
++    }
+     arguments.push_back(accessChainLoad(node.getOperand()->getType()));
+ }
+ 
+@@ -7404,6 +7619,25 @@ spv::Id TGlslangToSpvTraverser::createImageTextureFunctionCall(glslang::TIntermO
+ 
+             spv::Id resultTypeId;
+             glslang::TBasicType typeProxy = node->getBasicType();
++            // [appgl-local] GL_ARB_bindless_texture: a table image for atomics holds a 32-bit integer texture
++            // (Metal's texture atomics take 32-bit integer textures only); an atomic on a floating-point image
++            // value operates on the texel's bits, its operands and result reinterpreted (appglBindlessTableElement)
++            if (appglIsHandle(imageType) && imageType.getSampler().type == glslang::EbtFloat &&
++                node->getOp() != glslang::EOpImageAtomicStore) {
++                spv::Id uintType = builder.makeUintType(32);
++                spv::Id floatType = builder.makeFloatType(32);
++                spv::Id pointer = builder.createOp(spv::Op::OpImageTexelPointer,
++                                                   builder.makePointer(spv::StorageClass::Image, uintType), operands);
++                builder.addDecoration(pointer, spv::Decoration::NonUniformEXT);
++                std::vector<spv::Id> uintOperands;
++                uintOperands.push_back(pointer);
++                for (; opIt != arguments.end(); ++opIt)
++                    uintOperands.push_back(builder.createUnaryOp(spv::Op::OpBitcast, uintType, *opIt));
++                spv::Id result = createAtomicOperation(node->getOp(), precision, uintType, uintOperands,
++                                                       glslang::EbtUint, lvalueCoherentFlags,
++                                                       glslang::TType(glslang::EbtUint));
++                return builder.createUnaryOp(spv::Op::OpBitcast, floatType, result);
++            }
+             // imageAtomicStore has a void return type so base the pointer type on
+             // the type of the value operand.
+             if (node->getOp() == glslang::EOpImageAtomicStore) {
+@@ -7716,8 +7950,14 @@ spv::Id TGlslangToSpvTraverser::handleUserFunctionCall(const glslang::TIntermAgg
  {
      // Grab the function's pointer from the previously created function
      spv::Function* function = functionMap[node->getName().c_str()];
@@ -84,6 +382,16 @@ index 9dbd527..1be1582 100644
  
      const glslang::TIntermSequence& glslangArgs = node->getSequence();
      const glslang::TQualifierList& qualifiers = node->getQualifierList();
+@@ -11209,7 +11449,8 @@ spv::Id TGlslangToSpvTraverser::getSymbolId(const glslang::TIntermSymbol* symbol
+     }
+ 
+     // Subgroup builtins which have input storage class are volatile for ray tracing stages.
+-    if (symbol->getType().isImage() || symbol->getQualifier().isPipeInput()) {
++    if ((symbol->getType().isImage() || symbol->getQualifier().isPipeInput()) &&
++        ! appglIsHandle(symbol->getType())) {  // [appgl-local] a handle is a value
+         std::vector<spv::Decoration> memory;
+         TranslateMemoryDecoration(symbol->getType().getQualifier(), memory,
+             glslangIntermediate->usingVulkanMemoryModel());
 diff --git a/glslang/Include/BaseTypes.h b/glslang/Include/BaseTypes.h
 index e681ca0..09b567a 100644
 --- a/glslang/Include/BaseTypes.h
@@ -108,7 +416,7 @@ index e681ca0..09b567a 100644
      }
  }
 diff --git a/glslang/Include/Types.h b/glslang/Include/Types.h
-index c6b89e0..b16ebc1 100644
+index c6b89e0..1740d79 100644
 --- a/glslang/Include/Types.h
 +++ b/glslang/Include/Types.h
 @@ -514,6 +514,7 @@ public:
@@ -127,7 +435,30 @@ index c6b89e0..b16ebc1 100644
      bool centroid     : 1;
      bool smooth       : 1;
      bool flat         : 1;
-@@ -1011,6 +1013,7 @@ public:
+@@ -873,6 +875,9 @@ public:
+         layoutHitObjectShaderRecordEXT = false;
+         layoutBindlessSampler = false;
+         layoutBindlessImage = false;
++        appglLayoutBindlessNamed = false;
++        appglLayoutBoundSampler = false;
++        appglLayoutBoundImage = false;
+         layoutBufferReferenceAlign = layoutBufferReferenceAlignEnd;
+         layoutFormat = ElfNone;
+ 
+@@ -994,6 +999,12 @@ public:
+ 
+     bool layoutBindlessSampler;
+     bool layoutBindlessImage;
++    // [appgl-local] GL_ARB_bindless_texture: the declaration names one of bindless_sampler, bound_sampler,
++    // bindless_image and bound_image (the front end also sets layoutBindlessSampler and layoutBindlessImage itself,
++    // on the sampler and image members of blocks), and which bound form it names
++    bool appglLayoutBindlessNamed;
++    bool appglLayoutBoundSampler;
++    bool appglLayoutBoundImage;
+ 
+     bool layoutTileAttachmentQCOM;
+ 
+@@ -1011,6 +1022,7 @@ public:
          layoutMatrix = ElmNone;
          layoutPacking = ElpNone;
          layoutOffset = layoutNotSet;
@@ -135,7 +466,7 @@ index c6b89e0..b16ebc1 100644
          layoutAlign = layoutNotSet;
          layoutMemberOffset = layoutNotSet;
  
-@@ -1356,6 +1359,7 @@ struct TShaderQualifiers {
+@@ -1356,6 +1368,7 @@ struct TShaderQualifiers {
      int localSize[3];         // compute shader
      bool localSizeNotDefault[3];        // compute shader
      int localSizeSpecId[3];   // compute shader specialization id for gl_WorkGroupSize
@@ -143,7 +474,7 @@ index c6b89e0..b16ebc1 100644
      bool earlyFragmentTests;  // fragment input
      bool postDepthCoverage;   // fragment input
      bool earlyAndLateFragmentTestsAMD; //fragment input
-@@ -1397,6 +1401,7 @@ struct TShaderQualifiers {
+@@ -1397,6 +1410,7 @@ struct TShaderQualifiers {
          localSizeSpecId[0] = TQualifier::layoutNotSet;
          localSizeSpecId[1] = TQualifier::layoutNotSet;
          localSizeSpecId[2] = TQualifier::layoutNotSet;
@@ -151,7 +482,7 @@ index c6b89e0..b16ebc1 100644
          earlyFragmentTests = false;
          earlyAndLateFragmentTestsAMD = false;
          postDepthCoverage = false;
-@@ -1445,7 +1450,9 @@ struct TShaderQualifiers {
+@@ -1445,7 +1459,9 @@ struct TShaderQualifiers {
          if (src.pointMode)
              pointMode = true;
          for (int i = 0; i < 3; ++i) {
@@ -162,7 +493,7 @@ index c6b89e0..b16ebc1 100644
                  localSize[i] = src.localSize[i];
          }
          for (int i = 0; i < 3; ++i) {
-@@ -1455,6 +1462,8 @@ struct TShaderQualifiers {
+@@ -1455,6 +1471,8 @@ struct TShaderQualifiers {
              if (src.localSizeSpecId[i] != TQualifier::layoutNotSet)
                  localSizeSpecId[i] = src.localSizeSpecId[i];
          }
@@ -1336,7 +1667,7 @@ index d4f87a4..58dbb5d 100644
          symbolTable.setVariableExtensions("gl_MaxTransformFeedbackInterleavedComponents", 1, &E_GL_ARB_enhanced_layouts);
      }
 diff --git a/glslang/MachineIndependent/Intermediate.cpp b/glslang/MachineIndependent/Intermediate.cpp
-index 68e57e3..9846e07 100644
+index 68e57e3..bbb4df4 100644
 --- a/glslang/MachineIndependent/Intermediate.cpp
 +++ b/glslang/MachineIndependent/Intermediate.cpp
 @@ -276,6 +276,38 @@ TIntermUnary* TIntermediate::addUnaryNode(TOperator op, TIntermTyped* child, con
@@ -1390,7 +1721,20 @@ index 68e57e3..9846e07 100644
          return nullptr;
  
      // Convert "reference += int" to "reference = reference + int". We need this because the
-@@ -1439,7 +1472,10 @@ bool TIntermediate::isFPIntegralConversion(TBasicType from, TBasicType to) const
+@@ -569,6 +602,12 @@ bool TIntermediate::isConversionAllowed(TOperator op, TIntermTyped* node) const
+             node->getAsOperator() != nullptr && node->getAsOperator()->getOp() == EOpConstructTextureSampler)
+             break;
+ 
++        // [appgl-local] GL_ARB_bindless_texture section 4.1.7 as it edits GLSL: "Samplers can be used as l-values,
++        // so can be assigned into" (and images likewise, section 4.1.X): the value assigned is a handle.
++        if (node->getBasicType() == EbtSampler && op == EOpAssign && appglBindlessUnit() &&
++            (node->getType().getSampler().isCombined() || node->getType().getSampler().isImage()))
++            break;
++
+         // otherwise, opaque types can't even be operated on, let alone converted
+         return false;
+     default:
+@@ -1439,7 +1478,10 @@ bool TIntermediate::isFPIntegralConversion(TBasicType from, TBasicType to) const
  //
  bool TIntermediate::canImplicitlyPromote(TBasicType from, TBasicType to, TOperator op) const
  {
@@ -1402,7 +1746,7 @@ index 68e57e3..9846e07 100644
          return false;
  
      if (from == to)
-@@ -1582,6 +1618,7 @@ bool TIntermediate::canImplicitlyPromote(TBasicType from, TBasicType to, TOperat
+@@ -1582,6 +1624,7 @@ bool TIntermediate::canImplicitlyPromote(TBasicType from, TBasicType to, TOperat
              case EbtInt:
                  return version >= 400 || getSource() == EShSourceHlsl || 
  						IsRequestedExtension(E_GL_ARB_gpu_shader5) ||
@@ -1410,7 +1754,7 @@ index 68e57e3..9846e07 100644
  						numericFeatures.contains(TNumericFeatures::nv_gpu_shader5_types);
              case EbtBool:
                  return getSource() == EShSourceHlsl;
-@@ -1612,7 +1649,10 @@ bool TIntermediate::canImplicitlyPromote(TBasicType from, TBasicType to, TOperat
+@@ -1612,7 +1655,10 @@ bool TIntermediate::canImplicitlyPromote(TBasicType from, TBasicType to, TOperat
              case EbtInt:
              case EbtUint:
              case EbtInt64:
@@ -1422,7 +1766,7 @@ index 68e57e3..9846e07 100644
              case EbtInt16:
              case EbtUint16:
                  return numericFeatures.contains(TNumericFeatures::gpu_shader_int16) ||
-@@ -1626,7 +1666,9 @@ bool TIntermediate::canImplicitlyPromote(TBasicType from, TBasicType to, TOperat
+@@ -1626,7 +1672,9 @@ bool TIntermediate::canImplicitlyPromote(TBasicType from, TBasicType to, TOperat
          case EbtInt64:
              switch (from) {
              case EbtInt:
@@ -1433,7 +1777,7 @@ index 68e57e3..9846e07 100644
              case EbtInt8:
                  return numericFeatures.contains(TNumericFeatures::nv_gpu_shader5_types);
              case EbtInt16:
-@@ -1784,7 +1826,7 @@ std::tuple<TBasicType, TBasicType> TIntermediate::getConversionDestinationType(T
+@@ -1784,7 +1832,7 @@ std::tuple<TBasicType, TBasicType> TIntermediate::getConversionDestinationType(T
  
      if ((isEsProfile() && 
          (version < 310 || !numericFeatures.contains(TNumericFeatures::shader_implicit_conversions))) || 
@@ -1442,7 +1786,18 @@ index 68e57e3..9846e07 100644
          return std::make_tuple(res0, res1);
  
      if (getSource() == EShSourceHlsl) {
-@@ -2560,6 +2602,12 @@ TIntermConstantUnion* TIntermediate::addConstantUnion(double d, TBasicType baseT
+@@ -1879,6 +1927,10 @@ TOperator TIntermediate::mapTypeToConstructorOp(const TType& type) const
+     case EbtSampler:
+         if (type.getSampler().isCombined())
+             op = EOpConstructTextureSampler;
++        // [appgl-local] GL_ARB_bindless_texture section 5.4.1 as it edits GLSL: "any image type(uvec2)" converts a
++        // pair of 32-bit unsigned integers to an image; it is built as the sampler constructor is
++        else if (type.getSampler().isImage() && appglBindlessUnit())
++            op = EOpConstructTextureSampler;
+         break;
+     case EbtFloat:
+         if (type.isMatrix()) {
+@@ -2560,6 +2612,12 @@ TIntermConstantUnion* TIntermediate::addConstantUnion(double d, TBasicType baseT
              d = 0.0;
          }
      }
@@ -1455,8 +1810,52 @@ index 68e57e3..9846e07 100644
  
      TConstUnionArray unionArray(1);
      unionArray[0].setDConst(d);
+diff --git a/glslang/MachineIndependent/ParseContextBase.cpp b/glslang/MachineIndependent/ParseContextBase.cpp
+index 45ada17..e07efd9 100644
+--- a/glslang/MachineIndependent/ParseContextBase.cpp
++++ b/glslang/MachineIndependent/ParseContextBase.cpp
+@@ -236,6 +236,16 @@ void TParseContextBase::rValueErrorCheck(const TSourceLoc& loc, const char* op,
+     TIntermBinary* binaryNode = node->getAsBinaryNode();
+     const TIntermSymbol* symNode = node->getAsSymbolNode();
+ 
++    // [appgl-local] GL_ARB_bindless_texture: an image is a value, its handle (section 4.1.X as it edits GLSL).
++    // Assigning it, initializing with it, constructing from it or returning it reads the handle, not the image's
++    // memory, so the writeonly rule (GLSL 4.60 section 4.10: memory accesses through a writeonly image may only
++    // write) leaves those uses alone. A built-in that reads image memory is still refused.
++    if (node->getQualifier().isWriteOnly() && node->getBasicType() == EbtSampler &&
++        node->getType().getSampler().isImage() && appglBindlessOn() &&
++        (strcmp(op, "assign") == 0 || strcmp(op, "initializer") == 0 || strcmp(op, "constructor") == 0 ||
++         strcmp(op, "return") == 0))
++        return;
++
+     if (node->getQualifier().isWriteOnly()) {
+         const TIntermTyped* leftMostTypeNode = TIntermediate::traverseLValueBase(node, true);
+ 
+@@ -747,6 +757,22 @@ void TParseContextBase::finish()
+     {
+         TSymbol* symbol = symbolTable.find(relaxedSymbol);
+         TType& type = symbol->getWritableType();
++        // [appgl-local] GL_ARB_bindless_texture: in a unit that enables the extension a structure's sampler and
++        // image members are values (handles) the structure keeps; nothing is hoisted out of it. A structure with
++        // another opaque member is still rewritten.
++        if (appglBindlessOn()) {
++            bool handlesOnly = true;
++            for (const TTypeLoc& member : *type.getStruct()) {
++                if (member.type->getBasicType() == EbtSampler) {
++                    const TSampler& sampler = member.type->getSampler();
++                    if (! (sampler.isCombined() || sampler.isImage()) || sampler.isSubpass() || sampler.isAttachmentEXT())
++                        handlesOnly = false;
++                } else if (member.type->isOpaque())
++                    handlesOnly = false;
++            }
++            if (handlesOnly)
++                continue;
++        }
+         for (const TTypeLoc& typeLoc : *type.getStruct())
+         {
+             if (typeLoc.type->isOpaque())
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..3c1b960 100644
+index 99771e1..9a090bb 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -72,13 +72,21 @@ TParseContext::TParseContext(TSymbolTable& symbolTable, TIntermediate& interm, b
@@ -1543,7 +1942,7 @@ index 99771e1..3c1b960 100644
                  // it is okay for a run-time sized array
                  checkRuntimeSizable(loc, *base);
              }
-@@ -673,7 +709,23 @@ TIntermTyped* TParseContext::handleBracketDereference(const TSourceLoc& loc, TIn
+@@ -673,7 +709,25 @@ TIntermTyped* TParseContext::handleBracketDereference(const TSourceLoc& loc, TIn
              }
          } else if (language == EShLangFragment && base->getQualifier().isPipeOutput() && base->getQualifier().builtIn != EbvSampleMask)
              requireProfile(base->getLoc(), ~EEsProfile, "variable indexing fragment shader output array");
@@ -1558,7 +1957,9 @@ index 99771e1..3c1b960 100644
 +        // expressions"). Under the relaxed Vulkan rules the client may compile a desktop source at a later version
 +        // than the one it declares; when the client hands over the declared version (setSourceVersion, 0 when
 +        // unknown), that version decides whether the rule applies.
-+        else if (base->getBasicType() == EbtSampler &&
++        // [appgl-local] GL_ARB_bindless_texture section 4.1.7 as it edits GLSL: "Samplers aggregated into arrays
++        // within a shader (using square brackets []) can be indexed with arbitrary integer expressions."
++        else if (base->getBasicType() == EbtSampler && ! appglBindlessOn() &&
 +                 (spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && profile != EEsProfile &&
 +                          intermediate.getSourceVersion() != 0
 +                      ? intermediate.getSourceVersion()
@@ -1568,7 +1969,7 @@ index 99771e1..3c1b960 100644
              const char* explanation = "variable indexing sampler array";
              requireProfile(base->getLoc(), EEsProfile | ECoreProfile | ECompatibilityProfile, explanation);
              profileRequires(base->getLoc(), EEsProfile, 320, Num_AEP_gpu_shader5, AEP_gpu_shader5, explanation);
-@@ -885,9 +937,19 @@ int TParseContext::getIoArrayImplicitSize(const TQualifier &qualifier, TString *
+@@ -885,9 +939,19 @@ int TParseContext::getIoArrayImplicitSize(const TQualifier &qualifier, TString *
  
  void TParseContext::checkIoArrayConsistency(const TSourceLoc& loc, int requiredSize, const char* feature, TType& type, const TString& name)
  {
@@ -1590,7 +1991,7 @@ index 99771e1..3c1b960 100644
          if (language == EShLangGeometry)
              error(loc, "inconsistent input primitive for array size of", feature, name.c_str());
          else if (language == EShLangTessControl)
-@@ -976,6 +1038,20 @@ TIntermTyped* TParseContext::handleUnaryMath(const TSourceLoc& loc, const char*
+@@ -976,6 +1040,20 @@ TIntermTyped* TParseContext::handleUnaryMath(const TSourceLoc& loc, const char*
      return childNode;
  }
  
@@ -1611,7 +2012,7 @@ index 99771e1..3c1b960 100644
  //
  // Handle seeing a base.field dereference in the grammar.
  //
-@@ -1234,23 +1310,55 @@ TFunction* TParseContext::handleFunctionDeclarator(const TSourceLoc& loc, TFunct
+@@ -1234,23 +1312,55 @@ TFunction* TParseContext::handleFunctionDeclarator(const TSourceLoc& loc, TFunct
              error(loc, "overloaded functions must have the same qualifiers", function.getName().c_str(),
                    "spirv_instruction");
          }
@@ -1670,7 +2071,7 @@ index 99771e1..3c1b960 100644
      if (prototype) {
          // All built-in functions are defined, even though they don't have a body.
          // Count their prototype as a definition instead.
-@@ -1383,11 +1491,20 @@ TIntermTyped* TParseContext::handleFunctionCall(const TSourceLoc& loc, TFunction
+@@ -1383,11 +1493,20 @@ TIntermTyped* TParseContext::handleFunctionCall(const TSourceLoc& loc, TFunction
      TIntermTyped* result = nullptr;
  
      if (spvVersion.vulkan != 0 && spvVersion.vulkanRelaxed) {
@@ -1692,7 +2093,7 @@ index 99771e1..3c1b960 100644
      }
  
      if (function->getBuiltInOp() == EOpArrayLength)
-@@ -1503,8 +1620,25 @@ TIntermTyped* TParseContext::handleFunctionCall(const TSourceLoc& loc, TFunction
+@@ -1503,8 +1622,25 @@ TIntermTyped* TParseContext::handleFunctionCall(const TSourceLoc& loc, TFunction
                          // Don't check 'restrict', it is different than the rest:
                          // "...but only restrict can be taken away from a calling argument, by a formal parameter that
                          // lacks the restrict qualifier..."
@@ -1719,7 +2120,7 @@ index 99771e1..3c1b960 100644
                          // we have mismatched formats, which should only be allowed if writeonly
                          // and at least one format is unknown
                          if (!formalQualifier.isWriteOnly() || (formalQualifier.getFormat() != ElfNone &&
-@@ -2389,6 +2523,11 @@ void TParseContext::computeBuiltinPrecisions(TIntermTyped& node, const TFunction
+@@ -2389,6 +2525,11 @@ void TParseContext::computeBuiltinPrecisions(TIntermTyped& node, const TFunction
  TIntermNode* TParseContext::handleReturnValue(const TSourceLoc& loc, TIntermTyped* value)
  {
      storage16BitAssignmentCheck(loc, value->getType(), "return");
@@ -1731,7 +2132,7 @@ index 99771e1..3c1b960 100644
  
      functionReturnsValue = true;
      TIntermBranch* branch = nullptr;
-@@ -2400,7 +2539,16 @@ TIntermNode* TParseContext::handleReturnValue(const TSourceLoc& loc, TIntermType
+@@ -2400,7 +2541,16 @@ TIntermNode* TParseContext::handleReturnValue(const TSourceLoc& loc, TIntermType
          if (converted) {
              if (*currentFunctionType != converted->getType())
                  error(loc, "cannot convert return value to function return type", "return", "");
@@ -1749,7 +2150,7 @@ index 99771e1..3c1b960 100644
                  warn(loc, "type conversion on return values was not explicitly allowed until version 420",
                       "return", "");
              branch = intermediate.addBranch(EOpReturn, converted, loc);
-@@ -2515,6 +2663,13 @@ TIntermTyped* TParseContext::handleLengthMethod(const TSourceLoc& loc, TFunction
+@@ -2515,6 +2665,13 @@ TIntermTyped* TParseContext::handleLengthMethod(const TSourceLoc& loc, TFunction
                      else if (isRuntimeLength(*intermNode->getAsTyped())) {
                          // Create a unary op and let the back end handle it
                          return intermediate.addBuiltInFunctionCall(loc, EOpArrayLength, true, intermNode, function->getType());
@@ -1763,7 +2164,7 @@ index 99771e1..3c1b960 100644
                      } else
                          error(loc, "", function->getName().c_str(), "array must be declared with a size before using this method");
                  }
-@@ -2639,11 +2794,40 @@ TIntermTyped* TParseContext::addOutputArgumentConversions(const TFunction& funct
+@@ -2639,11 +2796,40 @@ TIntermTyped* TParseContext::addOutputArgumentConversions(const TFunction& funct
                  }
                  TVariable* tempArg = makeInternalVariable("tempArg", paramType);
                  tempArg->getWritableType().getQualifier().makeTemporary();
@@ -1804,7 +2205,7 @@ index 99771e1..3c1b960 100644
              }
          }
      }
-@@ -2929,6 +3113,11 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+@@ -2929,6 +3115,11 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
                                                          E_GL_NV_gpu_shader5};
          switch (callNode.getOp()) {
          case EOpTextureGather:
@@ -1816,7 +2217,7 @@ index 99771e1..3c1b960 100644
              // More than two arguments needs gpu_shader5, and rectangular or shadow needs gpu_shader5,
              // otherwise, need GL_ARB_texture_gather.
              if (fnCandidate.getParamCount() > 2 || fnCandidate[0].type->getSampler().dim == EsdRect || fnCandidate[0].type->getSampler().shadow) {
-@@ -3173,7 +3362,14 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+@@ -3173,7 +3364,14 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
                      }
                      else if (isEsProfile())
                          error(loc, "TextureOffset does not support sampler2DArrayShadow : ", "sampler", "ES Profile");
@@ -1832,7 +2233,7 @@ index 99771e1..3c1b960 100644
                          error(loc, "TextureOffset does not support sampler2DArrayShadow : ", "sampler", "version <= 420");
                  }
              }
-@@ -3523,7 +3719,10 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+@@ -3523,7 +3721,10 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
          }
  
          if (profile != EEsProfile && version < 450) {
@@ -1844,7 +2245,7 @@ index 99771e1..3c1b960 100644
                  (*argp)[0]->getAsTyped()->getBasicType() != EbtDouble &&
                  (*argp)[1]->getAsTyped()->getBasicType() != EbtFloat &&
                  (*argp)[1]->getAsTyped()->getBasicType() != EbtDouble &&
-@@ -3546,11 +3745,21 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+@@ -3546,11 +3747,21 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
          }
      break;
      case EOpFma:
@@ -1867,7 +2268,7 @@ index 99771e1..3c1b960 100644
              }
          }
  
-@@ -3741,7 +3950,10 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+@@ -3741,7 +3952,10 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
  
      if (callNode.isSubgroup()) {
          // these require SPIR-V 1.3
@@ -1879,7 +2280,7 @@ index 99771e1..3c1b960 100644
              error(loc, "requires SPIR-V 1.3", "subgroup op", "");
  
          // Check that if extended types are being used that the correct extensions are enabled.
-@@ -4050,6 +4262,17 @@ void TParseContext::variableCheck(TIntermTyped*& nodePtr)
+@@ -4050,6 +4264,17 @@ void TParseContext::variableCheck(TIntermTyped*& nodePtr)
  //
  bool TParseContext::lValueErrorCheck(const TSourceLoc& loc, const char* op, TIntermTyped* node)
  {
@@ -1897,7 +2298,7 @@ index 99771e1..3c1b960 100644
      TIntermBinary* binaryNode = node->getAsBinaryNode();
  
      if (binaryNode) {
-@@ -4167,9 +4390,71 @@ bool TParseContext::lValueErrorCheck(const TSourceLoc& loc, const char* op, TInt
+@@ -4167,9 +4392,71 @@ bool TParseContext::lValueErrorCheck(const TSourceLoc& loc, const char* op, TInt
      return true;
  }
  
@@ -1969,7 +2370,7 @@ index 99771e1..3c1b960 100644
      // Let the base class check errors
      TParseContextBase::rValueErrorCheck(loc, op, node);
  
-@@ -4326,9 +4611,12 @@ bool TParseContext::lineContinuationCheck(const TSourceLoc& loc, bool endOfComme
+@@ -4326,9 +4613,12 @@ bool TParseContext::lineContinuationCheck(const TSourceLoc& loc, bool endOfComme
          if (! lineContinuationAllowed)
              warn(loc, "not allowed in this version", message, "");
          return true;
@@ -1984,7 +2385,7 @@ index 99771e1..3c1b960 100644
      }
  
      return lineContinuationAllowed;
-@@ -5066,6 +5354,16 @@ void TParseContext::globalQualifierTypeCheck(const TSourceLoc& loc, const TQuali
+@@ -5066,6 +5356,16 @@ void TParseContext::globalQualifierTypeCheck(const TSourceLoc& loc, const TQuali
          version < 400) {
          profileRequires(loc, ECoreProfile | ECompatibilityProfile, 410, E_GL_ARB_gpu_shader_fp64, "vertex-shader `double` type");
      }
@@ -2001,7 +2402,7 @@ index 99771e1..3c1b960 100644
      if (qualifier.storage != EvqVaryingIn && qualifier.storage != EvqVaryingOut)
          return;
  
-@@ -5079,7 +5377,11 @@ void TParseContext::globalQualifierTypeCheck(const TSourceLoc& loc, const TQuali
+@@ -5079,7 +5379,11 @@ void TParseContext::globalQualifierTypeCheck(const TSourceLoc& loc, const TQuali
          profileRequires(loc, ~EEsProfile, 130, nullptr, "non-float shader input/output");
      }
  
@@ -2014,7 +2415,22 @@ index 99771e1..3c1b960 100644
          if (isTypeInt(publicType.basicType) ||
              publicType.basicType == EbtDouble ||
              (publicType.userDef && (   publicType.userDef->containsBasicType(EbtInt)
-@@ -5114,7 +5416,13 @@ void TParseContext::globalQualifierTypeCheck(const TSourceLoc& loc, const TQuali
+@@ -5095,6 +5399,14 @@ void TParseContext::globalQualifierTypeCheck(const TSourceLoc& loc, const TQuali
+         }
+     }
+ 
++    // [appgl-local] GL_ARB_bindless_texture section 4.3.4 as it edits GLSL: "Fragment shader inputs that are ...
++    // any sampler or image type must be qualified with the interpolation qualifier flat".
++    if (appglBindlessOn() && qualifier.storage == EvqVaryingIn && language == EShLangFragment && ! qualifier.flat &&
++        (publicType.basicType == EbtSampler ||
++         (publicType.userDef != nullptr && publicType.userDef->containsBasicType(EbtSampler))))
++        error(loc, "must be qualified as flat", TType::getBasicString(publicType.basicType),
++              GetStorageQualifierString(qualifier.storage));
++
+     if (qualifier.isPatch() && qualifier.isInterpolation())
+         error(loc, "cannot use interpolation qualifiers with patch", "patch", "");
+ 
+@@ -5114,7 +5426,13 @@ void TParseContext::globalQualifierTypeCheck(const TSourceLoc& loc, const TQuali
          switch (language) {
          case EShLangVertex:
              if (publicType.basicType == EbtStruct) {
@@ -2029,7 +2445,31 @@ index 99771e1..3c1b960 100644
                  return;
              }
              if (publicType.arraySizes) {
-@@ -5249,6 +5557,8 @@ void TParseContext::mergeQualifiers(const TSourceLoc& loc, TQualifier& dst, cons
+@@ -5126,7 +5444,11 @@ void TParseContext::globalQualifierTypeCheck(const TSourceLoc& loc, const TQuali
+                 const int Num_float64_attrib = sizeof(float64_attrib) / sizeof(float64_attrib[0]);        
+                 profileRequires(loc, ~EEsProfile, 410, Num_float64_attrib, float64_attrib, "vertex-shader `double` type input");
+ 			}
+-            if (qualifier.isAuxiliary() || qualifier.isInterpolation() || qualifier.isMemory() || qualifier.invariant)
++            // [appgl-local] GL_ARB_bindless_texture section 4.3.4 as it edits GLSL: a vertex input can be of an
++            // image type, and an image variable takes the memory qualifiers (GLSL 4.60 section 4.10).
++            if (qualifier.isAuxiliary() || qualifier.isInterpolation() || qualifier.invariant ||
++                (qualifier.isMemory() && ! (appglBindlessOn() && publicType.basicType == EbtSampler &&
++                                            publicType.sampler.isImage())))
+                 error(loc, "vertex input cannot be further qualified", "", "");
+             break;
+         case EShLangFragment:
+@@ -5180,6 +5502,10 @@ void TParseContext::globalQualifierTypeCheck(const TSourceLoc& loc, const TQuali
+                 error(loc, "can't use interpolation qualifier on a fragment output", "flat/smooth/noperspective", "");
+             if (publicType.basicType == EbtDouble || publicType.basicType == EbtInt64 || publicType.basicType == EbtUint64)
+                 error(loc, "cannot contain a double, int64, or uint64", GetStorageQualifierString(qualifier.storage), "");
++            // [appgl-local] GL_ARB_bindless_texture section 4.3.6 as it edits GLSL: "samplers and images are not
++            // allowed as fragment shader outputs".
++            if (appglBindlessOn() && publicType.basicType == EbtSampler)
++                error(loc, "cannot be a sampler or image", GetStorageQualifierString(qualifier.storage), "");
+         break;
+ 
+         case EShLangCompute:
+@@ -5249,6 +5575,8 @@ void TParseContext::mergeQualifiers(const TSourceLoc& loc, TQualifier& dst, cons
      else if (src.storage != EvqTemporary &&
               src.storage != EvqGlobal)
          error(loc, "too many storage qualifiers", GetStorageQualifierString(src.storage), "");
@@ -2038,9 +2478,17 @@ index 99771e1..3c1b960 100644
  
      // Precision qualifiers
      if (! force && src.precision != EpqNone && dst.precision != EpqNone)
-@@ -5424,6 +5734,16 @@ void TParseContext::parameterTypeCheck(const TSourceLoc& loc, TStorageQualifier
+@@ -5422,8 +5750,23 @@ void TParseContext::precisionQualifierCheck(const TSourceLoc& loc, TBasicType ba
+ 
+ void TParseContext::parameterTypeCheck(const TSourceLoc& loc, TStorageQualifier qualifier, const TType& type)
  {
-     if ((qualifier == EvqOut || qualifier == EvqInOut) && type.isOpaque() && !intermediate.getBindlessMode())
+-    if ((qualifier == EvqOut || qualifier == EvqInOut) && type.isOpaque() && !intermediate.getBindlessMode())
++    // [appgl-local] GL_ARB_bindless_texture section 4.1.7 as it edits GLSL: samplers (and images, section 4.1.X)
++    // "can be used as l-values, so can be assigned into and used as "out" and "inout" function parameters", in every
++    // unit that enables the extension, wherever the parameter comes in the source.
++    if ((qualifier == EvqOut || qualifier == EvqInOut) && type.isOpaque() && !intermediate.getBindlessMode() &&
++        !(appglBindlessOn() && type.getBasicType() == EbtSampler &&
++          (type.getSampler().isCombined() || type.getSampler().isImage())))
          error(loc, "samplers and atomic_uints cannot be output parameters", type.getBasicTypeString().c_str(), "");
 +    // [appgl-local] An out or inout argument is an l-value copied back to the caller when the function returns
 +    // (GLSL 4.60 section 6.1.1). A sampler or image cannot be treated as an l-value nor be assigned into (GLSL 1.20
@@ -2055,7 +2503,34 @@ index 99771e1..3c1b960 100644
      if (!parsingBuiltins && type.contains16BitFloat())
          requireFloat16Arithmetic(loc, type.getBasicTypeString().c_str(), "float16 types can only be in uniform block or buffer storage");
      if (!parsingBuiltins && type.contains16BitInt())
-@@ -5499,7 +5819,11 @@ void TParseContext::arraySizeCheck(const TSourceLoc& loc, TIntermTyped* expr, TA
+@@ -5432,6 +5775,26 @@ void TParseContext::parameterTypeCheck(const TSourceLoc& loc, TStorageQualifier
+         requireInt8Arithmetic(loc, type.getBasicTypeString().c_str(), "(u)int8 types can only be in uniform block or buffer storage");
+ }
+ 
++// [appgl-local] GL_ARB_bindless_texture: every opaque part of the type is a sampler or an image (arrays and
++// structures of them included), the kinds the runtime carries as 64-bit handles in a unit that enables the
++// extension; an atomic counter or any other opaque type is not.
++bool TParseContext::appglOpaqueAreHandles(const TType& type) const
++{
++    if (type.getBasicType() == EbtSampler) {
++        const TSampler& sampler = type.getSampler();
++        return (sampler.isCombined() || sampler.isImage()) && ! sampler.isSubpass() && ! sampler.isAttachmentEXT() &&
++               ! sampler.isTileAttachmentQCOM();
++    }
++    if (type.getBasicType() == EbtStruct || type.getBasicType() == EbtBlock) {
++        for (const TTypeLoc& member : *type.getStruct()) {
++            if (member.type->containsOpaque() && ! appglOpaqueAreHandles(*member.type))
++                return false;
++        }
++        return true;
++    }
++    return ! type.isOpaque();
++}
++
+ bool TParseContext::containsFieldWithBasicType(const TType& type, TBasicType basicType)
+ {
+     if (type.getBasicType() == basicType)
+@@ -5499,7 +5862,11 @@ void TParseContext::arraySizeCheck(const TSourceLoc& loc, TIntermTyped* expr, TA
              return;
          }
      } else {
@@ -2068,7 +2543,7 @@ index 99771e1..3c1b960 100644
              error(loc, sizeType, "", "must be a constant integer expression");
              return;
          }
-@@ -5577,6 +5901,31 @@ void TParseContext::structArrayCheck(const TSourceLoc& /*loc*/, const TType& typ
+@@ -5577,6 +5944,31 @@ void TParseContext::structArrayCheck(const TSourceLoc& /*loc*/, const TType& typ
      }
  }
  
@@ -2100,7 +2575,7 @@ index 99771e1..3c1b960 100644
  void TParseContext::arraySizesCheck(const TSourceLoc& loc, const TQualifier& qualifier, TArraySizes* arraySizes,
      const TIntermTyped* initializer, bool lastMember)
  {
-@@ -5743,7 +6092,19 @@ void TParseContext::declareArray(const TSourceLoc& loc, const TString& identifie
+@@ -5743,7 +6135,19 @@ void TParseContext::declareArray(const TSourceLoc& loc, const TString& identifie
  
      arrayLimitCheck(loc, identifier, type.getOuterArraySize());
  
@@ -2120,7 +2595,7 @@ index 99771e1..3c1b960 100644
  
      if (isIoResizeArray(type))
          checkIoArraysConsistency(loc);
-@@ -5792,7 +6153,25 @@ void TParseContext::checkRuntimeSizable(const TSourceLoc& loc, const TIntermType
+@@ -5792,7 +6196,25 @@ void TParseContext::checkRuntimeSizable(const TSourceLoc& loc, const TIntermType
      if (base.getBasicType() == EbtSampler || base.getBasicType() == EbtAccStruct || base.getBasicType() == EbtRayQuery ||
          base.getBasicType() == EbtHitObjectNV || (base.getBasicType() == EbtBlock && base.getType().getQualifier().isUniformOrBuffer()))
          requireExtensions(loc, 1, &E_GL_EXT_nonuniform_qualifier, "variable index");
@@ -2147,7 +2622,7 @@ index 99771e1..3c1b960 100644
          error(loc, "", "[", "array must be redeclared with a size before being indexed with a variable");
  }
  
-@@ -5910,7 +6289,12 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+@@ -5910,7 +6332,12 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
      // Potentially redeclaring a built-in variable...
  
      if (ssoPre150 ||
@@ -2161,7 +2636,7 @@ index 99771e1..3c1b960 100644
          (identifier == "gl_FragCoord"           && ((nonEsRedecls && version >= 140) || esRedecls)) ||
           identifier == "gl_ClipDistance"                                                            ||
           identifier == "gl_CullDistance"                                                            ||
-@@ -5941,6 +6325,20 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+@@ -5941,6 +6368,20 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
          if (! symbol)
              return nullptr;
  
@@ -2182,7 +2657,7 @@ index 99771e1..3c1b960 100644
          // If it wasn't at a built-in level, then it's already been redeclared;
          // that is, this is a redeclaration of a redeclaration; reuse that initial
          // redeclaration.  Otherwise, make the new one.
-@@ -5990,12 +6388,24 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+@@ -5990,12 +6431,24 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
                  error(loc, "can only change layout qualification of", "redeclaration", symbol->getName().c_str());
              if (qualifier.storage != EvqVaryingIn)
                  error(loc, "cannot change input storage qualification of", "redeclaration", symbol->getName().c_str());
@@ -2209,7 +2684,7 @@ index 99771e1..3c1b960 100644
              if (publicType.pixelCenterInteger)
                  intermediate.setPixelCenterInteger();
              if (publicType.originUpperLeft)
-@@ -6110,6 +6520,15 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
+@@ -6110,6 +6563,15 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
          return;
      }
  
@@ -2225,7 +2700,7 @@ index 99771e1..3c1b960 100644
      // Fix XFB stuff up, it applies to the order of the redeclaration, not
      // the order of the original members.
      if (currentBlockQualifier.storage == EvqVaryingOut && globalOutputDefaults.hasXfbBuffer()) {
-@@ -6264,6 +6683,14 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
+@@ -6264,6 +6726,14 @@ void TParseContext::redeclareBuiltinBlock(const TSourceLoc& loc, TTypeList& newT
  
      symbolTable.insert(*block);
  
@@ -2240,7 +2715,7 @@ index 99771e1..3c1b960 100644
      // Check for general layout qualifier errors
      layoutObjectCheck(loc, *block);
  
-@@ -6347,6 +6774,19 @@ void TParseContext::paramCheckFix(const TSourceLoc& loc, const TQualifier& quali
+@@ -6347,6 +6817,19 @@ void TParseContext::paramCheckFix(const TSourceLoc& loc, const TQualifier& quali
      paramCheckFixStorage(loc, qualifier.storage, type);
  }
  
@@ -2260,7 +2735,7 @@ index 99771e1..3c1b960 100644
  void TParseContext::nestedBlockCheck(const TSourceLoc& loc, const bool allowedInnerStruct)
  {
      if ((!allowedInnerStruct && structNestingLevel > 0) ||
-@@ -6358,7 +6798,13 @@ void TParseContext::nestedBlockCheck(const TSourceLoc& loc, const bool allowedIn
+@@ -6358,7 +6841,13 @@ void TParseContext::nestedBlockCheck(const TSourceLoc& loc, const bool allowedIn
  
  void TParseContext::nestedStructCheck(const TSourceLoc& loc)
  {
@@ -2275,7 +2750,7 @@ index 99771e1..3c1b960 100644
          error(loc, "cannot nest a structure definition inside a structure or block", "", "");
      ++structNestingLevel;
  }
-@@ -6679,22 +7125,20 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6679,22 +7168,20 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == TQualifier::getLayoutPackingString(ElpPacked)) {
@@ -2308,7 +2783,7 @@ index 99771e1..3c1b960 100644
          publicType.qualifier.layoutPacking = ElpShared;
          return;
      }
-@@ -6703,8 +7147,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6703,8 +7190,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == TQualifier::getLayoutPackingString(ElpStd430)) {
@@ -2319,7 +2794,42 @@ index 99771e1..3c1b960 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "std430");
          publicType.qualifier.layoutPacking = ElpStd430;
          return;
-@@ -6913,7 +7357,11 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6751,22 +7238,34 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+         requireExtensions(loc, 1, &E_GL_ARB_bindless_texture, "bindless_sampler");
+         publicType.qualifier.layoutBindlessSampler = true;
+         intermediate.setBindlessTextureMode(currentCaller, AstRefTypeLayout);
++        if (appglBindlessOn())
++            publicType.qualifier.appglLayoutBindlessNamed = true;
+         return;
+     }
+     if (id == "bindless_image") {
+         requireExtensions(loc, 1, &E_GL_ARB_bindless_texture, "bindless_image");
+         publicType.qualifier.layoutBindlessImage = true;
+         intermediate.setBindlessImageMode(currentCaller, AstRefTypeLayout);
++        if (appglBindlessOn())
++            publicType.qualifier.appglLayoutBindlessNamed = true;
+         return;
+     }
+     if (id == "bound_sampler") {
+         requireExtensions(loc, 1, &E_GL_ARB_bindless_texture, "bound_sampler");
+         publicType.qualifier.layoutBindlessSampler = false;
++        if (appglBindlessOn()) {
++            publicType.qualifier.appglLayoutBindlessNamed = true;
++            publicType.qualifier.appglLayoutBoundSampler = true;
++        }
+         return;
+     }
+     if (id == "bound_image") {
+         requireExtensions(loc, 1, &E_GL_ARB_bindless_texture, "bound_image");
+         publicType.qualifier.layoutBindlessImage = false;
++        if (appglBindlessOn()) {
++            publicType.qualifier.appglLayoutBindlessNamed = true;
++            publicType.qualifier.appglLayoutBoundImage = true;
++        }
+         return;
+     }
+     if (language == EShLangGeometry || language == EShLangTessEvaluation || language == EShLangMesh) {
+@@ -6913,7 +7412,11 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
              if (id == TQualifier::getLayoutDepthString(depth)) {
                  const char* feature = "depth layout qualifier";
                  requireProfile(loc, ECoreProfile | ECompatibilityProfile | EEsProfile, feature);
@@ -2332,7 +2842,7 @@ index 99771e1..3c1b960 100644
                  profileRequires(loc, EEsProfile, 0, E_GL_EXT_conservative_depth, feature);
                  publicType.shaderQualifiers.layoutDepth = depth;
                  return;
-@@ -6930,7 +7378,7 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -6930,7 +7433,7 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          for (TInterlockOrdering order = (TInterlockOrdering)(EioNone + 1); order < EioCount; order = (TInterlockOrdering)(order+1)) {
              if (id == TQualifier::getInterlockOrderingString(order)) {
                  requireProfile(loc, ECoreProfile | ECompatibilityProfile, "fragment shader interlock layout qualifier");
@@ -2341,7 +2851,7 @@ index 99771e1..3c1b960 100644
                  requireExtensions(loc, 1, &E_GL_ARB_fragment_shader_interlock, TQualifier::getInterlockOrderingString(order));
                  if (order == EioShadingRateInterlockOrdered || order == EioShadingRateInterlockUnordered)
                      requireExtensions(loc, 1, &E_GL_NV_shading_rate_image, TQualifier::getInterlockOrderingString(order));
-@@ -7013,6 +7461,13 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7013,6 +7516,13 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          }
      }
      if (language == EShLangCompute) {
@@ -2355,7 +2865,7 @@ index 99771e1..3c1b960 100644
          if (id.compare(0, 17, "derivative_group_") == 0) {
              requireExtensions(loc, 1, &E_GL_NV_compute_shader_derivatives, "compute shader derivatives");
              if (id == "derivative_group_quadsnv") {
-@@ -7063,8 +7518,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7063,8 +7573,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
      if (constUnion) {
          value = constUnion->getConstArray()[0].getIConst();
          if (! constUnion->isLiteral()) {
@@ -2366,7 +2876,7 @@ index 99771e1..3c1b960 100644
          }
      } else {
          // grammar should have give out the error message
-@@ -7098,8 +7553,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7098,8 +7608,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
      } else if (id == "align") {
          const char* feature = "uniform buffer-member align";
          if (spvVersion.spv == 0) {
@@ -2377,7 +2887,7 @@ index 99771e1..3c1b960 100644
          }
          // "The specified alignment must be a power of 2, or a compile-time error results."
          if (! IsPow2(value))
-@@ -7114,9 +7569,25 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7114,9 +7624,25 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          const char* exts[2] = { E_GL_ARB_separate_shader_objects, E_GL_ARB_explicit_attrib_location };
          // GL_ARB_explicit_uniform_location requires 330 or GL_ARB_explicit_attrib_location we do not need to add it here
          profileRequires(loc, ~EEsProfile, 330, 2, exts, "location");
@@ -2406,7 +2916,7 @@ index 99771e1..3c1b960 100644
              publicType.qualifier.layoutLocation = value;
          if (nonLiteral)
              error(loc, "needs a literal integer", "location", "");
-@@ -7157,8 +7628,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7157,8 +7683,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          return;
      }
      if (id == "component") {
@@ -2417,7 +2927,7 @@ index 99771e1..3c1b960 100644
          if ((unsigned)value >= TQualifier::layoutComponentEnd)
              error(loc, "component is too large", id.c_str(), "");
          else
-@@ -7175,8 +7646,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7175,8 +7701,8 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
          intermediate.setXfbMode();
          const char* feature = "transform feedback qualifier";
          requireStage(loc, (EShLanguageMask)(EShLangVertexMask | EShLangGeometryMask | EShLangTessControlMask | EShLangTessEvaluationMask), feature);
@@ -2428,7 +2938,7 @@ index 99771e1..3c1b960 100644
          if (id == "xfb_buffer") {
              // "It is a compile-time error to specify an *xfb_buffer* that is greater than
              // the implementation-dependent constant gl_MaxTransformFeedbackBuffers."
-@@ -7340,9 +7811,9 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+@@ -7340,9 +7866,9 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
  
      case EShLangFragment:
          if (id == "index") {
@@ -2440,7 +2950,7 @@ index 99771e1..3c1b960 100644
              profileRequires(loc, EEsProfile ,310, E_GL_EXT_blend_func_extended, "index layout qualifier on fragment output");
              // "It is also a compile-time error if a fragment shader sets a layout index to less than 0 or greater than 1."
              if (value < 0 || value > 1) {
-@@ -7515,6 +7986,8 @@ void TParseContext::mergeObjectLayoutQualifiers(TQualifier& dst, const TQualifie
+@@ -7515,6 +8041,8 @@ void TParseContext::mergeObjectLayoutQualifiers(TQualifier& dst, const TQualifie
              dst.layoutLocation = src.layoutLocation;
          if (src.hasOffset())
              dst.layoutOffset = src.layoutOffset;
@@ -2449,7 +2959,20 @@ index 99771e1..3c1b960 100644
          if (src.hasSet())
              dst.layoutSet = src.layoutSet;
          if (src.layoutBinding != TQualifier::layoutBindingEnd)
-@@ -7579,6 +8052,77 @@ void TParseContext::mergeObjectLayoutQualifiers(TQualifier& dst, const TQualifie
+@@ -7563,6 +8091,12 @@ void TParseContext::mergeObjectLayoutQualifiers(TQualifier& dst, const TQualifie
+             dst.layoutBindlessSampler = true;
+         if (src.layoutBindlessImage)
+             dst.layoutBindlessImage = true;
++        if (src.appglLayoutBindlessNamed)
++            dst.appglLayoutBindlessNamed = true;
++        if (src.appglLayoutBoundSampler)
++            dst.appglLayoutBoundSampler = true;
++        if (src.appglLayoutBoundImage)
++            dst.appglLayoutBoundImage = true;
+         if (src.pervertexNV)
+             dst.pervertexNV = true;
+         if (src.pervertexEXT)
+@@ -7579,6 +8113,77 @@ void TParseContext::mergeObjectLayoutQualifiers(TQualifier& dst, const TQualifie
      }
  }
  
@@ -2527,7 +3050,7 @@ index 99771e1..3c1b960 100644
  // Do error layout error checking given a full variable/block declaration.
  void TParseContext::layoutObjectCheck(const TSourceLoc& loc, const TSymbol& symbol)
  {
-@@ -7587,6 +8131,8 @@ void TParseContext::layoutObjectCheck(const TSourceLoc& loc, const TSymbol& symb
+@@ -7587,6 +8192,8 @@ void TParseContext::layoutObjectCheck(const TSourceLoc& loc, const TSymbol& symb
  
      // first, cross check WRT to just the type
      layoutTypeCheck(loc, type);
@@ -2536,7 +3059,32 @@ index 99771e1..3c1b960 100644
  
      // now, any remaining error checking based on the object itself
  
-@@ -7721,8 +8267,16 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7694,6 +8301,24 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+     // first, intra-layout qualifier-only error checking
+     layoutQualifierCheck(loc, qualifier);
+ 
++    // [appgl-local] GL_ARB_bindless_texture section 4.4.6 as it edits GLSL: "If these layout qualifiers are applied
++    // to other types of default block uniforms, or variables with non-uniform storage, a compile-time error will be
++    // generated." bindless_sampler and bound_sampler belong to sampler uniforms, bindless_image and bound_image to
++    // image uniforms (arrays of them included). Only a declaration that names one is checked: the front end sets
++    // the bindless forms itself on the sampler and image members of a block, and through a structure type the
++    // block shares, on that structure's members wherever they are declared.
++    if (appglBindlessOn() && qualifier.appglLayoutBindlessNamed && type.getBasicType() != EbtBlock) {
++        const bool samplerForm = qualifier.layoutBindlessSampler || qualifier.appglLayoutBoundSampler;
++        const bool imageForm = qualifier.layoutBindlessImage || qualifier.appglLayoutBoundImage;
++        if ((samplerForm || imageForm) && qualifier.storage != EvqUniform)
++            error(loc, "can only be used on a uniform declaration",
++                  samplerForm ? "bindless_sampler or bound_sampler" : "bindless_image or bound_image", "");
++        else if (samplerForm && ! (type.getBasicType() == EbtSampler && type.getSampler().isCombined()))
++            error(loc, "can only be used on a uniform of a sampler type", "bindless_sampler or bound_sampler", "");
++        else if (imageForm && ! (type.getBasicType() == EbtSampler && type.getSampler().isImage()))
++            error(loc, "can only be used on a uniform of an image type", "bindless_image or bound_image", "");
++    }
++
+     // now, error checking combining type and qualifier
+ 
+     if (qualifier.hasAnyLocation()) {
+@@ -7721,8 +8346,16 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
          switch (qualifier.storage) {
          case EvqVaryingIn:
          case EvqVaryingOut:
@@ -2555,7 +3103,7 @@ index 99771e1..3c1b960 100644
              if (type.getQualifier().isTaskMemory())
                  error(loc, "cannot apply to taskNV in/out blocks", "location", "");
              break;
-@@ -7813,10 +8367,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
+@@ -7813,10 +8446,36 @@ void TParseContext::layoutTypeCheck(const TSourceLoc& loc, const TType& type)
                      }
                  }
              }
@@ -2595,7 +3143,7 @@ index 99771e1..3c1b960 100644
              if (qualifier.layoutBinding >= (unsigned int)resources.maxAtomicCounterBindings) {
                  error(loc, "atomic_uint binding is too large; see gl_MaxAtomicCounterBindings", "binding", "");
                  return;
-@@ -7967,6 +8547,15 @@ static bool storageCanHaveLayoutInBlock(const enum TStorageQualifier storage)
+@@ -7967,6 +8626,15 @@ static bool storageCanHaveLayoutInBlock(const enum TStorageQualifier storage)
  // if there are blocks, atomic counters, variables, etc.
  void TParseContext::layoutQualifierCheck(const TSourceLoc& loc, const TQualifier& qualifier)
  {
@@ -2611,7 +3159,7 @@ index 99771e1..3c1b960 100644
      if (qualifier.storage == EvqShared && qualifier.hasLayout()) {
          if (spvVersion.spv > 0 && spvVersion.spv < EShTargetSpv_1_4) {
              error(loc, "shared block requires at least SPIR-V 1.4", "shared block", "");
-@@ -8130,6 +8719,8 @@ void TParseContext::checkNoShaderLayouts(const TSourceLoc& loc, const TShaderQua
+@@ -8130,6 +8798,8 @@ void TParseContext::checkNoShaderLayouts(const TSourceLoc& loc, const TShaderQua
          if (shaderQualifiers.localSizeSpecId[i] != TQualifier::layoutNotSet)
              error(loc, message, "local_size id", "");
      }
@@ -2620,7 +3168,7 @@ index 99771e1..3c1b960 100644
      if (shaderQualifiers.vertices != TQualifier::layoutNotSet) {
          if (language == EShLangGeometry || language == EShLangMesh)
              error(loc, message, "max_vertices", "");
-@@ -8173,6 +8764,20 @@ void TParseContext::checkNoShaderLayouts(const TSourceLoc& loc, const TShaderQua
+@@ -8173,6 +8843,20 @@ void TParseContext::checkNoShaderLayouts(const TSourceLoc& loc, const TShaderQua
          error(loc, message, "shading_rate_zQCOM", "");
  }
  
@@ -2641,7 +3189,7 @@ index 99771e1..3c1b960 100644
  // Correct and/or advance an object's offset layout qualifier.
  void TParseContext::fixOffset(const TSourceLoc& loc, TSymbol& symbol)
  {
-@@ -8263,12 +8868,16 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
+@@ -8263,12 +8947,16 @@ const TFunction* TParseContext::findFunction(const TSourceLoc& loc, const TFunct
                     : ((extensionTurnedOn(E_GL_EXT_shader_implicit_conversions) && version >= 310)
                        ? findFunction120(loc, call, builtIn)
                        : findFunctionExact(loc, call, builtIn));
@@ -2660,7 +3208,7 @@ index 99771e1..3c1b960 100644
          function = needfindFunction400 ? findFunction400(loc, call, builtIn) : findFunction120(loc, call, builtIn);
      }
      else if (explicitTypesEnabled)
-@@ -8652,7 +9261,12 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
+@@ -8652,7 +9340,12 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
          realFunc.addParameter(TParameter().copyParam(tmpP));
          arguments = intermediate.growAggregate(arguments, intermediate.addConstantUnion(1, loc, true));
  
@@ -2673,7 +3221,7 @@ index 99771e1..3c1b960 100644
      } else if (function->getName() == "atomicCounterDecrement") {
          // change atomicCounterDecrement into an atomicAdd with -1
          // and subtract 1 from result, to return post-decrement value
-@@ -8669,7 +9283,11 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
+@@ -8669,7 +9362,11 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
          realFunc.addParameter(TParameter().copyParam(tmpP));
          arguments = intermediate.growAggregate(arguments, intermediate.addConstantUnion(-1, loc, true));
  
@@ -2685,7 +3233,7 @@ index 99771e1..3c1b960 100644
  
          // post decrement, so that it matches AtomicCounterDecrement semantics
          if (result) {
-@@ -8685,6 +9303,177 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
+@@ -8685,6 +9382,177 @@ TIntermTyped* TParseContext::vkRelaxedRemapFunctionCall(const TSourceLoc& loc, T
      return result;
  }
  
@@ -2863,7 +3411,31 @@ index 99771e1..3c1b960 100644
  // When a declaration includes a type, but not a variable name, it can be used
  // to establish defaults.
  void TParseContext::declareTypeDefaults(const TSourceLoc& loc, const TPublicType& publicType)
-@@ -8818,6 +9607,43 @@ bool TParseContext::vkRelaxedRemapUniformVariable(const TSourceLoc& loc, TString
+@@ -8806,11 +9674,22 @@ bool TParseContext::vkRelaxedRemapUniformVariable(const TSourceLoc& loc, TString
+ {
+     vkRelaxedRemapUniformMembers(loc, publicType, type, identifier);
+ 
++    // [appgl-local] GL_ARB_bindless_texture: in a unit that enables the extension a sampler or image uniform of the
++    // default block holds a 64-bit value, a handle or a reference to a texture image unit or image unit (section
++    // 2.14.6 as the extension edits it), so it is a member of the default uniform block like any other value (an
++    // array of them and a structure holding them too). Its binding qualifier names the unit the GL gives it at
++    // link (section "Interactions with GLSL 4.20"); a member has no binding of its own.
++    const bool handleUniform = appglBindlessOn() && type.containsSampler() && appglOpaqueAreHandles(type);
+     if (parsingBuiltins || symbolTable.atBuiltInLevel() || !symbolTable.atGlobalLevel() ||
+         type.getQualifier().storage != EvqUniform ||
+-        !(type.containsNonOpaque() || type.getBasicType() == EbtAtomicUint || (type.containsSampler() && type.isStruct()))) {
++        !(type.containsNonOpaque() || type.getBasicType() == EbtAtomicUint || (type.containsSampler() && type.isStruct()) ||
++          handleUniform)) {
+         return false;
+     }
++    if (handleUniform) {
++        type.getQualifier().layoutBinding = TQualifier::layoutBindingEnd;
++        updateBindlessQualifier(type);
++    }
+ 
+     if (type.getQualifier().hasLocation()) {
+         warn(loc, "ignoring layout qualifier for uniform", identifier.c_str(), "location");
+@@ -8818,6 +9697,43 @@ bool TParseContext::vkRelaxedRemapUniformVariable(const TSourceLoc& loc, TString
      }
  
      if (initializer) {
@@ -2907,7 +3479,7 @@ index 99771e1..3c1b960 100644
          warn(loc, "Ignoring initializer for uniform", identifier.c_str(), "");
          initializer = nullptr;
      }
-@@ -8948,14 +9774,56 @@ static void ForEachOpaque(const TType& type, const TString& path, Function callb
+@@ -8948,14 +9864,59 @@ static void ForEachOpaque(const TType& type, const TString& path, Function callb
      recursion(type, path, false, recursion);
  }
  
@@ -2956,6 +3528,9 @@ index 99771e1..3c1b960 100644
  {
      if (!type.isStruct() || !type.containsOpaque())
          return;
++    // [appgl-local] GL_ARB_bindless_texture: the structure goes to the default uniform block with its handles
++    if (appglBindlessOn() && appglOpaqueAreHandles(type))
++        return;
  
 -    ForEachOpaque(type, identifier,
 -                  [&publicType, &loc, this](const TType& type, const TString& path) {
@@ -2966,7 +3541,7 @@ index 99771e1..3c1b960 100644
                        TArraySizes arraySizes = {};
                        if (type.getArraySizes()) arraySizes = *type.getArraySizes();
                        TTypeParameters typeParameters = {};
-@@ -8979,11 +9847,148 @@ void TParseContext::vkRelaxedRemapUniformMembers(const TSourceLoc& loc, const TP
+@@ -8979,17 +9940,157 @@ void TParseContext::vkRelaxedRemapUniformMembers(const TSourceLoc& loc, const TP
                        memberType.qualifier.storage = publicType.qualifier.storage;
                        memberType.shaderQualifiers = publicType.shaderQualifiers;
  
@@ -3116,10 +3691,28 @@ index 99771e1..3c1b960 100644
  void TParseContext::vkRelaxedRemapFunctionParameter(TFunction* function, TParameter& param, std::vector<int>* newParams)
  {
      function->addParameter(param);
-@@ -9062,6 +10067,43 @@ struct AccessChainTraverser : public TIntermTraverser {
+ 
+     if (!param.type->isStruct() || !param.type->containsOpaque())
+         return;
++    // [appgl-local] GL_ARB_bindless_texture: a structure of sampler and image values is passed whole
++    if (appglBindlessOn() && appglOpaqueAreHandles(*param.type))
++        return;
+ 
+     TString fieldName = param.name
+         ? *param.name
+@@ -9062,6 +10163,52 @@ struct AccessChainTraverser : public TIntermTraverser {
  
  TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc, TFunction* function, TIntermTyped* intermTyped)
  {
++    // [appgl-local] In a unit that enables GL_ARB_bindless_texture a sampler or image is a value, its handle: an
++    // argument holding them (a constructor, an element, a member, a structure) is passed as written. The remapping
++    // below looks such an argument up by its spelling and, finding nothing, declares a new unbound variable.
++    if (appglBindlessOn() && appglOpaqueAreHandles(intermTyped->getType())) {
++        TParameter param = { 0, new TType, {} };
++        param.type->shallowCopy(intermTyped->getType());
++        function->addParameter(param);
++        return intermTyped;
++    }
 +    if (intermTyped->getType().isOpaque() && intermTyped->getAsSymbolNode() == nullptr) {
 +        TString skeleton;
 +        std::vector<TIntermTyped*> indices;
@@ -3160,7 +3753,7 @@ index 99771e1..3c1b960 100644
      AccessChainTraverser accessChainTraverser{};
      intermTyped->traverse(&accessChainTraverser);
  
-@@ -9084,10 +10126,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9084,10 +10231,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
      {
          TIntermNode* remappedArgument = intermTyped;
          {
@@ -3174,7 +3767,7 @@ index 99771e1..3c1b960 100644
              else
              {
                  TVariable* variable = new TVariable(param.name, *param.type);
-@@ -9116,10 +10160,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9116,10 +10265,12 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
          for (int paramIndex : newParams)
          {
              TParameter& newParam = function->operator[](paramIndex);
@@ -3188,7 +3781,7 @@ index 99771e1..3c1b960 100644
              else
              {
                  TVariable* variable = new TVariable(newParam.name, *newParam.type);
-@@ -9133,12 +10179,27 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
+@@ -9133,11 +10284,29 @@ TIntermNode* TParseContext::vkRelaxedRemapFunctionArgument(const TSourceLoc& loc
      }
  }
  
@@ -3198,7 +3791,10 @@ index 99771e1..3c1b960 100644
  {
      if (!member.isOpaque())
          return &base;
- 
++    // [appgl-local] GL_ARB_bindless_texture: the member is a value of the structure, not a hoisted variable
++    if (appglBindlessOn() && appglOpaqueAreHandles(member))
++        return &base;
++
 +    {
 +        TString skeleton;
 +        std::vector<TIntermTyped*> indices;
@@ -3213,11 +3809,10 @@ index 99771e1..3c1b960 100644
 +            }
 +        }
 +    }
-+
+ 
      AccessChainTraverser traverser{};
      base.traverse(&traverser);
-     if (!traverser.path.empty())
-@@ -9168,6 +10229,14 @@ TIntermTyped* TParseContext::vkRelaxedRemapDotDereference(const TSourceLoc&, TIn
+@@ -9168,6 +10337,14 @@ TIntermTyped* TParseContext::vkRelaxedRemapDotDereference(const TSourceLoc&, TIn
  TIntermNode* TParseContext::declareVariable(const TSourceLoc& loc, TString& identifier, const TPublicType& publicType,
      TArraySizes* arraySizes, TIntermTyped* initializer)
  {
@@ -3232,7 +3827,7 @@ index 99771e1..3c1b960 100644
      // Make a fresh type that combines the characteristics from the individual
      // identifier syntax and the declaration-type syntax.
      TType type(publicType);
-@@ -9464,6 +10533,153 @@ TVariable* TParseContext::declareNonArray(const TSourceLoc& loc, const TString&
+@@ -9464,6 +10641,153 @@ TVariable* TParseContext::declareNonArray(const TSourceLoc& loc, const TString&
      return nullptr;
  }
  
@@ -3386,7 +3981,7 @@ index 99771e1..3c1b960 100644
  //
  // Handle all types of initializers from the grammar.
  //
-@@ -9537,8 +10753,17 @@ TIntermNode* TParseContext::executeInitializer(const TSourceLoc& loc, TIntermTyp
+@@ -9537,8 +10861,17 @@ TIntermNode* TParseContext::executeInitializer(const TSourceLoc& loc, TIntermTyp
      }
  
      // Fix outer arrayness if variable is unsized, getting size from the initializer
@@ -3405,7 +4000,7 @@ index 99771e1..3c1b960 100644
  
      // Inner arrayness can also get set by an initializer
      if (initializer->getType().isArrayOfArrays() && variable->getType().isArrayOfArrays() &&
-@@ -9553,6 +10778,17 @@ TIntermNode* TParseContext::executeInitializer(const TSourceLoc& loc, TIntermTyp
+@@ -9553,6 +10886,17 @@ TIntermNode* TParseContext::executeInitializer(const TSourceLoc& loc, TIntermTyp
          }
      }
  
@@ -3423,7 +4018,7 @@ index 99771e1..3c1b960 100644
      // Uniforms require a compile-time constant initializer
      if (qualifier == EvqUniform && ! initializer->getType().getQualifier().isFrontEndConstant()) {
          error(loc, "uniform initializers must be constant", "=", "'%s'",
-@@ -9705,6 +10941,25 @@ TIntermTyped* TParseContext::convertInitializerList(const TSourceLoc& loc, const
+@@ -9705,6 +11049,25 @@ TIntermTyped* TParseContext::convertInitializerList(const TSourceLoc& loc, const
              initList->getSequence()[i] = convertInitializerList(loc, vectorType, initList->getSequence()[i]->getAsTyped());
              if (initList->getSequence()[i] == nullptr)
                  return nullptr;
@@ -3449,7 +4044,20 @@ index 99771e1..3c1b960 100644
          }
      } else if (type.isVector()) {
          if (type.getVectorSize() != (int)initList->getSequence().size()) {
-@@ -10397,6 +11652,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -9916,6 +11279,12 @@ TIntermTyped* TParseContext::constructBuiltIn(const TType& type, TOperator op, T
+             return newNode;
+         } else if (node->getType().getBasicType() == EbtSampler) {
+             requireExtensions(loc, 1, &E_GL_ARB_bindless_texture, "sampler conversion to uvec2");
++            // [appgl-local] uvec2(any sampler or image type) gives the two 32-bit words of the value's 64-bit handle,
++            // the low word in x (GL_ARB_bindless_texture section 5.4.1 as it edits GLSL). No numeric conversion
++            // takes a sampler, so the conversion below makes no node; on the relaxed desktop client the pair is the
++            // inverse of the constructor that packs two words into a sampler or image value.
++            if (appglBindlessOn())
++                return intermediate.addBuiltInFunctionCall(node->getLoc(), EOpUnpackUint2x32, true, node, type);
+             // force the basic type of the constructor param to uvec2, otherwise spv builder will
+             // report some errors
+             TIntermTyped* newSrcNode = intermediate.createConversion(EbtUint, node);
+@@ -10397,6 +11766,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
      blockQualifierCheck(loc, currentBlockQualifier, instanceName != nullptr);
      if (arraySizes != nullptr) {
          arraySizesCheck(loc, currentBlockQualifier, arraySizes, nullptr, false);
@@ -3462,7 +4070,7 @@ index 99771e1..3c1b960 100644
          arrayOfArrayVersionCheck(loc, arraySizes);
          if (arraySizes->getNumDims() > 1)
              requireProfile(loc, ~EEsProfile, "array-of-array of block");
-@@ -10409,8 +11670,39 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10409,8 +11784,39 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          const TSourceLoc& memberLoc = typeList[member].loc;
          if (memberQualifier.storage != EvqTemporary && memberQualifier.storage != EvqGlobal && memberQualifier.storage != currentBlockQualifier.storage)
              error(memberLoc, "member storage qualifier cannot contradict block storage qualifier", memberType.getFieldName().c_str(), "");
@@ -3502,7 +4110,7 @@ index 99771e1..3c1b960 100644
          inheritMemoryQualifiers(currentBlockQualifier, memberQualifier);
          if (currentBlockQualifier.perPrimitiveNV)
              memberQualifier.perPrimitiveNV = currentBlockQualifier.perPrimitiveNV;
-@@ -10426,6 +11718,15 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10426,6 +11832,15 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              error(memberLoc, "member cannot have a spirv_decorate_id qualifier", memberType.getFieldName().c_str(), "");
          if ((currentBlockQualifier.storage == EvqUniform || currentBlockQualifier.storage == EvqBuffer) && (memberQualifier.isInterpolation() || memberQualifier.isAuxiliary()))
              error(memberLoc, "member of uniform or buffer block cannot have an auxiliary or interpolation qualifier", memberType.getFieldName().c_str(), "");
@@ -3518,7 +4126,7 @@ index 99771e1..3c1b960 100644
          if (memberType.isArray())
              arraySizesCheck(memberLoc, currentBlockQualifier, memberType.getArraySizes(), nullptr, member == typeList.size() - 1);
          if (memberQualifier.hasOffset()) {
-@@ -10527,8 +11828,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10527,8 +11942,8 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
              switch (currentBlockQualifier.storage) {
              case EvqVaryingIn:
              case EvqVaryingOut:
@@ -3529,7 +4137,7 @@ index 99771e1..3c1b960 100644
                  profileRequires(memberLoc, EEsProfile, 320, Num_AEP_shader_io_blocks, AEP_shader_io_blocks, feature);
                  memberWithLocation = true;
                  break;
-@@ -10557,6 +11858,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10557,6 +11972,22 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          memberQualifier = newMemberQualification;
      }
  
@@ -3552,7 +4160,7 @@ index 99771e1..3c1b960 100644
      layoutMemberLocationArrayCheck(loc, memberWithLocation, arraySizes);
  
      // Ensure that the block has an XfbBuffer assigned. This is needed
-@@ -10571,12 +11888,35 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10571,12 +12002,35 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
  
      // Process the members
      fixBlockLocations(loc, currentBlockQualifier, typeList, memberWithLocation, memberWithoutLocation);
@@ -3589,7 +4197,7 @@ index 99771e1..3c1b960 100644
  
      if (memberWithPerViewQualifier) {
          for (unsigned int member = 0; member < typeList.size(); ++member) {
-@@ -10640,6 +11980,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
+@@ -10640,6 +12094,12 @@ TIntermNode* TParseContext::declareBlock(const TSourceLoc& loc, TTypeList& typeL
          TVariable* blockNameVar = new TVariable(blockName, blockNameType);
          if (! symbolTable.insert(*blockNameVar)) {
              TSymbol* existingName = symbolTable.find(*blockName);
@@ -3602,7 +4210,7 @@ index 99771e1..3c1b960 100644
              if (existingName->getType().getBasicType() == EbtBlock) {
                  if (existingName->getType().getQualifier().storage == blockType.getQualifier().storage) {
                      error(loc, "Cannot reuse block name within the same interface:", blockName->c_str(), blockType.getStorageQualifierString());
-@@ -10721,8 +12067,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
+@@ -10721,8 +12181,8 @@ void TParseContext::blockStageIoCheck(const TSourceLoc& loc, const TQualifier& q
              requireExtensions(loc, 1, &E_GL_EXT_scalar_block_layout, "std430 requires the buffer storage qualifier");
          break;
      case EvqBuffer:
@@ -3613,7 +4221,7 @@ index 99771e1..3c1b960 100644
          profileRequires(loc, EEsProfile, 310, nullptr, "buffer block");
          break;
      case EvqVaryingIn:
-@@ -10953,7 +12299,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
+@@ -10953,7 +12413,9 @@ void TParseContext::fixBlockUniformOffsets(TQualifier& qualifier, TTypeList& typ
  
              // GLSL: "It is a compile-time error to specify an offset that is smaller than the offset of the previous
              // member in the block or that lies within the previous member of the block"
@@ -3624,7 +4232,7 @@ index 99771e1..3c1b960 100644
                  if (memberQualifier.layoutOffset < offset)
                      error(memberLoc, "cannot lie in previous members", "offset", "");
  
-@@ -11084,7 +12432,9 @@ void TParseContext::fixBlockUniformLayoutPacking(TQualifier& qualifier, TTypeLis
+@@ -11084,7 +12546,9 @@ void TParseContext::fixBlockUniformLayoutPacking(TQualifier& qualifier, TTypeLis
  // For an identifier that is already declared, add more qualification to it.
  void TParseContext::addQualifierToExisting(const TSourceLoc& loc, TQualifier qualifier, const TString& identifier)
  {
@@ -3635,7 +4243,7 @@ index 99771e1..3c1b960 100644
  
      // A forward declaration of a block reference looks to the grammar like adding
      // a qualifier to an existing symbol. Detect this and create the block reference
-@@ -11140,6 +12490,14 @@ void TParseContext::addQualifierToExisting(const TSourceLoc& loc, TQualifier qua
+@@ -11140,6 +12604,14 @@ void TParseContext::addQualifierToExisting(const TSourceLoc& loc, TQualifier qua
          symbol->getWritableType().getQualifier().invariant = true;
          invariantCheck(loc, symbol->getType().getQualifier());
      } else if (qualifier.isNoContraction()) {
@@ -3650,7 +4258,7 @@ index 99771e1..3c1b960 100644
          if (intermediate.inIoAccessed(identifier))
              error(loc, "cannot change qualification after use", "precise", "");
          symbol->getWritableType().getQualifier().setNoContraction();
-@@ -11165,8 +12523,14 @@ void TParseContext::invariantCheck(const TSourceLoc& loc, const TQualifier& qual
+@@ -11165,8 +12637,14 @@ void TParseContext::invariantCheck(const TSourceLoc& loc, const TQualifier& qual
  
      bool pipeOut = qualifier.isPipeOutput();
      bool pipeIn = qualifier.isPipeInput();
@@ -3666,7 +4274,7 @@ index 99771e1..3c1b960 100644
              error(loc, "can only apply to an output", "invariant", "");
      } else {
          if ((language == EShLangVertex && pipeIn) || (! pipeOut && ! pipeIn))
-@@ -11271,9 +12635,21 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+@@ -11271,9 +12749,21 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
          else
              error(loc, "can only apply to 'in'", "point_mode", "");
      }
@@ -3688,7 +4296,7 @@ index 99771e1..3c1b960 100644
              if (publicType.qualifier.storage == EvqVaryingIn) {
                  if (! intermediate.setLocalSize(i, publicType.shaderQualifiers.localSize[i]))
                      error(loc, "cannot change previously set size", "local_size", "");
-@@ -11363,6 +12739,19 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+@@ -11363,6 +12853,19 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
          }
      }
  
@@ -3708,7 +4316,7 @@ index 99771e1..3c1b960 100644
      if (publicType.shaderQualifiers.earlyFragmentTests) {
          if (publicType.qualifier.storage == EvqVaryingIn)
              intermediate.setEarlyFragmentTests();
-@@ -11486,9 +12875,21 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+@@ -11486,14 +12989,39 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
          qualifier.precision != EpqNone)
          error(loc, "cannot use auxiliary, memory, interpolation, or precision qualifier in a default qualifier declaration (declaration with no type)", "qualifier", "");
  
@@ -3731,7 +4339,25 @@ index 99771e1..3c1b960 100644
          qualifier.hasAlign())
          error(loc, "cannot use offset or align qualifiers in a default qualifier declaration (declaration with no type)", "layout qualifier", "");
  
-@@ -11530,7 +12931,7 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+     layoutQualifierCheck(loc, qualifier);
+ 
++    // [appgl-local] GL_ARB_bindless_texture section 4.4.6 as it edits GLSL: the four layouts "may be specified at
++    // global scope" on `uniform`; on any other storage they are an error. The ones declared are recorded for the
++    // link, which refuses both forms of one kind (finalCheck).
++    if (appglBindlessOn()) {
++        const unsigned bits = (qualifier.layoutBindlessSampler ? 1u : 0u) | (qualifier.appglLayoutBoundSampler ? 2u : 0u) |
++                              (qualifier.layoutBindlessImage ? 4u : 0u) | (qualifier.appglLayoutBoundImage ? 8u : 0u);
++        if (bits != 0 && qualifier.storage != EvqUniform)
++            error(loc, "can only be used on a uniform declaration",
++                  (bits & 3u) != 0 ? "bindless_sampler or bound_sampler" : "bindless_image or bound_image", "");
++        else if (bits != 0)
++            intermediate.addAppGLBindlessGlobalLayouts(bits);
++    }
++
+     switch (qualifier.storage) {
+     case EvqUniform:
+         if (qualifier.hasMatrix())
+@@ -11530,7 +13058,7 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
          return;
      }
  
@@ -3740,7 +4366,7 @@ index 99771e1..3c1b960 100644
          error(loc, "cannot declare a default, include a type or full declaration", "binding", "");
      if (qualifier.hasAnyLocation())
          error(loc, "cannot declare a default, use a full declaration", "location/component/index", "");
-@@ -11599,6 +13000,25 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
+@@ -11599,6 +13127,25 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
          (expression->getBasicType() != EbtInt && expression->getBasicType() != EbtUint) ||
          expression->getType().isArray() || expression->getType().isMatrix() || expression->getType().isVector())
              error(loc, "condition must be a scalar integer expression", "switch", "");
@@ -3766,7 +4392,7 @@ index 99771e1..3c1b960 100644
  
      // If there is nothing to do, drop the switch but still execute the expression
      TIntermSequence* switchSequence = switchSequenceStack.back();
-@@ -11634,6 +13054,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
+@@ -11634,6 +13181,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
      return switchNode;
  }
  
@@ -3798,7 +4424,7 @@ index 99771e1..3c1b960 100644
  // When a struct used in block, and has it's own layout packing, layout matrix,
  // record the origin structure of a struct to map, and Record the structure copy to the copy table,
 diff --git a/glslang/MachineIndependent/ParseHelper.h b/glslang/MachineIndependent/ParseHelper.h
-index d1d322b..2cc8000 100644
+index d1d322b..3f138f5 100644
 --- a/glslang/MachineIndependent/ParseHelper.h
 +++ b/glslang/MachineIndependent/ParseHelper.h
 @@ -194,6 +194,9 @@ public:
@@ -3896,8 +4522,11 @@ index d1d322b..2cc8000 100644
      void fixOffset(const TSourceLoc&, TSymbol&);
  
      const TFunction* findFunction(const TSourceLoc& loc, const TFunction& call, bool& builtIn);
-@@ -475,6 +510,8 @@ public:
+@@ -473,8 +508,11 @@ public:
+     void invariantCheck(const TSourceLoc&, const TQualifier&);
+     void updateStandaloneQualifierDefaults(const TSourceLoc&, const TPublicType&);
      void updateBindlessQualifier(TType& memberType);
++    bool appglOpaqueAreHandles(const TType& type) const;  // [appgl-local] GL_ARB_bindless_texture
      void wrapupSwitchSubsequence(TIntermAggregate* statements, TIntermNode* branchNode);
      TIntermNode* addSwitch(const TSourceLoc&, TIntermTyped* expression, TIntermAggregate* body);
 +    void statementComplete();
@@ -3905,7 +4534,7 @@ index d1d322b..2cc8000 100644
      const TTypeList* recordStructCopy(TStructRecord&, const TType*, const TType*);
      TLayoutFormat mapLegacyLayoutFormat(TLayoutFormat legacyLayoutFormat, TBasicType imageType);
  
-@@ -515,6 +552,7 @@ protected:
+@@ -515,6 +553,7 @@ protected:
      void checkRuntimeSizable(const TSourceLoc&, const TIntermTyped&);
      bool isRuntimeLength(const TIntermTyped&) const;
      TIntermNode* executeInitializer(const TSourceLoc&, TIntermTyped* initializer, TVariable* variable);
@@ -3913,7 +4542,7 @@ index d1d322b..2cc8000 100644
      TIntermTyped* convertInitializerList(const TSourceLoc&, const TType&, TIntermTyped* initializer);
      void finish() override;
      void handleCoopMat2FunctionCall(const TSourceLoc& loc, const TFunction* fnCandidate, TIntermTyped* result, TIntermNode* arguments);
-@@ -581,6 +619,8 @@ protected:
+@@ -581,6 +620,8 @@ protected:
      TQualifier globalInputDefaults;
      TQualifier globalOutputDefaults;
      TQualifier globalSharedDefaults;
@@ -3922,7 +4551,7 @@ index d1d322b..2cc8000 100644
      TString currentCaller;        // name of last function body entered (not valid when at global scope)
      int* atomicUintOffsets;       // to become an array of the right size to hold an offset per binding point
      bool anyIndexLimits;
-@@ -622,6 +662,15 @@ protected:
+@@ -622,6 +663,15 @@ protected:
      //    array-sizing declarations
      //
      TVector<TSymbol*> ioArraySymbolResizeList;
@@ -4126,7 +4755,7 @@ index 9161927..d707459 100644
  
          // check for not overloading or redefining a built-in function
 diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
-index ce705a3..b0135a9 100644
+index ce705a3..4e8bbae 100644
 --- a/glslang/MachineIndependent/Versions.cpp
 +++ b/glslang/MachineIndependent/Versions.cpp
 @@ -191,6 +191,7 @@ void TParseVersions::initializeExtensionBehavior()
@@ -4242,7 +4871,28 @@ index ce705a3..b0135a9 100644
          // Do the update for this single extension
          auto iter = extensionBehavior.find(TString(extension));
          if (iter == extensionBehavior.end()) {
-@@ -1197,6 +1247,14 @@ void TParseVersions::extensionRequires(const TSourceLoc &loc, const char * const
+@@ -1183,6 +1233,20 @@ void TParseVersions::checkExtensionStage(const TSourceLoc& loc, const char * con
+     }
+ }
+ 
++// [appgl-local] GL_ARB_bindless_texture under the relaxed rules that compile desktop OpenGL GLSL: the runtime that
++// compiles with them lowers sampler and image values itself (GlslangToSpv), so the extension is honoured on that client
++// while the runtime advertises it; every other client keeps refusing it for a SPIR-V target.
++bool TParseVersions::appglBindlessClient() const
++{
++    return spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && ! isEsProfile();
++}
++
++// The extension is enabled in this unit on that client.
++bool TParseVersions::appglBindlessOn()
++{
++    return appglBindlessClient() && extensionTurnedOn(E_GL_ARB_bindless_texture);
++}
++
+ // Check if extension has additional requirements
+ void TParseVersions::extensionRequires(const TSourceLoc &loc, const char * const extension, const char *behaviorString)
+ {
+@@ -1197,11 +1261,25 @@ void TParseVersions::extensionRequires(const TSourceLoc &loc, const char * const
          auto iter = extensionMinSpv.find(TString(extension));
          if (iter != extensionMinSpv.end())
              minSpvVersion = iter->second;
@@ -4257,7 +4907,18 @@ index ce705a3..b0135a9 100644
          requireSpv(loc, extension, minSpvVersion);
      }
  
-@@ -1459,6 +1517,13 @@ void TParseVersions::int64Check(const TSourceLoc& loc, const char* op, bool buil
+     if (spvVersion.spv != 0){
+         for (auto ext : spvUnsupportedExt){
++            // [appgl-local] GL_ARB_bindless_texture is honoured on the relaxed desktop client while the runtime
++            // advertises it: the runtime lowers sampler and image values itself. A name it does not advertise is
++            // refused here as before (and again as unsupported when its behavior is recorded).
++            if (strcmp(extension, E_GL_ARB_bindless_texture) == 0 && appglBindlessClient() &&
++                ! intermediate.isAppGLUnadvertisedExtension(extension))
++                continue;
+             if (strcmp(extension, ext.c_str()) == 0)
+                 error(loc, "not allowed when using generating SPIR-V codes", extension, "");
+         }
+@@ -1459,6 +1537,13 @@ void TParseVersions::int64Check(const TSourceLoc& loc, const char* op, bool buil
                                             E_GL_NV_gpu_shader5,
                                             E_GL_EXT_shader_explicit_arithmetic_types_int64};
          requireExtensions(loc, sizeof(extensions) / sizeof(extensions[0]), extensions, op);
@@ -4571,7 +5232,7 @@ index 8b56f4d..10d0d43 100644
      }
  #line 12457 "MachineIndependent/glslang_tab.cpp"
 diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
-index 0879fa7..7531509 100644
+index 0879fa7..db8805f 100644
 --- a/glslang/MachineIndependent/linkValidate.cpp
 +++ b/glslang/MachineIndependent/linkValidate.cpp
 @@ -97,6 +97,7 @@ void TIntermediate::warn(TInfoSink& infoSink, const TSourceLoc* loc, EShMessages
@@ -4582,7 +5243,16 @@ index 0879fa7..7531509 100644
      mergeCallGraphs(infoSink, unit);
      mergeModes(infoSink, unit);
      mergeTrees(infoSink, unit);
-@@ -514,6 +515,8 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
+@@ -494,6 +495,8 @@ void TIntermediate::mergeCallGraphs(TInfoSink& infoSink, TIntermediate& unit)
+ 
+ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
+ {
++    // [appgl-local] GL_ARB_bindless_texture section 4.4.6: the global layouts of every unit of the stage
++    appglBindlessGlobalLayouts |= unit.appglBindlessGlobalLayouts;
+     if (language != unit.language)
+         error(infoSink, "stages must match when linking into a single stage");
+ 
+@@ -514,6 +517,8 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
          version = std::max(version, unit.version);
          requestedExtensions.insert(unit.requestedExtensions.begin(), unit.requestedExtensions.end());
      }
@@ -4591,7 +5261,7 @@ index 0879fa7..7531509 100644
  
      MERGE_MAX(spvVersion.spv);
      MERGE_MAX(spvVersion.vulkanGlsl);
-@@ -578,8 +581,31 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
+@@ -578,8 +583,31 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
      else if (unit.outputPrimitive != ElgNone && outputPrimitive != unit.outputPrimitive)
          error(infoSink, "Contradictory output layout primitives");
  
@@ -4625,7 +5295,7 @@ index 0879fa7..7531509 100644
  
      // The GLSL specification requires that at least one compilation unit
      // must declare the vertex spacing layout, but not all units need to do so.
-@@ -599,6 +625,15 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
+@@ -599,6 +627,15 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
  
      MERGE_TRUE(pointMode);
  
@@ -4641,7 +5311,7 @@ index 0879fa7..7531509 100644
      for (int i = 0; i < 3; ++i) {
          // The GLSL specification requires that all workgroup size declarations must match
          // but not all units have to declare the layout.
-@@ -1054,6 +1089,79 @@ void TIntermediate::mergeBlockDefinitions(TInfoSink& infoSink, TIntermSymbol* bl
+@@ -1054,6 +1091,79 @@ void TIntermediate::mergeBlockDefinitions(TInfoSink& infoSink, TIntermSymbol* bl
  // Merge the linker objects from unitLinkerObjects into linkerObjects.
  // Duplication is expected and filtered out, but contradictions are an error.
  //
@@ -4721,7 +5391,7 @@ index 0879fa7..7531509 100644
  void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& linkerObjects, const TIntermSequence& unitLinkerObjects, EShLanguage unitStage)
  {
      // Error check and merge the linker objects (duplicates should not be created)
-@@ -1065,7 +1173,10 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
+@@ -1065,7 +1175,10 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
              TIntermSymbol* unitSymbol = unitLinkerObjects[unitLinkObj]->getAsSymbolNode();
              assert(symbol && unitSymbol);
  
@@ -4733,7 +5403,7 @@ index 0879fa7..7531509 100644
                  // filter out copy
                  merge = false;
  
-@@ -1135,9 +1246,11 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
+@@ -1135,9 +1248,11 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
          if (language == EShLangGeometry && unitStage == EShLangGeometry)
          {
              TIntermSymbol* unitSymbol = unitLinkerObjects[unitLinkObj]->getAsSymbolNode();
@@ -4746,7 +5416,7 @@ index 0879fa7..7531509 100644
                      (! unitSymbol->getArraySizes()->isImplicitlySized() &&
                          unitSymbol->getArraySizes()->getDimSize(0) != TQualifier::mapGeometryToSize(getInputPrimitive())))
                      error(infoSink, "Not all array sizes match across all geometry shaders in the program");
-@@ -1573,11 +1686,40 @@ void TIntermediate::sharedBlockCheck(TInfoSink& infoSink)
+@@ -1573,11 +1688,47 @@ void TIntermediate::sharedBlockCheck(TInfoSink& infoSink)
  // Also, lock in defaults of things not set.
  // Defer adopting implicit array sizes to later, after all stages are merged.
  //
@@ -4776,6 +5446,13 @@ index 0879fa7..7531509 100644
 +
  void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
  {
++    // [appgl-local] GL_ARB_bindless_texture section 4.4.6 as it edits GLSL: "If both bindless_sampler and
++    // bound_sampler, or bindless_image and bound_image, are declared at global scope in any compilation unit, a
++    // link-time error will be generated."
++    if ((appglBindlessGlobalLayouts & 3u) == 3u)
++        error(infoSink, "bindless_sampler and bound_sampler are both declared at global scope");
++    if ((appglBindlessGlobalLayouts & 12u) == 12u)
++        error(infoSink, "bindless_image and bound_image are both declared at global scope");
      if (getTreeRoot() == nullptr)
          return;
  
@@ -4787,7 +5464,7 @@ index 0879fa7..7531509 100644
      if (numEntryPoints < 1) {
          if (getSource() == EShSourceGlsl)
              error(infoSink, "Missing entry point: Each stage requires one entry point");
-@@ -1587,6 +1729,7 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+@@ -1587,6 +1738,7 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
  
      // recursion and missing body checking
      checkCallGraphCycles(infoSink);
@@ -4795,7 +5472,7 @@ index 0879fa7..7531509 100644
      checkCallGraphBodies(infoSink, keepUncalled);
  
      // overlap/alias/missing I/O, etc.
-@@ -1682,6 +1825,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+@@ -1682,6 +1834,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
              error(infoSink, "At least one shader must specify an output layout primitive");
          if (vertices == TQualifier::layoutNotSet)
              error(infoSink, "At least one shader must specify a layout(max_vertices = value)");
@@ -4822,7 +5499,7 @@ index 0879fa7..7531509 100644
          break;
      case EShLangFragment:
          // for GL_ARB_post_depth_coverage, EarlyFragmentTest is set automatically in
-@@ -1815,6 +1978,476 @@ void TIntermediate::checkCallGraphCycles(TInfoSink& infoSink)
+@@ -1815,6 +1987,476 @@ void TIntermediate::checkCallGraphCycles(TInfoSink& infoSink)
      } while (newRoot);  // redundant loop check; should always exit via the 'break' above
  }
  
@@ -5299,7 +5976,7 @@ index 0879fa7..7531509 100644
  //
  // See which functions are reachable from the entry point and which have bodies.
  // Reachable ones with missing bodies are errors.
-@@ -1871,10 +2504,45 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
+@@ -1871,10 +2513,45 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
          }
      } while (changed);
  
@@ -5346,7 +6023,7 @@ index 0879fa7..7531509 100644
                  error(infoSink, "No function definition (body) found: ");
                  infoSink.info << "    " << call->callee << "\n";
              } else
-@@ -2035,31 +2703,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2035,31 +2712,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
              usedIoRT[set].push_back(range);
          return collision;
      }
@@ -5410,7 +6087,7 @@ index 0879fa7..7531509 100644
          }
          return collision;
      }
-@@ -2083,7 +2763,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2083,7 +2772,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
      TIoRange range(locationRange, componentRange, basicTy, qualifier.hasIndex() ? qualifier.getIndex() : 0, qualifier.centroid, qualifier.smooth, qualifier.flat, qualifier.sample, qualifier.patch);
  
      // check for collisions, except for vertex inputs on desktop targeting OpenGL
@@ -5423,7 +6100,7 @@ index 0879fa7..7531509 100644
          collision = checkLocationRange(set, range, type, typeCollision);
  
      if (collision < 0)
-@@ -2238,7 +2922,10 @@ int TIntermediate::computeTypeLocationSize(const TType& type, EShLanguage stage)
+@@ -2238,7 +2931,10 @@ int TIntermediate::computeTypeLocationSize(const TType& type, EShLanguage stage)
      if (type.isVector()) {
          if (stage == EShLangVertex && type.getQualifier().isPipeInput())
              return 1;
@@ -5435,7 +6112,7 @@ index 0879fa7..7531509 100644
              return 2;
          else
              return 1;
-@@ -2763,6 +3450,40 @@ int TIntermediate::getBlockSize(const TType& blockType)
+@@ -2763,6 +3459,40 @@ int TIntermediate::getBlockSize(const TType& blockType)
      return lastOffset + lastMemberSize;
  }
  
@@ -5477,7 +6154,7 @@ index 0879fa7..7531509 100644
  {
      assert(type.isReference());
 diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
-index 209a724..87d633e 100644
+index 209a724..87b9ed2 100644
 --- a/glslang/MachineIndependent/localintermediate.h
 +++ b/glslang/MachineIndependent/localintermediate.h
 @@ -270,6 +270,7 @@ public:
@@ -5508,7 +6185,7 @@ index 209a724..87d633e 100644
      void setSpv(const SpvVersion& s)
      {
          spvVersion = s;
-@@ -463,6 +477,24 @@ public:
+@@ -463,6 +477,36 @@ public:
      EShLanguage getStage() const { return language; }
      void addRequestedExtension(const char* extension) { requestedExtensions.insert(extension); }
      const std::set<std::string>& getRequestedExtensions() const { return requestedExtensions; }
@@ -5530,10 +6207,22 @@ index 209a724..87d633e 100644
 +    bool isAppGLAdvertisedUnknownExtension(const char* extension) const {
 +        return appglAdvertisedUnknownExtensions.count(extension) != 0;
 +    }
++    // [appgl-local] A unit that enables GL_ARB_bindless_texture under the relaxed rules that compile desktop OpenGL
++    // GLSL (the parser honours the directive there only while the runtime advertises the name): its sampler and
++    // image values are 64-bit handles.
++    bool appglBindlessUnit() const {
++        return spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && profile != EEsProfile &&
++               requestedExtensions.find("GL_ARB_bindless_texture") != requestedExtensions.end();
++    }
++    // [appgl-local] The layout qualifiers a unit declares at global scope on `uniform` (GL_ARB_bindless_texture
++    // section 4.4.6 as it edits GLSL): bit 0 bindless_sampler, bit 1 bound_sampler, bit 2 bindless_image, bit 3
++    // bound_image; the units of a stage are merged.
++    void addAppGLBindlessGlobalLayouts(unsigned bits) { appglBindlessGlobalLayouts |= bits; }
++    unsigned getAppGLBindlessGlobalLayouts() const { return appglBindlessGlobalLayouts; }
      bool isRayTracingStage() const {
          return language >= EShLangRayGen && language <= EShLangCallableNV;
      }
-@@ -649,6 +681,9 @@ public:
+@@ -649,6 +693,9 @@ public:
          return true;
      }
      int getLocalSizeSpecId(int dim) const { return localSizeSpecId[dim]; }
@@ -5543,7 +6232,7 @@ index 209a724..87d633e 100644
      bool isLocalSizeSpecialized() const
      {
          // Return true if any component has been specialized.
-@@ -967,6 +1002,12 @@ public:
+@@ -967,6 +1014,12 @@ public:
      bool getPixelCenterInteger() const { return pixelCenterInteger; }
      void setTexCoordRedeclared() { texCoordBuiltinRedeclared = true; }
      bool getTexCoordRedeclared() const { return texCoordBuiltinRedeclared; }
@@ -5556,7 +6245,7 @@ index 209a724..87d633e 100644
      void addBlendEquation(TBlendEquationShift b) { blendEquations |= (1 << b); }
      unsigned int getBlendEquations() const { return blendEquations; }
      bool setXfbBufferStride(int buffer, unsigned stride)
-@@ -1124,6 +1165,7 @@ public:
+@@ -1124,6 +1177,7 @@ public:
      static void updateOffset(const TType& parentType, const TType& memberType, int& offset, int& memberSize);
      static int getOffset(const TType& type, int index);
      static int getBlockSize(const TType& blockType);
@@ -5564,7 +6253,7 @@ index 209a724..87d633e 100644
      static int computeBufferReferenceTypeSize(const TType&);
      static bool isIoResizeArray(const TType& type, EShLanguage language);
  
-@@ -1199,6 +1241,8 @@ protected:
+@@ -1199,6 +1253,8 @@ protected:
      void mergeErrorCheck(TInfoSink&, const TIntermSymbol&, const TIntermSymbol&);
      void checkCallGraphCycles(TInfoSink&);
      void checkCallGraphBodies(TInfoSink&, bool keepUncalled);
@@ -5573,7 +6262,7 @@ index 209a724..87d633e 100644
      void inOutLocationCheck(TInfoSink&);
      void sharedBlockCheck(TInfoSink&);
      bool userOutputUsed() const;
-@@ -1225,9 +1269,13 @@ protected:
+@@ -1225,9 +1281,14 @@ protected:
  
      EProfile profile;                           // source profile
      int version;                                // source version
@@ -5583,11 +6272,12 @@ index 209a724..87d633e 100644
      TIntermNode* treeRoot;
      std::set<std::string> requestedExtensions;  // cumulation of all enabled or required extensions; not connected to what subset of the shader used them
 +    std::set<std::string> appglUnadvertisedExtensions;       // [appgl-local]
++    unsigned appglBindlessGlobalLayouts = 0;                  // [appgl-local] addAppGLBindlessGlobalLayouts
 +    std::set<std::string> appglAdvertisedUnknownExtensions;  // [appgl-local]
      MustBeAssigned<TBuiltInResource> resources;
      int numEntryPoints;
      int numErrors;
-@@ -1245,6 +1293,7 @@ protected:
+@@ -1245,6 +1306,7 @@ protected:
      int localSize[3];
      bool localSizeNotDefault[3];
      int localSizeSpecId[3];
@@ -5595,7 +6285,7 @@ index 209a724..87d633e 100644
      unsigned long long uniqueId;
  
      std::string globalUniformBlockName;
-@@ -1266,6 +1315,9 @@ protected:
+@@ -1266,6 +1328,9 @@ protected:
      bool pixelCenterInteger;
      bool originUpperLeft;
      bool texCoordBuiltinRedeclared;
@@ -5606,10 +6296,20 @@ index 209a724..87d633e 100644
      TVertexOrder vertexOrder;
      TInterlockOrdering interlockOrdering;
 diff --git a/glslang/MachineIndependent/parseVersions.h b/glslang/MachineIndependent/parseVersions.h
-index df1fa57..863ae94 100644
+index df1fa57..ca7d1fd 100644
 --- a/glslang/MachineIndependent/parseVersions.h
 +++ b/glslang/MachineIndependent/parseVersions.h
-@@ -90,6 +90,9 @@ public:
+@@ -71,6 +71,9 @@ public:
+     bool forwardCompatible;      // true if errors are to be given for use of deprecated features
+     EProfile profile;            // the declared profile in the shader (core by default)
+     bool isEsProfile() const { return profile == EEsProfile; }
++    // [appgl-local] GL_ARB_bindless_texture under the relaxed rules that compile desktop OpenGL GLSL (Versions.cpp)
++    bool appglBindlessClient() const;
++    bool appglBindlessOn();
+     void requireProfile(const TSourceLoc& loc, int profileMask, const char* featureDesc);
+     void profileRequires(const TSourceLoc& loc, int profileMask, int minVersion, int numExtensions,
+         const char* const extensions[], const char* featureDesc);
+@@ -90,6 +93,9 @@ public:
  
      virtual TExtensionBehavior getExtensionBehavior(const char*);
      virtual bool extensionTurnedOn(const char* const extension);
@@ -5619,7 +6319,7 @@ index df1fa57..863ae94 100644
      virtual bool extensionsTurnedOn(int numExtensions, const char* const extensions[]);
      virtual void updateExtensionBehavior(int line, const char* const extension, const char* behavior);
      virtual void updateExtensionBehavior(const char* const extension, TExtensionBehavior);
-@@ -179,6 +182,8 @@ public:
+@@ -179,6 +185,8 @@ public:
  
  protected:
      TMap<TString, TExtensionBehavior> extensionBehavior;    // for each extension string, what its current behavior is

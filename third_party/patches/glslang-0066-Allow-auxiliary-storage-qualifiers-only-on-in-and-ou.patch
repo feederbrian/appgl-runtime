@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 23:14:28 -0800
-Subject: [PATCH 66/93] Allow auxiliary storage qualifiers only on in and out
+Subject: [PATCH 66/94] Allow auxiliary storage qualifiers only on in and out
  declarations
 
 A global declaration whose storage is not in or out could carry

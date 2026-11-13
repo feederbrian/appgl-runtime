@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 9 Nov 2026 03:46:34 -0800
-Subject: [PATCH 91/93] Fold fma, packDouble2x32 and unpackDouble2x32 on
+Subject: [PATCH 91/94] Fold fma, packDouble2x32 and unpackDouble2x32 on
  constants
 
 GLSL 1.50 to 4.30 make a call of a built-in function whose arguments
