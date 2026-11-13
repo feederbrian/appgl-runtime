@@ -39806,6 +39806,11 @@ fragment float4 appgl_bptc_readback_fs(
     }
 
     bool shouldSkipDrawForConditionalRender() const {
+        // INTEL_blackhole_render: while BLACKHOLE_RENDER_INTEL is enabled
+        // the rendering commands of GL 4.6 section 2.4 have no effect. They
+        // are the commands conditional rendering discards, so the same
+        // gate discards them; the state they change is kept.
+        if (state != nullptr && state->isEnabled(0x83FC)) return true;
         if (conditionalRenderMode == 0) return false;
         const auto* q = objects->queries().get(conditionalRenderQueryId);
         if (q == nullptr) return false;

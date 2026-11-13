@@ -90,6 +90,16 @@ bool subgroupPartitionedRequested();
 // not advertised.
 bool meshShaderStagesRequested();
 
+// GL_INTEL_blackhole_render: while BLACKHOLE_RENDER_INTEL is enabled the
+// rendering commands (GL 4.6 section 2.4: the drawing commands,
+// BlitFramebuffer, Clear, ClearBuffer* and DispatchCompute*) have no
+// effect; the state they set is kept. True unless
+// APPGL_ADVERTISE_INTEL_BLACKHOLE_RENDER=0; while it is false the name is
+// not advertised, its shading-language macro is undefined and
+// Enable / Disable / IsEnabled refuse BLACKHOLE_RENDER_INTEL with
+// INVALID_ENUM.
+bool intelBlackholeRenderRequested();
+
 // GL_ARB_vertex_program and GL_ARB_fragment_program: the assembly program
 // objects, their strings, parameters and queries, the two program modes and
 // the draw route that runs the bound programs. In a context of the

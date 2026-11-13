@@ -854,6 +854,13 @@ bool meshShaderStagesRequested() {
     return enabled;
 }
 
+bool intelBlackholeRenderRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-intel-blackhole-render", {},
+        {"APPGL_ADVERTISE_INTEL_BLACKHOLE_RENDER"}, true);
+    return enabled;
+}
+
 bool arbVertexProgramRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-vertex-program", {},

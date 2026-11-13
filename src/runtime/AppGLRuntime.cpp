@@ -660,6 +660,10 @@ bool isValidEnableCap(GLenum cap) {
         case 0x8804:  // FRAGMENT_PROGRAM_ARB
             return appglCompatProfileEnabled() &&
                    extensions::arbFragmentProgramRequested();
+        // INTEL_blackhole_render: BLACKHOLE_RENDER_INTEL, initially
+        // disabled, while the extension is advertised.
+        case 0x83FC:  // BLACKHOLE_RENDER_INTEL
+            return extensions::intelBlackholeRenderRequested();
         default:
             return false;
     }

@@ -320,6 +320,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (bindlessTextureRequested()) {
         appendExtensionIfMissing(state, "GL_ARB_bindless_texture");
     }
+    // GL_INTEL_blackhole_render, in either profile, while its flag is on;
+    // the shading-language macro follows the name.
+    if (intelBlackholeRenderRequested()) {
+        appendExtensionIfMissing(state, "GL_INTEL_blackhole_render");
+    }
     if (appglAdvertiseCompatProfile()) {
         state.activeExtensions.push_back("GL_ARB_compatibility");
     }
