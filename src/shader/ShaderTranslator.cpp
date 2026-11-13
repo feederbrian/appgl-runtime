@@ -11976,6 +11976,9 @@ const std::vector<std::string>& appglPreambleInjectedExtensions() {
 const std::vector<std::string>& appglGlslangKnownWithoutMacro() {
     static const std::vector<std::string> names = {
         "GL_ARB_shader_atomic_counter_ops",
+        // Registered, and given its macro only for a target that is not SPIR-V; advertised while the launch flag
+        // requests it (extensions::bindlessTextureRequested), which the front end then honours.
+        "GL_ARB_bindless_texture",
     };
     return names;
 }
