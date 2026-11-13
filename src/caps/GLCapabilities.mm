@@ -1192,7 +1192,9 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     integerLimits_[GL_MAX_GEOMETRY_OUTPUT_VERTICES] = 256;
     integerLimits_[GL_MAX_GEOMETRY_TOTAL_OUTPUT_COMPONENTS] = 1024;
     integerLimits_[GL_MAX_GEOMETRY_UNIFORM_COMPONENTS] = 1024;
-    integerLimits_[GL_MAX_GEOMETRY_INPUT_COMPONENTS] = 64;
+    // Above the minimum: the emulated geometry stage reads its inputs from
+    // memory (ShaderTranslator.h, kMaxGeometryInputComponents).
+    integerLimits_[GL_MAX_GEOMETRY_INPUT_COMPONENTS] = kMaxGeometryInputComponents;
     integerLimits_[GL_MAX_GEOMETRY_OUTPUT_COMPONENTS] = 128;
     integerLimits_[GL_MAX_GEOMETRY_UNIFORM_BLOCKS] = std::max<GLint64>(uniformBindings, 14);
     integerLimits_[GL_MAX_GEOMETRY_SHADER_INVOCATIONS] = 32;

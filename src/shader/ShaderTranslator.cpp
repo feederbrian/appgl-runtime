@@ -10225,13 +10225,15 @@ static TBuiltInResource makeAppGLBuiltInResources() {
     r.maxGeometryTextureImageUnits = 48;
     // Per-stage input / output components of the tessellation and
     // geometry stages, as GLCapabilities.mm advertises them (glslang's
-    // defaults agree). The front end also derives each stage's location
-    // limit from them: a quarter of the component count.
+    // defaults agree, except for the geometry stage's inputs, which take
+    // the value the glGet table reads: kMaxGeometryInputComponents). The
+    // front end also derives each stage's location limit from them: a
+    // quarter of the component count.
     r.maxTessControlInputComponents = 128;
     r.maxTessControlOutputComponents = 128;
     r.maxTessEvaluationInputComponents = 128;
     r.maxTessEvaluationOutputComponents = 128;
-    r.maxGeometryInputComponents = 64;
+    r.maxGeometryInputComponents = kMaxGeometryInputComponents;
     r.maxGeometryOutputComponents = 128;
     // Compute stage.
     r.maxComputeAtomicCounterBuffers = 8;

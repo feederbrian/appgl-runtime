@@ -34,6 +34,21 @@ inline constexpr std::uint32_t kTextureReductionModeFetchLevelCount = 14u;
 inline constexpr std::uint32_t kTextureReductionModeFetchLevelMask = 0x3fff0000u;
 inline constexpr std::uint32_t kTextureReductionModeMask = 0x0000ffffu;
 
+// GL_MAX_GEOMETRY_INPUT_COMPONENTS: the number of components of input
+// variables a geometry shader can read (GL 4.6 core section 11.3.4.4;
+// table 23.60 sets the minimum at 64). Both places that publish it read
+// this one value: the glGet table (GLCapabilities.mm) and the front end's
+// resource table (ShaderTranslator.cpp), from which the front end declares
+// the built-in constant gl_MaxGeometryInputComponents that reports this
+// limit to a shader (GLSL 4.60 section 7.3) and bounds the explicit input
+// locations of the geometry stage by a quarter of it (GLSL 4.60 section
+// 4.4.1). The runtime emulates the geometry stage: the stage before it
+// hands it each vertex's outputs as a record in memory, so its inputs
+// meet no limit of the raster interface. 128 is the output limit of the
+// vertex and tessellation evaluation stages, so every component they may
+// write can reach the geometry stage.
+inline constexpr int kMaxGeometryInputComponents = 128;
+
 // Metal exposes 31 buffer slots per shader stage (indices 0..30). Vertex
 // buffers must live in the low half so they fit MTLVertexDescriptor's
 // bufferIndex range, with uniform/storage buffers stacked above them. This
