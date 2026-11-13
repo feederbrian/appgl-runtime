@@ -13,8 +13,11 @@ assembly::Limits assemblyProgramLimits(assembly::ProgramKind kind,
     limits.maxInstructions = 4096;
     limits.maxAluInstructions = 4096;
     limits.maxTexInstructions = 4096;
-    limits.maxTexIndirections = 1024;
-    limits.maxLocalParameters = 256;
+    // The lowering has no limit on texture indirections, so their limit
+    // equals the limit on texture instructions (section 3.11.3.6 of the
+    // fragment program text).
+    limits.maxTexIndirections = limits.maxTexInstructions;
+    limits.maxLocalParameters = 1024;
     limits.maxEnvParameters = 256;
     limits.maxParameters = 1024;
     limits.maxTemporaries = 256;
