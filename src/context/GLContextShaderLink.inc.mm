@@ -3058,6 +3058,10 @@ bool GLContext::linkProgramExecutable(GLuint program) {
     // program that has none; `fragmentShader` points at it for the rest of
     // the link.
     GLShaderObject synthFixedFunctionFragment;
+    // The fixed-function vertex stage synthesized for a geometry shader that
+    // reads built-in inputs only in a program without a vertex shader;
+    // `vertexShader` points at it for the rest of the link.
+    GLShaderObject synthFixedFunctionVertex;
     GeometryShader4LinkPlan geometryShader4LinkPlan;
     GeometryShader4LegacyInputUsage geometryShader4LegacyInputs;
     bool hasGeometryShader4LinkView = false;
@@ -3596,6 +3600,98 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         return true;
     };
 
+    // GL_EXT_separate_shader_objects, its edit of ARB_geometry_shader4: a
+    // program with a geometry shader and no vertex shader links when the
+    // geometry shader reads built-in inputs only; fixed-function vertex
+    // processing feeds them. A non-separable program of that kind gets a
+    // vertex stage doing what fixed-function vertex processing does for
+    // the built-ins: the position by the model-view and projection
+    // matrices, the colours, the texture coordinates by the texture
+    // matrices, the fog coordinate as the eye distance and the clip vertex
+    // (lighting and texture coordinate generation are not synthesized).
+    // Only while the extension is available; a geometry shader reading a
+    // user-defined input still needs a vertex shader.
+    if (extSeparateShaderObjectsAvailable() && !programObject->separable &&
+        geometryShader != nullptr && !geometryShader->isSpirvBinary &&
+        vertexShader == nullptr && tessControlShader == nullptr &&
+        tessEvalShader == nullptr && computeShader == nullptr &&
+        taskStageShader == nullptr && meshStageShader == nullptr) {
+        bool geometryShader4Directive = false;
+        bool userGeometryInput = false;
+        for (const GLShaderObject* stage : geometryShaderObjects) {
+            if (stage == nullptr) continue;
+            geometryShader4Directive = geometryShader4Directive ||
+                scanGeometryShader4Directive(stage->source).active();
+            userGeometryInput = userGeometryInput || std::any_of(
+                stage->declaredInputs.begin(), stage->declaredInputs.end(),
+                [](const GLShaderDeclaration& input) {
+                    return input.name.rfind("gl_", 0) != 0 &&
+                           input.name.rfind("appgl_", 0) != 0;
+                });
+        }
+        if (geometryShader4Directive && !userGeometryInput) {
+            static constexpr const char* kFixedFunctionVertex =
+                "#version 110\n"
+                "void main() {\n"
+                "    vec4 eye = gl_ModelViewMatrix * gl_Vertex;\n"
+                "    gl_Position = ftransform();\n"
+                "    gl_ClipVertex = eye;\n"
+                "    gl_FrontColor = gl_Color;\n"
+                "    gl_BackColor = gl_Color;\n"
+                "    gl_FrontSecondaryColor = gl_SecondaryColor;\n"
+                "    gl_BackSecondaryColor = gl_SecondaryColor;\n"
+                "    gl_TexCoord[0] = gl_TextureMatrix[0] * gl_MultiTexCoord0;\n"
+                "    gl_TexCoord[1] = gl_TextureMatrix[1] * gl_MultiTexCoord1;\n"
+                "    gl_TexCoord[2] = gl_TextureMatrix[2] * gl_MultiTexCoord2;\n"
+                "    gl_TexCoord[3] = gl_TextureMatrix[3] * gl_MultiTexCoord3;\n"
+                "    gl_TexCoord[4] = gl_TextureMatrix[4] * gl_MultiTexCoord4;\n"
+                "    gl_TexCoord[5] = gl_TextureMatrix[5] * gl_MultiTexCoord5;\n"
+                "    gl_TexCoord[6] = gl_TextureMatrix[6] * gl_MultiTexCoord6;\n"
+                "    gl_TexCoord[7] = gl_TextureMatrix[7] * gl_MultiTexCoord7;\n"
+                "    gl_FogFragCoord = abs(eye.z);\n"
+                "}\n";
+            CompatShaderRewriteResult vsRewrite =
+                rewriteCompatShader(kFixedFunctionVertex, GL_VERTEX_SHADER);
+            const std::string vsSource = vsRewrite.didRewrite
+                ? vsRewrite.source
+                : std::string(kFixedFunctionVertex);
+            std::string compileLog;
+            ShaderTranslator vertexTranslator;
+            std::vector<std::uint32_t> vsSpirv = vertexTranslator.compileGLSL(
+                vsSource, GL_VERTEX_SHADER, 330, &compileLog);
+            if (!vsSpirv.empty()) {
+                GLSLReflectionResult vsReflection =
+                    reflectGLSL(vsSource, GL_VERTEX_SHADER);
+                synthFixedFunctionVertex.stage = GL_VERTEX_SHADER;
+                synthFixedFunctionVertex.source = kFixedFunctionVertex;
+                synthFixedFunctionVertex.spirv = std::move(vsSpirv);
+                synthFixedFunctionVertex.declaredUniforms =
+                    std::move(vsReflection.uniforms);
+                synthFixedFunctionVertex.declaredInputs =
+                    std::move(vsReflection.inputs);
+                synthFixedFunctionVertex.declaredOutputs =
+                    std::move(vsReflection.outputs);
+                synthFixedFunctionVertex.compiled = true;
+                vertexShader = &synthFixedFunctionVertex;
+                vertexShaderObjects.push_back(vertexShader);
+                attachedShaderObjects.push_back(vertexShader);
+                ++shaderCount;
+                programObject->linkedStageBits |= GL_VERTEX_SHADER_BIT;
+                programObject->synthesizedStageBits |= GL_VERTEX_SHADER_BIT;
+                appendDeclarationsAsUniforms(
+                    programObject->uniforms,
+                    synthFixedFunctionVertex.declaredUniforms);
+            } else {
+                Runtime::shared().recordShaderTranslation({
+                    programTag + "-fixed-function-vertex", "compile",
+                    "", "", "",
+                    compileLog.empty() ? "compileGLSL failed (no log)"
+                                       : compileLog,
+                    "", false
+                });
+            }
+        }
+    }
     if (!prepareGeometryShader4LinkView()) {
         return false;
     }
