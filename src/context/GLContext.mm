@@ -66333,6 +66333,24 @@ bool GLContext::Impl::imageBindingAccessValid(const ImageBinding& ib,
         if (ib.level < baseLevel || ib.level > maxLevel) {
             return false;
         }
+        // Section 8.26: an access through a unit whose texture is
+        // incomplete is invalid, and a texture with inconsistent mipmaps
+        // binds as nothing (ARB_shader_image_load_store, issue 7). A level
+        // other than the base level is an image of the texture only as
+        // part of its mipmap chain, so a unit that binds such a level is
+        // invalid unless the chain from the base level is complete
+        // (section 8.17: no level missing, none of another size or
+        // format). The base level needs only itself whatever the filters
+        // say, and immutable storage and texture views have a complete
+        // chain by construction.
+        if (ib.level != baseLevel && !texObj->desc.immutable &&
+            texObj->viewSourceTexture == 0) {
+            GLTextureParameters chain = texObj->params;
+            chain.minFilter = GL_NEAREST_MIPMAP_NEAREST;
+            if (!sampledTextureCompleteForSampler(*texObj, chain)) {
+                return false;
+            }
+        }
     }
 
     // The internal format of the bound level: for a cube map, the face a
