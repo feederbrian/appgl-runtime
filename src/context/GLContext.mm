@@ -31560,6 +31560,13 @@ struct GLContext::Impl {
             texture, level, true, true);
     }
 
+    // The CPU copy of a depth or stencil level holds layer after layer, each
+    // of height rows of width texels. A layer of a one-dimensional array
+    // texture is one row: the level's height counts its layers (the
+    // TexImage2D height of a TEXTURE_1D_ARRAY, GL 4.6 core section 8.5), so
+    // every writer and reader of such a copy passes 1 as the height, as the
+    // Metal texture's upload (replaceMetalTexture) and the read-back from
+    // Metal (syncDepthStencilTextureLevelNativeFromMetal) lay it out.
     std::size_t nativeShadowOffset(const GLTextureImageLevel& image,
                                    GLsizei width,
                                    GLsizei height,
@@ -31904,8 +31911,9 @@ struct GLContext::Impl {
                 GLTextureImageLevel& image = level->second;
                 const GLsizei width = std::max<GLsizei>(image.desc.width, 1);
                 const GLsizei height =
-                    texture->target == GL_TEXTURE_1D ? 1
-                    : std::max<GLsizei>(image.desc.height, 1);
+                    (texture->target == GL_TEXTURE_1D ||
+                     texture->target == GL_TEXTURE_1D_ARRAY)
+                        ? 1 : std::max<GLsizei>(image.desc.height, 1);
                 const GLsizei layerCount =
                     textureFramebufferLayerCount(*texture, image);
                 const GLsizei firstLayer = attachment.layered
@@ -31981,8 +31989,9 @@ struct GLContext::Impl {
                 GLTextureImageLevel& image = level->second;
                 const GLsizei width = std::max<GLsizei>(image.desc.width, 1);
                 const GLsizei height =
-                    texture->target == GL_TEXTURE_1D ? 1
-                    : std::max<GLsizei>(image.desc.height, 1);
+                    (texture->target == GL_TEXTURE_1D ||
+                     texture->target == GL_TEXTURE_1D_ARRAY)
+                        ? 1 : std::max<GLsizei>(image.desc.height, 1);
                 const GLsizei layerCount =
                     textureFramebufferLayerCount(*texture, image);
                 const GLsizei firstLayer = attachment.layered
@@ -32173,8 +32182,9 @@ struct GLContext::Impl {
                 GLTextureImageLevel& image = level->second;
                 const GLsizei width = std::max<GLsizei>(image.desc.width, 1);
                 const GLsizei height =
-                    texture->target == GL_TEXTURE_1D ? 1
-                    : std::max<GLsizei>(image.desc.height, 1);
+                    (texture->target == GL_TEXTURE_1D ||
+                     texture->target == GL_TEXTURE_1D_ARRAY)
+                        ? 1 : std::max<GLsizei>(image.desc.height, 1);
                 const GLsizei layerCount =
                     textureFramebufferLayerCount(*texture, image);
                 const GLsizei firstLayer = attachment.layered
@@ -34051,8 +34061,9 @@ struct GLContext::Impl {
                 const GLsizei sourceWidth =
                     std::max<GLsizei>(image.desc.width, 1);
                 const GLsizei sourceHeight =
-                    tex->target == GL_TEXTURE_1D ? 1 :
-                    std::max<GLsizei>(image.desc.height, 1);
+                    (tex->target == GL_TEXTURE_1D ||
+                     tex->target == GL_TEXTURE_1D_ARRAY)
+                        ? 1 : std::max<GLsizei>(image.desc.height, 1);
                 const GLsizei sourceLayers =
                     textureFramebufferLayerCount(*tex, image);
                 const GLsizei sourceLayer =
@@ -34179,8 +34190,9 @@ struct GLContext::Impl {
                 const GLsizei sourceWidth =
                     std::max<GLsizei>(image.desc.width, 1);
                 const GLsizei sourceHeight =
-                    tex->target == GL_TEXTURE_1D ? 1 :
-                    std::max<GLsizei>(image.desc.height, 1);
+                    (tex->target == GL_TEXTURE_1D ||
+                     tex->target == GL_TEXTURE_1D_ARRAY)
+                        ? 1 : std::max<GLsizei>(image.desc.height, 1);
                 const GLsizei sourceLayers =
                     textureFramebufferLayerCount(*tex, image);
                 const GLsizei sourceLayer =
@@ -35010,8 +35022,10 @@ struct GLContext::Impl {
             }
             GLTextureImageLevel& image = levelIt->second;
             const GLsizei destWidth = std::max<GLsizei>(image.desc.width, 1);
-            const GLsizei destHeight = texture->target == GL_TEXTURE_1D
-                ? 1 : std::max<GLsizei>(image.desc.height, 1);
+            const GLsizei destHeight =
+                (texture->target == GL_TEXTURE_1D ||
+                 texture->target == GL_TEXTURE_1D_ARRAY)
+                    ? 1 : std::max<GLsizei>(image.desc.height, 1);
             const GLsizei layerCount =
                 textureFramebufferLayerCount(*texture, image);
             const GLsizei destLayer =
@@ -35119,8 +35133,10 @@ struct GLContext::Impl {
             }
             GLTextureImageLevel& image = levelIt->second;
             const GLsizei destWidth = std::max<GLsizei>(image.desc.width, 1);
-            const GLsizei destHeight = texture->target == GL_TEXTURE_1D
-                ? 1 : std::max<GLsizei>(image.desc.height, 1);
+            const GLsizei destHeight =
+                (texture->target == GL_TEXTURE_1D ||
+                 texture->target == GL_TEXTURE_1D_ARRAY)
+                    ? 1 : std::max<GLsizei>(image.desc.height, 1);
             const GLsizei layerCount =
                 textureFramebufferLayerCount(*texture, image);
             const GLsizei destLayer =
