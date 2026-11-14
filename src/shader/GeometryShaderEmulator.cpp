@@ -772,6 +772,71 @@ float valueLaneAsFloat(const Value& v, int lane) {
     return static_cast<float>(v.i[idx]);
 }
 
+// The bit-field functions of GLSL 4.60 section 8.8 (bitfieldExtract,
+// bitfieldInsert, bitfieldReverse, bitCount) on one component of a 32-bit
+// or 64-bit integer, held as its bit pattern in the low `width` bits. Bit
+// number n counts up from the lowest-order bit, bit 0.
+std::uint64_t integerLaneMask(unsigned width) {
+    return width >= 64u ? ~0ull : ((1ull << width) - 1ull);
+}
+
+// True when the field of `count` bits from bit `offset` up lies inside a
+// component of `width` bits. GLSL leaves the result undefined when offset or
+// bits is negative (SPIR-V takes both as unsigned values, so a negative one
+// arrives here as a large one) or when their sum is greater than the width.
+bool bitFieldFits(std::uint64_t offset, std::uint64_t count, unsigned width) {
+    return offset <= width && count <= width && offset + count <= width;
+}
+
+// bitfieldExtract: bits [offset, offset + count - 1] of x in the lowest bits
+// of the result, the bits above them zero for an unsigned operand and copies
+// of bit offset + count - 1 for a signed one. A count of zero gives zero, and
+// so does a field the width does not hold, whose result is undefined.
+std::uint64_t bitFieldExtractLane(std::uint64_t x, std::uint64_t offset,
+                                  std::uint64_t count, unsigned width,
+                                  bool signedOperand) {
+    if (count == 0 || !bitFieldFits(offset, count, width)) return 0;
+    const std::uint64_t field = integerLaneMask(static_cast<unsigned>(count));
+    std::uint64_t r = (x >> offset) & field;
+    if (signedOperand && ((r >> (count - 1)) & 1ull) != 0) r |= ~field;
+    return r & integerLaneMask(width);
+}
+
+// bitfieldInsert: base with bits [offset, offset + count - 1] taken from bits
+// [0, count - 1] of insert. A count of zero gives base, and so does a field
+// the width does not hold, whose result is undefined.
+std::uint64_t bitFieldInsertLane(std::uint64_t base, std::uint64_t insert,
+                                 std::uint64_t offset, std::uint64_t count,
+                                 unsigned width) {
+    const std::uint64_t mask = integerLaneMask(width);
+    if (count == 0 || !bitFieldFits(offset, count, width)) return base & mask;
+    const std::uint64_t field =
+        integerLaneMask(static_cast<unsigned>(count)) << offset;
+    return ((base & ~field) | ((insert << offset) & field)) & mask;
+}
+
+// bitfieldReverse: bit n of the result is bit width - 1 - n of x.
+std::uint64_t bitReverseLane(std::uint64_t x, unsigned width) {
+    std::uint64_t r = 0;
+    for (unsigned bit = 0; bit < width; ++bit) {
+        if (((x >> bit) & 1ull) != 0) r |= 1ull << (width - 1u - bit);
+    }
+    return r;
+}
+
+// bitCount: the number of one bits of x.
+std::uint64_t bitCountLane(std::uint64_t x, unsigned width) {
+    return static_cast<std::uint64_t>(
+        __builtin_popcountll(x & integerLaneMask(width)));
+}
+
+// Component k of an integer value as the bit pattern of a `width`-bit
+// integer: the 64-bit lane when the width is 64, else the 32-bit lane.
+std::uint64_t integerLaneBits(const Value& v, int k, unsigned width) {
+    if (width >= 64u) return static_cast<std::uint64_t>(v.wideAs(k, true));
+    return static_cast<std::uint64_t>(static_cast<std::uint32_t>(v.i[k]));
+}
+
 Value::Kind vec4KindForResultType(const SpirvModule& module,
                                   std::uint32_t resultTypeId) {
     auto typeIt = module.types.find(resultTypeId);
@@ -11129,6 +11194,81 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 pc += wc;
                 break;
             }
+            // The bit-field functions of GLSL 4.60 section 8.8, component by
+            // component on the width of the result type (32 bits, or 64 on the
+            // 64-bit lane). The Offset and Count of OpBitFieldInsert and of the
+            // two extracts are scalars shared by every component, each taken as
+            // an unsigned value; a field the width does not hold has an
+            // undefined result (bitFieldExtractLane, bitFieldInsertLane).
+            case spv::OpBitFieldInsert:
+            case spv::OpBitFieldSExtract:
+            case spv::OpBitFieldUExtract: {
+                const bool insert = opcode == spv::OpBitFieldInsert;
+                if (wc < (insert ? 7 : 6)) { bail("OpBitField: malformed"); break; }
+                Value base, inserted, offsetValue, countValue;
+                if (!tryGetValue(w[2], base) ||
+                    (insert && !tryGetValue(w[3], inserted)) ||
+                    !tryGetValue(w[insert ? 4 : 3], offsetValue) ||
+                    !tryGetValue(w[insert ? 5 : 4], countValue)) {
+                    bail("OpBitField: unknown operand");
+                    break;
+                }
+                const unsigned width = intScalarByteSizeForType(w[0]) >= 8 ? 64u : 32u;
+                const std::uint64_t offset =
+                    static_cast<std::uint64_t>(offsetValue.wideAs(0, true));
+                const std::uint64_t count =
+                    static_cast<std::uint64_t>(countValue.wideAs(0, true));
+                const int n = base.componentCount();
+                Value r;
+                r.kind = intKindForType(w[0], n);
+                for (int k = 0; k < n; ++k) {
+                    const std::uint64_t x = integerLaneBits(base, k, width);
+                    const std::uint64_t bits = insert
+                        ? bitFieldInsertLane(x, integerLaneBits(inserted, k, width),
+                                             offset, count, width)
+                        : bitFieldExtractLane(x, offset, count, width,
+                                              opcode == spv::OpBitFieldSExtract);
+                    if (width == 64u) {
+                        r.setWide(k, static_cast<std::int64_t>(bits));
+                    } else {
+                        r.i[k] = static_cast<std::int32_t>(static_cast<std::uint32_t>(bits));
+                    }
+                }
+                valueStore_[w[1]] = r;
+                pc += wc;
+                break;
+            }
+            case spv::OpBitReverse:
+            case spv::OpBitCount: {
+                if (wc < 4) { bail("OpBitReverse/OpBitCount: malformed"); break; }
+                Value base;
+                if (!tryGetValue(w[2], base)) {
+                    bail("OpBitReverse/OpBitCount: unknown operand");
+                    break;
+                }
+                // OpBitReverse's operand has the result's type. OpBitCount's
+                // result has only the operand's component count, so its operand
+                // is 64-bit when it carries the 64-bit lane.
+                const bool wideResult = intScalarByteSizeForType(w[0]) >= 8;
+                const unsigned width =
+                    (wideResult || (opcode == spv::OpBitCount && base.has64)) ? 64u : 32u;
+                const int n = base.componentCount();
+                Value r;
+                r.kind = intKindForType(w[0], n);
+                for (int k = 0; k < n; ++k) {
+                    const std::uint64_t x = integerLaneBits(base, k, width);
+                    const std::uint64_t bits = opcode == spv::OpBitReverse
+                        ? bitReverseLane(x, width) : bitCountLane(x, width);
+                    if (wideResult) {
+                        r.setWide(k, static_cast<std::int64_t>(bits));
+                    } else {
+                        r.i[k] = static_cast<std::int32_t>(static_cast<std::uint32_t>(bits));
+                    }
+                }
+                valueStore_[w[1]] = r;
+                pc += wc;
+                break;
+            }
             // Sub-group operations. Each interpreted invocation is a sub-group
             // of its own and invocation 0 of it (seedSubgroupBuiltIn).
             case spv::OpSubgroupBallotKHR: {
@@ -12331,6 +12471,13 @@ bool isSupportedGsOpcode(std::uint32_t op) {
         case spv::OpShiftRightLogical:
         case spv::OpShiftRightArithmetic:
         case spv::OpShiftLeftLogical:
+        // The bit-field functions: bitfieldInsert, bitfieldExtract,
+        // bitfieldReverse, bitCount
+        case spv::OpBitFieldInsert:
+        case spv::OpBitFieldSExtract:
+        case spv::OpBitFieldUExtract:
+        case spv::OpBitReverse:
+        case spv::OpBitCount:
         // ─ SSBO integer atomics ─
         case spv::OpAtomicLoad:
         case spv::OpAtomicStore:
