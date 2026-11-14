@@ -320,6 +320,16 @@ static GLint doubleUniformVectorWidth(GLenum type);
 static GLint int64UniformVectorWidth(GLenum type, bool* isSigned = nullptr);
 static bool doubleUniformMatrixShape(GLenum type, GLint& cols, GLint& rows);
 
+// GL 4.6 section 7.6.1: a Uniform* command with a count greater than one
+// is INVALID_OPERATION when the uniform declared in the shader is not an
+// array. An array takes any count; the values past its highest active
+// element are ignored. The double and 64-bit integer setters and the
+// ProgramUniformMatrix*fv setter check the count against the elements
+// left (uniformWriteCountFits), which refuses the same calls and more.
+static bool uniformCountNeedsArray(const UniformSlotRef& ref, GLsizei count) {
+    return count > 1 && !ref.isArray;
+}
+
 bool GLContext::setUniformScalarVector(GLint location, UniformElementType element, GLint vectorSize, GLsizei count, const void* values) {
     if (!validateUniformLocationCompat(this, location)) {
         return false;
@@ -391,6 +401,13 @@ bool GLContext::setUniformScalarVector(GLint location, UniformElementType elemen
                                              count,
                                              values)) {
         return true;
+    }
+    // A count above one for a uniform that is not an array (section 7.6.1).
+    // A command compiled into a display list reports it when the list
+    // runs.
+    if (uniformCountNeedsArray(ref, count)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
     }
 
     // Clamp count so writes don't overflow the declared array. GL spec: the
@@ -513,6 +530,13 @@ bool GLContext::setUniformMatrix(GLint location, GLint rows, GLint cols, GLsizei
                                        transpose,
                                        values)) {
         return true;
+    }
+    // A count above one for a uniform that is not an array (section 7.6.1).
+    // A command compiled into a display list reports it when the list
+    // runs.
+    if (uniformCountNeedsArray(ref, count)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
     }
     // A matrix uniform ARRAY element must be written at its own offset. The slot
     // holds the whole array, and `ref.elementIndex` says which element this
@@ -950,6 +974,13 @@ bool GLContext::setUniformScalarVectorForProgram(GLuint program, GLint location,
                                                     count,
                                                     values)) {
         return true;
+    }
+    // A count above one for a uniform that is not an array (section 7.6.1).
+    // A command compiled into a display list reports it when the list
+    // runs.
+    if (uniformCountNeedsArray(ref, count)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
     }
     GLProgramUniformValue* slot = ref.slot;
     const GLint remaining = std::max<GLint>(ref.arraySize - ref.elementIndex, 1);

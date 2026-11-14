@@ -1184,6 +1184,9 @@ struct UniformSlotRef {
     GLenum type = 0;
     bool rejectEsImageUnitUpdate = false;
     bool inactiveExplicitNoop = false;
+    // The uniform the location belongs to is declared as an array (or
+    // spans more than one location).
+    bool isArray = false;
 };
 
 UniformSlotRef resolveUniformSlot(
@@ -1226,6 +1229,7 @@ UniformSlotRef resolveUniformSlot(
                 r.type = u.type;
                 r.rejectEsImageUnitUpdate =
                     u.declaredInEsProfile && isImageUniformType(u.type);
+                r.isArray = u.isArray || u.arraySize > 1;
             }
             return r;
         }
@@ -1236,6 +1240,7 @@ UniformSlotRef resolveUniformSlot(
         r.elementIndex = 0;
         r.arraySize = it->second.arraySize;
         r.type = it->second.type;
+        r.isArray = it->second.arraySize > 1;
         return r;
     }
     for (const auto& u : program->uniforms) {
@@ -1262,6 +1267,7 @@ UniformSlotRef resolveUniformSlot(
                 r.elementIndex = location - u.location;
                 r.arraySize = activeSlots.slots;
                 r.type = u.type;
+                r.isArray = true;
             }
             return r;
         }
