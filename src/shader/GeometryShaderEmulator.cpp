@@ -837,6 +837,57 @@ std::uint64_t integerLaneBits(const Value& v, int k, unsigned width) {
     return static_cast<std::uint64_t>(static_cast<std::uint32_t>(v.i[k]));
 }
 
+// uaddCarry, usubBorrow, umulExtended and imulExtended of GLSL 4.60 section
+// 8.8 on one 32-bit component: `first` and `second` are the two members of
+// the SPIR-V result, the sum and the carry (0 or 1), the difference and the
+// borrow (1 when y is greater than x), or the low and the high 32 bits of
+// the 64-bit product of the unsigned or the signed operands.
+enum class CarryOrProduct { AddCarry, SubBorrow, UnsignedProduct, SignedProduct };
+
+void carryOrProductLane(CarryOrProduct op, std::uint32_t x, std::uint32_t y,
+                        std::uint32_t& first, std::uint32_t& second) {
+    switch (op) {
+        case CarryOrProduct::AddCarry:
+            first = x + y;
+            second = first < x ? 1u : 0u;
+            return;
+        case CarryOrProduct::SubBorrow:
+            first = x - y;
+            second = x < y ? 1u : 0u;
+            return;
+        case CarryOrProduct::UnsignedProduct: {
+            const std::uint64_t p = static_cast<std::uint64_t>(x) * static_cast<std::uint64_t>(y);
+            first = static_cast<std::uint32_t>(p);
+            second = static_cast<std::uint32_t>(p >> 32);
+            return;
+        }
+        case CarryOrProduct::SignedProduct: {
+            const std::int64_t p = static_cast<std::int64_t>(static_cast<std::int32_t>(x)) *
+                                   static_cast<std::int64_t>(static_cast<std::int32_t>(y));
+            first = static_cast<std::uint32_t>(static_cast<std::uint64_t>(p));
+            second = static_cast<std::uint32_t>(static_cast<std::uint64_t>(p) >> 32);
+            return;
+        }
+    }
+}
+
+// findLSB and findMSB of GLSL 4.60 section 8.8 on one `width`-bit component:
+// the bit number of the lowest one bit, of the highest one bit of an unsigned
+// value, or, for a signed value, of its highest one bit when it is positive
+// and its highest zero bit when it is negative; -1 when no bit qualifies
+// (zero, and minus one for the signed form).
+enum class FindBit { Lowest, HighestUnsigned, HighestSigned };
+
+std::int64_t findBitLane(std::uint64_t x, unsigned width, FindBit op) {
+    x &= integerLaneMask(width);
+    if (op == FindBit::HighestSigned && ((x >> (width - 1u)) & 1ull) != 0) {
+        x = ~x & integerLaneMask(width);
+    }
+    if (x == 0) return -1;
+    if (op == FindBit::Lowest) return __builtin_ctzll(x);
+    return 63 - __builtin_clzll(x);
+}
+
 Value::Kind vec4KindForResultType(const SpirvModule& module,
                                   std::uint32_t resultTypeId) {
     auto typeIt = module.types.find(resultTypeId);
@@ -5884,6 +5935,22 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
                 }
                 return r;
             }
+            case ::GLSLstd450FindILsb:
+            case ::GLSLstd450FindUMsb:
+            case ::GLSLstd450FindSMsb: {
+                // The 64-bit findLSB / findMSB: an int64_t result per component.
+                const FindBit op = glslOp == ::GLSLstd450FindILsb ? FindBit::Lowest
+                    : glslOp == ::GLSLstd450FindUMsb ? FindBit::HighestUnsigned
+                    : FindBit::HighestSigned;
+                Value r = a;
+                const int n = a.componentCount();
+                r.kind = n == 2 ? Value::Kind::Int2 : n == 3 ? Value::Kind::Int3
+                       : n == 4 ? Value::Kind::Int4 : Value::Kind::Int;
+                for (int k = 0; k < n; ++k) {
+                    r.setWide(k, findBitLane(static_cast<std::uint64_t>(wideLane(a, k)), 64u, op));
+                }
+                return r;
+            }
             default:
                 break;
         }
@@ -5921,6 +5988,24 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
         case ::GLSLstd450SAbs:    return signedUnaryMap([](std::int32_t x) {
             return x < 0 ? static_cast<std::int32_t>(0u - static_cast<std::uint32_t>(x)) : x; });
         case ::GLSLstd450SSign:   return signedUnaryMap([](std::int32_t x) { return static_cast<std::int32_t>((x > 0) - (x < 0)); });
+        // findLSB / findMSB (GLSL 4.60 section 8.8): an int result per
+        // component, for an int or a uint operand.
+        case ::GLSLstd450FindILsb:
+        case ::GLSLstd450FindUMsb:
+        case ::GLSLstd450FindSMsb: {
+            const FindBit op = glslOp == ::GLSLstd450FindILsb ? FindBit::Lowest
+                : glslOp == ::GLSLstd450FindUMsb ? FindBit::HighestUnsigned
+                : FindBit::HighestSigned;
+            Value r = a;
+            const int n = a.componentCount();
+            r.kind = n == 2 ? Value::Kind::Int2 : n == 3 ? Value::Kind::Int3
+                   : n == 4 ? Value::Kind::Int4 : Value::Kind::Int;
+            r.has64 = false;
+            for (int k = 0; k < n; ++k) {
+                r.i[k] = static_cast<std::int32_t>(findBitLane(uintLane(a, k), 32u, op));
+            }
+            return r;
+        }
         case ::GLSLstd450Floor:   return scalarMap([](float x) { return std::floor(x); });
         case ::GLSLstd450Ceil:    return scalarMap([](float x) { return std::ceil(x); });
         case ::GLSLstd450Fract:   return scalarMap([](float x) { return x - std::floor(x); });
@@ -11060,6 +11145,47 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 pc += wc;
                 break;
             }
+            // uaddCarry, usubBorrow, umulExtended and imulExtended (GLSL 4.60
+            // section 8.8), component by component on 32-bit operands. The
+            // result is a structure of two members of the operands' type, held
+            // as a composite as the GLSL.std.450 structure results are.
+            case spv::OpIAddCarry:
+            case spv::OpISubBorrow:
+            case spv::OpUMulExtended:
+            case spv::OpSMulExtended: {
+                if (wc < 5) { bail("OpIAddCarry/OpISubBorrow/OpUMulExtended/OpSMulExtended: malformed"); break; }
+                Value a, b;
+                if (!tryGetValue(w[2], a) || !tryGetValue(w[3], b)) {
+                    bail("OpIAddCarry/OpISubBorrow/OpUMulExtended/OpSMulExtended: unknown operand");
+                    break;
+                }
+                const std::uint32_t memberType = firstStructMemberType(w[0]);
+                if (memberType == w[0] || intScalarByteSizeForType(memberType) >= 8) {
+                    bail("OpIAddCarry/OpISubBorrow/OpUMulExtended/OpSMulExtended: "
+                         "only a structure of two 32-bit members is interpreted");
+                    break;
+                }
+                const CarryOrProduct op =
+                    opcode == spv::OpIAddCarry ? CarryOrProduct::AddCarry
+                    : opcode == spv::OpISubBorrow ? CarryOrProduct::SubBorrow
+                    : opcode == spv::OpUMulExtended ? CarryOrProduct::UnsignedProduct
+                    : CarryOrProduct::SignedProduct;
+                const int n = a.componentCount();
+                Value first, second;
+                first.kind = intKindForType(memberType, n);
+                second.kind = first.kind;
+                for (int k = 0; k < n; ++k) {
+                    std::uint32_t lo = 0, hi = 0;
+                    carryOrProductLane(op, static_cast<std::uint32_t>(a.i[k]),
+                                       static_cast<std::uint32_t>(b.i[k]), lo, hi);
+                    first.i[k] = static_cast<std::int32_t>(lo);
+                    second.i[k] = static_cast<std::int32_t>(hi);
+                }
+                compositeValues_[w[1]] = {first, second};
+                valueStore_.erase(w[1]);
+                pc += wc;
+                break;
+            }
             case spv::OpFMod: {
                 Value a, b;
                 if (!tryGetValue(w[2], a) || !tryGetValue(w[3], b)) { bail("OpFMod: unknown operand"); break; }
@@ -12459,6 +12585,11 @@ bool isSupportedGsOpcode(std::uint32_t op) {
         case spv::OpSConvert:
         case spv::OpUConvert:
         case spv::OpSNegate:
+        // uaddCarry, usubBorrow, umulExtended, imulExtended
+        case spv::OpIAddCarry:
+        case spv::OpISubBorrow:
+        case spv::OpUMulExtended:
+        case spv::OpSMulExtended:
         // ─ Bit ops ─
         case spv::OpNot:
         // OpTranspose is an allowlist/interpreter desync: the interpreter has
