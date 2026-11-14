@@ -1542,6 +1542,9 @@ struct GLProgramObject {
     std::array<std::vector<GLProgramUniformInfo>, 6> pipelineEmulationStageUniforms;
     std::array<std::unordered_map<GLint, GLProgramUniformValue>, 6> pipelineEmulationStageUniformValues;
     std::array<bool, 6> pipelineEmulationStageUniformsValid{};
+    // The snapshot of a stage was taken from this program's own values
+    // (the vertex program a program pipeline's stages are composed on).
+    std::array<bool, 6> pipelineEmulationStageFromSelf{};
     // Set while a program pipeline's draw has composed its stages on this
     // program's object (GLProgramSpliceOwnStages).
     std::unique_ptr<GLProgramSpliceOwnStages> spliceOwnStages;

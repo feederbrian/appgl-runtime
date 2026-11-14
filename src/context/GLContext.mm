@@ -55399,6 +55399,7 @@ static void clearPipelineEmulationStageUniforms(GLProgramObject* program)
         program->pipelineEmulationStageUniforms[stage].clear();
         program->pipelineEmulationStageUniformValues[stage].clear();
         program->pipelineEmulationStageUniformsValid[stage] = false;
+        program->pipelineEmulationStageFromSelf[stage] = false;
     }
     program->pipelineEmulationFragmentVertexProgramTwoSideSlot = -1;
 }
@@ -55415,6 +55416,7 @@ static void setPipelineEmulationStageUniformSnapshot(
     target->pipelineEmulationStageUniforms[stage] = source->uniforms;
     target->pipelineEmulationStageUniformValues[stage] = source->uniformValues;
     target->pipelineEmulationStageUniformsValid[stage] = true;
+    target->pipelineEmulationStageFromSelf[stage] = target == source;
     if (stageIndex == 4) {
         target->pipelineEmulationFragmentVertexProgramTwoSideSlot =
             source->synthesizedMatrixSlots.vertexProgramTwoSide;
@@ -56093,6 +56095,17 @@ static void prepareTranslatedDrawUniformBuffers(
             depthRangeNear, depthRangeFar,
             modelViewProjectionOverride, ffState)) {
         program.markUniformsDirty();
+    }
+    // A program pipeline's draw composed on its vertex program: the stage
+    // whose snapshot is the program's own values (the vertex stage) reads
+    // the fixed-function values pushed above for this draw, not those of
+    // the draw before, which the snapshot was taken with.
+    for (const std::size_t stage : {std::size_t{0}, std::size_t{4}}) {
+        if (program.pipelineEmulationStageUniformsValid[stage] &&
+            program.pipelineEmulationStageFromSelf[stage]) {
+            program.pipelineEmulationStageUniformValues[stage] = program.uniformValues;
+            program.markUniformsDirty();
+        }
     }
 
     const bool rebuilt = program.isUniformBufferDirty();
