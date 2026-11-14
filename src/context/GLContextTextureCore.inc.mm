@@ -4220,6 +4220,73 @@ static bool texLevelsLiveOnlyInCompressedMetalTexture(
     return true;
 }
 
+// A depth or stencil texture is made again on a range change, as before.
+// The clears and pixel writes of its levels keep its CPU copies in a
+// layout of their own, and keeping the Metal texture of a
+// one-dimensional array depth texture made comparisons against it fail
+// that pass when it is made again; it stays on the rebuild until that is
+// understood. This answers whether the texture's format, or its level
+// 0's, is a depth or stencil format.
+static bool levelRangeTextureIsDepthOrStencil(const GLTextureObject& object) {
+    const auto depthOrStencil = [](GLenum format) {
+        return isDepthFormat(format) || isStencilFormat(format);
+    };
+    if (depthOrStencil(object.desc.internalFormat)) {
+        return true;
+    }
+    const auto levelZero = object.levels.find(0);
+    return levelZero != object.levels.end() && levelZero->second.defined &&
+           depthOrStencil(levelZero->second.desc.internalFormat);
+}
+
+// GL 4.6 core section 8.22: TEXTURE_BASE_LEVEL and TEXTURE_MAX_LEVEL are
+// texture properties, kept apart from the texture's images, and setting
+// them specifies no image. A level that a draw, an image store, a blit, a
+// resolve, a copy or a clear on the GPU wrote holds those texels in the
+// Metal texture alone; its CPU copy still holds the texels from before the
+// write, so a Metal texture made again from the CPU copies would put them
+// back. replaceMetalTexture shapes the Metal texture by level 0 when level
+// 0 is defined, and the level range does not enter it then: such a colour
+// texture keeps its Metal texture, and with it every level, when the range
+// changes, and sampling applies the new range through its view of the
+// levels in range (resolveSwizzledTexture). This answers whether a texture
+// is in that state. A texture view, a texture without a Metal texture, a
+// texture without a level 0, whose Metal texture follows its base level,
+// and a depth or stencil texture (above) are made again.
+static bool levelRangeChangeKeepsMetalTexture(const GLTextureObject& object) {
+    if (object.viewSourceTexture != 0 || object.metalTexture == nullptr ||
+        levelRangeTextureIsDepthOrStencil(object)) {
+        return false;
+    }
+    const auto levelZero = object.levels.find(0);
+    return levelZero != object.levels.end() && levelZero->second.defined;
+}
+
+// APPGL_TRACE_LEVEL_RANGE=1 reports each change of the level range that
+// reaches the Metal texture: the new range, whether level 0 is defined,
+// whether the texture has a Metal texture, whether the GPU wrote a level
+// its CPU copies do not hold, and what the change does to the texture.
+static void traceLevelRangeChange(GLuint textureName,
+                                  const GLTextureObject& object,
+                                  const char* outcome) {
+    static const bool trace =
+        appglEnvEnabledDefaultOff("APPGL_TRACE_LEVEL_RANGE");
+    if (!trace) {
+        return;
+    }
+    const auto levelZero = object.levels.find(0);
+    const bool levelZeroDefined =
+        levelZero != object.levels.end() && levelZero->second.defined;
+    std::fprintf(stderr,
+                 "[APPGL_TRACE_LEVEL_RANGE] texture=%u base=%d max=%d "
+                 "level0=%d metal=%d gpuWritten=%d: %s\n",
+                 textureName, object.params.baseLevel,
+                 object.params.maxLevel, levelZeroDefined ? 1 : 0,
+                 object.metalTexture != nullptr ? 1 : 0,
+                 object.colorShadowBehindMetal ? 1 : 0, outcome);
+    std::fflush(stderr);
+}
+
 bool GLContext::texParameterInteger(GLenum target, GLenum pname, const GLint* params, bool normalizedBorderColor) {
     if (impl_->state) {
         impl_->state->bumpDomain(appgl::GLStateTracker::kDomainTexture);  // C51/C52(a)
@@ -4433,9 +4500,31 @@ bool GLContext::texParameterInteger(GLenum target, GLenum pname, const GLint* pa
         const GLuint textureName = impl_->state != nullptr
             ? impl_->state->boundTexture(target)
             : 0u;
-        if (!impl_->replaceMetalTexture(*object, textureName)) {
-            pushError(GL_OUT_OF_MEMORY);
-            return false;
+        if (levelRangeChangeKeepsMetalTexture(*object)) {
+            // The range does not enter a Metal texture shaped by level 0:
+            // it is kept, with every level the GPU wrote. The depth
+            // comparison views made for the old range are made again on
+            // their next use, as after a rebuild.
+            traceLevelRangeChange(textureName, *object, "kept");
+            impl_->releaseDepthCompareTextureView(*object);
+            impl_->releaseDepthCompare1DMipTextures(*object);
+            object->r5DepthCompareViewEvicted = false;
+        } else {
+            // Made again from the CPU copies: the levels the GPU wrote to a
+            // colour texture are read back into them first; a depth or
+            // stencil texture is made again as before.
+            const bool readBack = object->viewSourceTexture == 0 &&
+                                  !levelRangeTextureIsDepthOrStencil(*object);
+            traceLevelRangeChange(textureName, *object,
+                                  readBack ? "read back, made again"
+                                           : "made again");
+            if (readBack) {
+                (void)impl_->refreshTextureColorShadowsFromMetal(*object);
+            }
+            if (!impl_->replaceMetalTexture(*object, textureName)) {
+                pushError(GL_OUT_OF_MEMORY);
+                return false;
+            }
         }
     }
     return true;
@@ -4622,9 +4711,28 @@ bool GLContext::texParameterFloat(GLenum target, GLenum pname, const GLfloat* pa
         const GLuint textureName = impl_->state != nullptr
             ? impl_->state->boundTexture(target)
             : 0u;
-        if (!impl_->replaceMetalTexture(*object, textureName)) {
-            pushError(GL_OUT_OF_MEMORY);
-            return false;
+        // As in texParameterInteger: a colour texture's Metal texture
+        // shaped by level 0 is kept with every level the GPU wrote; any
+        // other colour texture is made again after those levels are read
+        // back, and a depth or stencil texture is made again as before.
+        if (levelRangeChangeKeepsMetalTexture(*object)) {
+            traceLevelRangeChange(textureName, *object, "kept");
+            impl_->releaseDepthCompareTextureView(*object);
+            impl_->releaseDepthCompare1DMipTextures(*object);
+            object->r5DepthCompareViewEvicted = false;
+        } else {
+            const bool readBack = object->viewSourceTexture == 0 &&
+                                  !levelRangeTextureIsDepthOrStencil(*object);
+            traceLevelRangeChange(textureName, *object,
+                                  readBack ? "read back, made again"
+                                           : "made again");
+            if (readBack) {
+                (void)impl_->refreshTextureColorShadowsFromMetal(*object);
+            }
+            if (!impl_->replaceMetalTexture(*object, textureName)) {
+                pushError(GL_OUT_OF_MEMORY);
+                return false;
+            }
         }
     }
     return true;
