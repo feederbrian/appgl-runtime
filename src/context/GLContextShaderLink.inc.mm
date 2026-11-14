@@ -2400,6 +2400,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
     const GLint priorPipelineEmulationFragmentVertexProgramTwoSideSlot =
         programObject->pipelineEmulationFragmentVertexProgramTwoSideSlot;
     const GLbitfield priorLinkedStageBits = programObject->linkedStageBits;
+    const GLbitfield priorSynthesizedStageBits = programObject->synthesizedStageBits;
     const std::uint32_t priorAdvancedBlendSupportMask =
         programObject->advancedBlendSupportMask;
     const bool priorAdvancedBlendSupportAll = programObject->advancedBlendSupportAll;
@@ -2592,6 +2593,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         programObject->pipelineEmulationFragmentVertexProgramTwoSideSlot =
             priorPipelineEmulationFragmentVertexProgramTwoSideSlot;
         programObject->linkedStageBits = priorLinkedStageBits;
+        programObject->synthesizedStageBits = priorSynthesizedStageBits;
         programObject->advancedBlendSupportMask = priorAdvancedBlendSupportMask;
         programObject->advancedBlendSupportAll = priorAdvancedBlendSupportAll;
         programObject->defaultBlockActiveExtent =
@@ -2702,6 +2704,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
     programObject->executableKeptAfterFailedLink = false;
     programObject->usesArbGeometryShader4LinkView = false;
     programObject->linkedStageBits = 0;
+    programObject->synthesizedStageBits = 0;
     programObject->vertexClipDistanceSynthesized = false;
     programObject->ovrMultiviewNumViews = 0;
     programObject->advancedBlendSupportMask = 0;
@@ -4256,6 +4259,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                     attachedShaderObjects.push_back(fragmentShader);
                     ++shaderCount;
                     programObject->linkedStageBits |= GL_FRAGMENT_SHADER_BIT;
+                    programObject->synthesizedStageBits |= GL_FRAGMENT_SHADER_BIT;
                     appendDeclarationsAsUniforms(
                         programObject->uniforms,
                         synthFixedFunctionFragment.declaredUniforms);

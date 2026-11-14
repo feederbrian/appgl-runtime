@@ -421,6 +421,22 @@ public:
     // The program the Uniform commands update: the active program once the
     // extension's commands have run, else the current program.
     GLuint uniformCommandProgram() const;
+    // The draw the stage bindings make once a program is bound to a stage
+    // or active through the extension's commands (the context computes it:
+    // GLContext::Impl::refreshExtDrawBindings): while it is active,
+    // currentProgram() and currentProgramPipeline(), which every draw route
+    // reads, answer that draw's program (a program whose stages draw
+    // alone) or the pipeline object that composes the stage programs; with
+    // neither, every stage is fixed-function. UseProgram ends it.
+    void setExtDrawBindings(bool active, GLuint program, GLuint pipeline);
+    // The draw's program while the bindings decide the draw (the assembly
+    // programs' draw scope puts its own program there for one draw).
+    void setExtDrawProgram(GLuint program);
+    bool extDrawBindingsActive() const;
+    // The program UseProgram made current and the program pipeline object
+    // BindProgramPipeline bound, whatever the stage bindings decide.
+    GLuint programBoundByUseProgram() const;
+    GLuint programPipelineBinding() const;
 
     // GL 4.5 ClipControl state.
     void setClipOrigin(GLenum origin);
@@ -530,6 +546,9 @@ private:
     GLuint extFragmentProgram_ = 0;
     GLuint extActiveProgram_ = 0;
     bool extStageBindingsSet_ = false;
+    bool extDrawBindingsActive_ = false;
+    GLuint extDrawProgram_ = 0;
+    GLuint extDrawPipeline_ = 0;
     GLenum provokingVertexMode_ = GL_LAST_VERTEX_CONVENTION;
     GLuint currentVertexArray_ = 0;
     GLuint drawFramebuffer_ = 0;

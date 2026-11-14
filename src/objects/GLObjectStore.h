@@ -132,6 +132,9 @@ public:
     // shader/program name pool (GLObjectStore::reserveSharedShaderProgramName).
     // Returns the inserted (or already-existing) object pointer.
     T* insertAt(GLuint id);
+    // Insert at an ID the name allocator never hands out (an object the
+    // implementation keeps for itself); nextId_ is left as it is.
+    T* insertReserved(GLuint id);
     bool erase(GLuint id);
     bool contains(GLuint id) const;
     T* get(GLuint id);
@@ -1508,6 +1511,16 @@ struct GLProgramObject {
     // Unlike attachedShaders, this survives glCreateShaderProgramv's
     // attach-link-detach flow for separable program pipeline stages.
     GLbitfield linkedStageBits = 0;
+    // The stages of linkedStageBits whose code the link synthesized for
+    // fixed-function processing (a compatibility program without a
+    // shader of that stage): the code is not the application's.
+    GLbitfield synthesizedStageBits = 0;
+    // The stages of the executable the application's shaders supply: a
+    // program holds executable code for those stages
+    // (GL_EXT_separate_shader_objects binds a program to a stage).
+    GLbitfield applicationStageBits() const {
+        return linkedStageBits & ~synthesizedStageBits;
+    }
     // Monotonic structural identity for the linked shader/reflection payload.
     // Phase-2 draw-key memoization uses this to trust cached reflection shape
     // only across draws from the same context-local program executable.
@@ -2824,6 +2837,14 @@ T* ObjectTable<T>::insertAt(GLuint id) {
     if (id == 0) return nullptr;
     auto [it, inserted] = objects_.try_emplace(id, T{});
     if (nextId_ <= id) nextId_ = id + 1;
+    return &it->second;
+}
+
+template <typename T>
+T* ObjectTable<T>::insertReserved(GLuint id) {
+    if (id == 0) return nullptr;
+    auto [it, inserted] = objects_.try_emplace(id, T{});
+    (void)inserted;
     return &it->second;
 }
 

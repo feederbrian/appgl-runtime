@@ -2348,7 +2348,7 @@ void GLStateTracker::useProgram(GLuint program) {
 }
 
 GLuint GLStateTracker::currentProgram() const {
-    return currentProgram_;
+    return extDrawBindingsActive_ ? extDrawProgram_ : currentProgram_;
 }
 
 void GLStateTracker::setCurrentProgramPipeline(GLuint pipeline) {
@@ -2357,7 +2357,7 @@ void GLStateTracker::setCurrentProgramPipeline(GLuint pipeline) {
 }
 
 GLuint GLStateTracker::currentProgramPipeline() const {
-    return currentProgramPipeline_;
+    return extDrawBindingsActive_ ? extDrawPipeline_ : currentProgramPipeline_;
 }
 
 void GLStateTracker::setExtProgramsFromUseProgram(GLuint program) {
@@ -2369,6 +2369,9 @@ void GLStateTracker::setExtProgramsFromUseProgram(GLuint program) {
     extFragmentProgram_ = program;
     extActiveProgram_ = program;
     extStageBindingsSet_ = false;
+    extDrawBindingsActive_ = false;
+    extDrawProgram_ = 0;
+    extDrawPipeline_ = 0;
     if (wereSet) {
         markDirty(DirtyBit::Program);
     }
@@ -2432,6 +2435,41 @@ GLuint GLStateTracker::currentProgramQueryValue() const {
 
 GLuint GLStateTracker::uniformCommandProgram() const {
     return extStageBindingsSet_ ? extActiveProgram_ : currentProgram_;
+}
+
+void GLStateTracker::setExtDrawBindings(bool active, GLuint program, GLuint pipeline) {
+    if (!active) {
+        program = 0;
+        pipeline = 0;
+    }
+    if (extDrawBindingsActive_ == active && extDrawProgram_ == program &&
+        extDrawPipeline_ == pipeline) {
+        return;
+    }
+    extDrawBindingsActive_ = active;
+    extDrawProgram_ = program;
+    extDrawPipeline_ = pipeline;
+    markDirty(DirtyBit::Program);
+}
+
+void GLStateTracker::setExtDrawProgram(GLuint program) {
+    if (!extDrawBindingsActive_ || extDrawProgram_ == program) {
+        return;
+    }
+    extDrawProgram_ = program;
+    markDirty(DirtyBit::Program);
+}
+
+bool GLStateTracker::extDrawBindingsActive() const {
+    return extDrawBindingsActive_;
+}
+
+GLuint GLStateTracker::programBoundByUseProgram() const {
+    return currentProgram_;
+}
+
+GLuint GLStateTracker::programPipelineBinding() const {
+    return currentProgramPipeline_;
 }
 
 void GLStateTracker::markDirty(DirtyBit bit) {

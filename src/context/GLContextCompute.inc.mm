@@ -132,12 +132,15 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
     // bound with a compute stage (glUseProgramStages(...,
     // GL_COMPUTE_SHADER_BIT, prog)), use the pipeline's compute slot.
     // CTS shader_image_size.basic-nonMS-cs-* relies on this path.
-    GLuint progName = impl_->state->currentProgram();
+    // A dispatch runs the program UseProgram made current, or the compute
+    // program of the bound program pipeline object, whatever the stage
+    // bindings of GL_EXT_separate_shader_objects make the draws use.
+    GLuint progName = impl_->state->programBoundByUseProgram();
     GLProgramObject* programObject = progName == 0 ? nullptr
         : impl_->objects->programs().get(progName);
     if (programObject == nullptr || !programObject->linked
         || programObject->metalComputePipelineState == nullptr) {
-        const GLuint pipelineName = impl_->state->currentProgramPipeline();
+        const GLuint pipelineName = impl_->state->programPipelineBinding();
         if (pipelineName != 0) {
             GLProgramPipelineObject* ppo =
                 impl_->objects->programPipelines().get(pipelineName);
@@ -1123,7 +1126,7 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
     // (matches dispatchCompute's spec-correct check below). Without
     // this, the compute_shader.api-indirect / api-no-active-program
     // negative tests see GL_NO_ERROR and fail.
-    const GLuint progName = impl_->state->currentProgram();
+    const GLuint progName = impl_->state->programBoundByUseProgram();
     GLProgramObject* programObject = progName == 0 ? nullptr
         : impl_->objects->programs().get(progName);
     if (programObject == nullptr || !programObject->linked

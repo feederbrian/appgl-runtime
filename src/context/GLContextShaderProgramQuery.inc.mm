@@ -233,7 +233,7 @@ bool GLContext::useProgram(GLuint program) {
     // current. See deleteProgram for the rationale. Skip when the
     // outgoing program is the same as the incoming program (redundant
     // glUseProgram(N)→glUseProgram(N)).
-    const GLuint outgoing = impl_->state->currentProgram();
+    const GLuint outgoing = impl_->state->programBoundByUseProgram();
     bool finalizeOutgoingAfterSwitch = false;
     if (outgoing != 0 && outgoing != program) {
         GLProgramObject* outgoingObj = impl_->objects->programs().get(outgoing);
@@ -253,6 +253,7 @@ bool GLContext::useProgram(GLuint program) {
     }
     impl_->state->useProgram(program);
     impl_->state->setExtProgramsFromUseProgram(program);
+    impl_->refreshExtDrawBindings();
     if (finalizeOutgoingAfterSwitch) {
         impl_->finalizeDeletedProgramIfUnused(outgoing);
     }
@@ -327,6 +328,7 @@ bool GLContext::useShaderProgramEXT(GLenum type, GLuint program) {
     }
     const GLuint outgoing = impl_->state->extStageProgram(type);
     impl_->state->setExtStageProgram(type, program);
+    impl_->refreshExtDrawBindings();
     if (outgoing != 0 && outgoing != program) {
         impl_->finalizeDeletedProgramIfUnused(outgoing);
     }
@@ -362,6 +364,7 @@ bool GLContext::activeProgramEXT(GLuint program) {
     }
     const GLuint outgoing = impl_->state->extActiveProgram();
     impl_->state->setExtActiveProgram(program);
+    impl_->refreshExtDrawBindings();
     if (outgoing != 0 && outgoing != program) {
         impl_->finalizeDeletedProgramIfUnused(outgoing);
     }

@@ -450,6 +450,9 @@ bool GLContext::linkProgram(GLuint program) {
     std::shared_ptr<GLProgramBinaryLinkInputs> inputs =
         captureProgramLinkInputs(*programObject, *impl_->objects, impl_->namedStrings);
     const bool linked = linkProgramExecutable(program);
+    // The stages a program bound through GL_EXT_separate_shader_objects
+    // holds may have changed.
+    impl_->refreshExtDrawBindings();
     if (GLProgramObject* linkedObject = impl_->objects->programs().get(program)) {
         recordProgramBinaryLinkResult(
             *linkedObject,
@@ -646,6 +649,9 @@ bool GLContext::linkProgramFromBinaryInputs(GLuint program,
     }
 
     const bool linked = linkProgramExecutable(program);
+    // The stages a program bound through GL_EXT_separate_shader_objects
+    // holds may have changed.
+    impl_->refreshExtDrawBindings();
 
     for (GLuint shader : loadShaders) {
         GLShaderObject* shaderObject = impl_->objects->shaders().get(shader);

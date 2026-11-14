@@ -10912,7 +10912,7 @@ void APIENTRY glBindProgramPipeline(GLuint pipeline) {
     // tracker record lets drawArrays / drawElements see which pipeline
     // is current so they can look up pipeline stages and reject draws
     // with no VS (CTS geometry_shader.api.fs_gs_draw_call etc.).
-    const GLuint previousPipeline = ctx->state().currentProgramPipeline();
+    const GLuint previousPipeline = ctx->state().programPipelineBinding();
     ctx->state().setCurrentProgramPipeline(pipeline);
     if (pipeline != 0 && pipeline != previousPipeline &&
         ctx->state().currentProgram() == 0) {

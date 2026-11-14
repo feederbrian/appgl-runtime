@@ -147,7 +147,7 @@ bool GLContext::deleteProgram(GLuint program) {
     // Defer both the state-clear and the object-store erase. When a
     // different program takes over in `useProgram`, that call finishes
     // the deletion for any delete-requested predecessor.
-    if (impl_->state->currentProgram() == program ||
+    if (impl_->state->programBoundByUseProgram() == program ||
         impl_->state->extBindingsReferenceProgram(program) ||
         impl_->programPipelineReferencesProgram(program)) {
         // Live — defer actual erase until a different program becomes
@@ -2182,7 +2182,7 @@ bool GLContext::deleteProgramPipelines(GLsizei n, const GLuint* pipelines) {
         pushError(GL_INVALID_VALUE);
         return false;
     }
-    const GLuint boundPipeline = impl_->state->currentProgramPipeline();
+    const GLuint boundPipeline = impl_->state->programPipelineBinding();
     for (GLsizei i = 0; i < n; ++i) {
         const GLuint name = pipelines[i];
         if (name == 0) {

@@ -818,7 +818,13 @@ bool GLContext::beginAssemblyDrawScope(const char* command, bool& swapped, bool&
                      pair->program, vp != nullptr ? "program" : "fixed-function",
                      fp != nullptr ? "program" : "fixed-function", clampColor);
     }
-    impl_->state->useProgram(pair->program);
+    // While the stage bindings of GL_EXT_separate_shader_objects decide the
+    // draw, the pair is that draw's program in their place.
+    if (impl_->state->extDrawBindingsActive()) {
+        impl_->state->setExtDrawProgram(pair->program);
+    } else {
+        impl_->state->useProgram(pair->program);
+    }
     swapped = true;
     return true;
 }
@@ -826,7 +832,11 @@ bool GLContext::beginAssemblyDrawScope(const char* command, bool& swapped, bool&
 void GLContext::endAssemblyDrawScope(bool swapped, bool outermost) {
     (void)outermost;
     if (swapped) {
-        impl_->state->useProgram(0);
+        if (impl_->state->extDrawBindingsActive()) {
+            impl_->state->setExtDrawProgram(0);
+        } else {
+            impl_->state->useProgram(0);
+        }
     }
     if (impl_->assembly.drawScopeDepth > 0) {
         --impl_->assembly.drawScopeDepth;

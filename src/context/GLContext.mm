@@ -12719,7 +12719,7 @@ struct GLContext::Impl {
         if (object == nullptr || !object->deleteRequested) {
             return;
         }
-        if (state != nullptr && (state->currentProgram() == program ||
+        if (state != nullptr && (state->programBoundByUseProgram() == program ||
                                  state->extBindingsReferenceProgram(program))) {
             return;
         }
@@ -40116,6 +40116,15 @@ fragment float4 appgl_bptc_readback_fs(
     GLuint immediateDrawProgramName() const;
 
     bool validateCurrentProgramPipelineForDraw() const;
+    // GL_EXT_separate_shader_objects: the draw the stage bindings make
+    // (GLStateTracker::setExtDrawBindings), recomputed whenever a binding,
+    // the active program or the executable of a program changes. A
+    // composition the draw routes cannot form (a fixed-function stage
+    // beside a program stage with no code the implementation keeps for
+    // it) is refused: every draw is dropped while it stands
+    // (extCompositionDeclined).
+    void refreshExtDrawBindings();
+    bool extCompositionDeclined = false;
 
     void encodePendingWork() {
         if (!pendingClear || frameGraph == nullptr) {
@@ -58047,8 +58056,33 @@ bool pipelineValidForDraw(GLObjectStore& objects, const GLProgramPipelineObject&
 
 } // namespace
 
+// The program pipeline object of GL_EXT_separate_shader_objects's stage
+// bindings: a name the name allocator never hands out
+// (ObjectTable::insertReserved).
+static constexpr GLuint kExtSeparateShaderObjectsPipeline = 0xFFFFFFF0u;
+
 bool GLContext::Impl::validateCurrentProgramPipelineForDraw() const {
     if (state == nullptr || objects == nullptr) {
+        return true;
+    }
+    // The stage bindings' composition: a program bound to one stage may
+    // hold others (GL_EXT_separate_shader_objects, its issue 7), so the
+    // rules on split programs and on the stages a program holds do not
+    // apply to it. A composition the routes cannot form draws nothing.
+    if (state->currentProgram() == 0 &&
+        state->currentProgramPipeline() == kExtSeparateShaderObjectsPipeline) {
+        if (extCompositionDeclined) {
+            return false;
+        }
+        const GLProgramPipelineObject* composition =
+            objects->programPipelines().get(kExtSeparateShaderObjectsPipeline);
+        if (composition != nullptr &&
+            pipelineHasSamplerTypeConflict(*objects, *composition)) {
+            if (owner != nullptr) {
+                owner->pushError(GL_INVALID_OPERATION);
+            }
+            return false;
+        }
         return true;
     }
     const GLuint currentProgramName = state->currentProgram();
@@ -58334,6 +58368,154 @@ void GLContext::Impl::restoreSplicedProgramStages(GLProgramObject& program) {
     program.uniformLayoutComputed = false;
     program.markUniformsDirty();
     program.invalidateSamplerBindingRecipeCache();
+}
+
+// GL_EXT_separate_shader_objects, its additions to section 2.20.2, and GL
+// 4.6 compatibility section 7.3: the program bound to a stage is active for
+// it when it holds executable code for that stage, and a stage with no
+// active program uses fixed-function processing. ARB_separate_shader_objects
+// (Dependencies on EXT_separate_shader_objects): a program bound to any
+// stage, or active, through the extension's commands takes precedence over
+// a bound program pipeline object. The draw that makes: no active program,
+// all fixed-function; one active program whose own stages are all bound to
+// it, that program (the stages its link synthesized stand for the
+// fixed-function ones); otherwise the active programs composed by a program
+// pipeline object the implementation keeps, with a fixed-function vertex or
+// fragment stage taken from a program whose link synthesized it.
+void GLContext::Impl::refreshExtDrawBindings() {
+    if (state == nullptr || objects == nullptr) {
+        return;
+    }
+    GLProgramPipelineObject* composition =
+        objects->programPipelines().get(kExtSeparateShaderObjectsPipeline);
+    auto clearComposition = [&]() {
+        if (composition != nullptr) {
+            composition->vertexProgram = 0;
+            composition->geometryProgram = 0;
+            composition->fragmentProgram = 0;
+            composition->activeShaderProgram = 0;
+        }
+    };
+    extCompositionDeclined = false;
+    if (!state->extProgramsEstablished()) {
+        clearComposition();
+        state->setExtDrawBindings(false, 0, 0);
+        return;
+    }
+    static constexpr GLenum kStages[3] = {
+        GL_VERTEX_SHADER, GL_GEOMETRY_SHADER, GL_FRAGMENT_SHADER};
+    static constexpr GLbitfield kStageBits[3] = {
+        GL_VERTEX_SHADER_BIT, GL_GEOMETRY_SHADER_BIT, GL_FRAGMENT_SHADER_BIT};
+    GLuint active[3] = {0, 0, 0};
+    for (int i = 0; i < 3; ++i) {
+        const GLuint name = state->extStageProgram(kStages[i]);
+        const GLProgramObject* program =
+            name != 0 ? objects->programs().get(name) : nullptr;
+        if (program != nullptr && program->hasExecutable() &&
+            (program->applicationStageBits() & kStageBits[i]) != 0) {
+            active[i] = name;
+        }
+    }
+    GLuint single = 0;
+    bool several = false;
+    for (const GLuint name : active) {
+        if (name == 0) continue;
+        if (single == 0) {
+            single = name;
+        } else if (name != single) {
+            several = true;
+        }
+    }
+    GLuint drawProgram = 0;
+    GLuint drawPipeline = 0;
+    const char* form = "fixed-function";
+    if (single != 0 && !several) {
+        const GLProgramObject* program = objects->programs().get(single);
+        bool ownStagesBound = program != nullptr;
+        for (int i = 0; i < 3 && ownStagesBound; ++i) {
+            if ((program->applicationStageBits() & kStageBits[i]) != 0 &&
+                active[i] != single) {
+                ownStagesBound = false;
+            }
+        }
+        if (ownStagesBound) {
+            drawProgram = single;
+            form = "program";
+        } else {
+            extCompositionDeclined = true;
+        }
+    } else if (several) {
+        GLuint composed[3] = {active[0], active[1], active[2]};
+        if (composed[0] == 0) {
+            // A program of a later stage whose link synthesized the
+            // fixed-function vertex stage (no vertex shader of its own).
+            for (const GLuint candidate : {active[2], active[1]}) {
+                const GLProgramObject* program =
+                    candidate != 0 ? objects->programs().get(candidate) : nullptr;
+                if (program != nullptr && !program->vertexMSL.empty() &&
+                    (program->applicationStageBits() & GL_VERTEX_SHADER_BIT) == 0) {
+                    composed[0] = candidate;
+                    break;
+                }
+            }
+            if (composed[0] == 0) {
+                extCompositionDeclined = true;
+            }
+        }
+        if (!extCompositionDeclined && composed[2] == 0) {
+            // The vertex program's link synthesized the fixed-function
+            // fragment stage: it stands for it. A fragment stage of the
+            // vertex program's own is not bound, so it does not run.
+            const GLProgramObject* vertexStage = objects->programs().get(composed[0]);
+            if (vertexStage != nullptr && !vertexStage->fragmentMSL.empty()) {
+                if ((vertexStage->synthesizedStageBits & GL_FRAGMENT_SHADER_BIT) != 0) {
+                    composed[2] = composed[0];
+                } else {
+                    extCompositionDeclined = true;
+                }
+            }
+        }
+        if (!extCompositionDeclined) {
+            if (composition == nullptr) {
+                composition = objects->programPipelines().insertReserved(
+                    kExtSeparateShaderObjectsPipeline);
+            }
+            if (composition != nullptr) {
+                composition->vertexProgram = composed[0];
+                composition->geometryProgram = composed[1];
+                composition->fragmentProgram = composed[2];
+                composition->activeShaderProgram = state->extActiveProgram();
+                drawPipeline = kExtSeparateShaderObjectsPipeline;
+                form = "composition";
+            }
+        }
+    }
+    if (extCompositionDeclined) {
+        // Every draw validates the pipeline first and is dropped.
+        clearComposition();
+        if (composition == nullptr) {
+            composition = objects->programPipelines().insertReserved(
+                kExtSeparateShaderObjectsPipeline);
+        }
+        drawProgram = 0;
+        drawPipeline = kExtSeparateShaderObjectsPipeline;
+        form = "declined";
+    } else if (drawPipeline == 0) {
+        clearComposition();
+    }
+    state->setExtDrawBindings(true, drawProgram, drawPipeline);
+    if (std::getenv("APPGL_TRACE_EXT_SEPARATE_SHADER_OBJECTS") != nullptr) {
+        std::fprintf(stderr,
+                     "[APPGL ext-sso] vertex=%u geometry=%u fragment=%u "
+                     "active=%u -> %s program=%u pipeline=%u composed=%u,%u,%u\n",
+                     state->extStageProgram(GL_VERTEX_SHADER),
+                     state->extStageProgram(GL_GEOMETRY_SHADER),
+                     state->extStageProgram(GL_FRAGMENT_SHADER),
+                     state->extActiveProgram(), form, drawProgram, drawPipeline,
+                     composition != nullptr ? composition->vertexProgram : 0u,
+                     composition != nullptr ? composition->geometryProgram : 0u,
+                     composition != nullptr ? composition->fragmentProgram : 0u);
+    }
 }
 
 GLProgramObject* GLContext::Impl::ensurePipelineTessSynthesizedProgram(

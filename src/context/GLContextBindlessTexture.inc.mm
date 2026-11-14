@@ -275,8 +275,8 @@ bool GLContext::uniformHandle(GLuint program, bool programGiven, GLint location,
         return false;
     }
     if (!programGiven) {
-        GLuint currentProgram = impl_->state->currentProgram();
-        if (currentProgram == 0) {
+        GLuint currentProgram = impl_->state->uniformCommandProgram();
+        if (currentProgram == 0 && !impl_->state->extProgramsEstablished()) {
             const GLuint pipelineName = impl_->state->currentProgramPipeline();
             if (pipelineName != 0) {
                 if (GLProgramPipelineObject* ppo = impl_->objects->programPipelines().get(pipelineName)) {
