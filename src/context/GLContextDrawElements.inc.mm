@@ -120,6 +120,15 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
     // draws retain the established routing/fallback behavior below.
     const bool suppressLegacyFixedFunctionForTf =
         transformFeedbackCaptureActiveForLegacyDraw;
+    // GL 4.6 section 11.1.3.11: while the bound program pipeline object
+    // cannot be executed, a command that transfers vertices generates
+    // INVALID_OPERATION and draws nothing, the fixed-function draw of the
+    // client arrays included.
+    if (currentProgramNameForLegacyTf == 0 &&
+        impl_->state->currentProgramPipeline() != 0 &&
+        !impl_->validateCurrentProgramPipelineForDraw()) {
+        return false;
+    }
     if (!suppressLegacyFixedFunctionForTf &&
         !requiresTranslatedLegacyTfCapture &&
         !routeLegacyClientArrayThroughTranslatedProgram &&

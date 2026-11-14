@@ -59253,6 +59253,43 @@ static bool tessEvalOutputsDisagreeWithFragmentInputs(
     return false;
 }
 
+// GL 4.6 compatibility section 7.4.1 for a program pipeline of a vertex and
+// a fragment program: whether the composition resolveDrawProgram makes of
+// the two has, for every [[user(locnN)]] input of the fragment function, a
+// vertex output of the input's type at its slot, once the vertex outputs
+// are relocated for the fragment inputs and the unwritten inputs padded.
+// Metal builds the composed pipeline only then.
+static bool pipelineFragmentInputsComposable(
+    const GLProgramObject& vertexStage,
+    const GLProgramObject& fragmentStage) {
+    std::string vertexMSL = vertexStage.vertexMSL;
+    if (!vertexStage.spirvInterfaceByLocation &&
+        !fragmentStage.spirvInterfaceByLocation) {
+        rewriteMslOutputLocationsForFragmentInputs(
+            vertexMSL, fragmentStage.fragmentMSL,
+            vertexStage.placedVertexOutputLocations,
+            fragmentStage.placedFragmentInputLocations);
+    }
+    padMslOutputsForUnwrittenFragmentInputs(vertexMSL, fragmentStage.fragmentMSL);
+    std::unordered_map<std::uint32_t, std::string> outputTypes;
+    for (const MslUserLocationMember& output :
+         collectMslUserLocationMembers(vertexMSL, "main0_out")) {
+        outputTypes.emplace(output.key, output.type);
+    }
+    const auto inputs = collectMslUserLocationMembers(fragmentStage.fragmentMSL, "main0_in");
+    if (inputs.size() != collectMslUserLocationSlotsByName(
+                             fragmentStage.fragmentMSL, "main0_in").size()) {
+        return false;
+    }
+    for (const MslUserLocationMember& input : inputs) {
+        const auto it = outputTypes.find(input.key);
+        if (it == outputTypes.end() || it->second != input.type) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
                                                 GLuint programName,
                                                 GLenum mode,

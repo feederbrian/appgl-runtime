@@ -102,10 +102,13 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
         // pipeline whose vertex and fragment stages both hold a program,
         // with no tessellation or geometry stage, reads the client arrays
         // through its vertex program as a current program does. The
-        // translated draw pairs the fragment program's inputs with the
-        // vertex program's outputs by name, so the pipeline takes it when
-        // both programs are translated and every fragment input is a
-        // vertex output.
+        // translated draw composes the two programs: it relocates the
+        // vertex outputs for the fragment inputs and gives an input no
+        // output writes a zero output of its type (section 7.4.1), so the
+        // pipeline takes it when both programs are translated and every
+        // fragment input is a vertex output of its name, or the composed
+        // interface has an output of each input's type at the input's
+        // location.
         if (programName == 0) {
             const GLuint pipelineName =
                 impl_->state->currentProgramPipeline();
@@ -126,7 +129,7 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     vertexStage != nullptr && fragmentStage != nullptr &&
                     !vertexStage->vertexMSL.empty() &&
                     !fragmentStage->fragmentMSL.empty() &&
-                    [&]() {
+                    ([&]() {
                         const auto outputs = collectMslUserLocationSlotsByName(
                             vertexStage->vertexMSL, "main0_out");
                         const auto inputs = collectMslUserLocationSlotsByName(
@@ -137,7 +140,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                             }
                         }
                         return true;
-                    }();
+                    }() ||
+                     pipelineFragmentInputsComposable(*vertexStage, *fragmentStage));
                 if (fragmentInputsWritten) {
                     program = vertexStage;
                 }
@@ -220,6 +224,15 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
     // attribute takes nothing from the client arrays: the draw is the
     // program's own, and the fixed-function encoder, which draws the arrays
     // without the program, does not take it.
+    // GL 4.6 section 11.1.3.11: while the bound program pipeline object
+    // cannot be executed, a command that transfers vertices generates
+    // INVALID_OPERATION and draws nothing, the fixed-function draw of the
+    // client arrays included.
+    if (impl_->state->currentProgram() == 0 &&
+        impl_->state->currentProgramPipeline() != 0 &&
+        !impl_->validateCurrentProgramPipelineForDraw()) {
+        return false;
+    }
     const bool currentProgramReadsNoVertexAttribute = [&]() {
         if (transformFeedbackActiveForLegacyDraw) {
             return false;
