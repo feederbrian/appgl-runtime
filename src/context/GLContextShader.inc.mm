@@ -458,6 +458,22 @@ bool GLContext::setUniformScalarVector(GLint location, UniformElementType elemen
     }
     slot->doubles.clear();
     slot->df64TransportWords.clear();
+    // GL_ARB_bindless_texture issue 12: a sampler or image uniform holds
+    // the value most recently loaded through either Uniform1i{v} or
+    // UniformHandleui64{v}ARB. Once one of its elements held a handle the
+    // uniform keeps every element as 64 bits; a texture image unit or image
+    // unit loaded here is that element's value too.
+    if (element == UniformElementType::Int && !slot->uint64s.empty() &&
+        (appglUniformTypeIsSampler(ref.type) || isImageUniformType(ref.type))) {
+        if (slot->uint64s.size() < fullCount) {
+            slot->uint64s.resize(fullCount, 0u);
+        }
+        const GLint* units = static_cast<const GLint*>(values);
+        for (std::size_t i = 0; i < writeCount; ++i) {
+            slot->uint64s[writeOffset + i] =
+                static_cast<GLuint64>(static_cast<GLuint>(units[i]));
+        }
+    }
     if (samplerUnitChanged) {
         ++object->samplerUniformValueGen;
     }
@@ -1019,6 +1035,22 @@ bool GLContext::setUniformScalarVectorForProgram(GLuint program, GLint location,
     }
     slot->doubles.clear();
     slot->df64TransportWords.clear();
+    // GL_ARB_bindless_texture issue 12: a sampler or image uniform holds
+    // the value most recently loaded through either Uniform1i{v} or
+    // UniformHandleui64{v}ARB. Once one of its elements held a handle the
+    // uniform keeps every element as 64 bits; a texture image unit or image
+    // unit loaded here is that element's value too.
+    if (element == UniformElementType::Int && !slot->uint64s.empty() &&
+        (appglUniformTypeIsSampler(ref.type) || isImageUniformType(ref.type))) {
+        if (slot->uint64s.size() < fullCount) {
+            slot->uint64s.resize(fullCount, 0u);
+        }
+        const GLint* units = static_cast<const GLint*>(values);
+        for (std::size_t i = 0; i < writeCount; ++i) {
+            slot->uint64s[writeOffset + i] =
+                static_cast<GLuint64>(static_cast<GLuint>(units[i]));
+        }
+    }
     if (samplerUnitChanged) {
         ++object->samplerUniformValueGen;
     }

@@ -270,6 +270,11 @@ struct LayoutQualifiers {
     // load/store uniform. Stored as internal-format GLenum. 0 =
     // unspecified. Cross-stage link consistency compares this.
     GLenum imageFormat = 0;
+    // GL_ARB_bindless_texture section 4.4.6 as it edits GLSL: 1 for
+    // `bindless_sampler` (resp. `bindless_image`), 2 for `bound_sampler`
+    // (resp. `bound_image`), 0 when the qualifier names neither.
+    std::uint8_t bindlessSampler = 0;
+    std::uint8_t bindlessImage = 0;
 };
 
 // Map a GLSL image format keyword (`rgba32f`, `rgba16f`, `rgba8`,
@@ -601,6 +606,15 @@ LayoutQualifiers extractLayoutQualifiers(std::vector<std::string>& tokens,
             GLenum fmt = imageFormatEnumForKeyword(tokens[i]);
             if (fmt != 0) {
                 result.imageFormat = fmt;
+            }
+            if (tokens[i] == "bindless_sampler") {
+                result.bindlessSampler = 1;
+            } else if (tokens[i] == "bound_sampler") {
+                result.bindlessSampler = 2;
+            } else if (tokens[i] == "bindless_image") {
+                result.bindlessImage = 1;
+            } else if (tokens[i] == "bound_image") {
+                result.bindlessImage = 2;
             }
         }
         ++i;
@@ -1996,6 +2010,12 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
         }
         return false;
     };
+    // GL_ARB_bindless_texture section 4.4.6 as it edits GLSL: `layout
+    // (bindless_sampler) uniform;` (and the three other identifiers) at
+    // global scope sets the default of the sampler (resp. image) uniforms
+    // declared after it; 0 while none was declared.
+    std::uint8_t bindlessSamplerDefault = 0;
+    std::uint8_t bindlessImageDefault = 0;
     auto processStatement = [&](std::string raw) {
         std::vector<std::string> tokens = tokenize(raw);
         if (tokens.empty()) {
@@ -2095,6 +2115,8 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
             if (q.stream   >= 0)     acc.stream   = q.stream;
             if (q.component >= 0)    acc.component = q.component;
             if (q.imageFormat != 0)  acc.imageFormat = q.imageFormat;
+            if (q.bindlessSampler != 0) acc.bindlessSampler = q.bindlessSampler;
+            if (q.bindlessImage != 0) acc.bindlessImage = q.bindlessImage;
         };
         LayoutQualifiers layoutQ;
         // Parse all LEADING layout blocks (before any in/out/uniform).
@@ -2218,6 +2240,16 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
         // Drop any interpolation/precision qualifiers that come AFTER
         // the storage+layout block (e.g. `in layout(...) smooth vec4 x`).
         dropAuxQualifiers();
+        if (keyword == "uniform" && tokens.empty()) {
+            // `layout(...) uniform;`: a default, no declaration.
+            if (layoutQ.bindlessSampler != 0) {
+                bindlessSamplerDefault = layoutQ.bindlessSampler;
+            }
+            if (layoutQ.bindlessImage != 0) {
+                bindlessImageDefault = layoutQ.bindlessImage;
+            }
+            return;
+        }
         GLShaderDeclaration decl;
         if (!parseDeclTail(tokens, decl)) {
             // `uniform S name [N] = <aggregate>;` -- a struct uniform is not
@@ -2268,6 +2300,25 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
         decl.explicitOffset   = layoutQ.offset;
         decl.explicitComponent = layoutQ.component;
         decl.imageFormat      = layoutQ.imageFormat;
+        // GL_ARB_bindless_texture section 4.4.6: a sampler (resp. image)
+        // uniform is bindless when it, or the default in force at it, says
+        // bindless_sampler (resp. bindless_image); otherwise it is bound.
+        std::uint8_t statementBindlessLayout = 0;
+        if (keyword == "uniform") {
+            const char* typeKeyword = glslTypeKeyword(decl.type);
+            const std::string typeName = typeKeyword != nullptr ? typeKeyword : "";
+            auto startsWith = [&](const char* prefix) {
+                return typeName.rfind(prefix, 0) == 0;
+            };
+            if (startsWith("sampler") || startsWith("isampler") || startsWith("usampler")) {
+                statementBindlessLayout =
+                    layoutQ.bindlessSampler != 0 ? layoutQ.bindlessSampler : bindlessSamplerDefault;
+            } else if (startsWith("image") || startsWith("iimage") || startsWith("uimage")) {
+                statementBindlessLayout =
+                    layoutQ.bindlessImage != 0 ? layoutQ.bindlessImage : bindlessImageDefault;
+            }
+        }
+        decl.bindlessLayout = statementBindlessLayout;
         decl.invariant        = sawInvariant;
         decl.centroid         = sawCentroid;
         decl.sample           = sawSample;
@@ -2360,6 +2411,7 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
             extra.centroid  = sawCentroid;
             extra.sample    = sawSample;
             extra.stream    = layoutQ.stream >= 0 ? layoutQ.stream : 0;
+            extra.bindlessLayout = statementBindlessLayout;
             ++pos;
             // Handle bracket embedded in name token (e.g. "arr[4]").
             auto bracket = extra.name.find('[');

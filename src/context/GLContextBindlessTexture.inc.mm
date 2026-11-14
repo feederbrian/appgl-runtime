@@ -250,9 +250,27 @@ GLboolean GLContext::isImageHandleResident(GLuint64 handle) {
 // and so is every sampler and image uniform of a shader that does not enable
 // the extension: the commands are INVALID_OPERATION on it, as on a uniform of
 // any other type. The location, count and program checks are the ones every
-// Uniform* command makes. The front end does not yet carry the qualifier to
-// the program (it refuses the extension's directive), so every uniform a
-// program has is bound.
+// Uniform* command makes. The value is not checked (issue 13): an element
+// keeps the 64 bits it was given, and GetUniform* returns the value most
+// recently loaded through either command, converted to the type asked for
+// (issue 12).
+namespace {
+
+// The uniform whose locations hold `location`, or null.
+const GLProgramUniformInfo* bindlessUniformAtLocation(const GLProgramObject& program, GLint location) {
+    for (const auto& u : program.uniforms) {
+        if (!isPublicProgramUniform(u) || u.location < 0) {
+            continue;
+        }
+        if (location >= u.location && location < u.location + std::max<GLint>(u.arraySize, 1)) {
+            return &u;
+        }
+    }
+    return nullptr;
+}
+
+}  // namespace
+
 bool GLContext::uniformHandle(GLuint program, bool programGiven, GLint location, GLsizei count, const GLuint64* values) {
     if (!extensions::bindlessTextureRequested()) {
         return false;
@@ -294,10 +312,42 @@ bool GLContext::uniformHandle(GLuint program, bool programGiven, GLint location,
     if (ref.inactiveExplicitNoop) {
         return true;
     }
-    // A missing location, a uniform of another type, and a bound sampler or
-    // image uniform.
-    pushError(GL_INVALID_OPERATION);
-    return false;
+    // A missing location, a uniform of another type, a bound sampler or
+    // image uniform, and more values than the uniform has elements from the
+    // location on.
+    const GLProgramUniformInfo* info = bindlessUniformAtLocation(*object, location);
+    if (ref.slot == nullptr || info == nullptr || !info->bindlessHandleAllowed ||
+        !(appglUniformTypeIsSampler(ref.type) || isImageUniformType(ref.type)) ||
+        !uniformWriteCountFits(ref, count)) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    GLProgramUniformValue& slot = *ref.slot;
+    const std::size_t elements = static_cast<std::size_t>(std::max<GLint>(ref.arraySize, 1));
+    if (slot.uint64s.size() < elements) {
+        // The elements loaded through Uniform1i{v} so far keep their units.
+        const std::size_t had = slot.uint64s.size();
+        slot.uint64s.resize(elements, 0u);
+        for (std::size_t i = had; i < elements && i < slot.ints.size(); ++i) {
+            slot.uint64s[i] = static_cast<GLuint64>(static_cast<GLuint>(slot.ints[i]));
+        }
+    }
+    if (slot.ints.size() < elements) {
+        slot.ints.resize(elements, 0);
+    }
+    const std::size_t first = static_cast<std::size_t>(ref.elementIndex);
+    for (GLsizei i = 0; i < count; ++i) {
+        const std::size_t at = first + static_cast<std::size_t>(i);
+        if (at >= elements) {
+            break;
+        }
+        slot.uint64s[at] = values[i];
+        // GetUniformiv reads the 32-bit view: the low word.
+        slot.ints[at] = static_cast<GLint>(static_cast<GLuint>(values[i] & 0xFFFFFFFFull));
+    }
+    ++object->samplerUniformValueGen;
+    object->markUniformsDirty();
+    return true;
 }
 
 // VertexAttribL1ui64{v}ARB (section 2.7 as the extension edits it, and the

@@ -51238,6 +51238,9 @@ void appendDeclarationsAsUniforms(
             if (decl.declaredInEsProfile) {
                 existing->declaredInEsProfile = true;
             }
+            if (decl.bindlessLayout == 1) {
+                existing->bindlessHandleAllowed = true;
+            }
             // GS max-combined texture-unit path: the same sampler uniform
             // array can be declared with independently computed sizes across
             // stages. The linked program must cover queries through the
@@ -51269,6 +51272,7 @@ void appendDeclarationsAsUniforms(
         info.explicitBinding = decl.explicitBinding;
         info.explicitOffset = decl.explicitOffset;
         info.declaredInEsProfile = decl.declaredInEsProfile;
+        info.bindlessHandleAllowed = decl.bindlessLayout == 1;
         info.defaultFloats = decl.defaultFloats;
         info.defaultInts = decl.defaultInts;
         info.defaultUints = decl.defaultUints;
@@ -55907,6 +55911,10 @@ static void computeStageUniformLayout(
                                         std::size_t sourceElementOffset) {
             entry.location = u.location;
             entry.sourceElementOffset = sourceElementOffset;
+            // The lowering of GL_ARB_bindless_texture makes a sampler or
+            // image uniform of the default block a uvec2 member.
+            entry.handleValue = member.type == GL_UNSIGNED_INT_VEC2 &&
+                (appglUniformTypeIsSampler(u.type) || isImageUniformType(u.type));
             if (entry.arrayCount > 0) {
                 entry.glElementBytes =
                     uniformComponentCountForPacking(u.type) *
@@ -56555,6 +56563,36 @@ static void buildStageUniformBuffer(
         auto it = uniformValues.find(entry.location);
         if (it == uniformValues.end()) continue;
         const auto& val = it->second;
+
+        // GL_ARB_bindless_texture: each element of a sampler or image member
+        // is the 64-bit value last loaded (section 2.14.6 and issue 12): the
+        // handle a UniformHandleui64{v}ARB loaded, or the texture image unit
+        // or image unit a Uniform1i{v} (or the link) gave it, as 8 bytes with
+        // the low word first.
+        if (entry.handleValue) {
+            const std::size_t elements =
+                entry.arrayCount > 0 ? static_cast<std::size_t>(entry.arrayCount) : 1u;
+            const std::size_t stride =
+                entry.arrayCount > 0 && entry.arrayStride >= sizeof(std::uint64_t)
+                    ? entry.arrayStride : sizeof(std::uint64_t);
+            for (std::size_t k = 0; k < elements; ++k) {
+                const std::size_t source = entry.sourceElementOffset + k;
+                std::uint64_t value = 0;
+                if (source < val.uint64s.size()) {
+                    value = val.uint64s[source];
+                } else if (source < val.ints.size()) {
+                    value = static_cast<std::uint64_t>(static_cast<std::uint32_t>(val.ints[source]));
+                } else {
+                    break;
+                }
+                const std::size_t at = entry.memberOffset + k * stride;
+                if (at + sizeof(value) > outBuffer.size()) {
+                    break;
+                }
+                std::memcpy(outBuffer.data() + at, &value, sizeof(value));
+            }
+            continue;
+        }
 
         // Determine which data vector to use based on what's populated.
         const void* srcData = nullptr;

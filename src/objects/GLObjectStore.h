@@ -908,6 +908,11 @@ struct GLShaderDeclaration {
     // unit updates, while desktop core image uniforms keep the GL 4.x
     // unit-setting behavior exercised by the core CTS image tests.
     bool declaredInEsProfile = false;
+    // GL_ARB_bindless_texture section 4.4.6: on a sampler or image uniform,
+    // 1 when it is declared bindless_sampler or bindless_image (by its own
+    // layout or the unit's default), 2 when bound_sampler or bound_image,
+    // 0 when neither applies (the uniform is bound).
+    std::uint8_t bindlessLayout = 0;
     // Qualifiers the link compares between a producer output and the
     // consumer input of the same name: `invariant` (also set by a later
     // `invariant name;` re-declaration) and the auxiliary storage
@@ -1057,6 +1062,10 @@ struct GLProgramUniformInfo {
     GLint explicitOffset = -1;
     // Propagated from GLShaderDeclaration::declaredInEsProfile.
     bool declaredInEsProfile = false;
+    // GL_ARB_bindless_texture section 2.14.4: a sampler or image uniform
+    // declared bindless_sampler or bindless_image takes a handle through
+    // UniformHandleui64{v}ARB; every other one is bound and refuses it.
+    bool bindlessHandleAllowed = false;
     // Phase 8X Group 4d follow-up¹⁵ — parallel to GLShaderDeclaration.
     // linkProgram (appendDeclarationsAsUniforms) forwards these from the
     // shader-stage declarations into the program-level uniform table so
@@ -2359,6 +2368,11 @@ struct GLProgramObject {
         // First GL-packed element to copy when a reflected member names an
         // outer slice of a multidimensional uniform array, e.g. u0[1].
         std::size_t sourceElementOffset = 0;
+        // GL_ARB_bindless_texture: a sampler or image uniform of a unit that
+        // enables the extension is a uvec2 member holding its 64-bit value
+        // (a handle, or a texture image unit or image unit), the low word in
+        // x; each element is written as 8 bytes.
+        bool handleValue = false;
     };
     std::vector<UniformLayoutEntry> vertexUniformLayout;
     std::vector<UniformLayoutEntry> fragmentUniformLayout;
