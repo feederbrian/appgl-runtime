@@ -6833,8 +6833,8 @@ static bool rewriteFragmentMSLForColorOutputABI(
 //   [28..28] rasterizer discard
 //   [27..25] log2 of the sample count
 //   [24..24] per-sample fragment function
-//   [23..23] fragment function body once per fragment (a framebuffer
-//            without attachments: rewriteFragmentMSLForOncePerFragment)
+//   [23..23] the fragment function's side effects once per rasterized
+//            fragment (rewriteFragmentMSLForSideEffectsOnce)
 //   [22..0]  FNV-1a hash of the remaining state (vertex layouts, extra
 //            colour formats, draw buffer blend states, ...), folded
 //
@@ -6888,10 +6888,12 @@ static std::uint64_t computePipelineCacheKeyPrefix(
     // per-pixel-FS pipeline built from the same MSL source. Bit 24
     // is free (below the 25..27 sample-count field).
     key |= (forcePerSampleFS ? 1ULL : 0ULL) << 24;
-    // Bit 23: the variant of the fragment function whose body runs once
-    // per fragment (rewriteFragmentMSLForOncePerFragment), drawn to a
-    // framebuffer without attachments. The plain function drawn to a real
-    // attachment of the same format and sample count keeps the bit clear.
+    // Bit 23: the variant of the fragment function whose side effects
+    // happen once per fragment Metal rasterizes
+    // (rewriteFragmentMSLForSideEffectsOnce), for a draw with buffer, atomic
+    // counter or image bindings at more than one sample without sample
+    // shading. The same function drawn without those bindings, or by a
+    // route that never takes the variant, keeps the bit clear.
     key |= (oncePerFragmentFS ? 1ULL : 0ULL) << 23;
 
     const std::uint64_t eqRGB = static_cast<std::uint64_t>(
@@ -7008,7 +7010,7 @@ static std::uint64_t computePipelineCacheKeyPrefix(
             mix(static_cast<std::uint32_t>(keyBlend.dstAlpha));
         }
     }
-    // The hash takes bits 0..22. Bits 23..27 hold the once-per-fragment
+    // The hash takes bits 0..22. Bits 23..27 hold the side-effects-once
     // flag, the per-sample flag and the sample count set above: a hash ORed
     // over them absorbs each field wherever its own bit is already set, and
     // one pipeline then serves two variants of a function, or draws at
@@ -7636,30 +7638,91 @@ static bool fragmentMslRunsPerSample(const std::string& fsMsl)
            fsMsl.find(", sample_no_perspective") != std::string::npos;
 }
 
-// GL 4.6 section 15.2 lets an implementation run additional fragment shader
-// invocations only as long as the results of rendering otherwise remain
-// unchanged. On a multisample target Metal runs a fragment function with
-// side effects once per covered sample, so without sample shading every
-// write and atomic of its body happens once per sample. This rewrite runs
-// the body in one invocation of each fragment, the one of the lowest covered
-// sample: the [[sample_mask]] input holds the coverage of the whole fragment
-// in each of its invocations, so that invocation is the one whose
-// [[sample_id]] equals the mask's count of trailing zeros. The function
-// keeps or gains both inputs. The other invocations return at once with the
-// outputs value-initialized, except a sample mask output: it takes the
-// fixed-function sample mask the function writes (all bits when the shader
-// writes its own), so the other samples keep their coverage. A
-// discard_fragment() in the body returns at once: GL ends the invocation
-// there, and Metal ran the statements after it in all but one invocation
-// of a discarded multisample fragment. For a target that keeps no sample's
-// colour, depth or stencil (a framebuffer without attachments). A function
-// that already runs per sample, and a text whose anchors are not found, is
-// returned unchanged.
-static std::string rewriteFragmentMSLForOncePerFragment(const std::string& fsMsl)
+// True when `name` occurs in `text` as a whole identifier that is not a member
+// (not preceded by '.', "->" or "::").
+static bool appglMslMentionsName(const std::string& text, const std::string& name)
 {
-    if (fragmentMslRunsPerSample(fsMsl)) return fsMsl;
+    if (name.empty()) return false;
+    for (std::size_t at = text.find(name); at != std::string::npos;
+         at = text.find(name, at + 1)) {
+        const std::size_t end = at + name.size();
+        if (at > 0 && appglMslIdentifierChar(text[at - 1])) continue;
+        if (end < text.size() && appglMslIdentifierChar(text[end])) continue;
+        std::size_t before = at;
+        while (before > 0 && (text[before - 1] == ' ' || text[before - 1] == '\t')) --before;
+        if (before > 0 && text[before - 1] == '.') continue;
+        if (before > 1 && text[before - 1] == '>' && text[before - 2] == '-') continue;
+        if (before > 1 && text[before - 1] == ':' && text[before - 2] == ':') continue;
+        return true;
+    }
+    return false;
+}
+
+// The position of the '=' of a statement's assignment at bracket depth 0 (the
+// compound forms included; '==', '!=', '<=' and '>=' are comparisons), npos
+// when the statement assigns nothing; `opBegin` receives where the operator
+// starts.
+static std::size_t appglMslTopLevelAssignment(const std::string& code, std::size_t* opBegin)
+{
+    int depth = 0;
+    for (std::size_t i = 0; i < code.size(); ++i) {
+        const char c = code[i];
+        if (c == '(' || c == '[' || c == '{') { ++depth; continue; }
+        if (c == ')' || c == ']' || c == '}') { --depth; continue; }
+        if (depth != 0 || c != '=') continue;
+        if (i + 1 < code.size() && code[i + 1] == '=') { ++i; continue; }
+        const char p = i > 0 ? code[i - 1] : '\0';
+        if (p == '=' || p == '!') continue;
+        std::size_t begin = i;
+        if (p == '<' || p == '>') {
+            if (i > 1 && code[i - 2] == p) begin = i - 2;   // '<<=', '>>='
+            else continue;                                  // '<=', '>='
+        } else if (p == '+' || p == '-' || p == '*' || p == '/' || p == '%' ||
+                   p == '&' || p == '|' || p == '^') {
+            begin = i - 1;
+        }
+        if (opBegin != nullptr) *opBegin = begin;
+        return i;
+    }
+    return std::string::npos;
+}
+
+// GL 4.6 section 7.13.1: on a framebuffer with a multisample buffer a fragment
+// runs its shader between one and N times, N its covered samples, and exactly
+// N times when the shader asks for per-sample shading. Metal runs a fragment
+// function that writes a buffer or an image once per covered sample on a
+// multisample target, so each store, image write and atomic operation of the
+// body happened once per sample. This rewrite makes them happen in one
+// invocation of each fragment Metal rasterizes, the one of its lowest covered
+// sample: each invocation of such a fragment reads the fragment's coverage in
+// its [[sample_mask]] input, so that invocation's [[sample_id]] equals the
+// mask's count of trailing zeros. Metal draws a primitive that extends past
+// the viewport as more than one piece; a pixel two pieces share holds one
+// fragment of each piece, and each reads its own piece's samples in that
+// input, so there the side effects happen once per piece, which section 7.13.1
+// still allows. Every invocation runs the whole body, so the colour, depth and
+// sample mask outputs, discards, derivatives and occlusion counts stay those
+// of the plain function. A discard clears the flag, so the statements after it
+// make no update (GLSL 4.60 section 6.4). The text is returned unchanged, with
+// the reason in `form`, for a function that already runs per sample, and for
+// one whose other invocations would compute from values they never received:
+// an atomic's returned value, a compare-exchange's result or a value read back
+// from a buffer or an image the function writes, used outside the guarded
+// statements. Also unchanged: a buffer, an image or a discard reached through
+// another function, raster order groups, argument buffers and every statement
+// form not named here.
+static std::string rewriteFragmentMSLForSideEffectsOnce(const std::string& fsMsl,
+                                                        std::string* form)
+{
+    auto decline = [&](const char* why) -> std::string {
+        if (form != nullptr) form->assign(why);
+        return fsMsl;
+    };
+    if (fragmentMslRunsPerSample(fsMsl)) return decline("per-sample");
+    if (fsMsl.find("raster_order_group") != std::string::npos) return decline("raster-order-group");
+    if (fsMsl.find("spvDescriptorSet") != std::string::npos) return decline("argument-buffer");
     const std::size_t openParen = fsMsl.find("main0(");
-    if (openParen == std::string::npos) return fsMsl;
+    if (openParen == std::string::npos) return decline("anchor");
     std::size_t depth = 1;
     std::size_t closeParen = openParen + 6;
     while (closeParen < fsMsl.size() && depth > 0) {
@@ -7668,17 +7731,15 @@ static std::string rewriteFragmentMSLForOncePerFragment(const std::string& fsMsl
         else if (c == ')') { --depth; if (depth == 0) break; }
         ++closeParen;
     }
-    if (depth != 0 || closeParen >= fsMsl.size()) return fsMsl;
+    if (depth != 0 || closeParen >= fsMsl.size()) return decline("anchor");
     std::size_t bodyOpen = closeParen + 1;
     while (bodyOpen < fsMsl.size() &&
            std::isspace(static_cast<unsigned char>(fsMsl[bodyOpen]))) {
         ++bodyOpen;
     }
-    if (bodyOpen >= fsMsl.size() || fsMsl[bodyOpen] != '{') return fsMsl;
+    if (bodyOpen >= fsMsl.size() || fsMsl[bodyOpen] != '{') return decline("anchor");
     const std::size_t bodyClose = appglFindMatchingBrace(fsMsl, bodyOpen);
-    if (bodyClose == std::string::npos) return fsMsl;
-
-    // The return type: the word between the fragment keyword and main0.
+    if (bodyClose == std::string::npos) return decline("anchor");
     std::size_t typeEnd = openParen;
     while (typeEnd > 0 && std::isspace(static_cast<unsigned char>(fsMsl[typeEnd - 1]))) --typeEnd;
     std::size_t typeBegin = typeEnd;
@@ -7690,110 +7751,475 @@ static std::string rewriteFragmentMSLForOncePerFragment(const std::string& fsMsl
         fsMsl.compare(keywordEnd - kKeywordLength, kKeywordLength, "fragment") != 0 ||
         (keywordEnd > kKeywordLength &&
          appglMslIdentifierChar(fsMsl[keywordEnd - kKeywordLength - 1]))) {
-        return fsMsl;
+        return decline("anchor");
     }
-    const std::string returnType = fsMsl.substr(typeBegin, typeEnd - typeBegin);
-
-    // The identifier declared just before the first attribute that starts
-    // with `prefix` in [begin, end), or empty.
-    auto nameBefore = [&fsMsl](const char* prefix, std::size_t begin,
-                               std::size_t end) -> std::string {
-        const std::size_t attr = fsMsl.find(prefix, begin);
-        if (attr == std::string::npos || attr >= end) return std::string();
-        std::size_t nameEnd = attr;
-        while (nameEnd > begin && std::isspace(static_cast<unsigned char>(fsMsl[nameEnd - 1]))) --nameEnd;
-        std::size_t nameBegin = nameEnd;
-        while (nameBegin > begin && appglMslIdentifierChar(fsMsl[nameBegin - 1])) --nameBegin;
-        return fsMsl.substr(nameBegin, nameEnd - nameBegin);
+    auto trim = [](const std::string& s) {
+        const std::size_t b = s.find_first_not_of(" \t\r");
+        if (b == std::string::npos) return std::string();
+        const std::size_t e = s.find_last_not_of(" \t\r");
+        return s.substr(b, e - b + 1);
+    };
+    auto codeOf = [](const std::string& line) {
+        const std::size_t comment = line.find("//");
+        return comment == std::string::npos ? line : line.substr(0, comment);
     };
 
-    std::string maskName = nameBefore("[[sample_mask", openParen, closeParen);
-    std::string parameters;
-    if (maskName.empty()) {
-        maskName = "_ap_once_mask";
-        parameters = "uint _ap_once_mask [[sample_mask]], ";
-    }
-    parameters += "uint _ap_once_sample [[sample_id]]";
-    const bool hasParameters =
-        fsMsl.find_first_not_of(" \t\n\r", openParen + 6) < closeParen;
-
-    std::string otherSamples;
-    if (returnType == "void") {
-        otherSamples = "        return;\n";
-    } else {
-        // The sample mask member of the returned structure, if any.
-        std::string maskMember;
-        const std::string structHead = "struct " + returnType;
-        std::size_t structPos = fsMsl.find(structHead);
-        while (structPos != std::string::npos &&
-               structPos + structHead.size() < fsMsl.size() &&
-               appglMslIdentifierChar(fsMsl[structPos + structHead.size()])) {
-            structPos = fsMsl.find(structHead, structPos + 1);
+    // A writable "device" other than an atomic's pointer cast (a reference or
+    // a pointer to device memory), or a texture with write access, in `text`.
+    auto writableResourceIn = [](const std::string& text) {
+        for (std::size_t at = text.find("device"); at != std::string::npos;
+             at = text.find("device", at + 1)) {
+            if (at > 0 && appglMslIdentifierChar(text[at - 1])) continue;
+            if (at + 6 < text.size() && appglMslIdentifierChar(text[at + 6])) continue;
+            std::size_t before = at;
+            while (before > 0 && text[before - 1] == ' ') --before;
+            if (before >= 5 && text.compare(before - 5, 5, "const") == 0) continue;
+            std::size_t after = at + 6;
+            while (after < text.size() && text[after] == ' ') ++after;
+            if (text.compare(after, 7, "atomic_") == 0) {
+                std::size_t cast = before;
+                if (cast >= 8 && text.compare(cast - 8, 8, "volatile") == 0) {
+                    cast -= 8;
+                    while (cast > 0 && text[cast - 1] == ' ') --cast;
+                }
+                if (cast > 0 && text[cast - 1] == '(') continue;
+            }
+            return true;
         }
-        if (structPos != std::string::npos && structPos < openParen) {
-            const std::size_t open = fsMsl.find('{', structPos);
-            const std::size_t close = appglFindMatchingBrace(fsMsl, open);
-            if (close != std::string::npos && close < openParen) {
-                maskMember = nameBefore("[[sample_mask", open, close);
+        return text.find("access::write") != std::string::npos ||
+               text.find("access::read_write") != std::string::npos;
+    };
+    // The text before main0 holds the structures and the helper functions the
+    // cross-compiler emitted. A structure's members and methods name no
+    // resource of this draw; of the helpers, the array copies into device
+    // memory are the only ones whose writes the body names (as a statement).
+    {
+        const std::string head = fsMsl.substr(0, keywordEnd - kKeywordLength);
+        if (head.find("discard_fragment") != std::string::npos) return decline("discard-in-function");
+        int structLevel = 0;
+        bool structPending = false;
+        std::size_t lineStart = 0;
+        while (lineStart < head.size()) {
+            std::size_t lineEnd = head.find('\n', lineStart);
+            if (lineEnd == std::string::npos) lineEnd = head.size();
+            const std::string code = codeOf(head.substr(lineStart, lineEnd - lineStart));
+            const std::string t = trim(code);
+            lineStart = lineEnd + 1;
+            if (structLevel == 0 && (t.compare(0, 7, "struct ") == 0 ||
+                                     t.find(" struct ") != std::string::npos) &&
+                t.find(';') == std::string::npos) {
+                structPending = true;
+            }
+            if (structLevel > 0 || structPending) {
+                for (char c : code) {
+                    if (c == '{') { ++structLevel; structPending = false; }
+                    else if (c == '}') --structLevel;
+                }
+                continue;
+            }
+            if (t.find("spvArrayCopy") == std::string::npos && writableResourceIn(code)) {
+                return decline("resource-in-function");
             }
         }
-        otherSamples = "        " + returnType + " _ap_once_out = {};\n";
-        if (!maskMember.empty()) {
-            const std::size_t fixedMask =
-                fsMsl.find("appgl_SampleMask [[buffer(", openParen);
-            const bool fixedFunctionMask =
-                maskMember == "appgl_SampleMask" &&
-                fixedMask != std::string::npos && fixedMask < closeParen;
-            otherSamples += "        _ap_once_out." + maskMember + " = " +
-                            (fixedFunctionMask ? std::string("appgl_SampleMask")
-                                               : std::string("0xFFFFFFFFu")) +
-                            ";\n";
-        }
-        otherSamples += "        return _ap_once_out;\n";
-    }
-
-    // The body, each discard_fragment() of it followed by a return. The
-    // translator's discard marks the invocation in the same statement
-    // (`gl_HelperInvocation = true, discard_fragment();`); a block cannot
-    // stand in a comma expression, so that statement becomes the block
-    // whole. Any other comma form keeps the plain function.
-    static constexpr const char* kDiscard = "discard_fragment();";
-    static constexpr const char* kMark = "gl_HelperInvocation = true, ";
-    const std::size_t discardLength = std::strlen(kDiscard);
-    const std::size_t markLength = std::strlen(kMark);
-    const std::string returnText =
-        returnType == "void" ? "return; }" : "return {}; }";
-    const std::string discardAndReturn =
-        "{ discard_fragment(); " + returnText;
-    const std::string markedDiscardAndReturn =
-        "{ gl_HelperInvocation = true; discard_fragment(); " + returnText;
-    std::string body = fsMsl.substr(bodyOpen + 1, bodyClose - bodyOpen - 1);
-    for (std::size_t at = body.find(kDiscard); at != std::string::npos;) {
-        if (at >= markLength &&
-            body.compare(at - markLength, markLength, kMark) == 0) {
-            body.replace(at - markLength, markLength + discardLength,
-                         markedDiscardAndReturn);
-            at = body.find(kDiscard,
-                           at - markLength + markedDiscardAndReturn.size());
-        } else if (at >= 2 && body.compare(at - 2, 2, ", ") == 0) {
-            return fsMsl;
-        } else {
-            body.replace(at, discardLength, discardAndReturn);
-            at = body.find(kDiscard, at + discardAndReturn.size());
+        const std::string tail = fsMsl.substr(bodyClose + 1);
+        if (tail.find("discard_fragment") != std::string::npos || writableResourceIn(tail)) {
+            return decline("resource-in-function");
         }
     }
 
+    // main0's buffers in device memory and its textures with write access.
+    std::vector<std::string> roots;
+    {
+        std::size_t start = openParen + 6;
+        int level = 0;
+        for (std::size_t i = start; i <= closeParen; ++i) {
+            const char c = i < closeParen ? fsMsl[i] : ',';
+            if (c == '(' || c == '<' || c == '[') ++level;
+            else if (c == ')' || c == '>' || c == ']') --level;
+            if (c != ',' || level != 0) continue;
+            const std::string param = fsMsl.substr(start, i - start);
+            start = i + 1;
+            const bool buffer = param.find("[[buffer(") != std::string::npos;
+            const bool texture = param.find("[[texture(") != std::string::npos;
+            const bool writable =
+                (buffer && writableResourceIn(param)) ||
+                (texture && (param.find("access::write") != std::string::npos ||
+                             param.find("access::read_write") != std::string::npos));
+            if (!writable) continue;
+            const std::size_t attr = param.find("[[");
+            std::size_t nameEnd = attr;
+            while (nameEnd > 0 && std::isspace(static_cast<unsigned char>(param[nameEnd - 1]))) --nameEnd;
+            std::size_t nameBegin = nameEnd;
+            while (nameBegin > 0 && appglMslIdentifierChar(param[nameBegin - 1])) --nameBegin;
+            if (nameBegin == nameEnd) return decline("parameter");
+            if (buffer && param.find_first_of("&*") > nameBegin) return decline("parameter");
+            roots.push_back(param.substr(nameBegin, nameEnd - nameBegin));
+        }
+    }
+    if (roots.empty()) return decline("none");
+    auto rootAtStart = [&roots](const std::string& code) -> std::string {
+        const std::size_t b = code.find_first_not_of(" \t");
+        if (b == std::string::npos) return std::string();
+        std::size_t e = b;
+        while (e < code.size() && appglMslIdentifierChar(code[e])) ++e;
+        const std::string word = code.substr(b, e - b);
+        for (const std::string& r : roots) {
+            if (r == word) return r;
+        }
+        return std::string();
+    };
+    // The resource an atomic operation or an image write in `code` acts on, or
+    // empty: `<op>_explicit((... atomic_T*)&<root>...` (an atomic on a local
+    // has no root) and `<root>[...].<op>(` for the texture forms. `unknown`
+    // is set for an atomic on device memory or an image method whose object
+    // is not one of main0's resources.
+    auto atomicRoot = [&roots](const std::string& code, bool* isLoad, bool* isExchange,
+                               bool* unknown) -> std::string {
+        *isLoad = false;
+        *isExchange = false;
+        auto rootNamed = [&roots](const std::string& word) -> std::string {
+            for (const std::string& r : roots) {
+                if (r == word) return r;
+            }
+            return std::string();
+        };
+        static const char* kExplicit[] = {
+            "atomic_fetch_add_explicit(", "atomic_fetch_sub_explicit(", "atomic_fetch_and_explicit(",
+            "atomic_fetch_or_explicit(", "atomic_fetch_xor_explicit(", "atomic_fetch_min_explicit(",
+            "atomic_fetch_max_explicit(", "atomic_exchange_explicit(", "atomic_store_explicit(",
+            "atomic_compare_exchange_weak_explicit(", "atomic_load_explicit("};
+        for (const char* op : kExplicit) {
+            const std::size_t at = code.find(op);
+            if (at == std::string::npos) continue;
+            const std::size_t amp = code.find('&', at);
+            if (amp == std::string::npos) { *unknown = true; return std::string(); }
+            std::size_t b = amp + 1;
+            while (b < code.size() && (code[b] == ' ' || code[b] == '(')) ++b;
+            std::size_t e = b;
+            while (e < code.size() && appglMslIdentifierChar(code[e])) ++e;
+            const std::string r = rootNamed(code.substr(b, e - b));
+            if (r.empty()) {
+                if (code.substr(at, amp - at).find("device") != std::string::npos) *unknown = true;
+                return std::string();
+            }
+            *isLoad = std::strcmp(op, "atomic_load_explicit(") == 0;
+            *isExchange = std::strcmp(op, "atomic_compare_exchange_weak_explicit(") == 0;
+            return r;
+        }
+        static const char* kMethod[] = {
+            ".atomic_fetch_add(", ".atomic_fetch_sub(", ".atomic_fetch_and(", ".atomic_fetch_or(",
+            ".atomic_fetch_xor(", ".atomic_fetch_min(", ".atomic_fetch_max(", ".atomic_exchange(",
+            ".atomic_store(", ".atomic_compare_exchange_weak(", ".atomic_load(", ".write("};
+        for (const char* op : kMethod) {
+            const std::size_t at = code.find(op);
+            if (at == std::string::npos) continue;
+            std::size_t e = at;
+            if (e > 0 && code[e - 1] == ']') {
+                int level = 0;
+                while (e > 0) {
+                    --e;
+                    if (code[e] == ']') ++level;
+                    else if (code[e] == '[' && --level == 0) break;
+                }
+            }
+            std::size_t b = e;
+            while (b > 0 && appglMslIdentifierChar(code[b - 1])) --b;
+            const std::string r = rootNamed(code.substr(b, e - b));
+            if (r.empty()) { *unknown = true; return std::string(); }
+            *isLoad = std::strcmp(op, ".atomic_load(") == 0;
+            *isExchange = std::strcmp(op, ".atomic_compare_exchange_weak(") == 0;
+            return r;
+        }
+        return std::string();
+    };
+    // `T name = init;` with a type of one word (template arguments allowed).
+    auto declaration = [&](const std::string& code, std::string* name, std::string* type) {
+        std::size_t opBegin = 0;
+        const std::size_t eq = appglMslTopLevelAssignment(code, &opBegin);
+        if (eq == std::string::npos || opBegin != eq) return false;
+        const std::string lhs = trim(code.substr(0, eq));
+        const std::size_t space = lhs.find_last_of(" \t");
+        if (space == std::string::npos) return false;
+        const std::string n = lhs.substr(space + 1);
+        std::string t = trim(lhs.substr(0, space));
+        if (n.empty() || !(std::isalpha(static_cast<unsigned char>(n[0])) || n[0] == '_')) return false;
+        for (char c : n) if (!appglMslIdentifierChar(c)) return false;
+        if (t.compare(0, 6, "const ") == 0) t = trim(t.substr(6));
+        if (t.empty() || !(std::isalpha(static_cast<unsigned char>(t[0])) || t[0] == '_')) return false;
+        int level = 0;
+        for (char c : t) {
+            if (c == '<') ++level;
+            else if (c == '>') --level;
+            else if (level == 0 && !appglMslIdentifierChar(c) && c != ':') return false;
+        }
+        if (level != 0) return false;
+        *name = n;
+        *type = t;
+        return true;
+    };
+    // `T name;`: a declaration that gives no value
+    auto bareDeclaration = [&](const std::string& t) {
+        if (t.size() < 4 || t.back() != ';' || t.find_first_of("=(") != std::string::npos) return false;
+        const std::string inner = trim(t.substr(0, t.size() - 1));
+        const std::size_t space = inner.find_last_of(' ');
+        if (space == std::string::npos) return false;
+        for (std::size_t k = space + 1; k < inner.size(); ++k) {
+            if (!appglMslIdentifierChar(inner[k])) return false;
+        }
+        return true;
+    };
+
+    // The body, line by line (the cross-compiler writes one statement a line
+    // and each brace on a line of its own).
+    enum class Kind { Plain, Guarded, Declared, CompareExchange, Derived };
+    std::vector<std::string> lines;
+    {
+        const std::string body = fsMsl.substr(bodyOpen + 1, bodyClose - bodyOpen - 1);
+        std::size_t s = 0;
+        while (true) {
+            const std::size_t e = body.find('\n', s);
+            if (e == std::string::npos) { lines.push_back(body.substr(s)); break; }
+            lines.push_back(body.substr(s, e - s));
+            s = e + 1;
+        }
+    }
+    std::vector<Kind> kinds(lines.size(), Kind::Plain);
+    std::vector<char> exchangeOpens(lines.size(), 0), exchangeCloses(lines.size(), 0);
+    std::vector<std::string> results;   // names that carry a side effect's value
+    std::vector<std::string> written;   // the resources the body writes
+    auto addWritten = [&written](const std::string& r) {
+        for (const std::string& w : written) {
+            if (w == r) return;
+        }
+        written.push_back(r);
+    };
+    std::size_t sideEffects = 0;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        const std::string code = codeOf(lines[i]);
+        const std::string t = trim(code);
+        if (t.empty() || t == "{" || t == "}" || t == "else" || t == "do") continue;
+        if (writableResourceIn(code)) return decline("resource-in-body");
+        bool isLoad = false, isExchange = false, unknown = false;
+        const std::string root = atomicRoot(code, &isLoad, &isExchange, &unknown);
+        if (unknown) return decline("statement-form");
+        if (t.compare(0, 9, "} while (") == 0) {
+            if (root.empty() || isLoad) continue;
+            if (!isExchange) return decline("statement-form");
+            // the do-block whose loop condition is the compare-exchange
+            int level = 0;
+            std::size_t open = std::string::npos;
+            for (std::size_t k = i; k-- > 0;) {
+                const std::string tk = trim(codeOf(lines[k]));
+                if (tk == "}" || tk.compare(0, 9, "} while (") == 0) {
+                    ++level;
+                } else if (tk == "{") {
+                    if (level == 0) { open = k; break; }
+                    --level;
+                }
+            }
+            if (open == std::string::npos || open == 0 || trim(codeOf(lines[open - 1])) != "do") {
+                return decline("statement-form");
+            }
+            const std::size_t amp = code.find(", &", code.find("compare_exchange"));
+            if (amp == std::string::npos) return decline("statement-form");
+            std::size_t e = amp + 3;
+            while (e < code.size() && appglMslIdentifierChar(code[e])) ++e;
+            if (e == amp + 3) return decline("statement-form");
+            results.push_back(code.substr(amp + 3, e - amp - 3));
+            for (std::size_t k = open - 1; k <= i; ++k) {
+                if (kinds[k] != Kind::Plain) return decline("statement-form");
+                kinds[k] = Kind::CompareExchange;
+            }
+            exchangeOpens[open - 1] = 1;
+            exchangeCloses[i] = 1;
+            addWritten(root);
+            ++sideEffects;
+            continue;
+        }
+        if (t.compare(0, 3, "if ") == 0 || t.compare(0, 3, "if(") == 0 ||
+            t.compare(0, 4, "for ") == 0 || t.compare(0, 4, "for(") == 0 ||
+            t.compare(0, 6, "while ") == 0 || t.compare(0, 6, "while(") == 0 ||
+            t.compare(0, 7, "switch ") == 0 || t.compare(0, 7, "switch(") == 0 ||
+            t.compare(0, 5, "case ") == 0 || t.compare(0, 8, "default:") == 0 ||
+            t.compare(0, 6, "return") == 0 || t == "break;" || t == "continue;") {
+            if (!root.empty() && !isLoad) return decline("statement-form");
+            continue;
+        }
+        std::string name, type;
+        const bool isDeclaration = declaration(code, &name, &type);
+        if (!root.empty() && !isLoad) {
+            if (isExchange) return decline("statement-form");
+            if (isDeclaration) {
+                kinds[i] = Kind::Declared;
+                results.push_back(name);
+            } else {
+                kinds[i] = Kind::Guarded;
+            }
+            addWritten(root);
+            ++sideEffects;
+            continue;
+        }
+        const std::string storeRoot = rootAtStart(code);
+        std::size_t opBegin = 0;
+        const std::size_t eq = appglMslTopLevelAssignment(code, &opBegin);
+        if (!storeRoot.empty() &&
+            (eq != std::string::npos || t.find("++") != std::string::npos ||
+             t.find("--") != std::string::npos)) {
+            kinds[i] = Kind::Guarded;
+            addWritten(storeRoot);
+            ++sideEffects;
+            continue;
+        }
+        if (t.compare(0, 12, "spvArrayCopy") == 0) {
+            const std::size_t open = t.find('(');
+            const std::string target =
+                open == std::string::npos ? std::string() : rootAtStart(t.substr(open + 1));
+            if (!target.empty()) {
+                kinds[i] = Kind::Guarded;
+                addWritten(target);
+                ++sideEffects;
+                continue;
+            }
+        }
+        if (eq != std::string::npos) {
+            const std::string lhs = code.substr(0, opBegin);
+            for (const std::string& r : roots) {
+                if (appglMslMentionsName(lhs, r)) return decline("statement-form");
+            }
+        } else if (!isDeclaration) {
+            // an expression statement that names a resource (a call that may
+            // write through it) is a form this rewrite does not know
+            for (const std::string& r : roots) {
+                if (appglMslMentionsName(code, r)) return decline("statement-form");
+            }
+        }
+    }
+    if (sideEffects == 0) return decline("none");
+
+    // Values the other invocations do not have: a side effect's result, a read
+    // of a written resource, and every declaration made from either.
+    std::vector<std::string> tainted = results;
+    auto mentionsTainted = [&](const std::string& code) {
+        for (const std::string& n : tainted) {
+            if (appglMslMentionsName(code, n)) return true;
+        }
+        for (const std::string& r : written) {
+            if (appglMslMentionsName(code, r)) return true;
+        }
+        return false;
+    };
+    for (bool grown = true; grown;) {
+        grown = false;
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            if (kinds[i] != Kind::Plain) continue;
+            const std::string code = codeOf(lines[i]);
+            std::string name, type;
+            if (!declaration(code, &name, &type)) continue;
+            std::size_t opBegin = 0;
+            const std::size_t eq = appglMslTopLevelAssignment(code, &opBegin);
+            if (mentionsTainted(code.substr(eq + 1))) {
+                kinds[i] = Kind::Derived;
+                tainted.push_back(name);
+                grown = true;
+            }
+        }
+    }
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        if (kinds[i] != Kind::Plain) continue;
+        const std::string code = codeOf(lines[i]);
+        const std::string t = trim(code);
+        if (t.empty() || bareDeclaration(t)) continue;
+        std::size_t opBegin = 0;
+        const std::size_t eq = appglMslTopLevelAssignment(code, &opBegin);
+        if (eq != std::string::npos && opBegin == eq) {
+            // `name = value;` for a name that carries a result (the
+            // cross-compiler's `= {}` for a helper invocation): a value given
+            // to it, not a use, when the value is clean.
+            const std::string lhs = trim(code.substr(0, eq));
+            bool resultName = false;
+            for (const std::string& n : results) resultName = resultName || lhs == n;
+            if (resultName && !mentionsTainted(code.substr(eq + 1))) continue;
+        }
+        if (mentionsTainted(code)) return decline("result-dependent");
+    }
+
+    // The rewrite. With early fragment tests a sample that fails the depth or
+    // stencil test before the function runs has no invocation, so the lead is
+    // the lowest sample of the coverage after those tests (a fragment whose
+    // every sample fails runs no invocation, as GL 4.6 section 7.13.1 says).
+    const bool earlyTests = fsMsl.rfind("early_fragment_tests", openParen) != std::string::npos;
+    std::string maskName;
+    {
+        const std::size_t attr = fsMsl.find("[[sample_mask", openParen);
+        if (attr != std::string::npos && attr < closeParen) {
+            const std::size_t attrEnd = fsMsl.find("]]", attr);
+            if (earlyTests &&
+                fsMsl.substr(attr, attrEnd - attr).find("post_depth_coverage") == std::string::npos) {
+                return decline("early-tests-mask");
+            }
+            std::size_t nameEnd = attr;
+            while (nameEnd > openParen && std::isspace(static_cast<unsigned char>(fsMsl[nameEnd - 1]))) --nameEnd;
+            std::size_t nameBegin = nameEnd;
+            while (nameBegin > openParen && appglMslIdentifierChar(fsMsl[nameBegin - 1])) --nameBegin;
+            maskName = fsMsl.substr(nameBegin, nameEnd - nameBegin);
+        }
+    }
+    std::string parameters;
+    if (maskName.empty()) {
+        maskName = "_ap_se_mask";
+        parameters = earlyTests ? "uint _ap_se_mask [[sample_mask, post_depth_coverage]], "
+                                : "uint _ap_se_mask [[sample_mask]], ";
+    }
+    parameters += "uint _ap_se_sample [[sample_id]]";
+    const bool hasParameters =
+        fsMsl.find_first_not_of(" \t\n\r", openParen + 6) < closeParen;
+    std::size_t guarded = 0;
+    std::string body;
+    for (std::size_t i = 0; i < lines.size(); ++i) {
+        std::string line = lines[i];
+        const std::size_t indentEnd = line.find_first_not_of(" \t");
+        const std::string indent = indentEnd == std::string::npos ? line : line.substr(0, indentEnd);
+        if (kinds[i] == Kind::Guarded) {
+            line = indent + "if (_ap_se_lead) { " + trim(codeOf(line)) + " }";
+            ++guarded;
+        } else if (kinds[i] == Kind::Declared) {
+            const std::string code = codeOf(line);
+            std::string name, type;
+            declaration(code, &name, &type);
+            std::size_t opBegin = 0;
+            const std::size_t eq = appglMslTopLevelAssignment(code, &opBegin);
+            std::string init = trim(code.substr(eq + 1));
+            if (init.empty() || init.back() != ';') return decline("statement-form");
+            init.pop_back();
+            line = code.substr(0, eq + 1) + " _ap_se_lead ? (" + trim(init) + ") : " + type + "{};";
+            ++guarded;
+        }
+        if (exchangeOpens[i]) body += indent + "if (_ap_se_lead)\n" + indent + "{\n";
+        for (std::size_t at = line.find("discard_fragment()"); at != std::string::npos;
+             at = line.find("discard_fragment()", at + 40)) {
+            line.replace(at, 18, "(_ap_se_lead = false, discard_fragment())");
+        }
+        body += line;
+        if (exchangeCloses[i]) {
+            // the opening line's indentation
+            std::size_t k = i;
+            while (k > 0 && !exchangeOpens[k]) --k;
+            const std::size_t openIndentEnd = lines[k].find_first_not_of(" \t");
+            body += "\n" + (openIndentEnd == std::string::npos ? std::string() : lines[k].substr(0, openIndentEnd)) + "}";
+            ++guarded;
+        }
+        if (i + 1 < lines.size()) body += "\n";
+    }
     std::string out;
-    out.reserve(fsMsl.size() + parameters.size() + otherSamples.size() + 64);
+    out.reserve(fsMsl.size() + parameters.size() + guarded * 32 + 96);
     out.append(fsMsl, 0, closeParen);
     if (hasParameters) out.append(", ");
     out.append(parameters);
     out.append(fsMsl, closeParen, bodyOpen + 1 - closeParen);
-    out.append("\n    if (_ap_once_sample != ctz(" + maskName + "))\n    {\n");
-    out.append(otherSamples);
-    out.append("    }");
+    out.append("\n    bool _ap_se_lead = _ap_se_sample == ctz(" + maskName + ");");
     out.append(body);
     out.append(fsMsl, bodyClose, std::string::npos);
+    if (form != nullptr) form->assign("predicated:" + std::to_string(guarded));
     return out;
 }
 
@@ -11463,19 +11889,22 @@ struct MetalFrameGraph::Impl {
         const bool forcePerSampleFS =
             info.sampleShadingEnabled && info.minSampleShading > 0.0f &&
             attachmentSampleCount > 1;
-        // GL 4.6 section 15.2: extra fragment shader invocations only while
-        // the results of rendering stay unchanged. Metal runs a fragment
-        // function with side effects once per covered sample, so a draw
-        // with buffer, atomic counter or image bindings into the stand-in
-        // target of a framebuffer without attachments, which keeps no
-        // sample's colour, depth or stencil, has the body of its function
-        // run once per fragment instead (the rewrite in the build below).
-        // Not with sample shading, nor for a function that runs per sample
-        // by its own inputs. The key carries the variant (bit 23).
+        // GL 4.6 section 7.13.1: on a framebuffer with a multisample buffer
+        // a fragment runs its shader between one and N times, N its covered
+        // samples, and exactly N times only with per-sample shading. Metal
+        // runs a fragment function with side effects once per covered
+        // sample, so a draw with buffer, atomic counter or image bindings at
+        // more than one sample has the stores, image writes and atomics of
+        // its function made by one invocation of each fragment Metal
+        // rasterizes instead (the rewrite in the build below), on real
+        // attachments and on the stand-in target of a framebuffer without
+        // attachments alike. Not with sample shading, nor for a function
+        // that runs per sample by its own inputs. The key carries the
+        // variant (bit 23).
         ParallelEncodeBoundaryReason oncePerFragmentSideEffect =
             ParallelEncodeBoundaryReason::SerialPathOnly;
         const bool oncePerFragmentFS =
-            isAttachmentlessFBODraw && attachmentSampleCount > 1 &&
+            attachmentSampleCount > 1 &&
             !forcePerSampleFS && hasFragmentStage &&
             !info.rasterizerDiscard &&
             translatedDrawHasParallelUnsafeSideEffect(
@@ -11975,9 +12404,10 @@ struct MetalFrameGraph::Impl {
                 }
                 // Last, so it guards the function every rewrite above made.
                 if (oncePerFragmentFS) {
+                    std::string sideEffectsForm;
                     std::string oncePerFragmentMSL =
-                        rewriteFragmentMSLForOncePerFragment(
-                            *fragmentSourceForRewrite);
+                        rewriteFragmentMSLForSideEffectsOnce(
+                            *fragmentSourceForRewrite, &sideEffectsForm);
                     const bool oncePerFragmentRewritten =
                         oncePerFragmentMSL != *fragmentSourceForRewrite;
                     if (oncePerFragmentRewritten) {
@@ -11987,11 +12417,13 @@ struct MetalFrameGraph::Impl {
                     if (tracePsoBuildsEnabled()) {
                         std::fprintf(stderr,
                             "[APPGL_FS_ONCE] program=%u key=0x%llx "
-                            "samples=%lu rewritten=%d\n",
+                            "samples=%lu rewritten=%d form=%s target=%s\n",
                             static_cast<unsigned>(info.program),
                             static_cast<unsigned long long>(pipelineCacheKey),
                             static_cast<unsigned long>(attachmentSampleCount),
-                            oncePerFragmentRewritten ? 1 : 0);
+                            oncePerFragmentRewritten ? 1 : 0,
+                            sideEffectsForm.c_str(),
+                            isAttachmentlessFBODraw ? "none" : "attachments");
                         std::fflush(stderr);
                     }
                 }
