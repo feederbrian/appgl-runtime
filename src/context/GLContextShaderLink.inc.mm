@@ -2678,6 +2678,30 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         failedRelinkGuard(
             attemptUsesArbGeometryShader4LinkView ? programObject : nullptr,
             failedRelinkDeleter);
+    // GL 4.6 core section 7.3: a program whose link failed has not been
+    // linked successfully, and UseProgram, UseProgramStages and the
+    // commands that need such a program refuse it. The link marks the
+    // program as owning an executable before steps that can still
+    // refuse it, and not every refusal after the mark takes it back: a
+    // return that did not record a successful link takes it back here.
+    // A failed re-link of a program that uses the ARB_geometry_shader4
+    // link view keeps its previous executable; that is the guard above,
+    // which runs after this one.
+    const bool keepsArbGeometryShader4Executable =
+        attemptUsesArbGeometryShader4LinkView && hadPriorExecutable;
+    auto clearRefusedLinkMark = [&](GLProgramObject* object) {
+        if (!object->lastLinkSucceeded && !keepsArbGeometryShader4Executable) {
+            static const bool traceLinkRefusal =
+                std::getenv("APPGL_TRACE_LINK_REFUSAL") != nullptr;
+            if (traceLinkRefusal && object->linked) {
+                std::fprintf(stderr,
+                    "[APPGL_LINK_REFUSAL] program=%u mark taken back\n", program);
+            }
+            object->linked = false;
+        }
+    };
+    std::unique_ptr<GLProgramObject, decltype(clearRefusedLinkMark)>
+        refusedLinkGuard(programObject, clearRefusedLinkMark);
 
     programObject->uniforms.clear();
     programObject->attributes.clear();
