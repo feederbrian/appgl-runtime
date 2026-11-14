@@ -6888,7 +6888,7 @@ void GLContext::beginImmediate(GLenum mode) {
     // (GL 4.6 compatibility profile, section 10.7.3): they are latched per
     // vertex from the first vertex on.
     impl_->immediate.captureGenericAttribSnapshots =
-        impl_->programReadsImmediateSnapshotInput(impl_->state->currentProgram());
+        impl_->programReadsImmediateSnapshotInput(impl_->immediateDrawProgramName());
     impl_->immediate.genericAttribSnapshots.clear();
     impl_->immediate.normalSnapshots.clear();
     impl_->immediate.edgeFlags.clear();
@@ -6901,7 +6901,7 @@ void GLContext::beginImmediate(GLenum mode) {
     // stay in the material state, for the draws after End. Fixed-function
     // lighting keeps its material per vertex.
     {
-        const GLuint programName = impl_->state->currentProgram();
+        const GLuint programName = impl_->immediateDrawProgramName();
         const GLProgramObject* program = programName != 0
             ? impl_->objects->programs().get(programName)
             : nullptr;
@@ -7510,7 +7510,10 @@ void GLContext::endImmediate() {
     impl_->ensureDefaultDrawableForViewportExtent();
     impl_->encodePendingWork();
 
-    const GLuint immediateProgramName = impl_->state->currentProgram();
+    // A current program, or the vertex program of a bound program pipeline
+    // (GL 4.6 compatibility section 7.3): its vertex stage processes the
+    // vertices.
+    const GLuint immediateProgramName = impl_->immediateDrawProgramName();
     GLProgramObject* immediateProgram = immediateProgramName != 0
         ? impl_->objects->programs().get(immediateProgramName)
         : nullptr;
@@ -7567,7 +7570,10 @@ void GLContext::endImmediate() {
                 0,
                 vertexSnapshots,
                 vertexSnapshots != nullptr ? sizeof(LogicalVertexSnapshot) : 0,
-                vertexSnapshots != nullptr ? captured.size() : 0)) {
+                vertexSnapshots != nullptr ? captured.size() : 0,
+                nullptr,
+                false,
+                /*takeBoundPipeline=*/true)) {
             return;
         }
     }
@@ -10327,7 +10333,9 @@ void GLContext::endImmediate() {
                 ? sizeof(ImmediateGenericAttribSnapshot)
                 : 0,
             drawGenericAttribs != nullptr ? drawCount : 0,
-            &drawMvp);
+            &drawMvp,
+            false,
+            /*takeBoundPipeline=*/true);
     impl_->immediateTranslatedDrawHoldsNoPolygons = false;
     if (drawnAsTranslatedProgram) {
         return;

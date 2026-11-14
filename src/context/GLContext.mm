@@ -39940,7 +39940,11 @@ fragment float4 appgl_bptc_readback_fs(
                                               std::size_t genericAttribSnapshotStride = 0,
                                               std::size_t genericAttribSnapshotCount = 0,
                                               const Matrix4* modelViewProjectionOverride = nullptr,
-                                              bool feedEnabledGenericArrays = false);
+                                              bool feedEnabledGenericArrays = false,
+                                              bool takeBoundPipeline = false);
+    // takeBoundPipeline: with no current program, a bound program pipeline
+    // object's programs draw (Begin and End); without it the draw needs a
+    // current program.
     // feedEnabledGenericArrays: the enabled generic arrays the program reads
     // are copied beside the fixed-function record, stepped per vertex or per
     // instance by their divisors; without it they are not consulted.
@@ -40103,6 +40107,13 @@ fragment float4 appgl_bptc_readback_fs(
     // pipeline's draw composed the pipeline's stages on its object.
     void restoreSplicedProgramStages(GLProgramObject& program);
     GLProgramObject* resolveDrawProgram(GLuint& programName);
+    // GL 4.6 compatibility section 7.3: the program whose vertex stage
+    // processes the vertices of Begin and End: the current program; else,
+    // with a program pipeline object bound whose vertex program is
+    // translated, that vertex program, on which the draw composes the
+    // pipeline's stages (resolveDrawProgram); else none (fixed-function
+    // vertex processing).
+    GLuint immediateDrawProgramName() const;
 
     bool validateCurrentProgramPipelineForDraw() const;
 
@@ -58054,6 +58065,25 @@ bool GLContext::Impl::validateCurrentProgramPipelineForDraw() const {
     return true;
 }
 
+GLuint GLContext::Impl::immediateDrawProgramName() const {
+    const GLuint current = state->currentProgram();
+    if (current != 0) {
+        return current;
+    }
+    const GLuint pipelineName = state->currentProgramPipeline();
+    if (pipelineName == 0) {
+        return 0;
+    }
+    const GLProgramPipelineObject* ppo = objects->programPipelines().get(pipelineName);
+    if (ppo == nullptr || ppo->vertexProgram == 0) {
+        return 0;
+    }
+    const GLProgramObject* vertexProgram = objects->programs().get(ppo->vertexProgram);
+    return (vertexProgram != nullptr && vertexProgram->hasTranslatedPipeline)
+        ? ppo->vertexProgram
+        : 0;
+}
+
 GLProgramObject* GLContext::Impl::resolveDrawProgram(GLuint& programName) {
     // Fast path: a current program is bound (glUseProgram), use it
     // directly. GL 4.6 §7.3 says current program shadows any pipeline.
@@ -60940,7 +60970,8 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
     std::size_t genericAttribSnapshotStride,
     std::size_t genericAttribSnapshotCount,
     const Matrix4* modelViewProjectionOverride,
-    bool feedEnabledGenericArrays)
+    bool feedEnabledGenericArrays,
+    bool takeBoundPipeline)
 {
     const bool hasSecondaryColorData =
         secondaryColorOffset != std::numeric_limits<std::size_t>::max() &&
@@ -60976,11 +61007,18 @@ bool GLContext::Impl::encodeImmediateTranslatedProgramDraw(
         return false;
     }
 
-    const GLuint programName = state->currentProgram();
-    if (programName == 0) {
-        return false;
+    GLuint programName = state->currentProgram();
+    GLProgramObject* program = nullptr;
+    if (programName != 0) {
+        program = objects->programs().get(programName);
+    } else if (takeBoundPipeline) {
+        // GL 4.6 compatibility section 7.3: with no current program the
+        // programs a bound program pipeline object holds are current for
+        // their stages for every rendering command, Begin and End
+        // included; the pipeline's stages are composed on its vertex
+        // program as for the drawing commands.
+        program = resolveDrawProgram(programName);
     }
-    GLProgramObject* program = objects->programs().get(programName);
     if (program == nullptr ||
         !program->hasExecutable() ||
         !program->hasTranslatedPipeline ||
