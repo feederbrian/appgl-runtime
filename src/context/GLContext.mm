@@ -10482,6 +10482,7 @@ struct GLContext::Impl {
         for (auto& binding : imageBindings) {
             binding.invalidateMetalView();
         }
+        releaseInvalidImageUnitStandIns();
         if (objects == nullptr) {
             return;
         }
@@ -25586,12 +25587,47 @@ struct GLContext::Impl {
                         if (trace) std::fprintf(stderr, " SKIP=metalTexture_null tex=%u\n", ib.texture);
                         continue;
                     }
-                    // An invalid unit (GL 4.6 section 8.26) is bound as one
-                    // with no texture.
+                    // An invalid unit (GL 4.6 section 8.26) binds no texture of
+                    // the context: its slot takes a stand-in of zero texels
+                    // (invalidImageUnitStandIn), and the draw neither reads
+                    // nor writes the unit's texture.
                     if (!imageBindingAccessValid(ib, texObj)) {
+                        const std::uint32_t standInSlot =
+                            img.metalBinding + static_cast<std::uint32_t>(arrayElement);
+                        const bool standInWritable =
+                            ib.access != GL_READ_ONLY && !img.storageImageNonWritable;
+                        const bool standInAtomicBuffer =
+                            img.metalAtomicBufferBinding != 0xFFFFFFFFu &&
+                            (stageMSL.find(img.name + "_atomic") != std::string::npos ||
+                             stageMSL.find("_appgl_" + img.name + "_atomic") !=
+                                 std::string::npos);
+                        InvalidImageUnitStandIn standIn;
+                        std::string standInText = "STANDIN=none";
+                        const bool standInBound =
+                            !img.multisampleStorageImage &&
+                            !extensions::sparse_texture::isMultisampleStorageImageTarget(
+                                img.storageImageTarget) &&
+                            invalidImageUnitStandIn(ib, texObj, stageMSL, standInSlot,
+                                                    standInWritable, standInAtomicBuffer,
+                                                    standIn, standInText);
                         if (trace) std::fprintf(stderr,
-                            " SKIP=invalid_access tex=%u level=%d fmt=0x%X\n",
-                            ib.texture, ib.level, ib.format);
+                            " SKIP=invalid_access tex=%u level=%d fmt=0x%X %s\n",
+                            ib.texture, ib.level, ib.format, standInText.c_str());
+                        if (standInBound) {
+                            TranslatedDrawInfo::TextureBinding standInBinding;
+                            standInBinding.textureName = 0;
+                            standInBinding.metalTexture = standIn.texture;
+                            standInBinding.metalSamplerState = nullptr;
+                            standInBinding.metalSlot = standInSlot;
+                            if (standIn.atomicBuffer != nullptr) {
+                                standInBinding.imageAtomicMetalBuffer = standIn.atomicBuffer;
+                                standInBinding.imageAtomicBufferOffset = 0;
+                                standInBinding.imageAtomicBufferSlot =
+                                    img.metalAtomicBufferBinding +
+                                    static_cast<std::uint32_t>(arrayElement);
+                            }
+                            outList.push_back(standInBinding);
+                        }
                         continue;
                     }
                     if (ib.access != GL_WRITE_ONLY) {
@@ -43878,13 +43914,564 @@ fragment float4 appgl_bptc_readback_fs(
     }
     // False when GL 4.6 core section 8.26 makes an access through the unit
     // invalid (its loads return zero, its stores and atomics change
-    // nothing): every path that binds image units then binds this one as a
-    // unit with no texture. Defined after the internal-format query tables,
-    // whose table of image unit formats it reads.
+    // nothing): the graphics and compute paths then bind a stand-in of zero
+    // texels in its place (invalidImageUnitStandIn), and the CPU interpreter
+    // gives its slot no texels. Defined after the internal-format query
+    // tables, whose table of image unit formats it reads.
     bool imageBindingAccessValid(const ImageBinding& ib,
                                  const GLTextureObject* texObj) const;
     static constexpr std::size_t kMaxImageUnits = 16;
     std::array<ImageBinding, kMaxImageUnits> imageBindings{};
+
+    // GL 4.6 core section 8.26: an invalid image load returns zero, an
+    // invalid image store has no effect, and an invalid image atomic updates
+    // no texture and returns zero; a unit whose texture is incomplete is
+    // treated as if nothing were bound (ARB_shader_image_load_store, issue
+    // 7). Metal leaves a texture function called on a texture argument with
+    // nothing bound undefined (MSL section 6.13.18), so the graphics and
+    // compute paths give a unit refused as invalid a stand-in in its slot: a
+    // texture of zero texels in the unit's format, of the type the stage
+    // declares for the image and of the size of the level the unit names.
+    // A load then reads zero, and the components the format lacks are filled
+    // in as (0, 0, 0, 1) as for every load (section 8.26); a store, or an
+    // atomic kept in a buffer (the stand-in's is zero too), lands in the
+    // stand-in and in no texture of the context. A stand-in the stage only
+    // reads is shared by shape. One the stage may write comes from a pool:
+    // it is taken again, written with zeros, only once the GPU has completed
+    // the command buffer it was last bound in, so that no later load reads
+    // what was written to it. An image the stage accesses with a Metal
+    // texture atomic keeps the empty slot: the translator runs such an
+    // atomic only on a texture that is there
+    // (appgl_native_image_atomic_guard), so each one returns zero and writes
+    // nothing, where on a stand-in an atomic returns what the atomics before
+    // it in the draw left in its texel (as one kept in a buffer, which has no
+    // such guard, does). A multisample image and a stage whose declaration
+    // of the image is not read here keep the empty slot too.
+    struct InvalidImageUnitStandIn {
+        void* texture = nullptr;       // retained id<MTLTexture>
+        void* atomicBuffer = nullptr;  // retained id<MTLBuffer>, or null
+        std::size_t bytes = 0;
+        std::string key;               // the shape (type, format, size)
+        std::uint64_t lastUse = 0;     // the command buffer last bound in
+    };
+    std::unordered_map<std::string, InvalidImageUnitStandIn>
+        sharedInvalidImageUnitStandIns;
+    std::vector<InvalidImageUnitStandIn> writableInvalidImageUnitStandIns;
+    std::size_t writableInvalidImageUnitStandInBytes = 0;
+    static constexpr std::size_t kWritableStandInBytes = 64u << 20;
+
+    void releaseInvalidImageUnitStandIns() {
+        for (auto& entry : sharedInvalidImageUnitStandIns) {
+            releaseRetainedMetalObject(entry.second.texture);
+            releaseRetainedMetalObject(entry.second.atomicBuffer);
+        }
+        sharedInvalidImageUnitStandIns.clear();
+        for (auto& standIn : writableInvalidImageUnitStandIns) {
+            releaseRetainedMetalObject(standIn.texture);
+            releaseRetainedMetalObject(standIn.atomicBuffer);
+        }
+        writableInvalidImageUnitStandIns.clear();
+        writableInvalidImageUnitStandInBytes = 0;
+    }
+
+    // Releases the pool's entries whose last command buffer the GPU has
+    // completed. A draw batch still waiting to be encoded holds handles it
+    // does not retain: while one is pending, the retains are handed to the
+    // frame graph, which drops them once the batches are encoded (the
+    // encoder retains what it binds), as a renamed buffer's are.
+    void retireCompletedWritableStandIns(std::uint64_t completedIndex) {
+        const bool pending =
+            frameGraph != nullptr && frameGraph->hasPendingDeferredDrawBatch();
+        auto retire = [&](void* handle) {
+            if (handle == nullptr) {
+                return;
+            }
+            if (pending) {
+                frameGraph->adoptDeferredBatchKeepalive(handle);
+            } else {
+                releaseRetainedMetalObject(handle);
+            }
+        };
+        std::vector<InvalidImageUnitStandIn> kept;
+        kept.reserve(writableInvalidImageUnitStandIns.size());
+        for (auto& entry : writableInvalidImageUnitStandIns) {
+            if (entry.lastUse <= completedIndex) {
+                retire(entry.texture);
+                retire(entry.atomicBuffer);
+                writableInvalidImageUnitStandInBytes -= entry.bytes;
+            } else {
+                kept.push_back(entry);
+            }
+        }
+        writableInvalidImageUnitStandIns.swap(kept);
+    }
+
+    // The Metal texture type, component class ('f' floating point or
+    // normalized, 'i' signed integer, 'u' unsigned integer) and name of the
+    // entry point's texture argument whose [[texture(n)]] range holds slot:
+    // a texture, or an element of an array<texture, count>. False when no
+    // such argument of a type a stand-in can take is found.
+    static bool imageSlotDeclaration(const std::string& msl,
+                                     std::uint32_t slot,
+                                     MTLTextureType& type,
+                                     char& componentClass,
+                                     std::string& name) {
+        static const std::string kAttribute = "[[texture(";
+        auto trim = [](std::string text) {
+            const auto notSpace = [](unsigned char c) {
+                return !std::isspace(c);
+            };
+            text.erase(text.begin(),
+                       std::find_if(text.begin(), text.end(), notSpace));
+            text.erase(std::find_if(text.rbegin(), text.rend(), notSpace).base(),
+                       text.end());
+            return text;
+        };
+        for (std::size_t at = msl.find(kAttribute); at != std::string::npos;
+             at = msl.find(kAttribute, at + kAttribute.size())) {
+            const std::size_t numberAt = at + kAttribute.size();
+            std::size_t numberEnd = numberAt;
+            while (numberEnd < msl.size() &&
+                   std::isdigit(static_cast<unsigned char>(msl[numberEnd]))) {
+                ++numberEnd;
+            }
+            if (numberEnd == numberAt) {
+                continue;
+            }
+            const unsigned long first =
+                std::strtoul(msl.substr(numberAt, numberEnd - numberAt).c_str(),
+                             nullptr, 10);
+            // The argument that carries the attribute starts after the comma
+            // or the parenthesis before it, outside template brackets.
+            std::size_t begin = at;
+            int angle = 0;
+            while (begin > 0) {
+                const char c = msl[begin - 1];
+                if (c == '>') {
+                    ++angle;
+                } else if (c == '<') {
+                    --angle;
+                } else if (angle == 0 && (c == ',' || c == '(')) {
+                    break;
+                }
+                --begin;
+            }
+            const std::string argument = trim(msl.substr(begin, at - begin));
+            const std::size_t typeEnd = argument.rfind('>');
+            if (typeEnd == std::string::npos) {
+                continue;
+            }
+            const std::string argumentName = trim(argument.substr(typeEnd + 1));
+            std::string element = trim(argument.substr(0, typeEnd + 1));
+            unsigned long count = 1;
+            if (element.rfind("array<", 0) == 0) {
+                // array<element, count>: the count follows the last comma
+                // outside the element's own brackets.
+                int depth = 0;
+                std::size_t comma = std::string::npos;
+                for (std::size_t i = 6; i + 1 < element.size(); ++i) {
+                    if (element[i] == '<') {
+                        ++depth;
+                    } else if (element[i] == '>') {
+                        --depth;
+                    } else if (element[i] == ',' && depth == 0) {
+                        comma = i;
+                    }
+                }
+                if (comma == std::string::npos) {
+                    continue;
+                }
+                count = std::strtoul(
+                    trim(element.substr(comma + 1,
+                                        element.size() - comma - 2)).c_str(),
+                    nullptr, 10);
+                element = trim(element.substr(6, comma - 6));
+            }
+            if (count == 0 || slot < first || slot >= first + count) {
+                continue;
+            }
+            const std::size_t open = element.find('<');
+            if (open == std::string::npos) {
+                return false;
+            }
+            const std::string base = trim(element.substr(0, open));
+            const std::size_t componentEnd = element.find_first_of(",>", open);
+            const std::string component =
+                trim(element.substr(open + 1, componentEnd - open - 1));
+            if (base == "texture1d") {
+                type = MTLTextureType1D;
+            } else if (base == "texture1d_array") {
+                type = MTLTextureType1DArray;
+            } else if (base == "texture2d") {
+                type = MTLTextureType2D;
+            } else if (base == "texture2d_array") {
+                type = MTLTextureType2DArray;
+            } else if (base == "texture3d") {
+                type = MTLTextureType3D;
+            } else if (base == "texturecube") {
+                type = MTLTextureTypeCube;
+            } else if (base == "texturecube_array") {
+                type = MTLTextureTypeCubeArray;
+            } else {
+                return false;
+            }
+            if (component == "float" || component == "half") {
+                componentClass = 'f';
+            } else if (component == "int" || component == "short" ||
+                       component == "char") {
+                componentClass = 'i';
+            } else if (component == "uint" || component == "ushort" ||
+                       component == "uchar") {
+                componentClass = 'u';
+            } else {
+                return false;
+            }
+            name = argumentName;
+            return !name.empty();
+        }
+        return false;
+    }
+
+    // True when the stage calls a Metal texture atomic function on the
+    // argument name (name.atomic_... or name[index].atomic_...), and when it
+    // calls one on an object this scan cannot name.
+    static bool mslCallsTextureAtomic(const std::string& msl,
+                                      const std::string& name) {
+        static const std::string kCall = ".atomic_";
+        for (std::size_t at = msl.find(kCall); at != std::string::npos;
+             at = msl.find(kCall, at + kCall.size())) {
+            std::size_t end = at;
+            if (end > 0 && msl[end - 1] == ']') {
+                // name[index]: the identifier ends before the matching '['.
+                int depth = 0;
+                std::size_t i = end;
+                for (; i > 0; --i) {
+                    const char c = msl[i - 1];
+                    if (c == ']') {
+                        ++depth;
+                    } else if (c == '[' && --depth == 0) {
+                        break;
+                    }
+                }
+                if (i == 0) {
+                    return true;
+                }
+                end = i - 1;
+            }
+            std::size_t begin = end;
+            while (begin > 0 &&
+                   (std::isalnum(static_cast<unsigned char>(msl[begin - 1])) ||
+                    msl[begin - 1] == '_')) {
+                --begin;
+            }
+            if (begin == end) {
+                return true;
+            }
+            if (msl.compare(begin, end - begin, name) == 0 &&
+                end - begin == name.size()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    // The component class of an image unit format of table 8.26.
+    static char imageUnitFormatClass(GLenum format) {
+        switch (format) {
+            case GL_RGBA32UI: case GL_RGBA16UI: case GL_RGB10_A2UI:
+            case GL_RGBA8UI: case GL_RG32UI: case GL_RG16UI: case GL_RG8UI:
+            case GL_R32UI: case GL_R16UI: case GL_R8UI:
+                return 'u';
+            case GL_RGBA32I: case GL_RGBA16I: case GL_RGBA8I: case GL_RG32I:
+            case GL_RG16I: case GL_RG8I: case GL_R32I: case GL_R16I:
+            case GL_R8I:
+                return 'i';
+            default:
+                return 'f';
+        }
+    }
+
+    // The stand-in for a unit refused as invalid (see above), bound by the
+    // caller at the image's texture slot (and its atomic buffer, when the
+    // stage keeps the image's atomics in a buffer, at the atomic slot).
+    // describe names what was bound, for APPGL_TRACE_IMG_BIND.
+    bool invalidImageUnitStandIn(const ImageBinding& ib,
+                                 const GLTextureObject* texObj,
+                                 const std::string& stageMSL,
+                                 std::uint32_t metalSlot,
+                                 bool stageMayWrite,
+                                 bool needsAtomicBuffer,
+                                 InvalidImageUnitStandIn& out,
+                                 std::string& describe) {
+        out = InvalidImageUnitStandIn{};
+        describe = "STANDIN=none";
+        MTLTextureType type = MTLTextureType2D;
+        char componentClass = 'f';
+        std::string argumentName;
+        if (device == nil ||
+            !imageSlotDeclaration(stageMSL, metalSlot, type, componentClass,
+                                  argumentName)) {
+            return false;
+        }
+        if (mslCallsTextureAtomic(stageMSL, argumentName)) {
+            describe = "STANDIN=none texture-atomic";
+            return false;
+        }
+        // The unit's format where the stage's image has its class (section
+        // 8.26 converts a load by the unit's format); a 32-bit format of
+        // the stage's class otherwise (a format mismatch: the values are
+        // undefined).
+        MTLPixelFormat pixelFormat = metalRenderbufferFormat(ib.format);
+        if (pixelFormat == MTLPixelFormatInvalid ||
+            imageUnitFormatClass(ib.format) != componentClass ||
+            nativeFormatInfo(pixelFormat).bytesPerPixel <= 0) {
+            pixelFormat = componentClass == 'u'
+                ? MTLPixelFormatR32Uint
+                : (componentClass == 'i' ? MTLPixelFormatR32Sint
+                                         : MTLPixelFormatR32Float);
+        }
+        const std::size_t texelBytes = static_cast<std::size_t>(
+            nativeFormatInfo(pixelFormat).bytesPerPixel);
+        // The size of the level the unit names (a cube map's face record,
+        // a buffer texture's texel count); 1 where it names none.
+        NSUInteger width = 1, height = 1, depth = 1, layers = 1;
+        if (texObj != nullptr) {
+            const GLenum target = texObj->target;
+            const GLTextureImageLevel* level = texObj->levelForQuery(
+                target == GL_TEXTURE_CUBE_MAP ? GL_TEXTURE_CUBE_MAP_POSITIVE_X
+                                              : target,
+                ib.level);
+            if (target == GL_TEXTURE_BUFFER) {
+                // A texel buffer kept in a two-dimensional texture is
+                // addressed in rows of texel_buffer_texture_width texels.
+                const NSUInteger texels = std::max<NSUInteger>(
+                    textureBufferLogicalTexelCount(*texObj), 1u);
+                width = std::min<NSUInteger>(texels, 8192u);
+                height = (texels + 8191u) / 8192u;
+            } else if (level != nullptr && level->defined) {
+                width = static_cast<NSUInteger>(
+                    std::max<GLsizei>(level->desc.width, 1));
+                switch (target) {
+                    case GL_TEXTURE_1D:
+                        break;
+                    case GL_TEXTURE_1D_ARRAY:
+                        layers = static_cast<NSUInteger>(
+                            std::max<GLsizei>(level->desc.height, 1));
+                        break;
+                    case GL_TEXTURE_3D:
+                        height = static_cast<NSUInteger>(
+                            std::max<GLsizei>(level->desc.height, 1));
+                        depth = static_cast<NSUInteger>(
+                            std::max<GLsizei>(level->desc.depth, 1));
+                        break;
+                    case GL_TEXTURE_2D_ARRAY:
+                    case GL_TEXTURE_CUBE_MAP_ARRAY:
+                        height = static_cast<NSUInteger>(
+                            std::max<GLsizei>(level->desc.height, 1));
+                        layers = static_cast<NSUInteger>(
+                            std::max<GLsizei>(level->desc.depth, 1));
+                        break;
+                    case GL_TEXTURE_CUBE_MAP:
+                        height = width;
+                        layers = 6;
+                        break;
+                    default:
+                        height = static_cast<NSUInteger>(
+                            std::max<GLsizei>(level->desc.height, 1));
+                        break;
+                }
+            }
+        }
+        if (ib.layered == GL_FALSE) {
+            layers = 1;
+            depth = 1;
+        }
+        MTLTextureDescriptor* descriptor = [[MTLTextureDescriptor alloc] init];
+        ScopedOwnedMetalObject descriptorRelease(descriptor);
+        descriptor.textureType = type;
+        descriptor.pixelFormat = pixelFormat;
+        descriptor.width = width;
+        descriptor.height = 1;
+        descriptor.depth = 1;
+        descriptor.arrayLength = 1;
+        NSUInteger slices = 1;
+        switch (type) {
+            case MTLTextureType1D:
+                break;
+            case MTLTextureType1DArray:
+                descriptor.arrayLength = std::max<NSUInteger>(layers, 1);
+                slices = descriptor.arrayLength;
+                break;
+            case MTLTextureType2D:
+                descriptor.height = height;
+                break;
+            case MTLTextureType2DArray:
+                descriptor.height = height;
+                descriptor.arrayLength = std::max<NSUInteger>(layers, 1);
+                slices = descriptor.arrayLength;
+                break;
+            case MTLTextureType3D:
+                descriptor.height = height;
+                descriptor.depth = std::max<NSUInteger>(depth, 1);
+                break;
+            case MTLTextureTypeCube:
+                descriptor.height = width;
+                slices = 6;
+                break;
+            case MTLTextureTypeCubeArray:
+                descriptor.height = width;
+                descriptor.arrayLength = std::max<NSUInteger>(layers / 6u, 1);
+                slices = 6u * descriptor.arrayLength;
+                break;
+            default:
+                return false;
+        }
+        descriptor.mipmapLevelCount = 1;
+        descriptor.storageMode = MTLStorageModeShared;
+        descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+        const NSUInteger rowBytes = descriptor.width * texelBytes;
+        const NSUInteger imageBytes = rowBytes * descriptor.height;
+        const std::size_t textureBytes = static_cast<std::size_t>(
+            imageBytes * descriptor.depth * slices);
+        const std::size_t atomicBytes = needsAtomicBuffer
+            ? static_cast<std::size_t>(descriptor.width * descriptor.height *
+                                       std::max<NSUInteger>(descriptor.depth,
+                                                            slices) * 4u)
+            : 0u;
+        char key[160];
+        std::snprintf(key, sizeof(key), "%lu/%lu/%lux%lux%lu/%lu/%d",
+                      static_cast<unsigned long>(type),
+                      static_cast<unsigned long>(pixelFormat),
+                      static_cast<unsigned long>(descriptor.width),
+                      static_cast<unsigned long>(descriptor.height),
+                      static_cast<unsigned long>(descriptor.depth),
+                      static_cast<unsigned long>(slices),
+                      needsAtomicBuffer ? 1 : 0);
+        // A stand-in the stage only reads is shared by shape. One the stage
+        // may write is taken from a pool of its shape: an entry whose last
+        // command buffer the GPU has completed is written with zeros again
+        // and taken, otherwise a new one is made, so that no load reads what
+        // an earlier draw or dispatch wrote to it. Past kWritableStandInBytes
+        // of the pool, the entries the GPU is done with are released first.
+        const std::uint64_t completedIndex = frameGraph != nullptr
+            ? frameGraph->completedCommandBufferWatermark()
+            : ~std::uint64_t{0};
+        const std::uint64_t openIndex = frameGraph != nullptr
+            ? frameGraph->openCommandBufferSubmitIndex()
+            : 0u;
+        // Every slice of the texture, and the atomic buffer, written with
+        // zeros (a new texture's contents are undefined).
+        auto writeZeros = [&](void* textureHandle, void* atomicHandle) {
+            id<MTLTexture> texture = metalTextureFromRaw(textureHandle);
+            std::vector<std::uint8_t> zeros(
+                static_cast<std::size_t>(imageBytes * descriptor.depth), 0u);
+            for (NSUInteger slice = 0; slice < slices; ++slice) {
+                switch (type) {
+                    case MTLTextureType1D:
+                        [texture replaceRegion:MTLRegionMake1D(0, descriptor.width)
+                                   mipmapLevel:0
+                                     withBytes:zeros.data()
+                                   bytesPerRow:0];
+                        break;
+                    case MTLTextureType1DArray:
+                        [texture replaceRegion:MTLRegionMake1D(0, descriptor.width)
+                                   mipmapLevel:0
+                                         slice:slice
+                                     withBytes:zeros.data()
+                                   bytesPerRow:0
+                                 bytesPerImage:0];
+                        break;
+                    case MTLTextureType3D:
+                        [texture replaceRegion:MTLRegionMake3D(0, 0, 0,
+                                                               descriptor.width,
+                                                               descriptor.height,
+                                                               descriptor.depth)
+                                   mipmapLevel:0
+                                         slice:0
+                                     withBytes:zeros.data()
+                                   bytesPerRow:rowBytes
+                                 bytesPerImage:imageBytes];
+                        break;
+                    default:
+                        [texture replaceRegion:MTLRegionMake2D(0, 0,
+                                                               descriptor.width,
+                                                               descriptor.height)
+                                   mipmapLevel:0
+                                         slice:slice
+                                     withBytes:zeros.data()
+                                   bytesPerRow:rowBytes
+                                 bytesPerImage:imageBytes];
+                        break;
+                }
+            }
+            if (atomicHandle != nullptr) {
+                id<MTLBuffer> buffer = metalBufferFromRaw(atomicHandle);
+                std::memset([buffer contents], 0, buffer.length);
+            }
+        };
+        char text[256];
+        std::snprintf(text, sizeof(text),
+                      "STANDIN=zero type=%lu pf=%lu size=%lux%lux%lu slices=%lu "
+                      "%s atomicBuffer=%d",
+                      static_cast<unsigned long>(type),
+                      static_cast<unsigned long>(pixelFormat),
+                      static_cast<unsigned long>(descriptor.width),
+                      static_cast<unsigned long>(descriptor.height),
+                      static_cast<unsigned long>(descriptor.depth),
+                      static_cast<unsigned long>(slices),
+                      stageMayWrite ? "pooled" : "shared",
+                      needsAtomicBuffer ? 1 : 0);
+        if (!stageMayWrite) {
+            const auto found = sharedInvalidImageUnitStandIns.find(key);
+            if (found != sharedInvalidImageUnitStandIns.end()) {
+                out = found->second;
+                describe = text;
+                return true;
+            }
+        } else {
+            for (auto& entry : writableInvalidImageUnitStandIns) {
+                if (entry.key == key && entry.lastUse <= completedIndex) {
+                    writeZeros(entry.texture, entry.atomicBuffer);
+                    entry.lastUse = openIndex;
+                    out = entry;
+                    describe = text;
+                    return true;
+                }
+            }
+            if (writableInvalidImageUnitStandInBytes + textureBytes + atomicBytes >
+                kWritableStandInBytes) {
+                retireCompletedWritableStandIns(completedIndex);
+            }
+        }
+        id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
+        if (texture == nil || rowBytes == 0) {
+            return false;
+        }
+        InvalidImageUnitStandIn made;
+        made.texture = transferRetainedMetalObject(texture);
+        made.bytes = textureBytes;
+        made.key = key;
+        made.lastUse = openIndex;
+        if (needsAtomicBuffer) {
+            id<MTLBuffer> buffer =
+                [device newBufferWithLength:std::max<std::size_t>(atomicBytes, 4u)
+                                    options:MTLResourceStorageModeShared];
+            if (buffer != nil) {
+                made.atomicBuffer = transferRetainedMetalObject(buffer);
+                made.bytes += atomicBytes;
+            }
+        }
+        writeZeros(made.texture, made.atomicBuffer);
+        if (stageMayWrite) {
+            writableInvalidImageUnitStandIns.push_back(made);
+            writableInvalidImageUnitStandInBytes += made.bytes;
+        } else {
+            sharedInvalidImageUnitStandIns[key] = made;
+        }
+        out = made;
+        describe = text;
+        return true;
+    }
     std::array<GLfloat, 4> pixelTransferColorScale{{1.0f, 1.0f, 1.0f, 1.0f}};
     std::array<GLfloat, 4> pixelTransferColorBias{{0.0f, 0.0f, 0.0f, 0.0f}};
     GLfloat pixelTransferDepthScale = 1.0f;
@@ -65720,9 +66307,10 @@ static GLenum classifyInvalidateAttachment(GLenum attachment, bool isDefaultFb) 
 // format differ in texel size (table 8.27: a texture the GL allocates is
 // compatible with a unit format of the same size), or when a texture with
 // layers is bound without layering and the selected layer or cube map face
-// does not exist. Every path that binds an image unit binds an invalid one
-// as it binds a unit with no texture, so a Metal view of the texture in a
-// format of another size is never requested for it.
+// does not exist. No path that binds an image unit requests a Metal view of
+// an invalid one's texture (a view in a format of another size does not
+// exist): the graphics and compute paths bind a stand-in of zero texels in
+// its place (invalidImageUnitStandIn).
 bool GLContext::Impl::imageBindingAccessValid(const ImageBinding& ib,
                                               const GLTextureObject* texObj) const {
     if (!imageBindingLevelAvailable(ib, texObj)) {

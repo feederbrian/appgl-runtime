@@ -889,9 +889,51 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
                 (void)impl_->refreshBufferTextureView(*texObj);
             }
             if (texObj == nullptr || texObj->metalTexture == nullptr) continue;
-            // An invalid unit (GL 4.6 section 8.26) is bound as one with no
-            // texture.
-            if (!impl_->imageBindingAccessValid(ib, texObj)) continue;
+            // An invalid unit (GL 4.6 section 8.26) binds no texture of the
+            // context: its slot takes a stand-in of zero texels
+            // (invalidImageUnitStandIn), and the dispatch neither reads nor
+            // writes the unit's texture.
+            if (!impl_->imageBindingAccessValid(ib, texObj)) {
+                const std::uint32_t standInSlot =
+                    img.metalBinding + static_cast<std::uint32_t>(arrayElement);
+                const bool standInWritable =
+                    ib.access != GL_READ_ONLY && !img.storageImageNonWritable;
+                const bool standInAtomicBuffer =
+                    img.metalAtomicBufferBinding != 0xFFFFFFFFu &&
+                    (programObject->computeMSL.find(img.name + "_atomic") != std::string::npos ||
+                     programObject->computeMSL.find("_appgl_" + img.name + "_atomic") !=
+                         std::string::npos);
+                Impl::InvalidImageUnitStandIn standIn;
+                std::string standInText = "STANDIN=none";
+                const bool standInBound =
+                    !img.multisampleStorageImage &&
+                    !extensions::sparse_texture::isMultisampleStorageImageTarget(
+                        img.storageImageTarget) &&
+                    impl_->invalidImageUnitStandIn(ib, texObj, programObject->computeMSL,
+                                                   standInSlot, standInWritable,
+                                                   standInAtomicBuffer, standIn, standInText);
+                if (std::getenv("APPGL_TRACE_IMG_BIND") != nullptr) {
+                    std::fprintf(stderr,
+                        "[IMG-BIND] compute name=%s[%d] slot=%u SKIP=invalid_access tex=%u level=%d fmt=0x%X %s\n",
+                        img.name.c_str(), arrayElement, standInSlot, ib.texture, ib.level,
+                        ib.format, standInText.c_str());
+                }
+                if (standInBound) {
+                    ComputeDispatchInfo::TextureBinding standInBinding;
+                    standInBinding.metalTexture = standIn.texture;
+                    standInBinding.metalSamplerState = nullptr;
+                    standInBinding.metalSlot = standInSlot;
+                    if (standIn.atomicBuffer != nullptr) {
+                        standInBinding.imageAtomicMetalBuffer = standIn.atomicBuffer;
+                        standInBinding.imageAtomicBufferOffset = 0;
+                        standInBinding.imageAtomicBufferSlot =
+                            img.metalAtomicBufferBinding +
+                            static_cast<std::uint32_t>(arrayElement);
+                    }
+                    info.textures.push_back(standInBinding);
+                }
+                continue;
+            }
             const bool textureBufferImage =
                 texObj->target == GL_TEXTURE_BUFFER &&
                 texObj->desc.sourceBuffer != 0;
@@ -1683,9 +1725,51 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
                 (void)impl_->rebuildReleasedTextureStorage(*texObj, ib.texture);
             }
             if (texObj == nullptr || texObj->metalTexture == nullptr) continue;
-            // An invalid unit (GL 4.6 section 8.26) is bound as one with no
-            // texture, as in the direct dispatch.
-            if (!impl_->imageBindingAccessValid(ib, texObj)) continue;
+            // An invalid unit (GL 4.6 section 8.26) binds no texture of the
+            // context: its slot takes a stand-in of zero texels
+            // (invalidImageUnitStandIn), and the dispatch neither reads nor
+            // writes the unit's texture, as in the direct dispatch.
+            if (!impl_->imageBindingAccessValid(ib, texObj)) {
+                const std::uint32_t standInSlot =
+                    img.metalBinding + static_cast<std::uint32_t>(arrayElement);
+                const bool standInWritable =
+                    ib.access != GL_READ_ONLY && !img.storageImageNonWritable;
+                const bool standInAtomicBuffer =
+                    img.metalAtomicBufferBinding != 0xFFFFFFFFu &&
+                    (programObject->computeMSL.find(img.name + "_atomic") != std::string::npos ||
+                     programObject->computeMSL.find("_appgl_" + img.name + "_atomic") !=
+                         std::string::npos);
+                Impl::InvalidImageUnitStandIn standIn;
+                std::string standInText = "STANDIN=none";
+                const bool standInBound =
+                    !img.multisampleStorageImage &&
+                    !extensions::sparse_texture::isMultisampleStorageImageTarget(
+                        img.storageImageTarget) &&
+                    impl_->invalidImageUnitStandIn(ib, texObj, programObject->computeMSL,
+                                                   standInSlot, standInWritable,
+                                                   standInAtomicBuffer, standIn, standInText);
+                if (std::getenv("APPGL_TRACE_IMG_BIND") != nullptr) {
+                    std::fprintf(stderr,
+                        "[IMG-BIND] compute name=%s[%d] slot=%u SKIP=invalid_access tex=%u level=%d fmt=0x%X %s\n",
+                        img.name.c_str(), arrayElement, standInSlot, ib.texture, ib.level,
+                        ib.format, standInText.c_str());
+                }
+                if (standInBound) {
+                    ComputeDispatchInfo::TextureBinding standInBinding;
+                    standInBinding.metalTexture = standIn.texture;
+                    standInBinding.metalSamplerState = nullptr;
+                    standInBinding.metalSlot = standInSlot;
+                    if (standIn.atomicBuffer != nullptr) {
+                        standInBinding.imageAtomicMetalBuffer = standIn.atomicBuffer;
+                        standInBinding.imageAtomicBufferOffset = 0;
+                        standInBinding.imageAtomicBufferSlot =
+                            img.metalAtomicBufferBinding +
+                            static_cast<std::uint32_t>(arrayElement);
+                    }
+                    info.textures.push_back(standInBinding);
+                }
+                continue;
+            }
             const bool textureBufferImage =
                 texObj->target == GL_TEXTURE_BUFFER &&
                 texObj->desc.sourceBuffer != 0;
