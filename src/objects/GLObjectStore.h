@@ -1416,6 +1416,33 @@ struct GLProgramBinaryLinkInputs {
     std::vector<std::pair<std::string, std::string>> namedStrings;
 };
 
+// GL 4.6 section 7.3: what the draw of a program pipeline writes into the
+// object of the pipeline's vertex program when it composes the pipeline's
+// stages on it (the fragment stage and the interface between the two),
+// kept from the first such draw after the program's link, so that the
+// program draws with the stages its own link made once it is the current
+// program again. importedValues: each location the composition gave a
+// value of the fragment program, with the value the location held before
+// (hadValue false: none) and the value given.
+struct GLProgramSpliceOwnStages {
+    std::string vertexMSL;
+    std::string fragmentMSL;
+    bool fragmentMslHasFlatInputs = false;
+    bool fragmentMslUsesArgumentBuffer = false;
+    bool fragmentMslUsesFragCoordParams = false;
+    ShaderReflection fragmentReflection;
+    std::vector<GLProgramResourceEntry> pipelineFragmentOutputs;
+    bool pipelineFragmentOutputsValid = false;
+    std::vector<GLProgramUniformInfo> uniforms;
+    std::vector<GLProgramResourceEntry> resourceAtomicCounterBuffers;
+    struct ImportedValue {
+        bool hadValue = false;
+        GLProgramUniformValue before;
+        GLProgramUniformValue imported;
+    };
+    std::unordered_map<GLint, ImportedValue> importedValues;
+};
+
 struct GLProgramObject {
     // Phase 3f-11: explicit special members declared here + defined
     // in GLObjectStore.cpp, where appgl::interp::SpirvModule is a
@@ -1515,6 +1542,9 @@ struct GLProgramObject {
     std::array<std::vector<GLProgramUniformInfo>, 6> pipelineEmulationStageUniforms;
     std::array<std::unordered_map<GLint, GLProgramUniformValue>, 6> pipelineEmulationStageUniformValues;
     std::array<bool, 6> pipelineEmulationStageUniformsValid{};
+    // Set while a program pipeline's draw has composed its stages on this
+    // program's object (GLProgramSpliceOwnStages).
+    std::unique_ptr<GLProgramSpliceOwnStages> spliceOwnStages;
     GLuint pipelineEmulationFragmentProgram = 0;
     GLint pipelineEmulationFragmentVertexProgramTwoSideSlot = -1;
     std::unordered_map<std::string, GLuint> requestedAttribLocations;

@@ -40099,6 +40099,9 @@ fragment float4 appgl_bptc_readback_fs(
     // via useProgramStages between draws is reflected immediately.
     // Returns nullptr when no program/pipeline is active, or when the
     // pipeline's VS is missing or unlinked.
+    // Gives a program the stages its own link made back after a program
+    // pipeline's draw composed the pipeline's stages on its object.
+    void restoreSplicedProgramStages(GLProgramObject& program);
     GLProgramObject* resolveDrawProgram(GLuint& programName);
 
     bool validateCurrentProgramPipelineForDraw() const;
@@ -58056,6 +58059,9 @@ GLProgramObject* GLContext::Impl::resolveDrawProgram(GLuint& programName) {
     // directly. GL 4.6 §7.3 says current program shadows any pipeline.
     if (programName != 0) {
         GLProgramObject* program = objects->programs().get(programName);
+        if (program != nullptr && program->spliceOwnStages) {
+            restoreSplicedProgramStages(*program);
+        }
         clearPipelineEmulationStageUniforms(program);
         if (program != nullptr) {
             program->pipelineFragmentOutputsValid = false;
@@ -58070,6 +58076,22 @@ GLProgramObject* GLContext::Impl::resolveDrawProgram(GLuint& programName) {
     if (ppo == nullptr || ppo->vertexProgram == 0) return nullptr;
     GLProgramObject* vsProg = objects->programs().get(ppo->vertexProgram);
     if (vsProg == nullptr || !vsProg->hasTranslatedPipeline) return nullptr;
+    // The composition below writes into the vertex program's object: keep
+    // what its own link made, once, for the draws with it current.
+    if (!vsProg->spliceOwnStages) {
+        auto own = std::make_unique<GLProgramSpliceOwnStages>();
+        own->vertexMSL = vsProg->vertexMSL;
+        own->fragmentMSL = vsProg->fragmentMSL;
+        own->fragmentMslHasFlatInputs = vsProg->fragmentMslHasFlatInputs;
+        own->fragmentMslUsesArgumentBuffer = vsProg->fragmentMslUsesArgumentBuffer;
+        own->fragmentMslUsesFragCoordParams = vsProg->fragmentMslUsesFragCoordParams;
+        own->fragmentReflection = vsProg->fragmentReflection;
+        own->pipelineFragmentOutputs = vsProg->pipelineFragmentOutputs;
+        own->pipelineFragmentOutputsValid = vsProg->pipelineFragmentOutputsValid;
+        own->uniforms = vsProg->uniforms;
+        own->resourceAtomicCounterBuffers = vsProg->resourceAtomicCounterBuffers;
+        vsProg->spliceOwnStages = std::move(own);
+    }
     clearPipelineEmulationStageUniforms(vsProg);
     setPipelineEmulationStageUniformSnapshot(vsProg, 0, vsProg);
     // Splice pipeline's FS MSL + reflection onto the VS container so
@@ -58153,6 +58175,19 @@ GLProgramObject* GLContext::Impl::resolveDrawProgram(GLuint& programName) {
                         targetIt->second.df64TransportWords !=
                             sourceValue.df64TransportWords;
                     if (valueChanged) {
+                        if (vsProg->spliceOwnStages) {
+                            auto [record, first] =
+                                vsProg->spliceOwnStages->importedValues.try_emplace(
+                                    fsUniform.location);
+                            if (first) {
+                                record->second.hadValue =
+                                    targetIt != vsProg->uniformValues.end();
+                                if (record->second.hadValue) {
+                                    record->second.before = targetIt->second;
+                                }
+                            }
+                            record->second.imported = sourceValue;
+                        }
                         vsProg->uniformValues[fsUniform.location] = sourceValue;
                         importedFragmentUniformValues = true;
                     }
@@ -58208,6 +58243,49 @@ GLProgramObject* GLContext::Impl::resolveDrawProgram(GLuint& programName) {
     vsProg->mslVolatile = true;
     programName = ppo->vertexProgram;
     return vsProg;
+}
+
+// The stages of the program's own link back on its object (see
+// GLProgramSpliceOwnStages). A location a program pipeline's draw gave a
+// fragment program's value takes back the value it had, unless it no longer
+// holds the value the draw gave.
+void GLContext::Impl::restoreSplicedProgramStages(GLProgramObject& program) {
+    if (!program.spliceOwnStages) {
+        return;
+    }
+    GLProgramSpliceOwnStages& own = *program.spliceOwnStages;
+    program.vertexMSL = std::move(own.vertexMSL);
+    program.fragmentMSL = std::move(own.fragmentMSL);
+    program.fragmentMslHasFlatInputs = own.fragmentMslHasFlatInputs;
+    program.fragmentMslUsesArgumentBuffer = own.fragmentMslUsesArgumentBuffer;
+    program.fragmentMslUsesFragCoordParams = own.fragmentMslUsesFragCoordParams;
+    program.fragmentReflection = std::move(own.fragmentReflection);
+    program.pipelineFragmentOutputs = std::move(own.pipelineFragmentOutputs);
+    program.pipelineFragmentOutputsValid = own.pipelineFragmentOutputsValid;
+    program.uniforms = std::move(own.uniforms);
+    program.resourceAtomicCounterBuffers = std::move(own.resourceAtomicCounterBuffers);
+    auto sameValue = [](const GLProgramUniformValue& a, const GLProgramUniformValue& b) {
+        return a.type == b.type && a.arraySize == b.arraySize &&
+               a.floats == b.floats && a.ints == b.ints && a.uints == b.uints &&
+               a.doubles == b.doubles &&
+               a.df64TransportWords == b.df64TransportWords;
+    };
+    for (auto& [location, record] : own.importedValues) {
+        auto it = program.uniformValues.find(location);
+        if (it == program.uniformValues.end() ||
+            !sameValue(it->second, record.imported)) {
+            continue;
+        }
+        if (record.hadValue) {
+            it->second = std::move(record.before);
+        } else {
+            program.uniformValues.erase(it);
+        }
+    }
+    program.spliceOwnStages.reset();
+    program.uniformLayoutComputed = false;
+    program.markUniformsDirty();
+    program.invalidateSamplerBindingRecipeCache();
 }
 
 GLProgramObject* GLContext::Impl::ensurePipelineTessSynthesizedProgram(

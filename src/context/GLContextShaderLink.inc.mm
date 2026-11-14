@@ -2366,6 +2366,9 @@ bool GLContext::linkProgramExecutable(GLuint program) {
     // fix is separate and still deferred).
     APPGL_LOG(SHADER, @"[GL] linkProgram-begin program=%u", program);
     fflush(stderr);
+    // A program pipeline's draw may have composed the pipeline's stages on
+    // this object: the link starts from the program's own executable.
+    impl_->restoreSplicedProgramStages(*programObject);
 
     // The c2 compatibility machinery is deliberately link-attempt local.
     // Detect the directive before clearing any executable state so failed
