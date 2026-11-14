@@ -12439,6 +12439,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 bool hasShadowSampler = false;
                 bool hasOneDShadowSampler = false;
                 bool hasTwoDShadowSampler = false;
+                bool hasOneDArrayShadowSampler = false;
                 bool shadowLookupReadsRQ = false;
                 for (const auto& uniform : fragmentShader->declaredUniforms) {
                     switch (uniform.type) {
@@ -12470,6 +12471,13 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                             shadowLookupReadsRQ = true;
                             break;
                         case GL_SAMPLER_1D_ARRAY_SHADOW:
+                            // A lookup on it takes the layer from the second
+                            // coordinate component (t) and its depth
+                            // reference from the third (r): GLSL 4.60
+                            // section 8.9.2.
+                            hasShadowSampler = true;
+                            hasOneDArrayShadowSampler = true;
+                            break;
                         case GL_SAMPLER_2D_RECT_SHADOW:
                             hasShadowSampler = true;
                             break;
@@ -12504,6 +12512,12 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 }
                 if (hasTwoDShadowSampler && !namesOffsetLookup) {
                     shadowCoordinateWidth = shadowReferenceWidth;
+                }
+                // A 1D array shadow lookup reads s, t and r in every form,
+                // the texel-offset forms included.
+                if (hasOneDArrayShadowSampler) {
+                    shadowCoordinateWidth =
+                        std::max<std::uint32_t>(shadowCoordinateWidth, 3u);
                 }
                 const std::uint32_t compatTexcoordWidth =
                     needsCubeArrayTexcoord
