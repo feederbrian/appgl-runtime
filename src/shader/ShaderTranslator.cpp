@@ -10142,6 +10142,93 @@ bool isDefaultUniformBlockResource(spirv_cross::Compiler& compiler,
     return resource.name == "_DefaultUniforms" || typeName == "_DefaultUniforms";
 }
 
+// GL_ARB_bindless_texture: a descriptor table of the lookups a module makes
+// through sampler or image values (the front end's lowering): an unsized
+// array of combined image samplers or of storage images in descriptor set 7,
+// named appgl_bt_<form>. Such a table is bound by the draw, not by a texture
+// unit or an image unit.
+bool isBindlessDescriptorTable(spirv_cross::Compiler& compiler,
+                               const spirv_cross::Resource& resource) {
+    if (compiler.get_decoration(resource.id, spv::DecorationDescriptorSet) != 7u) {
+        return false;
+    }
+    const std::string name =
+        !resource.name.empty() ? resource.name : compiler.get_name(resource.id);
+    if (name.rfind("appgl_bt_", 0) != 0) {
+        return false;
+    }
+    const auto& type = compiler.get_type(resource.type_id);
+    return type.array.size() == 1 && type.array[0] == 0;
+}
+
+// A buffer argument the translator gives a table first (a number past every
+// Metal slot), replaced by a free slot once the function's text is final.
+constexpr std::uint32_t kBindlessTableSentinelSlot = 1000u;
+
+// Gives each table argument of `msl` at a sentinel slot the lowest buffer slot
+// no other argument declares: from 0 in a fragment function, from 17 in a
+// vertex function (slots 0 to 15 hold the vertex buffers, which the text does
+// not declare, and 16 the default uniform block). False, with the reason, when
+// the slots run out.
+bool assignBindlessTableBufferSlots(std::string& msl,
+                                    const std::vector<std::uint32_t>& sentinels,
+                                    bool vertexStage,
+                                    std::string* reason) {
+    bool used[kMaxMetalBufferSlot + 1u] = {};
+    static constexpr const char* kBufferAttr = "[[buffer(";
+    const std::size_t kBufferAttrLen = std::strlen(kBufferAttr);
+    std::size_t pos = 0;
+    while ((pos = msl.find(kBufferAttr, pos)) != std::string::npos) {
+        std::size_t cursor = pos + kBufferAttrLen;
+        std::uint32_t slot = 0;
+        bool haveDigit = false;
+        while (cursor < msl.size() &&
+               std::isdigit(static_cast<unsigned char>(msl[cursor]))) {
+            haveDigit = true;
+            slot = slot * 10u + static_cast<std::uint32_t>(msl[cursor] - '0');
+            ++cursor;
+        }
+        if (haveDigit && slot <= kMaxMetalBufferSlot) {
+            used[slot] = true;
+        }
+        pos = cursor;
+    }
+    const std::uint32_t first = vertexStage ? 17u : 0u;
+    std::size_t needed = 0;
+    for (std::uint32_t sentinel : sentinels) {
+        const std::string attr = "[[buffer(" + std::to_string(sentinel) + ")]]";
+        if (msl.find(attr) == std::string::npos) {
+            continue;  // a table the function does not take
+        }
+        ++needed;
+        std::uint32_t chosen = kMaxMetalBufferSlot + 1u;
+        for (std::uint32_t slot = first; slot <= kMaxMetalBufferSlot; ++slot) {
+            if (!used[slot]) {
+                chosen = slot;
+                break;
+            }
+        }
+        if (chosen > kMaxMetalBufferSlot) {
+            if (reason != nullptr) {
+                *reason = "the descriptor tables of the stage's lookups through "
+                          "sampler and image values need " +
+                          std::to_string(sentinels.size()) +
+                          " buffer slots; the stage's other buffers leave " +
+                          std::to_string(needed - 1) + " free";
+            }
+            return false;
+        }
+        used[chosen] = true;
+        const std::string replacement = "[[buffer(" + std::to_string(chosen) + ")]]";
+        std::size_t at = 0;
+        while ((at = msl.find(attr, at)) != std::string::npos) {
+            msl.replace(at, attr.size(), replacement);
+            at += replacement.size();
+        }
+    }
+    return true;
+}
+
 // Clone glslang's default TBuiltInResource and overwrite the limits
 // that the CTS KHR-GL46.limits tests cross-check between
 // glGetIntegerv(GL_MAX_*) on the CPU side and the GLSL built-in
@@ -14880,6 +14967,9 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             };
             std::vector<SampledRef> sortedSampled;
             for (auto& img : resources.sampled_images) {
+                if (isBindlessDescriptorTable(compiler, img)) {
+                    continue;  // bound by the draw (below)
+                }
                 SampledRef r;
                 r.glBinding = compiler.get_decoration(img.id, spv::DecorationBinding);
                 r.id = img.id;
@@ -15005,6 +15095,8 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             for (auto& img : resources.storage_images) {
                 if (activeVarsForImages.find(img.id) == activeVarsForImages.end())
                     continue;
+                if (isBindlessDescriptorTable(compiler, img))
+                    continue;  // bound by the draw (below)
                 StorageImgRef r;
                 r.glBinding = compiler.get_decoration(img.id, spv::DecorationBinding);
                 r.id = img.id;
@@ -15172,6 +15264,67 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             collectTextureBufferResourceNames(compiler, resources);
         const std::unordered_set<std::string> rectangleDepthNames =
             collectRectangleDepthResourceNames(compiler, resources);
+        // GL_ARB_bindless_texture: a lookup through a sampler value indexes a
+        // descriptor table (an unsized array of combined image samplers),
+        // which Metal takes as a buffer of resource ids with tier-2 argument
+        // buffers: one buffer argument for the textures and one for the
+        // sampler states, at slots chosen once the text is final. The draw
+        // binds them on the vertex and fragment functions of the translated
+        // route; a table of image values, and a table in any other stage or
+        // form of a stage, is refused here with the reason.
+        std::vector<std::uint32_t> bindlessTableSentinels;
+        {
+            std::vector<const spirv_cross::Resource*> samplerTables;
+            std::size_t imageTables = 0;
+            for (const auto& img : resources.sampled_images) {
+                if (isBindlessDescriptorTable(compiler, img)) {
+                    samplerTables.push_back(&img);
+                }
+            }
+            for (const auto& img : resources.storage_images) {
+                if (isBindlessDescriptorTable(compiler, img)) {
+                    ++imageTables;
+                }
+            }
+            if (!samplerTables.empty() || imageTables != 0) {
+                const bool tableStage =
+                    isFragment ||
+                    (isVertex && !mslOpts.vertex_for_tessellation &&
+                     !options.forceVertexForTessellation &&
+                     !options.forceTessellation);
+                if (imageTables != 0 || !tableStage) {
+                    if (log != nullptr) {
+                        *log = imageTables != 0
+                            ? "a lookup through an image value is not drawn yet"
+                            : "a lookup through a sampler value is drawn only by "
+                              "the vertex and fragment functions of a draw";
+                    }
+                    return {};
+                }
+                auto tableOptions = compiler.get_msl_options();
+                tableOptions.argument_buffers_tier =
+                    spirv_cross::CompilerMSL::Options::ArgumentBuffersTier::Tier2;
+                compiler.set_msl_options(tableOptions);
+                if (useArgBuf) {
+                    compiler.add_discrete_descriptor_set(7);
+                }
+                std::uint32_t sentinel = kBindlessTableSentinelSlot;
+                for (const spirv_cross::Resource* table : samplerTables) {
+                    spirv_cross::MSLResourceBinding binding;
+                    binding.stage = compiler.get_execution_model();
+                    binding.desc_set = 7;
+                    binding.binding =
+                        compiler.get_decoration(table->id, spv::DecorationBinding);
+                    binding.msl_buffer = sentinel;
+                    binding.msl_texture = sentinel;
+                    binding.msl_sampler = sentinel + 1u;
+                    compiler.add_msl_resource_binding(binding);
+                    bindlessTableSentinels.push_back(sentinel);
+                    bindlessTableSentinels.push_back(sentinel + 1u);
+                    sentinel += 2u;
+                }
+            }
+        }
         std::string msl = compiler.compile();
         if (vertexBroadcastsToViews) {
             // The view mask has a fixed buffer slot. A stage whose own
@@ -16338,6 +16491,19 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             replaceAll(msl, "volatile device ", "device ");
         }
 
+        // GL_ARB_bindless_texture: the descriptor tables take the buffer
+        // slots the final text leaves free.
+        if (!bindlessTableSentinels.empty()) {
+            std::string reason;
+            if (!assignBindlessTableBufferSlots(msl, bindlessTableSentinels,
+                                                isVertex, &reason)) {
+                if (log != nullptr) {
+                    *log = reason;
+                }
+                return {};
+            }
+        }
+
         // GL_EXT_mesh_shader: the copy of a mesh function's index array can
         // list each primitive from GL's provoking vertex (see
         // injectMeshProvokingVertexSwitch). Added last, so that the buffer
@@ -17191,6 +17357,9 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
             };
             std::vector<SampledRefR> sortedSampled;
             for (auto& img : resources.sampled_images) {
+                if (isBindlessDescriptorTable(compiler, img)) {
+                    continue;
+                }
                 SampledRefR r;
                 r.glBinding = compiler.get_decoration(img.id, spv::DecorationBinding);
                 r.id = img.id;
@@ -17280,6 +17449,8 @@ ShaderReflection ShaderTranslator::reflect(const std::uint32_t* spirv, std::size
             std::vector<StorageImgRef> sortedStorageImages;
             for (auto& img : resources.storage_images) {
                 if (activeStorageImages.find(img.id) == activeStorageImages.end())
+                    continue;
+                if (isBindlessDescriptorTable(compiler, img))
                     continue;
                 StorageImgRef r;
                 r.glBinding = compiler.get_decoration(img.id, spv::DecorationBinding);

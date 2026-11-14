@@ -772,6 +772,20 @@ struct TranslatedDrawInfo {
     std::vector<GLuint> readImageTextureNames;
     std::vector<GLuint> writtenImageTextureNames;
 
+    // GL_ARB_bindless_texture: the descriptor tables the draw's vertex and
+    // fragment functions index (a buffer of resource ids at its slot), and
+    // every texture their entries name, which the draw makes resident for
+    // reading. Set only by the translated draw route; a draw that carries
+    // them is encoded serially.
+    struct BindlessTableBinding {
+        std::uint32_t metalSlot = 0;
+        void* metalBuffer = nullptr;
+        bool isVertex = false;
+        bool isFragment = false;
+    };
+    std::vector<BindlessTableBinding> bindlessTableBindings;
+    std::vector<void*> bindlessResidentTextures;
+
     // Translated MSL + reflection (borrowed from GLProgramObject).
     const std::string* vertexMSL = nullptr;
     const std::string* fragmentMSL = nullptr;

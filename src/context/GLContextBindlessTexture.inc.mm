@@ -407,6 +407,676 @@ bool GLContext::getVertexAttribLui64v(GLuint index, GLenum pname, GLuint64* para
     return true;
 }
 
+// ---- Descriptor tables (the lookups made through sampler values) ----
+//
+// The front end lowers a lookup through a sampler value to an access of the
+// descriptor table of the lookup's form, at the entry in bits 0-15 of the
+// value's low word (GlslangToSpv appglBindlessTableElement); the translator
+// gives each table two buffer arguments, `spvDescriptorSet7Binding<b>` (the
+// textures) and `...Smplr` (the sampler states). A value is a texture handle
+// (section 3.9.X: resident, its entry from kTextureUnitEntries on) or a
+// texture image unit (section 2.14.6 as the extension edits it: a uniform's
+// value below kTextureUnitEntries, the unit's texture bound to the target of
+// the uniform's type).
+namespace {
+
+constexpr std::size_t kBindlessTableEntries = 65536;
+
+struct BindlessTableUse {
+    std::string form;
+    std::uint32_t slot = 0;
+    std::int32_t samplerSlot = -1;
+    bool vertex = false;
+};
+
+bool readBindlessBufferSlot(const std::string& msl, const std::string& argument, std::uint32_t& slot) {
+    const std::string needle = argument + " [[buffer(";
+    const std::size_t at = msl.find(needle);
+    if (at == std::string::npos) {
+        return false;
+    }
+    std::size_t cursor = at + needle.size();
+    std::uint32_t value = 0;
+    bool digit = false;
+    while (cursor < msl.size() && std::isdigit(static_cast<unsigned char>(msl[cursor]))) {
+        digit = true;
+        value = value * 10u + static_cast<std::uint32_t>(msl[cursor] - '0');
+        ++cursor;
+    }
+    if (!digit) {
+        return false;
+    }
+    slot = value;
+    return true;
+}
+
+// The tables a translated function takes, read from the declarations the
+// cross-compiler writes: `spvDescriptorArray<T> appgl_bt_<form>
+// {spvDescriptorSet7Binding<b>};` and the arguments
+// `device const void* spvDescriptorSet7Binding<b> [[buffer(N)]]`.
+void parseBindlessTableUses(const std::string& msl, bool vertex, std::vector<BindlessTableUse>& out) {
+    static const std::string kPrefix = "appgl_bt_";
+    static const std::string kBinding = " {spvDescriptorSet7Binding";
+    if (msl.find("spvDescriptorSet7Binding") == std::string::npos) {
+        return;
+    }
+    auto identifierChar = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+    };
+    std::size_t pos = 0;
+    while ((pos = msl.find(kPrefix, pos)) != std::string::npos) {
+        std::size_t end = pos + kPrefix.size();
+        while (end < msl.size() && identifierChar(msl[end])) {
+            ++end;
+        }
+        const bool bounded = pos == 0 || !identifierChar(msl[pos - 1]);
+        const std::string form = msl.substr(pos + kPrefix.size(), end - pos - kPrefix.size());
+        const bool samplerHalf = form.size() > 5 && form.compare(form.size() - 5, 5, "Smplr") == 0;
+        if (!bounded || form.empty() || samplerHalf || msl.compare(end, kBinding.size(), kBinding) != 0) {
+            pos = end;
+            continue;
+        }
+        std::size_t cursor = end + kBinding.size();
+        std::string binding;
+        while (cursor < msl.size() && std::isdigit(static_cast<unsigned char>(msl[cursor]))) {
+            binding += msl[cursor++];
+        }
+        BindlessTableUse use;
+        use.form = form;
+        use.vertex = vertex;
+        const std::string argument = "spvDescriptorSet7Binding" + binding;
+        std::uint32_t samplerSlot = 0;
+        if (binding.empty() || cursor >= msl.size() || msl[cursor] != '}' ||
+            !readBindlessBufferSlot(msl, argument, use.slot)) {
+            pos = end;
+            continue;
+        }
+        if (readBindlessBufferSlot(msl, argument + "Smplr", samplerSlot)) {
+            use.samplerSlot = static_cast<std::int32_t>(samplerSlot);
+        }
+        bool seen = false;
+        for (const auto& u : out) {
+            if (u.vertex == vertex && u.form == form) {
+                seen = true;
+                break;
+            }
+        }
+        if (!seen) {
+            out.push_back(std::move(use));
+        }
+        pos = end;
+    }
+}
+
+// A table's form: <s|i><1D|2D|3D|Cube|Rect|Buffer>[Array][MS][Shadow]_<f|i|u>
+// and, for an image, _<r|w|rw|rwa>.
+struct BindlessForm {
+    bool valid = false;
+    bool image = false;
+    std::string dim;
+    bool arrayed = false;
+    bool multisample = false;
+    bool shadow = false;
+    char sampledType = 'f';
+};
+
+BindlessForm decodeBindlessForm(const std::string& form) {
+    BindlessForm f;
+    if (form.size() < 4 || (form[0] != 's' && form[0] != 'i')) {
+        return f;
+    }
+    f.image = form[0] == 'i';
+    std::size_t at = 1;
+    for (const char* dim : {"Buffer", "Cube", "Rect", "1D", "2D", "3D"}) {
+        const std::size_t n = std::strlen(dim);
+        if (form.compare(at, n, dim) == 0) {
+            f.dim = dim;
+            at += n;
+            break;
+        }
+    }
+    if (f.dim.empty()) {
+        return f;
+    }
+    auto take = [&](const char* word) {
+        const std::size_t n = std::strlen(word);
+        if (form.compare(at, n, word) == 0) {
+            at += n;
+            return true;
+        }
+        return false;
+    };
+    f.arrayed = take("Array");
+    f.multisample = take("MS");
+    f.shadow = take("Shadow");
+    if (at + 1 >= form.size() || form[at] != '_') {
+        return f;
+    }
+    f.sampledType = form[at + 1];
+    f.valid = f.sampledType == 'f' || f.sampledType == 'i' || f.sampledType == 'u';
+    return f;
+}
+
+MTLTextureType bindlessFormTextureType(const BindlessForm& f) {
+    if (f.dim == "1D") return f.arrayed ? MTLTextureType1DArray : MTLTextureType1D;
+    if (f.dim == "3D") return MTLTextureType3D;
+    if (f.dim == "Cube") return f.arrayed ? MTLTextureTypeCubeArray : MTLTextureTypeCube;
+    if (f.dim == "Buffer") return MTLTextureTypeTextureBuffer;
+    if (f.multisample) return f.arrayed ? MTLTextureType2DMultisampleArray : MTLTextureType2DMultisample;
+    return f.arrayed ? MTLTextureType2DArray : MTLTextureType2D;  // 2D, Rect
+}
+
+// 'i', 'u' or 'f' (a floating-point, normalized or depth format) for the
+// texel type a lookup of the format returns; `depth` for a depth format.
+char bindlessPixelFormatSampledType(MTLPixelFormat format, bool& depth) {
+    depth = false;
+    switch (format) {
+        case MTLPixelFormatR8Sint: case MTLPixelFormatR16Sint: case MTLPixelFormatR32Sint:
+        case MTLPixelFormatRG8Sint: case MTLPixelFormatRG16Sint: case MTLPixelFormatRG32Sint:
+        case MTLPixelFormatRGBA8Sint: case MTLPixelFormatRGBA16Sint: case MTLPixelFormatRGBA32Sint:
+            return 'i';
+        case MTLPixelFormatR8Uint: case MTLPixelFormatR16Uint: case MTLPixelFormatR32Uint:
+        case MTLPixelFormatRG8Uint: case MTLPixelFormatRG16Uint: case MTLPixelFormatRG32Uint:
+        case MTLPixelFormatRGBA8Uint: case MTLPixelFormatRGBA16Uint: case MTLPixelFormatRGBA32Uint:
+        case MTLPixelFormatRGB10A2Uint: case MTLPixelFormatStencil8:
+        case MTLPixelFormatX32_Stencil8:
+            return 'u';
+        case MTLPixelFormatDepth16Unorm: case MTLPixelFormatDepth32Float:
+        case MTLPixelFormatDepth24Unorm_Stencil8: case MTLPixelFormatDepth32Float_Stencil8:
+            depth = true;
+            return 'f';
+        default:
+            return 'f';
+    }
+}
+
+// Whether `texture` is of the type and texel type a lookup of the form takes:
+// a value naming another texture reads the table's stand-in instead (the
+// extension leaves such a lookup undefined, without program termination).
+bool bindlessTextureMatchesForm(id<MTLTexture> texture, const BindlessForm& f) {
+    if (texture == nil || texture.textureType != bindlessFormTextureType(f)) {
+        return false;
+    }
+    bool depth = false;
+    const char sampled = bindlessPixelFormatSampledType(texture.pixelFormat, depth);
+    if (f.shadow) {
+        return depth;
+    }
+    return sampled == f.sampledType;
+}
+
+std::uint64_t bindlessResourceId(id<MTLTexture> texture) {
+    if (texture == nil) {
+        return 0;
+    }
+    const MTLResourceID resourceId = texture.gpuResourceID;
+    std::uint64_t value = 0;
+    std::memcpy(&value, &resourceId, sizeof(value));
+    return value;
+}
+
+std::uint64_t bindlessSamplerResourceId(id<MTLSamplerState> sampler) {
+    if (sampler == nil) {
+        return 0;
+    }
+    const MTLResourceID resourceId = sampler.gpuResourceID;
+    std::uint64_t value = 0;
+    std::memcpy(&value, &resourceId, sizeof(value));
+    return value;
+}
+
+// A texture of the form's type, one texel (or one texel per sample) of zero
+// where Metal lets the contents be written: what a lookup through a value
+// that names no texture of the table reads.
+void* makeBindlessStandInTexture(id<MTLDevice> device, const BindlessForm& f) {
+    if (device == nil) {
+        return nullptr;
+    }
+    const MTLPixelFormat format = f.shadow ? MTLPixelFormatDepth32Float
+        : f.sampledType == 'i' ? MTLPixelFormatRGBA8Sint
+        : f.sampledType == 'u' ? MTLPixelFormatRGBA8Uint
+        : MTLPixelFormatRGBA8Unorm;
+    if (f.dim == "Buffer") {
+        id<MTLBuffer> storage = [device newBufferWithLength:256 options:MTLResourceStorageModeShared];
+        if (storage == nil) {
+            return nullptr;
+        }
+        std::memset([storage contents], 0, 256);
+        MTLTextureDescriptor* bufferDescriptor =
+            [MTLTextureDescriptor textureBufferDescriptorWithPixelFormat:format
+                                                                   width:1
+                                                         resourceOptions:MTLResourceStorageModeShared
+                                                                   usage:MTLTextureUsageShaderRead];
+        // The storage stays allocated for the context's life with the
+        // texture it backs (one per table of a buffer form).
+        id<MTLTexture> texture = [storage newTextureWithDescriptor:bufferDescriptor offset:0 bytesPerRow:256];
+        return transferRetainedMetalObject(texture);
+    }
+    MTLTextureDescriptor* descriptor = [[MTLTextureDescriptor alloc] init];
+    ScopedOwnedMetalObject descriptorRelease(descriptor);
+    descriptor.textureType = bindlessFormTextureType(f);
+    descriptor.pixelFormat = format;
+    descriptor.width = 1;
+    descriptor.height = 1;
+    descriptor.depth = 1;
+    descriptor.arrayLength = 1;
+    descriptor.usage = MTLTextureUsageShaderRead;
+    const bool writable = !f.shadow && !f.multisample;
+    descriptor.storageMode = writable ? MTLStorageModeShared : MTLStorageModePrivate;
+    if (f.multisample) {
+        descriptor.sampleCount = [device supportsTextureSampleCount:4] ? 4 : 2;
+    }
+    id<MTLTexture> texture = [device newTextureWithDescriptor:descriptor];
+    if (texture == nil) {
+        return nullptr;
+    }
+    if (writable) {
+        const std::uint8_t zero[16] = {};
+        const NSUInteger slices = descriptor.textureType == MTLTextureTypeCube ? 6
+            : descriptor.textureType == MTLTextureTypeCubeArray ? 6 : 1;
+        for (NSUInteger slice = 0; slice < slices; ++slice) {
+            [texture replaceRegion:MTLRegionMake3D(0, 0, 0, 1, 1, 1)
+                       mipmapLevel:0
+                             slice:slice
+                         withBytes:zero
+                       bytesPerRow:16
+                     bytesPerImage:16];
+        }
+    }
+    return transferRetainedMetalObject(texture);
+}
+
+// The texture target a sampler type of a uniform selects on a texture image
+// unit, and the form of the table its lookups take.
+bool bindlessSamplerUniformForm(GLenum type, GLenum& target, std::string& form) {
+    struct Entry { GLenum type; GLenum target; const char* form; };
+    static const Entry kEntries[] = {
+        {GL_SAMPLER_1D, GL_TEXTURE_1D, "s1D_f"},
+        {GL_SAMPLER_2D, GL_TEXTURE_2D, "s2D_f"},
+        {GL_SAMPLER_3D, GL_TEXTURE_3D, "s3D_f"},
+        {GL_SAMPLER_CUBE, GL_TEXTURE_CUBE_MAP, "sCube_f"},
+        {GL_SAMPLER_1D_SHADOW, GL_TEXTURE_1D, "s1DShadow_f"},
+        {GL_SAMPLER_2D_SHADOW, GL_TEXTURE_2D, "s2DShadow_f"},
+        {GL_SAMPLER_1D_ARRAY, GL_TEXTURE_1D_ARRAY, "s1DArray_f"},
+        {GL_SAMPLER_2D_ARRAY, GL_TEXTURE_2D_ARRAY, "s2DArray_f"},
+        {GL_SAMPLER_1D_ARRAY_SHADOW, GL_TEXTURE_1D_ARRAY, "s1DArrayShadow_f"},
+        {GL_SAMPLER_2D_ARRAY_SHADOW, GL_TEXTURE_2D_ARRAY, "s2DArrayShadow_f"},
+        {GL_SAMPLER_2D_MULTISAMPLE, GL_TEXTURE_2D_MULTISAMPLE, "s2DMS_f"},
+        {GL_SAMPLER_2D_MULTISAMPLE_ARRAY, GL_TEXTURE_2D_MULTISAMPLE_ARRAY, "s2DArrayMS_f"},
+        {GL_SAMPLER_CUBE_SHADOW, GL_TEXTURE_CUBE_MAP, "sCubeShadow_f"},
+        {GL_SAMPLER_BUFFER, GL_TEXTURE_BUFFER, "sBuffer_f"},
+        {GL_SAMPLER_2D_RECT, GL_TEXTURE_RECTANGLE, "sRect_f"},
+        {GL_SAMPLER_2D_RECT_SHADOW, GL_TEXTURE_RECTANGLE, "sRectShadow_f"},
+        {GL_SAMPLER_CUBE_MAP_ARRAY, GL_TEXTURE_CUBE_MAP_ARRAY, "sCubeArray_f"},
+        {GL_SAMPLER_CUBE_MAP_ARRAY_SHADOW, GL_TEXTURE_CUBE_MAP_ARRAY, "sCubeArrayShadow_f"},
+        {GL_INT_SAMPLER_1D, GL_TEXTURE_1D, "s1D_i"},
+        {GL_INT_SAMPLER_2D, GL_TEXTURE_2D, "s2D_i"},
+        {GL_INT_SAMPLER_3D, GL_TEXTURE_3D, "s3D_i"},
+        {GL_INT_SAMPLER_CUBE, GL_TEXTURE_CUBE_MAP, "sCube_i"},
+        {GL_INT_SAMPLER_1D_ARRAY, GL_TEXTURE_1D_ARRAY, "s1DArray_i"},
+        {GL_INT_SAMPLER_2D_ARRAY, GL_TEXTURE_2D_ARRAY, "s2DArray_i"},
+        {GL_INT_SAMPLER_2D_MULTISAMPLE, GL_TEXTURE_2D_MULTISAMPLE, "s2DMS_i"},
+        {GL_INT_SAMPLER_2D_MULTISAMPLE_ARRAY, GL_TEXTURE_2D_MULTISAMPLE_ARRAY, "s2DArrayMS_i"},
+        {GL_INT_SAMPLER_BUFFER, GL_TEXTURE_BUFFER, "sBuffer_i"},
+        {GL_INT_SAMPLER_2D_RECT, GL_TEXTURE_RECTANGLE, "sRect_i"},
+        {GL_INT_SAMPLER_CUBE_MAP_ARRAY, GL_TEXTURE_CUBE_MAP_ARRAY, "sCubeArray_i"},
+        {GL_UNSIGNED_INT_SAMPLER_1D, GL_TEXTURE_1D, "s1D_u"},
+        {GL_UNSIGNED_INT_SAMPLER_2D, GL_TEXTURE_2D, "s2D_u"},
+        {GL_UNSIGNED_INT_SAMPLER_3D, GL_TEXTURE_3D, "s3D_u"},
+        {GL_UNSIGNED_INT_SAMPLER_CUBE, GL_TEXTURE_CUBE_MAP, "sCube_u"},
+        {GL_UNSIGNED_INT_SAMPLER_1D_ARRAY, GL_TEXTURE_1D_ARRAY, "s1DArray_u"},
+        {GL_UNSIGNED_INT_SAMPLER_2D_ARRAY, GL_TEXTURE_2D_ARRAY, "s2DArray_u"},
+        {GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE, GL_TEXTURE_2D_MULTISAMPLE, "s2DMS_u"},
+        {GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE_ARRAY, GL_TEXTURE_2D_MULTISAMPLE_ARRAY, "s2DArrayMS_u"},
+        {GL_UNSIGNED_INT_SAMPLER_BUFFER, GL_TEXTURE_BUFFER, "sBuffer_u"},
+        {GL_UNSIGNED_INT_SAMPLER_2D_RECT, GL_TEXTURE_RECTANGLE, "sRect_u"},
+        {GL_UNSIGNED_INT_SAMPLER_CUBE_MAP_ARRAY, GL_TEXTURE_CUBE_MAP_ARRAY, "sCubeArray_u"},
+    };
+    for (const Entry& e : kEntries) {
+        if (e.type == type) {
+            target = e.target;
+            form = e.form;
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+GLContext::Impl::BindlessDescriptorTable* GLContext::Impl::bindlessTableForForm(const std::string& form) {
+    if (const auto it = bindlessTables.find(form); it != bindlessTables.end()) {
+        return &it->second;
+    }
+    const BindlessForm f = decodeBindlessForm(form);
+    if (!f.valid || f.image || device == nil) {
+        return nullptr;
+    }
+    if (bindlessStandInSampler == nullptr) {
+        MTLSamplerDescriptor* descriptor = [[MTLSamplerDescriptor alloc] init];
+        ScopedOwnedMetalObject descriptorRelease(descriptor);
+        descriptor.supportArgumentBuffers = YES;
+        bindlessStandInSampler = transferRetainedMetalObject([device newSamplerStateWithDescriptor:descriptor]);
+        if (bindlessStandInSampler == nullptr) {
+            return nullptr;
+        }
+    }
+    BindlessDescriptorTable table;
+    table.standInTexture = makeBindlessStandInTexture(device, f);
+    if (table.standInTexture == nullptr) {
+        return nullptr;
+    }
+    table.standInTextureId = bindlessResourceId((__bridge id<MTLTexture>)table.standInTexture);
+    table.textureIds.assign(kBindlessTableEntries, table.standInTextureId);
+    table.samplerIds.assign(kBindlessTableEntries,
+                            bindlessSamplerResourceId((__bridge id<MTLSamplerState>)bindlessStandInSampler));
+    table.dirty = true;
+    return &bindlessTables.emplace(form, std::move(table)).first->second;
+}
+
+// The sampler state of a texture handle: the copied sampler state's filters,
+// address modes, border colour, level-of-detail clamps, comparison and
+// anisotropy, made for argument buffers (unnormalized coordinates for a
+// rectangle texture), one per distinct descriptor.
+void* GLContext::Impl::bindlessSamplerStateFor(const GLTextureParameters& params, GLenum target) {
+    const bool rectangle = target == GL_TEXTURE_RECTANGLE;
+    std::vector<std::uint32_t> key;
+    auto put = [&](std::uint32_t v) { key.push_back(v); };
+    auto putFloat = [&](float v) { std::uint32_t bits = 0; std::memcpy(&bits, &v, sizeof(bits)); put(bits); };
+    put(static_cast<std::uint32_t>(params.minFilter));
+    put(static_cast<std::uint32_t>(params.magFilter));
+    put(static_cast<std::uint32_t>(params.wrapS));
+    put(static_cast<std::uint32_t>(params.wrapT));
+    put(static_cast<std::uint32_t>(params.wrapR));
+    putFloat(params.minLod);
+    putFloat(params.maxLod);
+    put(static_cast<std::uint32_t>(params.compareMode));
+    put(static_cast<std::uint32_t>(params.compareFunc));
+    putFloat(params.maxAnisotropy);
+    put(params.borderColorIsInteger ? 1u : 0u);
+    for (int i = 0; i < 4; ++i) {
+        if (params.borderColorIsInteger) {
+            put(static_cast<std::uint32_t>(params.borderColorInteger[i]));
+        } else {
+            putFloat(params.borderColor[i]);
+        }
+    }
+    put(rectangle ? 1u : 0u);
+    if (const auto it = bindlessHandleSamplers.find(key); it != bindlessHandleSamplers.end()) {
+        return it->second;
+    }
+    if (device == nil) {
+        return nullptr;
+    }
+    MTLSamplerDescriptor* descriptor = [[MTLSamplerDescriptor alloc] init];
+    ScopedOwnedMetalObject descriptorRelease(descriptor);
+    descriptor.minFilter = metalMinMagFilter(params.minFilter);
+    descriptor.magFilter = metalMinMagFilter(params.magFilter);
+    descriptor.mipFilter = metalMipFilter(params.minFilter);
+    descriptor.sAddressMode = metalAddressMode(params.wrapS);
+    descriptor.tAddressMode = metalAddressMode(params.wrapT);
+    descriptor.rAddressMode = metalAddressMode(params.wrapR);
+    applyMetalBorderColor(descriptor, params);
+    descriptor.lodMinClamp = std::max(0.0f, params.minLod);
+    descriptor.lodMaxClamp = std::max(descriptor.lodMinClamp, params.maxLod);
+    descriptor.compareFunction = params.compareMode == GL_COMPARE_REF_TO_TEXTURE
+        ? metalCompareFunction(params.compareFunc)
+        : MTLCompareFunctionNever;
+    descriptor.maxAnisotropy = static_cast<NSUInteger>(std::max(1.0f, std::min(16.0f, params.maxAnisotropy)));
+    descriptor.supportArgumentBuffers = YES;
+    if (rectangle) {
+        descriptor.normalizedCoordinates = NO;
+        descriptor.mipFilter = MTLSamplerMipFilterNotMipmapped;
+        descriptor.magFilter = descriptor.minFilter;
+        descriptor.maxAnisotropy = 1;
+        auto clampMode = [](MTLSamplerAddressMode mode) {
+            return mode == MTLSamplerAddressModeClampToBorderColor || mode == MTLSamplerAddressModeClampToZero
+                ? mode : MTLSamplerAddressModeClampToEdge;
+        };
+        descriptor.sAddressMode = clampMode(descriptor.sAddressMode);
+        descriptor.tAddressMode = clampMode(descriptor.tAddressMode);
+        descriptor.rAddressMode = MTLSamplerAddressModeClampToEdge;
+    }
+    void* sampler = transferRetainedMetalObject([device newSamplerStateWithDescriptor:descriptor]);
+    if (sampler != nullptr) {
+        bindlessHandleSamplers.emplace(std::move(key), sampler);
+    }
+    return sampler;
+}
+
+void GLContext::Impl::releaseBindlessTables() {
+    for (auto& [form, table] : bindlessTables) {
+        (void)form;
+        releaseRetainedMetalObject(table.textureBuffer);
+        releaseRetainedMetalObject(table.samplerBuffer);
+        releaseRetainedMetalObject(table.standInTexture);
+        table.textureBuffer = table.samplerBuffer = table.standInTexture = nullptr;
+    }
+    bindlessTables.clear();
+    for (auto& [key, sampler] : bindlessHandleSamplers) {
+        (void)key;
+        releaseRetainedMetalObject(sampler);
+    }
+    bindlessHandleSamplers.clear();
+    releaseRetainedMetalObject(bindlessStandInSampler);
+    bindlessStandInSampler = nullptr;
+}
+
+// Every draw of the translated route whose vertex or fragment function takes
+// descriptor tables: the entries of the resident texture handles and of the
+// texture image units the program's sampler uniforms reference, the tables'
+// buffers at the slots the functions declare, and every texture an entry
+// names (made ready as the bound path makes a sampled texture ready, and
+// listed for residency and for the reads the draw's ordering tracks).
+void GLContext::Impl::resolveBindlessTables(GLProgramObject& program, TranslatedDrawInfo& info) {
+    info.bindlessTableBindings.clear();
+    info.bindlessResidentTextures.clear();
+    if (!extensions::bindlessTextureRequested()) {
+        return;
+    }
+    std::vector<BindlessTableUse> uses;
+    if (info.vertexMSL != nullptr) {
+        parseBindlessTableUses(*info.vertexMSL, true, uses);
+    }
+    if (info.fragmentMSL != nullptr) {
+        parseBindlessTableUses(*info.fragmentMSL, false, uses);
+    }
+    if (uses.empty()) {
+        return;
+    }
+
+    std::unordered_set<void*> resident;
+    std::unordered_set<GLuint> readNames;
+    // A texture an entry names, made ready to be read as the bound path makes
+    // a sampled texture ready; null when it has no Metal texture.
+    auto readyTexture = [&](GLuint name) -> id<MTLTexture> {
+        GLTextureObject* texture = name != 0 ? objects->textures().get(name) : nullptr;
+        if (texture == nullptr) {
+            return nil;
+        }
+        if (readNames.insert(name).second) {
+            if (texture->viewSourceTexture != 0) {
+                (void)materializeTextureView(*texture);
+            } else {
+                (void)rebuildReleasedTextureStorage(*texture, name);
+            }
+            GpuResourceReadSet reads = {{GpuResourceAccess::Kind::Texture, name, kProducerAll}};
+            if (texture->target == GL_TEXTURE_BUFFER && texture->desc.sourceBuffer != 0) {
+                reads.push_back({GpuResourceAccess::Kind::Buffer, texture->desc.sourceBuffer, kProducerAll});
+            }
+            drainSamplerGpuProducers(reads);
+            if (texture->target == GL_TEXTURE_BUFFER && texture->desc.sourceBuffer != 0) {
+                (void)refreshBufferTextureView(*texture);
+            }
+            info.sampledTextureNames.push_back(name);
+        }
+        return (__bridge id<MTLTexture>)texture->metalTexture;
+    };
+    auto setEntry = [](BindlessDescriptorTable& table, std::uint32_t entry,
+                       std::uint64_t textureId, std::uint64_t samplerId) {
+        if (table.textureIds[entry] != textureId || table.samplerIds[entry] != samplerId) {
+            table.textureIds[entry] = textureId;
+            table.samplerIds[entry] = samplerId;
+            table.dirty = true;
+        }
+    };
+
+    for (const BindlessTableUse& use : uses) {
+        BindlessDescriptorTable* table = bindlessTableForForm(use.form);
+        if (table == nullptr || use.samplerSlot < 0) {
+            continue;
+        }
+        const BindlessForm f = decodeBindlessForm(use.form);
+        const std::uint64_t standInSamplerId =
+            bindlessSamplerResourceId((__bridge id<MTLSamplerState>)bindlessStandInSampler);
+
+        // The resident texture handles (section 3.9.X).
+        std::unordered_set<std::uint32_t> visited;
+        bindlessHandles.forEachResidentTexture([&](GLuint64 value, const BindlessTextureHandles::TextureHandle& h) {
+            const std::uint32_t entry = static_cast<std::uint32_t>(value & BindlessTextureHandles::kMaxEntries);
+            if (entry < BindlessTextureHandles::kTextureUnitEntries || entry >= kBindlessTableEntries) {
+                return;
+            }
+            visited.insert(entry);
+            id<MTLTexture> texture = readyTexture(h.texture);
+            const GLTextureObject* object = objects->textures().get(h.texture);
+            const GLenum target = object != nullptr
+                ? (object->desc.target != 0 ? object->desc.target : object->target) : 0;
+            if (!bindlessTextureMatchesForm(texture, f)) {
+                setEntry(*table, entry, table->standInTextureId, standInSamplerId);
+                table->filled.erase(entry);
+                table->handleEntries.insert(entry);
+                return;
+            }
+            id<MTLSamplerState> sampler =
+                (__bridge id<MTLSamplerState>)bindlessSamplerStateFor(h.samplerState, target);
+            setEntry(*table, entry, bindlessResourceId(texture),
+                     sampler != nil ? bindlessSamplerResourceId(sampler) : standInSamplerId);
+            table->filled[entry] = (__bridge void*)texture;
+            table->handleEntries.insert(entry);
+        });
+        // An entry of a handle made non-resident or deleted names the stand-in.
+        for (auto it = table->handleEntries.begin(); it != table->handleEntries.end();) {
+            if (visited.count(*it) == 0) {
+                setEntry(*table, *it, table->standInTextureId, standInSamplerId);
+                table->filled.erase(*it);
+                it = table->handleEntries.erase(it);
+            } else {
+                ++it;
+            }
+        }
+
+        // The texture image units the program's sampler uniforms of this
+        // form reference (a value below kTextureUnitEntries). A unit entry
+        // an earlier draw filled and this one does not reference names the
+        // stand-in again, so every entry the table holds names a texture
+        // this draw makes resident.
+        std::unordered_set<std::uint32_t> unitsNow;
+        const auto& layout = use.vertex ? program.vertexUniformLayout : program.fragmentUniformLayout;
+        for (const auto& entryLayout : layout) {
+            if (!entryLayout.handleValue || entryLayout.location < 0) {
+                continue;
+            }
+            const GLProgramUniformInfo* uniform = bindlessUniformAtLocation(program, entryLayout.location);
+            GLenum unitTarget = 0;
+            std::string unitForm;
+            if (uniform == nullptr || !bindlessSamplerUniformForm(uniform->type, unitTarget, unitForm) ||
+                unitForm != use.form) {
+                continue;
+            }
+            const auto valueIt = program.uniformValues.find(entryLayout.location);
+            if (valueIt == program.uniformValues.end()) {
+                continue;
+            }
+            const GLProgramUniformValue& value = valueIt->second;
+            const std::size_t elements = entryLayout.arrayCount > 0 ? entryLayout.arrayCount : 1u;
+            for (std::size_t k = 0; k < elements; ++k) {
+                const std::size_t source = entryLayout.sourceElementOffset + k;
+                std::uint64_t v = 0;
+                if (source < value.uint64s.size()) {
+                    v = value.uint64s[source];
+                } else if (source < value.ints.size()) {
+                    v = static_cast<std::uint32_t>(value.ints[source]);
+                }
+                if (v >= BindlessTextureHandles::kTextureUnitEntries) {
+                    continue;  // a handle, or out of range
+                }
+                const GLuint unit = static_cast<GLuint>(v);
+                unitsNow.insert(unit);
+                const GLuint name = state->boundTextureOnUnit(unit, unitTarget);
+                id<MTLTexture> texture = readyTexture(name);
+                GLTextureObject* object = name != 0 ? objects->textures().get(name) : nullptr;
+                void* sampler = nullptr;
+                if (object != nullptr) {
+                    if (const GLuint samplerName = state->boundSampler(unit); samplerName != 0) {
+                        if (GLSamplerObject* samplerObject = objects->samplers().get(samplerName)) {
+                            sampler = samplerStateForTarget(*samplerObject, unitTarget);
+                        }
+                    }
+                    if (sampler == nullptr) {
+                        if (object->samplerDirty || object->metalSampler == nullptr) {
+                            (void)rebuildTextureSamplerState(name, *object);
+                        }
+                        sampler = object->metalSampler;
+                    }
+                }
+                if (object == nullptr || sampler == nullptr || !bindlessTextureMatchesForm(texture, f)) {
+                    setEntry(*table, unit, table->standInTextureId, standInSamplerId);
+                    table->filled.erase(unit);
+                    continue;
+                }
+                setEntry(*table, unit, bindlessResourceId(texture),
+                         bindlessSamplerResourceId((__bridge id<MTLSamplerState>)sampler));
+                table->filled[unit] = (__bridge void*)texture;
+            }
+        }
+        for (const std::uint32_t unit : table->unitEntries) {
+            if (unitsNow.count(unit) == 0) {
+                setEntry(*table, unit, table->standInTextureId, standInSamplerId);
+                table->filled.erase(unit);
+            }
+        }
+        table->unitEntries = std::move(unitsNow);
+
+        if (table->dirty || table->textureBuffer == nullptr || table->samplerBuffer == nullptr) {
+            id<MTLBuffer> textures = [device newBufferWithBytes:table->textureIds.data()
+                                                         length:table->textureIds.size() * sizeof(std::uint64_t)
+                                                        options:MTLResourceStorageModeShared];
+            id<MTLBuffer> samplers = [device newBufferWithBytes:table->samplerIds.data()
+                                                         length:table->samplerIds.size() * sizeof(std::uint64_t)
+                                                        options:MTLResourceStorageModeShared];
+            if (textures == nil || samplers == nil) {
+                releaseOwnedMetalObject(textures);
+                releaseOwnedMetalObject(samplers);
+                continue;
+            }
+            releaseRetainedMetalObject(table->textureBuffer);
+            releaseRetainedMetalObject(table->samplerBuffer);
+            table->textureBuffer = transferRetainedMetalObject(textures);
+            table->samplerBuffer = transferRetainedMetalObject(samplers);
+            table->dirty = false;
+        }
+        TranslatedDrawInfo::BindlessTableBinding textures;
+        textures.metalSlot = use.slot;
+        textures.metalBuffer = table->textureBuffer;
+        textures.isVertex = use.vertex;
+        textures.isFragment = !use.vertex;
+        info.bindlessTableBindings.push_back(textures);
+        TranslatedDrawInfo::BindlessTableBinding samplers = textures;
+        samplers.metalSlot = static_cast<std::uint32_t>(use.samplerSlot);
+        samplers.metalBuffer = table->samplerBuffer;
+        info.bindlessTableBindings.push_back(samplers);
+        resident.insert(table->standInTexture);
+        for (const auto& [entry, texture] : table->filled) {
+            (void)entry;
+            if (texture != nullptr) {
+                resident.insert(texture);
+            }
+        }
+    }
+    info.bindlessResidentTextures.assign(resident.begin(), resident.end());
+}
+
 // Whether a texture, a sampler object or a buffer bound to a buffer texture is
 // referenced by a texture or image handle: such a texture's parameters and
 // image specification, and such a sampler's parameters, may not change.

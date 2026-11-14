@@ -10440,6 +10440,7 @@ struct GLContext::Impl {
     ~Impl() {
         dumpProfilesOnce();
         unregisterProfileContext(this);
+        releaseBindlessTables();
         releaseOwnedMetalObject(integerMsaaColorResolveLibrary);
         integerMsaaColorResolveLibrary = nil;
         releaseOwnedMetalObject(integerMsaaColorResolveVertexFn);
@@ -42169,6 +42170,38 @@ fragment float4 appgl_bptc_readback_fs(
     // sets, and the context's texture and image handles.
     std::array<GLuint64, kMaxImmediateDoubleAttribs> immediateUint64Attribs{};
     BindlessTextureHandles bindlessHandles;
+    // The descriptor tables of the lookups made through sampler values, by
+    // the form the lowering names them after (s2D_f, sCubeArrayShadow_f,
+    // ...): 65536 resource ids of textures and 65536 of sampler states. A
+    // resident texture handle's entry names its texture and the sampler state
+    // it copied, a texture image unit's entry the texture bound to the unit's
+    // target and the unit's sampler state, every other entry a stand-in
+    // texture of the table's type, so no value reads outside a resource. The
+    // Metal buffers are made again when an entry changes; a draw in flight
+    // keeps the buffer it was given.
+    struct BindlessDescriptorTable {
+        std::vector<std::uint64_t> textureIds;
+        std::vector<std::uint64_t> samplerIds;
+        void* textureBuffer = nullptr;   // retained
+        void* samplerBuffer = nullptr;   // retained
+        void* standInTexture = nullptr;  // retained
+        std::uint64_t standInTextureId = 0;
+        bool dirty = true;
+        // The entries a handle or a unit fills: the texture each names
+        // (only entries the last draw that bound the table refreshed).
+        std::unordered_map<std::uint32_t, void*> filled;
+        std::unordered_set<std::uint32_t> handleEntries;
+        std::unordered_set<std::uint32_t> unitEntries;
+    };
+    std::unordered_map<std::string, BindlessDescriptorTable> bindlessTables;
+    void* bindlessStandInSampler = nullptr;  // retained
+    // The sampler states of texture handles, by the fields their descriptor
+    // takes from the copied sampler state (retained).
+    std::map<std::vector<std::uint32_t>, void*> bindlessHandleSamplers;
+    BindlessDescriptorTable* bindlessTableForForm(const std::string& form);
+    void* bindlessSamplerStateFor(const GLTextureParameters& params, GLenum target);
+    void resolveBindlessTables(GLProgramObject& program, TranslatedDrawInfo& info);
+    void releaseBindlessTables();
 
     GLenum fixedFunctionShadeModel = GL_SMOOTH;
     bool fixedFunctionRasterPositionValid = true;
@@ -61474,6 +61507,7 @@ void GLContext::Impl::resolveBindingConstructionForTranslatedDraw(
     timeResolver([&]() { resolveImageBindings(program, info); },
                  sizingSample.imageResolveUs,
                  GLDrawProfileBucket::ImageBindings);
+    resolveBindlessTables(program, info);
 
     if (sizing) {
         const auto validateStart = glDrawProfileNow();

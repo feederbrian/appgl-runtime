@@ -25,12 +25,16 @@ namespace appgl {
 // resident (the object is in use until then). An image handle names a level
 // of a texture, all of its layers or one, and a format.
 //
-// A handle's value: bits 0-19 are the entry the handle takes in the
-// descriptor tables a shader indexes (never 0: entry 0 is the table's safe
-// entry), bits 20-31 the entry's generation (an entry reused after its handle
-// is gone gives a new value), bit 32 marks a texture handle and bit 33 an
-// image handle. Zero is never a handle. Texture and image handles have
-// separate entries.
+// A handle's value: bits 0-15 are the entry the handle takes in the
+// descriptor tables a shader indexes (a shader takes the entry from bits 0-15
+// of the low word), bits 16-19 are zero, bits 20-31 the entry's generation
+// (an entry reused after its handle is gone gives a new value), bit 32 marks
+// a texture handle and bit 33 an image handle. Zero is never a handle.
+// Texture and image handles have separate entries. The entries below
+// kTextureUnitEntries (texture tables) and kImageUnitEntries (image tables)
+// are the units a sampler or image uniform's value may reference (issue 12 of
+// the extension: implementations may reserve a subset of the values for
+// units), so a handle's entry starts after them.
 class BindlessTextureHandles {
 public:
     struct TextureHandle {
@@ -51,7 +55,9 @@ public:
     };
 
     static constexpr std::uint32_t kEntryBits = 20;
-    static constexpr std::uint32_t kMaxEntries = (1u << kEntryBits) - 1u;
+    static constexpr std::uint32_t kMaxEntries = 0xFFFFu;
+    static constexpr std::uint32_t kTextureUnitEntries = 144;  // GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS
+    static constexpr std::uint32_t kImageUnitEntries = 16;     // GL_MAX_IMAGE_UNITS
     static constexpr GLuint64 kTextureTag = GLuint64{1} << 32;
     static constexpr GLuint64 kImageTag = GLuint64{1} << 33;
 
@@ -128,6 +134,16 @@ public:
         }
     }
 
+    // Every resident texture handle: visitor(value, handle).
+    template <typename Visitor>
+    void forEachResidentTexture(Visitor&& visitor) const {
+        for (const auto& [value, h] : textures_) {
+            if (h.resident) {
+                visitor(value, h);
+            }
+        }
+    }
+
     // Deleting a texture deletes every texture and image handle made from
     // it: none can be resident in another context, and the texture's name
     // goes with it.
@@ -185,7 +201,8 @@ public:
 
 private:
     struct Entries {
-        std::vector<std::uint16_t> generation = std::vector<std::uint16_t>(1, 0);
+        explicit Entries(std::uint32_t firstEntry) : generation(firstEntry, 0) {}
+        std::vector<std::uint16_t> generation;
         std::vector<std::uint32_t> freeList;
     };
 
@@ -238,8 +255,8 @@ private:
     std::map<std::tuple<GLuint, GLint, bool, GLint, GLenum>, GLuint64> imageByKey_;
     std::unordered_map<GLuint, std::uint32_t> textureRefs_;
     std::unordered_map<GLuint, std::uint32_t> samplerRefs_;
-    Entries textureEntries_;
-    Entries imageEntries_;
+    Entries textureEntries_{kTextureUnitEntries};
+    Entries imageEntries_{kImageUnitEntries};
 };
 
 }  // namespace appgl

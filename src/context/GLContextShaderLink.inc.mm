@@ -14896,6 +14896,36 @@ bool GLContext::linkProgramExecutable(GLuint program) {
             break;  // Already handled above; kept so -Wswitch stays happy.
     }
 
+    // GL_ARB_bindless_texture: the descriptor tables a lookup through a
+    // sampler or image value takes are bound by the translated draw route of
+    // a program of vertex and fragment stages. A program of any other shape
+    // (a geometry, tessellation, mesh or compute stage, a separable program)
+    // or one that captures transform feedback runs routes that would leave
+    // them unbound: it fails to link, with the reason in its log, when one of
+    // its stages makes such a lookup.
+    std::string bindlessRouteRefusal;
+    if (extensions::bindlessTextureRequested() &&
+        (!(kind == ProgramKind::VertexFragment || kind == ProgramKind::VertexOnly ||
+           kind == ProgramKind::FragmentOnly) ||
+         !programObject->transformFeedbackVaryingNames.empty())) {
+        for (GLuint shaderId : programObject->attachedShaders) {
+            const GLShaderObject* stageShader = impl_->objects->shaders().get(shaderId);
+            if (stageShader == nullptr || stageShader->spirv.empty()) {
+                continue;
+            }
+            const char* bytes = reinterpret_cast<const char*>(stageShader->spirv.data());
+            const std::string_view words(bytes, stageShader->spirv.size() * sizeof(std::uint32_t));
+            if (words.find("appgl_bt_") != std::string_view::npos) {
+                bindlessRouteRefusal =
+                    std::string(shaderStageName(stageShader->stage)) +
+                    ": a lookup through a sampler or image value is drawn only "
+                    "by a program of vertex and fragment stages without "
+                    "transform feedback";
+                break;
+            }
+        }
+    }
+
     // Surface any stage that failed to translate. Until now this was dropped
     // entirely: the link reported success, GL_LINK_STATUS stayed TRUE, and the
     // only evidence a draw had been discarded was a framebuffer that still held
@@ -14961,6 +14991,20 @@ bool GLContext::linkProgramExecutable(GLuint program) {
             programObject->linked = false;
             programObject->lastLinkSucceeded = false;
         }
+    }
+    if (!bindlessRouteRefusal.empty()) {
+        // Refused like every other late refusal of the link: the log holds
+        // the reason, the status query answers from the failed link, and a
+        // program linked before keeps its executable. Returning here matters:
+        // the end of a link that runs on records a success.
+        programObject->linkLog = bindlessRouteRefusal;
+        programObject->linked = false;
+        Runtime::shared().recordShaderTranslation({
+            programTag, "link", "", "", "",
+            programObject->linkLog, "", false
+        });
+        restorePriorExecutableForFailedRelink();
+        return false;
     }
 
     // GL 4.6 compat §13.4: which built-in colour inputs of the fragment stage

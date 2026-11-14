@@ -3598,6 +3598,12 @@ static bool translatedDrawHasParallelUnsafeSideEffect(
         reason = ParallelEncodeBoundaryReason::ImageReadSideEffects;
         return true;
     }
+    // GL_ARB_bindless_texture: textures read through descriptor tables are
+    // made resident by the serial encoder only.
+    if (!info.bindlessTableBindings.empty()) {
+        reason = ParallelEncodeBoundaryReason::ImageReadSideEffects;
+        return true;
+    }
     return false;
 }
 
@@ -15258,6 +15264,47 @@ struct MetalFrameGraph::Impl {
         recordFloorResourceBindSlice(
             floorProfileSample.resourceBindDirectUniformStateUs);
 
+        // GL_ARB_bindless_texture: the descriptor tables at the slots the
+        // translator gave them, and every texture their entries name made
+        // resident for the draw's two functions (Metal reads a texture named
+        // only by a resource id through useResource). The command buffer
+        // keeps those textures until it completes.
+        for (const auto& table : info.bindlessTableBindings) {
+            if (table.metalBuffer == nullptr) {
+                continue;
+            }
+            id<MTLBuffer> tableBuffer = (__bridge id<MTLBuffer>)table.metalBuffer;
+            const NSUInteger tableSlot = static_cast<NSUInteger>(table.metalSlot);
+            if (table.isVertex) {
+                bindVertexBufferIfNeeded(encodeSubtimeSamplePtr, tableBuffer, 0,
+                                         tableSlot, EncodeMarshalClass::UboBuffer,
+                                         static_cast<std::uint64_t>(tableBuffer.length));
+            }
+            if (table.isFragment) {
+                bindFragmentBufferIfNeeded(encodeSubtimeSamplePtr, tableBuffer, 0,
+                                           tableSlot, EncodeMarshalClass::UboBuffer,
+                                           static_cast<std::uint64_t>(tableBuffer.length));
+            }
+        }
+        if (!info.bindlessResidentTextures.empty()) {
+            std::vector<id<MTLResource>> residents;
+            residents.reserve(info.bindlessResidentTextures.size());
+            for (void* texture : info.bindlessResidentTextures) {
+                if (texture == nullptr) {
+                    continue;
+                }
+                id<MTLTexture> resident = (__bridge id<MTLTexture>)texture;
+                residents.push_back(resident);
+                currentCommandBufferLease.retainObjectUntilCompleted(resident);
+            }
+            if (!residents.empty()) {
+                [currentRenderEncoder useResources:residents.data()
+                                             count:residents.size()
+                                             usage:MTLResourceUsageRead
+                                            stages:(MTLRenderStageVertex | MTLRenderStageFragment)];
+            }
+        }
+
         // Bind SSBOs to the render encoder. GL 4.3+ permits vertex and
         // fragment stages to declare `layout(binding=N) buffer X` for
         // arbitrary indexed-buffer-bound SSBOs. KHR-GL46.shader_storage_
@@ -25232,6 +25279,12 @@ fragment AppGLImmediateMaskedMRT8Out appgl_immediate_textured_cube_mrt8_masked_f
         scan(info.fragmentTextures);
         if (!pendingFboClears.empty()) {
             scan(info.vertexTextures);
+        }
+        for (void* texture : info.bindlessResidentTextures) {
+            if (pendingFboClears.empty()) {
+                return;
+            }
+            materializePendingFboClearsForTexture(texture);
         }
     }
 
