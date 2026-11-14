@@ -1014,6 +1014,9 @@ struct GLShaderObject {
     // Defaults of the leaves of struct-typed uniforms with initializers,
     // named the way reflection names them; consumed at link.
     std::vector<GLShaderDeclaration> declaredStructLeafDefaults;
+    // The sampler and image leaves of structure-typed uniforms, with the
+    // type the source declares and their bindless layout; consumed at link.
+    std::vector<GLShaderDeclaration> declaredStructOpaqueLeaves;
     // Inputs and outputs of a structure type and the members of input and
     // output blocks that carry a location, one entry per program-interface
     // resource; consumed at link.

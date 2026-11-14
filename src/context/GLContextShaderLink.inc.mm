@@ -15367,6 +15367,17 @@ bool GLContext::linkProgramExecutable(GLuint program) {
             collectLeafDefaults(geometryShader4LinkObject);
             collectLeafDefaults(geometryShader4VertexLinkObject);
         }
+        // GL_ARB_bindless_texture: a sampler or image leaf of a structure
+        // uniform in a unit that enables the extension is reflected as the
+        // uvec2 holding its value; the source gives its type.
+        std::unordered_map<std::string, const GLShaderDeclaration*> structOpaqueLeaves;
+        for (GLuint shaderId : programObject->attachedShaders) {
+            const GLShaderObject* leafShader = impl_->objects->shaders().get(shaderId);
+            if (leafShader == nullptr) continue;
+            for (const auto& leaf : leafShader->declaredStructOpaqueLeaves) {
+                structOpaqueLeaves.emplace(leaf.name, &leaf);
+            }
+        }
         auto supplementFromReflection = [&](const ShaderReflection& refl,
                                             GLbitfield stageBit,
                                             const std::string& stageSrc) {
@@ -15527,6 +15538,13 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 GLProgramUniformInfo info;
                 info.name = member.name;
                 info.type = member.type;
+                if (info.type == GL_UNSIGNED_INT_VEC2 && !structOpaqueLeaves.empty()) {
+                    const auto opaqueIt = structOpaqueLeaves.find(member.name);
+                    if (opaqueIt != structOpaqueLeaves.end()) {
+                        info.type = opaqueIt->second->type;
+                        info.bindlessHandleAllowed = opaqueIt->second->bindlessLayout == 1;
+                    }
+                }
                 // ARB_gl_spirv: the intake repack stores a declared bool / bvecN
                 // as uint / uvecN (SPIR-V allows no OpTypeBool in Uniform
                 // storage). Restore the declared type from the side table so

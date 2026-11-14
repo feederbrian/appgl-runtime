@@ -27,6 +27,13 @@ struct GLSLReflectionResult {
     // it, its type and array size, and its default values. The struct
     // uniform itself is not reported; the link reflects its leaves.
     std::vector<GLShaderDeclaration> structUniformLeafDefaults;
+    // One entry per sampler or image leaf of a structure uniform, named the
+    // way reflection names it (`s[1][0].tex`), with the type the source
+    // declares and the bindless layout in force at the declaration
+    // (GL_ARB_bindless_texture: such a leaf is a member of the default
+    // uniform block holding its 64-bit value, which reflection reports as a
+    // uvec2).
+    std::vector<GLShaderDeclaration> structUniformOpaqueLeaves;
     std::vector<GLShaderDeclaration> inputs;
     std::vector<GLShaderDeclaration> outputs;
     // Inputs and outputs declared with a structure type, and the members of

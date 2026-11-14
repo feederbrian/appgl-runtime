@@ -2064,6 +2064,7 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
     object->declaredInputs = std::move(reflection.inputs);
     object->declaredOutputs = std::move(reflection.outputs);
     object->declaredStructLeafDefaults = std::move(reflection.structUniformLeafDefaults);
+    object->declaredStructOpaqueLeaves = std::move(reflection.structUniformOpaqueLeaves);
     object->declaredAggregateInputs = std::move(reflection.aggregateInputs);
     object->declaredAggregateOutputs = std::move(reflection.aggregateOutputs);
 

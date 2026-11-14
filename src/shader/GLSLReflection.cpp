@@ -1316,6 +1316,55 @@ bool flattenTypedInitializer(const StructTable& structs, const std::string& type
     return true;
 }
 
+// The sampler and image leaves of a value of structure type `typeToken`
+// named `prefix`: one entry per leaf that is not itself an array, its name
+// the way reflection names it. `samplerLayout` / `imageLayout` are the
+// bindless layouts (GLShaderDeclaration::bindlessLayout) in force at the
+// declaration. Stops past 4096 leaves.
+void appendStructOpaqueLeaves(const StructTable& structs, const std::string& typeToken,
+                              const std::string& prefix, std::uint8_t samplerLayout,
+                              std::uint8_t imageLayout, int depth,
+                              std::vector<GLShaderDeclaration>& out) {
+    const auto structIt = structs.find(typeToken);
+    if (structIt == structs.end() || depth > 8) {
+        return;
+    }
+    for (const StructMemberDecl& m : structIt->second) {
+        if (out.size() >= 4096) {
+            return;
+        }
+        const std::string path = prefix + "." + m.name;
+        if (structs.count(m.typeToken) != 0) {
+            if (m.arraySize > 0) {
+                for (GLint k = 0; k < m.arraySize; ++k) {
+                    appendStructOpaqueLeaves(structs, m.typeToken, path + "[" + std::to_string(k) + "]",
+                                             samplerLayout, imageLayout, depth + 1, out);
+                }
+            } else {
+                appendStructOpaqueLeaves(structs, m.typeToken, path, samplerLayout, imageLayout, depth + 1, out);
+            }
+            continue;
+        }
+        const TypeEntry* basic = lookupType(m.typeToken);
+        if (basic == nullptr || m.arraySize > 0) {
+            continue;
+        }
+        const std::string keyword = basic->keyword != nullptr ? basic->keyword : "";
+        const bool isSampler = keyword.rfind("sampler", 0) == 0 || keyword.rfind("isampler", 0) == 0 ||
+                               keyword.rfind("usampler", 0) == 0;
+        const bool isImage = keyword.rfind("image", 0) == 0 || keyword.rfind("iimage", 0) == 0 ||
+                             keyword.rfind("uimage", 0) == 0;
+        if (!isSampler && !isImage) {
+            continue;
+        }
+        GLShaderDeclaration leaf;
+        leaf.name = path;
+        leaf.type = basic->type;
+        leaf.bindlessLayout = isSampler ? samplerLayout : imageLayout;
+        out.push_back(std::move(leaf));
+    }
+}
+
 // After layout/qualifiers stripped, the remaining tokens are
 // [qualifier] [precision] <type> <name> [[ <size> ]] [ = <initializer> ]
 bool parseDeclTail(std::vector<std::string>& tokens, GLShaderDeclaration& out) {
@@ -2252,6 +2301,60 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
         }
         GLShaderDeclaration decl;
         if (!parseDeclTail(tokens, decl)) {
+            // `uniform S name[N][M];` whose structure holds samplers or
+            // images: list the leaves with the type the source declares.
+            if (keyword == "uniform" && tokens.size() >= 2 && structDefs.count(tokens[0]) != 0) {
+                std::size_t j = 1;
+                std::vector<GLint> dims;
+                auto readAllDims = [&]() {
+                    while (j + 2 < tokens.size() && tokens[j] == "[" && tokens[j + 2] == "]") {
+                        dims.push_back(static_cast<GLint>(std::strtol(tokens[j + 1].c_str(), nullptr, 10)));
+                        j += 3;
+                    }
+                };
+                readAllDims();
+                if (j < tokens.size()) {
+                    std::string name = tokens[j++];
+                    // A subscript the tokenizer kept on the name (`s[2]`).
+                    for (std::size_t open = name.find('['); open != std::string::npos; open = name.find('[')) {
+                        const std::size_t close = name.find(']', open);
+                        if (close == std::string::npos) {
+                            break;
+                        }
+                        dims.push_back(static_cast<GLint>(
+                            std::strtol(name.substr(open + 1, close - open - 1).c_str(), nullptr, 10)));
+                        name.erase(open, close - open + 1);
+                    }
+                    readAllDims();
+                    const std::uint8_t samplerLayout =
+                        layoutQ.bindlessSampler != 0 ? layoutQ.bindlessSampler : bindlessSamplerDefault;
+                    const std::uint8_t imageLayout =
+                        layoutQ.bindlessImage != 0 ? layoutQ.bindlessImage : bindlessImageDefault;
+                    std::size_t combos = 1;
+                    bool dimsOk = true;
+                    for (GLint d : dims) {
+                        if (d <= 0) {
+                            dimsOk = false;
+                            break;
+                        }
+                        combos *= static_cast<std::size_t>(d);
+                    }
+                    for (std::size_t c = 0; dimsOk && c < combos && c < 4096; ++c) {
+                        std::string prefix = name;
+                        std::vector<std::size_t> index(dims.size(), 0);
+                        std::size_t remain = c;
+                        for (std::size_t d = dims.size(); d > 0; --d) {
+                            index[d - 1] = remain % static_cast<std::size_t>(dims[d - 1]);
+                            remain /= static_cast<std::size_t>(dims[d - 1]);
+                        }
+                        for (std::size_t i2 : index) {
+                            prefix += "[" + std::to_string(i2) + "]";
+                        }
+                        appendStructOpaqueLeaves(structDefs, tokens[0], prefix, samplerLayout, imageLayout, 0,
+                                                 result.structUniformOpaqueLeaves);
+                    }
+                }
+            }
             // `uniform S name [N] = <aggregate>;` -- a struct uniform is not
             // reported here (the link reflects its leaves); only the leaves'
             // defaults are recorded.
