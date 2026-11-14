@@ -55,13 +55,63 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
         currentProgramForLegacyTf->hasExecutable() &&
         currentProgramForLegacyTf->hasTranslatedPipeline &&
         !currentProgramForLegacyTf->transformFeedbackVaryingNames.empty();
+    // GL 4.6 compatibility section 7.3: with no current program, the
+    // program a bound program pipeline object holds for a stage is the
+    // current program of that stage. A pipeline whose vertex and fragment
+    // stages both hold a translated program, with no tessellation or
+    // geometry stage, reads the client arrays through its vertex program
+    // as a current program does, when every fragment input is a vertex
+    // output of its name or the composed interface has an output of each
+    // input's type at its location: the rule of the client-array branch
+    // of DrawArrays. The encoder then composes the pipeline's stages.
+    const GLProgramObject* clientArrayProgram = currentProgramForLegacyTf;
+    bool clientArrayProgramIsPipeline = false;
+    if (currentProgramNameForLegacyTf == 0 &&
+        !transformFeedbackActiveForLegacyDraw) {
+        const GLuint pipelineName = impl_->state->currentProgramPipeline();
+        const GLProgramPipelineObject* pipeline = pipelineName != 0
+            ? impl_->objects->programPipelines().get(pipelineName)
+            : nullptr;
+        if (pipeline != nullptr &&
+            pipeline->vertexProgram != 0 &&
+            pipeline->fragmentProgram != 0 &&
+            pipeline->tessControlProgram == 0 &&
+            pipeline->tessEvalProgram == 0 &&
+            pipeline->geometryProgram == 0) {
+            const GLProgramObject* vertexStage =
+                impl_->objects->programs().get(pipeline->vertexProgram);
+            const GLProgramObject* fragmentStage =
+                impl_->objects->programs().get(pipeline->fragmentProgram);
+            const bool fragmentInputsWritten =
+                vertexStage != nullptr && fragmentStage != nullptr &&
+                !vertexStage->vertexMSL.empty() &&
+                !fragmentStage->fragmentMSL.empty() &&
+                ([&]() {
+                    const auto outputs = collectMslUserLocationSlotsByName(
+                        vertexStage->vertexMSL, "main0_out");
+                    const auto inputs = collectMslUserLocationSlotsByName(
+                        fragmentStage->fragmentMSL, "main0_in");
+                    for (const auto& input : inputs) {
+                        if (outputs.find(input.first) == outputs.end()) {
+                            return false;
+                        }
+                    }
+                    return true;
+                }() ||
+                 pipelineFragmentInputsComposable(*vertexStage, *fragmentStage));
+            if (fragmentInputsWritten) {
+                clientArrayProgram = vertexStage;
+                clientArrayProgramIsPipeline = true;
+            }
+        }
+    }
     const bool routeLegacyClientArrayThroughTranslatedProgram = [&]() {
         if (requiresTranslatedLegacyTfCapture ||
-            currentProgramForLegacyTf == nullptr ||
-            !currentProgramForLegacyTf->hasExecutable() ||
-            !currentProgramForLegacyTf->hasTranslatedPipeline ||
-            currentProgramForLegacyTf->hasTessellation ||
-            currentProgramForLegacyTf->gsPresent) {
+            clientArrayProgram == nullptr ||
+            !clientArrayProgram->hasExecutable() ||
+            !clientArrayProgram->hasTranslatedPipeline ||
+            clientArrayProgram->hasTessellation ||
+            clientArrayProgram->gsPresent) {
             return false;
         }
         const auto& vertexArray = impl_->legacyVertexArray;
@@ -82,7 +132,7 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
             impl_->currentVertexArrayOrDefault();
         bool hasPositionInput = false;
         for (const auto& input :
-             currentProgramForLegacyTf->vertexReflection.vertexInputs) {
+             clientArrayProgram->vertexReflection.vertexInputs) {
             const GLuint location = input.location;
             const GLuint sourceLocation = input.sourceLocation;
             const bool readsGenericArray =
@@ -106,9 +156,9 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
             return false;
         }
         if (drawID != 0 &&
-            currentProgramForLegacyTf->shaderDrawIDUniformLocation >= 0 &&
+            clientArrayProgram->shaderDrawIDUniformLocation >= 0 &&
             appglProgramReadsEnabledGenericArray(
-                *currentProgramForLegacyTf, currentVao)) {
+                *clientArrayProgram, currentVao)) {
             return false;
         }
         const auto& raster = impl_->state->rasterState();
@@ -468,9 +518,19 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                 "drawElements-legacy-logical-vertex-id",
                 /*instanceCount=*/1, /*baseInstance=*/0,
                 /*shaderBaseVertex=*/0,
-                /*feedEnabledGenericArrays=*/true);
+                /*feedEnabledGenericArrays=*/true,
+                /*takeBoundPipeline=*/clientArrayProgramIsPipeline);
+        if (clientArrayProgramIsPipeline) {
+            static const bool traceClientArrayPipeline =
+                std::getenv("APPGL_TRACE_CLIENT_ARRAY_PIPELINE") != nullptr;
+            if (traceClientArrayPipeline) {
+                std::fprintf(stderr,
+                    "[APPGL_CLIENT_ARRAY_PIPELINE] glDrawElements translated=%d\n",
+                    translated ? 1 : 0);
+            }
+        }
         if (appglProgramReadsEnabledGenericArray(
-                *currentProgramForLegacyTf,
+                *clientArrayProgram,
                 impl_->currentVertexArrayOrDefault())) {
             appglTraceLegacyClientGenericArrayDraw(
                 "glDrawElements", translated, "fixed-function");

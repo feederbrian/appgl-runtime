@@ -40009,7 +40009,8 @@ fragment float4 appgl_bptc_readback_fs(
         GLsizei instanceCount = 1,
         GLuint baseInstance = 0,
         GLint shaderBaseVertex = 0,
-        bool feedEnabledGenericArrays = false);
+        bool feedEnabledGenericArrays = false,
+        bool takeBoundPipeline = false);
     // Draw-local compatibility-array staging tuple. The 48-byte prefix
     // matches ImmediateModeVertex; secondary colour is appended so the
     // established immediate-mode ABI stays unchanged.
@@ -62518,7 +62519,8 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
     GLsizei instanceCount,
     GLuint baseInstance,
     GLint shaderBaseVertex,
-    bool feedEnabledGenericArrays)
+    bool feedEnabledGenericArrays,
+    bool takeBoundPipeline)
 {
     if (indices == nullptr || indexCount <= 0 ||
         (indexType != GL_UNSIGNED_SHORT && indexType != GL_UNSIGNED_INT)) {
@@ -62754,7 +62756,8 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
         /*genericAttribSnapshotStride=*/0,
         /*genericAttribSnapshotCount=*/0,
         /*modelViewProjectionOverride=*/nullptr,
-        feedEnabledGenericArrays);
+        feedEnabledGenericArrays,
+        takeBoundPipeline);
 }
 
 // Whether an input of the program's vertex stage reads a generic array that
