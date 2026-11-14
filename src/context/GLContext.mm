@@ -56017,6 +56017,7 @@ static void clearPipelineEmulationStageUniforms(GLProgramObject* program)
         program->pipelineEmulationStageFromSelf[stage] = false;
     }
     program->pipelineEmulationFragmentVertexProgramTwoSideSlot = -1;
+    program->composedFragmentSourceProgram = 0;
 }
 
 static void setPipelineEmulationStageUniformSnapshot(
@@ -56689,7 +56690,8 @@ static void prepareTranslatedDrawUniformBuffers(
     GLfloat depthRangeNear = 0.0f,
     GLfloat depthRangeFar = 1.0f,
     const Matrix4* modelViewProjectionOverride = nullptr,
-    const SynthesizedFixedFunctionState* ffState = nullptr)
+    const SynthesizedFixedFunctionState* ffState = nullptr,
+    GLProgramObject* composedFragmentSource = nullptr)
 {
     if (!program.uniformLayoutComputed) {
         computeStageUniformLayout(program.vertexUniformLayout,
@@ -56721,6 +56723,32 @@ static void prepareTranslatedDrawUniformBuffers(
             program.pipelineEmulationStageUniformValues[stage] = program.uniformValues;
             program.markUniformsDirty();
         }
+    }
+    // The fragment stage of such a draw takes its values from the fragment
+    // program (its snapshot). The values that stand for the compatibility
+    // built-in uniforms that program reads (the fog, the matrices, the
+    // depth range, the lighting and texture environment state) are pushed
+    // into it for this draw, as for a current program, and the stage reads
+    // them; before, it read what an earlier draw of that program had left.
+    if (composedFragmentSource != nullptr &&
+        composedFragmentSource != &program &&
+        program.pipelineEmulationStageUniformsValid[4] &&
+        !program.pipelineEmulationStageFromSelf[4] &&
+        composedFragmentSource->synthesizedMatrixSlots.hasAny()) {
+        if (pushSynthesizedMatrixUniforms(
+                *composedFragmentSource, matrixState, vertexProgramTwoSide,
+                clampVertexColor, drawID,
+                tdi.shaderBaseVertex, tdi.baseInstance,
+                textureEnvColor, lightModelAmbient,
+                fogColor, fogDensity, fogStart, fogEnd,
+                legacyClipPlanes, legacyClipPlaneMask,
+                depthRangeNear, depthRangeFar,
+                modelViewProjectionOverride, ffState)) {
+            composedFragmentSource->markUniformsDirty();
+        }
+        program.pipelineEmulationStageUniformValues[4] =
+            composedFragmentSource->uniformValues;
+        program.markUniformsDirty();
     }
 
     const bool rebuilt = program.isUniformBufferDirty();
@@ -58799,6 +58827,9 @@ GLProgramObject* GLContext::Impl::resolveDrawProgram(GLuint& programName) {
         if (fsProg != nullptr) {
             bool importedFragmentUniformValues = false;
             setPipelineEmulationStageUniformSnapshot(vsProg, 4, fsProg);
+            if (fsProg != vsProg) {
+                vsProg->composedFragmentSourceProgram = ppo->fragmentProgram;
+            }
             vsProg->fragmentMSL = fsProg->fragmentMSL;
             vsProg->fragmentMslHasFlatInputs = fsProg->fragmentMslHasFlatInputs;
             vsProg->fragmentMslUsesArgumentBuffer =
@@ -61304,6 +61335,22 @@ double GLContext::Impl::prepareBindingConstructionUniformBuffers(
     }
     SynthesizedFixedFunctionState synthesizedFfState;
     fillSynthesizedFixedFunctionState(synthesizedFfState);
+    // A program pipeline's draw composed on its vertex program: the
+    // fragment program whose stage it composed.
+    GLProgramObject* composedFragmentSource =
+        program.composedFragmentSourceProgram != 0 &&
+                program.pipelineEmulationStageUniformsValid[4] &&
+                !program.pipelineEmulationStageFromSelf[4]
+            ? objects->programs().get(program.composedFragmentSourceProgram)
+            : nullptr;
+    static const bool traceComposedFragmentValues =
+        std::getenv("APPGL_TRACE_COMPOSED_FRAGMENT_VALUES") != nullptr;
+    if (traceComposedFragmentValues && composedFragmentSource != nullptr) {
+        std::fprintf(stderr,
+            "[APPGL_COMPOSED_FRAGMENT_VALUES] program=%u fragment=%u builtins=%d\n",
+            programName, program.composedFragmentSourceProgram,
+            composedFragmentSource->synthesizedMatrixSlots.hasAny() ? 1 : 0);
+    }
     prepareTranslatedDrawUniformBuffers(
         program, programName, matrixState,
         state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
@@ -61314,7 +61361,8 @@ double GLContext::Impl::prepareBindingConstructionUniformBuffers(
         drawID, info, label,
         static_cast<GLfloat>(state->depthRange().nearValue),
         static_cast<GLfloat>(state->depthRange().farValue),
-        modelViewProjectionOverride, &synthesizedFfState);
+        modelViewProjectionOverride, &synthesizedFfState,
+        composedFragmentSource);
     return bindingConstructionSizingProfile.enabled
         ? glDrawProfileElapsedUs(start, glDrawProfileNow())
         : 0.0;

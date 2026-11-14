@@ -1558,6 +1558,10 @@ struct GLProgramObject {
     // The snapshot of a stage was taken from this program's own values
     // (the vertex program a program pipeline's stages are composed on).
     std::array<bool, 6> pipelineEmulationStageFromSelf{};
+    // The fragment program whose stage a program pipeline's draw composed
+    // on this program (the fragment stage's snapshot), 0 when none or when
+    // the stage is this program's own.
+    GLuint composedFragmentSourceProgram = 0;
     // Set while a program pipeline's draw has composed its stages on this
     // program's object (GLProgramSpliceOwnStages).
     std::unique_ptr<GLProgramSpliceOwnStages> spliceOwnStages;
