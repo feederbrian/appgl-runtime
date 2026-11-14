@@ -54717,6 +54717,9 @@ static void rewriteMslOutputLocationsForFragmentInputs(
     const std::string& fragmentMSL,
     const std::vector<std::uint32_t>& placedOutputLocations = {},
     const std::vector<std::uint32_t>& placedInputLocations = {});
+static void padMslOutputsForUnwrittenFragmentInputs(
+    std::string& vertexMSL,
+    const std::string& fragmentMSL);
 static bool tessEvalOutputsDisagreeWithFragmentInputs(
     const std::string& tessEvalMSL,
     const std::string& fragmentMSL,
@@ -58172,6 +58175,8 @@ GLProgramObject* GLContext::Impl::resolveDrawProgram(GLuint& programName) {
                     vsProg->placedVertexOutputLocations,
                     fsProg->placedFragmentInputLocations);
             }
+            padMslOutputsForUnwrittenFragmentInputs(
+                vsProg->vertexMSL, vsProg->fragmentMSL);
             vsProg->fragmentReflection = fsProg->fragmentReflection;
             vsProg->pipelineFragmentOutputs.clear();
             for (const auto& output : fsProg->resourceOutputs) {
@@ -59072,6 +59077,135 @@ static void rewriteMslOutputLocationsForFragmentInputs(
         bodyEnd =
             static_cast<std::size_t>(static_cast<std::ptrdiff_t>(bodyEnd) + delta);
         cursor = adjustedSemi + 1;
+    }
+}
+
+// The [[user(locnN)]] members of a stage interface struct (main0_out of a
+// vertex function, main0_in of a fragment function): the member's slot key
+// (mslUserLocationSlotKey), its location as spelled (N or N_M), its type and
+// its name. A member written with more than a type and a name before its
+// attributes is left out (typeKnown false for none of those listed).
+struct MslUserLocationMember {
+    std::uint32_t key = 0;
+    std::string spelling;
+    std::string type;
+    std::string name;
+};
+
+static std::vector<MslUserLocationMember> collectMslUserLocationMembers(
+    const std::string& msl, const char* structName) {
+    std::vector<MslUserLocationMember> result;
+    const std::string needle = std::string("struct ") + structName;
+    const std::size_t structPos = msl.find(needle);
+    if (structPos == std::string::npos) return result;
+    const std::size_t bodyBegin = msl.find('{', structPos);
+    if (bodyBegin == std::string::npos) return result;
+    const std::size_t bodyEnd = msl.find("};", bodyBegin);
+    if (bodyEnd == std::string::npos) return result;
+    std::size_t cursor = bodyBegin + 1;
+    while (cursor < bodyEnd) {
+        const std::size_t semi = msl.find(';', cursor);
+        if (semi == std::string::npos || semi > bodyEnd) break;
+        const std::string member = msl.substr(cursor, semi - cursor);
+        cursor = semi + 1;
+        const std::size_t userPos = member.find("[[user(locn");
+        if (userPos == std::string::npos) continue;
+        const std::size_t locBegin = userPos + std::strlen("[[user(locn");
+        std::size_t locEnd = locBegin;
+        while (locEnd < member.size() &&
+               std::isdigit(static_cast<unsigned char>(member[locEnd]))) {
+            ++locEnd;
+        }
+        if (locEnd == locBegin) continue;
+        std::uint32_t comp = 0;
+        std::size_t spellingEnd = locEnd;
+        if (parseMslUserLocationSuffix(member, locEnd, comp)) {
+            spellingEnd = locEnd + 1;
+            while (spellingEnd < member.size() &&
+                   std::isdigit(static_cast<unsigned char>(member[spellingEnd]))) {
+                ++spellingEnd;
+            }
+        }
+        std::vector<std::string> words;
+        std::size_t w = 0;
+        while (w < userPos) {
+            while (w < userPos &&
+                   std::isspace(static_cast<unsigned char>(member[w]))) {
+                ++w;
+            }
+            const std::size_t wordBegin = w;
+            while (w < userPos &&
+                   !std::isspace(static_cast<unsigned char>(member[w]))) {
+                ++w;
+            }
+            if (w > wordBegin) {
+                words.push_back(member.substr(wordBegin, w - wordBegin));
+            }
+        }
+        if (words.size() != 2) continue;
+        MslUserLocationMember entry;
+        entry.key = mslUserLocationSlotKey(
+            static_cast<std::uint32_t>(
+                std::strtoul(member.c_str() + locBegin, nullptr, 10)),
+            comp);
+        entry.spelling = member.substr(locBegin, spellingEnd - locBegin);
+        entry.type = words[0];
+        entry.name = words[1];
+        result.push_back(std::move(entry));
+    }
+    return result;
+}
+
+// GL 4.6 compatibility section 7.4.1: an input of the fragment stage that
+// no output of the vertex stage matches has an undefined value (the
+// GL_EXT_separate_shader_objects text encourages zero). Metal builds no
+// pipeline whose fragment function reads a [[user(locnN)]] input the
+// vertex function does not write, so a program pipeline's composition
+// gives every fragment input slot no vertex output holds a vertex output
+// of the input's type at that slot, which the vertex function never
+// writes: its output struct is zero-initialized, so the input reads zero.
+// The outputs added for an earlier composition are removed first.
+static void padMslOutputsForUnwrittenFragmentInputs(
+    std::string& vertexMSL,
+    const std::string& fragmentMSL) {
+    static constexpr const char* kPadPrefix = "appgl_UnwrittenInput_";
+    const std::size_t structPos = vertexMSL.find("struct main0_out");
+    if (structPos == std::string::npos) return;
+    const std::size_t bodyBegin = vertexMSL.find('{', structPos);
+    if (bodyBegin == std::string::npos) return;
+    std::size_t bodyEnd = vertexMSL.find("};", bodyBegin);
+    if (bodyEnd == std::string::npos) return;
+    for (;;) {
+        const std::size_t padPos = vertexMSL.find(kPadPrefix, bodyBegin);
+        if (padPos == std::string::npos || padPos > bodyEnd) break;
+        const std::size_t lineStart = vertexMSL.rfind('\n', padPos);
+        const std::size_t lineEnd = vertexMSL.find('\n', padPos);
+        if (lineStart == std::string::npos || lineStart < bodyBegin ||
+            lineEnd == std::string::npos || lineEnd > bodyEnd) {
+            return;
+        }
+        vertexMSL.erase(lineStart + 1, lineEnd - lineStart);
+        bodyEnd = vertexMSL.find("};", bodyBegin);
+        if (bodyEnd == std::string::npos) return;
+    }
+    std::unordered_set<std::uint32_t> held;
+    for (const MslUserLocationMember& output :
+         collectMslUserLocationMembers(vertexMSL, "main0_out")) {
+        held.insert(output.key);
+    }
+    for (const auto& output :
+         collectMslUserLocationSlotsByName(vertexMSL, "main0_out")) {
+        held.insert(output.second);
+    }
+    std::string pads;
+    for (const MslUserLocationMember& input :
+         collectMslUserLocationMembers(fragmentMSL, "main0_in")) {
+        if (!held.insert(input.key).second) continue;
+        pads += "    " + input.type + " " + kPadPrefix + "locn" +
+                input.spelling + " [[user(locn" + input.spelling + ")]];\n";
+    }
+    if (!pads.empty()) {
+        vertexMSL.insert(bodyEnd, pads);
     }
 }
 
