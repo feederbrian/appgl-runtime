@@ -99,6 +99,17 @@ GLuint64 GLContext::getTextureHandle(GLuint texture, GLuint sampler, bool withSa
         pushError(GL_INVALID_OPERATION);
         return 0;
     }
+    // A new handle's sampler state is made now: a state the device cannot
+    // take as one more distinct argument-buffer sampler refuses the handle
+    // (OpenGL 4.6 section 2.3.1: any command may generate OUT_OF_MEMORY).
+    // The same texture or pair keeps its handle and its state.
+    if (impl_->bindlessHandles.textureHandleIfMade(texture, withSampler ? sampler : 0) == 0) {
+        const GLenum target = object->desc.target != 0 ? object->desc.target : object->target;
+        if (impl_->device != nil && impl_->bindlessSamplerStateFor(*state, target) == nullptr) {
+            pushError(GL_OUT_OF_MEMORY);
+            return 0;
+        }
+    }
     const GLuint64 handle = impl_->bindlessHandles.textureHandle(texture, withSampler ? sampler : 0, *state);
     if (handle == 0) {
         pushError(GL_OUT_OF_MEMORY);
@@ -838,9 +849,20 @@ void* GLContext::Impl::bindlessSamplerStateFor(const GLTextureParameters& params
         descriptor.rAddressMode = MTLSamplerAddressModeClampToEdge;
     }
     void* sampler = transferRetainedMetalObject([device newSamplerStateWithDescriptor:descriptor]);
-    if (sampler != nullptr) {
-        bindlessHandleSamplers.emplace(std::move(key), sampler);
+    if (sampler == nullptr) {
+        return nullptr;
     }
+    // Past one less than the device's limit of distinct argument-buffer
+    // sampler states, a state whose id is new is not kept (ruling: one
+    // process-wide count, identical states counted once).
+    const NSUInteger limit = [device maxArgumentBufferSamplerCount];
+    if (noteArgumentBufferSamplerCreated(sampler) && limit > 0 &&
+        distinctArgumentBufferSamplers() > static_cast<std::size_t>(limit - 1)) {
+        noteArgumentBufferSamplerReleased(sampler);
+        releaseRetainedMetalObject(sampler);
+        return nullptr;
+    }
+    bindlessHandleSamplers.emplace(std::move(key), sampler);
     return sampler;
 }
 
@@ -855,6 +877,7 @@ void GLContext::Impl::releaseBindlessTables() {
     bindlessTables.clear();
     for (auto& [key, sampler] : bindlessHandleSamplers) {
         (void)key;
+        noteArgumentBufferSamplerReleased(sampler);
         releaseRetainedMetalObject(sampler);
     }
     bindlessHandleSamplers.clear();

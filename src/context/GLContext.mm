@@ -6501,6 +6501,61 @@ void* transferRetainedMetalObject(id object) {
 #endif
 }
 
+// GL_ARB_bindless_texture: the sampler states made for argument buffers
+// (supportArgumentBuffers), counted once per distinct resource id across the
+// process: Metal gives identical descriptors one id, and a device takes at
+// most maxArgumentBufferSamplerCount distinct ones (past one less than that,
+// the last reads zero on one GPU family). Counted only while the extension is
+// requested; a texture handle whose sampler state would pass the limit is
+// refused (GetTextureHandleARB).
+namespace {
+struct ArgumentBufferSamplerCount {
+    std::mutex lock;
+    std::unordered_map<std::uint64_t, std::uint32_t> live;
+};
+ArgumentBufferSamplerCount& argumentBufferSamplerCount() {
+    static ArgumentBufferSamplerCount count;
+    return count;
+}
+std::uint64_t argumentBufferSamplerId(void* sampler) {
+    if (sampler == nullptr) {
+        return 0;
+    }
+    const MTLResourceID resourceId = ((__bridge id<MTLSamplerState>)sampler).gpuResourceID;
+    std::uint64_t value = 0;
+    std::memcpy(&value, &resourceId, sizeof(value));
+    return value;
+}
+}  // namespace
+
+// Returns true when the state's id is new to the count.
+bool noteArgumentBufferSamplerCreated(void* sampler) {
+    if (sampler == nullptr || !extensions::bindlessTextureRequested()) {
+        return false;
+    }
+    auto& count = argumentBufferSamplerCount();
+    std::lock_guard<std::mutex> guard(count.lock);
+    return ++count.live[argumentBufferSamplerId(sampler)] == 1u;
+}
+
+void noteArgumentBufferSamplerReleased(void* sampler) {
+    if (sampler == nullptr || !extensions::bindlessTextureRequested()) {
+        return;
+    }
+    auto& count = argumentBufferSamplerCount();
+    std::lock_guard<std::mutex> guard(count.lock);
+    const auto it = count.live.find(argumentBufferSamplerId(sampler));
+    if (it != count.live.end() && --it->second == 0u) {
+        count.live.erase(it);
+    }
+}
+
+std::size_t distinctArgumentBufferSamplers() {
+    auto& count = argumentBufferSamplerCount();
+    std::lock_guard<std::mutex> guard(count.lock);
+    return count.live.size();
+}
+
 void releaseRetainedMetalObject(void* object) {
     if (object == nullptr) {
         return;
@@ -12434,6 +12489,7 @@ struct GLContext::Impl {
         // at draw time. Release it here so deleting or respecifying a
         // texture tears down both halves, and mark the sampler dirty so
         // the next draw rebuilds against the refreshed parameters.
+        noteArgumentBufferSamplerReleased(object.metalSampler);
         releaseRetainedMetalObject(object.metalSampler);
         object.metalSampler = nullptr;
         object.samplerDirty = true;
@@ -12598,8 +12654,10 @@ struct GLContext::Impl {
     }
 
     void releaseSamplerState(GLSamplerObject& object) {
+        noteArgumentBufferSamplerReleased(object.metalSampler);
         releaseRetainedMetalObject(object.metalSampler);
         object.metalSampler = nullptr;
+        noteArgumentBufferSamplerReleased(object.metalRectangleSampler);
         releaseRetainedMetalObject(object.metalRectangleSampler);
         object.metalRectangleSampler = nullptr;
         object.dirty = true;
@@ -18417,11 +18475,13 @@ struct GLContext::Impl {
         if (!rectangleCoordinates) {
             // Parameter setters rebuild the normalized state. Invalidate the
             // rectangle variant at the same time so it cannot retain old state.
+            noteArgumentBufferSamplerReleased(object.metalRectangleSampler);
             releaseRetainedMetalObject(object.metalRectangleSampler);
             object.metalRectangleSampler = nullptr;
         }
         void*& cachedSampler = rectangleCoordinates
             ? object.metalRectangleSampler : object.metalSampler;
+        noteArgumentBufferSamplerReleased(cachedSampler);
         releaseRetainedMetalObject(cachedSampler);
         cachedSampler = nullptr;
         if (device == nil) {
@@ -18485,6 +18545,7 @@ struct GLContext::Impl {
             return false;
         }
         cachedSampler = transferRetainedMetalObject(sampler);
+        (void)noteArgumentBufferSamplerCreated(cachedSampler);
         object.dirty = false;
         return true;
     }
@@ -18539,6 +18600,7 @@ struct GLContext::Impl {
         if (!object.samplerDirty && object.metalSampler != nullptr) {
             return true;
         }
+        noteArgumentBufferSamplerReleased(object.metalSampler);
         releaseRetainedMetalObject(object.metalSampler);
         object.metalSampler = nullptr;
         if (device == nil) {
@@ -18752,6 +18814,7 @@ struct GLContext::Impl {
             return false;
         }
         object.metalSampler = transferRetainedMetalObject(sampler);
+        (void)noteArgumentBufferSamplerCreated(object.metalSampler);
         object.samplerDirty = false;
 
         // Phase 8X Group 4d follow-up⁸ — first-rebuild-per-texture

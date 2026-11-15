@@ -87,6 +87,12 @@ public:
         return value;
     }
 
+    // The handle of the pair if one was made, or 0.
+    GLuint64 textureHandleIfMade(GLuint texture, GLuint sampler) const {
+        const auto it = textureByKey_.find(std::make_pair(texture, sampler));
+        return it == textureByKey_.end() ? 0 : it->second;
+    }
+
     GLuint64 imageHandle(GLuint texture, GLint level, bool layered, GLint layer, GLenum format) {
         const auto key = std::make_tuple(texture, level, layered, layered ? 0 : layer, format);
         if (const auto it = imageByKey_.find(key); it != imageByKey_.end()) {
