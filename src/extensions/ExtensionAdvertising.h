@@ -162,6 +162,33 @@ bool extFogCoordRequested();
 // INVALID_ENUM, and the distance is the eye plane absolute one.
 bool nvFogDistanceRequested();
 
+// GL_NV_shader_atomic_int64: the atomic memory functions on 64-bit signed and
+// unsigned integers in buffer and shared variables. False unless
+// APPGL_ADVERTISE_NV_SHADER_ATOMIC_INT64=1: while it is false the name is not
+// advertised, and the front end refuses the extension's directive and leaves
+// its macro undefined, as for a name the implementation does not have.
+bool nvShaderAtomicInt64Requested();
+
+// GL_NV_shader_atomic_float: atomicAdd and atomicExchange on single-precision
+// floats in buffer and shared variables, and imageAtomicAdd and
+// imageAtomicExchange on float images. The translated stages use Metal's
+// float atomics in device memory and, in threadgroup memory, the 32-bit
+// unsigned atomics on the value's bits. False unless
+// APPGL_ADVERTISE_NV_SHADER_ATOMIC_FLOAT=1: while it is false the name is not
+// advertised, and the front end refuses the extension's directive and leaves
+// its macro undefined.
+bool nvShaderAtomicFloatRequested();
+
+// GL_INTEL_shader_atomic_float_minmax: atomicMin, atomicMax, atomicExchange
+// and atomicCompSwap on single-precision floats in buffer and shared
+// variables. The minimum and maximum keep a signaling NaN operand (the stored
+// one first) and give the other operand for a quiet NaN; the compare-exchange
+// compares as floating-point values (no NaN is equal, the two zeros are).
+// False unless APPGL_ADVERTISE_INTEL_SHADER_ATOMIC_FLOAT_MINMAX=1: while it is
+// false the name is not advertised, and the front end refuses the extension's
+// directive and leaves its macro undefined.
+bool intelShaderAtomicFloatMinmaxRequested();
+
 // Resolve the launch-time advertising controls once per process. The snapshot
 // is also the audit surface used by the focused probe and conformance preflight.
 const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot();

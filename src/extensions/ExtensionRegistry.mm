@@ -325,6 +325,18 @@ void seedBaseExtensions(RegistryState& state) {
     if (intelBlackholeRenderRequested()) {
         appendExtensionIfMissing(state, "GL_INTEL_blackhole_render");
     }
+    // The atomic memory functions on 64-bit integers and on single-precision
+    // floats, in either profile, each name while its own switch is on; the
+    // shading-language directive and macro follow the name.
+    if (nvShaderAtomicInt64Requested()) {
+        appendExtensionIfMissing(state, "GL_NV_shader_atomic_int64");
+    }
+    if (nvShaderAtomicFloatRequested()) {
+        appendExtensionIfMissing(state, "GL_NV_shader_atomic_float");
+    }
+    if (intelShaderAtomicFloatMinmaxRequested()) {
+        appendExtensionIfMissing(state, "GL_INTEL_shader_atomic_float_minmax");
+    }
     if (appglAdvertiseCompatProfile()) {
         state.activeExtensions.push_back("GL_ARB_compatibility");
     }

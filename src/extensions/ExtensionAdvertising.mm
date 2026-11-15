@@ -842,6 +842,27 @@ bool extFogCoordRequested() {
     return enabled;
 }
 
+bool nvShaderAtomicInt64Requested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-nv-shader-atomic-int64", {},
+        {"APPGL_ADVERTISE_NV_SHADER_ATOMIC_INT64"}, false);
+    return enabled;
+}
+
+bool nvShaderAtomicFloatRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-nv-shader-atomic-float", {},
+        {"APPGL_ADVERTISE_NV_SHADER_ATOMIC_FLOAT"}, false);
+    return enabled;
+}
+
+bool intelShaderAtomicFloatMinmaxRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-intel-shader-atomic-float-minmax", {},
+        {"APPGL_ADVERTISE_INTEL_SHADER_ATOMIC_FLOAT_MINMAX"}, false);
+    return enabled;
+}
+
 bool nvFogDistanceRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-fog-distance", {}, {"APPGL_ADVERTISE_NV_FOG_DISTANCE"}, true);
