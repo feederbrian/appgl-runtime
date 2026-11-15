@@ -53079,6 +53079,15 @@ bool validateTextureLookupBiasStageRestrictions(const std::string& rawSource,
     if (stage == GL_FRAGMENT_SHADER) {
         return true;
     }
+    // A compute stage that enables GL_NV_compute_shader_derivatives computes
+    // its level of detail from derivatives and takes the optional bias, as a
+    // fragment stage does; without the name it stays refused here.
+    if (stage == GL_COMPUTE_SHADER &&
+        appgl::extensions::nvComputeShaderDerivativesRequested() &&
+        appgl::glslSourceEnablesExtension(
+            rawSource, "GL_NV_compute_shader_derivatives")) {
+        return true;
+    }
 
     const auto samplerTypes = parseSamplerUniformTypesForValidation(rawSource);
     if (samplerTypes.empty()) {

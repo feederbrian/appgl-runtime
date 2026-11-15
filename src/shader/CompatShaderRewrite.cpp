@@ -4270,6 +4270,12 @@ bool validateImplicitGeometryShader4ClipDistanceAccess(
 
 }  // namespace
 
+bool glslSourceEnablesExtension(const std::string& source,
+                                std::string_view name)
+{
+    return effectiveExtensionEnabled(source, name, false);
+}
+
 GeometryShader4DirectiveState scanGeometryShader4Directive(
     std::string_view source)
 {
@@ -5068,6 +5074,16 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
 
     const bool isVertex = (stage == GL_VERTEX_SHADER);
     const bool isFragment = (stage == GL_FRAGMENT_SHADER);
+    // The stages where a texture lookup computes its level of detail from
+    // derivatives and so takes the optional bias: a fragment stage, and a
+    // compute stage that enables GL_NV_compute_shader_derivatives ("use of
+    // the optional LOD bias parameter to adjust the computed level of detail
+    // values in texture lookup functions" in compute shaders).
+    const bool implicitLodStage =
+        isFragment ||
+        (stage == GL_COMPUTE_SHADER &&
+         effectiveExtensionEnabled(std::string(source),
+                                   "GL_NV_compute_shader_derivatives", false));
     const bool isGeometry = (stage == GL_GEOMETRY_SHADER);
     const bool isTessControl = (stage == GL_TESS_CONTROL_SHADER);
     const bool isTessEvaluation = (stage == GL_TESS_EVALUATION_SHADER);
@@ -6049,7 +6065,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             }
             if (replaced) {
                 gpuShader4ShadowPreamble.append(wrapper.commonSource);
-                if (isFragment && wrapper.fragmentSource) {
+                if (implicitLodStage && wrapper.fragmentSource) {
                     gpuShader4ShadowPreamble.append(wrapper.fragmentSource);
                 }
                 didGpuShader4ShadowFixup = true;
@@ -6075,7 +6091,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             replaceIdentifier(result.source, name,
                               legacyLookupForwarderName(name));
             appendLegacyLookupForwarder(legacyLookupForwarders, forwarder,
-                                        isFragment, hasGpuShader4Directive);
+                                        implicitLodStage, hasGpuShader4Directive);
         }
     }
     bool didGpuShader4TextureAliasFixup = false;
@@ -7228,8 +7244,10 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     //     2-arg wrapper existed, so `tex-miplevel-selection
     //     gl2:textureProj(bias) 2DShadow` failed with
     //     "'appgl_shadow2DProj' : no matching overloaded function found".
-    //     Bias is fragment-stage-only in GLSL, hence the `isFragment`
-    //     guard — emitting it in a vertex shader is itself an error.
+    //     Bias takes a level of detail computed from derivatives: a
+    //     fragment stage, or a compute stage that enables
+    //     GL_NV_compute_shader_derivatives (`implicitLodStage`); emitting it
+    //     in a vertex shader is itself an error.
     //
     //   · `shadow1DProj`, which had no rewrite at all.
     if (legacy.rewroteShadow2DProj) {
@@ -7237,7 +7255,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             "vec4 appgl_shadow2DProj(sampler2DShadow s, vec4 p) {\n"
             "    return vec4(vec3(textureProj(s, p)), 1.0);\n"
             "}\n");
-        if (isFragment) {
+        if (implicitLodStage) {
             preamble.append(
                 "vec4 appgl_shadow2DProj(sampler2DShadow s, vec4 p, "
                 "float b) {\n"
@@ -7256,7 +7274,7 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             "vec4 appgl_shadow1DProj(sampler1DShadow s, vec4 p) {\n"
             "    return vec4(vec3(textureProj(s, p)), 1.0);\n"
             "}\n");
-        if (isFragment) {
+        if (implicitLodStage) {
             preamble.append(
                 "vec4 appgl_shadow1DProj(sampler1DShadow s, vec4 p, "
                 "float b) {\n"

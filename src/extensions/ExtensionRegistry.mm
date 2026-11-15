@@ -325,6 +325,12 @@ void seedBaseExtensions(RegistryState& state) {
     if (intelBlackholeRenderRequested()) {
         appendExtensionIfMissing(state, "GL_INTEL_blackhole_render");
     }
+    // GL_NV_compute_shader_derivatives, in either profile, while its flag is
+    // on: the front end honours the directive and keeps the macro exactly
+    // while the name is in this list.
+    if (nvComputeShaderDerivativesRequested()) {
+        appendExtensionIfMissing(state, "GL_NV_compute_shader_derivatives");
+    }
     // The atomic memory functions on 64-bit integers and on single-precision
     // floats, in either profile, each name while its own switch is on; the
     // shading-language directive and macro follow the name.

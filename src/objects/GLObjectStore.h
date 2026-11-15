@@ -1943,6 +1943,10 @@ struct GLProgramObject {
     // GL_ARB_compute_variable_group_size: a compute shader of the program
     // declares local_size_variable; the dispatch gives the workgroup size.
     bool computeLocalSizeVariable = false;
+    // GL_NV_compute_shader_derivatives: the program's derivative group
+    // (ComputeExecutionModes::derivativeGroup), checked against a workgroup
+    // size DispatchComputeGroupSizeARB gives.
+    std::uint32_t computeDerivativeGroup = 0;
     // Retained id<MTLComputePipelineState> (CFBridgingRetain'd; released
     // at linkProgram reset and at program delete via releaseProgram).
     void* metalComputePipelineState = nullptr;

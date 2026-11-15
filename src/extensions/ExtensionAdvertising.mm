@@ -869,6 +869,13 @@ bool nvFogDistanceRequested() {
     return enabled;
 }
 
+bool nvComputeShaderDerivativesRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-nv-compute-shader-derivatives", {},
+        {"APPGL_ADVERTISE_NV_COMPUTE_SHADER_DERIVATIVES"}, true);
+    return enabled;
+}
+
 bool meshShaderStagesRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "ext-mesh-shader", {}, {"APPGL_EXT_MESH_SHADER"}, true);

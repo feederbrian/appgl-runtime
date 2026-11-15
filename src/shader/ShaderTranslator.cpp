@@ -18009,6 +18009,11 @@ ComputeExecutionModes extractComputeModes(const std::uint32_t* spirv, std::size_
             modes.localSizeZ = std::max<std::uint32_t>(1,
                 compiler.get_execution_mode_argument(spv::ExecutionModeLocalSize, 2));
         }
+        if (bitset.get(spv::ExecutionModeDerivativeGroupQuadsNV)) {
+            modes.derivativeGroup = 1;
+        } else if (bitset.get(spv::ExecutionModeDerivativeGroupLinearNV)) {
+            modes.derivativeGroup = 2;
+        }
     } catch (...) {}
     return modes;
 }

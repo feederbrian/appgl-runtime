@@ -298,6 +298,9 @@ struct ComputeExecutionModes {
     std::uint32_t localSizeX = 1;
     std::uint32_t localSizeY = 1;
     std::uint32_t localSizeZ = 1;
+    // GL_NV_compute_shader_derivatives: 0 none, 1 derivative_group_quadsNV,
+    // 2 derivative_group_linearNV (the DerivativeGroup execution modes).
+    std::uint32_t derivativeGroup = 0;
 };
 
 // Phase 8X Group 4d follow-up⁵ — output of `compileGLSLProgram`. Both

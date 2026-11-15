@@ -2827,6 +2827,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         programObject->computeLocalSizeY = 0;
         programObject->computeLocalSizeZ = 0;
         programObject->computeLocalSizeVariable = false;
+        programObject->computeDerivativeGroup = 0;
         impl_->releaseProgramMetalResources(*programObject);
         programObject->metalPipelineState = nullptr;
         // Release the retained MTLComputePipelineState on relink.
@@ -12940,6 +12941,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                     programObject->computeLocalSizeX = modes.localSizeX;
                     programObject->computeLocalSizeY = modes.localSizeY;
                     programObject->computeLocalSizeZ = modes.localSizeZ;
+                    programObject->computeDerivativeGroup = modes.derivativeGroup;
                 }
                 programObject->computeLocalSizeVariable = computeLocalSizeVariable;
                 // Build + retain the MTLComputePipelineState. Failures

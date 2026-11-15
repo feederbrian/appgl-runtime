@@ -552,4 +552,10 @@ bool validateStructMemberQualifiers(std::string_view source,
 // directive prologue, or a declaration boundary without reading comments.
 std::string maskGlslComments(const std::string& source);
 
+// The state the source's #extension directives leave `name` in: enable,
+// require and warn turn it on, disable and `all : disable` turn it off;
+// directives in comments and strings do not count. Off without a directive.
+bool glslSourceEnablesExtension(const std::string& source,
+                                std::string_view name);
+
 }  // namespace appgl

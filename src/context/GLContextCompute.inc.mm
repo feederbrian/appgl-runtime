@@ -186,6 +186,18 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
             pushError(GL_INVALID_VALUE);
             return false;
         }
+        // GL_NV_compute_shader_derivatives with
+        // GL_ARB_compute_variable_group_size: INVALID_VALUE when the program
+        // uses derivative_group_quadsNV and group_size_x or group_size_y is
+        // not a multiple of two, or derivative_group_linearNV and the product
+        // of the three sizes is not a multiple of four.
+        if (extensions::nvComputeShaderDerivativesRequested() &&
+            ((programObject->computeDerivativeGroup == 1 &&
+              ((variableGroupSize[0] & 1u) != 0 || (variableGroupSize[1] & 1u) != 0)) ||
+             (programObject->computeDerivativeGroup == 2 && invocations % 4 != 0))) {
+            pushError(GL_INVALID_VALUE);
+            return false;
+        }
     }
     // GL 4.6 §2.3.3 — conditional render predicate. Skipped dispatches
     // do not advance query counters or update shader-visible storage.

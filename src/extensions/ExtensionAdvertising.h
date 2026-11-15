@@ -162,6 +162,15 @@ bool bindlessTextureRequested();
 // tokens are the compatibility profile's own and stay as they are.
 bool extFogCoordRequested();
 
+// GL_NV_compute_shader_derivatives: derivatives and implicit level-of-detail
+// lookups in compute shaders over 2x2 invocation groups
+// (derivative_group_quadsNV, derivative_group_linearNV), in either profile.
+// True unless APPGL_ADVERTISE_NV_COMPUTE_SHADER_DERIVATIVES=0; while it is
+// false the name is not advertised, its shading-language macro is undefined,
+// its directive is refused and DispatchComputeGroupSizeARB checks no
+// derivative group.
+bool nvComputeShaderDerivativesRequested();
+
 // GL_NV_fog_distance: FOG_DISTANCE_MODE_NV selects how the fixed-function
 // fog distance is computed (eye radial, eye plane, eye plane absolute), in a
 // context of the compatibility profile. True unless
