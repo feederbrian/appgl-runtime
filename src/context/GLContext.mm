@@ -62675,21 +62675,25 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
         return false;
     }
 
+    // GL 4.6 compatibility section 10.3.3 and table 10.4: the colour,
+    // secondary colour and texture coordinate arrays take every type their
+    // commands accept, each element converted to floating point (the colours
+    // normalized), as the fixed-function encoder reads them.
     const bool colorArrayUsable =
         colorArray.enabled &&
         (colorArray.pointer != nullptr || colorArray.bufferName != 0) &&
-        colorArray.type == GL_FLOAT &&
+        appglLegacyClientArrayTypeConvertibleToFloat(colorArray.type) &&
         colorArray.size >= 3 && colorArray.size <= 4;
     const bool secondaryColorArrayUsable =
         secondaryColorArray.enabled &&
         (secondaryColorArray.pointer != nullptr ||
          secondaryColorArray.bufferName != 0) &&
-        secondaryColorArray.type == GL_FLOAT &&
+        appglLegacyClientArrayTypeConvertibleToFloat(secondaryColorArray.type) &&
         secondaryColorArray.size == 3;
     const bool texCoordArrayUsable =
         texCoordArray.enabled &&
         (texCoordArray.pointer != nullptr || texCoordArray.bufferName != 0) &&
-        texCoordArray.type == GL_FLOAT &&
+        appglLegacyClientArrayTypeConvertibleToFloat(texCoordArray.type) &&
         texCoordArray.size >= 1 && texCoordArray.size <= 4;
     if ((colorArray.enabled && !colorArrayUsable) ||
         (secondaryColorArray.enabled && !secondaryColorArrayUsable) ||
@@ -62775,13 +62779,15 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
         : static_cast<std::size_t>(vertexArray.size) * sizeof(GLfloat);
     const std::size_t colorStride = colorArray.stride > 0
         ? static_cast<std::size_t>(colorArray.stride)
-        : static_cast<std::size_t>(colorArray.size) * sizeof(GLfloat);
+        : appglLegacyClientArrayElementSize(colorArray.type, colorArray.size);
     const std::size_t secondaryColorStride = secondaryColorArray.stride > 0
         ? static_cast<std::size_t>(secondaryColorArray.stride)
-        : static_cast<std::size_t>(secondaryColorArray.size) * sizeof(GLfloat);
+        : appglLegacyClientArrayElementSize(secondaryColorArray.type,
+                                            secondaryColorArray.size);
     const std::size_t texCoordStride = texCoordArray.stride > 0
         ? static_cast<std::size_t>(texCoordArray.stride)
-        : static_cast<std::size_t>(texCoordArray.size) * sizeof(GLfloat);
+        : appglLegacyClientArrayElementSize(texCoordArray.type,
+                                            texCoordArray.size);
 
     const std::uint8_t* vertexBase = nullptr;
     std::size_t vertexAvailableBytes = 0;
@@ -62823,60 +62829,44 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
         if (vp == nullptr) {
             return false;
         }
-        const GLfloat* cp = colorArrayUsable
-            ? elementPointer(
-                  colorBase, colorAvailableBytes, sourceIndex, colorStride,
-                  static_cast<std::size_t>(colorArray.size) * sizeof(GLfloat))
-            : nullptr;
-        const GLfloat* sp = secondaryColorArrayUsable
-            ? elementPointer(
-                  secondaryColorBase,
-                  secondaryColorAvailableBytes,
-                  sourceIndex,
-                  secondaryColorStride,
-                  static_cast<std::size_t>(secondaryColorArray.size) *
-                      sizeof(GLfloat))
-            : nullptr;
-        const GLfloat* tp = texCoordArrayUsable
-            ? elementPointer(
-                  texCoordBase, texCoordAvailableBytes, sourceIndex,
-                  texCoordStride,
-                  static_cast<std::size_t>(texCoordArray.size) * sizeof(GLfloat))
-            : nullptr;
-        if ((colorArrayUsable && cp == nullptr) ||
-            (secondaryColorArrayUsable && sp == nullptr) ||
-            (texCoordArrayUsable && tp == nullptr)) {
-            return false;
-        }
-
         LegacyTranslatedClientVertex& vertex = vertices[sourceIndex];
         vertex.position[0] = vp[0];
         vertex.position[1] = vp[1];
         vertex.position[2] = vertexArray.size >= 3 ? vp[2] : 0.0f;
         vertex.position[3] = vertexArray.size >= 4 ? vp[3] : 1.0f;
+        // A component the array's size leaves out keeps the attribute's
+        // current value; an element outside its storage refuses the draw.
         std::memcpy(vertex.color, immediate.currentColor, sizeof(vertex.color));
-        if (cp != nullptr) {
-            vertex.color[0] = cp[0];
-            vertex.color[1] = cp[1];
-            vertex.color[2] = cp[2];
-            vertex.color[3] = colorArray.size >= 4 ? cp[3] : vertex.color[3];
+        if (colorArrayUsable &&
+            !appglLegacyClientArrayReadFloatVector(
+                colorBase, colorAvailableBytes, sourceIndex, colorStride,
+                colorArray.size, colorArray.type,
+                /*normalizeIntegral=*/true, vertex.color, vertex.color)) {
+            return false;
         }
         std::memcpy(vertex.secondaryColor,
                     fixedFunctionCurrentSecondaryColor,
                     sizeof(vertex.secondaryColor));
-        if (sp != nullptr) {
-            vertex.secondaryColor[0] = sp[0];
-            vertex.secondaryColor[1] = sp[1];
-            vertex.secondaryColor[2] = sp[2];
+        if (secondaryColorArrayUsable) {
+            if (!appglLegacyClientArrayReadFloatVector(
+                    secondaryColorBase, secondaryColorAvailableBytes,
+                    sourceIndex, secondaryColorStride,
+                    secondaryColorArray.size, secondaryColorArray.type,
+                    /*normalizeIntegral=*/true, vertex.secondaryColor,
+                    vertex.secondaryColor)) {
+                return false;
+            }
             vertex.secondaryColor[3] = 1.0f;
         }
         std::memcpy(vertex.texcoord, immediate.currentTexcoord,
                     sizeof(vertex.texcoord));
-        if (tp != nullptr) {
-            vertex.texcoord[0] = tp[0];
-            vertex.texcoord[1] = texCoordArray.size >= 2 ? tp[1] : vertex.texcoord[1];
-            vertex.texcoord[2] = texCoordArray.size >= 3 ? tp[2] : vertex.texcoord[2];
-            vertex.texcoord[3] = texCoordArray.size >= 4 ? tp[3] : vertex.texcoord[3];
+        if (texCoordArrayUsable &&
+            !appglLegacyClientArrayReadFloatVector(
+                texCoordBase, texCoordAvailableBytes, sourceIndex,
+                texCoordStride, texCoordArray.size, texCoordArray.type,
+                /*normalizeIntegral=*/false, vertex.texcoord,
+                vertex.texcoord)) {
+            return false;
         }
         populated[sourceIndex] = 1;
     }
