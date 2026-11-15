@@ -3377,8 +3377,10 @@ static id<MTLTexture> firstAdditionalColorTargetTexture(
 // gl_ClipDistance for a half-space that is not enabled has no effect, while
 // Metal clips by every element of the vertex function's [[clip_distance]]
 // array. Returns the elements to neutralize: the clip distances whose
-// half-space is not enabled in enabledMask, when the entry function writes the
-// array (its output starts zero-initialized). The clip distances are the
+// half-space is not enabled in enabledMask, when the vertex function writes the
+// array: an element in the entry function, or the whole array handed to a
+// function the entry function calls (its output starts zero-initialized). The
+// clip distances are the
 // elements with a per-element varying gl_ClipDistance_K [[user(clipK)]], or
 // every element of a function that carries no cull distance; the elements
 // after them carry cull distances, which no enable governs. 0 when the
@@ -3446,6 +3448,21 @@ static unsigned translatedVertexMslDisabledClipDistances(
         }
         written = i + 1 < vertexMSL.size() && vertexMSL[i] == '=' &&
                   vertexMSL[i + 1] != '=';
+    }
+    // The array used whole (out.gl_ClipDistance with no subscript): handed to
+    // a function, which writes it through the reference it is given, or
+    // copied. A vertex program of the assembly route is drawn this way: the
+    // lowered stage function is called from the entry function. The variant
+    // writes zero only to disabled planes, so a use that does not write
+    // costs a variant and changes no value.
+    static constexpr char kWhole[] = "out.gl_ClipDistance";
+    for (std::size_t at = vertexMSL.find(kWhole);
+         at != std::string::npos && !written;
+         at = vertexMSL.find(kWhole, at + 1)) {
+        const std::size_t next = at + sizeof(kWhole) - 1;
+        const char c = next < vertexMSL.size() ? vertexMSL[next] : ';';
+        written = c != '[' && c != '_' && !(c >= '0' && c <= '9') &&
+                  !(c >= 'A' && c <= 'Z') && !(c >= 'a' && c <= 'z');
     }
     if (!written) {
         return 0u;
