@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 6 Nov 2026 04:46:56 -0800
-Subject: [PATCH 78/86] MSL: keep a block member array's component on each
+Subject: [PATCH 78/87] MSL: keep a block member array's component on each
  element
 
 GLSL 4.60 section 4.4.1 lets a block member that is an array of
