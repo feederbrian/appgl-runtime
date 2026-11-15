@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 30 Sep 2026 04:15:25 -0700
-Subject: [PATCH 37/95] Accept invariant on non-vertex pipeline inputs below
+Subject: [PATCH 37/96] Accept invariant on non-vertex pipeline inputs below
  GLSL 4.60
 
 Desktop GLSL 4.20 through 4.50 list `invariant centroid in vec4 Color;`

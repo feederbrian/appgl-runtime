@@ -1,0 +1,113 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sun, 15 Nov 2026 03:09:37 -0800
+Subject: [PATCH 96/96] Check a derivative group's workgroup size on the whole
+ program
+
+GL_NV_compute_shader_derivatives makes it an error to use
+derivative_group_quadsNV with a workgroup whose first or second size
+is odd, or derivative_group_linearNV with one whose invocation count
+is not a multiple of four, and to give both qualifiers. Desktop GLSL
+lets a program link several compute shaders, any one of which may
+declare the workgroup size (GLSL 4.60 section 4.4.1.4), so a shader
+with the qualifier but no size of its own is not in error alone.
+
+Under the relaxed rules that compile desktop OpenGL GLSL, a shader
+that declares no workgroup size no longer reads the default size of
+1 against the qualifier; the link applies the size rule to the
+program's size once a shader has declared it. Both qualifiers in two
+declarations of one shader are refused as they are in one
+declaration, on every client, and two shaders of one program that
+give different qualifiers fail to link. The program keeps the
+derivative group its shaders declare, so a program whose qualifier
+is in a shader other than the first still carries it.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp  | 22 ++++++++++++++++++---
+ glslang/MachineIndependent/linkValidate.cpp | 20 +++++++++++++++++++
+ 2 files changed, 39 insertions(+), 3 deletions(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 8815698..0159156 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -12957,10 +12957,25 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+         error(loc, "cannot be both specified", "derivative_group_quadsNV and derivative_group_linearNV", "");
+     }
+ 
++    // [appgl-local] GL_NV_compute_shader_derivatives: "It is a compile-time error if both qualifiers are specified",
++    // whether one declaration or two declarations of the shader give them.
++    if ((publicType.shaderQualifiers.layoutDerivativeGroupQuads &&
++         intermediate.getLayoutDerivativeModeNone() == LayoutDerivativeGroupLinear) ||
++        (publicType.shaderQualifiers.layoutDerivativeGroupLinear &&
++         intermediate.getLayoutDerivativeModeNone() == LayoutDerivativeGroupQuads))
++        error(loc, "cannot be both specified", "derivative_group_quadsNV and derivative_group_linearNV", "");
++    // [appgl-local] Desktop OpenGL links several compute shaders into one program, whose workgroup size is the one
++    // any of them declares (GLSL 4.60 section 4.4.1.4). Under the relaxed rules that compile desktop OpenGL GLSL a
++    // shader that declares no workgroup size leaves the derivative group's size rule to the link
++    // (TIntermediate::finalCheck), which applies it to the program's size; a shader that declares a size is checked
++    // here, its undeclared dimensions being 1.
++    const bool appglSizeRuleAtLink = spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && ! isEsProfile() &&
++                                     ! intermediate.isLocalSizeSet() && ! intermediate.isLocalSizeSpecialized();
+     if (publicType.shaderQualifiers.layoutDerivativeGroupQuads) {
+         if (publicType.qualifier.storage == EvqVaryingIn) {
+-            if ((intermediate.getLocalSizeSpecId(0) == TQualifier::layoutNotSet && (intermediate.getLocalSize(0) & 1)) ||
+-                (intermediate.getLocalSizeSpecId(1) == TQualifier::layoutNotSet && (intermediate.getLocalSize(1) & 1)))
++            if (! appglSizeRuleAtLink &&
++                ((intermediate.getLocalSizeSpecId(0) == TQualifier::layoutNotSet && (intermediate.getLocalSize(0) & 1)) ||
++                 (intermediate.getLocalSizeSpecId(1) == TQualifier::layoutNotSet && (intermediate.getLocalSize(1) & 1))))
+                 error(loc, "requires local_size_x and local_size_y to be multiple of two", "derivative_group_quadsNV", "");
+             else
+                 intermediate.setLayoutDerivativeMode(LayoutDerivativeGroupQuads);
+@@ -12970,7 +12985,8 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+     }
+     if (publicType.shaderQualifiers.layoutDerivativeGroupLinear) {
+         if (publicType.qualifier.storage == EvqVaryingIn) {
+-            if (intermediate.getLocalSizeSpecId(0) == TQualifier::layoutNotSet &&
++            if (! appglSizeRuleAtLink &&
++                intermediate.getLocalSizeSpecId(0) == TQualifier::layoutNotSet &&
+                 intermediate.getLocalSizeSpecId(1) == TQualifier::layoutNotSet &&
+                 intermediate.getLocalSizeSpecId(2) == TQualifier::layoutNotSet &&
+                 (intermediate.getLocalSize(0) *
+diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
+index db8805f..8c7ba02 100644
+--- a/glslang/MachineIndependent/linkValidate.cpp
++++ b/glslang/MachineIndependent/linkValidate.cpp
+@@ -627,6 +627,14 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
+ 
+     MERGE_TRUE(pointMode);
+ 
++    // [appgl-local] GL_NV_compute_shader_derivatives: the program's derivative group is the one its compute shaders
++    // declare; the two qualifiers in different shaders of one program are refused as they are in one shader ("It is
++    // a compile-time error if both qualifiers are specified").
++    if (computeDerivativeMode == LayoutDerivativeNone)
++        computeDerivativeMode = unit.computeDerivativeMode;
++    else if (unit.computeDerivativeMode != LayoutDerivativeNone && unit.computeDerivativeMode != computeDerivativeMode)
++        error(infoSink, "Contradictory derivative groups: derivative_group_quadsNV and derivative_group_linearNV");
++
+     // [appgl-local] GL_ARB_compute_variable_group_size: "If one compute shader attached to a program declares a
+     // variable local group size and a second compute shader attached to the same program declares a fixed local
+     // group size, a link-time error results." Checked against the units merged so far, before this unit's fixed
+@@ -1864,6 +1872,18 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+         break;
+     case EShLangCompute:
+         sharedBlockCheck(infoSink);
++        // [appgl-local] GL_NV_compute_shader_derivatives: the derivative group's rule on the program's workgroup size
++        // once a shader has declared it ("derivative_group_quadsNV ... a local group size whose first or second
++        // dimension is not a multiple of two"; "derivative_group_linearNV ... whose total number of invocations is not
++        // a multiple of four"), for a shader that left the rule to the link (TParseContext); dimensions given by a
++        // specialization constant are not known here.
++        if (computeDerivativeMode == LayoutDerivativeGroupQuads && isLocalSizeSet() &&
++            ((localSizeSpecId[0] == TQualifier::layoutNotSet && (localSize[0] & 1)) ||
++             (localSizeSpecId[1] == TQualifier::layoutNotSet && (localSize[1] & 1))))
++            error(infoSink, "derivative_group_quadsNV requires local_size_x and local_size_y to be multiple of two");
++        if (computeDerivativeMode == LayoutDerivativeGroupLinear && isLocalSizeSet() && ! isLocalSizeSpecialized() &&
++            (localSize[0] * localSize[1] * localSize[2]) % 4 != 0)
++            error(infoSink, "derivative_group_linearNV requires total group size to be multiple of four");
+         break;
+     case EShLangRayGen:
+     case EShLangIntersect:
+-- 
+2.50.1 (Apple Git-155)
+

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 28 Sep 2026 05:19:17 -0700
-Subject: [PATCH 34/95] Require sized block arrays and refuse deprecated member
+Subject: [PATCH 34/96] Require sized block arrays and refuse deprecated member
  qualifiers
 
 A uniform or shader storage block array names as many buffer bindings

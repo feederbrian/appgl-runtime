@@ -1940,7 +1940,7 @@ index 45ada17..e07efd9 100644
          {
              if (typeLoc.type->isOpaque())
 diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
-index 99771e1..8815698 100644
+index 99771e1..0159156 100644
 --- a/glslang/MachineIndependent/ParseHelper.cpp
 +++ b/glslang/MachineIndependent/ParseHelper.cpp
 @@ -72,13 +72,21 @@ TParseContext::TParseContext(TSymbolTable& symbolTable, TIntermediate& interm, b
@@ -4448,7 +4448,45 @@ index 99771e1..8815698 100644
      if (publicType.shaderQualifiers.earlyFragmentTests) {
          if (publicType.qualifier.storage == EvqVaryingIn)
              intermediate.setEarlyFragmentTests();
-@@ -11486,14 +13020,39 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+@@ -11423,10 +12957,25 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+         error(loc, "cannot be both specified", "derivative_group_quadsNV and derivative_group_linearNV", "");
+     }
+ 
++    // [appgl-local] GL_NV_compute_shader_derivatives: "It is a compile-time error if both qualifiers are specified",
++    // whether one declaration or two declarations of the shader give them.
++    if ((publicType.shaderQualifiers.layoutDerivativeGroupQuads &&
++         intermediate.getLayoutDerivativeModeNone() == LayoutDerivativeGroupLinear) ||
++        (publicType.shaderQualifiers.layoutDerivativeGroupLinear &&
++         intermediate.getLayoutDerivativeModeNone() == LayoutDerivativeGroupQuads))
++        error(loc, "cannot be both specified", "derivative_group_quadsNV and derivative_group_linearNV", "");
++    // [appgl-local] Desktop OpenGL links several compute shaders into one program, whose workgroup size is the one
++    // any of them declares (GLSL 4.60 section 4.4.1.4). Under the relaxed rules that compile desktop OpenGL GLSL a
++    // shader that declares no workgroup size leaves the derivative group's size rule to the link
++    // (TIntermediate::finalCheck), which applies it to the program's size; a shader that declares a size is checked
++    // here, its undeclared dimensions being 1.
++    const bool appglSizeRuleAtLink = spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && ! isEsProfile() &&
++                                     ! intermediate.isLocalSizeSet() && ! intermediate.isLocalSizeSpecialized();
+     if (publicType.shaderQualifiers.layoutDerivativeGroupQuads) {
+         if (publicType.qualifier.storage == EvqVaryingIn) {
+-            if ((intermediate.getLocalSizeSpecId(0) == TQualifier::layoutNotSet && (intermediate.getLocalSize(0) & 1)) ||
+-                (intermediate.getLocalSizeSpecId(1) == TQualifier::layoutNotSet && (intermediate.getLocalSize(1) & 1)))
++            if (! appglSizeRuleAtLink &&
++                ((intermediate.getLocalSizeSpecId(0) == TQualifier::layoutNotSet && (intermediate.getLocalSize(0) & 1)) ||
++                 (intermediate.getLocalSizeSpecId(1) == TQualifier::layoutNotSet && (intermediate.getLocalSize(1) & 1))))
+                 error(loc, "requires local_size_x and local_size_y to be multiple of two", "derivative_group_quadsNV", "");
+             else
+                 intermediate.setLayoutDerivativeMode(LayoutDerivativeGroupQuads);
+@@ -11436,7 +12985,8 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+     }
+     if (publicType.shaderQualifiers.layoutDerivativeGroupLinear) {
+         if (publicType.qualifier.storage == EvqVaryingIn) {
+-            if (intermediate.getLocalSizeSpecId(0) == TQualifier::layoutNotSet &&
++            if (! appglSizeRuleAtLink &&
++                intermediate.getLocalSizeSpecId(0) == TQualifier::layoutNotSet &&
+                 intermediate.getLocalSizeSpecId(1) == TQualifier::layoutNotSet &&
+                 intermediate.getLocalSizeSpecId(2) == TQualifier::layoutNotSet &&
+                 (intermediate.getLocalSize(0) *
+@@ -11486,14 +13036,39 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
          qualifier.precision != EpqNone)
          error(loc, "cannot use auxiliary, memory, interpolation, or precision qualifier in a default qualifier declaration (declaration with no type)", "qualifier", "");
  
@@ -4489,7 +4527,7 @@ index 99771e1..8815698 100644
      switch (qualifier.storage) {
      case EvqUniform:
          if (qualifier.hasMatrix())
-@@ -11530,7 +13089,7 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
+@@ -11530,7 +13105,7 @@ void TParseContext::updateStandaloneQualifierDefaults(const TSourceLoc& loc, con
          return;
      }
  
@@ -4498,7 +4536,7 @@ index 99771e1..8815698 100644
          error(loc, "cannot declare a default, include a type or full declaration", "binding", "");
      if (qualifier.hasAnyLocation())
          error(loc, "cannot declare a default, use a full declaration", "location/component/index", "");
-@@ -11599,6 +13158,25 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
+@@ -11599,6 +13174,25 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
          (expression->getBasicType() != EbtInt && expression->getBasicType() != EbtUint) ||
          expression->getType().isArray() || expression->getType().isMatrix() || expression->getType().isVector())
              error(loc, "condition must be a scalar integer expression", "switch", "");
@@ -4524,7 +4562,7 @@ index 99771e1..8815698 100644
  
      // If there is nothing to do, drop the switch but still execute the expression
      TIntermSequence* switchSequence = switchSequenceStack.back();
-@@ -11634,6 +13212,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
+@@ -11634,6 +13228,30 @@ TIntermNode* TParseContext::addSwitch(const TSourceLoc& loc, TIntermTyped* expre
      return switchNode;
  }
  
@@ -5410,7 +5448,7 @@ index 8b56f4d..10d0d43 100644
      }
  #line 12457 "MachineIndependent/glslang_tab.cpp"
 diff --git a/glslang/MachineIndependent/linkValidate.cpp b/glslang/MachineIndependent/linkValidate.cpp
-index 0879fa7..db8805f 100644
+index 0879fa7..8c7ba02 100644
 --- a/glslang/MachineIndependent/linkValidate.cpp
 +++ b/glslang/MachineIndependent/linkValidate.cpp
 @@ -97,6 +97,7 @@ void TIntermediate::warn(TInfoSink& infoSink, const TSourceLoc* loc, EShMessages
@@ -5473,10 +5511,18 @@ index 0879fa7..db8805f 100644
  
      // The GLSL specification requires that at least one compilation unit
      // must declare the vertex spacing layout, but not all units need to do so.
-@@ -599,6 +627,15 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
+@@ -599,6 +627,23 @@ void TIntermediate::mergeModes(TInfoSink& infoSink, TIntermediate& unit)
  
      MERGE_TRUE(pointMode);
  
++    // [appgl-local] GL_NV_compute_shader_derivatives: the program's derivative group is the one its compute shaders
++    // declare; the two qualifiers in different shaders of one program are refused as they are in one shader ("It is
++    // a compile-time error if both qualifiers are specified").
++    if (computeDerivativeMode == LayoutDerivativeNone)
++        computeDerivativeMode = unit.computeDerivativeMode;
++    else if (unit.computeDerivativeMode != LayoutDerivativeNone && unit.computeDerivativeMode != computeDerivativeMode)
++        error(infoSink, "Contradictory derivative groups: derivative_group_quadsNV and derivative_group_linearNV");
++
 +    // [appgl-local] GL_ARB_compute_variable_group_size: "If one compute shader attached to a program declares a
 +    // variable local group size and a second compute shader attached to the same program declares a fixed local
 +    // group size, a link-time error results." Checked against the units merged so far, before this unit's fixed
@@ -5489,7 +5535,7 @@ index 0879fa7..db8805f 100644
      for (int i = 0; i < 3; ++i) {
          // The GLSL specification requires that all workgroup size declarations must match
          // but not all units have to declare the layout.
-@@ -1054,6 +1091,79 @@ void TIntermediate::mergeBlockDefinitions(TInfoSink& infoSink, TIntermSymbol* bl
+@@ -1054,6 +1099,79 @@ void TIntermediate::mergeBlockDefinitions(TInfoSink& infoSink, TIntermSymbol* bl
  // Merge the linker objects from unitLinkerObjects into linkerObjects.
  // Duplication is expected and filtered out, but contradictions are an error.
  //
@@ -5569,7 +5615,7 @@ index 0879fa7..db8805f 100644
  void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& linkerObjects, const TIntermSequence& unitLinkerObjects, EShLanguage unitStage)
  {
      // Error check and merge the linker objects (duplicates should not be created)
-@@ -1065,7 +1175,10 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
+@@ -1065,7 +1183,10 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
              TIntermSymbol* unitSymbol = unitLinkerObjects[unitLinkObj]->getAsSymbolNode();
              assert(symbol && unitSymbol);
  
@@ -5581,7 +5627,7 @@ index 0879fa7..db8805f 100644
                  // filter out copy
                  merge = false;
  
-@@ -1135,9 +1248,11 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
+@@ -1135,9 +1256,11 @@ void TIntermediate::mergeLinkerObjects(TInfoSink& infoSink, TIntermSequence& lin
          if (language == EShLangGeometry && unitStage == EShLangGeometry)
          {
              TIntermSymbol* unitSymbol = unitLinkerObjects[unitLinkObj]->getAsSymbolNode();
@@ -5594,7 +5640,7 @@ index 0879fa7..db8805f 100644
                      (! unitSymbol->getArraySizes()->isImplicitlySized() &&
                          unitSymbol->getArraySizes()->getDimSize(0) != TQualifier::mapGeometryToSize(getInputPrimitive())))
                      error(infoSink, "Not all array sizes match across all geometry shaders in the program");
-@@ -1573,11 +1688,47 @@ void TIntermediate::sharedBlockCheck(TInfoSink& infoSink)
+@@ -1573,11 +1696,47 @@ void TIntermediate::sharedBlockCheck(TInfoSink& infoSink)
  // Also, lock in defaults of things not set.
  // Defer adopting implicit array sizes to later, after all stages are merged.
  //
@@ -5642,7 +5688,7 @@ index 0879fa7..db8805f 100644
      if (numEntryPoints < 1) {
          if (getSource() == EShSourceGlsl)
              error(infoSink, "Missing entry point: Each stage requires one entry point");
-@@ -1587,6 +1738,7 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+@@ -1587,6 +1746,7 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
  
      // recursion and missing body checking
      checkCallGraphCycles(infoSink);
@@ -5650,7 +5696,7 @@ index 0879fa7..db8805f 100644
      checkCallGraphBodies(infoSink, keepUncalled);
  
      // overlap/alias/missing I/O, etc.
-@@ -1682,6 +1834,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+@@ -1682,6 +1842,26 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
              error(infoSink, "At least one shader must specify an output layout primitive");
          if (vertices == TQualifier::layoutNotSet)
              error(infoSink, "At least one shader must specify a layout(max_vertices = value)");
@@ -5677,7 +5723,26 @@ index 0879fa7..db8805f 100644
          break;
      case EShLangFragment:
          // for GL_ARB_post_depth_coverage, EarlyFragmentTest is set automatically in
-@@ -1815,6 +1987,476 @@ void TIntermediate::checkCallGraphCycles(TInfoSink& infoSink)
+@@ -1692,6 +1872,18 @@ void TIntermediate::finalCheck(TInfoSink& infoSink, bool keepUncalled)
+         break;
+     case EShLangCompute:
+         sharedBlockCheck(infoSink);
++        // [appgl-local] GL_NV_compute_shader_derivatives: the derivative group's rule on the program's workgroup size
++        // once a shader has declared it ("derivative_group_quadsNV ... a local group size whose first or second
++        // dimension is not a multiple of two"; "derivative_group_linearNV ... whose total number of invocations is not
++        // a multiple of four"), for a shader that left the rule to the link (TParseContext); dimensions given by a
++        // specialization constant are not known here.
++        if (computeDerivativeMode == LayoutDerivativeGroupQuads && isLocalSizeSet() &&
++            ((localSizeSpecId[0] == TQualifier::layoutNotSet && (localSize[0] & 1)) ||
++             (localSizeSpecId[1] == TQualifier::layoutNotSet && (localSize[1] & 1))))
++            error(infoSink, "derivative_group_quadsNV requires local_size_x and local_size_y to be multiple of two");
++        if (computeDerivativeMode == LayoutDerivativeGroupLinear && isLocalSizeSet() && ! isLocalSizeSpecialized() &&
++            (localSize[0] * localSize[1] * localSize[2]) % 4 != 0)
++            error(infoSink, "derivative_group_linearNV requires total group size to be multiple of four");
+         break;
+     case EShLangRayGen:
+     case EShLangIntersect:
+@@ -1815,6 +2007,476 @@ void TIntermediate::checkCallGraphCycles(TInfoSink& infoSink)
      } while (newRoot);  // redundant loop check; should always exit via the 'break' above
  }
  
@@ -6154,7 +6219,7 @@ index 0879fa7..db8805f 100644
  //
  // See which functions are reachable from the entry point and which have bodies.
  // Reachable ones with missing bodies are errors.
-@@ -1871,10 +2513,45 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
+@@ -1871,10 +2533,45 @@ void TIntermediate::checkCallGraphBodies(TInfoSink& infoSink, bool keepUncalled)
          }
      } while (changed);
  
@@ -6201,7 +6266,7 @@ index 0879fa7..db8805f 100644
                  error(infoSink, "No function definition (body) found: ");
                  infoSink.info << "    " << call->callee << "\n";
              } else
-@@ -2035,31 +2712,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2035,31 +2732,43 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
              usedIoRT[set].push_back(range);
          return collision;
      }
@@ -6265,7 +6330,7 @@ index 0879fa7..db8805f 100644
          }
          return collision;
      }
-@@ -2083,7 +2772,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
+@@ -2083,7 +2792,11 @@ int TIntermediate::addUsedLocation(const TQualifier& qualifier, const TType& typ
      TIoRange range(locationRange, componentRange, basicTy, qualifier.hasIndex() ? qualifier.getIndex() : 0, qualifier.centroid, qualifier.smooth, qualifier.flat, qualifier.sample, qualifier.patch);
  
      // check for collisions, except for vertex inputs on desktop targeting OpenGL
@@ -6278,7 +6343,7 @@ index 0879fa7..db8805f 100644
          collision = checkLocationRange(set, range, type, typeCollision);
  
      if (collision < 0)
-@@ -2238,7 +2931,10 @@ int TIntermediate::computeTypeLocationSize(const TType& type, EShLanguage stage)
+@@ -2238,7 +2951,10 @@ int TIntermediate::computeTypeLocationSize(const TType& type, EShLanguage stage)
      if (type.isVector()) {
          if (stage == EShLangVertex && type.getQualifier().isPipeInput())
              return 1;
@@ -6290,7 +6355,7 @@ index 0879fa7..db8805f 100644
              return 2;
          else
              return 1;
-@@ -2763,6 +3459,40 @@ int TIntermediate::getBlockSize(const TType& blockType)
+@@ -2763,6 +3479,40 @@ int TIntermediate::getBlockSize(const TType& blockType)
      return lastOffset + lastMemberSize;
  }
  

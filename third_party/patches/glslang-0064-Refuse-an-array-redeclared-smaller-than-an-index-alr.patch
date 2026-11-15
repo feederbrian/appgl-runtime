@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 22:34:17 -0800
-Subject: [PATCH 64/95] Refuse an array redeclared smaller than an index
+Subject: [PATCH 64/96] Refuse an array redeclared smaller than an index
  already used
 
 An unsized array can be indexed with constant expressions and later
