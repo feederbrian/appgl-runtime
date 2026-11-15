@@ -184,7 +184,7 @@ bool nvShaderAtomicFloatRequested();
 // variables. The minimum and maximum keep a signaling NaN operand (the stored
 // one first) and give the other operand for a quiet NaN; the compare-exchange
 // compares as floating-point values (no NaN is equal, the two zeros are).
-// False unless APPGL_ADVERTISE_INTEL_SHADER_ATOMIC_FLOAT_MINMAX=1: while it is
+// True unless APPGL_ADVERTISE_INTEL_SHADER_ATOMIC_FLOAT_MINMAX=0: while it is
 // false the name is not advertised, and the front end refuses the extension's
 // directive and leaves its macro undefined.
 bool intelShaderAtomicFloatMinmaxRequested();

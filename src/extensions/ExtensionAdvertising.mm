@@ -859,7 +859,7 @@ bool nvShaderAtomicFloatRequested() {
 bool intelShaderAtomicFloatMinmaxRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-intel-shader-atomic-float-minmax", {},
-        {"APPGL_ADVERTISE_INTEL_SHADER_ATOMIC_FLOAT_MINMAX"}, false);
+        {"APPGL_ADVERTISE_INTEL_SHADER_ATOMIC_FLOAT_MINMAX"}, true);
     return enabled;
 }
 
