@@ -173,8 +173,8 @@ bool nvShaderAtomicInt64Requested();
 // floats in buffer and shared variables, and imageAtomicAdd and
 // imageAtomicExchange on float images. The translated stages use Metal's
 // float atomics in device memory and, in threadgroup memory, the 32-bit
-// unsigned atomics on the value's bits. False unless
-// APPGL_ADVERTISE_NV_SHADER_ATOMIC_FLOAT=1: while it is false the name is not
+// unsigned atomics on the value's bits. True unless
+// APPGL_ADVERTISE_NV_SHADER_ATOMIC_FLOAT=0: while it is false the name is not
 // advertised, and the front end refuses the extension's directive and leaves
 // its macro undefined.
 bool nvShaderAtomicFloatRequested();

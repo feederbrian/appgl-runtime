@@ -852,7 +852,7 @@ bool nvShaderAtomicInt64Requested() {
 bool nvShaderAtomicFloatRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-shader-atomic-float", {},
-        {"APPGL_ADVERTISE_NV_SHADER_ATOMIC_FLOAT"}, false);
+        {"APPGL_ADVERTISE_NV_SHADER_ATOMIC_FLOAT"}, true);
     return enabled;
 }
 
