@@ -126,7 +126,8 @@ bool nvFragmentProgramOptionRequested();
 // (PUSHA, POPA) and, with GL_ARB_fragment_program_shadow, its shadow targets
 // to vertex programs. It requires GL_NV_vertex_program2_option. With its
 // function false the option line is an unknown option and the name is not
-// advertised. False unless APPGL_ADVERTISE_NV_VERTEX_PROGRAM3=1.
+// advertised. True while GL_NV_vertex_program2_option is on, unless
+// APPGL_ADVERTISE_NV_VERTEX_PROGRAM3=0 turns it off.
 bool nvVertexProgram3Requested();
 // The commands both program extensions share: appglGetProcAddress
 // resolves them while either extension is requested.
