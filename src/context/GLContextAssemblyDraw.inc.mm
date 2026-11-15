@@ -43,9 +43,8 @@ constexpr GLenum kFfEmission = 0x1600;
 constexpr GLenum kFfAmbientAndDiffuse = 0x1602;
 constexpr GLenum kFfClipPlane0 = 0x3000;
 
-// The implementation's own range of shader and program names. The shared
-// name pool of glCreateShader and glCreateProgram counts up from one.
-constexpr GLuint kAssemblyInternalNameBase = 0xFFF00000u;
+// The names of the draw route's programs start at kAssemblyInternalNameBase
+// (AssemblyProgramObjects.h).
 constexpr std::size_t kAssemblyDrawPairLimit = 64;
 
 // The vertex stage of a vertex program: the lowered text with its main

@@ -10532,6 +10532,8 @@ struct GLContext::Impl {
             releaseRetainedMetalObject(entry.second);
         }
         incompleteSampledColorTextures.clear();
+        releaseRetainedMetalObject(emptyUnitSamplerState);
+        emptyUnitSamplerState = nullptr;
         // An image unit keeps the texture view (and sidecar texture) it was
         // given until its binding changes or its texture is deleted; a view
         // shares its texture's storage. Release them with the context.
@@ -20842,6 +20844,46 @@ struct GLContext::Impl {
         }
     }
 
+    // The target of the incomplete-texture stand-in for a sampler of a
+    // non-shadow floating-point type; zero for any other type.
+    static GLenum emptyUnitFallbackTarget(GLenum samplerGLType) {
+        switch (samplerGLType) {
+            case GL_SAMPLER_1D: return GL_TEXTURE_1D;
+            case GL_SAMPLER_2D: return GL_TEXTURE_2D;
+            case GL_SAMPLER_3D: return GL_TEXTURE_3D;
+            case GL_SAMPLER_CUBE: return GL_TEXTURE_CUBE_MAP;
+            case GL_SAMPLER_2D_RECT: return GL_TEXTURE_RECTANGLE;
+            case GL_SAMPLER_1D_ARRAY: return GL_TEXTURE_1D_ARRAY;
+            case GL_SAMPLER_2D_ARRAY: return GL_TEXTURE_2D_ARRAY;
+            case GL_SAMPLER_CUBE_MAP_ARRAY: return GL_TEXTURE_CUBE_MAP_ARRAY;
+            default: return 0;
+        }
+    }
+
+    // The sampler state of a lookup through the stand-in of a unit with no
+    // texture and no sampler object bound: the stand-in has one texel, so
+    // nearest filtering clamped to the edge reads it at every coordinate.
+    void* resolveEmptyUnitSamplerState() {
+        if (emptyUnitSamplerState != nullptr || device == nil) {
+            return emptyUnitSamplerState;
+        }
+        MTLSamplerDescriptor* descriptor = [[MTLSamplerDescriptor alloc] init];
+        ScopedOwnedMetalObject descriptorRelease(descriptor);
+        descriptor.minFilter = MTLSamplerMinMagFilterNearest;
+        descriptor.magFilter = MTLSamplerMinMagFilterNearest;
+        descriptor.mipFilter = MTLSamplerMipFilterNotMipmapped;
+        descriptor.sAddressMode = MTLSamplerAddressModeClampToEdge;
+        descriptor.tAddressMode = MTLSamplerAddressModeClampToEdge;
+        descriptor.rAddressMode = MTLSamplerAddressModeClampToEdge;
+        descriptor.supportArgumentBuffers = YES;
+        id<MTLSamplerState> sampler = [device newSamplerStateWithDescriptor:descriptor];
+        if (sampler == nil) {
+            return nullptr;
+        }
+        emptyUnitSamplerState = transferRetainedMetalObject(sampler);
+        return emptyUnitSamplerState;
+    }
+
     void* resolveIncompleteSampledColorFallbackTexture(GLenum target) {
         if (device == nil) {
             return nullptr;
@@ -22507,6 +22549,58 @@ struct GLContext::Impl {
                     }
                 }
                 if (texName == 0) {
+                    // A lookup of an assembly program (the draw route's GLSL
+                    // program, at a name of the implementation's own range)
+                    // through a unit with no texture bound reads the unit's
+                    // default texture, which holds no image and so is not
+                    // complete: the lookup returns (0, 0, 0, 1) (section
+                    // 3.11.6 of the fragment program text; GL 4.6 core
+                    // section 11.1.3.5). The unit takes the incomplete-texture
+                    // stand-in of the sampler's target.
+                    if (info.program >= kAssemblyInternalNameBase &&
+                        !stageUsesTextureQueryLevels) {
+                        const GLenum emptyTarget =
+                            emptyUnitFallbackTarget(samplerGLType);
+                        void* emptyTexture = emptyTarget != 0
+                            ? resolveIncompleteSampledColorFallbackTexture(emptyTarget)
+                            : nullptr;
+                        void* emptySampler = nullptr;
+                        if (emptyTexture != nullptr && traceBoundSamplerName != 0) {
+                            if (GLSamplerObject* samplerObj =
+                                    objects->samplers().get(traceBoundSamplerName)) {
+                                emptySampler =
+                                    samplerStateForTarget(*samplerObj, emptyTarget);
+                            }
+                        }
+                        if (emptyTexture != nullptr && emptySampler == nullptr) {
+                            emptySampler = resolveEmptyUnitSamplerState();
+                        }
+                        if (emptyTexture != nullptr && emptySampler != nullptr) {
+                            TranslatedDrawInfo::TextureBinding binding;
+                            binding.metalSlot = sampledTex.metalBinding +
+                                static_cast<std::uint32_t>(arrayElement);
+                            binding.textureName = 0;
+                            binding.metalTexture = emptyTexture;
+                            binding.metalSamplerState =
+                                (collapsedDirectSamplerArray && arrayElement > 0)
+                                    ? nullptr
+                                    : emptySampler;
+                            emitSamplerTrace("bound-empty-unit",
+                                             0u,
+                                             0u,
+                                             emptyTarget,
+                                             nullptr,
+                                             emptyTexture,
+                                             false,
+                                             false,
+                                             true,
+                                             traceBoundSamplerName,
+                                             emptySampler,
+                                             "no-bound-texture-incomplete-stand-in");
+                            outBindings.push_back(binding);
+                            continue;
+                        }
+                    }
                     const GLenum resolvedTargetForLog =
                         preferredTarget != 0 ? preferredTarget : discoveredTarget;
                     emitSamplerTrace("skip-unit-empty",
@@ -41227,6 +41321,7 @@ fragment float4 appgl_bptc_readback_fs(
     std::uint64_t renderPsoTotalCacheEvictions = 0;
     std::uint64_t renderPsoTotalCacheHighWater = 0;
     std::unordered_map<NSUInteger, void*> incompleteSampledColorTextures;
+    void* emptyUnitSamplerState = nullptr;
     // Slice-B [A]: sparse-buffer MDI can expose stale sampler recipe metadata
     // when the persistent recipe is reused. Bypass it only while decomposing
     // that draw shape; ordinary draws keep Slice-B's hot-path cache.

@@ -81,6 +81,11 @@ inline constexpr GLenum kMatrix0 = 0x88C0;                  // MATRIX0_ARB
 inline constexpr unsigned int kAssemblyProgramMatrices = 8;
 inline constexpr unsigned int kAssemblyProgramMatrixStackDepth = 4;
 
+// The implementation's own range of shader and program names, where the draw
+// route keeps the GLSL programs it runs for the bound programs. The shared
+// name pool of glCreateShader and glCreateProgram counts up from one.
+inline constexpr GLuint kAssemblyInternalNameBase = 0xFFF00000u;
+
 // The limits the context reports for a program target and hands to the
 // assembler, so that a program a query calls legal loads.
 struct AssemblyContextLimits {
