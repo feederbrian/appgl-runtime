@@ -400,6 +400,9 @@ void seedBaseExtensions(RegistryState& state) {
         if (nvFragmentProgramOptionRequested()) {
             state.activeExtensions.push_back("GL_NV_fragment_program_option");
         }
+        if (nvVertexProgram3Requested()) {
+            state.activeExtensions.push_back("GL_NV_vertex_program3");
+        }
     }
     if (appglCompatFeatureEnabled(AppGLCompatFeature::GpuShader4)) {
         state.activeExtensions.push_back("GL_EXT_gpu_shader4");

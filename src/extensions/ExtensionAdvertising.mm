@@ -920,6 +920,14 @@ bool nvFragmentProgramOptionRequested() {
     return enabled;
 }
 
+bool nvVertexProgram3Requested() {
+    static const bool enabled = nvVertexProgram2OptionRequested() &&
+        feature_flags::isBooleanFlagEnabled(
+            "advertise-nv-vertex-program3", {},
+            {"APPGL_ADVERTISE_NV_VERTEX_PROGRAM3"}, false);
+    return enabled;
+}
+
 bool assemblyProgramCommandsRequested() {
     return arbVertexProgramRequested() || arbFragmentProgramRequested();
 }

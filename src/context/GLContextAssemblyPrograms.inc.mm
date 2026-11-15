@@ -178,8 +178,7 @@ void GLContext::loadAssemblyProgramString(AssemblyProgramObject& loaded, GLenum 
     const bool vertex = target == kVertexProgram;
     assembly::ParseOptions options;
     options.acceptNvVertexProgram2 = vertex && extensions::nvVertexProgram2OptionRequested();
-    // NV_vertex_program3 is not offered (its name is not advertised).
-    options.acceptNvVertexProgram3 = false;
+    options.acceptNvVertexProgram3 = vertex && extensions::nvVertexProgram3Requested();
     options.acceptNvFragmentProgram = !vertex && extensions::nvFragmentProgramOptionRequested();
     options.acceptFragmentProgramShadow = extensions::arbFragmentProgramShadowRequested();
     // An option of another extension is legal when that extension is

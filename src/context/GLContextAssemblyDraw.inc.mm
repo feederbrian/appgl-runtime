@@ -665,6 +665,16 @@ AssemblyDrawPair* GLContext::assemblyDrawPair(const AssemblyProgramObject* vp,
         };
         if (vp != nullptr) {
             arrayOf(vp->lowered.parameterUniform, pair.vertexParameterLocation, pair.vertexParameterCount);
+            // A vertex program's texture lookups (NV_vertex_program3) read the
+            // texture image unit each names, as a fragment program's do.
+            for (const assembly::LoweredSampler& sampler : vp->lowered.samplers) {
+                const GLint location = getUniformLocation(pair.program, sampler.uniformName.c_str());
+                if (location >= 0) {
+                    const GLint unit = sampler.unit;
+                    (void)setUniformScalarVectorForProgram(pair.program, location, UniformElementType::Int,
+                                                           1, 1, &unit);
+                }
+            }
         }
         if (fp != nullptr) {
             arrayOf(fp->lowered.parameterUniform, pair.fragmentParameterLocation, pair.fragmentParameterCount);
@@ -782,6 +792,30 @@ bool GLContext::checkAssemblyProgramModes(const char* command, const AssemblyPro
                          "and its bound program object holds no valid program"
                        : "a program mode is enabled and its bound program object holds no valid program");
         return false;
+    }
+    // NV_vertex_program3 section 2.14.4: a texture image unit the vertex
+    // program reads with one texture target and the fragment program with
+    // another is INVALID_OPERATION at Begin, RasterPos and every command that
+    // implicitly calls Begin. A shadow target reads its plain target's
+    // texture.
+    if (checkVertex && checkFragment && vp != nullptr && fp != nullptr) {
+        auto textureTarget = [](assembly::TextureTarget t) {
+            switch (t) {
+                case assembly::TextureTarget::Shadow1D: return assembly::TextureTarget::Tex1D;
+                case assembly::TextureTarget::Shadow2D: return assembly::TextureTarget::Tex2D;
+                case assembly::TextureTarget::ShadowRect: return assembly::TextureTarget::Rect;
+                default: return t;
+            }
+        };
+        for (const assembly::TextureUse& v : vp->program.textures) {
+            for (const assembly::TextureUse& f : fp->program.textures) {
+                if (v.unit == f.unit && textureTarget(v.target) != textureTarget(f.target)) {
+                    pushError(GL_INVALID_OPERATION, command,
+                              "the vertex and fragment programs read one texture image unit with two targets");
+                    return false;
+                }
+            }
+        }
     }
     assemblyDraws = !glsl;
     return true;
