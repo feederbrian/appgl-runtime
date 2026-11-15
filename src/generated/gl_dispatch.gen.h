@@ -772,6 +772,15 @@ struct GLDispatchTable {
     PFNGLPROGRAMLOCALPARAMETER4FARBPROC glProgramLocalParameter4fARB = nullptr;
     PFNGLPROGRAMLOCALPARAMETER4FVARBPROC glProgramLocalParameter4fvARB = nullptr;
     PFNGLPROGRAMSTRINGARBPROC glProgramStringARB = nullptr;
+    PFNGLNAMEDPROGRAMSTRINGEXTPROC glNamedProgramStringEXT = nullptr;
+    PFNGLNAMEDPROGRAMLOCALPARAMETER4DEXTPROC glNamedProgramLocalParameter4dEXT = nullptr;
+    PFNGLNAMEDPROGRAMLOCALPARAMETER4DVEXTPROC glNamedProgramLocalParameter4dvEXT = nullptr;
+    PFNGLNAMEDPROGRAMLOCALPARAMETER4FEXTPROC glNamedProgramLocalParameter4fEXT = nullptr;
+    PFNGLNAMEDPROGRAMLOCALPARAMETER4FVEXTPROC glNamedProgramLocalParameter4fvEXT = nullptr;
+    PFNGLGETNAMEDPROGRAMLOCALPARAMETERDVEXTPROC glGetNamedProgramLocalParameterdvEXT = nullptr;
+    PFNGLGETNAMEDPROGRAMLOCALPARAMETERFVEXTPROC glGetNamedProgramLocalParameterfvEXT = nullptr;
+    PFNGLGETNAMEDPROGRAMIVEXTPROC glGetNamedProgramivEXT = nullptr;
+    PFNGLGETNAMEDPROGRAMSTRINGEXTPROC glGetNamedProgramStringEXT = nullptr;
 };
 
 }  // namespace appgl

@@ -13747,6 +13747,63 @@ void APIENTRY glGetProgramStringARB(GLenum target, GLenum pname, void* string) {
     ctx->getProgramStringARB(target, pname, string);
 }
 
+// GL_EXT_direct_state_access: the program commands that name their program
+// object (GLContextAssemblyPrograms.inc.mm). The double forms narrow to the
+// single-precision parameters the program objects keep.
+void APIENTRY glNamedProgramStringEXT(GLuint program, GLenum target, GLenum format, GLsizei len, const void* string) {
+    auto* ctx = requireCurrentContext("glNamedProgramStringEXT");
+    if (!ctx) return;
+    ctx->namedProgramStringEXT(program, target, format, len, string);
+}
+void APIENTRY glNamedProgramLocalParameter4dEXT(GLuint program, GLenum target, GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w) {
+    auto* ctx = requireCurrentContext("glNamedProgramLocalParameter4dEXT");
+    if (!ctx) return;
+    const GLfloat values[4] = {static_cast<GLfloat>(x), static_cast<GLfloat>(y),
+                               static_cast<GLfloat>(z), static_cast<GLfloat>(w)};
+    ctx->namedProgramLocalParameterEXT(program, target, index, values);
+}
+void APIENTRY glNamedProgramLocalParameter4dvEXT(GLuint program, GLenum target, GLuint index, const GLdouble* params) {
+    auto* ctx = requireCurrentContext("glNamedProgramLocalParameter4dvEXT");
+    if (!ctx || params == nullptr) return;
+    const GLfloat values[4] = {static_cast<GLfloat>(params[0]), static_cast<GLfloat>(params[1]),
+                               static_cast<GLfloat>(params[2]), static_cast<GLfloat>(params[3])};
+    ctx->namedProgramLocalParameterEXT(program, target, index, values);
+}
+void APIENTRY glNamedProgramLocalParameter4fEXT(GLuint program, GLenum target, GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w) {
+    auto* ctx = requireCurrentContext("glNamedProgramLocalParameter4fEXT");
+    if (!ctx) return;
+    const GLfloat values[4] = {x, y, z, w};
+    ctx->namedProgramLocalParameterEXT(program, target, index, values);
+}
+void APIENTRY glNamedProgramLocalParameter4fvEXT(GLuint program, GLenum target, GLuint index, const GLfloat* params) {
+    auto* ctx = requireCurrentContext("glNamedProgramLocalParameter4fvEXT");
+    if (!ctx || params == nullptr) return;
+    ctx->namedProgramLocalParameterEXT(program, target, index, params);
+}
+void APIENTRY glGetNamedProgramLocalParameterdvEXT(GLuint program, GLenum target, GLuint index, GLdouble* params) {
+    auto* ctx = requireCurrentContext("glGetNamedProgramLocalParameterdvEXT");
+    if (!ctx) return;
+    GLfloat values[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    if (ctx->getNamedProgramLocalParameterEXT(program, target, index, values) && params != nullptr) {
+        for (int c = 0; c < 4; ++c) params[c] = static_cast<GLdouble>(values[c]);
+    }
+}
+void APIENTRY glGetNamedProgramLocalParameterfvEXT(GLuint program, GLenum target, GLuint index, GLfloat* params) {
+    auto* ctx = requireCurrentContext("glGetNamedProgramLocalParameterfvEXT");
+    if (!ctx) return;
+    (void)ctx->getNamedProgramLocalParameterEXT(program, target, index, params);
+}
+void APIENTRY glGetNamedProgramivEXT(GLuint program, GLenum target, GLenum pname, GLint* params) {
+    auto* ctx = requireCurrentContext("glGetNamedProgramivEXT");
+    if (!ctx) return;
+    ctx->getNamedProgramivEXT(program, target, pname, params);
+}
+void APIENTRY glGetNamedProgramStringEXT(GLuint program, GLenum target, GLenum pname, void* string) {
+    auto* ctx = requireCurrentContext("glGetNamedProgramStringEXT");
+    if (!ctx) return;
+    ctx->getNamedProgramStringEXT(program, target, pname, string);
+}
+
 // ---------------------------------------------------------------------------
 // GL_ARB_shader_objects generic object commands (6 functions), resolved by
 // appglGetProcAddress only while extensions::arbShaderObjectsRequested() is

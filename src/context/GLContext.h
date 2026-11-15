@@ -1598,6 +1598,13 @@ public:
     bool getProgramLocalParameterARB(GLenum target, GLuint index, GLfloat* values);
     void getProgramivARB(GLenum target, GLenum pname, GLint* params);
     void getProgramStringARB(GLenum target, GLenum pname, void* string);
+    // GL_EXT_direct_state_access: the same commands on the program object the
+    // first parameter names (GLContextAssemblyPrograms.inc.mm).
+    void namedProgramStringEXT(GLuint program, GLenum target, GLenum format, GLsizei len, const void* string);
+    void namedProgramLocalParameterEXT(GLuint program, GLenum target, GLuint index, const GLfloat* values);
+    bool getNamedProgramLocalParameterEXT(GLuint program, GLenum target, GLuint index, GLfloat* values);
+    void getNamedProgramivEXT(GLuint program, GLenum target, GLenum pname, GLint* params);
+    void getNamedProgramStringEXT(GLuint program, GLenum target, GLenum pname, void* string);
     // The enables, PROGRAM_ERROR_POSITION_ARB, the program matrix limits and
     // the current matrix, for the Get commands: false for any other pname and
     // while neither extension is available. `values` holds sixteen.
@@ -1610,6 +1617,11 @@ private:
     GLProgramObject* validateProgramUniformTarget(GLuint program);
     AssemblyProgramTarget* assemblyTarget(GLenum target);
     AssemblyProgramObject* assemblyBoundObject(GLenum target);
+    AssemblyProgramObject* assemblyNamedObject(GLuint program, GLenum target, const char* command);
+    void loadAssemblyProgramString(AssemblyProgramObject& object, GLenum target, GLsizei len,
+                                   const void* string, const char* command);
+    void assemblyProgramiv(GLenum target, const AssemblyProgramObject* object, GLenum pname, GLint* params,
+                           const char* command);
     bool assemblyCommandOutsideBeginEnd(const char* command);
     // The draw route of the program modes (GLContextAssemblyDraw.inc.mm). A
     // drawing command opens a scope first: with a program mode enabled, no

@@ -1169,6 +1169,25 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
                     FunctionId::glGetProgramStringARB}) {
         coverage.markImplemented(id, "ARB vertex or fragment program object command.");
     }
+    // GL_EXT_direct_state_access commands over the same program objects,
+    // resolved while either program language is requested.
+    dispatch.glNamedProgramStringEXT = &impl::glNamedProgramStringEXT;
+    dispatch.glNamedProgramLocalParameter4dEXT = &impl::glNamedProgramLocalParameter4dEXT;
+    dispatch.glNamedProgramLocalParameter4dvEXT = &impl::glNamedProgramLocalParameter4dvEXT;
+    dispatch.glNamedProgramLocalParameter4fEXT = &impl::glNamedProgramLocalParameter4fEXT;
+    dispatch.glNamedProgramLocalParameter4fvEXT = &impl::glNamedProgramLocalParameter4fvEXT;
+    dispatch.glGetNamedProgramLocalParameterdvEXT = &impl::glGetNamedProgramLocalParameterdvEXT;
+    dispatch.glGetNamedProgramLocalParameterfvEXT = &impl::glGetNamedProgramLocalParameterfvEXT;
+    dispatch.glGetNamedProgramivEXT = &impl::glGetNamedProgramivEXT;
+    dispatch.glGetNamedProgramStringEXT = &impl::glGetNamedProgramStringEXT;
+    for (auto id : {FunctionId::glNamedProgramStringEXT, FunctionId::glNamedProgramLocalParameter4dEXT,
+                    FunctionId::glNamedProgramLocalParameter4dvEXT, FunctionId::glNamedProgramLocalParameter4fEXT,
+                    FunctionId::glNamedProgramLocalParameter4fvEXT,
+                    FunctionId::glGetNamedProgramLocalParameterdvEXT,
+                    FunctionId::glGetNamedProgramLocalParameterfvEXT, FunctionId::glGetNamedProgramivEXT,
+                    FunctionId::glGetNamedProgramStringEXT}) {
+        coverage.markImplemented(id, "EXT direct state access program object command.");
+    }
 
     // GL_ARB_shader_objects generic object commands. appglGetProcAddress
     // resolves these only while the extension is requested at launch

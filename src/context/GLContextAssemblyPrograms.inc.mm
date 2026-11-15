@@ -161,11 +161,19 @@ void GLContext::programStringARB(GLenum target, GLenum format, GLsizei len, cons
         pushError(GL_INVALID_VALUE, "glProgramStringARB", "len is negative or string is null");
         return;
     }
-    AssemblyProgramObject* object = assemblyBoundObject(target);
-    if (object == nullptr) {
+    AssemblyProgramObject* bound = assemblyBoundObject(target);
+    if (bound == nullptr) {
         pushError(GL_INVALID_OPERATION, "glProgramStringARB", "no program object is bound");
         return;
     }
+    loadAssemblyProgramString(*bound, target, len, string, "glProgramStringARB");
+}
+
+// The string of ProgramStringARB or NamedProgramStringEXT, after their own
+// checks, parsed and lowered into `loaded`.
+void GLContext::loadAssemblyProgramString(AssemblyProgramObject& loaded, GLenum target, GLsizei len,
+                                          const void* string, const char* command) {
+    AssemblyProgramObject* object = &loaded;
     AssemblyProgramTarget& state = *assemblyTarget(target);
     const bool vertex = target == kVertexProgram;
     assembly::ParseOptions options;
@@ -212,7 +220,74 @@ void GLContext::programStringARB(GLenum target, GLenum format, GLsizei len, cons
     impl_->assembly.errorPosition =
         std::clamp<GLint>(parsed.errorPosition, 0, static_cast<GLint>(len));
     impl_->assembly.errorString = parsed.errorString;
-    pushError(GL_INVALID_OPERATION, "glProgramStringARB", parsed.errorString);
+    pushError(GL_INVALID_OPERATION, command, parsed.errorString);
+}
+
+// GL_EXT_direct_state_access, its additions to section 2.14.1 of the vertex
+// program text: the program object a Named command acts on. Zero is the
+// target's default object. An unused name becomes used, as a program object
+// of the target with its initial values, as BindProgramARB would make it but
+// without changing the target's binding; this happens before any other error
+// check (the extension's addition to section 2.5). An object of the other
+// target is INVALID_OPERATION.
+AssemblyProgramObject* GLContext::assemblyNamedObject(GLuint program, GLenum target, const char* command) {
+    AssemblyProgramTarget* state = assemblyTarget(target);
+    if (state == nullptr) {
+        pushError(GL_INVALID_ENUM, command, "target is not a program target");
+        return nullptr;
+    }
+    if (program == 0) {
+        return &state->defaultObject;
+    }
+    auto found = impl_->assembly.objects.find(program);
+    if (found == impl_->assembly.objects.end()) {
+        AssemblyProgramObject& created = impl_->assembly.objects[program];
+        created.target = target;
+        impl_->assembly.reservedNames.erase(program);
+        return &created;
+    }
+    if (found->second.target != target) {
+        pushError(GL_INVALID_OPERATION, command, "the program object belongs to the other target");
+        return nullptr;
+    }
+    return &found->second;
+}
+
+void GLContext::namedProgramStringEXT(GLuint program, GLenum target, GLenum format, GLsizei len,
+                                      const void* string) {
+    // Placed in a display list under construction with its own copy of the
+    // string, as ProgramStringARB is (section 5.4 of the vertex program text;
+    // the extension adds the Named commands to no list of commands executed
+    // immediately).
+    if (displayListCompiling()) {
+        std::string copy;
+        if (string != nullptr && len > 0) {
+            copy.assign(static_cast<const char*>(string), static_cast<std::size_t>(len));
+        }
+        const bool nullString = string == nullptr;
+        if (recordDisplayListCallback([program, target, format, len, copy, nullString](GLContext& context) {
+                context.namedProgramStringEXT(program, target, format, len,
+                                              nullString ? nullptr : copy.data());
+            })) {
+            return;
+        }
+    }
+    if (!assemblyCommandOutsideBeginEnd("glNamedProgramStringEXT")) {
+        return;
+    }
+    AssemblyProgramObject* object = assemblyNamedObject(program, target, "glNamedProgramStringEXT");
+    if (object == nullptr) {
+        return;
+    }
+    if (format != kProgramFormatAscii) {
+        pushError(GL_INVALID_ENUM, "glNamedProgramStringEXT", "format is not PROGRAM_FORMAT_ASCII_ARB");
+        return;
+    }
+    if (len < 0 || (len > 0 && string == nullptr)) {
+        pushError(GL_INVALID_VALUE, "glNamedProgramStringEXT", "len is negative or string is null");
+        return;
+    }
+    loadAssemblyProgramString(*object, target, len, string, "glNamedProgramStringEXT");
 }
 
 void GLContext::bindProgramARB(GLenum target, GLuint program) {
@@ -370,6 +445,37 @@ void GLContext::programLocalParameterARB(GLenum target, GLuint index, const GLfl
     object->locals[index] = copy;
 }
 
+void GLContext::namedProgramLocalParameterEXT(GLuint program, GLenum target, GLuint index,
+                                              const GLfloat* values) {
+    if (values == nullptr) {
+        return;
+    }
+    const std::array<float, 4> copy{values[0], values[1], values[2], values[3]};
+    if (recordDisplayListCallback([program, target, index, copy](GLContext& context) {
+            context.namedProgramLocalParameterEXT(program, target, index, copy.data());
+        })) {
+        return;
+    }
+    if (!assemblyCommandOutsideBeginEnd("glNamedProgramLocalParameter4fvEXT")) {
+        return;
+    }
+    AssemblyProgramObject* object = assemblyNamedObject(program, target, "glNamedProgramLocalParameter4fvEXT");
+    if (object == nullptr) {
+        return;
+    }
+    const AssemblyProgramTarget& state = *assemblyTarget(target);
+    if (index >= static_cast<GLuint>(state.limits.maxLocalParameters)) {
+        pushError(GL_INVALID_VALUE, "glNamedProgramLocalParameter4fvEXT",
+                  "index is not less than MAX_PROGRAM_LOCAL_PARAMETERS_ARB");
+        return;
+    }
+    if (object->locals.empty()) {
+        object->locals.assign(static_cast<std::size_t>(state.limits.maxLocalParameters),
+                              std::array<float, 4>{0.0f, 0.0f, 0.0f, 0.0f});
+    }
+    object->locals[index] = copy;
+}
+
 bool GLContext::getProgramEnvParameterARB(GLenum target, GLuint index, GLfloat* values) {
     if (!assemblyCommandOutsideBeginEnd("glGetProgramEnvParameterfvARB")) {
         return false;
@@ -417,6 +523,32 @@ bool GLContext::getProgramLocalParameterARB(GLenum target, GLuint index, GLfloat
     return true;
 }
 
+bool GLContext::getNamedProgramLocalParameterEXT(GLuint program, GLenum target, GLuint index,
+                                                 GLfloat* values) {
+    if (!assemblyCommandOutsideBeginEnd("glGetNamedProgramLocalParameterfvEXT")) {
+        return false;
+    }
+    const AssemblyProgramObject* object =
+        assemblyNamedObject(program, target, "glGetNamedProgramLocalParameterfvEXT");
+    if (object == nullptr) {
+        return false;
+    }
+    const AssemblyProgramTarget& state = *assemblyTarget(target);
+    if (index >= static_cast<GLuint>(state.limits.maxLocalParameters)) {
+        pushError(GL_INVALID_VALUE, "glGetNamedProgramLocalParameterfvEXT",
+                  "index is not less than MAX_PROGRAM_LOCAL_PARAMETERS_ARB");
+        return false;
+    }
+    if (values != nullptr) {
+        for (int c = 0; c < 4; ++c) {
+            values[c] = index < object->locals.size()
+                ? object->locals[index][static_cast<std::size_t>(c)]
+                : 0.0f;
+        }
+    }
+    return true;
+}
+
 void GLContext::getProgramivARB(GLenum target, GLenum pname, GLint* params) {
     if (!assemblyCommandOutsideBeginEnd("glGetProgramivARB")) {
         return;
@@ -426,7 +558,26 @@ void GLContext::getProgramivARB(GLenum target, GLenum pname, GLint* params) {
         pushError(GL_INVALID_ENUM, "glGetProgramivARB", "target is not a program target");
         return;
     }
-    const AssemblyProgramObject* object = assemblyBoundObject(target);
+    assemblyProgramiv(target, assemblyBoundObject(target), pname, params, "glGetProgramivARB");
+}
+
+void GLContext::getNamedProgramivEXT(GLuint program, GLenum target, GLenum pname, GLint* params) {
+    if (!assemblyCommandOutsideBeginEnd("glGetNamedProgramivEXT")) {
+        return;
+    }
+    const AssemblyProgramObject* object = assemblyNamedObject(program, target, "glGetNamedProgramivEXT");
+    if (object == nullptr) {
+        return;
+    }
+    assemblyProgramiv(target, object, pname, params, "glGetNamedProgramivEXT");
+}
+
+// The answer of GetProgramivARB and GetNamedProgramivEXT for `object`. The
+// per-target values (the binding, the limits) are the target's for either
+// (the extension's issue 19: GetNamedProgramivEXT takes the same names).
+void GLContext::assemblyProgramiv(GLenum target, const AssemblyProgramObject* object, GLenum pname,
+                                  GLint* params, const char* command) {
+    AssemblyProgramTarget* state = assemblyTarget(target);
     const bool fragment = target == kFragmentProgram;
     const assembly::Limits& limits = state->limits;
     const bool loaded = object != nullptr && object->valid;
@@ -491,7 +642,7 @@ void GLContext::getProgramivARB(GLenum target, GLenum pname, GLint* params) {
         case kMaxProgramAddressRegisters:
         case kMaxProgramNativeAddressRegisters:
             if (fragment && !assemblyVertexProgramsAvailable()) {
-                pushError(GL_INVALID_ENUM, "glGetProgramivARB", "pname is not a program query");
+                pushError(GL_INVALID_ENUM, command, "pname is not a program query");
                 return;
             }
             value = limits.maxAddressRegisters;
@@ -499,7 +650,7 @@ void GLContext::getProgramivARB(GLenum target, GLenum pname, GLint* params) {
         case kProgramAddressRegisters:
         case kProgramNativeAddressRegisters:
             if (fragment && !assemblyVertexProgramsAvailable()) {
-                pushError(GL_INVALID_ENUM, "glGetProgramivARB", "pname is not a program query");
+                pushError(GL_INVALID_ENUM, command, "pname is not a program query");
                 return;
             }
             value = count(&assembly::Program::addressRegisterCount);
@@ -520,7 +671,7 @@ void GLContext::getProgramivARB(GLenum target, GLenum pname, GLint* params) {
         case kProgramTexIndirections:
         case kProgramNativeTexIndirections:
             if (!fragment) {
-                pushError(GL_INVALID_ENUM, "glGetProgramivARB",
+                pushError(GL_INVALID_ENUM, command,
                           "pname is a fragment program query");
                 return;
             }
@@ -551,7 +702,7 @@ void GLContext::getProgramivARB(GLenum target, GLenum pname, GLint* params) {
             }
             break;
         default:
-            pushError(GL_INVALID_ENUM, "glGetProgramivARB", "pname is not a program query");
+            pushError(GL_INVALID_ENUM, command, "pname is not a program query");
             return;
     }
     if (params != nullptr) {
@@ -574,6 +725,23 @@ void GLContext::getProgramStringARB(GLenum target, GLenum pname, void* string) {
     const AssemblyProgramObject* object = assemblyBoundObject(target);
     // PROGRAM_LENGTH_ARB bytes, as loaded, with no terminator added.
     if (string != nullptr && object != nullptr && !object->text.empty()) {
+        std::memcpy(string, object->text.data(), object->text.size());
+    }
+}
+
+void GLContext::getNamedProgramStringEXT(GLuint program, GLenum target, GLenum pname, void* string) {
+    if (!assemblyCommandOutsideBeginEnd("glGetNamedProgramStringEXT")) {
+        return;
+    }
+    const AssemblyProgramObject* object = assemblyNamedObject(program, target, "glGetNamedProgramStringEXT");
+    if (object == nullptr) {
+        return;
+    }
+    if (pname != kProgramString) {
+        pushError(GL_INVALID_ENUM, "glGetNamedProgramStringEXT", "pname is not PROGRAM_STRING_ARB");
+        return;
+    }
+    if (string != nullptr && !object->text.empty()) {
         std::memcpy(string, object->text.data(), object->text.size());
     }
 }

@@ -1404,6 +1404,72 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_ARB_vertex_program",
         ("appgl::extensions", "assemblyProgramCommandsRequested"),
     ),
+    # GL_EXT_direct_state_access: the commands over ARB_vertex_program and
+    # ARB_fragment_program program objects, resolved while either language
+    # is requested.
+    (
+        "glNamedProgramStringEXT",
+        "void",
+        "GLuint program, GLenum target, GLenum format, GLsizei len, const void *string",
+        "GL_EXT_direct_state_access",
+        ("appgl::extensions", "assemblyProgramCommandsRequested"),
+    ),
+    (
+        "glNamedProgramLocalParameter4dEXT",
+        "void",
+        "GLuint program, GLenum target, GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w",
+        "GL_EXT_direct_state_access",
+        ("appgl::extensions", "assemblyProgramCommandsRequested"),
+    ),
+    (
+        "glNamedProgramLocalParameter4dvEXT",
+        "void",
+        "GLuint program, GLenum target, GLuint index, const GLdouble *params",
+        "GL_EXT_direct_state_access",
+        ("appgl::extensions", "assemblyProgramCommandsRequested"),
+    ),
+    (
+        "glNamedProgramLocalParameter4fEXT",
+        "void",
+        "GLuint program, GLenum target, GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w",
+        "GL_EXT_direct_state_access",
+        ("appgl::extensions", "assemblyProgramCommandsRequested"),
+    ),
+    (
+        "glNamedProgramLocalParameter4fvEXT",
+        "void",
+        "GLuint program, GLenum target, GLuint index, const GLfloat *params",
+        "GL_EXT_direct_state_access",
+        ("appgl::extensions", "assemblyProgramCommandsRequested"),
+    ),
+    (
+        "glGetNamedProgramLocalParameterdvEXT",
+        "void",
+        "GLuint program, GLenum target, GLuint index, GLdouble *params",
+        "GL_EXT_direct_state_access",
+        ("appgl::extensions", "assemblyProgramCommandsRequested"),
+    ),
+    (
+        "glGetNamedProgramLocalParameterfvEXT",
+        "void",
+        "GLuint program, GLenum target, GLuint index, GLfloat *params",
+        "GL_EXT_direct_state_access",
+        ("appgl::extensions", "assemblyProgramCommandsRequested"),
+    ),
+    (
+        "glGetNamedProgramivEXT",
+        "void",
+        "GLuint program, GLenum target, GLenum pname, GLint *params",
+        "GL_EXT_direct_state_access",
+        ("appgl::extensions", "assemblyProgramCommandsRequested"),
+    ),
+    (
+        "glGetNamedProgramStringEXT",
+        "void",
+        "GLuint program, GLenum target, GLenum pname, void *string",
+        "GL_EXT_direct_state_access",
+        ("appgl::extensions", "assemblyProgramCommandsRequested"),
+    ),
 ]
 
 EXTRA_EXTENSION_ENUMS = [

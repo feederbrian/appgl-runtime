@@ -6900,6 +6900,87 @@
       "firstPassingTestId": "",
       "firstPassingBenchmarkId": "",
       "notes": ""
+    },
+    {
+      "name": "glNamedProgramStringEXT",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_EXT_direct_state_access",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glNamedProgramLocalParameter4dEXT",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_EXT_direct_state_access",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glNamedProgramLocalParameter4dvEXT",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_EXT_direct_state_access",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glNamedProgramLocalParameter4fEXT",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_EXT_direct_state_access",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glNamedProgramLocalParameter4fvEXT",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_EXT_direct_state_access",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetNamedProgramLocalParameterdvEXT",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_EXT_direct_state_access",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetNamedProgramLocalParameterfvEXT",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_EXT_direct_state_access",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetNamedProgramivEXT",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_EXT_direct_state_access",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glGetNamedProgramStringEXT",
+      "subsystem": "shaders and programs",
+      "introducedVersion": "GL_EXT_direct_state_access",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
     }
   ]
 }

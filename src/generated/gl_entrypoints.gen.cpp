@@ -6846,3 +6846,84 @@ extern "C" void APIENTRY glProgramStringARB(GLenum target, GLenum format, GLsize
     }
     appgl::unimplementedReturn<void>(appgl::FunctionId::glProgramStringARB, "glProgramStringARB");
 }
+
+extern "C" void APIENTRY glNamedProgramStringEXT(GLuint program, GLenum target, GLenum format, GLsizei len, const void *string) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedProgramStringEXT, "glNamedProgramStringEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glNamedProgramStringEXT) {
+        fn(program, target, format, len, string);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glNamedProgramStringEXT, "glNamedProgramStringEXT");
+}
+
+extern "C" void APIENTRY glNamedProgramLocalParameter4dEXT(GLuint program, GLenum target, GLuint index, GLdouble x, GLdouble y, GLdouble z, GLdouble w) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedProgramLocalParameter4dEXT, "glNamedProgramLocalParameter4dEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glNamedProgramLocalParameter4dEXT) {
+        fn(program, target, index, x, y, z, w);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glNamedProgramLocalParameter4dEXT, "glNamedProgramLocalParameter4dEXT");
+}
+
+extern "C" void APIENTRY glNamedProgramLocalParameter4dvEXT(GLuint program, GLenum target, GLuint index, const GLdouble *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedProgramLocalParameter4dvEXT, "glNamedProgramLocalParameter4dvEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glNamedProgramLocalParameter4dvEXT) {
+        fn(program, target, index, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glNamedProgramLocalParameter4dvEXT, "glNamedProgramLocalParameter4dvEXT");
+}
+
+extern "C" void APIENTRY glNamedProgramLocalParameter4fEXT(GLuint program, GLenum target, GLuint index, GLfloat x, GLfloat y, GLfloat z, GLfloat w) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedProgramLocalParameter4fEXT, "glNamedProgramLocalParameter4fEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glNamedProgramLocalParameter4fEXT) {
+        fn(program, target, index, x, y, z, w);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glNamedProgramLocalParameter4fEXT, "glNamedProgramLocalParameter4fEXT");
+}
+
+extern "C" void APIENTRY glNamedProgramLocalParameter4fvEXT(GLuint program, GLenum target, GLuint index, const GLfloat *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedProgramLocalParameter4fvEXT, "glNamedProgramLocalParameter4fvEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glNamedProgramLocalParameter4fvEXT) {
+        fn(program, target, index, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glNamedProgramLocalParameter4fvEXT, "glNamedProgramLocalParameter4fvEXT");
+}
+
+extern "C" void APIENTRY glGetNamedProgramLocalParameterdvEXT(GLuint program, GLenum target, GLuint index, GLdouble *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedProgramLocalParameterdvEXT, "glGetNamedProgramLocalParameterdvEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetNamedProgramLocalParameterdvEXT) {
+        fn(program, target, index, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetNamedProgramLocalParameterdvEXT, "glGetNamedProgramLocalParameterdvEXT");
+}
+
+extern "C" void APIENTRY glGetNamedProgramLocalParameterfvEXT(GLuint program, GLenum target, GLuint index, GLfloat *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedProgramLocalParameterfvEXT, "glGetNamedProgramLocalParameterfvEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetNamedProgramLocalParameterfvEXT) {
+        fn(program, target, index, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetNamedProgramLocalParameterfvEXT, "glGetNamedProgramLocalParameterfvEXT");
+}
+
+extern "C" void APIENTRY glGetNamedProgramivEXT(GLuint program, GLenum target, GLenum pname, GLint *params) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedProgramivEXT, "glGetNamedProgramivEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetNamedProgramivEXT) {
+        fn(program, target, pname, params);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetNamedProgramivEXT, "glGetNamedProgramivEXT");
+}
+
+extern "C" void APIENTRY glGetNamedProgramStringEXT(GLuint program, GLenum target, GLenum pname, void *string) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glGetNamedProgramStringEXT, "glGetNamedProgramStringEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glGetNamedProgramStringEXT) {
+        fn(program, target, pname, string);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glGetNamedProgramStringEXT, "glGetNamedProgramStringEXT");
+}

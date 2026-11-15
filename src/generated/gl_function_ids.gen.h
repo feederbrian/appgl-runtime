@@ -771,6 +771,15 @@ enum class FunctionId : std::size_t {
     glProgramLocalParameter4fARB,
     glProgramLocalParameter4fvARB,
     glProgramStringARB,
+    glNamedProgramStringEXT,
+    glNamedProgramLocalParameter4dEXT,
+    glNamedProgramLocalParameter4dvEXT,
+    glNamedProgramLocalParameter4fEXT,
+    glNamedProgramLocalParameter4fvEXT,
+    glGetNamedProgramLocalParameterdvEXT,
+    glGetNamedProgramLocalParameterfvEXT,
+    glGetNamedProgramivEXT,
+    glGetNamedProgramStringEXT,
     Count,
 };
 
@@ -1548,6 +1557,15 @@ inline constexpr GLFunctionMetadata kGLFunctionMetadata[] = {
     {FunctionId::glProgramLocalParameter4fARB, "glProgramLocalParameter4fARB", "shaders and programs", "GL_ARB_vertex_program"},
     {FunctionId::glProgramLocalParameter4fvARB, "glProgramLocalParameter4fvARB", "shaders and programs", "GL_ARB_vertex_program"},
     {FunctionId::glProgramStringARB, "glProgramStringARB", "shaders and programs", "GL_ARB_vertex_program"},
+    {FunctionId::glNamedProgramStringEXT, "glNamedProgramStringEXT", "shaders and programs", "GL_EXT_direct_state_access"},
+    {FunctionId::glNamedProgramLocalParameter4dEXT, "glNamedProgramLocalParameter4dEXT", "shaders and programs", "GL_EXT_direct_state_access"},
+    {FunctionId::glNamedProgramLocalParameter4dvEXT, "glNamedProgramLocalParameter4dvEXT", "shaders and programs", "GL_EXT_direct_state_access"},
+    {FunctionId::glNamedProgramLocalParameter4fEXT, "glNamedProgramLocalParameter4fEXT", "shaders and programs", "GL_EXT_direct_state_access"},
+    {FunctionId::glNamedProgramLocalParameter4fvEXT, "glNamedProgramLocalParameter4fvEXT", "shaders and programs", "GL_EXT_direct_state_access"},
+    {FunctionId::glGetNamedProgramLocalParameterdvEXT, "glGetNamedProgramLocalParameterdvEXT", "shaders and programs", "GL_EXT_direct_state_access"},
+    {FunctionId::glGetNamedProgramLocalParameterfvEXT, "glGetNamedProgramLocalParameterfvEXT", "shaders and programs", "GL_EXT_direct_state_access"},
+    {FunctionId::glGetNamedProgramivEXT, "glGetNamedProgramivEXT", "shaders and programs", "GL_EXT_direct_state_access"},
+    {FunctionId::glGetNamedProgramStringEXT, "glGetNamedProgramStringEXT", "shaders and programs", "GL_EXT_direct_state_access"},
 };
 
 inline constexpr std::size_t kGLFunctionCount = static_cast<std::size_t>(FunctionId::Count);
