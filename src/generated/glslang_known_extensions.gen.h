@@ -158,6 +158,7 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_EXT_uniform_buffer_unsized_array",
     "GL_GOOGLE_cpp_style_line_directive",
     "GL_GOOGLE_include_directive",
+    "GL_INTEL_shader_atomic_float_minmax",
     "GL_INTEL_shader_integer_functions2",
     "GL_KHR_blend_equation_advanced",
     "GL_KHR_cooperative_matrix",
@@ -190,6 +191,7 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_NV_ray_tracing",
     "GL_NV_ray_tracing_motion_blur",
     "GL_NV_sample_mask_override_coverage",
+    "GL_NV_shader_atomic_float",
     "GL_NV_shader_atomic_fp16_vector",
     "GL_NV_shader_atomic_int64",
     "GL_NV_shader_invocation_reorder",
@@ -224,6 +226,6 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_QCOM_image_processing2",
     "GL_QCOM_tile_shading",
 };
-inline constexpr std::size_t kGlslangKnownExtensionCount = 217;
+inline constexpr std::size_t kGlslangKnownExtensionCount = 219;
 
 }  // namespace appgl

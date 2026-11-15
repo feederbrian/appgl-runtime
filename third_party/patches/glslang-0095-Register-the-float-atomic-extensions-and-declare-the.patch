@@ -1,0 +1,235 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Sat, 14 Nov 2026 19:31:01 -0800
+Subject: [PATCH 95/95] Register the float atomic extensions and declare their
+ functions
+
+GL_NV_shader_atomic_float and GL_INTEL_shader_atomic_float_minmax are
+registered, with their macros predefined in desktop GLSL.
+
+Under the relaxed Vulkan rules that compile desktop OpenGL GLSL, the
+atomic memory functions on 64-bit integers that
+GL_NV_shader_atomic_int64 adds, the add and the exchange on a
+single-precision float that GL_NV_shader_atomic_float adds, and the
+minimum, maximum, exchange and compare-exchange on one that
+GL_INTEL_shader_atomic_float_minmax adds are declared below GLSL 4.40,
+where the extensions apply; the compare-exchange on a float, which no
+core version has, at every version. imageAtomicAdd and
+imageAtomicExchange on float images are declared below GLSL 4.50.
+
+Under the same rules a call requires an extension that adds it: a
+float add the NV extension, a float exchange the NV or the INTEL
+extension, a float minimum, maximum or compare-exchange the INTEL
+extension, a float image add the NV extension and, below GLSL 4.50,
+where it is not core, a float image exchange the NV extension; the
+extensions of the Vulkan client that add a float add, exchange,
+minimum or maximum still answer for them. A shader that enables none
+of them is refused for that reason. The Vulkan client keeps its
+declarations and its checks.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Initialize.cpp  | 51 ++++++++++++++++++++++
+ glslang/MachineIndependent/Initialize.h    |  2 +
+ glslang/MachineIndependent/ParseHelper.cpp | 31 +++++++++++++
+ glslang/MachineIndependent/Versions.cpp    |  4 ++
+ glslang/MachineIndependent/Versions.h      |  2 +
+ 5 files changed, 90 insertions(+)
+
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index 58dbb5d..d0f4a90 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -621,6 +621,7 @@ TBuiltIns::~TBuiltIns()
+ //
+ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvVersion)
+ {
++    appglRelaxedDesktop = profile != EEsProfile && spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed;
+     addTabledBuiltins(version, profile, spvVersion);
+ 
+     //============================================================================
+@@ -1598,6 +1599,42 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+             "\n");
+     }
+ 
++    // [appgl-local] Desktop OpenGL GLSL (the relaxed rules): GL_NV_shader_atomic_int64 adds the atomic memory
++    // functions on 64-bit integers, GL_NV_shader_atomic_float the add and exchange on a single-precision float and
++    // GL_INTEL_shader_atomic_float_minmax its min, max, exchange and compare-exchange, each to a shader that enables
++    // it, with the GLSL 4.40 forms above; they are declared below 4.40 too, where the extensions apply, and a call
++    // still requires an extension that adds it (TParseContext::builtInOpCheck). No core version has the
++    // compare-exchange on a float, so it is declared at every version.
++    if (appglRelaxedDesktop) {
++        if (version < 440) {
++            commonBuiltins.append(
++                "uint64_t atomicMin(coherent volatile nontemporal inout uint64_t, uint64_t);"
++                " int64_t atomicMin(coherent volatile nontemporal inout  int64_t,  int64_t);"
++                "uint64_t atomicMax(coherent volatile nontemporal inout uint64_t, uint64_t);"
++                " int64_t atomicMax(coherent volatile nontemporal inout  int64_t,  int64_t);"
++                "uint64_t atomicAnd(coherent volatile nontemporal inout uint64_t, uint64_t);"
++                " int64_t atomicAnd(coherent volatile nontemporal inout  int64_t,  int64_t);"
++                "uint64_t atomicOr (coherent volatile nontemporal inout uint64_t, uint64_t);"
++                " int64_t atomicOr (coherent volatile nontemporal inout  int64_t,  int64_t);"
++                "uint64_t atomicXor(coherent volatile nontemporal inout uint64_t, uint64_t);"
++                " int64_t atomicXor(coherent volatile nontemporal inout  int64_t,  int64_t);"
++                "uint64_t atomicAdd(coherent volatile nontemporal inout uint64_t, uint64_t);"
++                " int64_t atomicAdd(coherent volatile nontemporal inout  int64_t,  int64_t);"
++                "uint64_t atomicExchange(coherent volatile nontemporal inout uint64_t, uint64_t);"
++                " int64_t atomicExchange(coherent volatile nontemporal inout  int64_t,  int64_t);"
++                "uint64_t atomicCompSwap(coherent volatile nontemporal inout uint64_t, uint64_t, uint64_t);"
++                " int64_t atomicCompSwap(coherent volatile nontemporal inout  int64_t,  int64_t,  int64_t);"
++                "   float atomicAdd(coherent volatile nontemporal inout float, float);"
++                "   float atomicExchange(coherent volatile nontemporal inout float, float);"
++                "   float atomicMin(coherent volatile nontemporal inout float, float);"
++                "   float atomicMax(coherent volatile nontemporal inout float, float);"
++                "\n");
++        }
++        commonBuiltins.append(
++            "float atomicCompSwap(coherent volatile nontemporal inout float, float, float);"
++            "\n");
++    }
++
+     // NV_shader_atomic_fp16_vector
+     if (profile != EEsProfile && version >= 430) {
+         commonBuiltins.append(
+@@ -7790,6 +7827,20 @@ void TBuiltIns::addImageFunctions(TSampler sampler, const TString& typeName, int
+                 commonBuiltins.append(", float);\n");
+             }
+ 
++            // [appgl-local] Desktop OpenGL GLSL (the relaxed rules): GL_NV_shader_atomic_float adds imageAtomicAdd and
++            // imageAtomicExchange on float images (its section 8.11 edit). The 4.50 declarations below hold them from
++            // 4.50, where the exchange is core; below 4.50 they are declared here, and a call requires the extension
++            // (TParseContext::builtInOpCheck).
++            if (appglRelaxedDesktop && version < 450 && sampler.type == EbtFloat) {
++                commonBuiltins.append("float imageAtomicAdd(volatile coherent nontemporal ");
++                commonBuiltins.append(imageParams);
++                commonBuiltins.append(", float);\n");
++
++                commonBuiltins.append("float imageAtomicExchange(volatile coherent nontemporal ");
++                commonBuiltins.append(imageParams);
++                commonBuiltins.append(", float);\n");
++            }
++
+             // GL_NV_shader_atomic_fp16_vector
+             if (profile != EEsProfile && version >= 430) {
+                 const int numFp16Builtins = 4;
+diff --git a/glslang/MachineIndependent/Initialize.h b/glslang/MachineIndependent/Initialize.h
+index 849399a..ee6f43f 100644
+--- a/glslang/MachineIndependent/Initialize.h
++++ b/glslang/MachineIndependent/Initialize.h
+@@ -105,6 +105,8 @@ protected:
+     const char* postfixes[5];
+     const char* prefixes[EbtNumTypes];
+     int dimMap[EsdNumDims];
++    // [appgl-local] the relaxed rules that compile desktop OpenGL GLSL (set by initialize)
++    bool appglRelaxedDesktop = false;
+ };
+ 
+ // change this back to false if depending on textual spellings of texturing calls when consuming the AST
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 9a090bb..8815698 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -3503,8 +3503,16 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+                 error(loc, "f16vec2/4 operation not supported on: ", fnCandidate.getName().c_str(), "");
+             }
+         } else if (imageType.getSampler().type == EbtFloat) {
++            // [appgl-local] Desktop OpenGL GLSL (the relaxed rules): GL_NV_shader_atomic_float adds imageAtomicAdd on a
++            // float image and, below GLSL 4.50, where it is not core, imageAtomicExchange.
++            const bool appglNvFloatImage = spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && ! isEsProfile();
+             if (StartsWith(fnCandidate.getName(), "imageAtomicExchange")) {
+                 // imageAtomicExchange doesn't require an extension
++                if (appglNvFloatImage && version < 450)
++                    requireExtensions(loc, 1, &E_GL_NV_shader_atomic_float, fnCandidate.getName().c_str());
++            } else if (appglNvFloatImage && StartsWith(fnCandidate.getName(), "imageAtomicAdd")) {
++                const char* const extensions[2] = { E_GL_EXT_shader_atomic_float, E_GL_NV_shader_atomic_float };
++                requireExtensions(loc, 2, extensions, fnCandidate.getName().c_str());
+             } else if (StartsWith(fnCandidate.getName(), "imageAtomicAdd") ||
+                        StartsWith(fnCandidate.getName(), "imageAtomicLoad") ||
+                        StartsWith(fnCandidate.getName(), "imageAtomicStore")) {
+@@ -3565,6 +3573,29 @@ void TParseContext::builtInOpCheck(const TSourceLoc& loc, const TFunction& fnCan
+                    arg0->getType().getBasicType() == EbtFloat16 &&
+                    (arg0->getType().getVectorSize() == 2 || arg0->getType().getVectorSize() == 4 )) {
+             requireExtensions(loc, 1, &E_GL_NV_shader_atomic_fp16_vector, fnCandidate.getName().c_str());
++        } else if (spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && ! isEsProfile() &&
++                   arg0->getType().getBasicType() == EbtFloat &&
++                   (callNode.getOp() == EOpAtomicAdd || callNode.getOp() == EOpAtomicExchange ||
++                    callNode.getOp() == EOpAtomicMin || callNode.getOp() == EOpAtomicMax ||
++                    callNode.getOp() == EOpAtomicCompSwap)) {
++            // [appgl-local] Desktop OpenGL GLSL (the relaxed rules): an atomic memory function on a single-precision
++            // float requires an extension that adds it: the add GL_NV_shader_atomic_float, the exchange that one or
++            // GL_INTEL_shader_atomic_float_minmax, the min, max and compare-exchange the INTEL one. The extensions of
++            // the Vulkan client that add the add, the exchange, the min and the max keep answering for them.
++            if (callNode.getOp() == EOpAtomicAdd) {
++                const char* const extensions[2] = { E_GL_EXT_shader_atomic_float, E_GL_NV_shader_atomic_float };
++                requireExtensions(loc, 2, extensions, fnCandidate.getName().c_str());
++            } else if (callNode.getOp() == EOpAtomicExchange) {
++                const char* const extensions[3] = { E_GL_EXT_shader_atomic_float, E_GL_NV_shader_atomic_float,
++                                                    E_GL_INTEL_shader_atomic_float_minmax };
++                requireExtensions(loc, 3, extensions, fnCandidate.getName().c_str());
++            } else if (callNode.getOp() == EOpAtomicCompSwap) {
++                requireExtensions(loc, 1, &E_GL_INTEL_shader_atomic_float_minmax, fnCandidate.getName().c_str());
++            } else {
++                const char* const extensions[2] = { E_GL_EXT_shader_atomic_float2,
++                                                    E_GL_INTEL_shader_atomic_float_minmax };
++                requireExtensions(loc, 2, extensions, fnCandidate.getName().c_str());
++            }
+         } else if ((callNode.getOp() == EOpAtomicAdd || callNode.getOp() == EOpAtomicExchange) &&
+                    (arg0->getType().getBasicType() == EbtFloat ||
+                     arg0->getType().getBasicType() == EbtDouble)) {
+diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
+index 4e8bbae..5e97c01 100644
+--- a/glslang/MachineIndependent/Versions.cpp
++++ b/glslang/MachineIndependent/Versions.cpp
+@@ -297,6 +297,7 @@ void TParseVersions::initializeExtensionBehavior()
+     extensionBehavior[E_GL_AMD_shader_early_and_late_fragment_tests] = EBhDisable;
+ 
+     extensionBehavior[E_GL_INTEL_shader_integer_functions2]          = EBhDisable;
++    extensionBehavior[E_GL_INTEL_shader_atomic_float_minmax]         = EBhDisable;
+ 
+     extensionBehavior[E_GL_NV_sample_mask_override_coverage]         = EBhDisable;
+     extensionBehavior[E_SPV_NV_geometry_shader_passthrough]          = EBhDisable;
+@@ -304,6 +305,7 @@ void TParseVersions::initializeExtensionBehavior()
+     extensionBehavior[E_GL_NV_stereo_view_rendering]                 = EBhDisable;
+     extensionBehavior[E_GL_NVX_multiview_per_view_attributes]        = EBhDisable;
+     extensionBehavior[E_GL_NV_shader_atomic_int64]                   = EBhDisable;
++    extensionBehavior[E_GL_NV_shader_atomic_float]                   = EBhDisable;
+     extensionBehavior[E_GL_NV_conservative_raster_underestimation]   = EBhDisable;
+     extensionBehavior[E_GL_NV_shader_noperspective_interpolation]    = EBhDisable;
+     extensionBehavior[E_GL_NV_shader_subgroup_partitioned]           = EBhDisable;
+@@ -601,11 +603,13 @@ void TParseVersions::getPreamble(std::string& preamble)
+             "#define GL_AMD_gpu_shader_half_float_fetch 1\n"
+ 
+             "#define GL_INTEL_shader_integer_functions2 1\n"
++            "#define GL_INTEL_shader_atomic_float_minmax 1\n"
+ 
+             "#define GL_NV_sample_mask_override_coverage 1\n"
+             "#define GL_NV_geometry_shader_passthrough 1\n"
+             "#define GL_NV_viewport_array2 1\n"
+             "#define GL_NV_shader_atomic_int64 1\n"
++            "#define GL_NV_shader_atomic_float 1\n"
+             "#define GL_NV_conservative_raster_underestimation 1\n"
+             "#define GL_NV_shader_subgroup_partitioned 1\n"
+             "#define GL_NV_shading_rate_image 1\n"
+diff --git a/glslang/MachineIndependent/Versions.h b/glslang/MachineIndependent/Versions.h
+index bcd6114..975e011 100644
+--- a/glslang/MachineIndependent/Versions.h
++++ b/glslang/MachineIndependent/Versions.h
+@@ -272,6 +272,7 @@ const char* const E_GL_AMD_gpu_shader_half_float_fetch          = "GL_AMD_gpu_sh
+ const char* const E_GL_AMD_shader_early_and_late_fragment_tests = "GL_AMD_shader_early_and_late_fragment_tests";
+ 
+ const char* const E_GL_INTEL_shader_integer_functions2          = "GL_INTEL_shader_integer_functions2";
++const char* const E_GL_INTEL_shader_atomic_float_minmax         = "GL_INTEL_shader_atomic_float_minmax";
+ 
+ const char* const E_GL_NV_sample_mask_override_coverage         = "GL_NV_sample_mask_override_coverage";
+ const char* const E_SPV_NV_geometry_shader_passthrough          = "GL_NV_geometry_shader_passthrough";
+@@ -279,6 +280,7 @@ const char* const E_GL_NV_viewport_array2                       = "GL_NV_viewpor
+ const char* const E_GL_NV_stereo_view_rendering                 = "GL_NV_stereo_view_rendering";
+ const char* const E_GL_NVX_multiview_per_view_attributes        = "GL_NVX_multiview_per_view_attributes";
+ const char* const E_GL_NV_shader_atomic_int64                   = "GL_NV_shader_atomic_int64";
++const char* const E_GL_NV_shader_atomic_float                   = "GL_NV_shader_atomic_float";
+ const char* const E_GL_NV_conservative_raster_underestimation   = "GL_NV_conservative_raster_underestimation";
+ const char* const E_GL_NV_shader_noperspective_interpolation    = "GL_NV_shader_noperspective_interpolation";
+ const char* const E_GL_NV_shader_subgroup_partitioned           = "GL_NV_shader_subgroup_partitioned";
+-- 
+2.50.1 (Apple Git-155)
+
