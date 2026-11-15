@@ -388,6 +388,17 @@ bool GLContext::vertexAttribL1ui64(GLuint index, const GLuint64* value) {
         }
     }
     impl_->immediateUint64Attribs[index] = *value;
+    // A sampler or image vertex input of a unit that enables the extension
+    // is the two 32-bit words of its value, the low word first (the front
+    // end's lowering takes it as a uvec2): the attribute's integer current
+    // value carries them, as VertexAttribI4ui(index, low, high, 0, 1) would.
+    const GLint words[4] = {
+        static_cast<GLint>(static_cast<GLuint>(*value & 0xFFFFFFFFull)),
+        static_cast<GLint>(static_cast<GLuint>(*value >> 32)),
+        0,
+        1,
+    };
+    (void)setVertexAttribIImmediate(index, words, true);
     return true;
 }
 
