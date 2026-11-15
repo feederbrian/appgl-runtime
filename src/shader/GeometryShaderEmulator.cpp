@@ -105,6 +105,7 @@ namespace spv {
         OpAtomicSMin = 236, OpAtomicUMin = 237,
         OpAtomicSMax = 238, OpAtomicUMax = 239,
         OpAtomicAnd = 240, OpAtomicOr = 241, OpAtomicXor = 242,
+        OpAtomicFMinEXT = 5614, OpAtomicFMaxEXT = 5615, OpAtomicFAddEXT = 6035,
         OpSubgroupBallotKHR = 4421, OpSubgroupFirstInvocationKHR = 4422,
         OpSubgroupAllKHR = 4428, OpSubgroupAnyKHR = 4429,
         OpSubgroupAllEqualKHR = 4430, OpSubgroupReadInvocationKHR = 4432,
@@ -3606,6 +3607,11 @@ Value Interpreter::atomicResultValue(std::uint32_t resultTypeId,
     if (tIt != module_.types.end() && tIt->second.kind == TypeInfo::Kind::Int) {
         v.kind = Value::Kind::Int;
     }
+    if (tIt != module_.types.end() && tIt->second.kind == TypeInfo::Kind::Float) {
+        float f;
+        std::memcpy(&f, &raw, 4);
+        return Value::makeFloat(f);
+    }
     v.i[0] = static_cast<std::int32_t>(raw);
     return v;
 }
@@ -3706,6 +3712,53 @@ bool Interpreter::executeAtomicRMW(std::uint32_t opcode,
         return false;
     }
 
+    // The value's type: a 64-bit atomic is not run here (the word helpers
+    // read and write 32 bits), and a 32-bit float takes the float rules.
+    auto typeIt = module_.types.find(resultTypeId);
+    if (typeIt != module_.types.end() && typeIt->second.elementScalarWidth == 8) {
+        bail("atomicSSBO: a 64-bit atomic is not run by the interpreter");
+        return false;
+    }
+    const bool floatAtomic = typeIt != module_.types.end() &&
+        typeIt->second.kind == TypeInfo::Kind::Float;
+    auto toFloat = [](std::uint32_t bits) {
+        float f;
+        std::memcpy(&f, &bits, 4);
+        return f;
+    };
+    auto toBits = [](float f) {
+        std::uint32_t bits;
+        std::memcpy(&bits, &f, 4);
+        return bits;
+    };
+    // On the bits of single-precision values, as the translated stages
+    // compute them: a NaN, a signaling NaN, the order of two numbers (-0
+    // below +0) and floating-point equality (no NaN is equal, the two
+    // zeros are).
+    auto isNaN = [](std::uint32_t b) { return (b & 0x7fffffffu) > 0x7f800000u; };
+    auto isSignalingNaN = [&](std::uint32_t b) {
+        return isNaN(b) && (b & 0x00400000u) == 0u;
+    };
+    auto less = [](std::uint32_t a, std::uint32_t b) {
+        const std::uint32_t ka = (a & 0x80000000u) != 0u ? ~a : (a | 0x80000000u);
+        const std::uint32_t kb = (b & 0x80000000u) != 0u ? ~b : (b | 0x80000000u);
+        return ka < kb;
+    };
+    // The minimum (or maximum) of the stored value m and the operand v: a
+    // signaling NaN is the result (m first), a quiet NaN gives the other
+    // value, two numbers the smaller (or larger).
+    auto minMax = [&](std::uint32_t m, std::uint32_t v, bool isMax) {
+        if (isSignalingNaN(m)) return m;
+        if (isSignalingNaN(v)) return v;
+        if (isNaN(m)) return v;
+        if (isNaN(v)) return m;
+        return (isMax ? less(m, v) : less(v, m)) ? v : m;
+    };
+    auto floatEqual = [&](std::uint32_t a, std::uint32_t b) {
+        if (isNaN(a) || isNaN(b)) return false;
+        return a == b || ((a | b) & 0x7fffffffu) == 0u;
+    };
+
     std::uint32_t newRaw = oldRaw;
     switch (opcode) {
         case spv::OpAtomicExchange:
@@ -3717,11 +3770,21 @@ bool Interpreter::executeAtomicRMW(std::uint32_t opcode,
             if (!rawScalarFromValue(comparatorId, comparatorRaw)) {
                 return false;
             }
-            if (oldRaw == comparatorRaw) {
+            if (floatAtomic ? floatEqual(oldRaw, comparatorRaw)
+                            : oldRaw == comparatorRaw) {
                 newRaw = valueRaw;
             }
             break;
         }
+        case spv::OpAtomicFAddEXT:
+            newRaw = toBits(toFloat(oldRaw) + toFloat(valueRaw));
+            break;
+        case spv::OpAtomicFMinEXT:
+            newRaw = minMax(oldRaw, valueRaw, false);
+            break;
+        case spv::OpAtomicFMaxEXT:
+            newRaw = minMax(oldRaw, valueRaw, true);
+            break;
         case spv::OpAtomicIIncrement:
             newRaw = oldRaw + 1u;
             break;
@@ -7881,7 +7944,10 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
             case spv::OpAtomicUMax:
             case spv::OpAtomicAnd:
             case spv::OpAtomicOr:
-            case spv::OpAtomicXor: {
+            case spv::OpAtomicXor:
+            case spv::OpAtomicFAddEXT:
+            case spv::OpAtomicFMinEXT:
+            case spv::OpAtomicFMaxEXT: {
                 const std::uint32_t valueId =
                     (opcode == spv::OpAtomicIIncrement ||
                      opcode == spv::OpAtomicIDecrement) ? 0u : w[5];
@@ -12626,6 +12692,10 @@ bool isSupportedGsOpcode(std::uint32_t op) {
         case spv::OpAtomicAnd:
         case spv::OpAtomicOr:
         case spv::OpAtomicXor:
+        // SSBO and image float atomics
+        case spv::OpAtomicFAddEXT:
+        case spv::OpAtomicFMinEXT:
+        case spv::OpAtomicFMaxEXT:
         // ─ Conversions ─
         case spv::OpConvertFToS:
         case spv::OpConvertFToU:
