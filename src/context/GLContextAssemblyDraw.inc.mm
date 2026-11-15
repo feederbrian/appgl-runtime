@@ -33,6 +33,9 @@ constexpr GLenum kFfNormalMap = 0x8511;
 constexpr GLenum kFfReflectionMap = 0x8512;
 constexpr GLenum kFfExp = 0x0800;
 constexpr GLenum kFfExp2 = 0x0801;
+constexpr GLenum kFfFogCoordinate = 0x8451;      // FOG_COORD (FOG_COORD_SRC)
+constexpr GLenum kFfEyePlane = 0x2502;           // EYE_PLANE (FOG_DISTANCE_MODE_NV)
+constexpr GLenum kFfEyeRadial = 0x855B;          // EYE_RADIAL_NV
 constexpr GLenum kFfAmbient = 0x1200;
 constexpr GLenum kFfDiffuse = 0x1201;
 constexpr GLenum kFfSpecular = 0x1202;
@@ -95,6 +98,8 @@ struct AssemblyFixedVertexState {
     std::array<unsigned int, 8> texGenMask{};  // per unit, bit c: TEXTURE_GEN_S + c enabled
     std::array<std::array<GLenum, 4>, 8> texGenMode{};
     std::uint64_t attributesRead = 0;          // the fragment program's attributes
+    GLenum fogCoordSource = 0;                 // FOG_COORD_SRC
+    GLenum fogDistanceMode = 0;                // FOG_DISTANCE_MODE_NV
 };
 
 struct AssemblyFixedFragmentState {
@@ -286,7 +291,24 @@ std::string assemblyFixedVertexGlsl(const AssemblyFixedVertexState& s, std::stri
         }
         body += "        gl_TexCoord[" + u + "] = gl_TextureMatrix[" + u + "] * tc;\n    }\n";
     }
-    body += "    gl_FogFragCoord = abs(eye.z);\n";
+    // GL 4.6 compatibility section 16.4: the fog coordinate c is the vertex's
+    // fog coordinate when FOG_COORD_SRC is FOG_COORD, else its distance from
+    // the eye, which NV_fog_distance's FOG_DISTANCE_MODE_NV computes as the
+    // Euclidean distance (EYE_RADIAL_NV), the signed distance from the eye
+    // plane ze (EYE_PLANE) or its absolute value (EYE_PLANE_ABSOLUTE_NV, the
+    // initial mode).
+    if (s.fogCoordSource == kFfFogCoordinate) {
+        body += "    gl_FogFragCoord = gl_FogCoord;\n";
+        key += ":fc";
+    } else if (s.fogDistanceMode == kFfEyeRadial) {
+        body += "    gl_FogFragCoord = length(eye.xyz);\n";
+        key += ":fr";
+    } else if (s.fogDistanceMode == kFfEyePlane) {
+        body += "    gl_FogFragCoord = eye.z;\n";
+        key += ":fp";
+    } else {
+        body += "    gl_FogFragCoord = abs(eye.z);\n";
+    }
     return "#version 120\n" + declarations + "void main()\n{\n" + body + "}\n";
 }
 
@@ -368,6 +390,8 @@ std::string GLContext::assemblyFixedFunctionVertexText(const AssemblyProgramObje
         }
     }
     s.attributesRead = fp.program.attributesRead;
+    s.fogCoordSource = impl_->fog.coordSource;
+    s.fogDistanceMode = impl_->fog.distanceMode;
     return assemblyFixedVertexGlsl(s, key);
 }
 
