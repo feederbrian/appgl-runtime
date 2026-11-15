@@ -138,8 +138,8 @@ bool arbShaderObjectsRequested();
 
 // GL_ARB_bindless_texture: texture and image handles, their residency, the
 // handle uniform commands and the 64-bit vertex attribute commands, and the
-// name in the extension string. False unless
-// APPGL_ADVERTISE_ARB_BINDLESS_TEXTURE=1: while it is false appglGetProcAddress
+// name in the extension string. True unless
+// APPGL_ADVERTISE_ARB_BINDLESS_TEXTURE=0: while it is false appglGetProcAddress
 // resolves the commands to null, each command returns at once if called
 // through its exported symbol, and the front end refuses the extension's
 // directive and leaves its macro undefined, as for a name the implementation

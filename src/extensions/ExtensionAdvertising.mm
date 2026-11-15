@@ -832,7 +832,7 @@ bool subgroupPartitionedRequested() {
 
 bool bindlessTextureRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
-        "advertise-arb-bindless-texture", {}, {"APPGL_ADVERTISE_ARB_BINDLESS_TEXTURE"}, false);
+        "advertise-arb-bindless-texture", {}, {"APPGL_ADVERTISE_ARB_BINDLESS_TEXTURE"}, true);
     return enabled;
 }
 
