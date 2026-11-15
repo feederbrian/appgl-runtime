@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 10 Nov 2026 03:46:37 -0800
-Subject: [PATCH 83/87] MSL: guard native image atomics, add forms for emulated
+Subject: [PATCH 83/88] MSL: guard native image atomics, add forms for emulated
  image types
 
 At MSL 3.1 an image atomic is a Metal texture atomic member function.
