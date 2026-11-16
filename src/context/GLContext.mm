@@ -44224,6 +44224,24 @@ fragment float4 appgl_bptc_readback_fs(
                                  const GLTextureObject* texObj) const;
     static constexpr std::size_t kMaxImageUnits = 16;
     std::array<ImageBinding, kMaxImageUnits> imageBindings{};
+    // GL_ARB_bindless_texture: the view each resident image handle an image
+    // table has named (the level, layers and format the handle names, kept
+    // as an image unit's view is), by handle value; and what filling one
+    // image table gives a draw or a dispatch: the table's buffer, the views
+    // its entries name (made resident for reading, or for reading and
+    // writing) and the textures they are views of (read, written).
+    std::unordered_map<GLuint64, ImageBinding> bindlessImageViews;
+    struct BindlessImageTableResult {
+        void* tableBuffer = nullptr;
+        std::vector<void*> readTextures;
+        std::vector<void*> writtenTextures;
+        std::vector<GLuint> readNames;
+        std::vector<GLuint> writtenNames;
+    };
+    bool fillBindlessImageTable(GLProgramObject& program,
+                                const std::vector<GLProgramObject::UniformLayoutEntry>& layout,
+                                const std::string& form,
+                                BindlessImageTableResult& out);
 
     // GL 4.6 core section 8.26: an invalid image load returns zero, an
     // invalid image store has no effect, and an invalid image atomic updates

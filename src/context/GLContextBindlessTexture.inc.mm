@@ -540,6 +540,10 @@ struct BindlessForm {
     bool multisample = false;
     bool shadow = false;
     char sampledType = 'f';
+    // An image table's access: 'r' (read), 'w' (write), 'b' (read and
+    // write) or 'a' (atomic operations, which read and write); 0 for a
+    // sampler table.
+    char access = 0;
 };
 
 BindlessForm decodeBindlessForm(const std::string& form) {
@@ -576,6 +580,12 @@ BindlessForm decodeBindlessForm(const std::string& form) {
     }
     f.sampledType = form[at + 1];
     f.valid = f.sampledType == 'f' || f.sampledType == 'i' || f.sampledType == 'u';
+    if (f.valid && f.image) {
+        const std::string access = form.substr(std::min(form.size(), at + 2));
+        f.access = access == "_r" ? 'r' : access == "_w" ? 'w' : access == "_rw" ? 'b'
+            : access == "_rwa" ? 'a' : 0;
+        f.valid = f.access != 0;
+    }
     return f;
 }
 
@@ -654,7 +664,14 @@ void* makeBindlessStandInTexture(id<MTLDevice> device, const BindlessForm& f) {
     if (device == nil) {
         return nullptr;
     }
-    const MTLPixelFormat format = f.shadow ? MTLPixelFormatDepth32Float
+    // An image table's stand-in has one 32-bit component: every access a
+    // table's form allows (reads, writes, both, atomic operations on an
+    // integer one) takes that format on every GPU this runtime runs on.
+    const MTLPixelFormat format = f.image
+        ? (f.sampledType == 'i' ? MTLPixelFormatR32Sint
+           : f.sampledType == 'u' ? MTLPixelFormatR32Uint
+           : MTLPixelFormatR32Float)
+        : f.shadow ? MTLPixelFormatDepth32Float
         : f.sampledType == 'i' ? MTLPixelFormatRGBA8Sint
         : f.sampledType == 'u' ? MTLPixelFormatRGBA8Uint
         : MTLPixelFormatRGBA8Unorm;
@@ -683,6 +700,12 @@ void* makeBindlessStandInTexture(id<MTLDevice> device, const BindlessForm& f) {
     descriptor.depth = 1;
     descriptor.arrayLength = 1;
     descriptor.usage = MTLTextureUsageShaderRead;
+    if (f.image) {
+        descriptor.usage |= MTLTextureUsageShaderWrite;
+        if (f.access == 'a' && f.sampledType != 'f') {
+            descriptor.usage |= MTLTextureUsageShaderAtomic;
+        }
+    }
     const bool writable = !f.shadow && !f.multisample;
     descriptor.storageMode = writable ? MTLStorageModeShared : MTLStorageModePrivate;
     if (f.multisample) {
@@ -764,6 +787,25 @@ bool bindlessSamplerUniformForm(GLenum type, GLenum& target, std::string& form) 
     return false;
 }
 
+// The texture target of the image type an image table's form names, or 0
+// for the image types no table is drawn for (cube, buffer, one-dimensional
+// and multisample images: the translator refuses their tables).
+GLenum bindlessImageFormTarget(const BindlessForm& f) {
+    if (!f.image || f.multisample) {
+        return 0;
+    }
+    if (f.dim == "2D") {
+        return f.arrayed ? GL_TEXTURE_2D_ARRAY : GL_TEXTURE_2D;
+    }
+    if (f.dim == "Rect" && !f.arrayed) {
+        return GL_TEXTURE_RECTANGLE;
+    }
+    if (f.dim == "3D" && !f.arrayed) {
+        return GL_TEXTURE_3D;
+    }
+    return 0;
+}
+
 }  // namespace
 
 GLContext::Impl::BindlessDescriptorTable* GLContext::Impl::bindlessTableForForm(const std::string& form) {
@@ -771,7 +813,7 @@ GLContext::Impl::BindlessDescriptorTable* GLContext::Impl::bindlessTableForForm(
         return &it->second;
     }
     const BindlessForm f = decodeBindlessForm(form);
-    if (!f.valid || f.image || device == nil) {
+    if (!f.valid || device == nil || (f.image && bindlessImageFormTarget(f) == 0)) {
         return nullptr;
     }
     if (bindlessStandInSampler == nullptr) {
@@ -790,8 +832,10 @@ GLContext::Impl::BindlessDescriptorTable* GLContext::Impl::bindlessTableForForm(
     }
     table.standInTextureId = bindlessResourceId((__bridge id<MTLTexture>)table.standInTexture);
     table.textureIds.assign(kBindlessTableEntries, table.standInTextureId);
-    table.samplerIds.assign(kBindlessTableEntries,
-                            bindlessSamplerResourceId((__bridge id<MTLSamplerState>)bindlessStandInSampler));
+    if (!f.image) {
+        table.samplerIds.assign(kBindlessTableEntries,
+                                bindlessSamplerResourceId((__bridge id<MTLSamplerState>)bindlessStandInSampler));
+    }
     table.dirty = true;
     return &bindlessTables.emplace(form, std::move(table)).first->second;
 }
@@ -894,6 +938,11 @@ void GLContext::Impl::releaseBindlessTables() {
     bindlessHandleSamplers.clear();
     releaseRetainedMetalObject(bindlessStandInSampler);
     bindlessStandInSampler = nullptr;
+    for (auto& [value, binding] : bindlessImageViews) {
+        (void)value;
+        binding.invalidateMetalView();
+    }
+    bindlessImageViews.clear();
 }
 
 // Every draw of the translated route whose vertex or fragment function takes
@@ -905,6 +954,7 @@ void GLContext::Impl::releaseBindlessTables() {
 void GLContext::Impl::resolveBindlessTables(GLProgramObject& program, TranslatedDrawInfo& info) {
     info.bindlessTableBindings.clear();
     info.bindlessResidentTextures.clear();
+    info.bindlessWrittenResidentTextures.clear();
     if (!extensions::bindlessTextureRequested()) {
         return;
     }
@@ -955,7 +1005,40 @@ void GLContext::Impl::resolveBindlessTables(GLProgramObject& program, Translated
         }
     };
 
+    std::unordered_set<void*> writtenResident;
     for (const BindlessTableUse& use : uses) {
+        if (!use.form.empty() && use.form[0] == 'i') {
+            // A table of image values: one buffer of the views' resource ids.
+            BindlessImageTableResult image;
+            const auto& imageLayout = use.vertex ? program.vertexUniformLayout : program.fragmentUniformLayout;
+            if (!fillBindlessImageTable(program, imageLayout, use.form, image)) {
+                continue;
+            }
+            TranslatedDrawInfo::BindlessTableBinding images;
+            images.metalSlot = use.slot;
+            images.metalBuffer = image.tableBuffer;
+            images.isVertex = use.vertex;
+            images.isFragment = !use.vertex;
+            info.bindlessTableBindings.push_back(images);
+            resident.insert(image.readTextures.begin(), image.readTextures.end());
+            writtenResident.insert(image.writtenTextures.begin(), image.writtenTextures.end());
+            // The marks an image unit gives the textures it names: the draw
+            // waits for their writers, and its writes make the Metal texture
+            // the newer store of every level a reader takes.
+            for (GLuint name : image.readNames) {
+                if (std::find(info.readImageTextureNames.begin(), info.readImageTextureNames.end(), name) ==
+                    info.readImageTextureNames.end()) {
+                    info.readImageTextureNames.push_back(name);
+                }
+            }
+            for (GLuint name : image.writtenNames) {
+                if (std::find(info.writtenImageTextureNames.begin(), info.writtenImageTextureNames.end(), name) ==
+                    info.writtenImageTextureNames.end()) {
+                    info.writtenImageTextureNames.push_back(name);
+                }
+            }
+            continue;
+        }
         BindlessDescriptorTable* table = bindlessTableForForm(use.form);
         if (table == nullptr || use.samplerSlot < 0) {
             continue;
@@ -1108,7 +1191,167 @@ void GLContext::Impl::resolveBindlessTables(GLProgramObject& program, Translated
             }
         }
     }
+    // A texture both read and written is made resident once, for both.
+    for (void* texture : writtenResident) {
+        resident.erase(texture);
+    }
     info.bindlessResidentTextures.assign(resident.begin(), resident.end());
+    info.bindlessWrittenResidentTextures.assign(writtenResident.begin(), writtenResident.end());
+}
+
+// ---- Image tables (the lookups made through image values) ----
+//
+// An image table's entry names a texture view: a resident image handle's
+// (section 3.9.X: the level, one layer or all layers, and the format the
+// handle names, as GetImageHandleARB took them, with the access
+// MakeImageHandleResidentARB gave), made and kept as BindImageTexture's view
+// of a unit is (resolveImageMetalTextureImpl), and checked against section
+// 8.26 as a unit is (imageBindingAccessValid). An access the section makes
+// invalid, a handle no longer resident and every entry nothing fills name
+// the table's stand-in (one texel of zero; the extension leaves such an
+// access undefined without program termination). The textures a readable
+// table names are read by the draw and the ones a write-capable table names
+// written, as for the image units.
+bool GLContext::Impl::fillBindlessImageTable(GLProgramObject& program,
+                                             const std::vector<GLProgramObject::UniformLayoutEntry>& layout,
+                                             const std::string& form,
+                                             BindlessImageTableResult& out) {
+    BindlessDescriptorTable* table = bindlessTableForForm(form);
+    if (table == nullptr) {
+        return false;
+    }
+    const BindlessForm f = decodeBindlessForm(form);
+    const GLenum shaderTarget = bindlessImageFormTarget(f);
+    const bool tableReads = f.access != 'w';
+    const bool tableWrites = f.access != 'r';
+    std::unordered_set<void*> readViews;
+    std::unordered_set<void*> writtenViews;
+    std::unordered_set<GLuint> readNames;
+    std::unordered_set<GLuint> writtenNames;
+    auto setEntry = [&](std::uint32_t entry, std::uint64_t textureId) {
+        if (table->textureIds[entry] != textureId) {
+            table->textureIds[entry] = textureId;
+            table->dirty = true;
+        }
+    };
+    // A texture an entry names: its writers drained before a read, its
+    // deferred clears made real, and the marks of its access.
+    auto noteTexture = [&](GLuint name, void* view, bool reads, bool writes) {
+        materializePendingFboClearsForTextureAliases(name);
+        if (reads && readNames.insert(name).second) {
+            const GLTextureObject* texture = objects->textures().get(name);
+            GpuResourceReadSet imageReads = {{GpuResourceAccess::Kind::Texture, name, kProducerAll}};
+            if (texture != nullptr && texture->target == GL_TEXTURE_BUFFER && texture->desc.sourceBuffer != 0) {
+                imageReads.push_back({GpuResourceAccess::Kind::Buffer, texture->desc.sourceBuffer, kProducerAll});
+            }
+            drainPendingGpuProducers(imageReads);
+        }
+        if (writes) {
+            writtenNames.insert(name);
+            writtenViews.insert(view);
+        } else {
+            readViews.insert(view);
+        }
+    };
+
+    // The views of the handles that are no longer resident go.
+    for (auto it = bindlessImageViews.begin(); it != bindlessImageViews.end();) {
+        const BindlessTextureHandles::ImageHandle* h = bindlessHandles.findImage(it->first);
+        if (h == nullptr || !h->resident) {
+            it->second.invalidateMetalView();
+            it = bindlessImageViews.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    // The resident image handles (section 3.9.X).
+    std::unordered_set<std::uint32_t> visited;
+    bindlessHandles.forEachResidentImage([&](GLuint64 value, const BindlessTextureHandles::ImageHandle& h) {
+        const std::uint32_t entry = static_cast<std::uint32_t>(value & BindlessTextureHandles::kMaxEntries);
+        if (entry < BindlessTextureHandles::kImageUnitEntries || entry >= kBindlessTableEntries) {
+            return;
+        }
+        visited.insert(entry);
+        table->handleEntries.insert(entry);
+        ImageBinding& ib = bindlessImageViews[value];
+        ib.texture = h.texture;
+        ib.level = h.level;
+        ib.layered = h.layered ? GL_TRUE : GL_FALSE;
+        ib.layer = h.layer;
+        ib.format = h.format;
+        ib.access = h.access;
+        GLTextureObject* texObj = objects->textures().get(h.texture);
+        void* view = nullptr;
+        if (texObj != nullptr && shaderTarget != 0) {
+            (void)rebuildReleasedTextureStorage(*texObj, h.texture);
+            if (texObj->metalTexture != nullptr && imageBindingAccessValid(ib, texObj)) {
+                if (texObj->viewSourceTexture == 0) {
+                    (void)restoreR5PrimaryTextureIfNeeded(*texObj, h.texture);
+                }
+                view = resolveImageMetalTextureImpl(texObj, h.texture, ib.level, ib.format,
+                                                    ib.layered, ib.layer, shaderTarget,
+                                                    ib.metalLevelView, ib.cachedViewTexture,
+                                                    ib.cachedViewLevel, ib.cachedViewFormat,
+                                                    ib.cachedViewLayered, ib.cachedViewLayer,
+                                                    ib.cachedViewTarget);
+            }
+        }
+        if (view == nullptr || !bindlessTextureMatchesForm((__bridge id<MTLTexture>)view, f)) {
+            setEntry(entry, table->standInTextureId);
+            table->filled.erase(entry);
+            return;
+        }
+        setEntry(entry, bindlessResourceId((__bridge id<MTLTexture>)view));
+        table->filled[entry] = view;
+        noteTexture(h.texture, view, tableReads, tableWrites);
+    });
+    // An entry of a handle made non-resident or deleted names the stand-in.
+    for (auto it = table->handleEntries.begin(); it != table->handleEntries.end();) {
+        if (visited.count(*it) == 0) {
+            setEntry(*it, table->standInTextureId);
+            table->filled.erase(*it);
+            it = table->handleEntries.erase(it);
+        } else {
+            ++it;
+        }
+    }
+
+    // The image units the program's image uniforms of this form reference.
+    std::unordered_set<std::uint32_t> unitsNow;
+    for (const std::uint32_t unit : table->unitEntries) {
+        if (unitsNow.count(unit) == 0) {
+            setEntry(unit, table->standInTextureId);
+            table->filled.erase(unit);
+        }
+    }
+    table->unitEntries = std::move(unitsNow);
+
+    if (table->dirty || table->textureBuffer == nullptr) {
+        id<MTLBuffer> textures = [device newBufferWithBytes:table->textureIds.data()
+                                                     length:table->textureIds.size() * sizeof(std::uint64_t)
+                                                    options:MTLResourceStorageModeShared];
+        if (textures == nil) {
+            return false;
+        }
+        releaseRetainedMetalObject(table->textureBuffer);
+        table->textureBuffer = transferRetainedMetalObject(textures);
+        table->dirty = false;
+    }
+    out.tableBuffer = table->textureBuffer;
+    // The stand-in takes the table's access too: a store through a value
+    // that names no image lands there.
+    (tableWrites ? writtenViews : readViews).insert(table->standInTexture);
+    for (void* view : writtenViews) {
+        readViews.erase(view);
+    }
+    out.readTextures.assign(readViews.begin(), readViews.end());
+    out.writtenTextures.assign(writtenViews.begin(), writtenViews.end());
+    out.readNames.assign(readNames.begin(), readNames.end());
+    out.writtenNames.assign(writtenNames.begin(), writtenNames.end());
+    (void)program;
+    (void)layout;
+    return true;
 }
 
 // Whether a texture, a sampler object or a buffer bound to a buffer texture is

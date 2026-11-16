@@ -15321,6 +15321,24 @@ struct MetalFrameGraph::Impl {
                                             stages:(MTLRenderStageVertex | MTLRenderStageFragment)];
             }
         }
+        if (!info.bindlessWrittenResidentTextures.empty()) {
+            std::vector<id<MTLResource>> written;
+            written.reserve(info.bindlessWrittenResidentTextures.size());
+            for (void* texture : info.bindlessWrittenResidentTextures) {
+                if (texture == nullptr) {
+                    continue;
+                }
+                id<MTLTexture> resident = (__bridge id<MTLTexture>)texture;
+                written.push_back(resident);
+                currentCommandBufferLease.retainObjectUntilCompleted(resident);
+            }
+            if (!written.empty()) {
+                [currentRenderEncoder useResources:written.data()
+                                             count:written.size()
+                                             usage:(MTLResourceUsageRead | MTLResourceUsageWrite)
+                                            stages:(MTLRenderStageVertex | MTLRenderStageFragment)];
+            }
+        }
 
         // Bind SSBOs to the render encoder. GL 4.3+ permits vertex and
         // fragment stages to declare `layout(binding=N) buffer X` for
@@ -25298,6 +25316,12 @@ fragment AppGLImmediateMaskedMRT8Out appgl_immediate_textured_cube_mrt8_masked_f
             scan(info.vertexTextures);
         }
         for (void* texture : info.bindlessResidentTextures) {
+            if (pendingFboClears.empty()) {
+                return;
+            }
+            materializePendingFboClearsForTexture(texture);
+        }
+        for (void* texture : info.bindlessWrittenResidentTextures) {
             if (pendingFboClears.empty()) {
                 return;
             }

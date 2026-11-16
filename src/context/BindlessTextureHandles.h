@@ -150,6 +150,16 @@ public:
         }
     }
 
+    // Every resident image handle: visitor(value, handle).
+    template <typename Visitor>
+    void forEachResidentImage(Visitor&& visitor) const {
+        for (const auto& [value, h] : images_) {
+            if (h.resident) {
+                visitor(value, h);
+            }
+        }
+    }
+
     // Deleting a texture deletes every texture and image handle made from
     // it: none can be resident in another context, and the texture's name
     // goes with it.

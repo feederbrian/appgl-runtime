@@ -15350,14 +15350,17 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
         // descriptor table (an unsized array of combined image samplers),
         // which Metal takes as a buffer of resource ids with tier-2 argument
         // buffers: one buffer argument for the textures and one for the
-        // sampler states, at slots chosen once the text is final. The draw
-        // binds them on the vertex and fragment functions of the translated
-        // route; a table of image values, and a table in any other stage or
-        // form of a stage, is refused here with the reason.
+        // sampler states, at slots chosen once the text is final. A lookup
+        // through an image value indexes a table of storage images: one
+        // buffer argument of resource ids. The draw binds them on the vertex
+        // and fragment functions of the translated route; a table in any
+        // other stage or form of a stage, and a table of an image type no
+        // table is drawn for (cube, buffer, one-dimensional and multisample
+        // images), is refused here with the reason.
         std::vector<std::uint32_t> bindlessTableSentinels;
         {
             std::vector<const spirv_cross::Resource*> samplerTables;
-            std::size_t imageTables = 0;
+            std::vector<const spirv_cross::Resource*> imageTables;
             for (const auto& img : resources.sampled_images) {
                 if (isBindlessDescriptorTable(compiler, img)) {
                     samplerTables.push_back(&img);
@@ -15365,21 +15368,40 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             }
             for (const auto& img : resources.storage_images) {
                 if (isBindlessDescriptorTable(compiler, img)) {
-                    ++imageTables;
+                    imageTables.push_back(&img);
                 }
             }
-            if (!samplerTables.empty() || imageTables != 0) {
+            if (!samplerTables.empty() || !imageTables.empty()) {
                 const bool tableStage =
                     isFragment ||
                     (isVertex && !mslOpts.vertex_for_tessellation &&
                      !options.forceVertexForTessellation &&
                      !options.forceTessellation);
-                if (imageTables != 0 || !tableStage) {
+                const bool imageTableStage = tableStage;
+                std::string tableRefusal;
+                if (!samplerTables.empty() && !tableStage) {
+                    tableRefusal = "a lookup through a sampler value is drawn only by "
+                                   "the vertex and fragment functions of a draw";
+                } else if (!imageTables.empty() && !imageTableStage) {
+                    tableRefusal = "a lookup through an image value is not drawn in this stage";
+                }
+                for (const spirv_cross::Resource* table : imageTables) {
+                    // appgl_bt_i<dim>[Array][MS]_<type>_<access>
+                    const std::string tableName =
+                        !table->name.empty() ? table->name : compiler.get_name(table->id);
+                    const std::string imageForm =
+                        tableName.size() > 10 ? tableName.substr(10) : std::string();
+                    const bool drawnType =
+                        (imageForm.rfind("2D", 0) == 0 || imageForm.rfind("3D", 0) == 0 ||
+                         imageForm.rfind("Rect", 0) == 0) &&
+                        imageForm.find("MS_") == std::string::npos;
+                    if (tableRefusal.empty() && !drawnType) {
+                        tableRefusal = "a lookup through an image value of this image type is not drawn";
+                    }
+                }
+                if (!tableRefusal.empty()) {
                     if (log != nullptr) {
-                        *log = imageTables != 0
-                            ? "a lookup through an image value is not drawn yet"
-                            : "a lookup through a sampler value is drawn only by "
-                              "the vertex and fragment functions of a draw";
+                        *log = tableRefusal;
                     }
                     return {};
                 }
@@ -15403,6 +15425,19 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                     compiler.add_msl_resource_binding(binding);
                     bindlessTableSentinels.push_back(sentinel);
                     bindlessTableSentinels.push_back(sentinel + 1u);
+                    sentinel += 2u;
+                }
+                for (const spirv_cross::Resource* table : imageTables) {
+                    spirv_cross::MSLResourceBinding binding;
+                    binding.stage = compiler.get_execution_model();
+                    binding.desc_set = 7;
+                    binding.binding =
+                        compiler.get_decoration(table->id, spv::DecorationBinding);
+                    binding.msl_buffer = sentinel;
+                    binding.msl_texture = sentinel;
+                    binding.msl_sampler = sentinel + 1u;
+                    compiler.add_msl_resource_binding(binding);
+                    bindlessTableSentinels.push_back(sentinel);
                     sentinel += 2u;
                 }
             }
