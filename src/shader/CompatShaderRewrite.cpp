@@ -1926,10 +1926,17 @@ bool effectiveExtensionEnabled(const std::string& source,
 }
 
 // The conventional primary/secondary color built-ins have a narrower
-// language gate than several older compatibility shims in this file. Bare
-// GLSL 1.40+ only regains them through an effective GL_ARB_compatibility
-// directive; an explicit 1.50+ compatibility profile exposes them directly.
-// ES and explicit core profiles never expose this surface.
+// language gate than several older compatibility shims in this file. GLSL
+// 1.40 has no profile token: its compatibility built-ins apply "when using
+// the extension ARB_compatibility" (GLSL 1.40 sections 4.3.7.1 and 7.1 to
+// 7.6.1). A context that supports GL_ARB_compatibility (the runtime lists
+// the name exactly when it advertises the compatibility profile) compiles a
+// #version 140 source with the extension in use unless the source's own
+// #extension lines turn it off; a context without the extension needs the
+// directive. Above 1.40 a source without the compatibility profile token
+// regains them only through an effective directive; an explicit 1.50+
+// compatibility profile exposes them directly. ES and explicit core
+// profiles never expose this surface.
 bool usesLegacyColorBuiltinProfile(const std::string& source) {
     std::size_t versionStart = std::string::npos;
     const std::size_t versionEol = findVersionLineEnd(source, &versionStart);
@@ -1953,6 +1960,10 @@ bool usesLegacyColorBuiltinProfile(const std::string& source) {
     }
     if (versionNumber < 140) {
         return false;
+    }
+    if (versionNumber == 140) {
+        return effectiveExtensionEnabled(source, "GL_ARB_compatibility",
+                                         appglAdvertiseCompatProfile());
     }
     return effectiveArbCompatibilityEnabled(source);
 }
