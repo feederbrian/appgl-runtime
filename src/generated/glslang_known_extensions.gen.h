@@ -70,6 +70,7 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_ARB_vertex_attrib_64bit",
     "GL_ARB_viewport_array",
     "GL_ARM_shader_core_builtins",
+    "GL_ARM_shader_framebuffer_fetch_depth_stencil",
     "GL_ARM_tensors",
     "GL_EXT_YUV_target",
     "GL_EXT_bfloat16",
@@ -127,6 +128,8 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_EXT_shader_explicit_arithmetic_types_int32",
     "GL_EXT_shader_explicit_arithmetic_types_int64",
     "GL_EXT_shader_explicit_arithmetic_types_int8",
+    "GL_EXT_shader_framebuffer_fetch",
+    "GL_EXT_shader_framebuffer_fetch_non_coherent",
     "GL_EXT_shader_image_int64",
     "GL_EXT_shader_image_load_formatted",
     "GL_EXT_shader_implicit_conversions",
@@ -226,6 +229,6 @@ inline constexpr const char* const kGlslangKnownExtensions[] = {
     "GL_QCOM_image_processing2",
     "GL_QCOM_tile_shading",
 };
-inline constexpr std::size_t kGlslangKnownExtensionCount = 219;
+inline constexpr std::size_t kGlslangKnownExtensionCount = 222;
 
 }  // namespace appgl

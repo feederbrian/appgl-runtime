@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 8 Nov 2026 01:08:49 -0800
-Subject: [PATCH 88/97] Refuse a case label of the other signedness without a
+Subject: [PATCH 88/98] Refuse a case label of the other signedness without a
  conversion
 
 A case label is tested for equal value with the init-expression of

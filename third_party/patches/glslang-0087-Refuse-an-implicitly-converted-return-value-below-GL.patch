@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 8 Nov 2026 00:56:25 -0800
-Subject: [PATCH 87/97] Refuse an implicitly converted return value below GLSL
+Subject: [PATCH 87/98] Refuse an implicitly converted return value below GLSL
  4.20
 
 GLSL 4.20 section 6.1 and GL_ARB_shading_language_420pack brought the

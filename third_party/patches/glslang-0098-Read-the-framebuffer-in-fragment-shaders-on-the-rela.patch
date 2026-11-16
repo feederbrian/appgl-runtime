@@ -1,0 +1,462 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 16 Nov 2026 15:03:26 -0800
+Subject: [PATCH 98/98] Read the framebuffer in fragment shaders on the relaxed
+ client
+
+GL_EXT_shader_framebuffer_fetch, its non-coherent form and
+GL_ARM_shader_framebuffer_fetch_depth_stencil are registered, with
+their macros predefined in desktop GLSL.
+
+Under the rules that compile OpenGL GLSL (the OpenGL client, or the
+Vulkan client with the relaxed rules), a fragment output may be
+declared inout from GLSL 1.30 and ESSL 3.00 while either name is
+enabled; with only the non-coherent name the declaration needs
+layout(noncoherent), which applies to inout fragment outputs only.
+A built-in output such as gl_FragDepth is not redeclared inout. The
+version the source declared decides when the client compiles it at a
+later one. gl_LastFragDepthARM and gl_LastFragStencilARM are
+read-only fragment built-ins of the ARM name and cannot be read with
+early_fragment_tests.
+
+On entry to the fragment shader each inout output is stored from an
+input attachment at its location, and the two built-ins from input
+attachments at indices 8 and 9, which no colour attachment has; the
+MSL translator's framebuffer-fetch option reads each one as a colour
+attachment. The Vulkan client keeps its rules.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ SPIRV/GlslangToSpv.cpp                     | 109 +++++++++++++++++++++
+ glslang/Include/BaseTypes.h                |   6 ++
+ glslang/Include/Types.h                    |   7 ++
+ glslang/MachineIndependent/Initialize.cpp  |  22 +++++
+ glslang/MachineIndependent/ParseHelper.cpp |  57 +++++++++++
+ glslang/MachineIndependent/ParseHelper.h   |   1 +
+ glslang/MachineIndependent/Versions.cpp    |   7 ++
+ glslang/MachineIndependent/Versions.h      |   4 +
+ 8 files changed, 213 insertions(+)
+
+diff --git a/SPIRV/GlslangToSpv.cpp b/SPIRV/GlslangToSpv.cpp
+index a9c2f8f..9472790 100644
+--- a/SPIRV/GlslangToSpv.cpp
++++ b/SPIRV/GlslangToSpv.cpp
+@@ -268,6 +268,7 @@ protected:
+     std::unordered_map<std::string, spv::Id> appglBindlessTables;
+     unsigned appglBindlessNextBinding = 0;
+     bool appglIsHandle(const glslang::TType& type) const;
++    void appglEmitAttachmentReads();
+     bool appglOpaqueAreHandles(const glslang::TType& type) const;
+     spv::Id appglBindlessTableElement(const glslang::TType& valueType, spv::Id handle, bool atomic);
+     const glslang::TIntermediate* glslangIntermediate;
+@@ -1391,6 +1392,11 @@ spv::StorageClass TGlslangToSpvTraverser::TranslateStorageClass(const glslang::T
+         if (type.getQualifier().isParamInput() || type.getQualifier().isParamOutput())
+             return spv::StorageClass::Function;
+     }
++    // [appgl-local] GL_ARM_shader_framebuffer_fetch_depth_stencil: values the entry point stores from input
++    // attachments (appglEmitAttachmentReads), not pipeline inputs
++    if (type.getQualifier().builtIn == glslang::EbvLastFragDepthARM ||
++        type.getQualifier().builtIn == glslang::EbvLastFragStencilARM)
++        return spv::StorageClass::Private;
+     if (type.getQualifier().isPipeInput())
+         return spv::StorageClass::Input;
+     if (type.getQualifier().isPipeOutput())
+@@ -3328,6 +3334,7 @@ bool TGlslangToSpvTraverser::visitAggregate(glslang::TVisit visit, glslang::TInt
+                 builder.setBuildPoint(shaderEntry->getLastBlock());
+                 builder.enterFunction(shaderEntry);
+                 currentFunction = shaderEntry;
++                appglEmitAttachmentReads();
+             } else {
+                 // SPIR-V functions should already be in the functionMap from the prepass
+                 // that called makeFunctions().
+@@ -5371,6 +5378,108 @@ bool TGlslangToSpvTraverser::appglIsHandle(const glslang::TType& type) const
+            ! sampler.isTileAttachmentQCOM();
+ }
+ 
++// [appgl-local] GL_EXT_shader_framebuffer_fetch (and its noncoherent form) and GL_ARM_shader_framebuffer_fetch_depth_stencil
++// under the rules that compile OpenGL GLSL. On entry to the fragment shader each fragment output declared inout holds the
++// value its colour attachment holds at the fragment's sample, and gl_LastFragDepthARM and gl_LastFragStencilARM the depth
++// and stencil values stored there. The entry point reads them from input attachments, which the MSL translator's
++// framebuffer-fetch option turns into colour attachment reads: an output's at the index of its location (the elements of
++// an output array at the following indices), the depth's at index 8 and the stencil's at index 9, indices no colour
++// attachment has, which the runtime gives the attachments that keep the depth and stencil values before the function is
++// compiled.
++void TGlslangToSpvTraverser::appglEmitAttachmentReads()
++{
++    if (glslangIntermediate->getStage() != EShLangFragment || glslangIntermediate->getTreeRoot() == nullptr)
++        return;
++    class Collector : public glslang::TIntermTraverser {
++    public:
++        std::vector<const glslang::TIntermSymbol*> outputs;
++        const glslang::TIntermSymbol* depth = nullptr;
++        const glslang::TIntermSymbol* stencil = nullptr;
++        void visitSymbol(glslang::TIntermSymbol* symbol) override
++        {
++            const glslang::TQualifier& qualifier = symbol->getQualifier();
++            if (qualifier.appglFramebufferFetch && qualifier.storage == glslang::EvqVaryingOut) {
++                for (const glslang::TIntermSymbol* seen : outputs)
++                    if (seen->getId() == symbol->getId())
++                        return;
++                outputs.push_back(symbol);
++            } else if (qualifier.builtIn == glslang::EbvLastFragDepthARM && depth == nullptr) {
++                depth = symbol;
++            } else if (qualifier.builtIn == glslang::EbvLastFragStencilARM && stencil == nullptr) {
++                stencil = symbol;
++            }
++        }
++    } collector;
++    glslangIntermediate->getTreeRoot()->traverse(&collector);
++    if (collector.outputs.empty() && collector.depth == nullptr && collector.stencil == nullptr)
++        return;
++
++    builder.addCapability(spv::Capability::InputAttachment);
++    const spv::Id intType = builder.makeIntType(32);
++    const spv::Id coordinate = builder.makeCompositeConstant(builder.makeVectorType(intType, 2),
++                                                             { builder.makeIntConstant(0), builder.makeIntConstant(0) });
++    // the four components the input attachment at `index` holds at the fragment's sample
++    const auto readAttachment = [&](spv::Id component, int index, const std::string& name) {
++        const spv::Id imageType = builder.makeImageType(component, spv::Dim::SubpassData, false, false, false, 2,
++                                                        spv::ImageFormat::Unknown, nullptr);
++        const spv::Id input = builder.createVariable(spv::NoPrecision, spv::StorageClass::UniformConstant, imageType,
++                                                     name.c_str());
++        builder.addDecoration(input, spv::Decoration::DescriptorSet, 0);
++        builder.addDecoration(input, spv::Decoration::Binding, index);
++        builder.addDecoration(input, spv::Decoration::InputAttachmentIndex, index);
++        if (glslangIntermediate->getSpv().spv >= glslang::EShTargetSpv_1_4)
++            iOSet.insert(input);
++        const spv::Id image = builder.createLoad(input, spv::NoPrecision);
++        return builder.createOp(spv::Op::OpImageRead, builder.makeVectorType(component, 4), { image, coordinate });
++    };
++    for (const glslang::TIntermSymbol* output : collector.outputs) {
++        const glslang::TType& type = output->getType();
++        const glslang::TBasicType basic = type.getBasicType();
++        if (basic != glslang::EbtFloat && basic != glslang::EbtInt && basic != glslang::EbtUint)
++            continue;
++        const spv::Id component = basic == glslang::EbtInt  ? intType
++                                : basic == glslang::EbtUint ? builder.makeUintType(32)
++                                                            : builder.makeFloatType(32);
++        const int size = type.getVectorSize();
++        const spv::Id valueType = size > 1 ? builder.makeVectorType(component, size) : component;
++        const spv::Id variable = getSymbolId(output);
++        const int location = type.getQualifier().hasLocation() ? (int)type.getQualifier().layoutLocation : 0;
++        const int elements = type.isArray() ? type.getOuterArraySize() : 1;
++        std::vector<spv::Id> values;
++        for (int element = 0; element < elements; ++element) {
++            std::string name = std::string("appgl_LastFragColor_") + output->getName().c_str();
++            if (type.isArray())
++                name += "_" + std::to_string(element);
++            const spv::Id texel = readAttachment(component, location + element, name);
++            spv::Id value = texel;
++            if (size == 1) {
++                value = builder.createCompositeExtract(texel, component, 0);
++            } else if (size < 4) {
++                std::vector<unsigned> channels;
++                for (int c = 0; c < size; ++c)
++                    channels.push_back(static_cast<unsigned>(c));
++                value = builder.createRvalueSwizzle(spv::NoPrecision, valueType, texel, channels);
++            }
++            values.push_back(value);
++        }
++        // an output array is stored whole (its elements' values composed)
++        builder.createStore(type.isArray() ? builder.createCompositeConstruct(convertGlslangToSpvType(type), values)
++                                           : values.front(),
++                            variable);
++    }
++    if (collector.depth != nullptr) {
++        const spv::Id floatType = builder.makeFloatType(32);
++        const spv::Id texel = readAttachment(floatType, 8, "appgl_LastFragDepthARM");
++        builder.createStore(builder.createCompositeExtract(texel, floatType, 0), getSymbolId(collector.depth));
++    }
++    if (collector.stencil != nullptr) {
++        const spv::Id uintType = builder.makeUintType(32);
++        const spv::Id texel = readAttachment(uintType, 9, "appgl_LastFragStencilARM");
++        const spv::Id value = builder.createCompositeExtract(texel, uintType, 0);
++        builder.createStore(builder.createUnaryOp(spv::Op::OpBitcast, intType, value), getSymbolId(collector.stencil));
++    }
++}
++
+ // Every opaque part of the type is a handle value.
+ bool TGlslangToSpvTraverser::appglOpaqueAreHandles(const glslang::TType& type) const
+ {
+diff --git a/glslang/Include/BaseTypes.h b/glslang/Include/BaseTypes.h
+index 09b567a..b4eb9ce 100644
+--- a/glslang/Include/BaseTypes.h
++++ b/glslang/Include/BaseTypes.h
+@@ -365,6 +365,10 @@ enum TBuiltInVariable {
+     // [appgl-local] GL_ARB_compute_variable_group_size: the workgroup size of the dispatch
+     EbvLocalGroupSizeARB,
+ 
++    // [appgl-local] GL_ARM_shader_framebuffer_fetch_depth_stencil: the stored depth and stencil values
++    EbvLastFragDepthARM,
++    EbvLastFragStencilARM,
++
+     EbvLast
+ };
+ 
+@@ -574,6 +578,8 @@ __inline const char* GetBuiltInVariableString(TBuiltInVariable v)
+     case EbvHitLSSRadiiNV:              return "HitLSSRadiiNV";
+ 
+     case EbvLocalGroupSizeARB:          return "LocalGroupSizeARB";    // [appgl-local]
++    case EbvLastFragDepthARM:           return "LastFragDepthARM";     // [appgl-local]
++    case EbvLastFragStencilARM:         return "LastFragStencilARM";   // [appgl-local]
+ 
+     default:                      return "unknown built-in variable";
+     }
+diff --git a/glslang/Include/Types.h b/glslang/Include/Types.h
+index 1740d79..0b55769 100644
+--- a/glslang/Include/Types.h
++++ b/glslang/Include/Types.h
+@@ -540,6 +540,7 @@ public:
+         spirvByReference = false;
+         spirvLiteral = false;
+         usedByAtomic = false;
++        appglFramebufferFetch = false;
+     }
+ 
+     void clearInterstage()
+@@ -623,6 +624,9 @@ public:
+     bool spirvByReference : 1;
+     bool spirvLiteral : 1;
+     bool usedByAtomic : 1; // EXT_descriptor_heap
++    // [appgl-local] a fragment output declared inout (GL_EXT_shader_framebuffer_fetch): on entry to the shader it holds
++    // the value its colour attachment holds at the fragment's sample
++    bool appglFramebufferFetch : 1;
+     bool isWriteOnly() const { return writeonly; }
+     bool isReadOnly() const { return readonly; }
+     bool isRestrict() const { return restrict; }
+@@ -878,6 +882,7 @@ public:
+         appglLayoutBindlessNamed = false;
+         appglLayoutBoundSampler = false;
+         appglLayoutBoundImage = false;
++        appglLayoutFetchNonCoherent = false;
+         layoutBufferReferenceAlign = layoutBufferReferenceAlignEnd;
+         layoutFormat = ElfNone;
+ 
+@@ -1005,6 +1010,8 @@ public:
+     bool appglLayoutBindlessNamed;
+     bool appglLayoutBoundSampler;
+     bool appglLayoutBoundImage;
++    // [appgl-local] layout(noncoherent) of GL_EXT_shader_framebuffer_fetch_non_coherent
++    bool appglLayoutFetchNonCoherent;
+ 
+     bool layoutTileAttachmentQCOM;
+ 
+diff --git a/glslang/MachineIndependent/Initialize.cpp b/glslang/MachineIndependent/Initialize.cpp
+index d0f4a90..5e84c48 100644
+--- a/glslang/MachineIndependent/Initialize.cpp
++++ b/glslang/MachineIndependent/Initialize.cpp
+@@ -6952,6 +6952,14 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+                 "flat in int gl_ShadingRateEXT;" // GL_EXT_fragment_shading_rate
+             );
+ 
++        // [appgl-local] GL_ARM_shader_framebuffer_fetch_depth_stencil under the rules that compile OpenGL GLSL
++        // (the qualifiers are fixed, and the extension required, in identifyBuiltIns)
++        if (spvVersion.vulkan == 0 || spvVersion.vulkanRelaxed)
++            stageBuiltins[EShLangFragment].append(
++                "float gl_LastFragDepthARM;"
++                "int   gl_LastFragStencilARM;"
++                );
++
+     } else {
+         // ES profile
+ 
+@@ -7002,6 +7010,13 @@ void TBuiltIns::initialize(int version, EProfile profile, const SpvVersion& spvV
+         stageBuiltins[EShLangFragment].append(
+             "highp float gl_FragDepthEXT;"       // GL_EXT_frag_depth
+             );
++        // [appgl-local] GL_ARM_shader_framebuffer_fetch_depth_stencil: "lowp int gl_LastFragStencilARM", "highp float
++        // gl_LastFragDepthARM" (the qualifiers are fixed, and the extension required, in identifyBuiltIns)
++        if (spvVersion.vulkan == 0 || spvVersion.vulkanRelaxed)
++            stageBuiltins[EShLangFragment].append(
++                "highp float gl_LastFragDepthARM;"
++                "lowp  int   gl_LastFragStencilARM;"
++                );
+ 
+         if (version >= 310)
+             stageBuiltins[EShLangFragment].append( // GL_EXT_fragment_invocation_density
+@@ -9537,6 +9552,13 @@ void TBuiltIns::identifyBuiltIns(int version, EProfile profile, const SpvVersion
+         SpecialQualifier("gl_FragDepthEXT",     EvqFragDepth,  EbvFragDepth,        symbolTable);
+         SpecialQualifier("gl_FragStencilRefARB", EvqFragStencil, EbvFragStencilRef, symbolTable);
+         SpecialQualifier("gl_HelperInvocation", EvqVaryingIn,  EbvHelperInvocation, symbolTable);
++        // [appgl-local] GL_ARM_shader_framebuffer_fetch_depth_stencil: read-only built-ins of the extension
++        if (symbolTable.find("gl_LastFragDepthARM") != nullptr) {
++            SpecialQualifier("gl_LastFragDepthARM",   EvqVaryingIn, EbvLastFragDepthARM,   symbolTable);
++            SpecialQualifier("gl_LastFragStencilARM", EvqVaryingIn, EbvLastFragStencilARM, symbolTable);
++            symbolTable.setVariableExtensions("gl_LastFragDepthARM", 1, &E_GL_ARM_shader_framebuffer_fetch_depth_stencil);
++            symbolTable.setVariableExtensions("gl_LastFragStencilARM", 1, &E_GL_ARM_shader_framebuffer_fetch_depth_stencil);
++        }
+ 
+         BuiltInVariable("gl_ClipDistance",    EbvClipDistance,   symbolTable);
+         BuiltInVariable("gl_CullDistance",    EbvCullDistance,   symbolTable);
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index fd6c559..4420334 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -5309,6 +5309,9 @@ void TParseContext::globalQualifierFixCheck(const TSourceLoc& loc, TQualifier& q
+             qualifier.invariant = true;
+         break;
+     case EvqInOut:
++        // [appgl-local] a fragment output whose value on entry is the framebuffer's (appglFramebufferFetchOutput)
++        if (appglFramebufferFetchOutput(loc, qualifier))
++            break;
+         qualifier.storage = EvqVaryingIn;
+         error(loc, "cannot use 'inout' at global scope", "", "");
+         break;
+@@ -5344,6 +5347,11 @@ void TParseContext::globalQualifierFixCheck(const TSourceLoc& loc, TQualifier& q
+     if (qualifier.isSpirvLiteral())
+         error(loc, "can only apply to parameter", "spirv_literal", "");
+ 
++    // [appgl-local] GL_EXT_shader_framebuffer_fetch_non_coherent: "Fragment outputs declared inout may specify the
++    // following layout qualifier: noncoherent".
++    if (qualifier.appglLayoutFetchNonCoherent && ! qualifier.appglFramebufferFetch)
++        error(loc, "can only apply to an inout fragment output", "noncoherent", "");
++
+     // Storage qualifier isn't ready for memberQualifierCheck, we should skip invariantCheck for it.
+     if (!isMemberCheck || structNestingLevel > 0)
+         invariantCheck(loc, qualifier);
+@@ -5361,6 +5369,33 @@ void TParseContext::globalQualifierFixCheck(const TSourceLoc& loc, TQualifier& q
+     }
+ }
+ 
++// [appgl-local] GL_EXT_shader_framebuffer_fetch and GL_EXT_shader_framebuffer_fetch_non_coherent under the rules that
++// compile OpenGL GLSL (the OpenGL client, or the Vulkan client with the relaxed rules). From GLSL 1.30 and ESSL 3.00,
++// where fragment outputs are declared with out ("Interactions with OpenGL 3.0 and later": the ESSL 3.00 changes apply),
++// "Fragment outputs output per-fragment data and are declared using the out or inout storage qualifier", with an
++// extension enabled; "It is an error to declare an inout fragment output not qualified with layout(noncoherent) if the
++// GL_EXT_shader_framebuffer_fetch extension hasn't been enabled". An inout declaration this rule takes is a fragment
++// output marked to hold its colour attachment's value on entry; false leaves the declaration to the caller's refusal.
++bool TParseContext::appglFramebufferFetchOutput(const TSourceLoc& loc, TQualifier& qualifier)
++{
++    const bool coherent = extensionTurnedOn(E_GL_EXT_shader_framebuffer_fetch);
++    const bool nonCoherent = extensionTurnedOn(E_GL_EXT_shader_framebuffer_fetch_non_coherent);
++    if (language != EShLangFragment || ! (coherent || nonCoherent) || ! (spvVersion.vulkan == 0 || spvVersion.vulkanRelaxed))
++        return false;
++    // under the relaxed rules a desktop source below 1.40 is compiled at the later version the client rewrote it to:
++    // the rule follows the version the source declared
++    const int declared = intermediate.relaxedDeclaredVersion() > 0 ? intermediate.relaxedDeclaredVersion() : version;
++    if (isEsProfile() ? version < 300 : declared < 130)
++        return false;
++    if (! coherent && ! qualifier.appglLayoutFetchNonCoherent)
++        error(loc, "requires layout(noncoherent) unless GL_EXT_shader_framebuffer_fetch is enabled", "inout", "");
++    qualifier.storage = EvqVaryingOut;
++    qualifier.appglFramebufferFetch = true;
++    if (intermediate.isInvariantAll())
++        qualifier.invariant = true;
++    return true;
++}
++
+ //
+ // Check a full qualifier and type (no variable yet) at global level.
+ //
+@@ -5657,6 +5692,8 @@ void TParseContext::mergeQualifiers(const TSourceLoc& loc, TQualifier& dst, cons
+     MERGE_SINGLETON(readonly);
+     MERGE_SINGLETON(writeonly);
+     MERGE_SINGLETON(nonUniform);
++    // [appgl-local] the inout fragment output of GL_EXT_shader_framebuffer_fetch (globalQualifierFixCheck)
++    dst.appglFramebufferFetch |= src.appglFramebufferFetch;
+ 
+     // SPIR-V storage class qualifier (GL_EXT_spirv_intrinsics)
+     dst.spirvStorageClass = src.spirvStorageClass;
+@@ -6343,6 +6380,11 @@ TSymbol* TParseContext::redeclareBuiltinVariable(const TSourceLoc& loc, const TS
+     if (! builtInName(identifier) || symbolTable.atBuiltInLevel() || ! symbolTable.atGlobalLevel())
+         return nullptr;
+ 
++    // [appgl-local] GL_EXT_shader_framebuffer_fetch: "the inout qualifier is not allowed for re-declaring existing
++    // fragment outputs such as gl_FragDepth"
++    if (qualifier.appglFramebufferFetch)
++        error(loc, "cannot redeclare a built-in variable inout", identifier.c_str(), "");
++
+     bool nonEsRedecls = (!isEsProfile() && (version >= 130 || identifier == "gl_TexCoord"));
+     bool    esRedecls = (isEsProfile() &&
+                          (version >= 320 || extensionsTurnedOn(Num_AEP_shader_io_blocks, AEP_shader_io_blocks) ||
+@@ -7124,6 +7166,13 @@ void TParseContext::finish()
+     // Forward builtin alias to AST for later use
+     intermediate.setBuiltinAliasLookup(symbolTable.collectBuiltinAlias());
+ 
++    // [appgl-local] GL_ARM_shader_framebuffer_fetch_depth_stencil: "It is not legal for a fragment shader to read from
++    // gl_LastFragDepthARM and gl_LastFragStencilARM if the early_fragment_tests layout qualifier is specified. This will
++    // result in a compile-time error."
++    if (language == EShLangFragment && intermediate.getEarlyFragmentTests() &&
++        (intermediate.inIoAccessed("gl_LastFragDepthARM") || intermediate.inIoAccessed("gl_LastFragStencilARM")))
++        error(getCurrentLoc(), "cannot be read with early_fragment_tests", "gl_LastFragDepthARM, gl_LastFragStencilARM", "");
++
+     // Check on array indexes for ES 2.0 (version 100) limitations.
+     for (size_t i = 0; i < needsIndexLimitationChecking.size(); ++i)
+         constantIndexExpressionCheck(needsIndexLimitationChecking[i]);
+@@ -7386,6 +7435,12 @@ void TParseContext::setLayoutQualifier(const TSourceLoc& loc, TPublicType& publi
+         }
+     }
+     if (language == EShLangFragment) {
++        // [appgl-local] GL_EXT_shader_framebuffer_fetch_non_coherent, under the rules that compile OpenGL GLSL
++        if (id == "noncoherent" && (spvVersion.vulkan == 0 || spvVersion.vulkanRelaxed)) {
++            requireExtensions(loc, 1, &E_GL_EXT_shader_framebuffer_fetch_non_coherent, "noncoherent");
++            publicType.qualifier.appglLayoutFetchNonCoherent = true;
++            return;
++        }
+         if (id == "origin_upper_left") {
+             requireProfile(loc, ECoreProfile | ECompatibilityProfile | ENoProfile, "origin_upper_left");
+             if (profile == ENoProfile) {
+@@ -8128,6 +8183,8 @@ void TParseContext::mergeObjectLayoutQualifiers(TQualifier& dst, const TQualifie
+             dst.appglLayoutBoundSampler = true;
+         if (src.appglLayoutBoundImage)
+             dst.appglLayoutBoundImage = true;
++        if (src.appglLayoutFetchNonCoherent)
++            dst.appglLayoutFetchNonCoherent = true;
+         if (src.pervertexNV)
+             dst.pervertexNV = true;
+         if (src.pervertexEXT)
+diff --git a/glslang/MachineIndependent/ParseHelper.h b/glslang/MachineIndependent/ParseHelper.h
+index 0d8f08b..0ade88b 100644
+--- a/glslang/MachineIndependent/ParseHelper.h
++++ b/glslang/MachineIndependent/ParseHelper.h
+@@ -431,6 +431,7 @@ public:
+     void transparentOpaqueCheck(const TSourceLoc&, const TType&, const TString& identifier);
+     void memberQualifierCheck(glslang::TPublicType&);
+     void globalQualifierFixCheck(const TSourceLoc&, TQualifier&, bool isMemberCheck = false, const TPublicType* publicType = nullptr);
++    bool appglFramebufferFetchOutput(const TSourceLoc&, TQualifier&);   // [appgl-local]
+     void globalQualifierTypeCheck(const TSourceLoc&, const TQualifier&, const TPublicType&);
+     bool structQualifierErrorCheck(const TSourceLoc&, const TPublicType& pType);
+     void mergeQualifiers(const TSourceLoc&, TQualifier& dst, const TQualifier& src, bool force);
+diff --git a/glslang/MachineIndependent/Versions.cpp b/glslang/MachineIndependent/Versions.cpp
+index 5e97c01..8bbf529 100644
+--- a/glslang/MachineIndependent/Versions.cpp
++++ b/glslang/MachineIndependent/Versions.cpp
+@@ -389,6 +389,9 @@ void TParseVersions::initializeExtensionBehavior()
+     extensionBehavior[E_GL_EXT_shader_quad_control]         = EBhDisable;
+     extensionBehavior[E_GL_EXT_ray_tracing_position_fetch]  = EBhDisable;
+     extensionBehavior[E_GL_EXT_shader_tile_image]           = EBhDisable;
++    extensionBehavior[E_GL_EXT_shader_framebuffer_fetch]                 = EBhDisable;
++    extensionBehavior[E_GL_EXT_shader_framebuffer_fetch_non_coherent]    = EBhDisable;
++    extensionBehavior[E_GL_ARM_shader_framebuffer_fetch_depth_stencil]   = EBhDisable;
+     extensionBehavior[E_GL_EXT_texture_shadow_lod]          = EBhDisable;
+     extensionBehavior[E_GL_EXT_draw_instanced]              = EBhDisable;
+     extensionBehavior[E_GL_EXT_texture_array]               = EBhDisable;
+@@ -653,6 +656,10 @@ void TParseVersions::getPreamble(std::string& preamble)
+ 
+             "#define GL_EXT_control_flow_attributes2 1\n"
+ 
++            "#define GL_EXT_shader_framebuffer_fetch 1\n"
++            "#define GL_EXT_shader_framebuffer_fetch_non_coherent 1\n"
++            "#define GL_ARM_shader_framebuffer_fetch_depth_stencil 1\n"
++
+             "#define GL_EXT_integer_dot_product 1\n"
+             "#define GL_EXT_bfloat16 1\n"
+             "#define GL_EXT_float_e5m2 1\n"
+diff --git a/glslang/MachineIndependent/Versions.h b/glslang/MachineIndependent/Versions.h
+index 975e011..441eee3 100644
+--- a/glslang/MachineIndependent/Versions.h
++++ b/glslang/MachineIndependent/Versions.h
+@@ -370,6 +370,10 @@ const char* const E_GL_EXT_shader_atomic_float = "GL_EXT_shader_atomic_float";
+ const char* const E_GL_EXT_shader_atomic_float2 = "GL_EXT_shader_atomic_float2";
+ 
+ const char* const E_GL_EXT_shader_tile_image = "GL_EXT_shader_tile_image";
++// [appgl-local] reading the framebuffer in a fragment shader (OpenGL and OpenGL ES extensions)
++const char* const E_GL_EXT_shader_framebuffer_fetch = "GL_EXT_shader_framebuffer_fetch";
++const char* const E_GL_EXT_shader_framebuffer_fetch_non_coherent = "GL_EXT_shader_framebuffer_fetch_non_coherent";
++const char* const E_GL_ARM_shader_framebuffer_fetch_depth_stencil = "GL_ARM_shader_framebuffer_fetch_depth_stencil";
+ 
+ const char* const E_GL_EXT_texture_shadow_lod = "GL_EXT_texture_shadow_lod";
+ 
+-- 
+2.50.1 (Apple Git-155)
+
