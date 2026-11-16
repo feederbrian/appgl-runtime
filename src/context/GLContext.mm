@@ -42454,6 +42454,11 @@ fragment float4 appgl_bptc_readback_fs(
     void* bindlessSamplerStateFor(const GLTextureParameters& params, GLenum target);
     void resolveBindlessTables(GLProgramObject& program, TranslatedDrawInfo& info);
     void releaseBindlessTables();
+    // The image tables a compute kernel takes, for one dispatch.
+    void resolveBindlessComputeTables(GLProgramObject& program,
+                                      ComputeDispatchInfo& info,
+                                      GpuResourceReadSet& reads,
+                                      GpuResourceWriteSet& writes);
 
     GLenum fixedFunctionShadeModel = GL_SMOOTH;
     bool fixedFunctionRasterPositionValid = true;

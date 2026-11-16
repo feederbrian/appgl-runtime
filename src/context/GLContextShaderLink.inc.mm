@@ -14917,6 +14917,13 @@ bool GLContext::linkProgramExecutable(GLuint program) {
             }
             const char* bytes = reinterpret_cast<const char*>(stageShader->spirv.data());
             const std::string_view words(bytes, stageShader->spirv.size() * sizeof(std::uint32_t));
+            // A compute program's dispatch binds the tables of image values
+            // its kernel takes (a table of sampler values is refused when the
+            // kernel is translated).
+            if (kind == ProgramKind::Compute &&
+                words.find("appgl_bt_s") == std::string_view::npos) {
+                continue;
+            }
             if (words.find("appgl_bt_") != std::string_view::npos) {
                 bindlessRouteRefusal =
                     std::string(shaderStageName(stageShader->stage)) +

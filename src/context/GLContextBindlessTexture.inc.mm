@@ -1599,6 +1599,56 @@ bool GLContext::Impl::copyBindlessAtomicTwinTexels(void* from, void* to) {
     return lease.commitAndWait(AppGLCommandReason::TextureUpload);
 }
 
+// A dispatch whose kernel takes image tables: each table's buffer at the slot
+// the translator gave it, every view its entries name made resident for the
+// kernel (for reading, or for reading and writing), and the textures they are
+// views of in the dispatch's reads and writes, as for the image units.
+void GLContext::Impl::resolveBindlessComputeTables(GLProgramObject& program,
+                                                   ComputeDispatchInfo& info,
+                                                   GpuResourceReadSet& reads,
+                                                   GpuResourceWriteSet& writes) {
+    info.bindlessTableBuffers.clear();
+    info.bindlessResidentTextures.clear();
+    info.bindlessWrittenResidentTextures.clear();
+    if (!extensions::bindlessTextureRequested()) {
+        return;
+    }
+    std::vector<BindlessTableUse> uses;
+    parseBindlessTableUses(program.computeMSL, false, uses);
+    prepareBindlessAtomicTwins(uses);
+    std::unordered_set<void*> resident;
+    std::unordered_set<void*> written;
+    for (const BindlessTableUse& use : uses) {
+        if (use.form.empty() || use.form[0] != 'i') {
+            continue;
+        }
+        BindlessImageTableResult image;
+        if (!fillBindlessImageTable(program, program.computeUniformLayout, use.form, image)) {
+            continue;
+        }
+        ComputeDispatchInfo::BindlessTableBinding table;
+        table.metalSlot = use.slot;
+        table.metalBuffer = image.tableBuffer;
+        info.bindlessTableBuffers.push_back(table);
+        resident.insert(image.readTextures.begin(), image.readTextures.end());
+        written.insert(image.writtenTextures.begin(), image.writtenTextures.end());
+        for (GLuint name : image.readNames) {
+            reads.push_back({GpuResourceAccess::Kind::Texture, name, kProducerAll});
+        }
+        for (GLuint name : image.writtenNames) {
+            writes.push_back({GpuResourceAccess::Kind::Texture, name,
+                              kProducerComputeWrite | kProducerStorageImageWrite});
+            // The kernel's stores make the Metal texture the newer store.
+            prepareLazyFboCanonicalClearForTextureGpuWrite(name, "compute-bindless-image-write");
+        }
+    }
+    for (void* texture : written) {
+        resident.erase(texture);
+    }
+    info.bindlessResidentTextures.assign(resident.begin(), resident.end());
+    info.bindlessWrittenResidentTextures.assign(written.begin(), written.end());
+}
+
 // Whether a texture, a sampler object or a buffer bound to a buffer texture is
 // referenced by a texture or image handle: such a texture's parameters and
 // image specification, and such a sampler's parameters, may not change.

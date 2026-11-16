@@ -36944,6 +36944,28 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                   atIndex:static_cast<NSUInteger>(
                               info.multisampleStorageImageSampleCountSlot)];
         }
+        // GL_ARB_bindless_texture: the image tables at the slots the
+        // translator gave them, and every view their entries name made
+        // resident (Metal reads and writes a texture named only by a
+        // resource id through useResource). The dispatch's command buffer
+        // completes before this returns.
+        for (const auto& table : info.bindlessTableBuffers) {
+            id<MTLBuffer> tableBuffer = (__bridge id<MTLBuffer>)table.metalBuffer;
+            if (tableBuffer != nil) {
+                [enc setBuffer:tableBuffer offset:0 atIndex:static_cast<NSUInteger>(table.metalSlot)];
+            }
+        }
+        for (void* texture : info.bindlessResidentTextures) {
+            if (texture != nullptr) {
+                [enc useResource:(__bridge id<MTLTexture>)texture usage:MTLResourceUsageRead];
+            }
+        }
+        for (void* texture : info.bindlessWrittenResidentTextures) {
+            if (texture != nullptr) {
+                [enc useResource:(__bridge id<MTLTexture>)texture
+                           usage:(MTLResourceUsageRead | MTLResourceUsageWrite)];
+            }
+        }
 
         // GL's glDispatchCompute(gx, gy, gz) spec: (gx, gy, gz) is the
         // number of work groups; per-group thread count is the shader's

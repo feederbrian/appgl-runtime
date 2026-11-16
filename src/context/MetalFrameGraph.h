@@ -1266,6 +1266,18 @@ struct ComputeDispatchInfo {
     // in GPU-native order (matching GL_DISPATCH_INDIRECT_BUFFER layout).
     void* indirectBuffer = nullptr;  // id<MTLBuffer>
     std::size_t indirectOffset = 0;
+
+    // GL_ARB_bindless_texture: the descriptor tables of the kernel's lookups
+    // through image values (a buffer of resource ids at its slot), and the
+    // views their entries name, made resident for reading or for reading
+    // and writing.
+    struct BindlessTableBinding {
+        std::uint32_t metalSlot = 0;
+        void* metalBuffer = nullptr;  // id<MTLBuffer>, kept by its table
+    };
+    std::vector<BindlessTableBinding> bindlessTableBuffers;
+    std::vector<void*> bindlessResidentTextures;
+    std::vector<void*> bindlessWrittenResidentTextures;
 };
 
 // Metal-native tessellation draw descriptor (Phase 2 of the metal-tess

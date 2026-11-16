@@ -15377,7 +15377,8 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
                     (isVertex && !mslOpts.vertex_for_tessellation &&
                      !options.forceVertexForTessellation &&
                      !options.forceTessellation);
-                const bool imageTableStage = tableStage;
+                const bool imageTableStage =
+                    tableStage || execModel == spv::ExecutionModelGLCompute;
                 std::string tableRefusal;
                 if (!samplerTables.empty() && !tableStage) {
                     tableRefusal = "a lookup through a sampler value is drawn only by "

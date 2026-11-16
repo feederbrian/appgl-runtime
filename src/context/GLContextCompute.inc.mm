@@ -1138,11 +1138,13 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
             multisampleStorageImageSampleCountSlotForMSL(programObject->computeMSL);
     }
 
+    impl_->resolveBindlessComputeTables(*programObject, info, computeReads, computeWrites);
     impl_->declareComputeDispatchSubmissionGroup(info, computeReads, computeWrites);
     impl_->drainPendingGpuProducers(computeReads);
     impl_->prepareLazyFboCanonicalClearForTextureGpuWrites(
         computeWrites, "compute-storage-image-write");
     const bool encoded = impl_->frameGraph->encodeComputeDispatch(info);
+    impl_->returnBindlessAtomicTwins();
     if (encoded) {
         impl_->markGpuResourceWrites(computeWrites);
         for (const auto& sync : fp64SsboSidecars) {
@@ -1960,9 +1962,11 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
             multisampleStorageImageSampleCountSlotForMSL(programObject->computeMSL);
     }
 
+    impl_->resolveBindlessComputeTables(*programObject, info, computeReads, computeWrites);
     impl_->declareComputeDispatchSubmissionGroup(info, computeReads, computeWrites);
     impl_->drainPendingGpuProducers(computeReads);
     const bool encoded = impl_->frameGraph->encodeComputeDispatch(info);
+    impl_->returnBindlessAtomicTwins();
     if (encoded) {
         impl_->markGpuResourceWrites(computeWrites);
         for (const auto& sync : fp64SsboSidecars) {
