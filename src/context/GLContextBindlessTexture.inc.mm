@@ -787,6 +787,27 @@ bool bindlessSamplerUniformForm(GLenum type, GLenum& target, std::string& form) 
     return false;
 }
 
+// The form an image uniform's lookups take, without the access the shader's
+// memory qualifiers give it: i<dim>[Array]_<f|i|u>; empty for a type no
+// image table is drawn for.
+std::string bindlessImageUniformFormPrefix(GLenum type) {
+    switch (type) {
+        case GL_IMAGE_2D: return "i2D_f";
+        case GL_IMAGE_2D_ARRAY: return "i2DArray_f";
+        case GL_IMAGE_2D_RECT: return "iRect_f";
+        case GL_IMAGE_3D: return "i3D_f";
+        case GL_INT_IMAGE_2D: return "i2D_i";
+        case GL_INT_IMAGE_2D_ARRAY: return "i2DArray_i";
+        case GL_INT_IMAGE_2D_RECT: return "iRect_i";
+        case GL_INT_IMAGE_3D: return "i3D_i";
+        case GL_UNSIGNED_INT_IMAGE_2D: return "i2D_u";
+        case GL_UNSIGNED_INT_IMAGE_2D_ARRAY: return "i2DArray_u";
+        case GL_UNSIGNED_INT_IMAGE_2D_RECT: return "iRect_u";
+        case GL_UNSIGNED_INT_IMAGE_3D: return "i3D_u";
+        default: return std::string();
+    }
+}
+
 // The texture target of the image type an image table's form names, or 0
 // for the image types no table is drawn for (cube, buffer, one-dimensional
 // and multisample images: the translator refuses their tables).
@@ -1317,8 +1338,62 @@ bool GLContext::Impl::fillBindlessImageTable(GLProgramObject& program,
         }
     }
 
-    // The image units the program's image uniforms of this form reference.
+    // The image units the program's image uniforms of this form reference
+    // (a value below kImageUnitEntries, section 2.14.6 as the extension edits
+    // it): the view the bound path makes for the unit (resolveImageBindings),
+    // the unit's access, and section 8.26's rules for the unit. A unit entry
+    // an earlier draw filled and this one does not reference names the
+    // stand-in again.
     std::unordered_set<std::uint32_t> unitsNow;
+    for (const auto& entryLayout : layout) {
+        if (!entryLayout.handleValue || entryLayout.location < 0) {
+            continue;
+        }
+        const GLProgramUniformInfo* uniform = bindlessUniformAtLocation(program, entryLayout.location);
+        const std::string uniformForm =
+            uniform != nullptr ? bindlessImageUniformFormPrefix(uniform->type) + "_" : std::string();
+        if (uniformForm.size() < 2 || form.compare(0, uniformForm.size(), uniformForm) != 0) {
+            continue;
+        }
+        const auto valueIt = program.uniformValues.find(entryLayout.location);
+        if (valueIt == program.uniformValues.end()) {
+            continue;
+        }
+        const GLProgramUniformValue& value = valueIt->second;
+        const std::size_t elements = entryLayout.arrayCount > 0 ? entryLayout.arrayCount : 1u;
+        for (std::size_t k = 0; k < elements; ++k) {
+            const std::size_t source = entryLayout.sourceElementOffset + k;
+            std::uint64_t v = 0;
+            if (source < value.uint64s.size()) {
+                v = value.uint64s[source];
+            } else if (source < value.ints.size()) {
+                v = static_cast<std::uint32_t>(value.ints[source]);
+            }
+            if (v >= BindlessTextureHandles::kImageUnitEntries || v >= kMaxImageUnits) {
+                continue;  // a handle, or out of range
+            }
+            const std::uint32_t unit = static_cast<std::uint32_t>(v);
+            unitsNow.insert(unit);
+            ImageBinding& ib = imageBindings[unit];
+            GLTextureObject* texObj = ib.texture != 0 ? objects->textures().get(ib.texture) : nullptr;
+            void* view = nullptr;
+            if (texObj != nullptr && shaderTarget != 0) {
+                (void)rebuildReleasedTextureStorage(*texObj, ib.texture);
+                if (texObj->metalTexture != nullptr && imageBindingAccessValid(ib, texObj)) {
+                    view = resolveImageMetalTexture(ib, texObj, shaderTarget);
+                }
+            }
+            if (view == nullptr || !bindlessTextureMatchesForm((__bridge id<MTLTexture>)view, f)) {
+                setEntry(unit, table->standInTextureId);
+                table->filled.erase(unit);
+                continue;
+            }
+            setEntry(unit, bindlessResourceId((__bridge id<MTLTexture>)view));
+            table->filled[unit] = view;
+            noteTexture(ib.texture, view, tableReads && ib.access != GL_WRITE_ONLY,
+                        tableWrites && ib.access != GL_READ_ONLY);
+        }
+    }
     for (const std::uint32_t unit : table->unitEntries) {
         if (unitsNow.count(unit) == 0) {
             setEntry(unit, table->standInTextureId);
