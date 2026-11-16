@@ -44243,6 +44243,33 @@ fragment float4 appgl_bptc_readback_fs(
                                 const std::string& form,
                                 BindlessImageTableResult& out);
 
+    // GL_ARB_bindless_texture: an atomic operation through an image value
+    // on a 32-bit floating-point image runs as a 32-bit unsigned one (the
+    // front end's lowering), and Metal has atomic operations on integer
+    // textures alone. For a draw or a dispatch whose image tables take atomic
+    // operations, each resident image handle of an R32F texture gets a copy
+    // of the texture: R32 unsigned storage that takes atomic operations, and
+    // an R32 floating-point view of all of it. Every table entry of such a
+    // handle names the copy (in the type its table takes) for that draw, and
+    // the texture takes the copy's texels back once the draw has run. The
+    // texture's own storage is not changed.
+    struct BindlessAtomicTwin {
+        void* storage = nullptr;        // retained id<MTLTexture>, R32Uint
+        void* floatView = nullptr;      // retained, R32Float, every level and slice
+        void* sourceTexture = nullptr;  // the texture's Metal texture it copies (not retained)
+        GLuint texture = 0;
+        ImageBinding uintBinding;       // the handle's view of the copy, unsigned
+        ImageBinding floatBinding;      // and floating-point
+    };
+    std::unordered_map<GLuint64, BindlessAtomicTwin> bindlessAtomicTwins;
+    std::vector<GLuint64> bindlessAtomicTwinsInUse;
+    template <typename Uses>
+    void prepareBindlessAtomicTwins(const Uses& uses);
+    void returnBindlessAtomicTwins();
+    bool ensureBindlessAtomicTwin(GLuint64 value, GLuint name, GLTextureObject& texObj);
+    void releaseBindlessAtomicTwin(BindlessAtomicTwin& twin);
+    bool copyBindlessAtomicTwinTexels(void* from, void* to);
+
     // GL 4.6 core section 8.26: an invalid image load returns zero, an
     // invalid image store has no effect, and an invalid image atomic updates
     // no texture and returns zero; a unit whose texture is incomplete is
@@ -65279,6 +65306,14 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
     tdi.translatedPlan = nullptr;
     tdi.translatedPlanOut = nullptr;
     tdi.translatedPlanRejectReasonOut = nullptr;
+    // GL_ARB_bindless_texture: the textures whose atomic copies the draw
+    // used take the copies' texels back once it has run; a draw that was not
+    // encoded ran nothing, and its copies are dropped.
+    if (ok) {
+        returnBindlessAtomicTwins();
+    } else {
+        bindlessAtomicTwinsInUse.clear();
+    }
     {
         GLDrawDetailScope detail(
             drawDetailProfile, GLDrawDetailBucket::Phase2PostEncodeCacheUpdate);

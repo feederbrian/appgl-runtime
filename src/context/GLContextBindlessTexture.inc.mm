@@ -964,6 +964,12 @@ void GLContext::Impl::releaseBindlessTables() {
         binding.invalidateMetalView();
     }
     bindlessImageViews.clear();
+    for (auto& [value, twin] : bindlessAtomicTwins) {
+        (void)value;
+        releaseBindlessAtomicTwin(twin);
+    }
+    bindlessAtomicTwins.clear();
+    bindlessAtomicTwinsInUse.clear();
 }
 
 // Every draw of the translated route whose vertex or fragment function takes
@@ -992,6 +998,7 @@ void GLContext::Impl::resolveBindlessTables(GLProgramObject& program, Translated
 
     std::unordered_set<void*> resident;
     std::unordered_set<GLuint> readNames;
+    prepareBindlessAtomicTwins(uses);
     // A texture an entry names, made ready to be read as the bound path makes
     // a sampled texture ready; null when it has no Metal texture.
     auto readyTexture = [&](GLuint name) -> id<MTLTexture> {
@@ -1306,7 +1313,22 @@ bool GLContext::Impl::fillBindlessImageTable(GLProgramObject& program,
         void* view = nullptr;
         if (texObj != nullptr && shaderTarget != 0) {
             (void)rebuildReleasedTextureStorage(*texObj, h.texture);
-            if (texObj->metalTexture != nullptr && imageBindingAccessValid(ib, texObj)) {
+            const bool copied =
+                std::find(bindlessAtomicTwinsInUse.begin(), bindlessAtomicTwinsInUse.end(), value) !=
+                bindlessAtomicTwinsInUse.end();
+            if (copied && texObj->metalTexture != nullptr && imageBindingAccessValid(ib, texObj)) {
+                // The copy, as R32 unsigned for a table of unsigned images
+                // (the atomic one) and as R32 floating point for the others.
+                BindlessAtomicTwin& twin = bindlessAtomicTwins[value];
+                ImageBinding& tb = f.sampledType == 'u' ? twin.uintBinding : twin.floatBinding;
+                view = resolveImageMetalTextureImpl(texObj, h.texture, ib.level,
+                                                    f.sampledType == 'u' ? GL_R32UI : GL_R32F,
+                                                    ib.layered, ib.layer, shaderTarget,
+                                                    tb.metalLevelView, tb.cachedViewTexture,
+                                                    tb.cachedViewLevel, tb.cachedViewFormat,
+                                                    tb.cachedViewLayered, tb.cachedViewLayer,
+                                                    tb.cachedViewTarget, twin.storage);
+            } else if (texObj->metalTexture != nullptr && imageBindingAccessValid(ib, texObj)) {
                 if (texObj->viewSourceTexture == 0) {
                     (void)restoreR5PrimaryTextureIfNeeded(*texObj, h.texture);
                 }
@@ -1427,6 +1449,154 @@ bool GLContext::Impl::fillBindlessImageTable(GLProgramObject& program,
     (void)program;
     (void)layout;
     return true;
+}
+
+// The atomic copies of a draw or a dispatch whose tables take atomic
+// operations on unsigned images (a floating-point atomic's table): every
+// resident image handle of format R32F whose texture is R32F gets its copy,
+// made current from the texture once the work that writes the texture has
+// run. A draw without such a table uses none.
+template <typename Uses>
+void GLContext::Impl::prepareBindlessAtomicTwins(const Uses& uses) {
+    bindlessAtomicTwinsInUse.clear();
+    bool atomicTable = false;
+    for (const auto& use : uses) {
+        const BindlessForm f = decodeBindlessForm(use.form);
+        atomicTable = atomicTable || (f.valid && f.image && f.access == 'a' && f.sampledType == 'u');
+    }
+    // The copies of handles that are no longer resident go.
+    for (auto it = bindlessAtomicTwins.begin(); it != bindlessAtomicTwins.end();) {
+        const BindlessTextureHandles::ImageHandle* h = bindlessHandles.findImage(it->first);
+        if (h == nullptr || !h->resident) {
+            releaseBindlessAtomicTwin(it->second);
+            it = bindlessAtomicTwins.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (!atomicTable) {
+        return;
+    }
+    bindlessHandles.forEachResidentImage([&](GLuint64 value, const BindlessTextureHandles::ImageHandle& h) {
+        if (h.format != GL_R32F) {
+            return;
+        }
+        GLTextureObject* texObj = objects->textures().get(h.texture);
+        if (texObj == nullptr) {
+            return;
+        }
+        (void)rebuildReleasedTextureStorage(*texObj, h.texture);
+        if (texObj->metalTexture == nullptr || !ensureBindlessAtomicTwin(value, h.texture, *texObj)) {
+            return;
+        }
+        materializePendingFboClearsForTextureAliases(h.texture);
+        drainPendingGpuProducers({{GpuResourceAccess::Kind::Texture, h.texture, kProducerAll}});
+        if (frameGraph != nullptr) {
+            frameGraph->flushForReadback();
+        }
+        if (copyBindlessAtomicTwinTexels(texObj->metalTexture, bindlessAtomicTwins[value].floatView)) {
+            bindlessAtomicTwinsInUse.push_back(value);
+        }
+    });
+}
+
+// Once the draw or the dispatch that used them has run: each texture takes
+// its copy's texels back (every level and slice), so every reader of the
+// texture finds what the atomic operations, stores and loads of the draw
+// left there.
+void GLContext::Impl::returnBindlessAtomicTwins() {
+    if (bindlessAtomicTwinsInUse.empty()) {
+        return;
+    }
+    if (frameGraph != nullptr) {
+        frameGraph->flushForReadback();
+    }
+    for (GLuint64 value : bindlessAtomicTwinsInUse) {
+        const auto it = bindlessAtomicTwins.find(value);
+        if (it == bindlessAtomicTwins.end()) {
+            continue;
+        }
+        GLTextureObject* texObj = objects->textures().get(it->second.texture);
+        if (texObj == nullptr || texObj->metalTexture == nullptr ||
+            texObj->metalTexture != it->second.sourceTexture) {
+            continue;
+        }
+        (void)copyBindlessAtomicTwinTexels(it->second.floatView, texObj->metalTexture);
+    }
+    bindlessAtomicTwinsInUse.clear();
+}
+
+// The copy of a texture's Metal texture: the same type, size, levels and
+// slices in R32 unsigned storage (shader reads, writes and atomic operations,
+// and views of another format), with an R32 floating-point view of all of
+// it. Made again when the texture's Metal texture is another one.
+bool GLContext::Impl::ensureBindlessAtomicTwin(GLuint64 value, GLuint name, GLTextureObject& texObj) {
+    id<MTLTexture> source = (__bridge id<MTLTexture>)texObj.metalTexture;
+    if (source == nil || device == nil || source.pixelFormat != MTLPixelFormatR32Float ||
+        source.sampleCount > 1) {
+        return false;
+    }
+    BindlessAtomicTwin& twin = bindlessAtomicTwins[value];
+    if (twin.storage != nullptr && twin.sourceTexture == texObj.metalTexture && twin.texture == name) {
+        return true;
+    }
+    releaseBindlessAtomicTwin(twin);
+    MTLTextureDescriptor* descriptor = [[MTLTextureDescriptor alloc] init];
+    ScopedOwnedMetalObject descriptorRelease(descriptor);
+    descriptor.textureType = source.textureType;
+    descriptor.pixelFormat = MTLPixelFormatR32Uint;
+    descriptor.width = source.width;
+    descriptor.height = source.height;
+    descriptor.depth = source.depth;
+    descriptor.mipmapLevelCount = source.mipmapLevelCount;
+    descriptor.arrayLength = source.arrayLength;
+    descriptor.storageMode = MTLStorageModePrivate;
+    descriptor.usage = MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite |
+                       MTLTextureUsageShaderAtomic | MTLTextureUsagePixelFormatView;
+    id<MTLTexture> storage = [device newTextureWithDescriptor:descriptor];
+    id<MTLTexture> floatView = storage != nil ? [storage newTextureViewWithPixelFormat:MTLPixelFormatR32Float] : nil;
+    if (storage == nil || floatView == nil) {
+        releaseOwnedMetalObject(floatView);
+        releaseOwnedMetalObject(storage);
+        bindlessAtomicTwins.erase(value);
+        return false;
+    }
+    twin.storage = transferRetainedMetalObject(storage);
+    twin.floatView = transferRetainedMetalObject(floatView);
+    twin.sourceTexture = texObj.metalTexture;
+    twin.texture = name;
+    return true;
+}
+
+void GLContext::Impl::releaseBindlessAtomicTwin(BindlessAtomicTwin& twin) {
+    twin.uintBinding.invalidateMetalView();
+    twin.floatBinding.invalidateMetalView();
+    releaseRetainedMetalObject(twin.floatView);
+    releaseRetainedMetalObject(twin.storage);
+    twin.floatView = twin.storage = twin.sourceTexture = nullptr;
+    twin.texture = 0;
+}
+
+// Every level and slice of one texture into another of the same type, size
+// and pixel format, on the GPU; the copy has run when this returns.
+bool GLContext::Impl::copyBindlessAtomicTwinTexels(void* from, void* to) {
+    id<MTLTexture> source = (__bridge id<MTLTexture>)from;
+    id<MTLTexture> destination = (__bridge id<MTLTexture>)to;
+    if (source == nil || destination == nil) {
+        return false;
+    }
+    auto lease = makeCommandBuffer(AppGLCommandReason::TextureUpload);
+    id<MTLCommandBuffer> commandBuffer = lease.get();
+    if (commandBuffer == nil) {
+        return false;
+    }
+    id<MTLBlitCommandEncoder> blit = [commandBuffer blitCommandEncoder];
+    if (blit == nil) {
+        return false;
+    }
+    [blit copyFromTexture:source toTexture:destination];
+    [blit endEncoding];
+    return lease.commitAndWait(AppGLCommandReason::TextureUpload);
 }
 
 // Whether a texture, a sampler object or a buffer bound to a buffer texture is
