@@ -2307,9 +2307,16 @@ bool GLContext::compileShader(GLuint shader, bool clearIncludeSearchPaths) {
     }
     // The version the source declares, read from the text as the application
     // handed it over: the compatibility rewrite above may have lifted it.
+    std::vector<UniformInitialValue> foldedInitialValues;
     std::vector<std::uint32_t> spirv =
         translator.compileGLSL(*glslangCompileSource, object->stage, 330, &compileLog,
-                               glslDeclaredSourceVersion(object->source));
+                               glslDeclaredSourceVersion(object->source), &foldedInitialValues);
+    // GLSL 4.60 section 4.3.5: a uniform's link-time initial value is the
+    // value of its initializer, a constant expression of any form. The front
+    // end folded it; its value takes the place of what the declaration scan
+    // read from the source text (applyUniformInitialValues).
+    applyUniformInitialValues(object->declaredUniforms, object->declaredStructLeafDefaults,
+                              foldedInitialValues, std::getenv("APPGL_TRACE_GLSLANG") != nullptr);
 
     object->compileLog = std::move(compileLog);
     if (spirv.empty()) {

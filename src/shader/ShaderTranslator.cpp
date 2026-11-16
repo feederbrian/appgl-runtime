@@ -12283,6 +12283,76 @@ void appglApplyExtensionSets(glslang::TShader& shader, std::string_view source) 
     shader.setAppGLAdvertisedUnknownExtensions(sets.advertisedUnknown);
 }
 
+// The GL type of one element of a leaf the front end kept an initial value
+// for (the uniform types of GL 4.6 core section 7.3.1.1 that a constant
+// can initialize); 0 for a type the uniform interface does not list.
+GLenum uniformInitialValueType(const glslang::TIntermediate::TAppGLUniformInitialValue& leaf) {
+    const int size = leaf.vectorSize;
+    auto vectorOf = [&](GLenum scalar, GLenum vec2, GLenum vec3, GLenum vec4) -> GLenum {
+        switch (size) {
+            case 1: return scalar;
+            case 2: return vec2;
+            case 3: return vec3;
+            case 4: return vec4;
+            default: return 0;
+        }
+    };
+    static const GLenum kFloatMatrices[3][3] = {
+        {GL_FLOAT_MAT2, GL_FLOAT_MAT2x3, GL_FLOAT_MAT2x4},
+        {GL_FLOAT_MAT3x2, GL_FLOAT_MAT3, GL_FLOAT_MAT3x4},
+        {GL_FLOAT_MAT4x2, GL_FLOAT_MAT4x3, GL_FLOAT_MAT4}};
+    static const GLenum kDoubleMatrices[3][3] = {
+        {GL_DOUBLE_MAT2, GL_DOUBLE_MAT2x3, GL_DOUBLE_MAT2x4},
+        {GL_DOUBLE_MAT3x2, GL_DOUBLE_MAT3, GL_DOUBLE_MAT3x4},
+        {GL_DOUBLE_MAT4x2, GL_DOUBLE_MAT4x3, GL_DOUBLE_MAT4}};
+    // matNxM: N columns of M rows.
+    auto matrixOf = [&](const GLenum (&matrices)[3][3]) -> GLenum {
+        const int cols = leaf.matrixCols;
+        const int rows = leaf.matrixRows;
+        return (cols >= 2 && cols <= 4 && rows >= 2 && rows <= 4) ? matrices[cols - 2][rows - 2] : 0;
+    };
+    switch (leaf.basicType) {
+        case glslang::EbtFloat:
+            return leaf.matrixCols > 0 ? matrixOf(kFloatMatrices)
+                                       : vectorOf(GL_FLOAT, GL_FLOAT_VEC2, GL_FLOAT_VEC3, GL_FLOAT_VEC4);
+        case glslang::EbtDouble:
+            return leaf.matrixCols > 0 ? matrixOf(kDoubleMatrices)
+                                       : vectorOf(GL_DOUBLE, GL_DOUBLE_VEC2, GL_DOUBLE_VEC3, GL_DOUBLE_VEC4);
+        case glslang::EbtInt:
+            return vectorOf(GL_INT, GL_INT_VEC2, GL_INT_VEC3, GL_INT_VEC4);
+        case glslang::EbtUint:
+            return vectorOf(GL_UNSIGNED_INT, GL_UNSIGNED_INT_VEC2, GL_UNSIGNED_INT_VEC3, GL_UNSIGNED_INT_VEC4);
+        case glslang::EbtBool:
+            return vectorOf(GL_BOOL, GL_BOOL_VEC2, GL_BOOL_VEC3, GL_BOOL_VEC4);
+        case glslang::EbtInt64:
+            return vectorOf(GL_INT64_ARB, GL_INT64_VEC2_ARB, GL_INT64_VEC3_ARB, GL_INT64_VEC4_ARB);
+        case glslang::EbtUint64:
+            return vectorOf(GL_UNSIGNED_INT64_ARB, GL_UNSIGNED_INT64_VEC2_ARB, GL_UNSIGNED_INT64_VEC3_ARB,
+                            GL_UNSIGNED_INT64_VEC4_ARB);
+        default:
+            return 0;
+    }
+}
+
+// The initial values the front end kept for the unit's uniforms
+// (TIntermediate::getAppGLUniformInitialValues), with their GL types.
+void collectUniformInitialValues(const glslang::TIntermediate& intermediate,
+                                 std::vector<UniformInitialValue>& out) {
+    out.clear();
+    for (const auto& leaf : intermediate.getAppGLUniformInitialValues()) {
+        const GLenum type = uniformInitialValueType(leaf);
+        if (type == 0) {
+            continue;
+        }
+        UniformInitialValue value;
+        value.name = leaf.name;
+        value.type = type;
+        value.elements = leaf.elements;
+        value.bits.assign(leaf.bits.begin(), leaf.bits.end());
+        out.push_back(std::move(value));
+    }
+}
+
 }  // namespace
 
 namespace {
@@ -12378,8 +12448,12 @@ void ShaderTranslator::setIncludeEnvironment(const ShaderIncludeResolver* resolv
 }
 
 std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source, GLenum stage, int version, std::string* log,
-                                                        int sourceVersion) const {
+                                                        int sourceVersion,
+                                                        std::vector<UniformInitialValue>* initialValues) const {
     ensureGlslangInit();
+    if (initialValues != nullptr) {
+        initialValues->clear();
+    }
 
     EShLanguage eshStage = glStageToEsh(stage);
     glslang::TShader shader(eshStage);
@@ -12465,6 +12539,14 @@ std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source
                 static_cast<int>(eshStage), shader.getInfoLog());
         }
         return {};
+    }
+
+    // The relaxed rules move a uniform into the default uniform block, which
+    // holds no value; the front end keeps the folded value of its initializer
+    // for the caller. Taken after the parse: a unit whose stage another unit
+    // completes at link time (no entry point here) has its values too.
+    if (initialValues != nullptr) {
+        collectUniformInitialValues(*shader.getIntermediate(), *initialValues);
     }
 
     glslang::TProgram program;
@@ -19112,8 +19194,12 @@ void ShaderTranslator::setIncludeEnvironment(const ShaderIncludeResolver* resolv
 }
 
 std::vector<std::uint32_t> ShaderTranslator::compileGLSL(std::string_view source, GLenum stage, int version, std::string* log,
-                                                        int sourceVersion) const {
+                                                        int sourceVersion,
+                                                        std::vector<UniformInitialValue>* initialValues) const {
     (void)sourceVersion;
+    if (initialValues != nullptr) {
+        initialValues->clear();
+    }
     (void)source;
     (void)stage;
     (void)version;

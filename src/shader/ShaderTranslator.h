@@ -893,6 +893,23 @@ LayoutQualifierFormResult validateLayoutQualifierDeclarationForm(
 // context published its values reads 4 for both.
 void setShaderBuiltInSampleLimits(int maxSamples, int maxImageSamples);
 
+// GLSL 4.60 section 4.3.5: "The link-time initial value is either the value
+// of the variable's initializer, if present, or 0 if no initializer is
+// present." The value of one leaf of a basic type of a uniform declared with
+// an initializer, as the front end folds the initializer: the uniform itself,
+// a member of a structure (".member") or an element of an array of structures
+// ("[i]"); an array of a basic type, of one or more dimensions, is one leaf
+// holding every element, outer dimension first. compileGLSL fills a list of
+// them.
+struct UniformInitialValue {
+    std::string name;
+    GLenum type = 0;        // the GL type of one element
+    GLint elements = 0;     // 0 when the leaf is not an array
+    // One word per component, a matrix's in column order: a float's 32 bits,
+    // a double's 64 bits, an integer's value, a bool's 1 or 0.
+    std::vector<std::uint64_t> bits;
+};
+
 // ARB_shading_language_include: the named-string tree lives in the GL
 // context. The translator receives a resolver over it plus the ordered
 // search points of the compile in flight and answers the preprocessor's
@@ -922,8 +939,12 @@ public:
     // units is one). Every compile of a unit passes it, at glCompileShader
     // and at each link-time compile, so that a unit meets the same rules in
     // both.
+    // `initialValues`: when not null, receives the folded initial value of
+    // every uniform the unit declares with an initializer (empty when the
+    // unit's parse fails), filled whether or not the unit links on its own.
     std::vector<std::uint32_t> compileGLSL(std::string_view source, GLenum stage, int version, std::string* log,
-                                           int sourceVersion = 0) const;
+                                           int sourceVersion = 0,
+                                           std::vector<UniformInitialValue>* initialValues = nullptr) const;
     // `sourceVersion`: the smallest version the units' ORIGINAL sources declared
     // (glslDeclaredSourceVersion), 0 when unknown; the front end keeps GLSL 1.10's
     // exact-signature rule when it resolves a call across units.

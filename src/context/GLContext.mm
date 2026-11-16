@@ -51568,6 +51568,125 @@ void appendDeclarationsAsUniforms(
     }
 }
 
+// GLSL 4.60 section 4.3.5: "The link-time initial value is either the value
+// of the variable's initializer, if present, or 0 if no initializer is
+// present." The initializer is a constant expression of any form (section
+// 4.3.3: operators, constructors and built-in function calls on constants,
+// constant variables); the front end folds it and hands the value of each
+// leaf over (ShaderTranslator::compileGLSL). That value takes the place of
+// the one the declaration scan read from the source text, which reads
+// literals and constructors only. A leaf the scan did not list (a
+// structure leaf it could not walk, a uniform it did not read) is kept
+// with the structure leaves, where the link looks it up by name for a
+// uniform the compiled module lists and the stage's source text declares
+// (a uniform named only through a macro argument is not listed there).
+// The value is stored in the vectors the leaf's GL type selects; a leaf
+// the scan typed with another kind of component keeps the scan's value.
+void applyUniformInitialValues(std::vector<GLShaderDeclaration>& uniforms,
+                               std::vector<GLShaderDeclaration>& structLeaves,
+                               const std::vector<UniformInitialValue>& values,
+                               bool trace) {
+    enum class Kind { Float, Double, Int, UInt, Int64, UInt64 };
+    auto kindOf = [](GLenum type) {
+        switch (type) {
+            case GL_FLOAT: case GL_FLOAT_VEC2: case GL_FLOAT_VEC3: case GL_FLOAT_VEC4:
+            case GL_FLOAT_MAT2: case GL_FLOAT_MAT3: case GL_FLOAT_MAT4:
+            case GL_FLOAT_MAT2x3: case GL_FLOAT_MAT2x4: case GL_FLOAT_MAT3x2:
+            case GL_FLOAT_MAT3x4: case GL_FLOAT_MAT4x2: case GL_FLOAT_MAT4x3:
+                return Kind::Float;
+            case GL_DOUBLE: case GL_DOUBLE_VEC2: case GL_DOUBLE_VEC3: case GL_DOUBLE_VEC4:
+            case GL_DOUBLE_MAT2: case GL_DOUBLE_MAT3: case GL_DOUBLE_MAT4:
+            case GL_DOUBLE_MAT2x3: case GL_DOUBLE_MAT2x4: case GL_DOUBLE_MAT3x2:
+            case GL_DOUBLE_MAT3x4: case GL_DOUBLE_MAT4x2: case GL_DOUBLE_MAT4x3:
+                return Kind::Double;
+            case GL_UNSIGNED_INT: case GL_UNSIGNED_INT_VEC2:
+            case GL_UNSIGNED_INT_VEC3: case GL_UNSIGNED_INT_VEC4:
+                return Kind::UInt;
+            case GL_INT64_ARB: case GL_INT64_VEC2_ARB: case GL_INT64_VEC3_ARB: case GL_INT64_VEC4_ARB:
+                return Kind::Int64;
+            case GL_UNSIGNED_INT64_ARB: case GL_UNSIGNED_INT64_VEC2_ARB:
+            case GL_UNSIGNED_INT64_VEC3_ARB: case GL_UNSIGNED_INT64_VEC4_ARB:
+                return Kind::UInt64;
+            default:   // integers, booleans
+                return Kind::Int;
+        }
+    };
+    for (const UniformInitialValue& value : values) {
+        const char* where = "uniform";
+        auto byName = [&](std::vector<GLShaderDeclaration>& list) -> GLShaderDeclaration* {
+            for (GLShaderDeclaration& declaration : list) {
+                if (declaration.name == value.name) {
+                    return &declaration;
+                }
+            }
+            return nullptr;
+        };
+        GLShaderDeclaration* target = byName(uniforms);
+        if (target == nullptr) {
+            target = byName(structLeaves);
+            where = "structure-leaf";
+        }
+        if (target == nullptr) {
+            GLShaderDeclaration leaf;
+            leaf.name = value.name;
+            leaf.type = value.type;
+            leaf.isArray = value.elements > 0;
+            leaf.arraySize = std::max<GLint>(value.elements, 1);
+            structLeaves.push_back(std::move(leaf));
+            target = &structLeaves.back();
+            where = "new-leaf";
+        }
+        const Kind kind = kindOf(value.type);
+        if (kindOf(target->type) != kind) {
+            if (trace) {
+                std::fprintf(stderr, "[appgl-uniform-initial-value] leaf=%s type=0x%04x kept the scan's value "
+                             "(declared 0x%04x)\n", value.name.c_str(), value.type, target->type);
+            }
+            continue;
+        }
+        target->defaultFloats.clear();
+        target->defaultInts.clear();
+        target->defaultUints.clear();
+        target->defaultDoubles.clear();
+        target->defaultInt64s.clear();
+        target->defaultUint64s.clear();
+        for (const std::uint64_t word : value.bits) {
+            switch (kind) {
+                case Kind::Float: {
+                    const std::uint32_t bits = static_cast<std::uint32_t>(word);
+                    GLfloat f = 0.0f;
+                    std::memcpy(&f, &bits, sizeof(f));
+                    target->defaultFloats.push_back(f);
+                    break;
+                }
+                case Kind::Double: {
+                    GLdouble d = 0.0;
+                    std::memcpy(&d, &word, sizeof(d));
+                    target->defaultDoubles.push_back(d);
+                    break;
+                }
+                case Kind::Int:
+                    target->defaultInts.push_back(static_cast<GLint>(static_cast<std::uint32_t>(word)));
+                    break;
+                case Kind::UInt:
+                    target->defaultUints.push_back(static_cast<GLuint>(word));
+                    break;
+                case Kind::Int64:
+                    target->defaultInt64s.push_back(static_cast<GLint64>(word));
+                    break;
+                case Kind::UInt64:
+                    target->defaultUint64s.push_back(static_cast<GLuint64>(word));
+                    break;
+            }
+        }
+        if (trace) {
+            std::fprintf(stderr, "[appgl-uniform-initial-value] leaf=%s type=0x%04x words=%zu first=0x%llx into=%s\n",
+                         value.name.c_str(), value.type, value.bits.size(),
+                         value.bits.empty() ? 0ull : static_cast<unsigned long long>(value.bits[0]), where);
+        }
+    }
+}
+
 bool replaceShaderDrawIDToken(
     std::string& source,
     const char* from,
