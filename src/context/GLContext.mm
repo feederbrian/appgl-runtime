@@ -18199,6 +18199,13 @@ struct GLContext::Impl {
         if (!materializeCubeFaceShadowsFromMetal(object)) {
             return false;
         }
+        // Section 8.14.4: the levels above the base level are derived from
+        // the base level's image, and the base level and the levels past the
+        // last one derived keep theirs. The Metal texture is made again below
+        // from the CPU copies, and a level the GPU wrote holds those texels in
+        // the Metal texture alone: the levels the GPU wrote, the base level
+        // among them, are read back into their copies first.
+        (void)refreshTextureColorShadowsFromMetal(object);
         const auto baseIt = object.levels.find(baseLevelIndex);
         if (baseIt == object.levels.end() || !baseIt->second.defined) {
             return false;
