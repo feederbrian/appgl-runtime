@@ -1457,6 +1457,9 @@ public:
                     const std::vector<PerVertexInput>& patchInputs);
 
     const std::string& diagnostic() const { return diagnostic_; }
+    // The opcode the dispatch was executing when the run stopped; 0 when it
+    // ran to the end or stopped outside an instruction.
+    std::uint32_t stopOpcode() const { return stopOpcode_; }
 
 private:
     const SpirvModule& module_;
@@ -1684,6 +1687,10 @@ private:
 
     std::string diagnostic_;
     bool errored_ = false;
+    // The opcode of the instruction the dispatch is executing, and the one
+    // it was executing at the first stop of the run.
+    std::uint32_t currentOpcode_ = 0;
+    std::uint32_t stopOpcode_ = 0;
 
     // Set to true once any OpEmitVertex captures a non-nullopt
     // gl_Layer value. Read by `emulateGeometryDraw` after the
@@ -1781,6 +1788,7 @@ private:
         if (errored_) return;
         diagnostic_ = std::move(msg);
         errored_ = true;
+        stopOpcode_ = currentOpcode_;
     }
 
     void resetExecutionState();
@@ -6658,6 +6666,8 @@ void Interpreter::resetExecutionState() {
     currentOutVaryings_.clear();
     diagnostic_.clear();
     errored_ = false;
+    currentOpcode_ = 0;
+    stopOpcode_ = 0;
 }
 
 bool Interpreter::executeVs(EmulatedVertex& out) {
@@ -7755,6 +7765,7 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
         const std::uint16_t wc = static_cast<std::uint16_t>(inst >> 16);
         if (wc == 0) { bail("zero word count"); break; }
         const std::uint32_t* w = module_.words.data() + pc + 1;
+        currentOpcode_ = opcode;
 
         switch (opcode) {
             case spv::OpLabel: {
@@ -16231,6 +16242,11 @@ EmulatedDraw emulateVsOnlyDrawForTf(
             if (!ok) {
                 markFailure();
                 outDiagnostic = vsInterp.diagnostic();
+                // The replay is abandoned; the caller draws the program
+                // through its translated path.
+                reportInterpreterStop("vertex-only-replay", "vertex",
+                                      vsInterp.stopOpcode(), outDiagnostic,
+                                      "replay-abandoned");
                 return false;
             }
             if (capturesImageWrites) {
@@ -16444,6 +16460,7 @@ bool emulateVsCullPrepass(
                 EmulatedVertex& outV = perVertex[globalIdx];
                 outV = EmulatedVertex{};
                 outV.position[3] = 1.0f;
+                std::uint32_t cullStopOpcode = 0;
                 if (!runVsForVertex(
                         program.vertexSpirv.data(),
                         program.vertexSpirv.size(),
@@ -16451,7 +16468,11 @@ bool emulateVsCullPrepass(
                         emptyNames, emptyWidths, outV, &vsDiag,
                         nullptr, nullptr, nullptr,
                         /*pendingImageWrites=*/nullptr, /*ssboMap=*/nullptr,
-                        /*outVaryingLocations=*/nullptr, baseInstance)) {
+                        /*outVaryingLocations=*/nullptr, baseInstance,
+                        &cullStopOpcode)) {
+                    reportInterpreterStop("vertex-cull-prepass", "vertex",
+                                          cullStopOpcode, vsDiag,
+                                          "cull-prepass-abandoned");
                     if (diagnostic) *diagnostic =
                         "emulateVsCullPrepass: VS-pre-pass: " + vsDiag;
                     return false;
@@ -17203,6 +17224,12 @@ EmulatedDraw emulateGeometryDraw(
                 vsOut.position[3] = 1.0f;
                 if (!vsInterp.executeVs(vsOut)) {
                     d.diagnostic = "VS pre-pass failed: " + vsInterp.diagnostic();
+                    // The vertex keeps the clip position (0, 0, 0, 1) and the
+                    // draw goes on.
+                    reportInterpreterStop("geometry-vertex-prepass", "vertex",
+                                          vsInterp.stopOpcode(),
+                                          vsInterp.diagnostic(),
+                                          "vertex-kept-at-origin");
                 }
                 {
                     auto writes = vsInterp.takePendingImageWrites();
@@ -17393,6 +17420,12 @@ EmulatedDraw emulateGeometryDraw(
                 std::vector<EmulatedVertex> emitted;
                 std::vector<std::size_t> primEnds;
                 if (!interp.execute(inputs, emitted, primEnds)) {
+                    // The caller consumes the draw when it rasterizes, and
+                    // otherwise takes its own fallback.
+                    reportInterpreterStop("geometry", "geometry",
+                                          interp.stopOpcode(),
+                                          interp.diagnostic(),
+                                          "geometry-stage-abandoned");
                     d.ok = false;
                     d.diagnostic = "interpreter failed on primitive " + std::to_string(p)
                                  + " invocation " + std::to_string(invId)
@@ -19255,6 +19288,43 @@ std::unordered_set<std::string> scanStageReferencedUniforms(
 // patch vertex without duplicating the parse + attrib-read + setup
 // sequence. Returns false on any interpreter bail; `diagnostic`
 // (when non-null) receives the interpreter's failure message.
+// A stage the interpreter runs stopped before the end of its program (an
+// instruction it does not execute, or a resource it cannot reach). One line
+// on stderr per route, stage, opcode and diagnostic for the process:
+//   [APPGL][INTERP-STOP] route=R stage=S opcode=N then=C diagnostic=D
+// where C is what the caller does next (vertex-kept-at-origin: the vertex
+// keeps the clip position (0, 0, 0, 1) and the draw goes on;
+// invocation-outputs-lost: a control invocation's outputs and side effects
+// are lost and the draw goes on; geometry-stage-abandoned,
+// tessellation-abandoned, replay-abandoned, cull-prepass-abandoned: the
+// emulation of the draw is given up and the caller takes its own fallback;
+// fixed-function-transform: RasterPos takes the fixed-function
+// transformation). The draw's behaviour is unchanged by the report.
+void reportInterpreterStop(const char* route,
+                           const char* stage,
+                           std::uint32_t opcode,
+                           const std::string& diagnostic,
+                           const char* consequence)
+{
+    static std::mutex reportedMutex;
+    static std::unordered_set<std::string> reported;
+    const std::string key = std::string(route != nullptr ? route : "") + '|' +
+                            (stage != nullptr ? stage : "") + '|' +
+                            std::to_string(opcode) + '|' + diagnostic;
+    {
+        std::lock_guard<std::mutex> lock(reportedMutex);
+        if (!reported.insert(key).second) return;
+    }
+    std::fprintf(stderr,
+                 "[APPGL][INTERP-STOP] route=%s stage=%s opcode=%u then=%s diagnostic=%s\n",
+                 route != nullptr ? route : "",
+                 stage != nullptr ? stage : "",
+                 static_cast<unsigned>(opcode),
+                 consequence != nullptr ? consequence : "",
+                 diagnostic.c_str());
+    std::fflush(stderr);
+}
+
 bool runVsForVertex(
     const std::uint32_t* vsSpirv,
     std::size_t vsWordCount,
@@ -19273,8 +19343,10 @@ bool runVsForVertex(
     std::vector<PendingImageWrite>* pendingImageWrites,
     const TesSsboMap* ssboMap,
     const std::vector<std::uint32_t>* outVaryingLocations,
-    GLuint baseInstance)
+    GLuint baseInstance,
+    std::uint32_t* stopOpcode)
 {
+    if (stopOpcode != nullptr) *stopOpcode = 0;
     if (vsSpirv == nullptr || vsWordCount < 5) {
         if (diagnostic) *diagnostic = "runVsForVertex: empty SPIR-V";
         return false;
@@ -19381,6 +19453,7 @@ bool runVsForVertex(
     outVertex.position[3] = 1.0f;
     if (!vsInterp.executeVs(outVertex)) {
         if (diagnostic) *diagnostic = "runVsForVertex: VS body: " + vsInterp.diagnostic();
+        if (stopOpcode != nullptr) *stopOpcode = vsInterp.stopOpcode();
         return false;
     }
     if (pendingImageWrites != nullptr) {
@@ -19473,8 +19546,10 @@ bool runTesForVertex(
     const std::vector<std::uint32_t>* inVaryingLocations,
     const std::vector<std::uint32_t>* outVaryingLocations,
     const float* tessLevelOuter,
-    const float* tessLevelInner)
+    const float* tessLevelInner,
+    std::uint32_t* stopOpcode)
 {
+    if (stopOpcode != nullptr) *stopOpcode = 0;
     if (tesSpirv == nullptr || tesWordCount < 5) {
         if (diagnostic) *diagnostic = "runTesForVertex: empty SPIR-V";
         return false;
@@ -19621,6 +19696,7 @@ bool runTesForVertex(
         : tesInterp.executeTes(outVertex, inputs);
     if (!ok) {
         if (diagnostic) *diagnostic = "runTesForVertex: TES body: " + tesInterp.diagnostic();
+        if (stopOpcode != nullptr) *stopOpcode = tesInterp.stopOpcode();
         return false;
     }
     if (pendingImageWrites != nullptr) {
@@ -19660,8 +19736,10 @@ bool runTcsForVertex(
     std::vector<PendingImageWrite>* pendingImageWrites,
     TcsSharedOutputStorage* sharedOutputStorage,
     const std::vector<std::uint32_t>* inVaryingLocations,
-    const std::vector<std::uint32_t>* outVaryingLocations)
+    const std::vector<std::uint32_t>* outVaryingLocations,
+    std::uint32_t* stopOpcode)
 {
+    if (stopOpcode != nullptr) *stopOpcode = 0;
     if (tcsSpirv == nullptr || tcsWordCount < 5) {
         if (diagnostic) *diagnostic = "runTcsForVertex: empty SPIR-V";
         return false;
@@ -19791,6 +19869,7 @@ bool runTcsForVertex(
         : tcsInterp.executeTes(scratch, inputs);
     if (!ok) {
         if (diagnostic) *diagnostic = "runTcsForVertex: TCS body: " + tcsInterp.diagnostic();
+        if (stopOpcode != nullptr) *stopOpcode = tcsInterp.stopOpcode();
         return false;
     }
     if (pendingImageWrites != nullptr) {

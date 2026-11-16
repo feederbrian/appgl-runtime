@@ -2899,6 +2899,7 @@ EmulatedDraw emulateTessellationDraw(
                               static_cast<std::size_t>(pv);
                 }
                 std::string vsDiag;
+                std::uint32_t vsStopOpcode = 0;
                 const bool vsOk = runVsForVertex(
                     program.vertexSpirv.data(), program.vertexSpirv.size(),
                     program, vao, objects, vboSlot, instanceID,
@@ -2907,8 +2908,13 @@ EmulatedDraw emulateTessellationDraw(
                     vsSampledTextures, vsStorageImages, tessUboMapPtr,
                     &d.pendingImageWrites, vsAtomicCounterMapPtr,
                     /*outVaryingLocations=*/&crossStageVsToTcsLocations,
-                    baseInstance);
+                    baseInstance, &vsStopOpcode);
                 if (!vsOk) {
+                    // The vertex keeps the clip position (0, 0, 0, 1) and the
+                    // patch goes on.
+                    reportInterpreterStop("tessellation-vertex-prepass", "vertex",
+                                          vsStopOpcode, vsDiag,
+                                          "vertex-kept-at-origin");
                     ++vsFailures;
                     auto& pos = patchInputs[p][static_cast<std::size_t>(pv)].position;
                     pos[0] = pos[1] = pos[2] = 0.0f;
@@ -2998,6 +3004,7 @@ EmulatedDraw emulateTessellationDraw(
                     (finalPass || ssboMap == nullptr) ? ssboMap : &collectingStorage;
                 for (std::int32_t iv = 0; iv < outputVertices; ++iv) {
                     std::string diag;
+                    std::uint32_t tcsStopOpcode = 0;
                     EmulatedVertex& slot = tcsOutputs[p][static_cast<std::size_t>(iv)];
                     slot.position[0] = 0.0f; slot.position[1] = 0.0f;
                     slot.position[2] = 0.0f; slot.position[3] = 1.0f;
@@ -3030,7 +3037,15 @@ EmulatedDraw emulateTessellationDraw(
                         pendingWrites,
                         &sharedOutputStorage,
                         /*inVaryingLocations=*/ &crossStageVsToTcsLocations,
-                        /*outVaryingLocations=*/&crossStageTcsToTesLocations);
+                        /*outVaryingLocations=*/&crossStageTcsToTesLocations,
+                        &tcsStopOpcode);
+                    if (!ok) {
+                        // The invocation's outputs and side effects are lost;
+                        // the other invocations and the draw go on.
+                        reportInterpreterStop("tessellation-control", "tess-control",
+                                              tcsStopOpcode, diag,
+                                              "invocation-outputs-lost");
+                    }
                     if (tcsDebug && !ok) {
                         std::fprintf(stderr, "[tess-emul] TCS bail (patch=%zu pass=%d iv=%d): %s\n",
                             p, pass, iv, diag.c_str());
@@ -3121,6 +3136,7 @@ EmulatedDraw emulateTessellationDraw(
         const TesPatchVaryingMap* thisPatchVaryings =
             (patchIdx < tcsPatchVaryings.size())
                 ? &tcsPatchVaryings[patchIdx] : nullptr;
+        std::uint32_t tesStopOpcode = 0;
         const bool ok = runTesForVertex(
             program.tessEvalSpirv.data(),
             program.tessEvalSpirv.size(),
@@ -3137,7 +3153,14 @@ EmulatedDraw emulateTessellationDraw(
             /*inVaryingLocations=*/ &crossStageTcsToTesLocations,
             /*outVaryingLocations=*/&interpVaryingLocations,
             /*tessLevelOuter=*/outerLevels,   // the draw-wide set (patch 0's
-            /*tessLevelInner=*/innerLevels);  // capture or the state defaults)
+            /*tessLevelInner=*/innerLevels,   // capture or the state defaults)
+            &tesStopOpcode);
+        if (!ok) {
+            // The emulated tessellation of the draw is given up.
+            reportInterpreterStop("tessellation-evaluation", "tess-eval",
+                                  tesStopOpcode, diag,
+                                  "tessellation-abandoned");
+        }
         if (!ok && tesDebug && !diag.empty() &&
             tesBailSeen->insert(diag).second) {
             std::fprintf(stderr, "[tess-emul] TES bail: %s\n", diag.c_str());

@@ -323,6 +323,16 @@ struct EmulatedDraw {
 // have to answer correctly even for programs we can't emulate.
 bool detectGeometryEmulatable(GLProgramObject& program);
 
+// A stage the CPU interpreter runs stopped before the end of its program.
+// Prints one line per route, stage, opcode and diagnostic for the process
+// ([APPGL][INTERP-STOP] route= stage= opcode= then= diagnostic=), naming
+// what the caller does next; the draw's behaviour is the caller's.
+void reportInterpreterStop(const char* route,
+                           const char* stage,
+                           std::uint32_t opcode,
+                           const std::string& diagnostic,
+                           const char* consequence);
+
 // Sprint 6 Phase 1 sub-task 3 day 3 (CKPT43): texture-sampling support
 // for the shared CPU shader interpreter. Each sampler-array element
 // holds CPU-readable texel data + metadata. The interpreter reads
@@ -663,7 +673,10 @@ bool runVsForVertex(
     // The draw's base instance. An instanced attribute array transfers
     // element floor(instanceID / divisor) + baseInstance, while the shader
     // reads instanceID as gl_InstanceID (GL 4.6 section 10.4).
-    GLuint baseInstance = 0);
+    GLuint baseInstance = 0,
+    // The opcode the interpreter was executing when it stopped; 0 when the
+    // run ended or stopped outside an instruction.
+    std::uint32_t* stopOpcode = nullptr);
 
 // Run a single TES invocation on CPU for the vertex whose tess-space
 // barycentric / parametric coord is `tessCoord`. Exposed so the tess-
@@ -820,7 +833,9 @@ bool runTesForVertex(
     // the patch defaults without one), read by the evaluation shader
     // as gl_TessLevelOuter / gl_TessLevelInner. Null leaves them zero.
     const float* tessLevelOuter = nullptr,
-    const float* tessLevelInner = nullptr);
+    const float* tessLevelInner = nullptr,
+    // As runVsForVertex's.
+    std::uint32_t* stopOpcode = nullptr);
 
 // Run a single TCS invocation on CPU. One invocation per
 // (patch, invocationID) where invocationID ∈ [0, layout(vertices=N)).
@@ -884,7 +899,9 @@ bool runTcsForVertex(
     TcsSharedOutputStorage* sharedOutputStorage = nullptr,
     // F58-c-3: Locations parallel to inVaryingNames / outVaryingNames.
     const std::vector<std::uint32_t>* inVaryingLocations = nullptr,
-    const std::vector<std::uint32_t>* outVaryingLocations = nullptr);
+    const std::vector<std::uint32_t>* outVaryingLocations = nullptr,
+    // As runVsForVertex's.
+    std::uint32_t* stopOpcode = nullptr);
 
 // Synthesise a pass-through vertex-shader MSL source that reads
 // the expanded per-vertex payload (one buffer slot with gl_Position
