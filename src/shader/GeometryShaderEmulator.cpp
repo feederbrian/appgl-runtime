@@ -2480,6 +2480,42 @@ static bool typeIsWideInt(const SpirvModule& m, std::uint32_t typeId) {
     return false;
 }
 
+// The bytes one component of a storage-buffer leaf takes (GL 4.6 section
+// 7.6.2.2, rules 1 and 2: a scalar consuming N basic machine units, a vector
+// of such scalars N per component): eight for a 64-bit floating-point or
+// integer scalar or vector, four for every other leaf the interpreter reads
+// or writes.
+static std::uint32_t storageLeafScalarBytes(const SpirvModule& m, std::uint32_t typeId) {
+    auto it = m.types.find(typeId);
+    if (it == m.types.end()) return 4u;
+    const TypeInfo* t = &it->second;
+    if (t->kind == TypeInfo::Kind::Vec2 || t->kind == TypeInfo::Kind::Vec3 ||
+        t->kind == TypeInfo::Kind::Vec4) {
+        auto cIt = m.types.find(t->componentType);
+        if (cIt == m.types.end()) return 4u;
+        t = &cIt->second;
+    }
+    const bool scalar = t->kind == TypeInfo::Kind::Float ||
+                        t->kind == TypeInfo::Kind::Int ||
+                        t->kind == TypeInfo::Kind::UInt;
+    return (scalar && t->elementScalarWidth == 8) ? 8u : 4u;
+}
+
+// True for an unsigned integer scalar or vector type: a store widens a value
+// without a 64-bit lane by the type of the leaf it is stored into.
+static bool storageLeafIsUnsigned(const SpirvModule& m, std::uint32_t typeId) {
+    auto it = m.types.find(typeId);
+    if (it == m.types.end()) return false;
+    const TypeInfo* t = &it->second;
+    if (t->kind == TypeInfo::Kind::Vec2 || t->kind == TypeInfo::Kind::Vec3 ||
+        t->kind == TypeInfo::Kind::Vec4) {
+        auto cIt = m.types.find(t->componentType);
+        if (cIt == m.types.end()) return false;
+        t = &cIt->second;
+    }
+    return t->kind == TypeInfo::Kind::UInt;
+}
+
 Value Interpreter::loadFromVar(std::uint32_t varId, std::uint32_t off,
                                std::uint32_t /*count*/, std::uint32_t leafTypeId) {
     Value v;
@@ -2910,6 +2946,46 @@ Value Interpreter::loadFromSSBO(std::uint32_t binding,
     const bool isInt  = leafIsInt();
     const bool isUInt = leafIsUInt();
 
+    // A 64-bit leaf (double, int64_t, uint64_t, or a vector of one) is read
+    // eight bytes per component, its components eight bytes apart (GL 4.6
+    // section 7.6.2.2, rules 1 and 2). The value keeps all 64 bits: the
+    // double lane for a double, the 64-bit lane for an integer.
+    if (storageLeafScalarBytes(module_, leafTypeId) == 8u) {
+        const std::uint32_t readStride = 8u;
+        auto readWord64 = [&](std::uint32_t off) -> std::uint64_t {
+            if (static_cast<std::size_t>(off) + 8u > size) return 0;
+            std::uint64_t raw = 0;
+            std::memcpy(&raw, base + off, 8);
+            return raw;
+        };
+        if (isInt) {
+            v.kind = isUInt ? (n == 1 ? Value::Kind::UInt :
+                               n == 2 ? Value::Kind::UInt2 :
+                               n == 3 ? Value::Kind::UInt3 : Value::Kind::UInt4)
+                            : (n == 1 ? Value::Kind::Int :
+                               n == 2 ? Value::Kind::Int2 :
+                               n == 3 ? Value::Kind::Int3 : Value::Kind::Int4);
+            for (int k = 0; k < n; ++k) {
+                v.setWide(k, static_cast<std::int64_t>(readWord64(
+                    byteOffset + static_cast<std::uint32_t>(k) * readStride)));
+            }
+        } else {
+            v.kind = (n == 1 ? Value::Kind::Float  :
+                      n == 2 ? Value::Kind::Float2 :
+                      n == 3 ? Value::Kind::Float3 : Value::Kind::Float4);
+            v.hasDouble = true;
+            for (int k = 0; k < n; ++k) {
+                const std::uint64_t raw = readWord64(
+                    byteOffset + static_cast<std::uint32_t>(k) * readStride);
+                double d = 0.0;
+                std::memcpy(&d, &raw, sizeof(d));
+                v.d[k] = d;
+                v.f[k] = static_cast<float>(d);
+            }
+        }
+        return v;
+    }
+
     if (isInt) {
         v.kind = isUInt ? (n == 1 ? Value::Kind::UInt :
                            n == 2 ? Value::Kind::UInt2 :
@@ -3252,7 +3328,6 @@ void Interpreter::storeToSSBO(std::uint32_t binding,
                               const Value& v,
                               std::uint32_t leafTypeId)
 {
-    (void)leafTypeId;   // leaf drives the scalar count via v.componentCount()
     if (storageBuffers_ == nullptr) return;   // silent no-op
     auto bIt = storageBuffers_->find(binding);
     if (bIt == storageBuffers_->end() || bIt->second.ptr == nullptr) return;
@@ -3264,6 +3339,32 @@ void Interpreter::storeToSSBO(std::uint32_t binding,
         if (off + 4 > size) return;
         std::memcpy(base + off, &raw, 4);
     };
+
+    // A 64-bit leaf is written eight bytes per component, its components
+    // eight bytes apart (GL 4.6 section 7.6.2.2, rules 1 and 2): a double
+    // from the value's double lane (its float lane widened when it has
+    // none), a 64-bit integer from its 64-bit lane (its 32-bit lane extended
+    // by the signedness of the leaf's type when it has none).
+    if (storageLeafScalarBytes(module_, leafTypeId) == 8u) {
+        const std::uint32_t writeStride = 8u;
+        const bool integerLeaf = typeIsWideInt(module_, leafTypeId);
+        const bool unsignedLeaf = storageLeafIsUnsigned(module_, leafTypeId);
+        for (int k = 0; k < n; ++k) {
+            const std::uint32_t off =
+                byteOffset + static_cast<std::uint32_t>(k) * writeStride;
+            if (static_cast<std::size_t>(off) + 8u > size) continue;
+            std::uint64_t raw = 0;
+            if (integerLeaf) {
+                raw = static_cast<std::uint64_t>(v.wideAs(k, unsignedLeaf));
+            } else {
+                const double d = v.hasDouble ? v.d[k]
+                                             : static_cast<double>(v.f[k]);
+                std::memcpy(&raw, &d, sizeof(d));
+            }
+            std::memcpy(base + off, &raw, 8);
+        }
+        return;
+    }
 
     if (v.isFloatKind()) {
         for (int k = 0; k < n; ++k) {
@@ -6095,8 +6196,25 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
         // ─ Binary ─
         case ::GLSLstd450Pow:     return binaryMap([](float x, float y) { return std::pow(x, y); });
         case ::GLSLstd450Atan2:   return binaryMap([](float y, float x) { return std::atan2(y, x); });
-        case ::GLSLstd450FMin:    return binaryMap([](float x, float y) { return std::fmin(x, y); });
-        case ::GLSLstd450FMax:    return binaryMap([](float x, float y) { return std::fmax(x, y); });
+        case ::GLSLstd450FMin:
+        case ::GLSLstd450FMax: {
+            const bool isMin = glslOp == ::GLSLstd450FMin;
+            if (!resultIsDouble) {
+                return isMin ? binaryMap([](float x, float y) { return std::fmin(x, y); })
+                             : binaryMap([](float x, float y) { return std::fmax(x, y); });
+            }
+            // min and max of doubles are taken at double precision and keep
+            // the double lane; a scalar second operand serves every component.
+            Value r = a;
+            r.hasDouble = true;
+            for (int k = 0; k < a.componentCount(); ++k) {
+                const double x = realLane(a, k);
+                const double y = realLane(b, k);
+                r.d[k] = isMin ? std::fmin(x, y) : std::fmax(x, y);
+                r.f[k] = static_cast<float>(r.d[k]);
+            }
+            return r;
+        }
         case ::GLSLstd450SMin:    return signedBinaryMap([](std::int32_t x, std::int32_t y) { return std::min(x, y); });
         case ::GLSLstd450UMin:    return unsignedBinaryMap([](std::uint32_t x, std::uint32_t y) { return std::min(x, y); });
         case ::GLSLstd450SMax:    return signedBinaryMap([](std::int32_t x, std::int32_t y) { return std::max(x, y); });
