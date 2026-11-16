@@ -11487,6 +11487,23 @@ struct GLContext::Impl {
         // authority here: from now on the Metal texture holds texels its
         // CPU copies do not.
         object.colorShadowBehindMetal = true;
+        // The writes do not name their levels here: every defined level, and
+        // every level of each cube face, may now hold texels in the Metal
+        // texture that its CPU copy lacks.
+        for (auto& [levelIndex, image] : object.levels) {
+            (void)levelIndex;
+            if (image.defined) {
+                image.metalColorNewer = true;
+            }
+        }
+        for (auto& faceLevels : object.cubeFaceLevels) {
+            for (auto& [levelIndex, image] : faceLevels) {
+                (void)levelIndex;
+                if (image.defined) {
+                    image.metalColorNewer = true;
+                }
+            }
+        }
         if (object.target == GL_TEXTURE_CUBE_MAP) {
             object.cubeFaceShadowsAuthoritative = false;
         }
@@ -15993,6 +16010,7 @@ struct GLContext::Impl {
             image.mipShadowEvictedRgba8Bytes = 0;
             image.mipShadowEvictedNativeBytes = 0;
             clearTextureLazyFboCanonicalClear(image);
+            image.metalColorNewer = false;
             object.colorShadowAuthoritative = true;
             summary.materializeBytes += static_cast<std::uint64_t>(image.rgba8.size());
             return true;
@@ -16076,6 +16094,7 @@ struct GLContext::Impl {
         image.mipShadowEvictedRgba8Bytes = 0;
         image.mipShadowEvictedNativeBytes = 0;
         clearTextureLazyFboCanonicalClear(image);
+        image.metalColorNewer = false;
         summary.materializeBytes +=
             static_cast<std::uint64_t>(image.rgba8.size()) +
             static_cast<std::uint64_t>(image.nativeData.size());
@@ -16153,6 +16172,7 @@ struct GLContext::Impl {
                 image.mipShadowEvictedRgba8Bytes = 0;
                 image.mipShadowEvictedNativeBytes = 0;
                 clearTextureLazyFboCanonicalClear(image);
+                image.metalColorNewer = false;
                 materializedAny = true;
             }
         }
@@ -16305,9 +16325,36 @@ struct GLContext::Impl {
     // face by materializeCubeFaceShadowsFromMetal, an evicted level by
     // materializeTextureMipShadowFromMetal. Returns whether every CPU copy
     // now holds the Metal texture's texels.
-    bool refreshTextureColorShadowsFromMetal(GLTextureObject& object) {
+    //
+    // A CPU command that writes some levels of the texture and then makes
+    // its Metal texture again from the copies (TexImage, TexSubImage) passes
+    // those levels as [keepFirst, keepLast]: they keep their copies, which
+    // the command is about to write, and of the others only the levels whose
+    // Metal texels are newer than their copies (metalColorNewer) are read.
+    // The record then stays set until a read of every level, as the kept
+    // levels were not read. Each level read back is current again.
+    // APPGL_TRACE_LEVEL_STORE=1 reports each level read back or kept.
+    bool refreshTextureColorShadowsFromMetal(GLTextureObject& object,
+                                             GLint keepFirst = 1,
+                                             GLint keepLast = 0) {
         if (!object.colorShadowBehindMetal) {
             return true;
+        }
+        // A CPU command whose other levels hold no texels newer than their
+        // copies reads nothing, and waits for no GPU work.
+        if (keepFirst <= keepLast &&
+            object.target != GL_TEXTURE_CUBE_MAP) {
+            bool levelToRead = false;
+            for (const auto& [level, image] : object.levels) {
+                if (image.defined && image.metalColorNewer &&
+                    (level < keepFirst || level > keepLast)) {
+                    levelToRead = true;
+                    break;
+                }
+            }
+            if (!levelToRead) {
+                return true;
+            }
         }
         // A CPU path wrote the copies after the GPU did and made the Metal
         // texture again from them: the copies are what readers take.
@@ -16363,10 +16410,36 @@ struct GLContext::Impl {
         const bool oneRowLevels =
             target == GL_TEXTURE_1D || target == GL_TEXTURE_1D_ARRAY;
         bool complete = true;
+        bool keptLevels = false;
+        static const bool traceLevelStore =
+            appglEnvEnabledDefaultOff("APPGL_TRACE_LEVEL_STORE");
         std::vector<GLint> evictedLevels;
         for (auto& [level, image] : object.levels) {
             if (level < 0 || !image.defined) {
                 continue;
+            }
+            if (keepFirst <= keepLast) {
+                if (level >= keepFirst && level <= keepLast) {
+                    keptLevels = true;
+                    if (traceLevelStore) {
+                        std::fprintf(stderr,
+                                     "[APPGL_TRACE_LEVEL_STORE] level=%d kept: "
+                                     "a CPU command writes it\n",
+                                     static_cast<int>(level));
+                        std::fflush(stderr);
+                    }
+                    continue;
+                }
+                if (!image.metalColorNewer) {
+                    continue;
+                }
+            }
+            if (traceLevelStore) {
+                std::fprintf(stderr,
+                             "[APPGL_TRACE_LEVEL_STORE] level=%d read back%s\n",
+                             static_cast<int>(level),
+                             image.metalColorNewer ? "" : " (copy current)");
+                std::fflush(stderr);
             }
             if (image.mipShadowEvicted || image.lazyFboCanonicalClearPending) {
                 evictedLevels.push_back(level);
@@ -16459,6 +16532,7 @@ struct GLContext::Impl {
                     image, pixelFormat, 0,
                     static_cast<std::size_t>(width * rows * depth * slices));
             }
+            image.metalColorNewer = false;
         }
         for (GLint level : evictedLevels) {
             if (!materializeTextureMipShadowFromMetal(
@@ -16468,7 +16542,7 @@ struct GLContext::Impl {
                 complete = false;
             }
         }
-        if (complete) {
+        if (complete && !keptLevels) {
             object.colorShadowBehindMetal = false;
         }
         return complete;

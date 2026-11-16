@@ -764,6 +764,12 @@ bool GLContext::texImage(
         pushError(GL_INVALID_OPERATION);
         return false;
     }
+    // Section 8.5: specifying this level leaves the images of the other
+    // levels as they are. The Metal texture is made again below from the
+    // CPU copies of every level, and a level the GPU wrote holds those texels
+    // in the Metal texture alone: such levels are read back into their
+    // copies first. This level keeps its copy, which is replaced below.
+    (void)impl_->refreshTextureColorShadowsFromMetal(*object, level, level);
 
     GLTextureImageLevel image;
     image.desc.target = target;
@@ -2549,6 +2555,12 @@ bool GLContext::texSubImage(
         (void)impl_->syncDepth32FTextureLevelNativeFromMetal(
             *storageObject, storageLevel);
     }
+    // Section 8.6: a sub-image of this level leaves the other levels as they
+    // are. The Metal texture is made again below from the CPU copies of every
+    // level, and a level the GPU wrote holds those texels in the Metal
+    // texture alone: such levels are read back into their copies first.
+    (void)impl_->refreshTextureColorShadowsFromMetal(
+        *storageObject, storageLevel, storageLevel);
     // An imageStore from a draw or a dispatch may have written this texture since its CPU
     // copy was last current; the sub-image below is a read-modify-write of that copy and
     // the level is re-uploaded from it, so refresh the copy from Metal first. Framebuffer

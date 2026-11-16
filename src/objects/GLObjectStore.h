@@ -288,6 +288,13 @@ struct GLTextureImageLevel {
     // This is deliberately level-local: uploaded and rendered mips can
     // coexist in the same texture object.
     bool framebufferYFlipped = false;
+    // True after the GPU wrote colour texels of this level in the texture's
+    // Metal texture (a draw, an image store, a resolve, a blit, a copy or a
+    // clear on the GPU) until the level's CPU copies take them, read back
+    // from the Metal texture: until then the copies hold the texels from
+    // before the write. A GPU write that does not name its levels marks
+    // every level of the texture (invalidateTextureColorShadow).
+    bool metalColorNewer = false;
     bool generatedMipLevel = false;
     bool immutableStorageLevel = false;
     bool mipShadowEvicted = false;
