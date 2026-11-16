@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 8 Nov 2026 00:44:28 -0800
-Subject: [PATCH 86/96] Let a 1.10 source use lowp, highp and matNxM words as
+Subject: [PATCH 86/97] Let a 1.10 source use lowp, highp and matNxM words as
  names
 
 GLSL 1.10 leaves lowp, mediump, highp, precision and the non-square

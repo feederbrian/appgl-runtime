@@ -1,0 +1,200 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Mon, 16 Nov 2026 05:45:08 -0800
+Subject: [PATCH 97/97] Keep a uniform's folded initializer for the client
+
+GLSL 4.60 section 4.3.5: the link-time initial value of a uniform is
+the value of its initializer, a constant expression (section 4.3.3).
+Under the relaxed rules that compile desktop OpenGL GLSL, a uniform
+declared outside a block becomes a member of the default uniform
+block, which carries no initial value; the remap checks the
+initializer on a copy of the declaration, which folds it, and then
+drops the value.
+
+Keep the folded value: the intermediate gains a list of initial
+values, one entry per leaf of a basic type (a structure contributes
+its members, an array of structures its elements, and an array of a
+basic type, of one or more dimensions, is one leaf holding every
+element, outer dimension first), each component as its bit pattern
+in the declared type, a matrix in column order. The OpenGL client
+reads the list after the parse and applies the values at link.
+
+Nothing else changes: no diagnostic, no type and no emitted word.
+The Vulkan client does not reach the remap.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/ParseHelper.cpp    | 98 ++++++++++++++++++-
+ glslang/MachineIndependent/ParseHelper.h      |  1 +
+ .../MachineIndependent/localintermediate.h    | 20 ++++
+ 3 files changed, 118 insertions(+), 1 deletion(-)
+
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index 0159156..fd6c559 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -9700,6 +9700,99 @@ void TParseContext::typeParametersCheck(const TSourceLoc& loc, const TPublicType
+     }
+ }
+ 
++// [appgl-local] GLSL 4.60 section 4.3.5: "The link-time initial value is either the value of the variable's initializer,
++// if present, or 0 if no initializer is present." Under the relaxed rules the uniform is a member of the default uniform
++// block, which holds no initial value, so the value is kept for the client (TIntermediate::addAppGLUniformInitialValue).
++// 'variable' is the checked copy of the declaration executeInitializer has run on: its type is the declared type, an
++// unsized array sized from the initializer, and it holds the folded constant (a refused initializer leaves it a
++// temporary without a constant, and nothing is kept). The leaves are taken in the order the constant holds them; a
++// constant whose size does not match the type's keeps nothing.
++static unsigned long long appglConstantComponentBits(TBasicType basicType, const TConstUnion& component)
++{
++    switch (basicType) {
++    case EbtFloat:
++    case EbtFloat16: {
++        const float value = static_cast<float>(component.getDConst());
++        unsigned int bits = 0;
++        std::memcpy(&bits, &value, sizeof(bits));
++        return bits;
++    }
++    case EbtDouble: {
++        const double value = component.getDConst();
++        unsigned long long bits = 0;
++        std::memcpy(&bits, &value, sizeof(bits));
++        return bits;
++    }
++    case EbtInt:    return static_cast<unsigned int>(component.getIConst());
++    case EbtUint:   return component.getUConst();
++    case EbtBool:   return component.getBConst() ? 1u : 0u;
++    case EbtInt64:  return static_cast<unsigned long long>(component.getI64Const());
++    case EbtUint64: return component.getU64Const();
++    case EbtInt8:   return static_cast<unsigned long long>(static_cast<long long>(component.getI8Const()));
++    case EbtUint8:  return component.getU8Const();
++    case EbtInt16:  return static_cast<unsigned long long>(static_cast<long long>(component.getI16Const()));
++    case EbtUint16: return component.getU16Const();
++    default:        return 0;
++    }
++}
++
++static bool appglInitialValueLeaves(const TType& type, const std::string& name, const TConstUnionArray& values, int& next,
++                                    std::vector<TIntermediate::TAppGLUniformInitialValue>& leaves)
++{
++    if (type.isStruct() && type.isArray()) {
++        const TType element(type, 0);
++        for (int e = 0; e < type.getOuterArraySize(); ++e) {
++            if (! appglInitialValueLeaves(element, name + "[" + std::to_string(e) + "]", values, next, leaves))
++                return false;
++        }
++        return true;
++    }
++    if (type.isStruct()) {
++        for (const TTypeLoc& member : *type.getStruct()) {
++            if (! appglInitialValueLeaves(*member.type, name + "." + member.type->getFieldName().c_str(), values, next,
++                                          leaves))
++                return false;
++        }
++        return true;
++    }
++    TIntermediate::TAppGLUniformInitialValue leaf;
++    leaf.name = name;
++    leaf.basicType = type.getBasicType();
++    leaf.vectorSize = type.getVectorSize();
++    leaf.matrixCols = type.getMatrixCols();
++    leaf.matrixRows = type.getMatrixRows();
++    int elements = 1;
++    if (type.isArray()) {
++        for (int d = 0; d < type.getArraySizes()->getNumDims(); ++d)
++            elements *= type.getArraySizes()->getDimSize(d);
++        leaf.elements = elements;
++    }
++    const int components = leaf.matrixCols > 0 ? leaf.matrixCols * leaf.matrixRows : std::max(1, leaf.vectorSize);
++    const int count = elements * components;
++    if (count <= 0 || next + count > values.size())
++        return false;
++    leaf.bits.reserve(static_cast<size_t>(count));
++    for (int c = 0; c < count; ++c)
++        leaf.bits.push_back(appglConstantComponentBits(leaf.basicType, values[next + c]));
++    next += count;
++    leaves.push_back(std::move(leaf));
++    return true;
++}
++
++void TParseContext::appglRecordUniformInitialValue(const TVariable& variable)
++{
++    const TType& type = variable.getType();
++    const TConstUnionArray& values = variable.getConstArray();
++    if (type.getQualifier().storage != EvqUniform || values.empty())
++        return;
++    std::vector<TIntermediate::TAppGLUniformInitialValue> leaves;
++    int next = 0;
++    if (! appglInitialValueLeaves(type, variable.getName().c_str(), values, next, leaves) || next != values.size())
++        return;
++    for (const TIntermediate::TAppGLUniformInitialValue& leaf : leaves)
++        intermediate.addAppGLUniformInitialValue(leaf);
++}
++
+ bool TParseContext::vkRelaxedRemapUniformVariable(const TSourceLoc& loc, TString& identifier, const TPublicType& publicType,
+     TArraySizes*, TIntermTyped* initializer, TType& type)
+ {
+@@ -9739,7 +9832,10 @@ bool TParseContext::vkRelaxedRemapUniformVariable(const TSourceLoc& loc, TString
+         else {
+             TType checkedType;
+             checkedType.deepCopy(type);
+-            executeInitializer(loc, initializer, new TVariable(&identifier, checkedType));
++            TVariable* checked = new TVariable(&identifier, checkedType);
++            executeInitializer(loc, initializer, checked);
++            // [appgl-local] The folded value is kept for the client (appglRecordUniformInitialValue).
++            appglRecordUniformInitialValue(*checked);
+         }
+         // [appgl-local] The default uniform block carries no initial values (the GL client applies them), so
+         // the value is dropped here, but the array sizes it gives are part of the uniform's type. An array declared
+diff --git a/glslang/MachineIndependent/ParseHelper.h b/glslang/MachineIndependent/ParseHelper.h
+index 3f138f5..0d8f08b 100644
+--- a/glslang/MachineIndependent/ParseHelper.h
++++ b/glslang/MachineIndependent/ParseHelper.h
+@@ -385,6 +385,7 @@ public:
+     // returns true if the variable was remapped to something else
+     bool vkRelaxedRemapUniformVariable(const TSourceLoc&, TString&, const TPublicType&, TArraySizes*, TIntermTyped*, TType&);
+     void vkRelaxedRemapUniformMembers(const TSourceLoc&, const TPublicType&, const TType&, const TString&);
++    void appglRecordUniformInitialValue(const TVariable&);
+     void vkRelaxedRemapFunctionParameter(TFunction*, TParameter&, std::vector<int>* newParams = nullptr);
+     TIntermNode* vkRelaxedRemapFunctionArgument(const TSourceLoc&, TFunction*, TIntermTyped*);
+     TIntermTyped* vkRelaxedRemapDotDereference(const TSourceLoc&, TIntermTyped&, const TType&, const TString&);
+diff --git a/glslang/MachineIndependent/localintermediate.h b/glslang/MachineIndependent/localintermediate.h
+index 87b9ed2..514b5f8 100644
+--- a/glslang/MachineIndependent/localintermediate.h
++++ b/glslang/MachineIndependent/localintermediate.h
+@@ -507,6 +507,25 @@ public:
+     // bound_image; the units of a stage are merged.
+     void addAppGLBindlessGlobalLayouts(unsigned bits) { appglBindlessGlobalLayouts |= bits; }
+     unsigned getAppGLBindlessGlobalLayouts() const { return appglBindlessGlobalLayouts; }
++    // [appgl-local] The link-time initial value of a uniform declared with an initializer (GLSL 4.60 section
++    // 4.3.5), for the OpenGL client: under the relaxed rules the uniform is a member of the default uniform block,
++    // which carries no initial value. One entry per leaf of a basic type, named as the uniform interface lists it:
++    // a structure contributes its members (".member"), an array of structures its elements ("[i]"), and an array
++    // of a basic type, of one or more dimensions, is one leaf holding every element, outer dimension first.
++    // Each component is kept as its bit pattern in the declared type: a float as its 32 bits, a double as its
++    // 64 bits, an integer as its value (a 32-bit one in the low word), a bool as 1 or 0; the components of a matrix
++    // in column order. The entries of one unit only: a link of several units does not merge them.
++    struct TAppGLUniformInitialValue {
++        std::string name;
++        TBasicType basicType = EbtVoid;
++        int vectorSize = 1;      // the size of a vector; 1 for a scalar; the column size of a matrix
++        int matrixCols = 0;      // 0 when the leaf is not a matrix
++        int matrixRows = 0;
++        int elements = 0;        // 0 when the leaf is not an array; else the number of its elements
++        std::vector<unsigned long long> bits;
++    };
++    void addAppGLUniformInitialValue(const TAppGLUniformInitialValue& value) { appglUniformInitialValues.push_back(value); }
++    const std::vector<TAppGLUniformInitialValue>& getAppGLUniformInitialValues() const { return appglUniformInitialValues; }
+     bool isRayTracingStage() const {
+         return language >= EShLangRayGen && language <= EShLangCallableNV;
+     }
+@@ -1289,6 +1308,7 @@ protected:
+     std::set<std::string> appglUnadvertisedExtensions;       // [appgl-local]
+     unsigned appglBindlessGlobalLayouts = 0;                  // [appgl-local] addAppGLBindlessGlobalLayouts
+     std::set<std::string> appglAdvertisedUnknownExtensions;  // [appgl-local]
++    std::vector<TAppGLUniformInitialValue> appglUniformInitialValues;  // [appgl-local] addAppGLUniformInitialValue
+     MustBeAssigned<TBuiltInResource> resources;
+     int numEntryPoints;
+     int numErrors;
+-- 
+2.50.1 (Apple Git-155)
+
