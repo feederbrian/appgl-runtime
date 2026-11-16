@@ -15424,6 +15424,106 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 structOpaqueLeaves.emplace(leaf.name, &leaf);
             }
         }
+        // GL_ARB_bindless_texture: in a unit that enables the extension an
+        // array of arrays of sampler or image uniforms is a member of the
+        // default uniform block holding each element's 64-bit value, and the
+        // module's reflection lists it one innermost array at a time
+        // (`tex[1][0]` of `uniform sampler2D tex[2][2][2]`). Such a slice is a
+        // run of elements of the uniform the source declares, not a uniform
+        // of its own: the Uniform* and UniformHandle* commands load those
+        // elements at that uniform's locations, and the draw writes the slice
+        // from them (OpenGL 4.6 section 7.3.1.1 names the elements of an
+        // array of arrays; the extension's section 2.14.6 gives a sampler or
+        // image uniform its 64-bit value). The declared uniform a reflected
+        // member is a slice of, or null.
+        auto bindlessOpaqueUniformType = [](GLenum type) {
+            if (isImageUniformType(type)) {
+                return true;
+            }
+            switch (type) {
+                case GL_SAMPLER_1D: case GL_SAMPLER_2D: case GL_SAMPLER_3D:
+                case GL_SAMPLER_CUBE: case GL_SAMPLER_1D_SHADOW:
+                case GL_SAMPLER_2D_SHADOW: case GL_SAMPLER_1D_ARRAY:
+                case GL_SAMPLER_2D_ARRAY: case GL_SAMPLER_1D_ARRAY_SHADOW:
+                case GL_SAMPLER_2D_ARRAY_SHADOW: case GL_SAMPLER_2D_MULTISAMPLE:
+                case GL_SAMPLER_2D_MULTISAMPLE_ARRAY: case GL_SAMPLER_CUBE_SHADOW:
+                case GL_SAMPLER_BUFFER: case GL_SAMPLER_2D_RECT:
+                case GL_SAMPLER_2D_RECT_SHADOW: case GL_SAMPLER_CUBE_MAP_ARRAY:
+                case GL_SAMPLER_CUBE_MAP_ARRAY_SHADOW:
+                case GL_INT_SAMPLER_1D: case GL_INT_SAMPLER_2D:
+                case GL_INT_SAMPLER_3D: case GL_INT_SAMPLER_CUBE:
+                case GL_INT_SAMPLER_1D_ARRAY: case GL_INT_SAMPLER_2D_ARRAY:
+                case GL_INT_SAMPLER_2D_MULTISAMPLE:
+                case GL_INT_SAMPLER_2D_MULTISAMPLE_ARRAY:
+                case GL_INT_SAMPLER_BUFFER: case GL_INT_SAMPLER_2D_RECT:
+                case GL_INT_SAMPLER_CUBE_MAP_ARRAY:
+                case GL_UNSIGNED_INT_SAMPLER_1D: case GL_UNSIGNED_INT_SAMPLER_2D:
+                case GL_UNSIGNED_INT_SAMPLER_3D: case GL_UNSIGNED_INT_SAMPLER_CUBE:
+                case GL_UNSIGNED_INT_SAMPLER_1D_ARRAY:
+                case GL_UNSIGNED_INT_SAMPLER_2D_ARRAY:
+                case GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE:
+                case GL_UNSIGNED_INT_SAMPLER_2D_MULTISAMPLE_ARRAY:
+                case GL_UNSIGNED_INT_SAMPLER_BUFFER:
+                case GL_UNSIGNED_INT_SAMPLER_2D_RECT:
+                case GL_UNSIGNED_INT_SAMPLER_CUBE_MAP_ARRAY:
+                    return true;
+                default:
+                    return false;
+            }
+        };
+        auto bindlessHandleSliceOwner =
+            [&](const ShaderReflection::UniformMember& member)
+                -> const GLProgramUniformInfo* {
+            if (member.type != GL_UNSIGNED_INT_VEC2 || !member.isArray ||
+                member.arraySize == 0 ||
+                !extensions::bindlessTextureRequested()) {
+                return nullptr;
+            }
+            const std::size_t bracket = member.name.find('[');
+            if (bracket == std::string::npos || bracket == 0) {
+                return nullptr;
+            }
+            const std::string base = member.name.substr(0, bracket);
+            std::vector<GLint> subscripts;
+            std::size_t at = bracket;
+            while (at < member.name.size()) {
+                if (member.name[at] != '[') {
+                    return nullptr;
+                }
+                const std::size_t close = member.name.find(']', at + 1);
+                if (close == std::string::npos || close == at + 1) {
+                    return nullptr;
+                }
+                GLint value = 0;
+                for (std::size_t i = at + 1; i < close; ++i) {
+                    const char c = member.name[i];
+                    if (c < '0' || c > '9') {
+                        return nullptr;
+                    }
+                    value = value * 10 + static_cast<GLint>(c - '0');
+                }
+                subscripts.push_back(value);
+                at = close + 1;
+            }
+            for (const auto& u : programObject->uniforms) {
+                if (u.name != base || !bindlessOpaqueUniformType(u.type) ||
+                    u.arrayDimensions.size() != subscripts.size() + 1 ||
+                    u.arrayDimensions.back() != static_cast<GLint>(member.arraySize)) {
+                    continue;
+                }
+                bool inRange = true;
+                for (std::size_t k = 0; k < subscripts.size(); ++k) {
+                    if (subscripts[k] >= u.arrayDimensions[k]) {
+                        inRange = false;
+                        break;
+                    }
+                }
+                if (inRange) {
+                    return &u;
+                }
+            }
+            return nullptr;
+        };
         auto supplementFromReflection = [&](const ShaderReflection& refl,
                                             GLbitfield stageBit,
                                             const std::string& stageSrc) {
@@ -15561,6 +15661,20 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                         }
                     }
                     continue;
+                }
+                if (spirvSide == nullptr) {
+                    if (const GLProgramUniformInfo* owner =
+                            bindlessHandleSliceOwner(member)) {
+                        const std::string ownerName =
+                            owner->isArray ? (owner->name + "[0]") : owner->name;
+                        for (auto& re : programObject->resourceUniforms) {
+                            if (re.name == ownerName) {
+                                re.referencedBy |= effStageBit;
+                                break;
+                            }
+                        }
+                        continue;
+                    }
                 }
                 if (spirvSide == nullptr &&
                     (knownUniformNames.count(canonicalName) ||
