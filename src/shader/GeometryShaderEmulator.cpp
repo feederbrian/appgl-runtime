@@ -19468,6 +19468,110 @@ bool runVsForVertex(
     return true;
 }
 
+bool runVertexStageForRasterPos(GLProgramObject& program,
+                                const GLVertexArrayObject& vao,
+                                GLObjectStore& objects,
+                                const GLStateTracker& state,
+                                const SampledTextureMap* sampledTextures,
+                                const SampledTextureMap* storageImages,
+                                RasterPosVertex& out,
+                                std::string* diagnostic,
+                                std::uint32_t* stopOpcode)
+{
+    if (stopOpcode != nullptr) *stopOpcode = 0;
+    if (program.vertexSpirv.empty()) {
+        if (diagnostic) *diagnostic = "the program has no vertex stage";
+        return false;
+    }
+    const std::string* entryPointName = program.vertexSpirvEntryPoint.empty()
+        ? nullptr
+        : &program.vertexSpirvEntryPoint;
+    const auto* specializationConstants =
+        program.vertexSpirvSpecializationConstants.empty()
+            ? nullptr
+            : &program.vertexSpirvSpecializationConstants;
+    // Every output of the stage, in the order the run packs them.
+    const std::vector<VsOutputVaryingInfo> outputs = discoverVsOutputVaryings(
+        program.vertexSpirv.data(), program.vertexSpirv.size());
+    std::vector<std::string> names;
+    std::vector<std::uint32_t> widths;
+    std::vector<std::uint32_t> locations;
+    for (const auto& output : outputs) {
+        names.push_back(output.name);
+        widths.push_back(output.width);
+        locations.push_back(output.location);
+    }
+    // The buffers bound for the stage, as the vertex pre-passes reach them.
+    Interpreter::UniformBufferMap uniformBuffers;
+    addUniformBuffersFromModule(program.vertexSpirv, objects, state, program,
+                                uniformBuffers, entryPointName,
+                                specializationConstants);
+    Interpreter::StorageBufferMap storageBuffers;
+    addStorageBuffersFromModule(program.vertexSpirv, objects, state, program,
+                                storageBuffers, entryPointName,
+                                specializationConstants);
+    TesSsboMap ssboMap;
+    for (const auto& [binding, region] : storageBuffers) {
+        TesSsboRegion r;
+        r.ptr = region.ptr;
+        r.size = region.size;
+        ssboMap[binding] = r;
+    }
+    addAtomicCounterBuffersToSsboMap(program, objects, state, ssboMap);
+
+    EmulatedVertex vertex;
+    std::string runDiagnostic;
+    if (!runVsForVertex(program.vertexSpirv.data(), program.vertexSpirv.size(),
+                        program, vao, objects, /*vboSlot=*/0, /*instanceID=*/0,
+                        names, widths, vertex, &runDiagnostic,
+                        sampledTextures, storageImages,
+                        uniformBuffers.empty() ? nullptr : &uniformBuffers,
+                        &out.pendingImageWrites,
+                        ssboMap.empty() ? nullptr : &ssboMap,
+                        &locations, /*baseInstance=*/0, stopOpcode)) {
+        if (diagnostic) *diagnostic = runDiagnostic;
+        return false;
+    }
+    for (int k = 0; k < 4; ++k) out.clip[k] = vertex.position[k];
+    std::size_t cursor = 0;
+    for (std::size_t k = 0; k < names.size(); ++k) {
+        const std::size_t width = widths[k];
+        auto lane = [&](std::size_t j) -> float {
+            return cursor + j < vertex.varyings.size()
+                ? vertex.varyings[cursor + j] : 0.0f;
+        };
+        const std::string& name = names[k];
+        if (name == "appgl_FrontColor" && width >= 4) {
+            out.hasColor = true;
+            for (int c = 0; c < 4; ++c) out.color[c] = lane(static_cast<std::size_t>(c));
+        } else if (name == "appgl_FrontSecondaryColor" && width >= 4) {
+            out.hasSecondaryColor = true;
+            for (int c = 0; c < 4; ++c) {
+                out.secondaryColor[c] = lane(static_cast<std::size_t>(c));
+            }
+        } else if (name == "appgl_TexCoord" && width >= 4) {
+            out.texCoordUnits = static_cast<std::uint32_t>(
+                std::min<std::size_t>(width / 4u, 8u));
+            for (std::uint32_t u = 0; u < out.texCoordUnits; ++u) {
+                for (int c = 0; c < 4; ++c) {
+                    out.texCoords[u][c] = lane(u * 4u + static_cast<std::size_t>(c));
+                }
+            }
+        } else if (name == "appgl_FogFragCoord" && width >= 1) {
+            out.hasFogFragCoord = true;
+            out.fogFragCoord = lane(0);
+        } else if (name == "appgl_ClipVertex" && width >= 4) {
+            out.hasClipVertex = true;
+            for (int c = 0; c < 4; ++c) {
+                out.clipVertex[c] = lane(static_cast<std::size_t>(c));
+            }
+        }
+        cursor += width;
+    }
+    out.clipDistance = vertex.clipDistance;
+    return true;
+}
+
 // Phase 3f-12: namespace-level wrapper so the tess emul draw path
 // (in TessellationEmulator.cpp) can pre-build the uniform map once
 // per draw and pass it to every runTes/TcsForVertex invocation.

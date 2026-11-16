@@ -918,3 +918,227 @@ bool GLContext::assemblyRasterPosAllowed() {
     bool assemblyDraws = false;
     return checkAssemblyProgramModes("glRasterPos", vp, fp, assemblyDraws);
 }
+
+// GL 4.6 compatibility section 14.7: "If a vertex shader is active, this
+// vertex shader is executed using the x, y, z, and w coordinates as the
+// object coordinates of the vertex": the vertex shader of the GLSL program in
+// use, the vertex program of the bound program pipeline, or the program of an
+// enabled vertex program mode (through the assembly route's program pair).
+// The stage runs once on the CPU interpreter, every other attribute at its
+// current value; its clip coordinates are clipped as a point (the view volume
+// of section 13.7, and each enabled client clip plane by gl_ClipDistance or
+// gl_ClipVertex), projected and taken through the viewport, and its colours,
+// texture coordinates of units 0 to 7 become the raster position's associated
+// data (an output the stage does not declare keeps the current value). A
+// clipped point clears the valid bit and leaves the rest unchanged. Returns
+// false when no vertex stage is active or the interpreter cannot run it (a
+// line names the stop); the caller then takes the fixed-function path.
+bool GLContext::rasterPosThroughVertexStage(float x, float y, float z, float w) {
+    GLProgramObject* program = nullptr;
+    bool assemblyPair = false;
+    const GLuint glslName = impl_->state->currentProgram();
+    const GLuint pipelineName = impl_->state->currentProgramPipeline();
+    const bool errorBefore = !impl_->errors.empty();
+    if (glslName != 0) {
+        program = impl_->objects->programs().get(glslName);
+    } else if (pipelineName != 0) {
+        if (const GLProgramPipelineObject* pipeline =
+                impl_->objects->programPipelines().get(pipelineName)) {
+            if (pipeline->vertexProgram != 0) {
+                program = impl_->objects->programs().get(pipeline->vertexProgram);
+            }
+        }
+    } else {
+        const AssemblyProgramObject* vp = nullptr;
+        const AssemblyProgramObject* fp = nullptr;
+        bool assemblyDraws = false;
+        if (!checkAssemblyProgramModes("glRasterPos", vp, fp, assemblyDraws) ||
+            !assemblyDraws || vp == nullptr) {
+            return false;
+        }
+        AssemblyDrawPair* pair = assemblyDrawPair(vp, fp);
+        if (pair == nullptr || !pair->built) {
+            return false;
+        }
+        loadAssemblyParameters(pair->program, pair->vertexParameterLocation,
+                               pair->vertexParameterCount, *vp);
+        program = impl_->objects->programs().get(pair->program);
+        assemblyPair = true;
+    }
+    if (!errorBefore) {
+        impl_->errors.clear();
+    }
+    if (program == nullptr || !program->linked || program->vertexSpirv.empty()) {
+        return false;
+    }
+    // A program whose vertex stage the link synthesized for fixed-function
+    // processing has no vertex shader of the application's: the
+    // fixed-function transformation applies.
+    if (!assemblyPair &&
+        (program->applicationStageBits() & GL_VERTEX_SHADER_BIT) == 0) {
+        return false;
+    }
+    // The matrices, the colour clamp and the clip planes the stage reads, as
+    // the emulated draws push them before their stages run.
+    {
+        std::uint8_t clipMask = 0;
+        for (unsigned int i = 0; i < impl_->clipPlanes.size(); ++i) {
+            if (impl_->state->isEnabled(GL_CLIP_PLANE0 + i)) {
+                clipMask |= static_cast<std::uint8_t>(1u << i);
+            }
+        }
+        if (pushSynthesizedMatrixUniforms(
+                *program, impl_->matrixState,
+                impl_->state->isEnabled(GL_VERTEX_PROGRAM_TWO_SIDE),
+                impl_->vertexColorClampActive(),
+                0, 0, 0, nullptr, nullptr, nullptr, 1.0f, 0.0f, 1.0f,
+                &impl_->clipPlanes, clipMask)) {
+            program->markUniformsDirty();
+        }
+    }
+    // One vertex: generic attribute 0 and the vertex input take x, y, z and
+    // w; every other attribute its current value (sections 10.2 and 14.7).
+    GLVertexArrayObject vertexArray;
+    impl_->objects->initializeVertexArray(vertexArray);
+    const std::size_t slots = std::min<std::size_t>(
+        vertexArray.attributes.size(), impl_->kMaxImmediateDoubleAttribs);
+    for (std::size_t i = 0; i < slots; ++i) {
+        GLVertexAttributeState& attr = vertexArray.attributes[i];
+        attr.enabled = false;
+        attr.immediateKind = impl_->immediateAttribKinds[i];
+        for (int c = 0; c < 4; ++c) {
+            attr.immediateDouble[c] = impl_->immediateDoubleAttribs[i][c];
+            attr.immediateInt[c] = impl_->immediateIntAttribs[i][c];
+            attr.immediateUInt[c] = impl_->immediateUIntAttribs[i][c];
+        }
+    }
+    auto setCurrent = [&](std::size_t location, const float* value) {
+        if (location >= vertexArray.attributes.size()) return;
+        GLVertexAttributeState& attr = vertexArray.attributes[location];
+        attr.enabled = false;
+        attr.immediateKind = GLVertexAttributeState::ImmediateKind::Float;
+        for (int c = 0; c < 4; ++c) {
+            attr.immediateDouble[c] = static_cast<GLdouble>(value[c]);
+        }
+    };
+    const float position[4] = {x, y, z, w};
+    setCurrent(0, position);
+    const float normal[4] = {impl_->lighting.currentNormal[0],
+                             impl_->lighting.currentNormal[1],
+                             impl_->lighting.currentNormal[2], 1.0f};
+    const float fogCoord[4] = {impl_->fixedFunctionCurrentFogCoord, 0.0f, 0.0f, 1.0f};
+    for (const auto& input : program->vertexReflection.vertexInputs) {
+        std::string_view name(input.name);
+        if (!name.empty() && name.front() == '_') {
+            name.remove_prefix(1);
+        }
+        const std::size_t location = input.sourceLocation;
+        if (name == "appgl_Vertex") {
+            setCurrent(location, position);
+        } else if (name == "appgl_Color") {
+            setCurrent(location, impl_->immediate.currentColor);
+        } else if (name == "appgl_SecondaryColor") {
+            setCurrent(location, impl_->fixedFunctionCurrentSecondaryColor);
+        } else if (name == "appgl_Normal") {
+            setCurrent(location, normal);
+        } else if (name == "appgl_FogCoord") {
+            setCurrent(location, fogCoord);
+        } else if (name.size() == 20 &&
+                   name.substr(0, 19) == "appgl_MultiTexCoord" &&
+                   name[19] >= '0' && name[19] <= '7') {
+            const std::size_t unit = static_cast<std::size_t>(name[19] - '0');
+            setCurrent(location, impl_->fixedFunctionCurrentTexcoords[unit].data());
+        }
+    }
+    const auto sampledTextures = impl_->buildSampledTextureMap(
+        program->vertexSpirv, &program->vertexReflection, *program);
+    const auto storageImages = impl_->buildStorageImageMap(
+        program->vertexSpirv, &program->vertexReflection, *program);
+    appgl::RasterPosVertex vertex;
+    std::string diagnostic;
+    std::uint32_t stopOpcode = 0;
+    if (!appgl::runVertexStageForRasterPos(
+            *program, vertexArray, *impl_->objects, *impl_->state,
+            sampledTextures.empty() ? nullptr : &sampledTextures,
+            storageImages.empty() ? nullptr : &storageImages,
+            vertex, &diagnostic, &stopOpcode)) {
+        appgl::reportInterpreterStop("raster-position", "vertex", stopOpcode,
+                                     diagnostic, "fixed-function-transform");
+        return false;
+    }
+    if (!vertex.pendingImageWrites.empty()) {
+        std::vector<GLuint> touchedTextures;
+        impl_->flushPendingImageWritesForStage(
+            vertex.pendingImageWrites, &program->vertexReflection,
+            program->vertexSpirv, *program, GL_VERTEX_SHADER, &touchedTextures);
+        impl_->markCpuInterpreterImageWrites(touchedTextures);
+    }
+    // Clipped as a point (section 13.7): the view volume
+    // -wc <= xc, yc, zc <= wc, then each enabled client clip plane.
+    const float* clip = vertex.clip;
+    bool culled = clip[3] == 0.0f ||
+                  !std::isfinite(clip[0]) || !std::isfinite(clip[1]) ||
+                  !std::isfinite(clip[2]) || !std::isfinite(clip[3]);
+    for (int k = 0; k < 3 && !culled; ++k) {
+        culled = clip[k] < -clip[3] || clip[k] > clip[3];
+    }
+    for (unsigned int i = 0; i < impl_->clipPlanes.size() && !culled; ++i) {
+        if (!impl_->state->isEnabled(GL_CLIP_PLANE0 + i)) {
+            continue;
+        }
+        if (i < vertex.clipDistance.size()) {
+            culled = vertex.clipDistance[i] < 0.0f;
+        } else if (vertex.hasClipVertex) {
+            double distance = 0.0;
+            for (int c = 0; c < 4; ++c) {
+                distance += impl_->clipPlanes[i][static_cast<std::size_t>(c)] *
+                            static_cast<double>(vertex.clipVertex[c]);
+            }
+            culled = distance < 0.0;
+        }
+    }
+    if (culled) {
+        impl_->fixedFunctionRasterPositionValid = false;
+        return true;
+    }
+    const float invW = 1.0f / clip[3];
+    const float ndcX = clip[0] * invW;
+    const float ndcY = clip[1] * invW;
+    const float ndcZ = clip[2] * invW;
+    const auto& vp = impl_->state->viewport();
+    const auto& dr = impl_->state->depthRange();
+    const float windowX = static_cast<float>(vp.x) +
+        (ndcX + 1.0f) * 0.5f * static_cast<float>(vp.width);
+    const float windowY =
+        appglClipControlWindowY(impl_->state->clipOrigin(), vp.y, vp.height, ndcY);
+    const float windowZ =
+        static_cast<float>(dr.nearValue) +
+        (ndcZ + 1.0f) * 0.5f * static_cast<float>(dr.farValue - dr.nearValue);
+    impl_->fixedFunctionRasterX = appglRasterIntegerCoordinate(windowX);
+    impl_->fixedFunctionRasterY = appglRasterIntegerCoordinate(windowY);
+    impl_->fixedFunctionRasterZ = windowZ;
+    impl_->fixedFunctionRasterPosition[0] = windowX;
+    impl_->fixedFunctionRasterPosition[1] = windowY;
+    impl_->fixedFunctionRasterPosition[2] = windowZ;
+    impl_->fixedFunctionRasterPosition[3] = clip[3];
+    std::memcpy(impl_->fixedFunctionRasterColor,
+                vertex.hasColor ? vertex.color : impl_->immediate.currentColor,
+                sizeof(impl_->fixedFunctionRasterColor));
+    std::memcpy(impl_->fixedFunctionRasterSecondaryColor,
+                vertex.hasSecondaryColor ? vertex.secondaryColor
+                                         : impl_->fixedFunctionCurrentSecondaryColor,
+                sizeof(impl_->fixedFunctionRasterSecondaryColor));
+    for (std::size_t unit = 0; unit < impl_->fixedFunctionRasterTexcoords.size(); ++unit) {
+        if (unit < vertex.texCoordUnits) {
+            for (int c = 0; c < 4; ++c) {
+                impl_->fixedFunctionRasterTexcoords[unit][static_cast<std::size_t>(c)] =
+                    vertex.texCoords[unit][c];
+            }
+        } else {
+            impl_->fixedFunctionRasterTexcoords[unit] =
+                impl_->fixedFunctionCurrentTexcoords[unit];
+        }
+    }
+    impl_->fixedFunctionRasterPositionValid = true;
+    return true;
+}

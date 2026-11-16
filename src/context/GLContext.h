@@ -1646,6 +1646,7 @@ private:
     bool beginAssemblyDrawScope(const char* command, bool& swapped, bool& outermost);
     void endAssemblyDrawScope(bool swapped, bool outermost);
     bool assemblyRasterPosAllowed();
+    bool rasterPosThroughVertexStage(float x, float y, float z, float w);
     bool checkAssemblyProgramModes(const char* command, const AssemblyProgramObject*& vp,
                                    const AssemblyProgramObject*& fp, bool& assemblyDraws);
     AssemblyDrawPair* assemblyDrawPair(const AssemblyProgramObject* vp, const AssemblyProgramObject* fp);

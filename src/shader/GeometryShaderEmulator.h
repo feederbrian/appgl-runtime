@@ -903,6 +903,42 @@ bool runTcsForVertex(
     // As runVsForVertex's.
     std::uint32_t* stopOpcode = nullptr);
 
+// The vertex stage's results for a RasterPos command (GL 4.6 compatibility
+// section 14.7): the clip coordinates, and the outputs the raster position
+// keeps (the compatibility rewrite's outputs for the built-in varyings), each
+// with whether the stage declares it.
+struct RasterPosVertex {
+    float clip[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    bool hasColor = false;
+    float color[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    bool hasSecondaryColor = false;
+    float secondaryColor[4] = {0.0f, 0.0f, 0.0f, 0.0f};
+    std::uint32_t texCoordUnits = 0;
+    float texCoords[8][4] = {};
+    bool hasFogFragCoord = false;
+    float fogFragCoord = 0.0f;
+    bool hasClipVertex = false;
+    float clipVertex[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    std::vector<float> clipDistance;
+    std::vector<PendingImageWrite> pendingImageWrites;
+};
+
+// Run the vertex stage of `program` once for a RasterPos command: the
+// attributes are the disabled arrays of `vao` (the caller sets the vertex's
+// x, y, z and w and every other attribute's current value), the uniforms
+// the program's, and the buffers, textures and images those bound for the
+// stage. Returns false, with the diagnostic and the stop's opcode, when the
+// interpreter cannot run the stage.
+bool runVertexStageForRasterPos(GLProgramObject& program,
+                                const GLVertexArrayObject& vao,
+                                GLObjectStore& objects,
+                                const GLStateTracker& state,
+                                const SampledTextureMap* sampledTextures,
+                                const SampledTextureMap* storageImages,
+                                RasterPosVertex& out,
+                                std::string* diagnostic = nullptr,
+                                std::uint32_t* stopOpcode = nullptr);
+
 // Synthesise a pass-through vertex-shader MSL source that reads
 // the expanded per-vertex payload (one buffer slot with gl_Position
 // + all user varyings packed sequentially) and writes gl_Position

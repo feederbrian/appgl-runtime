@@ -1224,6 +1224,11 @@ void GLContext::setRasterPosition(float x, float y, float z, float w) {
     if (!assemblyRasterPosAllowed()) {
         return;
     }
+    // GL 4.6 compatibility section 14.7: with a vertex shader active it runs
+    // for the raster position in place of the fixed-function transformation.
+    if (rasterPosThroughVertexStage(x, y, z, w)) {
+        return;
+    }
     const Matrix4 mvp = impl_->matrixState.modelViewProjection();
     float clip[4] = {};
     for (int row = 0; row < 4; ++row) {
