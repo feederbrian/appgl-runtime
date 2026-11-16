@@ -28894,7 +28894,17 @@ struct GLContext::Impl {
                     const auto lvl = sizeTexture->levels.find(sizeLevel);
                     if (lvl != sizeTexture->levels.end()) {
                         w = lvl->second.desc.width;
-                        h = lvl->second.desc.height;
+                        // A level of a one-dimensional or one-dimensional
+                        // array texture is one row high: the array keeps its
+                        // layer count in the level's height, and a layer
+                        // attached to a framebuffer is a one-dimensional
+                        // image (GL 4.6 core section 9.2.8). The draw
+                        // converts its viewport, scissor and window y with
+                        // this height.
+                        h = (sizeTexture->target == GL_TEXTURE_1D ||
+                             sizeTexture->target == GL_TEXTURE_1D_ARRAY)
+                            ? 1
+                            : lvl->second.desc.height;
                         hasSize = true;
                     }
                     if (!hasSize && texObj->desc.width > 0) {
@@ -29088,8 +29098,11 @@ struct GLContext::Impl {
                 const auto lvl = sizeTexture->levels.find(sizeLevel);
                 if (lvl != sizeTexture->levels.end()) {
                     const GLsizei attachmentWidth = lvl->second.desc.width;
+                    // As for a colour attachment: a level of a 1D array
+                    // texture, and a layer of one, is one row high.
                     const GLsizei attachmentHeight =
-                        sizeTexture->target == GL_TEXTURE_1D
+                        (sizeTexture->target == GL_TEXTURE_1D ||
+                         sizeTexture->target == GL_TEXTURE_1D_ARRAY)
                             ? 1
                             : lvl->second.desc.height;
                     includeFramebufferAttachmentSize(attachmentWidth,
