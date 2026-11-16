@@ -8015,6 +8015,107 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 pc += wc;
                 break;
             }
+            case spv::OpArrayLength: {
+                // w[0]=result type (32-bit unsigned), w[1]=result id,
+                // w[2]=pointer to the block structure, w[3]=member index.
+                // The length of the runtime-sized array that ends a storage
+                // block is "determined at runtime based on the size of the
+                // buffer object providing storage for the block" (GLSL 4.60
+                // section 4.1.9): the bound range (GL 4.6 sections 6.1.1 and
+                // 7.8: the whole buffer for BindBufferBase, the smaller of
+                // the size given and the buffer's size less the offset for
+                // BindBufferRange) less the member's Offset, divided by its
+                // ArrayStride and rounded down. 0 when no buffer is bound or
+                // the range ends before the member.
+                if (wc < 5) {
+                    bail("OpArrayLength: missing operands");
+                    break;
+                }
+                const std::uint32_t structPtrId = [&]() {
+                    auto aliasIt = functionPointerAliases.find(w[2]);
+                    return aliasIt != functionPointerAliases.end()
+                        ? aliasIt->second
+                        : w[2];
+                }();
+                const std::uint32_t member = w[3];
+                bool storageRoot = false;
+                std::uint32_t binding = 0;
+                std::uint32_t blockOffset = 0;
+                std::uint32_t structTypeId = 0;
+                if (module_.variables.find(structPtrId) != module_.variables.end()) {
+                    // The block variable itself: the walk with no index
+                    // gives its binding and its structure.
+                    const AccessChainResult root =
+                        resolveAccessChain(structPtrId, nullptr, 0);
+                    if (errored_) break;
+                    storageRoot = root.ok && root.isStorageBuffer;
+                    binding = root.binding;
+                    blockOffset = root.byteOffset;
+                    structTypeId = root.leafTypeId;
+                } else {
+                    // An element of an array of blocks: the chain selected
+                    // the element's buffer.
+                    auto acIt = accessChains_.find(structPtrId);
+                    if (acIt != accessChains_.end()) {
+                        storageRoot = acIt->second.isStorageBuffer;
+                        binding = acIt->second.binding;
+                        blockOffset = acIt->second.byteOffset;
+                        structTypeId = acIt->second.leafTypeId;
+                    }
+                }
+                if (!storageRoot) {
+                    bail("OpArrayLength: the structure is not a storage block");
+                    break;
+                }
+                auto sIt = module_.types.find(structTypeId);
+                if (sIt == module_.types.end() ||
+                    sIt->second.kind != TypeInfo::Kind::Struct ||
+                    member >= sIt->second.memberTypes.size()) {
+                    bail("OpArrayLength: the member is not in the structure");
+                    break;
+                }
+                std::uint32_t memberOffset = 0;
+                {
+                    auto mdIt = module_.memberDecorations.find(structTypeId);
+                    if (mdIt != module_.memberDecorations.end()) {
+                        auto pIt = mdIt->second.perMember.find(member);
+                        if (pIt != mdIt->second.perMember.end() &&
+                            pIt->second.hasOffset) {
+                            memberOffset = pIt->second.offset;
+                        }
+                    }
+                }
+                std::uint32_t arrayStride = 0;
+                {
+                    auto dIt = module_.decorations.find(
+                        sIt->second.memberTypes[member]);
+                    if (dIt != module_.decorations.end() &&
+                        dIt->second.hasArrayStride) {
+                        arrayStride = dIt->second.arrayStride;
+                    }
+                }
+                if (arrayStride == 0) {
+                    bail("OpArrayLength: the runtime array has no ArrayStride");
+                    break;
+                }
+                std::uint64_t length = 0;
+                if (storageBuffers_ != nullptr) {
+                    auto bIt = storageBuffers_->find(binding);
+                    if (bIt != storageBuffers_->end() &&
+                        bIt->second.ptr != nullptr) {
+                        const std::uint64_t start =
+                            static_cast<std::uint64_t>(blockOffset) + memberOffset;
+                        const std::uint64_t rangeSize = bIt->second.size;
+                        if (rangeSize > start) {
+                            length = (rangeSize - start) / arrayStride;
+                        }
+                    }
+                }
+                valueStore_[w[1]] = Value::makeUInt(static_cast<std::uint32_t>(
+                    std::min<std::uint64_t>(length, 0xFFFFFFFFull)));
+                pc += wc;
+                break;
+            }
             case spv::OpImageTexelPointer: {
                 // w[0]=resultType, w[1]=resultId, w[2]=image,
                 // w[3]=coordinate, w[4]=sample. Image atomics lower
