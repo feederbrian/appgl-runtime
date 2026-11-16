@@ -2559,8 +2559,23 @@ bool GLContext::texSubImage(
     // are. The Metal texture is made again below from the CPU copies of every
     // level, and a level the GPU wrote holds those texels in the Metal
     // texture alone: such levels are read back into their copies first.
-    (void)impl_->refreshTextureColorShadowsFromMetal(
-        *storageObject, storageLevel, storageLevel);
+    // A sub-image of part of this level keeps the level's other texels, so a
+    // level the GPU wrote is read back too before the sub-image is written
+    // into its copy, unless its copy is kept in the framebuffer's row order
+    // (framebufferYFlipped), into which the sub-image below is not written.
+    {
+        const bool partOfLevel =
+            xoffset != 0 || yoffset != 0 || zoffset != 0 ||
+            width != image.desc.width || height != image.desc.height ||
+            depth != image.desc.depth;
+        if (partOfLevel && !image.framebufferYFlipped &&
+            image.compressedData.empty()) {
+            (void)impl_->refreshTextureColorShadowsFromMetal(*storageObject);
+        } else {
+            (void)impl_->refreshTextureColorShadowsFromMetal(
+                *storageObject, storageLevel, storageLevel);
+        }
+    }
     // An imageStore from a draw or a dispatch may have written this texture since its CPU
     // copy was last current; the sub-image below is a read-modify-write of that copy and
     // the level is re-uploaded from it, so refresh the copy from Metal first. Framebuffer
