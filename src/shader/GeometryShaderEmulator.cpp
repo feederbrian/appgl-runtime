@@ -1907,14 +1907,26 @@ private:
     // scalars to copy (1 for scalar, 2/3/4 for vec2/3/4, struct layout
     // is deferred — the access-chain walk reaches a scalar leaf in
     // the common CE test case).
+    // componentStride, when non-zero, is the byte distance between the
+    // components of a vector leaf (a column of a row_major matrix); rowMajor
+    // keeps a whole matrix as rows one matrixStride apart.
     Value loadFromSSBO(std::uint32_t binding, std::uint32_t byteOffset,
-                       std::uint32_t leafTypeId);
+                       std::uint32_t leafTypeId,
+                       std::uint32_t componentStride = 0);
     std::vector<Value> loadMatrixColumnsFromSSBO(std::uint32_t binding,
                                                  std::uint32_t byteOffset,
                                                  std::uint32_t matrixTypeId,
-                                                 std::uint32_t matrixStride);
+                                                 std::uint32_t matrixStride,
+                                                 bool rowMajor = false);
+    void storeMatrixColumnsToSSBO(std::uint32_t binding,
+                                  std::uint32_t byteOffset,
+                                  std::uint32_t matrixTypeId,
+                                  std::uint32_t matrixStride,
+                                  bool rowMajor,
+                                  const std::vector<Value>& columns);
     void storeToSSBO(std::uint32_t binding, std::uint32_t byteOffset,
-                     const Value& v, std::uint32_t leafTypeId);
+                     const Value& v, std::uint32_t leafTypeId,
+                     std::uint32_t componentStride = 0);
     bool loadSSBOScalarRaw(const AccessChainResult& ac, std::uint32_t& raw);
     bool storeSSBOScalarRaw(const AccessChainResult& ac, std::uint32_t raw);
     bool resolveImageTexelPointer(std::uint32_t imageId,
@@ -2111,7 +2123,7 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
     std::uint32_t resolvedMatrixStride = 0;
     // The struct member the walk last entered is decorated RowMajor. Same
     // lifetime as activeMatrixStride: set per struct member, kept across
-    // array steps. Only ever set under a uniform-block root.
+    // array steps. Set under a uniform-block or a storage-block root.
     bool activeRowMajor = false;
     // Set by a column select on a row_major matrix and consumed by the
     // component select that may follow it: that component is one
@@ -2308,9 +2320,12 @@ AccessChainResult Interpreter::resolveAccessChain(std::uint32_t base,
                         if (pIt2->second.hasMatrixStride) {
                             activeMatrixStride = pIt2->second.matrixStride;
                         }
-                        // row_major is honoured for uniform blocks; storage
-                        // blocks keep the column-major walk.
-                        activeRowMajor = (rootIsUboArray || rootIsUBO) &&
+                        // row_major orders a matrix of a uniform or a
+                        // storage block by rows (GLSL 4.60 section 4.4.5:
+                        // "Elements within a matrix row will be contiguous in
+                        // memory"; GL 4.6 section 7.6.2.2, rules 7 and 8).
+                        activeRowMajor = (rootIsUboArray || rootIsUBO ||
+                                          rootIsSSBO) &&
                                          pIt2->second.isRowMajor;
                     }
                 }
@@ -2871,7 +2886,8 @@ void Interpreter::storeMatrixColumnsToVar(std::uint32_t varId,
 
 Value Interpreter::loadFromSSBO(std::uint32_t binding,
                                 std::uint32_t byteOffset,
-                                std::uint32_t leafTypeId)
+                                std::uint32_t leafTypeId,
+                                std::uint32_t componentStride)
 {
     Value v;
     if (storageBuffers_ == nullptr) {
@@ -2951,7 +2967,8 @@ Value Interpreter::loadFromSSBO(std::uint32_t binding,
     // section 7.6.2.2, rules 1 and 2). The value keeps all 64 bits: the
     // double lane for a double, the 64-bit lane for an integer.
     if (storageLeafScalarBytes(module_, leafTypeId) == 8u) {
-        const std::uint32_t readStride = 8u;
+        const std::uint32_t readStride =
+            componentStride != 0 ? componentStride : 8u;
         auto readWord64 = [&](std::uint32_t off) -> std::uint64_t {
             if (static_cast<std::size_t>(off) + 8u > size) return 0;
             std::uint64_t raw = 0;
@@ -3006,7 +3023,12 @@ Value Interpreter::loadFromSSBO(std::uint32_t binding,
                   n == 2 ? Value::Kind::Float2 :
                   n == 3 ? Value::Kind::Float3 : Value::Kind::Float4);
         for (int k = 0; k < n; ++k) {
-            std::uint32_t raw = readScalar(byteOffset + k * 4);
+            // A column of a row_major matrix has its components one
+            // MatrixStride apart; every other float leaf is contiguous.
+            const std::uint32_t laneStride =
+                componentStride != 0 ? componentStride : 4u;
+            std::uint32_t raw = readScalar(
+                byteOffset + static_cast<std::uint32_t>(k) * laneStride);
             float f = 0.0f;
             std::memcpy(&f, &raw, 4);
             v.f[k] = f;
@@ -3019,7 +3041,8 @@ std::vector<Value> Interpreter::loadMatrixColumnsFromSSBO(
     std::uint32_t binding,
     std::uint32_t byteOffset,
     std::uint32_t matrixTypeId,
-    std::uint32_t matrixStride)
+    std::uint32_t matrixStride,
+    bool rowMajor)
 {
     std::vector<Value> columns;
     auto mIt = module_.types.find(matrixTypeId);
@@ -3051,7 +3074,11 @@ std::vector<Value> Interpreter::loadMatrixColumnsFromSSBO(
             scalarIt->second.elementScalarWidth, 4u);
     }
     if (matrixStride == 0) {
-        matrixStride = static_cast<std::uint32_t>(rows) * scalarBytes;
+        // The stored vectors are the columns, or the rows (one scalar per
+        // column) of a row_major matrix.
+        matrixStride = (rowMajor ? matrix.count
+                                 : static_cast<std::uint32_t>(rows)) *
+                       scalarBytes;
     }
 
     const std::uint8_t* base = nullptr;
@@ -3088,10 +3115,22 @@ std::vector<Value> Interpreter::loadMatrixColumnsFromSSBO(
                : rows == 4 ? Value::Kind::Float4
                             : Value::Kind::Float;
         for (int row = 0; row < rows; ++row) {
-            const std::uint32_t off =
-                byteOffset + col * matrixStride +
-                static_cast<std::uint32_t>(row) * scalarBytes;
+            // row_major: rows are matrixStride apart, columns one scalar.
+            const std::uint32_t off = rowMajor
+                ? byteOffset +
+                  static_cast<std::uint32_t>(row) * matrixStride +
+                  col * scalarBytes
+                : byteOffset + col * matrixStride +
+                  static_cast<std::uint32_t>(row) * scalarBytes;
             v.f[row] = readFloatScalar(off);
+            if (scalarBytes == 8u && base != nullptr &&
+                static_cast<std::size_t>(off) + sizeof(double) <= size) {
+                // The double keeps its binary64 value in the double lane.
+                double d = 0.0;
+                std::memcpy(&d, base + off, sizeof(d));
+                v.d[row] = d;
+                v.hasDouble = true;
+            }
         }
         columns.push_back(v);
     }
@@ -3326,7 +3365,8 @@ std::vector<Value> Interpreter::loadMatrixColumnsFromUBO(
 void Interpreter::storeToSSBO(std::uint32_t binding,
                               std::uint32_t byteOffset,
                               const Value& v,
-                              std::uint32_t leafTypeId)
+                              std::uint32_t leafTypeId,
+                              std::uint32_t componentStride)
 {
     if (storageBuffers_ == nullptr) return;   // silent no-op
     auto bIt = storageBuffers_->find(binding);
@@ -3346,7 +3386,8 @@ void Interpreter::storeToSSBO(std::uint32_t binding,
     // none), a 64-bit integer from its 64-bit lane (its 32-bit lane extended
     // by the signedness of the leaf's type when it has none).
     if (storageLeafScalarBytes(module_, leafTypeId) == 8u) {
-        const std::uint32_t writeStride = 8u;
+        const std::uint32_t writeStride =
+            componentStride != 0 ? componentStride : 8u;
         const bool integerLeaf = typeIsWideInt(module_, leafTypeId);
         const bool unsignedLeaf = storageLeafIsUnsigned(module_, leafTypeId);
         for (int k = 0; k < n; ++k) {
@@ -3370,7 +3411,10 @@ void Interpreter::storeToSSBO(std::uint32_t binding,
         for (int k = 0; k < n; ++k) {
             std::uint32_t raw = 0;
             std::memcpy(&raw, &v.f[k], 4);
-            writeScalar(byteOffset + k * 4, raw);
+            const std::uint32_t laneStride =
+                componentStride != 0 ? componentStride : 4u;
+            writeScalar(byteOffset + static_cast<std::uint32_t>(k) * laneStride,
+                        raw);
         }
     } else if (v.isIntKind()) {
         for (int k = 0; k < n; ++k) {
@@ -3383,6 +3427,77 @@ void Interpreter::storeToSSBO(std::uint32_t binding,
         writeScalar(byteOffset, raw);
     } else {
         bail("storeToSSBO: unsupported value kind");
+    }
+}
+
+// A whole matrix stored into a storage block (GL 4.6 section 7.6.2.2, rules
+// 5 to 8): column c, row r lies at c * MatrixStride + r * the scalar size, or
+// for a row_major matrix at r * MatrixStride + c * the scalar size; a double
+// takes eight bytes, from the column's double lane when it has one.
+void Interpreter::storeMatrixColumnsToSSBO(std::uint32_t binding,
+                                           std::uint32_t byteOffset,
+                                           std::uint32_t matrixTypeId,
+                                           std::uint32_t matrixStride,
+                                           bool rowMajor,
+                                           const std::vector<Value>& columns)
+{
+    auto mIt = module_.types.find(matrixTypeId);
+    if (mIt == module_.types.end() ||
+        mIt->second.kind != TypeInfo::Kind::Matrix) {
+        bail("OpStore: matrix store into a storage block of a non-matrix type");
+        return;
+    }
+    const TypeInfo& matrix = mIt->second;
+    auto cIt = module_.types.find(matrix.componentType);
+    if (cIt == module_.types.end()) {
+        bail("OpStore: matrix store into a storage block without a column type");
+        return;
+    }
+    int rows = 1;
+    switch (cIt->second.kind) {
+        case TypeInfo::Kind::Vec2: rows = 2; break;
+        case TypeInfo::Kind::Vec3: rows = 3; break;
+        case TypeInfo::Kind::Vec4: rows = 4; break;
+        default: rows = 1; break;
+    }
+    std::uint32_t scalarBytes = 4;
+    auto scalarIt = module_.types.find(cIt->second.componentType);
+    if (scalarIt != module_.types.end() &&
+        scalarIt->second.elementScalarWidth == 8) {
+        scalarBytes = 8;
+    }
+    if (matrixStride == 0) {
+        matrixStride = (rowMajor ? matrix.count
+                                 : static_cast<std::uint32_t>(rows)) *
+                       scalarBytes;
+    }
+    if (storageBuffers_ == nullptr) return;   // no buffer bound: no write
+    auto bIt = storageBuffers_->find(binding);
+    if (bIt == storageBuffers_->end() || bIt->second.ptr == nullptr) return;
+    auto* base = static_cast<std::uint8_t*>(bIt->second.ptr);
+    const std::size_t size = bIt->second.size;
+    const std::uint32_t count = std::min<std::uint32_t>(
+        matrix.count, static_cast<std::uint32_t>(columns.size()));
+    for (std::uint32_t col = 0; col < count; ++col) {
+        const Value& column = columns[col];
+        for (int row = 0; row < rows && row < 4; ++row) {
+            const std::uint32_t off = rowMajor
+                ? byteOffset +
+                  static_cast<std::uint32_t>(row) * matrixStride +
+                  col * scalarBytes
+                : byteOffset + col * matrixStride +
+                  static_cast<std::uint32_t>(row) * scalarBytes;
+            if (static_cast<std::size_t>(off) + scalarBytes > size) continue;
+            if (scalarBytes == 8u) {
+                const double d = column.hasDouble
+                    ? column.d[row]
+                    : static_cast<double>(column.f[row]);
+                std::memcpy(base + off, &d, sizeof(d));
+            } else {
+                const float f = column.f[row];
+                std::memcpy(base + off, &f, sizeof(f));
+            }
+        }
     }
 }
 
@@ -6898,7 +7013,8 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
         if (acIt != accessChains_.end()) {
             const AccessChainResult& ac = acIt->second;
             if (ac.isStorageBuffer) {
-                storeToSSBO(ac.binding, ac.byteOffset, v, ac.leafTypeId);
+                storeToSSBO(ac.binding, ac.byteOffset, v, ac.leafTypeId,
+                            ac.componentStride);
             } else {
                 storeToVar(ac.rootVarId, ac.scalarOffset, v);
             }
@@ -7747,13 +7863,15 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                                     acIt->second.binding,
                                     acIt->second.byteOffset,
                                     w[0],
-                                    acIt->second.matrixStride);
+                                    acIt->second.matrixStride,
+                                    acIt->second.rowMajor);
                                 valueStore_.erase(w[1]);
                             } else {
                                 valueStore_[w[1]] = loadFromSSBO(
                                     acIt->second.binding,
                                     acIt->second.byteOffset,
-                                    acIt->second.leafTypeId);
+                                    acIt->second.leafTypeId,
+                                    acIt->second.componentStride);
                             }
                         } else if (acIt->second.isUniformBuffer) {
                             // Sprint 17 Day 4+ BONUS-2: UBO array load
@@ -7914,8 +8032,18 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                     } else {
                         auto acIt = accessChains_.find(ptrId);
                         if (acIt != accessChains_.end()) {
-                            if (acIt->second.isStorageBuffer ||
-                                acIt->second.isUniformBuffer) {
+                            if (acIt->second.isStorageBuffer) {
+                                // A whole matrix into a storage block: its
+                                // columns, or its rows when the member is
+                                // row_major, one MatrixStride apart.
+                                storeMatrixColumnsToSSBO(
+                                    acIt->second.binding,
+                                    acIt->second.byteOffset,
+                                    acIt->second.leafTypeId,
+                                    acIt->second.matrixStride,
+                                    acIt->second.rowMajor,
+                                    *storeMatrixColumns);
+                            } else if (acIt->second.isUniformBuffer) {
                                 bail("OpStore: matrix buffer store deferred");
                             } else {
                                 storeMatrixColumnsToVar(acIt->second.rootVarId,
@@ -8000,7 +8128,8 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                         if (acIt->second.isStorageBuffer) {
                             storeToSSBO(acIt->second.binding,
                                         acIt->second.byteOffset, v,
-                                        acIt->second.leafTypeId);
+                                        acIt->second.leafTypeId,
+                                        acIt->second.componentStride);
                             pc += wc;
                             break;
                         }
