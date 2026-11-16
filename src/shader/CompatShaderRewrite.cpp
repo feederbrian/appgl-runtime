@@ -591,46 +591,6 @@ static const GpuShader4ShadowWrapper kGpuShader4ShadowWrappers[] = {
         "}\n",
     },
     {
-        "shadow1DOffset",
-        "appgl_gpu_shader4_shadow1DOffset",
-        "vec4 appgl_gpu_shader4_shadow1DOffset(sampler1DShadow s, vec3 p, int offset) {\n"
-        "    return vec4(textureLod(s, p, 0.0));\n"
-        "}\n",
-        "vec4 appgl_gpu_shader4_shadow1DOffset(sampler1DShadow s, vec3 p, int offset, float bias) {\n"
-        "    return vec4(texture(s, p, bias));\n"
-        "}\n",
-    },
-    {
-        "shadow2DOffset",
-        "appgl_gpu_shader4_shadow2DOffset",
-        "vec4 appgl_gpu_shader4_shadow2DOffset(sampler2DShadow s, vec3 p, ivec2 offset) {\n"
-        "    return vec4(textureLod(s, p, 0.0));\n"
-        "}\n",
-        "vec4 appgl_gpu_shader4_shadow2DOffset(sampler2DShadow s, vec3 p, ivec2 offset, float bias) {\n"
-        "    return vec4(texture(s, p, bias));\n"
-        "}\n",
-    },
-    {
-        "shadow1DProjOffset",
-        "appgl_gpu_shader4_shadow1DProjOffset",
-        "vec4 appgl_gpu_shader4_shadow1DProjOffset(sampler1DShadow s, vec4 p, int offset) {\n"
-        "    return vec4(textureProjLod(s, p, 0.0));\n"
-        "}\n",
-        "vec4 appgl_gpu_shader4_shadow1DProjOffset(sampler1DShadow s, vec4 p, int offset, float bias) {\n"
-        "    return vec4(textureProj(s, p, bias));\n"
-        "}\n",
-    },
-    {
-        "shadow2DProjOffset",
-        "appgl_gpu_shader4_shadow2DProjOffset",
-        "vec4 appgl_gpu_shader4_shadow2DProjOffset(sampler2DShadow s, vec4 p, ivec2 offset) {\n"
-        "    return vec4(textureProjLod(s, p, 0.0));\n"
-        "}\n",
-        "vec4 appgl_gpu_shader4_shadow2DProjOffset(sampler2DShadow s, vec4 p, ivec2 offset, float bias) {\n"
-        "    return vec4(textureProj(s, p, bias));\n"
-        "}\n",
-    },
-    {
         "shadow1DArray",
         "appgl_gpu_shader4_shadow1DArray",
         "vec4 appgl_gpu_shader4_shadow1DArray(sampler1DArrayShadow s, vec3 p) {\n"
@@ -672,40 +632,6 @@ static const GpuShader4ShadowWrapper kGpuShader4ShadowWrappers[] = {
         true,
     },
     {
-        "shadow1DArrayOffset",
-        "appgl_gpu_shader4_shadow1DArrayOffset",
-        "vec4 appgl_gpu_shader4_shadow1DArrayOffset(sampler1DArrayShadow s, vec3 p, int offset) {\n"
-        "    return vec4(texture(s, p));\n"
-        "}\n",
-        "vec4 appgl_gpu_shader4_shadow1DArrayOffset(sampler1DArrayShadow s, vec3 p, int offset, float bias) {\n"
-        "    return vec4(texture(s, p, bias));\n"
-        "}\n",
-    },
-    {
-        "shadow2DArrayOffset",
-        "appgl_gpu_shader4_shadow2DArrayOffset",
-        "vec4 appgl_gpu_shader4_shadow2DArrayOffset(sampler2DArrayShadow s, vec4 p, ivec2 offset) {\n"
-        "    return vec4(texture(s, p));\n"
-        "}\n",
-        nullptr,
-    },
-    {
-        "shadow2DRectOffset",
-        "appgl_gpu_shader4_shadow2DRectOffset",
-        "vec4 appgl_gpu_shader4_shadow2DRectOffset(sampler2DRectShadow s, vec3 p, ivec2 offset) {\n"
-        "    return vec4(texture(s, p));\n"
-        "}\n",
-        nullptr,
-    },
-    {
-        "shadow2DRectProjOffset",
-        "appgl_gpu_shader4_shadow2DRectProjOffset",
-        "vec4 appgl_gpu_shader4_shadow2DRectProjOffset(sampler2DRectShadow s, vec4 p, ivec2 offset) {\n"
-        "    return vec4(textureProj(s, p));\n"
-        "}\n",
-        nullptr,
-    },
-    {
         "shadow1DLod",
         "appgl_gpu_shader4_shadow1DLod",
         "vec4 appgl_gpu_shader4_shadow1DLod(sampler1DShadow s, vec3 p, float lod) {\n"
@@ -738,49 +664,9 @@ static const GpuShader4ShadowWrapper kGpuShader4ShadowWrappers[] = {
         nullptr,
     },
     {
-        "shadow1DLodOffset",
-        "appgl_gpu_shader4_shadow1DLodOffset",
-        "vec4 appgl_gpu_shader4_shadow1DLodOffset(sampler1DShadow s, vec3 p, float lod, int offset) {\n"
-        "    return vec4(textureLod(s, p, lod));\n"
-        "}\n",
-        nullptr,
-    },
-    {
-        "shadow2DLodOffset",
-        "appgl_gpu_shader4_shadow2DLodOffset",
-        "vec4 appgl_gpu_shader4_shadow2DLodOffset(sampler2DShadow s, vec3 p, float lod, ivec2 offset) {\n"
-        "    return vec4(textureLod(s, p, lod));\n"
-        "}\n",
-        nullptr,
-    },
-    {
-        "shadow1DProjLodOffset",
-        "appgl_gpu_shader4_shadow1DProjLodOffset",
-        "vec4 appgl_gpu_shader4_shadow1DProjLodOffset(sampler1DShadow s, vec4 p, float lod, int offset) {\n"
-        "    return vec4(textureProjLod(s, p, lod));\n"
-        "}\n",
-        nullptr,
-    },
-    {
-        "shadow2DProjLodOffset",
-        "appgl_gpu_shader4_shadow2DProjLodOffset",
-        "vec4 appgl_gpu_shader4_shadow2DProjLodOffset(sampler2DShadow s, vec4 p, float lod, ivec2 offset) {\n"
-        "    return vec4(textureProjLod(s, p, lod));\n"
-        "}\n",
-        nullptr,
-    },
-    {
         "shadow1DArrayLod",
         "appgl_gpu_shader4_shadow1DArrayLod",
         "vec4 appgl_gpu_shader4_shadow1DArrayLod(sampler1DArrayShadow s, vec3 p, float lod) {\n"
-        "    return vec4(textureLod(s, p, lod));\n"
-        "}\n",
-        nullptr,
-    },
-    {
-        "shadow1DArrayLodOffset",
-        "appgl_gpu_shader4_shadow1DArrayLodOffset",
-        "vec4 appgl_gpu_shader4_shadow1DArrayLodOffset(sampler1DArrayShadow s, vec3 p, float lod, int offset) {\n"
         "    return vec4(textureLod(s, p, lod));\n"
         "}\n",
         nullptr,
@@ -826,38 +712,6 @@ static const GpuShader4ShadowWrapper kGpuShader4ShadowWrappers[] = {
         nullptr,
     },
     {
-        "shadow1DGradOffset",
-        "appgl_gpu_shader4_shadow1DGradOffset",
-        "vec4 appgl_gpu_shader4_shadow1DGradOffset(sampler1DShadow s, vec3 p, float dPdx, float dPdy, int offset) {\n"
-        "    return vec4(textureGrad(s, p, dPdx, dPdy));\n"
-        "}\n",
-        nullptr,
-    },
-    {
-        "shadow1DProjGradOffset",
-        "appgl_gpu_shader4_shadow1DProjGradOffset",
-        "vec4 appgl_gpu_shader4_shadow1DProjGradOffset(sampler1DShadow s, vec4 p, float dPdx, float dPdy, int offset) {\n"
-        "    return vec4(textureProjGrad(s, p, dPdx, dPdy));\n"
-        "}\n",
-        nullptr,
-    },
-    {
-        "shadow2DGradOffset",
-        "appgl_gpu_shader4_shadow2DGradOffset",
-        "vec4 appgl_gpu_shader4_shadow2DGradOffset(sampler2DShadow s, vec3 p, vec2 dPdx, vec2 dPdy, ivec2 offset) {\n"
-        "    return vec4(textureGrad(s, p, dPdx, dPdy));\n"
-        "}\n",
-        nullptr,
-    },
-    {
-        "shadow2DProjGradOffset",
-        "appgl_gpu_shader4_shadow2DProjGradOffset",
-        "vec4 appgl_gpu_shader4_shadow2DProjGradOffset(sampler2DShadow s, vec4 p, vec2 dPdx, vec2 dPdy, ivec2 offset) {\n"
-        "    return vec4(textureProjGrad(s, p, dPdx, dPdy));\n"
-        "}\n",
-        nullptr,
-    },
-    {
         "shadow1DArrayGrad",
         "appgl_gpu_shader4_shadow1DArrayGrad",
         "vec4 appgl_gpu_shader4_shadow1DArrayGrad(sampler1DArrayShadow s, vec3 p, float dPdx, float dPdy) {\n"
@@ -889,39 +743,301 @@ static const GpuShader4ShadowWrapper kGpuShader4ShadowWrappers[] = {
         "}\n",
         nullptr,
     },
-    {
-        "shadow1DArrayGradOffset",
-        "appgl_gpu_shader4_shadow1DArrayGradOffset",
-        "vec4 appgl_gpu_shader4_shadow1DArrayGradOffset(sampler1DArrayShadow s, vec3 p, float dPdx, float dPdy, int offset) {\n"
-        "    return vec4(textureGrad(s, p, dPdx, dPdy));\n"
-        "}\n",
-        nullptr,
-    },
-    {
-        "shadow2DArrayGradOffset",
-        "appgl_gpu_shader4_shadow2DArrayGradOffset",
-        "vec4 appgl_gpu_shader4_shadow2DArrayGradOffset(sampler2DArrayShadow s, vec4 p, vec2 dPdx, vec2 dPdy, ivec2 offset) {\n"
-        "    return vec4(textureGrad(s, p, dPdx, dPdy));\n"
-        "}\n",
-        nullptr,
-    },
-    {
-        "shadow2DRectGradOffset",
-        "appgl_gpu_shader4_shadow2DRectGradOffset",
-        "vec4 appgl_gpu_shader4_shadow2DRectGradOffset(sampler2DRectShadow s, vec3 p, vec2 dPdx, vec2 dPdy, ivec2 offset) {\n"
-        "    return vec4(textureGrad(s, p, dPdx, dPdy));\n"
-        "}\n",
-        nullptr,
-    },
-    {
-        "shadow2DRectProjGradOffset",
-        "appgl_gpu_shader4_shadow2DRectProjGradOffset",
-        "vec4 appgl_gpu_shader4_shadow2DRectProjGradOffset(sampler2DRectShadow s, vec4 p, vec2 dPdx, vec2 dPdy, ivec2 offset) {\n"
-        "    return vec4(textureProjGrad(s, p, dPdx, dPdy));\n"
-        "}\n",
-        nullptr,
-    },
 };
+
+// GL_EXT_gpu_shader4's depth-comparison lookups with a texel offset. Their
+// offset "must be a constant expression" (EXT_gpu_shader4, the offset
+// versions of the texture lookup functions; GLSL 1.30 section 8.7 for the
+// core lookups), and the parameter of a helper function is not one, so they
+// are not wrapped in helpers: each use becomes a function-like macro that
+// calls the core lookup with the use's own arguments, where the offset is
+// still the shader's constant expression. The core lookups take the same
+// arguments in the same order. The macro widens the comparison to the vec4
+// the extension's functions return, as the initial DEPTH_TEXTURE_MODE,
+// LUMINANCE, gives it: (r, r, r, 1). Without a level of detail or gradients
+// the core lookup computes the level in a fragment stage and uses the base
+// level in the others (GLSL 4.60 section 8.9), as the extension's functions
+// do.
+struct GpuShader4OffsetShadowForm {
+    const char* legacyName;
+    const char* coreName;
+};
+
+static const GpuShader4OffsetShadowForm kGpuShader4OffsetShadowForms[] = {
+    {"shadow1DOffset", "textureOffset"},
+    {"shadow2DOffset", "textureOffset"},
+    {"shadow1DArrayOffset", "textureOffset"},
+    {"shadow2DArrayOffset", "textureOffset"},
+    {"shadow2DRectOffset", "textureOffset"},
+    {"shadow1DProjOffset", "textureProjOffset"},
+    {"shadow2DProjOffset", "textureProjOffset"},
+    {"shadow2DRectProjOffset", "textureProjOffset"},
+    {"shadow1DLodOffset", "textureLodOffset"},
+    {"shadow2DLodOffset", "textureLodOffset"},
+    {"shadow1DArrayLodOffset", "textureLodOffset"},
+    {"shadow1DProjLodOffset", "textureProjLodOffset"},
+    {"shadow2DProjLodOffset", "textureProjLodOffset"},
+    {"shadow1DGradOffset", "textureGradOffset"},
+    {"shadow2DGradOffset", "textureGradOffset"},
+    {"shadow1DArrayGradOffset", "textureGradOffset"},
+    {"shadow2DArrayGradOffset", "textureGradOffset"},
+    {"shadow2DRectGradOffset", "textureGradOffset"},
+    {"shadow1DProjGradOffset", "textureProjGradOffset"},
+    {"shadow2DProjGradOffset", "textureProjGradOffset"},
+    {"shadow2DRectProjGradOffset", "textureProjGradOffset"},
+};
+
+// The preprocessor directives of `masked` (comments and strings blanked), as
+// [start, end) spans that include their continued lines.
+std::vector<std::pair<std::size_t, std::size_t>> preprocessorDirectiveSpans(
+    const std::string& masked) {
+    std::vector<std::pair<std::size_t, std::size_t>> spans;
+    std::size_t pos = 0;
+    while (pos < masked.size()) {
+        std::size_t i = pos;
+        while (i < masked.size() &&
+               (masked[i] == ' ' || masked[i] == '\t' || masked[i] == '\r')) {
+            ++i;
+        }
+        if (i < masked.size() && masked[i] == '#') {
+            const std::size_t end = skipPreprocessorDirective(masked, pos);
+            spans.emplace_back(pos, end);
+            pos = end;
+            continue;
+        }
+        const std::size_t eol = masked.find('\n', pos);
+        if (eol == std::string::npos) {
+            break;
+        }
+        pos = eol + 1;
+    }
+    return spans;
+}
+
+// The number of arguments the preprocessor sees in the parenthesised list
+// that opens at `open`: commas at the list's own depth separate them, and
+// only parentheses group (GLSL takes C++'s macro rules). It counts what the
+// text holds before any expansion, so one argument may carry several (a
+// macro whose body begins with a comma). 0 when the list is empty, does not
+// close before `limit`, or holds a preprocessor directive.
+std::size_t preprocessorArgumentCount(
+    const std::string& masked,
+    const std::vector<std::pair<std::size_t, std::size_t>>& directives,
+    std::size_t open,
+    std::size_t limit) {
+    int depth = 0;
+    std::size_t commas = 0;
+    bool content = false;
+    for (std::size_t i = open; i < limit; ++i) {
+        const char c = masked[i];
+        if (c == '(') {
+            if (depth > 0) {
+                content = true;
+            }
+            ++depth;
+        } else if (c == ')') {
+            if (--depth == 0) {
+                for (const auto& span : directives) {
+                    if (span.first > open && span.first < i) {
+                        return 0;
+                    }
+                }
+                return content ? commas + 1 : 0;
+            }
+            content = true;
+        } else if (c == ',' && depth == 1) {
+            ++commas;
+        } else if (!std::isspace(static_cast<unsigned char>(c)) && c != '\\') {
+            content = true;
+        }
+    }
+    return 0;
+}
+
+// Renames each use of `legacyName` to appgl_gpu_shader4_<legacyName>_<n>, n
+// being the count of arguments the preprocessor sees there, and returns the
+// counts used. A use is a call, in code or inside a #define body that holds
+// the whole argument list, or the whole body of an object-like macro whose
+// every use is such a call with one count (`#define textureInst
+// shadow2DOffset`, then `textureInst(tex, coord PARAMS)`). Any other use is
+// left as it is, for the front end to refuse as before; so is every use when
+// the source defines a macro of the function's name.
+std::vector<std::size_t> renameGpuShader4OffsetShadowUses(
+    std::string& src,
+    std::string_view legacyName) {
+    const std::string masked = maskCommentsAndStrings(src);
+    const auto directives = preprocessorDirectiveSpans(masked);
+    struct DefineParts {
+        bool isDefine = false;
+        std::size_t nameStart = 0;
+        std::size_t nameEnd = 0;
+        bool functionLike = false;
+        std::size_t bodyStart = 0;
+    };
+    const auto defineParts = [&](const std::pair<std::size_t, std::size_t>& span) {
+        DefineParts parts;
+        std::size_t i = masked.find('#', span.first) + 1;
+        while (i < span.second && (masked[i] == ' ' || masked[i] == '\t')) {
+            ++i;
+        }
+        if (masked.compare(i, 6, "define") != 0 || i + 6 >= span.second ||
+            (masked[i + 6] != ' ' && masked[i + 6] != '\t')) {
+            return parts;
+        }
+        i += 6;
+        while (i < span.second && (masked[i] == ' ' || masked[i] == '\t')) {
+            ++i;
+        }
+        parts.nameStart = i;
+        while (i < span.second && isIdentChar(masked[i])) {
+            ++i;
+        }
+        parts.nameEnd = i;
+        if (parts.nameEnd == parts.nameStart) {
+            return parts;
+        }
+        parts.isDefine = true;
+        if (i < span.second && masked[i] == '(') {
+            parts.functionLike = true;
+            const std::size_t close = masked.find(')', i);
+            i = (close == std::string::npos || close >= span.second)
+                ? span.second : close + 1;
+        }
+        parts.bodyStart = i;
+        return parts;
+    };
+    const auto directiveAt = [&](std::size_t pos) -> int {
+        for (std::size_t d = 0; d < directives.size(); ++d) {
+            if (pos >= directives[d].first && pos < directives[d].second) {
+                return static_cast<int>(d);
+            }
+        }
+        return -1;
+    };
+    const auto nextNonBlank = [&](std::size_t pos, std::size_t limit) {
+        while (pos < limit &&
+               (std::isspace(static_cast<unsigned char>(masked[pos])) ||
+                masked[pos] == '\\')) {
+            ++pos;
+        }
+        return pos;
+    };
+    const auto identifierAt = [&](std::size_t pos, std::string_view name) {
+        return masked.compare(pos, name.size(), name) == 0 &&
+               (pos == 0 || !isIdentChar(masked[pos - 1])) &&
+               (pos + name.size() >= masked.size() ||
+                !isIdentChar(masked[pos + name.size()]));
+    };
+    // The count at a use of `name` that is a call, 0 when it is not one.
+    const auto callCountAt = [&](std::size_t pos, std::string_view name) {
+        const int d = directiveAt(pos);
+        const std::size_t limit =
+            d >= 0 ? directives[static_cast<std::size_t>(d)].second : masked.size();
+        const std::size_t open = nextNonBlank(pos + name.size(), limit);
+        if (open >= limit || masked[open] != '(') {
+            return std::size_t{0};
+        }
+        return preprocessorArgumentCount(masked, directives, open, limit);
+    };
+    for (const auto& span : directives) {
+        const DefineParts parts = defineParts(span);
+        if (parts.isDefine &&
+            masked.compare(parts.nameStart, parts.nameEnd - parts.nameStart,
+                           legacyName) == 0 &&
+            parts.nameEnd - parts.nameStart == legacyName.size()) {
+            return {};
+        }
+    }
+    // The single count of every use of the object-like macro `alias`, or 0.
+    const auto aliasCount = [&](std::string_view alias, std::size_t definedAt) {
+        std::size_t count = 0;
+        std::size_t uses = 0;
+        for (std::size_t pos = masked.find(alias); pos != std::string::npos;
+             pos = masked.find(alias, pos + 1)) {
+            if (!identifierAt(pos, alias) || pos == definedAt) {
+                continue;
+            }
+            const int d = directiveAt(pos);
+            if (d >= 0) {
+                const DefineParts parts =
+                    defineParts(directives[static_cast<std::size_t>(d)]);
+                if (!parts.isDefine || pos < parts.bodyStart) {
+                    return std::size_t{0};
+                }
+            }
+            const std::size_t n = callCountAt(pos, alias);
+            if (n == 0 || (count != 0 && n != count)) {
+                return std::size_t{0};
+            }
+            count = n;
+            ++uses;
+        }
+        return uses == 0 ? std::size_t{0} : count;
+    };
+    std::vector<std::pair<std::size_t, std::size_t>> renames;
+    for (std::size_t pos = masked.find(legacyName); pos != std::string::npos;
+         pos = masked.find(legacyName, pos + 1)) {
+        if (!identifierAt(pos, legacyName)) {
+            continue;
+        }
+        const int d = directiveAt(pos);
+        std::size_t n = 0;
+        if (d < 0) {
+            n = callCountAt(pos, legacyName);
+        } else {
+            const auto& span = directives[static_cast<std::size_t>(d)];
+            const DefineParts parts = defineParts(span);
+            if (!parts.isDefine || pos < parts.bodyStart) {
+                continue;
+            }
+            n = callCountAt(pos, legacyName);
+            if (n == 0 && !parts.functionLike) {
+                const std::size_t first = nextNonBlank(parts.bodyStart, span.second);
+                const std::size_t rest =
+                    nextNonBlank(pos + legacyName.size(), span.second);
+                // The body is the function's name alone.
+                if (first == pos && rest == span.second) {
+                    n = aliasCount(std::string_view(masked).substr(
+                                       parts.nameStart,
+                                       parts.nameEnd - parts.nameStart),
+                                   parts.nameStart);
+                }
+            }
+        }
+        if (n != 0) {
+            renames.emplace_back(pos, n);
+        }
+    }
+    std::vector<std::size_t> counts;
+    for (auto it = renames.rbegin(); it != renames.rend(); ++it) {
+        src.replace(it->first, legacyName.size(),
+                    "appgl_gpu_shader4_" + std::string(legacyName) + "_" +
+                        std::to_string(it->second));
+        std::size_t at = 0;
+        while (at < counts.size() && counts[at] < it->second) {
+            ++at;
+        }
+        if (at == counts.size() || counts[at] != it->second) {
+            counts.insert(counts.begin() +
+                              static_cast<std::vector<std::size_t>::difference_type>(at),
+                          it->second);
+        }
+    }
+    return counts;
+}
+
+// The macro a use renamed above calls: the core lookup with the use's
+// arguments, its comparison widened to a vec4.
+std::string gpuShader4OffsetShadowMacro(const GpuShader4OffsetShadowForm& form,
+                                        std::size_t count) {
+    std::string parameters;
+    for (std::size_t i = 1; i <= count; ++i) {
+        parameters += (i > 1 ? ", a" : "a") + std::to_string(i);
+    }
+    return "#define appgl_gpu_shader4_" + std::string(form.legacyName) + "_" +
+           std::to_string(count) + "(" + parameters + ") vec4(vec3(" +
+           form.coreName + "(" + parameters + ")), 1.0)\n";
+}
 
 struct GpuShader4TextureAlias {
     const char* legacyName;
@@ -5525,6 +5641,8 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
     // ---- 2. Version line — compat/pre-140 → core 330 rewrite -------------
     std::size_t versionStart = std::string::npos;
     std::size_t versionEol = findVersionLineEnd(result.source, &versionStart);
+    // Set when the rewrite gives a source without #version the line.
+    bool versionLineInserted = false;
     if (versionEol != std::string::npos) {
         const std::string_view versionLine(
             result.source.data() + versionStart, versionEol - versionStart);
@@ -5630,6 +5748,17 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             versionNumber > 0 && versionNumber < 450 &&
             !containsIdentifier(versionLine, "es") &&
             hasExtensionDirective(result.source, "GL_AMD_gpu_shader_half_float");
+        // GL_EXT_gpu_shader4's shadow2DArrayOffset becomes the core
+        // textureOffset on a sampler2DArrayShadow (kGpuShader4OffsetShadowForms
+        // above), a GLSL 4.30 lookup the front end refuses below 4.30. Raise a
+        // source that enables the extension and names the function, in code or
+        // in a #define body, to 4.30. ES and compute sources are left alone.
+        const bool needsGpuShader4ShadowArrayOffsetFloor =
+            hasGpuShader4Directive && versionNumber > 0 &&
+            versionNumber < 430 && stage != GL_COMPUTE_SHADER &&
+            !containsIdentifier(versionLine, "es") &&
+            containsIdentifier(maskCommentsAndStrings(result.source),
+                               "shadow2DArrayOffset");
         const bool needsFloorUpgrade =
             versionNumber > 0 &&
             ((versionNumber < 140 && !isCompat) ||
@@ -5637,7 +5766,8 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
              (hasGpuShader4Directive && versionNumber < 150) ||
              (needsExplicitLocationPreamble && versionNumber < 330) ||
              needsLineContinuationFloor || needsComputeFloor ||
-             needsAtomicCounterFloor || needsHalfFloatFloor);
+             needsAtomicCounterFloor || needsHalfFloatFloor ||
+             needsGpuShader4ShadowArrayOffsetFloor);
         if (needsFloorUpgrade) {
             legacy.upgradedVersion = true;
             // Glslang exposes preprocessor line continuations to its Vulkan
@@ -5648,10 +5778,12 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             const std::string_view replacement =
                 needsHalfFloatFloor
                     ? "#version 450 core"
-                    : (needsLineContinuationFloor || needsComputeFloor ||
-                       needsAtomicCounterFloor)
-                          ? "#version 420 core"
-                          : "#version 330 core";
+                    : needsGpuShader4ShadowArrayOffsetFloor
+                          ? "#version 430 core"
+                          : (needsLineContinuationFloor || needsComputeFloor ||
+                             needsAtomicCounterFloor)
+                                ? "#version 420 core"
+                                : "#version 330 core";
             const std::size_t lineLen = versionEol - versionStart;
             result.source.replace(versionStart, lineLen, replacement);
             versionEol = versionStart + replacement.size();
@@ -5687,6 +5819,20 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                 versionEol = versionStart + replacement.size();
             }
         }
+    } else if (hasGpuShader4Directive && stage != GL_COMPUTE_SHADER &&
+               containsIdentifier(maskCommentsAndStrings(result.source),
+                                  "shadow2DArrayOffset")) {
+        // A source without #version is compiled at the version its caller
+        // hands the front end, 3.30. One that enables GL_EXT_gpu_shader4
+        // and names shadow2DArrayOffset needs 4.30, as above, so it is
+        // given the line; section 6 keeps the source's own line numbers.
+        static constexpr std::string_view kVersion430Line =
+            "#version 430 core\n";
+        result.source.insert(0, kVersion430Line);
+        legacy.upgradedVersion = true;
+        versionLineInserted = true;
+        versionStart = 0;
+        versionEol = kVersion430Line.size() - 1;
     }
     if (legacy.attrColor || legacy.attrSecondaryColor ||
         legacy.usesFrontColor || legacy.usesBackColor ||
@@ -6070,9 +6216,16 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                                   wrapper.helperName);
                 replaced = true;
             } else {
-                replaced = replaceCodeFunctionIdentifier(result.source,
-                                                         wrapper.legacyName,
-                                                         wrapper.helperName);
+                // A source may name the function only in a #define body
+                // (`#define textureInst shadow1DArray`, then
+                // `textureInst(...)`), which the code-only replacer skips:
+                // the body is renamed too, as the GL_ARB_shader_texture_lod
+                // tables below are.
+                const bool inCode = replaceCodeFunctionIdentifier(
+                    result.source, wrapper.legacyName, wrapper.helperName);
+                const bool inMacro = replaceDefineBodyIdentifier(
+                    result.source, wrapper.legacyName, wrapper.helperName);
+                replaced = inCode || inMacro;
             }
             if (replaced) {
                 gpuShader4ShadowPreamble.append(wrapper.commonSource);
@@ -6080,6 +6233,19 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
                     gpuShader4ShadowPreamble.append(wrapper.fragmentSource);
                 }
                 didGpuShader4ShadowFixup = true;
+            }
+        }
+        if (hasGpuShader4Directive) {
+            for (const auto& form : kGpuShader4OffsetShadowForms) {
+                if (!containsIdentifier(result.source, form.legacyName)) {
+                    continue;
+                }
+                for (const std::size_t count : renameGpuShader4OffsetShadowUses(
+                         result.source, form.legacyName)) {
+                    gpuShader4ShadowPreamble.append(
+                        gpuShader4OffsetShadowMacro(form, count));
+                    didGpuShader4ShadowFixup = true;
+                }
             }
         }
     }
@@ -7342,6 +7508,10 @@ CompatShaderRewriteResult rewriteCompatShader(std::string_view source,
             if (result.source[i] == '\n') {
                 ++originalLine;
             }
+        }
+        // The version line section 2 inserted is not the source's own.
+        if (versionLineInserted && originalLine > 1) {
+            --originalLine;
         }
         std::string injected;
         char lineDirective[32];
