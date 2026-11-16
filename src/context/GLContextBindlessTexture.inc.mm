@@ -1000,8 +1000,13 @@ void GLContext::Impl::resolveBindlessTables(GLProgramObject& program, Translated
     std::unordered_set<GLuint> readNames;
     prepareBindlessAtomicTwins(uses);
     // A texture an entry names, made ready to be read as the bound path makes
-    // a sampled texture ready; null when it has no Metal texture.
-    auto readyTexture = [&](GLuint name) -> id<MTLTexture> {
+    // a sampled texture ready; null when it has no Metal texture. A lookup
+    // through a handle or a unit reference reads the texture as a lookup
+    // through a bound unit does (section 3.9.X): the texture's swizzle, its
+    // base and maximum levels, its depth-stencil mode and its base format
+    // take effect through the same sampling texture. A shadow form names the
+    // texture itself, as before.
+    auto readyTexture = [&](GLuint name, bool shadowForm) -> id<MTLTexture> {
         GLTextureObject* texture = name != 0 ? objects->textures().get(name) : nullptr;
         if (texture == nullptr) {
             return nil;
@@ -1022,7 +1027,8 @@ void GLContext::Impl::resolveBindlessTables(GLProgramObject& program, Translated
             }
             info.sampledTextureNames.push_back(name);
         }
-        return (__bridge id<MTLTexture>)texture->metalTexture;
+        void* sampling = shadowForm ? texture->metalTexture : resolveSwizzledTexture(*texture);
+        return (__bridge id<MTLTexture>)(sampling != nullptr ? sampling : texture->metalTexture);
     };
     auto setEntry = [](BindlessDescriptorTable& table, std::uint32_t entry,
                        std::uint64_t textureId, std::uint64_t samplerId) {
@@ -1083,7 +1089,7 @@ void GLContext::Impl::resolveBindlessTables(GLProgramObject& program, Translated
                 return;
             }
             visited.insert(entry);
-            id<MTLTexture> texture = readyTexture(h.texture);
+            id<MTLTexture> texture = readyTexture(h.texture, f.shadow);
             const GLTextureObject* object = objects->textures().get(h.texture);
             const GLenum target = object != nullptr
                 ? (object->desc.target != 0 ? object->desc.target : object->target) : 0;
@@ -1149,7 +1155,7 @@ void GLContext::Impl::resolveBindlessTables(GLProgramObject& program, Translated
                 const GLuint unit = static_cast<GLuint>(v);
                 unitsNow.insert(unit);
                 const GLuint name = state->boundTextureOnUnit(unit, unitTarget);
-                id<MTLTexture> texture = readyTexture(name);
+                id<MTLTexture> texture = readyTexture(name, f.shadow);
                 GLTextureObject* object = name != 0 ? objects->textures().get(name) : nullptr;
                 void* sampler = nullptr;
                 if (object != nullptr) {
