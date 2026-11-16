@@ -4024,12 +4024,19 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
     // then quantise to the caller's requested type per Table 18.2.
     if (format == GL_DEPTH_COMPONENT) {
         const MTLPixelFormat pf = metalTex.pixelFormat;
+        // A depth read of a packed depth-stencil level takes its depth plane
+        // alone: Metal copies one plane of a combined depth-stencil format to
+        // a buffer, through the blit option that names it, and the depth
+        // plane of Depth32Float_Stencil8 holds one 32-bit float a texel
+        // (the GL_DEPTH_STENCIL read below takes it the same way).
+        const bool depthPlaneOfDepthStencil =
+            pf == MTLPixelFormatDepth32Float_Stencil8;
         NSUInteger srcBpp = 0;
         switch (pf) {
             case MTLPixelFormatDepth16Unorm:                srcBpp = 2; break;
             case MTLPixelFormatDepth32Float:                srcBpp = 4; break;
             case MTLPixelFormatDepth24Unorm_Stencil8:       srcBpp = 4; break;
-            case MTLPixelFormatDepth32Float_Stencil8:       srcBpp = 8; break;
+            case MTLPixelFormatDepth32Float_Stencil8:       srcBpp = 4; break;
             default: break;
         }
         if (srcBpp > 0) {
@@ -4037,7 +4044,8 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
             const NSUInteger bytesPerImage = bytesPerRow * texHeight;
             const NSUInteger numSlices = imageSliceCount;
             std::vector<std::uint8_t> raw(bytesPerImage * numSlices);
-            if (metalTex.storageMode != MTLStorageModePrivate) {
+            if (metalTex.storageMode != MTLStorageModePrivate &&
+                !depthPlaneOfDepthStencil) {
                 MTLRegion region = MTLRegionMake2D(0, 0, texWidth, texHeight);
                 const bool sliceAddressedTexture =
                     metalTex.textureType == MTLTextureType1DArray ||
@@ -4087,7 +4095,10 @@ bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
                                  toBuffer:staging
                         destinationOffset:slice * bytesPerImage
                    destinationBytesPerRow:bytesPerRow
-                 destinationBytesPerImage:bytesPerImage];
+                 destinationBytesPerImage:bytesPerImage
+                                  options:(depthPlaneOfDepthStencil
+                                               ? MTLBlitOptionDepthFromDepthStencil
+                                               : MTLBlitOptionNone)];
                 }
                 [blit endEncoding];
                 lease.commitAndWait(AppGLCommandReason::FlushForReadback);
