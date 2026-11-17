@@ -6145,6 +6145,19 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
         const int idx = std::min(lane, v.componentCount() - 1);
         return v.hasDouble ? v.d[idx] : static_cast<double>(v.f[idx]);
     };
+    // An instruction whose result is a double takes its operands at double
+    // precision and keeps the double lane of its result; the float lane
+    // holds that result rounded to float, as for every double value. The
+    // float-lane helpers above serve float results only.
+    auto doubleMap = [&](double (*fn)(double)) {
+        Value r = a;
+        r.hasDouble = true;
+        for (int k = 0; k < a.componentCount(); ++k) {
+            r.d[k] = fn(realLane(a, k));
+            r.f[k] = static_cast<float>(r.d[k]);
+        }
+        return r;
+    };
     auto intLane = [](const Value& v, int lane) {
         const int idx = std::min(lane, v.componentCount() - 1);
         return v.isIntKind() ? v.i[idx] : static_cast<std::int32_t>(v.f[idx]);
@@ -6264,8 +6277,12 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
         case ::GLSLstd450Log2:    return scalarMap([](float x) { return std::log2(x); });
         case ::GLSLstd450Sqrt:    return scalarMap([](float x) { return std::sqrt(x); });
         case ::GLSLstd450InverseSqrt: return scalarMap([](float x) { return 1.0f / std::sqrt(x); });
-        case ::GLSLstd450FAbs:    return scalarMap([](float x) { return std::fabs(x); });
-        case ::GLSLstd450FSign:   return scalarMap([](float x) { return static_cast<float>((x > 0) - (x < 0)); });
+        case ::GLSLstd450FAbs:
+            if (resultIsDouble) return doubleMap([](double x) { return std::fabs(x); });
+            return scalarMap([](float x) { return std::fabs(x); });
+        case ::GLSLstd450FSign:
+            if (resultIsDouble) return doubleMap([](double x) { return static_cast<double>((x > 0) - (x < 0)); });
+            return scalarMap([](float x) { return static_cast<float>((x > 0) - (x < 0)); });
         // Signed-integer abs()/sign(). OpExtInst is blanket-allowed by the
         // link-time gate without inspecting the GLSL.std.450 operand, so these
         // passed the gate and then bailed per-draw at the default below.
@@ -6293,9 +6310,15 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
             }
             return r;
         }
-        case ::GLSLstd450Floor:   return scalarMap([](float x) { return std::floor(x); });
-        case ::GLSLstd450Ceil:    return scalarMap([](float x) { return std::ceil(x); });
-        case ::GLSLstd450Fract:   return scalarMap([](float x) { return x - std::floor(x); });
+        case ::GLSLstd450Floor:
+            if (resultIsDouble) return doubleMap([](double x) { return std::floor(x); });
+            return scalarMap([](float x) { return std::floor(x); });
+        case ::GLSLstd450Ceil:
+            if (resultIsDouble) return doubleMap([](double x) { return std::ceil(x); });
+            return scalarMap([](float x) { return std::ceil(x); });
+        case ::GLSLstd450Fract:
+            if (resultIsDouble) return doubleMap([](double x) { return x - std::floor(x); });
+            return scalarMap([](float x) { return x - std::floor(x); });
         case ::GLSLstd450Trunc: {
             if (!resultIsDouble) return scalarMap([](float x) { return std::trunc(x); });
             Value r = a;
@@ -6306,8 +6329,17 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
             }
             return r;
         }
-        case ::GLSLstd450Round:   return scalarMap([](float x) { return std::round(x); });
-        case ::GLSLstd450RoundEven: return scalarMap([](float x) {
+        case ::GLSLstd450Round:
+            if (resultIsDouble) return doubleMap([](double x) { return std::round(x); });
+            return scalarMap([](float x) { return std::round(x); });
+        case ::GLSLstd450RoundEven:
+            if (resultIsDouble) return doubleMap([](double x) {
+                // A fraction of exactly one half goes to the even neighbour.
+                double r = std::round(x);
+                if (std::fabs(x - std::trunc(x)) == 0.5) r = 2.0 * std::round(x * 0.5);
+                return r;
+            });
+            return scalarMap([](float x) {
             // Banker's rounding — round-half-to-even. Matches GLSL spec 8.3.
             float r = std::round(x);
             if (std::fabs(x - std::trunc(x)) == 0.5f) {
