@@ -6275,8 +6275,12 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
         case ::GLSLstd450Log:     return scalarMap([](float x) { return std::log(x); });
         case ::GLSLstd450Exp2:    return scalarMap([](float x) { return std::exp2(x); });
         case ::GLSLstd450Log2:    return scalarMap([](float x) { return std::log2(x); });
-        case ::GLSLstd450Sqrt:    return scalarMap([](float x) { return std::sqrt(x); });
-        case ::GLSLstd450InverseSqrt: return scalarMap([](float x) { return 1.0f / std::sqrt(x); });
+        case ::GLSLstd450Sqrt:
+            if (resultIsDouble) return doubleMap([](double x) { return std::sqrt(x); });
+            return scalarMap([](float x) { return std::sqrt(x); });
+        case ::GLSLstd450InverseSqrt:
+            if (resultIsDouble) return doubleMap([](double x) { return 1.0 / std::sqrt(x); });
+            return scalarMap([](float x) { return 1.0f / std::sqrt(x); });
         case ::GLSLstd450FAbs:
             if (resultIsDouble) return doubleMap([](double x) { return std::fabs(x); });
             return scalarMap([](float x) { return std::fabs(x); });
