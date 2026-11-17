@@ -12359,7 +12359,12 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                             r.kind = intKindForType(w[0], n);
                             for (int k = 0; k < n; ++k) {
                                 std::int64_t x = 0;
-                                if (srcIsFloat) std::memcpy(&x, &a.d[k], sizeof(x));
+                                if (srcIsFloat) {
+                                    // The double's value: its float lane widened
+                                    // when it carries no double lane.
+                                    const double dv = realLane(a, k);
+                                    std::memcpy(&x, &dv, sizeof(x));
+                                }
                                 else x = a.wide(k);
                                 r.setWide(k, x);
                             }
@@ -12449,11 +12454,22 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 // integer source converts from its whole value.
                 const bool toDouble = floatScalarByteSizeForType(w[0]) >= 8;
                 for (int k = 0; k < n; ++k) {
+                    const std::int64_t wide = a.wideAs(k, opcode == spv::OpConvertUToF);
                     const double x = opcode == spv::OpConvertSToF
-                        ? static_cast<double>(a.wideAs(k, false))
-                        : static_cast<double>(static_cast<std::uint64_t>(a.wideAs(k, true)));
-                    r.f[k] = static_cast<float>(x);
-                    r.d[k] = toDouble ? x : static_cast<double>(r.f[k]);
+                        ? static_cast<double>(wide)
+                        : static_cast<double>(static_cast<std::uint64_t>(wide));
+                    if (toDouble) {
+                        r.d[k] = x;
+                        r.f[k] = static_cast<float>(x);
+                    } else {
+                        // A float result is rounded once, from the integer
+                        // itself: through the double a 64-bit integer would be
+                        // rounded twice.
+                        r.f[k] = opcode == spv::OpConvertSToF
+                            ? static_cast<float>(wide)
+                            : static_cast<float>(static_cast<std::uint64_t>(wide));
+                        r.d[k] = static_cast<double>(r.f[k]);
+                    }
                 }
                 r.hasDouble = toDouble;
                 valueStore_[w[1]] = r;
@@ -12473,7 +12489,16 @@ bool Interpreter::execute(const std::vector<PerVertexInput>& inputs,
                 const int n = a.componentCount();
                 Value r = makeFloatValueForType(w[0], n);
                 if (a.isFloatKind()) {
-                    for (int k = 0; k < n; ++k) r.f[k] = a.f[k];
+                    // A double result keeps its value in the double lane (from
+                    // a float the widening is exact), so the double arithmetic
+                    // and the bit casts that read it see all 64 bits; a float
+                    // result takes the operand's float lane.
+                    const bool toDouble = floatScalarByteSizeForType(w[0]) >= 8;
+                    for (int k = 0; k < n; ++k) {
+                        r.f[k] = a.f[k];
+                        r.d[k] = toDouble ? realLane(a, k) : static_cast<double>(r.f[k]);
+                    }
+                    r.hasDouble = toDouble;
                 } else if (a.isIntKind()) {
                     for (int k = 0; k < n; ++k) r.f[k] = static_cast<float>(a.i[k]);
                 } else if (a.kind == Value::Kind::Bool) {
