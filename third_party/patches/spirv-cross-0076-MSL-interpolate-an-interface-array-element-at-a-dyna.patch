@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 6 Nov 2026 04:22:47 -0800
-Subject: [PATCH 76/88] MSL: interpolate an interface array element at a
+Subject: [PATCH 76/89] MSL: interpolate an interface array element at a
  dynamic index
 
 GLSL 4.60 section 8.14.2: arrayed inputs given to the interpolation
@@ -258,5 +258,5 @@ index 95586ae8..c84613be 100644
  
  	SmallVector<SPIRVariable *> entry_point_bindings;
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

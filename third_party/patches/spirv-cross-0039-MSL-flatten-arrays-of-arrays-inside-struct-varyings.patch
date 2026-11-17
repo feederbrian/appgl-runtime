@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 14 Sep 2026 04:14:01 -0700
-Subject: [PATCH 39/88] MSL: flatten arrays of arrays inside struct varyings
+Subject: [PATCH 39/89] MSL: flatten arrays of arrays inside struct varyings
 
 A stage input or output struct whose member is an array of arrays, or a
 top-level array of arrays of structs, threw "MSL cannot emit
@@ -131,5 +131,5 @@ index f0a8ae12..6d6e008e 100644
  
  						if ((!is_builtin || attribute_load_store) && storage_is_stage_io && is_composite_type)
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

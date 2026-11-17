@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 30 Aug 2026 05:45:47 -0700
-Subject: [PATCH 31/88] MSL: give df64 the distance/length/abs overloads
+Subject: [PATCH 31/89] MSL: give df64 the distance/length/abs overloads
  SPIRV-Cross emits
 
 Every generated fp64 built-in test ends in distance(result, expected) <= tolerance.
@@ -66,5 +66,5 @@ index 506683e9..3dddcd22 100644
  		"inline appgl_df64 operator-(appgl_df64 a, appgl_df64 b) { return appgl_df64_sub(a, b); }",
  		"inline appgl_df64 operator-(appgl_df64 a) { return appgl_df64_neg(a); }",
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

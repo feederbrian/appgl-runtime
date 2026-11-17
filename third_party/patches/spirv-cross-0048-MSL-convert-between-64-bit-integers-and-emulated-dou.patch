@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 29 Sep 2026 23:05:42 -0700
-Subject: [PATCH 48/88] MSL: convert between 64-bit integers and emulated
+Subject: [PATCH 48/89] MSL: convert between 64-bit integers and emulated
  doubles exactly
 
 A 64-bit integer converted to an emulated double went through the
@@ -239,5 +239,5 @@ index f5e1db4a..2ac842c4 100644
  			emit_op(result_type, id, expr, should_forward(arg));
  			inherit_expression_dependencies(id, arg);
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

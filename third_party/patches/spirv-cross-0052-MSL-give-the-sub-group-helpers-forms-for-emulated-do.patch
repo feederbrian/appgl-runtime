@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 4 Oct 2026 18:07:12 -0700
-Subject: [PATCH 52/88] MSL: give the sub-group helpers forms for emulated
+Subject: [PATCH 52/89] MSL: give the sub-group helpers forms for emulated
  doubles
 
 Under appgl_fp64_emulation a double is the struct appgl_df64, two
@@ -640,5 +640,5 @@ index cce8c1a3..8f22f6c5 100644
  
  		case SPVFuncImplReflectScalar:
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

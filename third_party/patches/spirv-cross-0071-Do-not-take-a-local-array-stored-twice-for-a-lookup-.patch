@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 13:10:13 -0800
-Subject: [PATCH 71/88] Do not take a local array stored twice for a lookup
+Subject: [PATCH 71/89] Do not take a local array stored twice for a lookup
  table
 
 A function-local array that is stored once with a constant in the
@@ -67,5 +67,5 @@ index a6763256..66ab82e3 100644
  		break;
  
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

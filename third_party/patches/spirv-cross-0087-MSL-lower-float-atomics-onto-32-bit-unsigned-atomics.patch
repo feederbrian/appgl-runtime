@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 14 Nov 2026 19:31:16 -0800
-Subject: [PATCH 87/88] MSL: lower float atomics onto 32-bit unsigned atomics
+Subject: [PATCH 87/89] MSL: lower float atomics onto 32-bit unsigned atomics
 
 An atomic memory function on a 32-bit float that Metal has no
 function for in that memory, or whose compare the GL defines as a
@@ -432,5 +432,5 @@ index 4be41b13..f1248c47 100644
  	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_input_location;
  	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_output_location;
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

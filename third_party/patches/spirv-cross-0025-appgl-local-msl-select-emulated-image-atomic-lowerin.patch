@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 20 Aug 2026 21:34:10 -0700
-Subject: [PATCH 25/88] [appgl-local] MSL: select emulated image-atomic
+Subject: [PATCH 25/89] [appgl-local] MSL: select emulated image-atomic
  lowering on coordinate width
 
 The emulated image atomic path lowers a texel coordinate onto an offset into a
@@ -226,5 +226,5 @@ index 329dd03e..37a5c95d 100644
  				coord = join("spvImage3DAtomicCoord(", coord, ", ", to_expression(ops[2]), ")");
  			}
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

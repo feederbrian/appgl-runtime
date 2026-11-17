@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 22 May 2026 00:48:28 -0700
-Subject: [PATCH 18/88] Round depth cube shadow LOD
+Subject: [PATCH 18/89] Round depth cube shadow LOD
 
 Co-Authored-By: Claude <noreply@anthropic.com>
 ---
@@ -43,5 +43,5 @@ index 816714b8..13a784a3 100644
  		// This inserts fences before each read of a read_write texture to ensure coherency.
  		// If you're sure you never rely on this, you can set this to false for a possible performance improvement.
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 16 May 2026 05:49:35 -0700
-Subject: [PATCH 15/88] Allow sparse sampled sidecar reads in fragment MSL
+Subject: [PATCH 15/89] Allow sparse sampled sidecar reads in fragment MSL
 
 Co-Authored-By: Claude <noreply@anthropic.com>
 ---
@@ -24,5 +24,5 @@ index 23ef3762..f29c83d6 100644
  		     op == OpImageSparseSampleImplicitLod ||
  		     op == OpImageSparseSampleExplicitLod ||
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

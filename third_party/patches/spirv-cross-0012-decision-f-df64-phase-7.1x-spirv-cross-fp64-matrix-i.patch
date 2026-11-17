@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 12 May 2026 12:40:11 -0700
-Subject: [PATCH 12/88] Decision F df64 Phase 7.1x SPIRV-Cross fp64 matrix IO
+Subject: [PATCH 12/89] Decision F df64 Phase 7.1x SPIRV-Cross fp64 matrix IO
 
 Add AppGL fp64 MSL helpers for matrix operations, writable helper columns, and interface layout reflection support.
 
@@ -4701,5 +4701,5 @@ index 1a28e058..88a35a1f 100644
  };
  } // namespace SPIRV_CROSS_NAMESPACE
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

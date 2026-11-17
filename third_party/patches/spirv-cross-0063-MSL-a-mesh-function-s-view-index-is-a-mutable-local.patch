@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 05:33:53 -0700
-Subject: [PATCH 63/88] MSL: a mesh function's view index is a mutable local
+Subject: [PATCH 63/89] MSL: a mesh function's view index is a mutable local
 
 A mesh function calls the shader's own main function with the
 built-ins it uses passed by reference, and each parameter has the
@@ -57,5 +57,5 @@ index a36e152e..e30fb5a4 100644
  					// According to the Vulkan spec, when not running under a multiview
  					// render pass, ViewIndex is 0.
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

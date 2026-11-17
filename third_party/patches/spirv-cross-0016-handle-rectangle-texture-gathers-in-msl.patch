@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 19 May 2026 05:20:56 -0700
-Subject: [PATCH 16/88] Handle rectangle texture gathers in MSL
+Subject: [PATCH 16/89] Handle rectangle texture gathers in MSL
 
 Co-Authored-By: Claude <noreply@anthropic.com>
 ---
@@ -230,5 +230,5 @@ index 88a35a1f..816714b8 100644
  		SPVFuncImplSubgroupBroadcastFirst,
  		SPVFuncImplSubgroupBallot,
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

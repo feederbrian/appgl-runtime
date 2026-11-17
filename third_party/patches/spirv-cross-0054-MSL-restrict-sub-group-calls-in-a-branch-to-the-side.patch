@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 00:45:12 -0700
-Subject: [PATCH 54/88] MSL: restrict sub-group calls in a branch to the side's
+Subject: [PATCH 54/89] MSL: restrict sub-group calls in a branch to the side's
  invocations
 
 A SIMD-group function answers for the threads that execute it, and a
@@ -391,5 +391,5 @@ index 1d4589b9..2f464537 100644
  	bool needs_helper_invocation = false;
  	bool needs_workgroup_zero_init = false;
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

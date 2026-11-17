@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 27 Sep 2026 11:31:37 -0700
-Subject: [PATCH 46/88] MSL: read an atomically updated buffer scalar through a
+Subject: [PATCH 46/89] MSL: read an atomically updated buffer scalar through a
  zero RMW
 
 A 32-bit int or uint scalar of a storage buffer that the same entry
@@ -121,5 +121,5 @@ index fa419259..c5ed5153 100644
  	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_input_location;
  	std::unordered_map<uint32_t, uint32_t> builtin_to_automatic_output_location;
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

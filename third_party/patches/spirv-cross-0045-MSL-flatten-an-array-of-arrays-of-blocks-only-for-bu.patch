@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 26 Sep 2026 05:59:27 -0700
-Subject: [PATCH 45/88] MSL: flatten an array of arrays of blocks only for
+Subject: [PATCH 45/89] MSL: flatten an array of arrays of blocks only for
  buffers
 
 The predicate that declares an array of arrays of resources as one
@@ -174,5 +174,5 @@ index 8d9bbde7..fa419259 100644
  	std::string constant_expression_vector(const SPIRConstant &c, uint32_t vector) override;
  
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

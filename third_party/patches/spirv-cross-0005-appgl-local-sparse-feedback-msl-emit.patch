@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 08:50:13 -0700
-Subject: [PATCH 05/88] [appgl-local] sparse feedback MSL emit
+Subject: [PATCH 05/89] [appgl-local] sparse feedback MSL emit
 
 Co-Authored-By: Claude <noreply@anthropic.com>
 ---
@@ -137,5 +137,5 @@ index 1cd77b64..729f87c7 100644
  		if (args.has_dref)
  			fname += "_compare";
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

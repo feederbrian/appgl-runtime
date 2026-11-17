@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 11:37:58 -0700
-Subject: [PATCH 09/88] [appgl-local] mark sparse storage image writes
+Subject: [PATCH 09/89] [appgl-local] mark sparse storage image writes
 
 Co-Authored-By: Claude <noreply@anthropic.com>
 ---
@@ -34,5 +34,5 @@ index ecf09538..e36a861c 100644
  		    get_execution_model() == ExecutionModelGLCompute &&
  		    type.basetype == SPIRType::Image &&
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

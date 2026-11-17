@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 1 Oct 2026 19:08:52 -0700
-Subject: [PATCH 51/88] MSL: read the lane each invocation names in relative
+Subject: [PATCH 51/89] MSL: read the lane each invocation names in relative
  shuffles
 
 OpGroupNonUniformShuffleXor, ShuffleUp and ShuffleDown take a mask or
@@ -776,5 +776,5 @@ index 6263f8db..cce8c1a3 100644
  	case OpGroupNonUniformFMul:
  	case OpGroupNonUniformFMin:
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

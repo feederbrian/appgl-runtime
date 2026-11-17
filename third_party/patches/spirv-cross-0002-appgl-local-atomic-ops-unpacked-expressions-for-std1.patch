@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 18 Apr 2026 10:02:42 -0700
-Subject: [PATCH 02/88] [appgl-local] atomic ops: unpacked expressions for
+Subject: [PATCH 02/89] [appgl-local] atomic ops: unpacked expressions for
  std140-padded scalars
 
 When a scalar `uint`/`int` uniform is stored in a std140-padded
@@ -98,5 +98,5 @@ index 4f38d01b..f98f84de 100644
  		if (!use_native_image_atomic)
  		{
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

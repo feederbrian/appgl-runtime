@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 10 Nov 2026 05:24:28 -0800
-Subject: [PATCH 84/88] MSL: lower the partitioned sub-group operations
+Subject: [PATCH 84/89] MSL: lower the partitioned sub-group operations
 
 GL_NV_shader_subgroup_partitioned adds OpGroupNonUniformPartitionNV,
 which gives each invocation the ballot of the active invocations of
@@ -725,5 +725,5 @@ index ee8ced30..4be41b13 100644
  	                                                 const uint32_t *ops, uint32_t op_idx);
  	std::string to_texture_op(const Instruction &i, bool sparse, bool *forward,
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

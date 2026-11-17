@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 6 Nov 2026 03:16:43 -0800
-Subject: [PATCH 74/88] MSL: keep a stage's gl_CullDistance output in a local
+Subject: [PATCH 74/89] MSL: keep a stage's gl_CullDistance output in a local
  array
 
 Metal has no cull distance attribute, so the stage-out structure of a
@@ -93,5 +93,5 @@ index 63830dc4..22b94bd8 100644
  	// Handle HLSL-style 0-based vertex/instance index.
  	enum class TriState
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

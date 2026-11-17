@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 01:37:08 -0700
-Subject: [PATCH 57/88] MSL: lower sub-groups to one active invocation on
+Subject: [PATCH 57/89] MSL: lower sub-groups to one active invocation on
  request
 
 A Metal vertex function has no SIMD-group lanes: the lane index and
@@ -394,5 +394,5 @@ index a2850af8..3bf739d5 100644
  		// tessellation evaluation shader is translated as a compute
  		// kernel rather than a `[[patch(...)]] vertex` function.
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

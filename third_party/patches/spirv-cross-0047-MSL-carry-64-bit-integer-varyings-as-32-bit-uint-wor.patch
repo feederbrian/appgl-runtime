@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 29 Sep 2026 22:53:31 -0700
-Subject: [PATCH 47/88] MSL: carry 64-bit integer varyings as 32-bit uint words
+Subject: [PATCH 47/89] MSL: carry 64-bit integer varyings as 32-bit uint words
 
 Metal refuses long and ulong in stage IO, so a 64-bit integer varying
 between a vertex-style stage output and the fragment stage input made
@@ -395,5 +395,5 @@ index c5ed5153..2c165775 100644
  	bool entry_point_requires_const_device_buffers() const;
  	std::string func_type_decl(SPIRType &type);
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

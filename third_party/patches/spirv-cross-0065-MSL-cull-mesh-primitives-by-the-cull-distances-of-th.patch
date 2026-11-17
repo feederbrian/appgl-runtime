@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 06:26:29 -0700
-Subject: [PATCH 65/88] MSL: cull mesh primitives by the cull distances of
+Subject: [PATCH 65/89] MSL: cull mesh primitives by the cull distances of
  their vertices
 
 GL discards a primitive when one of its enabled cull distances is
@@ -207,5 +207,5 @@ index aa15ce70..32e66cda 100644
  	                                     SPIRVariable &var, InterfaceBlockMeta &meta);
  	void add_composite_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref,
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

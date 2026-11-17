@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 19 Aug 2026 07:16:47 -0700
-Subject: [PATCH 21/88] Add the MSL investigation harnesses these fixes were
+Subject: [PATCH 21/89] Add the MSL investigation harnesses these fixes were
  built with
 
 Six hand-written probes plus their shader fixtures, used to work out the
@@ -1687,5 +1687,5 @@ index 00000000..73da316b
 +if [[ $VVAL -ne 0 || $KVAL -ne 0 ]]; then exit 3; fi
 +exit 0
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

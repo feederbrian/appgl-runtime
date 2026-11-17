@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 11 Sep 2026 17:20:43 -0700
-Subject: [PATCH 35/88] MSL: reserve the C++ keywords the identifier sanitiser
+Subject: [PATCH 35/89] MSL: reserve the C++ keywords the identifier sanitiser
  never covered
 
 The reserved set held Metal's own words and left every C++ keyword to
@@ -85,5 +85,5 @@ index b27fe1cb..d0c4b3b0 100644
  
  	return keywords;
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

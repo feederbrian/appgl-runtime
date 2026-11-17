@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 00:53:39 -0700
-Subject: [PATCH 55/88] MSL: give the sub-group scans Metal lacks helpers
+Subject: [PATCH 55/89] MSL: give the sub-group scans Metal lacks helpers
 
 GLSL defines inclusive and exclusive scans of min, max, and, or and
 xor on integers, floats and booleans. Metal has SIMD-group reductions
@@ -366,5 +366,5 @@ index 2f464537..4330209b 100644
  	                          SmallVector<uint32_t> &inherited_expressions) override;
  	void emit_fixup() override;
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 4 Oct 2026 18:07:12 -0700
-Subject: [PATCH 53/88] MSL: index emulated double vectors and matrices in
+Subject: [PATCH 53/89] MSL: index emulated double vectors and matrices in
  device memory
 
 The vector and matrix structs of the double emulation declare
@@ -140,5 +140,5 @@ index 8f22f6c5..8268f49a 100644
  		"",
  		"inline appgl_df64 appgl_df64_from_words(uint lo, uint hi)",
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

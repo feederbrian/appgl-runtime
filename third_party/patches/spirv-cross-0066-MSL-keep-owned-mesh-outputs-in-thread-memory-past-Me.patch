@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 06:26:29 -0700
-Subject: [PATCH 66/88] MSL: keep owned mesh outputs in thread memory past
+Subject: [PATCH 66/89] MSL: keep owned mesh outputs in thread memory past
  Metal's limits
 
 Metal counts a mesh function's threadgroup memory against a limit of
@@ -698,5 +698,5 @@ index 32e66cda..592ff917 100644
  	uint32_t swizzle_buffer_id = 0;
  	uint32_t buffer_size_buffer_id = 0;
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 15 Nov 2026 03:57:26 -0800
-Subject: [PATCH 88/88] MSL: derivatives in compute shaders over 2x2 invocation
+Subject: [PATCH 88/89] MSL: derivatives in compute shaders over 2x2 invocation
  groups
 
 Metal computes derivatives and implicit levels of detail only in
@@ -411,5 +411,5 @@ index f1248c47..013dc122 100644
  	// operation that depends on the active invocations.
  	std::unordered_set<uint32_t> subgroup_mask_branches;
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

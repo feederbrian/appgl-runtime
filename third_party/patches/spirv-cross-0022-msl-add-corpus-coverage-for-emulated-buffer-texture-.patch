@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 20 Aug 2026 20:39:22 -0700
-Subject: [PATCH 22/88] MSL: Add corpus coverage for emulated buffer texture
+Subject: [PATCH 22/89] MSL: Add corpus coverage for emulated buffer texture
  size queries
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -187,5 +187,5 @@ index 00000000..285925cd
 +	ssbo.sizes = ivec2(textureSize(uSamp), imageSize(uSampo));
 +}
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

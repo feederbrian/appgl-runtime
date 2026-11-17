@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 31 Aug 2026 19:07:48 -0700
-Subject: [PATCH 32/88] MSL: complete the df64 type and overload surface
+Subject: [PATCH 32/89] MSL: complete the df64 type and overload surface
  SPIRV-Cross emits
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -531,5 +531,5 @@ index 3dddcd22..14cf63dd 100644
  				emit_unary_func_op(result_type, id, args[0], "appgl_df64_trunc");
  				return;
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

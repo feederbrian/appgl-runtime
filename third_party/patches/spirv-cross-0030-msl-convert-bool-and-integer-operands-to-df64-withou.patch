@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 27 Aug 2026 17:40:22 -0700
-Subject: [PATCH 30/88] MSL: convert bool and integer operands to df64 without
+Subject: [PATCH 30/89] MSL: convert bool and integer operands to df64 without
  losing them
 
 Two df64 conversion paths were wrong, together costing 48 rows of the
@@ -162,5 +162,5 @@ index 3b750575..506683e9 100644
  			inherit_expression_dependencies(id, arg);
  		}
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

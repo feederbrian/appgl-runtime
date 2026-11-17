@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 06:26:28 -0700
-Subject: [PATCH 64/88] MSL: give a mesh vertex type without a position a
+Subject: [PATCH 64/89] MSL: give a mesh vertex type without a position a
  position member
 
 Metal's mesh vertex type must hold a member with the [[position]]
@@ -90,5 +90,5 @@ index acf68149..aa15ce70 100644
  	                                     SPIRVariable &var, InterfaceBlockMeta &meta);
  	void add_composite_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref,
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

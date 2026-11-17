@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 6 Nov 2026 04:35:12 -0800
-Subject: [PATCH 77/88] MSL: interpolate at the pixel centre for a zero offset
+Subject: [PATCH 77/89] MSL: interpolate at the pixel centre for a zero offset
 
 GLSL 4.60 section 8.14.2: interpolateAtOffset samples the input at an
 offset from the centre of the pixel, and an offset of (0, 0)
@@ -43,5 +43,5 @@ index 0d736aad..d73da56b 100644
  		inherit_interpolant_index_dependencies(id, args[0]);
  		break;
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 11 May 2026 10:56:30 -0700
-Subject: [PATCH 08/88] [appgl-local] shadow GradClamp emit path
+Subject: [PATCH 08/89] [appgl-local] shadow GradClamp emit path
 
 Co-Authored-By: Claude <noreply@anthropic.com>
 ---
@@ -32,5 +32,5 @@ index aaef1945..ecf09538 100644
  				lod = 0;
  				grad_x = 0;
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

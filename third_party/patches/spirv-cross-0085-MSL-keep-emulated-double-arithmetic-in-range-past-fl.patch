@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 11 Nov 2026 02:05:50 -0800
-Subject: [PATCH 85/88] MSL: keep emulated double arithmetic in range past
+Subject: [PATCH 85/89] MSL: keep emulated double arithmetic in range past
  float32
 
 The helpers that emulate doubles compute sums, products, quotients
@@ -359,5 +359,5 @@ index a1c0250c..11b2d7f6 100644
  		"",
  		"inline appgl_df64x2 appgl_df64_neg(appgl_df64x2 v) { return appgl_df64x2(appgl_df64_neg(v.x), appgl_df64_neg(v.y)); }",
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

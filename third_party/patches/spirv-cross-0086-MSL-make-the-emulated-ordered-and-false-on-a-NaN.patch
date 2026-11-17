@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 11 Nov 2026 02:05:50 -0800
-Subject: [PATCH 86/88] MSL: make the emulated ordered <= and >= false on a NaN
+Subject: [PATCH 86/89] MSL: make the emulated ordered <= and >= false on a NaN
 
 The helpers that emulate doubles answered the ordered comparisons
 OpFOrdLessThanEqual and OpFOrdGreaterThanEqual with the negation of
@@ -60,5 +60,5 @@ index 11b2d7f6..db099076 100644
  		"inline bool3 appgl_df64_unord(appgl_df64x3 a, appgl_df64x3 b) { return bool3(appgl_df64_unord(a.x, b.x), appgl_df64_unord(a.y, b.y), appgl_df64_unord(a.z, b.z)); }",
  		"inline bool4 appgl_df64_unord(appgl_df64x4 a, appgl_df64x4 b) { return bool4(appgl_df64_unord(a.x, b.x), appgl_df64_unord(a.y, b.y), appgl_df64_unord(a.z, b.z), appgl_df64_unord(a.w, b.w)); }",
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

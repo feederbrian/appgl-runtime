@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 9 Nov 2026 12:39:33 -0800
-Subject: [PATCH 82/88] MSL: add ldexp for emulated doubles on their binary64
+Subject: [PATCH 82/89] MSL: add ldexp for emulated doubles on their binary64
  bits
 
 GLSLstd450Ldexp on a double is emitted as ldexp(x, e), and the helpers
@@ -67,5 +67,5 @@ index 220ea63b..1dfc7a12 100644
  		"inline appgl_df64x2 fma(appgl_df64x2 a, appgl_df64x2 b, appgl_df64x2 c) { return appgl_df64_madd(a, b, c); }",
  		"inline appgl_df64x3 fma(appgl_df64x3 a, appgl_df64x3 b, appgl_df64x3 c) { return appgl_df64_madd(a, b, c); }",
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 

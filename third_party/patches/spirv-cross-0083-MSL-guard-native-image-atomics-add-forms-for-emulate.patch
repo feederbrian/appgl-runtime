@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 10 Nov 2026 03:46:37 -0800
-Subject: [PATCH 83/88] MSL: guard native image atomics, add forms for emulated
+Subject: [PATCH 83/89] MSL: guard native image atomics, add forms for emulated
  image types
 
 At MSL 3.1 an image atomic is a Metal texture atomic member function.
@@ -254,5 +254,5 @@ index 190a1a40..ee8ced30 100644
  	// reachable code updates; a plain 32-bit int/uint load from one of them is
  	// emitted as an atomic read-modify-write of zero. Metal executes a load of an
 -- 
-2.50.1 (Apple Git-155)
+2.54.0 (Apple Git-157)
 
