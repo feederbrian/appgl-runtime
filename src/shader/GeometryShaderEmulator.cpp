@@ -6388,6 +6388,17 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
             return r;
         }
         case ::GLSLstd450Step: {
+            if (resultIsDouble) {
+                // step of doubles compares at double precision; the result
+                // has the shape of x (a scalar edge serves every component).
+                Value r = b;
+                r.hasDouble = true;
+                for (int k = 0; k < b.componentCount(); ++k) {
+                    r.d[k] = realLane(b, k) < realLane(a, k) ? 0.0 : 1.0;
+                    r.f[k] = static_cast<float>(r.d[k]);
+                }
+                return r;
+            }
             // step(edge, x) — edge is operand0 in GLSL, x is operand1.
             Value r = b;   // result matches x shape
             for (int k = 0; k < b.componentCount(); ++k) r.f[k] = (b.f[k] < a.f[k]) ? 0.0f : 1.0f;
@@ -6419,7 +6430,19 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
         }
 
         // ─ Ternary ─
-        case ::GLSLstd450FClamp:  return ternaryMap([](float x, float lo, float hi) {
+        case ::GLSLstd450FClamp:
+            if (resultIsDouble) {
+                // clamp of doubles: min(max(x, minVal), maxVal) at double
+                // precision.
+                Value r = a;
+                r.hasDouble = true;
+                for (int k = 0; k < a.componentCount(); ++k) {
+                    r.d[k] = std::fmin(std::fmax(realLane(a, k), realLane(b, k)), realLane(c, k));
+                    r.f[k] = static_cast<float>(r.d[k]);
+                }
+                return r;
+            }
+            return ternaryMap([](float x, float lo, float hi) {
             return std::fmin(std::fmax(x, lo), hi);
         });
         case ::GLSLstd450UClamp: {
@@ -6439,10 +6462,36 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
             }
             return r;
         }
-        case ::GLSLstd450FMix:    return ternaryMap([](float x, float y, float t) {
+        case ::GLSLstd450FMix:
+            if (resultIsDouble) {
+                // mix of doubles: x * (1 - a) + y * a at double precision.
+                Value r = a;
+                r.hasDouble = true;
+                for (int k = 0; k < a.componentCount(); ++k) {
+                    const double t = realLane(c, k);
+                    r.d[k] = realLane(a, k) * (1.0 - t) + realLane(b, k) * t;
+                    r.f[k] = static_cast<float>(r.d[k]);
+                }
+                return r;
+            }
+            return ternaryMap([](float x, float y, float t) {
             return x * (1.0f - t) + y * t;
         });
         case ::GLSLstd450SmoothStep: {
+            if (resultIsDouble) {
+                // smoothstep of doubles at double precision; the result has
+                // the shape of x.
+                Value r = c;
+                r.hasDouble = true;
+                for (int k = 0; k < c.componentCount(); ++k) {
+                    const double e0 = realLane(a, k), e1 = realLane(b, k);
+                    double t = (realLane(c, k) - e0) / (e1 - e0);
+                    t = std::fmin(std::fmax(t, 0.0), 1.0);
+                    r.d[k] = t * t * (3.0 - 2.0 * t);
+                    r.f[k] = static_cast<float>(r.d[k]);
+                }
+                return r;
+            }
             // smoothstep(edge0, edge1, x) — ops are (edge0, edge1, x).
             Value r = c;   // result matches x shape
             for (int k = 0; k < c.componentCount(); ++k) {
@@ -6569,6 +6618,16 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
             return r;
         }
         case ::GLSLstd450Fma: {
+            if (resultIsDouble) {
+                // fma of doubles: a * b + c, rounded once.
+                Value r = a;
+                r.hasDouble = true;
+                for (int k = 0; k < a.componentCount(); ++k) {
+                    r.d[k] = std::fma(realLane(a, k), realLane(b, k), realLane(c, k));
+                    r.f[k] = static_cast<float>(r.d[k]);
+                }
+                return r;
+            }
             // Sprint 8 SCOUT-W (f) regression-fix (CKPT72): fma(a, b, c) =
             // a * b + c. SPIR-V Fma = 3 operands. Required for VS-only-TF
             // CPU emul on programs that use the GLSL `fma()` built-in
