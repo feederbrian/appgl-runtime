@@ -5,6 +5,7 @@
 #include "../runtime/AppGLLog.h"
 #include "MetalFrameGraph.h"
 #include "MetalCommandSubmission.h"
+#include "MetalShaderLanguage.h"
 #include "../../third_party/SPIRV-Cross/spirv_cross.hpp"
 #include "../caps/GLCapabilities.h"
 #include "../objects/GLObjectStore.h"
@@ -35636,7 +35637,7 @@ fragment AppGLIntegerMSAAResolveU4Out appgl_integer_msaa_resolve_u4_fs(
 )MSL";
         NSError* error = nil;
         integerMsaaColorResolveLibrary =
-            [device newLibraryWithSource:source options:nil error:&error];
+            [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
         if (integerMsaaColorResolveLibrary == nil) {
             NSLog(@"[AppGL] integer MSAA color resolve library build failed: %@",
                   error);
@@ -35873,7 +35874,7 @@ fragment float4 appgl_bptc_readback_fs(
 )MSL";
         NSError* error = nil;
         bptcReadbackLibrary =
-            [device newLibraryWithSource:source options:nil error:&error];
+            [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
         if (bptcReadbackLibrary == nil) {
             NSLog(@"[AppGL] BPTC readback library build failed: %@", error);
             return false;

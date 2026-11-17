@@ -1,5 +1,6 @@
 #include "MetalFrameGraph.h"
 #include "MetalCommandSubmission.h"
+#include "MetalShaderLanguage.h"
 
 #include "../extensions/ExtensionContext.h"
 #include "../extensions/ExtensionRegistry.h"
@@ -200,27 +201,34 @@ static std::uint64_t appglMslCompileOptionsKey(const std::string& msl) {
     return appglMslCarriesDf64(msl) ? 1 : 0;
 }
 
-// Returns a +1 object the caller owns (wrap in ScopedOwnedObjCObject), or nil
-// for key 0 so the shipped code path stays bit-identical for every shader
-// that does not need safe math.
+// Returns a +1 object the caller owns (wrap in ScopedOwnedObjCObject). Every
+// object carries the runtime's Metal language version (MetalShaderLanguage.h).
+// For key 0, the mode the notes above call `options:nil`, it is the shared
+// object that sets nothing else, so a shader that does not need safe math is
+// still compiled with Metal's default math settings.
 static MTLCompileOptions* appglMslCompileOptions(const std::string& msl) {
     const std::uint64_t key = appglMslCompileOptionsKey(msl);
     static const bool trace =
         std::getenv("APPGL_TRACE_MSL_MATH_MODE") != nullptr;
     if (trace) {
+        const unsigned long language =
+            static_cast<unsigned long>(appgl::metalShaderLanguageVersion());
         std::fprintf(stderr,
-            "[APPGL] %s msl-math-mode key=%llu mode=%s df64=%d bytes=%zu\n",
+            "[APPGL] %s msl-math-mode key=%llu mode=%s language=%lu.%lu "
+            "df64=%d bytes=%zu\n",
             kAppGLLane0MathModeMarker,
             static_cast<unsigned long long>(key),
-            key == 0 ? "options-nil"
+            key == 0 ? "default-math"
                      : (key == 1 ? "MTLMathModeSafe" : "MTLMathModeFast"),
+            language >> 16, language & 0xfffful,
             appglMslCarriesDf64(msl) ? 1 : 0, msl.size());
         std::fflush(stderr);
     }
     if (key == 0) {
-        return nil;
+        return [appgl::metalCompileOptions() retain];
     }
     MTLCompileOptions* options = [MTLCompileOptions new];
+    options.languageVersion = appgl::metalShaderLanguageVersion();
     if (@available(macOS 15.0, *)) {
         options.mathMode = (key == 1) ? MTLMathModeSafe : MTLMathModeFast;
     } else {
@@ -22214,7 +22222,7 @@ kernel void spvGenTessDomain(
 }
 )MSL";
         NSError* error = nil;
-        tessDomainGenLibrary = [device newLibraryWithSource:source options:nil error:&error];
+        tessDomainGenLibrary = [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
         if (tessDomainGenLibrary == nil) {
             FG_TRACE(@"ensureTessDomainGenLibrary: newLibraryWithSource failed: %@",
                       error ? error.localizedDescription : @"(no err)");
@@ -22330,7 +22338,7 @@ kernel void spvTessFactorTriangleRecords(
 )MSL";
         NSError* error = nil;
         tessDomainCaptureLibrary =
-            [device newLibraryWithSource:source options:nil error:&error];
+            [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
         if (tessDomainCaptureLibrary == nil) {
             FG_TRACE(@"ensureTessDomainCaptureLibrary: newLibraryWithSource failed: %@",
                       error ? error.localizedDescription : @"(no err)");
@@ -22399,6 +22407,7 @@ kernel void spvTessFactorTriangleRecords(
         if (tessDomainPortLibrary == nil) {
             MTLCompileOptions* opts = [MTLCompileOptions new];
             ScopedOwnedObjCObject optsRelease(opts);
+            opts.languageVersion = appgl::metalShaderLanguageVersion();
             if (@available(macOS 15.0, *)) {
                 opts.mathMode = MTLMathModeSafe;
             } else {
@@ -22519,7 +22528,7 @@ fragment float4 appgl_solid_fs(constant float4& color [[buffer(0)]]) {
 }
 )MSL";
         NSError* error = nil;
-        solidColorLibrary = [device newLibraryWithSource:source options:nil error:&error];
+        solidColorLibrary = [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
         if (solidColorLibrary == nil) {
             return false;
         }
@@ -22682,7 +22691,7 @@ fragment float4 appgl_msaa_color_resolve_copy_fs(
 )MSL";
         NSError* error = nil;
         msaaColorResolveCopyLibrary =
-            [device newLibraryWithSource:source options:nil error:&error];
+            [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
         if (msaaColorResolveCopyLibrary == nil) {
             NSLog(@"[AppGL] MSAA color resolve-copy library build failed: %@",
                   error);
@@ -24462,7 +24471,7 @@ fragment AppGLImmediateMaskedMRT8Out appgl_immediate_textured_cube_mrt8_masked_f
 )MSL";
         NSError* error = nil;
         immediateModeLibrarySource = source;
-        immediateModeLibrary = [device newLibraryWithSource:source options:nil error:&error];
+        immediateModeLibrary = [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
         if (immediateModeLibrary == nil) {
             NSLog(@"[AppGL] immediate-mode library build failed: %@", error);
             return false;
@@ -24550,6 +24559,7 @@ fragment AppGLImmediateMaskedMRT8Out appgl_immediate_textured_cube_mrt8_masked_f
         MTLCompileOptions* options = [[MTLCompileOptions alloc] init];
         ScopedOwnedObjCObject optionsRelease(options);
         options.preprocessorMacros = @{@"APPGL_IMMEDIATE_LOGIC_OP": @"1"};
+        options.languageVersion = appgl::metalShaderLanguageVersion();
         NSError* error = nil;
         immediateModeLogicOpLibrary =
             [device newLibraryWithSource:immediateModeLibrarySource
@@ -25675,7 +25685,7 @@ fragment float4 appgl_ms_color_region_clear_fs(
 )MSL";
         NSError* error = nil;
         multisampleColorRegionClearLibrary =
-            [device newLibraryWithSource:source options:nil error:&error];
+            [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
         if (multisampleColorRegionClearLibrary == nil) {
             NSLog(@"[AppGL] MS color region clear library build failed: %@",
                   error);
@@ -25816,7 +25826,7 @@ fragment float4 appgl_color_region_fs(
 )MSL";
         NSError* error = nil;
         multisampleColorRegionWriteLibrary =
-            [device newLibraryWithSource:source options:nil error:&error];
+            [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
         if (multisampleColorRegionWriteLibrary == nil) {
             NSLog(@"[AppGL] MS colour region write library build failed: %@",
                   error);
@@ -26081,7 +26091,7 @@ fragment uint4 appgl_attachment_color_clear_uint(
 )MSL";
             NSError* error = nil;
             attachmentColorClearLibrary =
-                [device newLibraryWithSource:source options:nil error:&error];
+                [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
             if (attachmentColorClearLibrary == nil) {
                 NSLog(@"[AppGL] colour clear library build failed: %@", error);
                 return false;
@@ -26347,7 +26357,7 @@ fragment AppGLDSUploadFSOut appgl_ds_upload_fs(
 )MSL";
         NSError* error = nil;
         depthStencilUploadLibrary =
-            [device newLibraryWithSource:source options:nil error:&error];
+            [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
         if (depthStencilUploadLibrary == nil) {
             NSLog(@"[AppGL] depth/stencil upload library build failed: %@", error);
             return false;
@@ -26543,7 +26553,7 @@ fragment AppGLMsStencilFSOut appgl_ms_stencil_resolve_fs(
 )MSL";
         NSError* error = nil;
         msaaDepthCopyLibrary =
-            [device newLibraryWithSource:source options:nil error:&error];
+            [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
         if (msaaDepthCopyLibrary == nil) {
             NSLog(@"[AppGL] MSAA depth copy library build failed: %@", error);
             return false;
@@ -27393,7 +27403,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
 )MSL";
         NSError* error = nil;
         depthStencilRegionLibrary =
-            [device newLibraryWithSource:source options:nil error:&error];
+            [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
         if (depthStencilRegionLibrary == nil) {
             NSLog(@"[AppGL] depth/stencil region library build failed: %@",
                   error);
@@ -27893,7 +27903,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 stringByAppendingString:defines]
                 stringByAppendingString:pixelRectangleShaderSource()];
             NSError* error = nil;
-            library = [device newLibraryWithSource:source options:nil error:&error];
+            library = [device newLibraryWithSource:source options:appgl::metalCompileOptions() error:&error];
             if (library == nil) {
                 pixelRectangleLibraryFailed[k][outputs - 1] = true;
                 NSLog(@"[AppGL] pixel rectangle library build failed: %@", error);
@@ -41455,6 +41465,7 @@ static void phaseAProbeTessDomainPort(id<MTLDevice> device,
     // more-accurate-but-CPU-divergent results at boundary vertices
     // (e.g. fu + fv = 1 exactly).
     MTLCompileOptions* opts = [MTLCompileOptions new];
+    opts.languageVersion = appgl::metalShaderLanguageVersion();
     if (@available(macOS 15.0, *)) {
         opts.mathMode = MTLMathModeSafe;
     } else {
@@ -41765,7 +41776,7 @@ using namespace metal;
 )MSL";
 
     NSError* err = nil;
-    id<MTLLibrary> lib = [device newLibraryWithSource:msl options:nil error:&err];
+    id<MTLLibrary> lib = [device newLibraryWithSource:msl options:appgl::metalCompileOptions() error:&err];
     if (lib == nil) {
         std::fprintf(stderr, "[APPGL probe] library build failed: %s\n",
                      err.localizedDescription.UTF8String);
