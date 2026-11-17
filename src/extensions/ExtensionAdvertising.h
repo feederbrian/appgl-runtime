@@ -188,12 +188,13 @@ bool nvShaderAtomicInt64Requested();
 
 // GL_NV_shader_atomic_float: atomicAdd and atomicExchange on single-precision
 // floats in buffer and shared variables, and imageAtomicAdd and
-// imageAtomicExchange on float images. The translated stages use Metal's
-// float atomics in device memory and, in threadgroup memory, the 32-bit
-// unsigned atomics on the value's bits. True unless
-// APPGL_ADVERTISE_NV_SHADER_ATOMIC_FLOAT=0: while it is false the name is not
-// advertised, and the front end refuses the extension's directive and leaves
-// its macro undefined.
+// imageAtomicExchange on float images. In threadgroup memory the translated
+// stages make both of the 32-bit unsigned atomics on the value's bits. In
+// device memory (a buffer, or the buffer behind an emulated image atomic) the
+// exchange is the 32-bit unsigned exchange of the value's bits and the add is
+// Metal's float add. True unless APPGL_ADVERTISE_NV_SHADER_ATOMIC_FLOAT=0:
+// while it is false the name is not advertised, and the front end refuses the
+// extension's directive and leaves its macro undefined.
 bool nvShaderAtomicFloatRequested();
 
 // GL_INTEL_shader_atomic_float_minmax: atomicMin, atomicMax, atomicExchange
