@@ -6,7 +6,8 @@ offscreen framebuffer.
 
 ## Prerequisites
 
-- macOS 14 or later with the Xcode command line tools installed.
+- An Apple silicon Mac running macOS 27 or later, with Xcode 27 or its
+  command line tools installed.
 - CMake 3.28 or later.
 - Python 3.10 or later (used by the dispatch codegen tool).
 - Optional: `glslang` and `SPIRV-Cross` sources fetched via

@@ -1,17 +1,21 @@
 cmake_minimum_required(VERSION 3.28)
 
-# Pin the macOS deployment target so both AppGL and its vendored shader
-# translator dependencies (glslang, SPIRV-Cross) produce object files
-# targeting the same platform version that the consuming Xcode projects
-# (ogl-46-mac framework and ogl-test-application) link against. Without
-# this pin, CMake defaults to the host OS's current SDK version, which
-# causes "built for newer macOS version than being linked" warnings for
-# every translation unit in the static libs when those `.a` files are
-# pulled into the 14.0-targeted Xcode framework build.
+# AppGL supports Apple silicon Macs running macOS 27 or later. Pin the
+# deployment target and the architecture so AppGL and its vendored shader
+# translator dependencies (glslang, SPIRV-Cross) produce object files for the
+# same platform version, whatever the host's SDK defaults to. A project that
+# links the static libraries must target macOS 27.0 or later as well, or the
+# linker warns that every translation unit was built for a newer system.
 #
-# Set BEFORE `project()` so it propagates to every sub-project registered
-# via add_subdirectory (including third_party/glslang and SPIRV-Cross).
-set(CMAKE_OSX_DEPLOYMENT_TARGET "14.0" CACHE STRING "Minimum macOS deployment target")
+# macOS 27 does not run on Intel Macs, so no Intel configuration is built or
+# measured.
+#
+# Set BEFORE `project()` so both propagate to every sub-project registered
+# via add_subdirectory (including third_party/glslang and SPIRV-Cross). A
+# build directory configured earlier keeps its cached values: configure a
+# new one.
+set(CMAKE_OSX_DEPLOYMENT_TARGET "27.0" CACHE STRING "Minimum macOS deployment target")
+set(CMAKE_OSX_ARCHITECTURES "arm64" CACHE STRING "AppGL builds for Apple silicon only")
 
 project(AppGL LANGUAGES C CXX OBJCXX)
 
