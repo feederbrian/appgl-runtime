@@ -6546,6 +6546,20 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
         // surfaces as an ExtInst on some weird glslang build, the
         // default arm below will bail with a useful diagnostic.
         case ::GLSLstd450Normalize: {
+            if (resultIsDouble) {
+                // normalize of doubles: x / length(x) at double precision (a
+                // zero vector gives zero, as the float path does).
+                Value r = a;
+                r.hasDouble = true;
+                double s = 0.0;
+                for (int k = 0; k < a.componentCount(); ++k) s += realLane(a, k) * realLane(a, k);
+                s = std::sqrt(s);
+                for (int k = 0; k < a.componentCount(); ++k) {
+                    r.d[k] = s > 0.0 ? realLane(a, k) / s : 0.0;
+                    r.f[k] = static_cast<float>(r.d[k]);
+                }
+                return r;
+            }
             Value r = a;
             float s = 0.0f;
             for (int k = 0; k < a.componentCount(); ++k) s += a.f[k] * a.f[k];
@@ -6559,6 +6573,20 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
             return r;
         }
         case ::GLSLstd450Cross: {
+            if (resultIsDouble) {
+                // cross of dvec3: (x1 * y2 - y1 * x2, x2 * y0 - y2 * x0,
+                // x0 * y1 - y0 * x1) at double precision.
+                Value r;
+                r.kind = Value::Kind::Float3;
+                r.hasDouble = true;
+                const double x0 = realLane(a, 0), x1 = realLane(a, 1), x2 = realLane(a, 2);
+                const double y0 = realLane(b, 0), y1 = realLane(b, 1), y2 = realLane(b, 2);
+                r.d[0] = x1 * y2 - y1 * x2;
+                r.d[1] = x2 * y0 - y2 * x0;
+                r.d[2] = x0 * y1 - y0 * x1;
+                for (int k = 0; k < 3; ++k) r.f[k] = static_cast<float>(r.d[k]);
+                return r;
+            }
             Value r;
             r.kind = Value::Kind::Float3;
             r.f[0] = a.f[1] * b.f[2] - a.f[2] * b.f[1];
@@ -6568,6 +6596,19 @@ Value Interpreter::evalExtInst(std::uint32_t glslOp,
             return r;
         }
         case ::GLSLstd450Reflect: {
+            if (resultIsDouble) {
+                // reflect of doubles: I - 2 * dot(N, I) * N at double
+                // precision.
+                Value r = a;
+                r.hasDouble = true;
+                double dotNI = 0.0;
+                for (int k = 0; k < a.componentCount(); ++k) dotNI += realLane(b, k) * realLane(a, k);
+                for (int k = 0; k < a.componentCount(); ++k) {
+                    r.d[k] = realLane(a, k) - 2.0 * dotNI * realLane(b, k);
+                    r.f[k] = static_cast<float>(r.d[k]);
+                }
+                return r;
+            }
             // reflect(I, N) = I - 2 * dot(N, I) * N
             Value r = a;
             float dotNI = 0.0f;
