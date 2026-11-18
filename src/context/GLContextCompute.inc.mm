@@ -234,6 +234,7 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
 
     ComputeDispatchInfo info;
     info.metalComputePipelineState = programObject->metalComputePipelineState;
+    info.computeMSL = &programObject->computeMSL;
     info.metalComputeFunction = programObject->metalComputeFunction;
     info.needsSSBOSizeBuffer =
         programObject->computeMSL.find("spvBufferSizeConstants") != std::string::npos;
@@ -777,6 +778,43 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
             ComputeDispatchInfo::TextureBinding tb;
             tb.metalTexture = resolvedMetalTexture;
             tb.metalSamplerState = metalSamplerState;
+            // GL 4.6 core section 8.14.2: the binding's part in a lookup with
+            // a border colour that a Metal sampler cannot hold.
+            {
+                void* borderBlack = texObj->metalSamplerBorderBlack;
+                void* borderWhite = texObj->metalSamplerBorderWhite;
+                if (samplerName != 0) {
+                    if (GLSamplerObject* borderSampler =
+                            impl_->objects->samplers().get(samplerName)) {
+                        borderBlack = borderSampler->metalSamplerBorderBlack;
+                        borderWhite = borderSampler->metalSamplerBorderWhite;
+                    }
+                }
+                const char* borderDeclined = twoSampleBorderDeclined(
+                    samplerGLType, texObj->desc.internalFormat, *completenessParams,
+                    completenessParams->reductionMode, borderBlack, borderWhite);
+                if (borderDeclined == nullptr) {
+                    GLTextureParameters sampledBorder = *completenessParams;
+                    sampledBorder.swizzle = texObj->params.swizzle;
+                    const std::array<GLfloat, 4> colour =
+                        appglImmediateResolvedBorderColor(
+                            texObj->desc.internalFormat, sampledBorder);
+                    tb.borderSamplerBlack = borderBlack;
+                    tb.borderSamplerWhite = borderWhite;
+                    tb.twoSampleBorderColor = {colour[0], colour[1], colour[2], colour[3]};
+                    tb.hasTwoSampleBorderColor = true;
+                    if (!borderColorHeldByMetalSampler(*completenessParams)) {
+                        tb.borderClampMask |=
+                            TranslatedDrawInfo::TextureBinding::kBorderTwoSampleBit;
+                    }
+                }
+                traceTwoSampleBorderBinding(
+                    "compute", samp.metalBinding + static_cast<std::uint32_t>(arrayElement),
+                    texName, *completenessParams, borderDeclined,
+                    (tb.borderClampMask &
+                     TranslatedDrawInfo::TextureBinding::kBorderTwoSampleBit) != 0u,
+                    tb.twoSampleBorderColor);
+            }
             if (texObj->target == GL_TEXTURE_BUFFER &&
                 texObj->desc.sourceBuffer != 0) {
                 tb.textureBufferLogicalSize =
@@ -1279,6 +1317,7 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
     }
     ComputeDispatchInfo info;
     info.metalComputePipelineState = programObject->metalComputePipelineState;
+    info.computeMSL = &programObject->computeMSL;
     info.metalComputeFunction = programObject->metalComputeFunction;
     info.needsSSBOSizeBuffer =
         programObject->computeMSL.find("spvBufferSizeConstants") != std::string::npos;
@@ -1638,6 +1677,43 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
             ComputeDispatchInfo::TextureBinding tb;
             tb.metalTexture = resolvedMetalTexture;
             tb.metalSamplerState = metalSamplerState;
+            // GL 4.6 core section 8.14.2: the binding's part in a lookup with
+            // a border colour that a Metal sampler cannot hold.
+            {
+                void* borderBlack = texObj->metalSamplerBorderBlack;
+                void* borderWhite = texObj->metalSamplerBorderWhite;
+                if (samplerName != 0) {
+                    if (GLSamplerObject* borderSampler =
+                            impl_->objects->samplers().get(samplerName)) {
+                        borderBlack = borderSampler->metalSamplerBorderBlack;
+                        borderWhite = borderSampler->metalSamplerBorderWhite;
+                    }
+                }
+                const char* borderDeclined = twoSampleBorderDeclined(
+                    samplerGLType, texObj->desc.internalFormat, *completenessParams,
+                    completenessParams->reductionMode, borderBlack, borderWhite);
+                if (borderDeclined == nullptr) {
+                    GLTextureParameters sampledBorder = *completenessParams;
+                    sampledBorder.swizzle = texObj->params.swizzle;
+                    const std::array<GLfloat, 4> colour =
+                        appglImmediateResolvedBorderColor(
+                            texObj->desc.internalFormat, sampledBorder);
+                    tb.borderSamplerBlack = borderBlack;
+                    tb.borderSamplerWhite = borderWhite;
+                    tb.twoSampleBorderColor = {colour[0], colour[1], colour[2], colour[3]};
+                    tb.hasTwoSampleBorderColor = true;
+                    if (!borderColorHeldByMetalSampler(*completenessParams)) {
+                        tb.borderClampMask |=
+                            TranslatedDrawInfo::TextureBinding::kBorderTwoSampleBit;
+                    }
+                }
+                traceTwoSampleBorderBinding(
+                    "compute", samp.metalBinding + static_cast<std::uint32_t>(arrayElement),
+                    texName, *completenessParams, borderDeclined,
+                    (tb.borderClampMask &
+                     TranslatedDrawInfo::TextureBinding::kBorderTwoSampleBit) != 0u,
+                    tb.twoSampleBorderColor);
+            }
             if (texObj->target == GL_TEXTURE_BUFFER &&
                 texObj->desc.sourceBuffer != 0) {
                 tb.textureBufferLogicalSize =

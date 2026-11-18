@@ -1237,6 +1237,9 @@ struct ComputeDispatchInfo {
     // `newArgumentEncoderWithBufferIndex:` when APPGL_ENABLE_ARGUMENT_
     // BUFFERS is set. Left null outside argbuf mode.
     void* metalComputeFunction = nullptr;     // id<MTLFunction>
+    // The kernel's text, from which a two-sample variant is made when a
+    // binding holds a border colour that a Metal sampler cannot hold.
+    const std::string* computeMSL = nullptr;
     std::uint32_t groupsX = 1;
     std::uint32_t groupsY = 1;
     std::uint32_t groupsZ = 1;
@@ -1267,6 +1270,14 @@ struct ComputeDispatchInfo {
         std::size_t imageAtomicBufferOffset = 0;
         std::uint32_t imageAtomicBufferSlot = 0xFFFFFFFFu;
         std::uint32_t metalSlot = 0;
+        // The two-sample lookup of a border colour that a Metal sampler
+        // cannot hold, as TranslatedDrawInfo::TextureBinding carries it
+        // (only its kBorderTwoSampleBit is read in borderClampMask).
+        std::uint32_t borderClampMask = 0;
+        void* borderSamplerBlack = nullptr;  // id<MTLSamplerState>
+        void* borderSamplerWhite = nullptr;  // id<MTLSamplerState>
+        std::array<float, 4> twoSampleBorderColor = {0.0f, 0.0f, 0.0f, 0.0f};
+        bool hasTwoSampleBorderColor = false;
     };
     std::vector<TextureBinding> textures;
 

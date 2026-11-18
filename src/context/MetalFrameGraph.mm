@@ -38102,6 +38102,49 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         if (pso == nil) {
             return false;
         }
+        // GL 4.6 core section 8.14.2: a kernel whose bindings hold a border
+        // colour that a Metal sampler cannot hold runs its two-sample text
+        // (appglRewriteMslForTwoSampleBorder); the pipeline of a text is
+        // kept for the process.
+        AppGLTwoSampleBorderRewrite twoSampleBorderCompute;
+        if (info.computeMSL != nullptr && !forceArgumentBuffersEnabled()) {
+            std::vector<std::uint32_t> emulated;
+            std::vector<std::uint32_t> twinned;
+            appglTwoSampleBorderSlots(info.textures, emulated, twinned);
+            if (!emulated.empty()) {
+                twoSampleBorderCompute = appglRewriteMslForTwoSampleBorder(
+                    *info.computeMSL, emulated, twinned,
+                    AppGLTwoSampleBorderStage::Compute);
+                if (twoSampleBorderCompute.declined == nullptr) {
+                    static std::unordered_map<std::string, void*> twoSampleBorderPipelines;
+                    void*& kept = twoSampleBorderPipelines[twoSampleBorderCompute.msl];
+                    if (kept == nullptr) {
+                        std::string buildError;
+                        kept = buildComputePipelineState(twoSampleBorderCompute.msl,
+                                                         &buildError);
+                        if (const char* dumpPath = std::getenv("APPGL_DUMP_FINAL_MSL")) {
+                            static std::atomic<int> borderDumpCounter{0};
+                            char path[512];
+                            std::snprintf(path, sizeof(path), "%s/border_compute_%04d.metal",
+                                          dumpPath, borderDumpCounter.fetch_add(1));
+                            if (FILE* file = std::fopen(path, "w")) {
+                                std::fwrite(twoSampleBorderCompute.msl.data(), 1,
+                                            twoSampleBorderCompute.msl.size(), file);
+                                std::fclose(file);
+                            }
+                        }
+                    }
+                    if (kept != nullptr) {
+                        pso = (__bridge id<MTLComputePipelineState>)kept;
+                    } else {
+                        twoSampleBorderCompute.declined =
+                            "the kernel's two-sample text did not build";
+                    }
+                }
+                appglTraceTwoSampleBorderRewrite("compute", "kernel", 0u, emulated,
+                                                 twoSampleBorderCompute);
+            }
+        }
         // End any open render encoder to avoid nesting encoders on one
         // command buffer. Use our own dedicated command buffer so the
         // flushForReadback plumbing for render paths stays separate.
@@ -38413,6 +38456,25 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                                            tb.imageAtomicBufferSlot)];
                     }
                 }
+            }
+            if (twoSampleBorderCompute.declined == nullptr) {
+                for (const auto& param : twoSampleBorderCompute.params) {
+                    for (const auto& tb : info.textures) {
+                        if (tb.metalSlot != param.textureSlot) {
+                            continue;
+                        }
+                        [enc setSamplerState:(__bridge id<MTLSamplerState>)tb.borderSamplerBlack
+                                     atIndex:static_cast<NSUInteger>(param.blackSamplerSlot)];
+                        [enc setSamplerState:(__bridge id<MTLSamplerState>)tb.borderSamplerWhite
+                                     atIndex:static_cast<NSUInteger>(param.whiteSamplerSlot)];
+                    }
+                }
+                std::vector<std::array<float, 4>> colours;
+                appglTwoSampleBorderColours(info.textures,
+                                            twoSampleBorderCompute.colourCount, colours);
+                [enc setBytes:colours.data()
+                       length:static_cast<NSUInteger>(colours.size() * sizeof(colours[0]))
+                      atIndex:static_cast<NSUInteger>(twoSampleBorderCompute.colourBufferSlot)];
             }
             {
                 std::vector<std::uint32_t> textureBufferSizes;
