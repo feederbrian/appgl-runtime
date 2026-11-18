@@ -866,7 +866,7 @@ bool intelShaderAtomicFloatMinmaxRequested() {
 bool extShaderFramebufferFetchRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-shader-framebuffer-fetch", {},
-        {"APPGL_ADVERTISE_EXT_SHADER_FRAMEBUFFER_FETCH"}, false);
+        {"APPGL_ADVERTISE_EXT_SHADER_FRAMEBUFFER_FETCH"}, true);
     return enabled;
 }
 

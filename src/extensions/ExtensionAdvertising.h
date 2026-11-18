@@ -218,8 +218,8 @@ bool intelShaderAtomicFloatMinmaxRequested();
 // on entry to the fragment shader, the value last written to its colour
 // attachment at the fragment's sample, coherently with every earlier
 // fragment (the extension's changes to the OpenGL ES 3.0 shader outputs,
-// which apply from GL 3.0), in either profile. False unless
-// APPGL_ADVERTISE_EXT_SHADER_FRAMEBUFFER_FETCH=1: while it is false the
+// which apply from GL 3.0), in either profile. True unless
+// APPGL_ADVERTISE_EXT_SHADER_FRAMEBUFFER_FETCH=0: while it is false the
 // name is not advertised and the front end refuses its directive, in an
 // ES-profile source too, and leaves its macro undefined. The extension's
 // gl_LastFragData (GLSL 1.10 / 1.20, ESSL 1.00) is not provided by either
