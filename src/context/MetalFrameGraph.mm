@@ -34870,7 +34870,29 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             tessTFGeneratedVerts > 0) {
             return true;
         }
-        id<MTLLibrary> tesLib = getOrCompileLibrary(*info.tessEvalMSL);
+        // GL 4.6 core section 8.14.2: an evaluation shader whose bindings
+        // hold a border colour that a Metal sampler cannot hold runs its
+        // two-sample text (appglRewriteMslForTwoSampleBorder); the pipeline
+        // is built for each draw.
+        AppGLTwoSampleBorderRewrite twoSampleBorderTes;
+        const std::string* tessEvalSource = info.tessEvalMSL;
+        {
+            std::vector<std::uint32_t> emulated;
+            std::vector<std::uint32_t> twinned;
+            appglTwoSampleBorderSlots(info.tessEvalTextures, emulated, twinned);
+            if (!emulated.empty()) {
+                twoSampleBorderTes = appglRewriteMslForTwoSampleBorder(
+                    *info.tessEvalMSL, emulated, twinned,
+                    AppGLTwoSampleBorderStage::Vertex);
+                appglTraceTwoSampleBorderRewrite("tessellation", "evaluation",
+                                                 info.program, emulated,
+                                                 twoSampleBorderTes);
+                if (twoSampleBorderTes.declined == nullptr) {
+                    tessEvalSource = &twoSampleBorderTes.msl;
+                }
+            }
+        }
+        id<MTLLibrary> tesLib = getOrCompileLibrary(*tessEvalSource);
         if (tesLib == nil) return false;
         // GL 4.6 section 17.3.4 with depth clamping at a depth range other
         // than [0, 1]: the fragment function returns its depth clamped to the
@@ -35337,6 +35359,25 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         [enc setRenderPipelineState:renderPSO];
         bindVertexTextures(enc, info.tessEvalTextures);
         bindFragmentTextures(enc, info.fragmentTextures);
+        if (twoSampleBorderTes.declined == nullptr) {
+            for (const auto& param : twoSampleBorderTes.params) {
+                for (const auto& binding : info.tessEvalTextures) {
+                    if (binding.metalSlot != param.textureSlot) {
+                        continue;
+                    }
+                    [enc setVertexSamplerState:(__bridge id<MTLSamplerState>)binding.borderSamplerBlack
+                                       atIndex:static_cast<NSUInteger>(param.blackSamplerSlot)];
+                    [enc setVertexSamplerState:(__bridge id<MTLSamplerState>)binding.borderSamplerWhite
+                                       atIndex:static_cast<NSUInteger>(param.whiteSamplerSlot)];
+                }
+            }
+            std::vector<std::array<float, 4>> colours;
+            appglTwoSampleBorderColours(info.tessEvalTextures,
+                                        twoSampleBorderTes.colourCount, colours);
+            [enc setVertexBytes:colours.data()
+                         length:static_cast<NSUInteger>(colours.size() * sizeof(colours[0]))
+                        atIndex:static_cast<NSUInteger>(twoSampleBorderTes.colourBufferSlot)];
+        }
         // A function that queries a buffer texture's size reads it from the
         // sizes sidecar the translator declares at the graphics slot when the
         // slot is free (ShaderTranslator.cpp injectTextureBufferSizeSidecar);
