@@ -2974,8 +2974,26 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
     }
     const int cubeFace = Impl::cubeFaceIndexForTarget(target);
     const GLenum effectiveTarget = cubeFace >= 0 ? GL_TEXTURE_CUBE_MAP : target;
-    if (isASTCCompressedInternalFormat(internalformat) &&
-        effectiveTarget == GL_TEXTURE_3D) {
+    // KHR_texture_compression_astc_hdr's "3D Tex." column (table 8.14, GL 4.6):
+    // CompressedTexImage3D of an ASTC format with target TEXTURE_3D is
+    // INVALID_OPERATION unless the column is checked. It is checked for every
+    // ASTC format while GL_KHR_texture_compression_astc_sliced_3d is offered:
+    // the image is then made of slices of two-dimensional blocks, one slice
+    // per image of the level, and takes the volume route below.
+    static const bool traceAstcSliced3d =
+        std::getenv("APPGL_TRACE_ASTC_SLICED_3D") != nullptr;
+    const bool astcSlicedVolume =
+        isASTCCompressedInternalFormat(internalformat) &&
+        effectiveTarget == GL_TEXTURE_3D;
+    if (astcSlicedVolume &&
+        !extensions::ExtensionRegistry::isExtensionActive(
+            "GL_KHR_texture_compression_astc_sliced_3d")) {
+        if (traceAstcSliced3d) {
+            std::fprintf(stderr,
+                         "[ASTC-SLICED-3D] refused: format 0x%04X level %d, "
+                         "the sliced 3D extension is not offered\n",
+                         static_cast<unsigned>(internalformat), level);
+        }
         pushError(GL_INVALID_OPERATION);
         return false;
     }
@@ -3020,15 +3038,17 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
     }
     // GL 4.6 core section 8.7 and ARB_texture_compression_bptc: a BPTC image
     // can be three-dimensional, compressed as one slice of two-dimensional
-    // blocks per image of the level. Such a TEXTURE_3D image is kept in a
-    // three-dimensional texture of the format's block pixel format; the
-    // other block formats here are two-dimensional only.
+    // blocks per image of the level; so can an ASTC image while the sliced
+    // 3D extension is offered (checked above). Such a TEXTURE_3D image is
+    // kept in a three-dimensional texture of the format's block pixel
+    // format; the other block formats here are two-dimensional only.
     const bool volumeTexture =
         effectiveTarget == GL_TEXTURE_3D &&
         (internalformat == GL_COMPRESSED_RGBA_BPTC_UNORM ||
          internalformat == GL_COMPRESSED_SRGB_ALPHA_BPTC_UNORM ||
          internalformat == GL_COMPRESSED_RGB_BPTC_SIGNED_FLOAT ||
-         internalformat == GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT);
+         internalformat == GL_COMPRESSED_RGB_BPTC_UNSIGNED_FLOAT ||
+         astcSlicedVolume);
     if (effectiveTarget == GL_TEXTURE_CUBE_MAP_ARRAY) {
         if (width != height || (depth % 6) != 0) {
             pushError(GL_INVALID_VALUE);
@@ -3285,6 +3305,16 @@ bool GLContext::compressedTexImage(GLenum target, GLint level,
                             mipmapLevel:mipLevel
                               withBytes:static_cast<const std::uint8_t*>(data) + offset
                             bytesPerRow:srcRowBytes];
+            }
+            if (astcSlicedVolume && traceAstcSliced3d) {
+                std::fprintf(stderr,
+                             "[ASTC-SLICED-3D] level %lu kept: %lux%lu, %lu slices, "
+                             "%d bytes, format 0x%04X\n",
+                             static_cast<unsigned long>(mipLevel),
+                             static_cast<unsigned long>(region.size.width),
+                             static_cast<unsigned long>(region.size.height),
+                             static_cast<unsigned long>(volumeSlices), imageSize,
+                             static_cast<unsigned>(internalformat));
             }
         } else if (slicedTexture) {
             for (NSUInteger slice = 0; slice < uploadSlices; ++slice) {

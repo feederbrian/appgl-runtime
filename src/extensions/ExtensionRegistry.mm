@@ -119,6 +119,23 @@ bool isASTCLDRAvailable(ExtensionContext& ctx) {
     return device != nil && [device supportsFamily:MTLGPUFamilyApple1];
 }
 
+// GL_KHR_texture_compression_astc_sliced_3d checks the "3D Tex." column of
+// the compressed formats table (8.14 in GL 4.6) for every ASTC format of
+// the LDR profile: a TEXTURE_3D image is made of slices of two-dimensional
+// blocks. Offered beside the LDR profile on a device with compressed volume
+// textures, while its flag is on.
+const char* astcSliced3dExtensionString() {
+    return "GL_KHR_texture_compression_astc_sliced_3d";
+}
+
+bool isASTCSliced3dAvailable(ExtensionContext& ctx) {
+    if (!khrTextureCompressionAstcSliced3dRequested() || !isASTCLDRAvailable(ctx)) {
+        return false;
+    }
+    id<MTLDevice> device = (__bridge id<MTLDevice>)ctx.metalDevice();
+    return [device supportsFamily:MTLGPUFamilyApple3];
+}
+
 struct CompressionExtensionRegistrar {
     CompressionExtensionRegistrar() {
         ExtensionRegistry::registerModule({
@@ -134,6 +151,15 @@ struct CompressionExtensionRegistrar {
             "texture_compression_astc_ldr",
             astcLdrExtensionString,
             isASTCLDRAvailable,
+            nullptr,
+            nullptr,
+            {},
+            {},
+        });
+        ExtensionRegistry::registerModule({
+            "texture_compression_astc_sliced_3d",
+            astcSliced3dExtensionString,
+            isASTCSliced3dAvailable,
             nullptr,
             nullptr,
             {},

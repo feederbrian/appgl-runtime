@@ -902,6 +902,13 @@ bool arbDepthClampRequested() {
     return enabled;
 }
 
+bool khrTextureCompressionAstcSliced3dRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-khr-texture-compression-astc-sliced-3d", {},
+        {"APPGL_ADVERTISE_KHR_TEXTURE_COMPRESSION_ASTC_SLICED_3D"}, false);
+    return enabled;
+}
+
 bool intelBlackholeRenderRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-intel-blackhole-render", {},

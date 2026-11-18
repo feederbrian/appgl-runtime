@@ -97,6 +97,15 @@ bool meshShaderStagesRequested();
 // undefined. DEPTH_CLAMP is core state and is accepted either way.
 bool arbDepthClampRequested();
 
+// GL_KHR_texture_compression_astc_sliced_3d: three-dimensional images of the
+// LDR profile's ASTC formats, each image of a level a slice of
+// two-dimensional blocks (CompressedTexImage3D with target TEXTURE_3D), on a
+// device with compressed volume textures. False unless
+// APPGL_ADVERTISE_KHR_TEXTURE_COMPRESSION_ASTC_SLICED_3D=1; while it is
+// false the name is not advertised, its shading-language macro is undefined
+// and an ASTC image of TEXTURE_3D is refused with INVALID_OPERATION.
+bool khrTextureCompressionAstcSliced3dRequested();
+
 // GL_INTEL_blackhole_render: while BLACKHOLE_RENDER_INTEL is enabled the
 // rendering commands (GL 4.6 section 2.4: the drawing commands,
 // BlitFramebuffer, Clear, ClearBuffer* and DispatchCompute*) have no
