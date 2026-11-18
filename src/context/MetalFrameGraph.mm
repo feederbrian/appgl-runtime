@@ -3634,6 +3634,17 @@ static bool translatedDrawHasParallelUnsafeSideEffect(
     return false;
 }
 
+// Defined with the fragment depth helpers below: the structural rejection
+// leaves a draw that takes a depth-clamping variant to the serial encoder.
+static MTLPixelFormat translatedDrawDepthAttachmentFormat(
+    const TranslatedDrawInfo& info);
+static bool appglDepthClampNeedsFragmentDepth(bool depthClampEnabled,
+                                              bool depthTestEnabled,
+                                              bool depthAttachment,
+                                              double nearValue,
+                                              double farValue,
+                                              const char* route);
+
 // S25 W2.1: the plan-INDEPENDENT structural rejections — the cheap checks
 // that need no TranslatedDrawPlan. Factored out so the gate and the W2.1
 // resolve-gating agree on exactly which draws are rejected before any plan
@@ -3651,6 +3662,17 @@ static bool translatedDrawParallelStructuralReject(
     }
     if (info.rasterizerDiscard) {
         reason = ParallelEncodeBoundaryReason::RasterizerDiscard;
+        return true;
+    }
+    // GL 4.6 section 17.3.4: the serial encoder draws a depth-tested draw
+    // with depth clamping at a depth range other than [0, 1] through a
+    // variant of its fragment function that returns the clamped depth; the
+    // batched encoders draw the program's own.
+    if (appglDepthClampNeedsFragmentDepth(
+            info.depthClampEnabled, info.depthTestEnabled,
+            translatedDrawDepthAttachmentFormat(info) != MTLPixelFormatInvalid,
+            info.depthRangeNear, info.depthRangeFar, nullptr)) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return true;
     }
     // F74: vertex pulls bind their buffers on the serial path only.
@@ -8513,6 +8535,295 @@ static std::string rewriteFragmentMSLWithoutDepthOutput(const std::string& fsMsl
     return out;
 }
 
+// APPGL_TRACE_DEPTH_CLAMP=1 also names, for each draw with depth clamping, a
+// depth test and a depth image, whether its fragment function returns the
+// clamped depth or is kept at the depth range [0, 1].
+static bool appglTraceDepthClampEnabled()
+{
+    static const bool enabled = std::getenv("APPGL_TRACE_DEPTH_CLAMP") != nullptr;
+    return enabled;
+}
+
+static void appglTraceDepthClampFragment(const char* route,
+                                         const char* declined,
+                                         double low,
+                                         double high)
+{
+    if (!appglTraceDepthClampEnabled()) {
+        return;
+    }
+    if (declined == nullptr) {
+        std::fprintf(stderr,
+                     "[DEPTH-CLAMP] route=%s fragment-depth=clamped range=%.9g,%.9g\n",
+                     route, low, high);
+    } else {
+        std::fprintf(stderr,
+                     "[DEPTH-CLAMP] route=%s fragment-depth=declined reason=%s "
+                     "range=%.9g,%.9g\n",
+                     route, declined, low, high);
+    }
+}
+
+// GL 4.6 section 17.3.4: while depth clamping is enabled the depth buffer
+// test compares the incoming fragment's zw clamped to [min(n, f), max(n, f)],
+// n and f the near and far depth range values. The clip mode of the draw's
+// encoder keeps the geometry beyond the near and far planes. In that mode
+// Metal tests and stores the depth clamped to the depth range for a
+// fragment function that neither discards nor writes a sample mask; for one
+// that can discard the fragment or that writes a sample mask it tests and
+// stores the depth clamped to [0, 1]. With the depth range [0, 1], in
+// either order, that is the range, so such a draw keeps its fragment
+// function, its early depth test and its per-sample depth. At any other
+// range a draw with depth clamping, the depth test and a depth image takes
+// a fragment function that returns the clamped depth, and the test compares
+// the returned value (without a depth image the depth test passes and no
+// depth is stored). Given a route name, the trace names a draw kept at the
+// range [0, 1].
+static bool appglDepthClampNeedsFragmentDepth(bool depthClampEnabled,
+                                              bool depthTestEnabled,
+                                              bool depthAttachment,
+                                              double nearValue,
+                                              double farValue,
+                                              const char* route)
+{
+    if (!depthClampEnabled || !depthTestEnabled || !depthAttachment) {
+        return false;
+    }
+    const double low = std::min(nearValue, farValue);
+    const double high = std::max(nearValue, farValue);
+    if (low == 0.0 && high == 1.0) {
+        if (route != nullptr && appglTraceDepthClampEnabled()) {
+            std::fprintf(stderr,
+                         "[DEPTH-CLAMP] route=%s fragment-depth=kept "
+                         "reason=unit-range range=%.9g,%.9g\n",
+                         route, low, high);
+        }
+        return false;
+    }
+    return true;
+}
+
+// The bounds a draw's fragment function clamps its depth to: the draw's
+// depth range, or the one range all its viewports share. A draw whose
+// viewports carry different ranges is named (one function serves every
+// viewport of the draw) and keeps its function.
+static const char* appglDepthClampBounds(
+    double nearValue,
+    double farValue,
+    const TranslatedDrawInfo::ViewportEntry* viewports,
+    std::size_t viewportCount,
+    GLfloat* low,
+    GLfloat* high)
+{
+    if (viewports != nullptr && viewportCount > 1) {
+        nearValue = viewports[0].depthNear;
+        farValue = viewports[0].depthFar;
+        for (std::size_t i = 1; i < viewportCount; ++i) {
+            if (viewports[i].depthNear != nearValue ||
+                viewports[i].depthFar != farValue) {
+                return "viewport-ranges-differ";
+            }
+        }
+    }
+    *low = static_cast<GLfloat>(std::min(nearValue, farValue));
+    *high = static_cast<GLfloat>(std::max(nearValue, farValue));
+    return nullptr;
+}
+
+// GL 4.6 sections 17.3.4 and 15.2.3: the depth the test compares is the
+// fragment's zw clamped to the depth range, and a depth the fragment shader
+// writes is the fragment's zw. This makes main0 return that clamped depth:
+// the shader's own depth output where main0_out has one (its argument
+// becomes any: the clamped value may lie on either side of the rasterized
+// depth), otherwise [[position]].z, the window z after the viewport
+// transform and the depth offset, added as an output. A function without
+// outputs returns a structure that holds the depth alone. The bounds are
+// literals, so each range keys its own pipeline through the text. The text
+// is returned unchanged and *declined names why for a function declared
+// with early fragment tests (Metal refuses a depth output there) and for a
+// form the rewrite does not know.
+static std::string rewriteFragmentMSLForDepthClamp(const std::string& fsMsl,
+                                                   GLfloat low,
+                                                   GLfloat high,
+                                                   const char** declined)
+{
+    if (declined != nullptr) {
+        *declined = nullptr;
+    }
+    auto decline = [&](const char* why) -> std::string {
+        if (declined != nullptr) {
+            *declined = why;
+        }
+        return fsMsl;
+    };
+    static constexpr const char* kStructEntry = "fragment main0_out main0(";
+    static constexpr const char* kVoidEntry = "fragment void main0(";
+    std::size_t entry = fsMsl.find(kStructEntry);
+    const bool voidForm = entry == std::string::npos;
+    const char* entryText = voidForm ? kVoidEntry : kStructEntry;
+    if (voidForm) {
+        entry = fsMsl.find(kVoidEntry);
+    }
+    if (entry == std::string::npos ||
+        fsMsl.find(entryText, entry + 1) != std::string::npos) {
+        return decline("entry-form");
+    }
+    if (fsMsl.find("early_fragment_tests") != std::string::npos) {
+        return decline("early-fragment-tests");
+    }
+    const std::size_t openParen = entry + std::strlen(entryText) - 1;
+    std::size_t closeParen = std::string::npos;
+    int parenDepth = 0;
+    for (std::size_t p = openParen; p < fsMsl.size(); ++p) {
+        if (fsMsl[p] == '(') {
+            ++parenDepth;
+        } else if (fsMsl[p] == ')' && --parenDepth == 0) {
+            closeParen = p;
+            break;
+        }
+    }
+    const std::size_t bodyOpen = closeParen == std::string::npos
+        ? std::string::npos
+        : fsMsl.find('{', closeParen);
+    const std::size_t bodyClose = appglFindMatchingBrace(fsMsl, bodyOpen);
+    if (bodyClose == std::string::npos ||
+        fsMsl.find_first_not_of(" \t\r\n", closeParen + 1) != bodyOpen) {
+        return decline("function-form");
+    }
+    // The window z: the function's [[position]] input, or one added.
+    std::string position;
+    std::string addedParameter;
+    const std::size_t positionAttr = fsMsl.find("[[position", openParen);
+    if (positionAttr != std::string::npos && positionAttr < closeParen) {
+        std::size_t nameEnd = positionAttr;
+        while (nameEnd > openParen &&
+               std::isspace(static_cast<unsigned char>(fsMsl[nameEnd - 1]))) {
+            --nameEnd;
+        }
+        std::size_t nameBegin = nameEnd;
+        while (nameBegin > openParen &&
+               appglMslIdentifierChar(fsMsl[nameBegin - 1])) {
+            --nameBegin;
+        }
+        std::size_t typeEnd = nameBegin;
+        while (typeEnd > openParen &&
+               std::isspace(static_cast<unsigned char>(fsMsl[typeEnd - 1]))) {
+            --typeEnd;
+        }
+        if (nameBegin == nameEnd || typeEnd < openParen + 6 ||
+            fsMsl.compare(typeEnd - 6, 6, "float4") != 0) {
+            return decline("position-form");
+        }
+        position = fsMsl.substr(nameBegin, nameEnd - nameBegin);
+    } else if (fsMsl.find("[[position") != std::string::npos) {
+        return decline("position-form");
+    } else {
+        position = "_ap_depth_clamp_position";
+        addedParameter = "float4 _ap_depth_clamp_position [[position]]";
+    }
+    const std::string bounds = ", " + appglFloatLiteral(std::min(low, high)) +
+                               ", " + appglFloatLiteral(std::max(low, high)) + ")";
+    std::string out;
+    out.reserve(fsMsl.size() + 512);
+    std::size_t copied = 0;
+    auto copyTo = [&](std::size_t end) {
+        out.append(fsMsl, copied, end - copied);
+        copied = end;
+    };
+    std::string assignment;
+    std::string voidReturn;
+    if (!voidForm) {
+        const std::size_t structPos = fsMsl.find("struct main0_out");
+        const std::size_t structOpen = structPos == std::string::npos
+            ? std::string::npos
+            : fsMsl.find('{', structPos);
+        const std::size_t structClose = appglFindMatchingBrace(fsMsl, structOpen);
+        if (structClose == std::string::npos || structClose > entry) {
+            return decline("output-form");
+        }
+        const std::size_t depthAttr = fsMsl.find("[[depth(", structOpen);
+        if (depthAttr != std::string::npos && depthAttr < structClose) {
+            const std::size_t secondAttr = fsMsl.find("[[depth(", depthAttr + 1);
+            if (secondAttr != std::string::npos && secondAttr < structClose) {
+                return decline("output-form");
+            }
+            std::size_t nameEnd = depthAttr;
+            while (nameEnd > structOpen &&
+                   std::isspace(static_cast<unsigned char>(fsMsl[nameEnd - 1]))) {
+                --nameEnd;
+            }
+            std::size_t nameBegin = nameEnd;
+            while (nameBegin > structOpen &&
+                   appglMslIdentifierChar(fsMsl[nameBegin - 1])) {
+                --nameBegin;
+            }
+            const std::size_t attrEnd = fsMsl.find("]]", depthAttr);
+            if (nameBegin == nameEnd || attrEnd == std::string::npos ||
+                attrEnd > structClose) {
+                return decline("output-form");
+            }
+            const std::string member = fsMsl.substr(nameBegin, nameEnd - nameBegin);
+            copyTo(depthAttr);
+            out.append("[[depth(any)]]");
+            copied = attrEnd + 2;
+            assignment = "out." + member + " = clamp(out." + member + bounds + ";";
+        } else {
+            std::size_t closeLine = fsMsl.rfind('\n', structClose);
+            closeLine = closeLine == std::string::npos ? structClose : closeLine + 1;
+            if (closeLine <= structOpen) {
+                // the structure on one line
+                copyTo(structClose);
+                out.append(" float _ap_depth_clamp [[depth(any)]]; ");
+            } else {
+                copyTo(closeLine);
+                out.append("    float _ap_depth_clamp [[depth(any)]];\n");
+            }
+            assignment = "out._ap_depth_clamp = clamp(" + position + ".z" + bounds + ";";
+        }
+    } else {
+        std::size_t entryLine = fsMsl.rfind('\n', entry);
+        entryLine = entryLine == std::string::npos ? 0 : entryLine + 1;
+        if (entryLine != entry) {
+            return decline("entry-form");
+        }
+        copyTo(entry);
+        out.append("struct _ap_depth_clamp_out\n{\n    float depth [[depth(any)]];\n};\n\n");
+        out.append("fragment _ap_depth_clamp_out main0(");
+        copied = entry + std::strlen(kVoidEntry);
+        voidReturn = "return _ap_depth_clamp_out{clamp(" + position + ".z" + bounds + "};";
+    }
+    if (!addedParameter.empty()) {
+        copyTo(closeParen);
+        const bool hasParameters =
+            fsMsl.find_first_not_of(" \t\r\n", openParen + 1) < closeParen;
+        out.append(hasParameters ? ", " : "");
+        out.append(addedParameter);
+    }
+    // Every return of main0 returns the clamped depth.
+    const std::string returnText = voidForm ? "return;" : "return out;";
+    std::size_t returns = 0;
+    for (std::size_t p = fsMsl.find(returnText, bodyOpen);
+         p != std::string::npos && p < bodyClose;
+         p = fsMsl.find(returnText, p + returnText.size())) {
+        if (p > 0 && appglMslIdentifierChar(fsMsl[p - 1])) {
+            continue;
+        }
+        copyTo(p);
+        out.append(voidForm ? voidReturn : "{ " + assignment + " return out; }");
+        copied = p + returnText.size();
+        ++returns;
+    }
+    if (!voidForm && returns == 0) {
+        return decline("return-form");
+    }
+    if (voidForm) {
+        copyTo(bodyClose);
+        out.append("    " + voidReturn + "\n");
+    }
+    copyTo(fsMsl.size());
+    return out;
+}
+
 // GL numbers primitives as the application issued them; Metal numbers the
 // primitives the encoder emitted. The expansion of GL_QUADS / GL_QUAD_STRIP
 // emits two triangles per quad and a GL_POLYGON becomes one fan of n-2
@@ -9426,6 +9737,9 @@ struct MetalFrameGraph::Impl {
             releaseOwnedObjCObject(fn);
         }
         for (id<MTLFunction> fn : immediateModeEightTargetFragmentFns) {
+            releaseOwnedObjCObject(fn);
+        }
+        for (id<MTLFunction> fn : immediateModeDepthClampFragmentFns) {
             releaseOwnedObjCObject(fn);
         }
         for (auto& fn : immediateModeLogicOpFragmentFns) {
@@ -11917,6 +12231,39 @@ struct MetalFrameGraph::Impl {
             }
         }
 
+        // GL 4.6 section 17.3.4: with depth clamping and the depth test
+        // enabled the test compares the fragment's window z clamped to the
+        // depth range. At a range other than [0, 1] a variant of the
+        // fragment function returns that depth
+        // (rewriteFragmentMSLForDepthClamp). The variant's text keys its own
+        // pipeline, and no plan is kept for it.
+        std::string depthClampFragmentMSL;
+        bool depthClampFragmentRewritten = false;
+        if (hasFragmentStage && !info.rasterizerDiscard &&
+            appglDepthClampNeedsFragmentDepth(
+                info.depthClampEnabled, info.depthTestEnabled,
+                translatedDrawDepthAttachmentFormat(info) != MTLPixelFormatInvalid,
+                info.depthRangeNear, info.depthRangeFar, "translated")) {
+            GLfloat clampLow = 0.0f;
+            GLfloat clampHigh = 1.0f;
+            const char* declined = appglDepthClampBounds(
+                info.depthRangeNear, info.depthRangeFar, info.viewportArray,
+                info.viewportArrayCount, &clampLow, &clampHigh);
+            if (declined == nullptr) {
+                depthClampFragmentMSL = rewriteFragmentMSLForDepthClamp(
+                    *info.fragmentMSL, clampLow, clampHigh, &declined);
+            }
+            if (declined == nullptr) {
+                depthClampFragmentRewritten = true;
+                info.fragmentMSL = &depthClampFragmentMSL;
+                info.programMslVolatile = true;
+                info.mslPredicateCacheValid = false;
+                info.metalFragmentFunction = nullptr;
+                info.metalFragmentFunctionOut = nullptr;
+            }
+            appglTraceDepthClampFragment("translated", declined, clampLow, clampHigh);
+        }
+
         // Phase 8X Group 4d follow-up¹⁴ — map-based cache lookup.
         // The cache key encodes (colorFormat, blend tuple, per-
         // attribute format tuple) so a program that draws with
@@ -12043,6 +12390,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("polygon_stipple");
             } else if (fragmentDepthOutputRemoved) {
                 rejectTranslatedPlan("fragment_depth_output");
+            } else if (depthClampFragmentRewritten) {
+                rejectTranslatedPlan("depth_clamp");
             } else if (hasAdditionalColorTargets) {
                 rejectTranslatedPlan("mrt_extra_color");
             } else if (forceArgBufEnv) {
@@ -12142,7 +12491,8 @@ struct MetalFrameGraph::Impl {
             depthCompare1DMipTextureSlot(info.fragmentMSL);
         if (info.translatedPlanOut != nullptr) {
             *info.translatedPlanOut = TranslatedDrawPlan{};
-            if (!useArgBuf && !forceArgBufEnv && !oncePerFragmentFS) {
+            if (!useArgBuf && !forceArgBufEnv && !oncePerFragmentFS &&
+                !depthClampFragmentRewritten) {
                 info.translatedPlanOut->valid = true;
                 info.translatedPlanOut->pipelineCacheKey = pipelineCacheKey;
                 info.translatedPlanOut->colorFormat =
@@ -24496,6 +24846,86 @@ fragment AppGLImmediateMaskedMRT8Out appgl_immediate_textured_cube_mrt8_masked_f
         sampleMask,
         appgl_immediate_textured_cube_color(in, tex, samp, textureState));
 }
+
+// GL 4.6 section 17.3.4: with depth clamping enabled the depth test compares
+// the fragment's window z clamped to [min(n, f), max(n, f)]. These forms of
+// the single-target fragment functions above return the colour and that
+// depth: [[position]].z, the window z after the viewport transform and the
+// depth offset, clamped to the bounds in fragment buffer 3.
+struct AppGLImmediateDepthClampOut {
+    float4 color [[color(0)]];
+    float depth [[depth(any)]];
+};
+
+static AppGLImmediateDepthClampOut appgl_immediate_depth_clamped(
+    float4 color,
+    float4 position,
+    float2 depthBounds) {
+    AppGLImmediateDepthClampOut out;
+    out.color = color;
+    out.depth = clamp(position.z, depthBounds.x, depthBounds.y);
+    return out;
+}
+
+fragment AppGLImmediateDepthClampOut appgl_immediate_color_depth_clamp_fs(
+    AppGLImmediateOut in [[stage_in]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant float2& depthBounds [[buffer(3)]]
+) {
+    return appgl_immediate_depth_clamped(
+        appgl_immediate_finish(in.color, in.position, textureState),
+        in.position, depthBounds);
+}
+
+fragment AppGLImmediateDepthClampOut appgl_immediate_textured_depth_clamp_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture2d<float> tex [[texture(0)]],
+    texture2d<float> tex1 [[texture(1)]],
+    sampler samp [[sampler(0)]],
+    sampler samp1 [[sampler(1)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant float2& depthBounds [[buffer(3)]]
+) {
+    return appgl_immediate_depth_clamped(
+        appgl_immediate_textured_2d_color(in, tex, tex1, samp, samp1, textureState),
+        in.position, depthBounds);
+}
+
+fragment AppGLImmediateDepthClampOut appgl_immediate_textured_1d_depth_clamp_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture1d<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant float2& depthBounds [[buffer(3)]]
+) {
+    return appgl_immediate_depth_clamped(
+        appgl_immediate_textured_1d_color(in, tex, samp, textureState),
+        in.position, depthBounds);
+}
+
+fragment AppGLImmediateDepthClampOut appgl_immediate_textured_3d_depth_clamp_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texture3d<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant float2& depthBounds [[buffer(3)]]
+) {
+    return appgl_immediate_depth_clamped(
+        appgl_immediate_textured_3d_color(in, tex, samp, textureState),
+        in.position, depthBounds);
+}
+
+fragment AppGLImmediateDepthClampOut appgl_immediate_textured_cube_depth_clamp_fs(
+    AppGLImmediateOut in [[stage_in]],
+    texturecube<float> tex [[texture(0)]],
+    sampler samp [[sampler(0)]],
+    constant AppGLImmediateTextureState& textureState [[buffer(0)]],
+    constant float2& depthBounds [[buffer(3)]]
+) {
+    return appgl_immediate_depth_clamped(
+        appgl_immediate_textured_cube_color(in, tex, samp, textureState),
+        in.position, depthBounds);
+}
 #endif
 )MSL";
         NSError* error = nil;
@@ -24558,6 +24988,23 @@ fragment AppGLImmediateMaskedMRT8Out appgl_immediate_textured_cube_mrt8_masked_f
             immediateModeEightTargetFunctionsLoaded =
                 immediateModeEightTargetFunctionsLoaded &&
                 immediateModeEightTargetFragmentFns[i] != nil;
+        }
+        // The depth-clamping forms of the five single-target functions;
+        // without them a draw keeps the plain functions.
+        static NSString* const kDepthClampFragmentNames[kImmediateModeDepthClampFragmentCount] = {
+            @"appgl_immediate_color_depth_clamp_fs",
+            @"appgl_immediate_textured_depth_clamp_fs",
+            @"appgl_immediate_textured_1d_depth_clamp_fs",
+            @"appgl_immediate_textured_3d_depth_clamp_fs",
+            @"appgl_immediate_textured_cube_depth_clamp_fs",
+        };
+        immediateModeDepthClampFunctionsLoaded = true;
+        for (std::size_t i = 0; i < kImmediateModeDepthClampFragmentCount; ++i) {
+            immediateModeDepthClampFragmentFns[i] =
+                [immediateModeLibrary newFunctionWithName:kDepthClampFragmentNames[i]];
+            immediateModeDepthClampFunctionsLoaded =
+                immediateModeDepthClampFunctionsLoaded &&
+                immediateModeDepthClampFragmentFns[i] != nil;
         }
         return maskedFragmentFunctionsLoaded
             && immediateModeVertexFn != nil
@@ -24634,7 +25081,8 @@ fragment AppGLImmediateMaskedMRT8Out appgl_immediate_textured_cube_mrt8_masked_f
         bool logicOp = false,
         bool useMRT8 = false,
         const std::array<MTLPixelFormat, 8>* formats8 = nullptr,
-        const std::array<TranslatedDrawInfo::BlendState, 8>* blends8 = nullptr)
+        const std::array<TranslatedDrawInfo::BlendState, 8>* blends8 = nullptr,
+        bool depthClamp = false)
     {
         std::uint64_t key = 0;
         key |= static_cast<std::uint64_t>(colorFormat0 & 0xFF) << 56;
@@ -24678,6 +25126,10 @@ fragment AppGLImmediateMaskedMRT8Out appgl_immediate_textured_cube_mrt8_masked_f
         if (sampleMasked) {
             mix(0x6d61736b6564ULL);
         }
+        // The depth-clamping fragment functions make other pipelines.
+        if (depthClamp) {
+            mix(0x44434c414d50ULL);
+        }
         // An eight-target draw: the format and blend state of each draw
         // buffer past the first; a draw of one or two targets keeps its key.
         if (useMRT8 && formats8 != nullptr && blends8 != nullptr) {
@@ -24711,12 +25163,13 @@ fragment AppGLImmediateMaskedMRT8Out appgl_immediate_textured_cube_mrt8_masked_f
                                       bool logicOp = false,
                                       bool useMRT8 = false,
                                       const std::array<MTLPixelFormat, 8>* formats8 = nullptr,
-                                      const std::array<TranslatedDrawInfo::BlendState, 8>* blends8 = nullptr) {
+                                      const std::array<TranslatedDrawInfo::BlendState, 8>* blends8 = nullptr,
+                                      bool depthClamp = false) {
         const std::uint64_t pipelineKey =
             computeImmediateModePipelineKey(
                 colorFormat0, colorFormat1, depthFormat, stencilFormat,
                 sampleCount, blend0, blend1, useMRT2, sampleMasked, logicOp,
-                useMRT8, formats8, blends8);
+                useMRT8, formats8, blends8, depthClamp);
         if (immediateModeColorPipelineState != nil
             && immediateModeTextured2DPipelineState != nil
             && immediateModeTextured1DPipelineState != nil
@@ -24797,6 +25250,12 @@ fragment AppGLImmediateMaskedMRT8Out appgl_immediate_textured_cube_mrt8_masked_f
         auto fragmentFunction = [&](id<MTLFunction> single,
                                     id<MTLFunction> twoTargets,
                                     std::size_t maskedIndex) -> id<MTLFunction> {
+            // A depth-clamping draw (single target, no sample mask, no
+            // logical operation) takes the form that returns the clamped
+            // depth, in the order colour, 2D, 1D, 3D, cube.
+            if (depthClamp) {
+                return immediateModeDepthClampFragmentFns[maskedIndex / 2u];
+            }
             if (useMRT8 && !logicOp) {
                 return immediateModeEightTargetFragmentFns[
                     maskedIndex + (sampleMasked ? 1u : 0u)];
@@ -29005,6 +29464,33 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         if (logicOpActive && !ensureImmediateModeLogicOpLibrary()) {
             return false;
         }
+        // GL 4.6 section 17.3.4 with depth clamping at a depth range other
+        // than [0, 1]: a depth-tested draw takes the fragment functions that
+        // return the depth clamped to the range. They exist for one colour
+        // target without a sample mask or a colour logical operation; any
+        // other draw keeps the plain functions, and the trace names it.
+        const bool immediateDepthClampWanted = appglDepthClampNeedsFragmentDepth(
+            info.depthClampEnabled, info.depthTestEnabled,
+            depthFormat != MTLPixelFormatInvalid,
+            info.depthRangeNear, info.depthRangeFar, "immediate");
+        const char* immediateDepthClampDeclined = nullptr;
+        if (immediateDepthClampWanted) {
+            if (!immediateModeDepthClampFunctionsLoaded) {
+                immediateDepthClampDeclined = "functions-unavailable";
+            } else if (useMRT2 || useMRT8) {
+                immediateDepthClampDeclined = "several-targets";
+            } else if (sampleMasked) {
+                immediateDepthClampDeclined = "sample-mask";
+            } else if (logicOpActive) {
+                immediateDepthClampDeclined = "logic-op";
+            }
+            appglTraceDepthClampFragment(
+                "immediate", immediateDepthClampDeclined,
+                std::min(info.depthRangeNear, info.depthRangeFar),
+                std::max(info.depthRangeNear, info.depthRangeFar));
+        }
+        const bool immediateDepthClamp =
+            immediateDepthClampWanted && immediateDepthClampDeclined == nullptr;
         if (!ensureImmediateModePipelines(
                 colorFormat,
                 colorFormat1,
@@ -29018,7 +29504,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 logicOpActive,
                 useMRT8,
                 useMRT8 ? &drawFormats : nullptr,
-                useMRT8 ? &drawBlends : nullptr)) {
+                useMRT8 ? &drawBlends : nullptr,
+                immediateDepthClamp)) {
             return false;
         }
 
@@ -29632,6 +30119,15 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         [encoder setFragmentBytes:&textureState
                             length:sizeof(textureState)
                            atIndex:0];
+        if (immediateDepthClamp) {
+            const float depthBounds[2] = {
+                static_cast<float>(std::min(info.depthRangeNear, info.depthRangeFar)),
+                static_cast<float>(std::max(info.depthRangeNear, info.depthRangeFar)),
+            };
+            [encoder setFragmentBytes:depthBounds
+                                length:sizeof(depthBounds)
+                               atIndex:3];
+        }
         if (logicOpActive) {
             const std::uint32_t logicOpState[4] = {
                 static_cast<std::uint32_t>(info.logicOp),
@@ -33481,7 +33977,35 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
         id<MTLLibrary> tesLib = getOrCompileLibrary(*info.tessEvalMSL);
         if (tesLib == nil) return false;
-        id<MTLLibrary> fsLib = getOrCompileLibrary(*info.fragmentMSL);
+        // GL 4.6 section 17.3.4 with depth clamping at a depth range other
+        // than [0, 1]: the fragment function returns its depth clamped to the
+        // range, as on the translated route (the pipeline is built for each
+        // draw).
+        const std::string* tessFragmentSource = info.fragmentMSL;
+        std::string tessDepthClampFragmentMSL;
+        const bool tessDepthAttachment =
+            depthFormat == MTLPixelFormatDepth16Unorm ||
+            depthFormat == MTLPixelFormatDepth32Float ||
+            depthFormat == MTLPixelFormatDepth32Float_Stencil8;
+        if (appglDepthClampNeedsFragmentDepth(
+                info.depthClampEnabled, info.depthTestEnabled,
+                tessDepthAttachment, info.depthRangeNear, info.depthRangeFar,
+                "tessellation")) {
+            GLfloat clampLow = 0.0f;
+            GLfloat clampHigh = 1.0f;
+            const char* declined = appglDepthClampBounds(
+                info.depthRangeNear, info.depthRangeFar, info.viewportArray,
+                info.viewportArrayCount, &clampLow, &clampHigh);
+            if (declined == nullptr) {
+                tessDepthClampFragmentMSL = rewriteFragmentMSLForDepthClamp(
+                    *info.fragmentMSL, clampLow, clampHigh, &declined);
+            }
+            if (declined == nullptr) {
+                tessFragmentSource = &tessDepthClampFragmentMSL;
+            }
+            appglTraceDepthClampFragment("tessellation", declined, clampLow, clampHigh);
+        }
+        id<MTLLibrary> fsLib = getOrCompileLibrary(*tessFragmentSource);
         if (fsLib == nil) return false;
         MTLFunctionConstantValues* emptyConstants = [[MTLFunctionConstantValues alloc] init];
         ScopedOwnedObjCObject emptyConstantsRelease(emptyConstants);
@@ -35859,6 +36383,37 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 fragmentIdentity = info.fragmentFunction;
             }
         }
+        // GL 4.6 section 17.3.4 with depth clamping at a depth range other
+        // than [0, 1]: the fragment function, the stand-in included, returns
+        // its depth clamped to the range, as on the translated route; the
+        // variant's text is in the key.
+        if (rasterize &&
+            appglDepthClampNeedsFragmentDepth(
+                info.depthClampEnabled, state.depthTestEnabled,
+                depthTarget != nil, state.depthRangeNear, state.depthRangeFar,
+                "mesh-tasks")) {
+            GLfloat clampLow = 0.0f;
+            GLfloat clampHigh = 1.0f;
+            const char* declined = appglDepthClampBounds(
+                state.depthRangeNear, state.depthRangeFar, state.viewportArray,
+                state.viewportArrayCount, &clampLow, &clampHigh);
+            const std::string* base = !fragmentVariant.empty()
+                ? &fragmentVariant
+                : info.fragment.msl;
+            std::string clamped;
+            if (declined == nullptr && base == nullptr) {
+                declined = "no-fragment-source";
+            }
+            if (declined == nullptr) {
+                clamped = rewriteFragmentMSLForDepthClamp(
+                    *base, clampLow, clampHigh, &declined);
+            }
+            if (declined == nullptr) {
+                fragmentVariant = std::move(clamped);
+                fragmentIdentity = nullptr;
+            }
+            appglTraceDepthClampFragment("mesh-tasks", declined, clampLow, clampHigh);
+        }
 
         std::string key =
             meshTasksPipelineKey(desc, fragmentIdentity, fragmentVariant);
@@ -37371,6 +37926,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         for (id<MTLFunction> fn : immediateModeEightTargetFragmentFns) {
             addFunction(fn);
         }
+        for (id<MTLFunction> fn : immediateModeDepthClampFragmentFns) {
+            addFunction(fn);
+        }
         addLibrary(immediateModeLogicOpLibrary);
         for (auto fn : immediateModeLogicOpFragmentFns) {
             addFunction(fn);
@@ -37799,6 +38357,12 @@ private:
     std::array<id<MTLFunction>, kImmediateModeEightTargetFragmentCount>
         immediateModeEightTargetFragmentFns{};
     bool immediateModeEightTargetFunctionsLoaded = false;
+    // The depth-clamping forms of the single-target functions (plain build
+    // only): colour, 2D, 1D, 3D and cube textured.
+    static constexpr std::size_t kImmediateModeDepthClampFragmentCount = 5;
+    std::array<id<MTLFunction>, kImmediateModeDepthClampFragmentCount>
+        immediateModeDepthClampFragmentFns{};
+    bool immediateModeDepthClampFunctionsLoaded = false;
     id<MTLRenderPipelineState> immediateModeColorPipelineState = nil;
     id<MTLRenderPipelineState> immediateModeTextured2DPipelineState = nil;
     id<MTLRenderPipelineState> immediateModeTextured1DPipelineState = nil;
