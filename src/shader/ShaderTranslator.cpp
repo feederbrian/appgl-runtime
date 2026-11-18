@@ -2767,8 +2767,7 @@ bool injectDepthCompareControl(
         // layer between the coordinate and the reference value.
         bool array = false;
         // A rectangle receiver is addressed in texels: its compares reflect
-        // the coordinate by the level's height, and keep the reference as
-        // the call gives it.
+        // the coordinate by the level's height.
         bool rectangle = false;
     };
     std::vector<CompareReceiver> receivers;
@@ -2953,11 +2952,10 @@ bool injectDepthCompareControl(
     // A helper's depth parameter is a rectangle receiver when a call of the
     // helper passes a rectangle texture: an entry-point one, or the parameter
     // of a helper already marked (a helper calling a helper). A marked
-    // parameter's compares keep their reference as written and reflect their
-    // coordinate in texels. GLSL gives a sampler parameter one type, so a
-    // helper's parameter receives textures of one kind; a helper whose
-    // signature holds depth parameters of both kinds would have all of them
-    // marked.
+    // parameter's compares reflect their coordinate in texels. GLSL gives a
+    // sampler parameter one type, so a helper's parameter receives textures
+    // of one kind; a helper whose signature holds depth parameters of both
+    // kinds would have all of them marked.
     if (!rectangleDepthNames.empty()) {
         std::unordered_set<std::string> rectangleNames = rectangleDepthNames;
         bool grew = true;
@@ -3247,32 +3245,18 @@ bool injectDepthCompareControl(
                 }
                 // GL 4.6 section 8.23.1: a comparison against a fixed-point
                 // depth format clamps the reference to [0, 1] (bit 4 of the
-                // binding's flags). The reference is wrapped where it stands,
-                // after the coordinate, or after the layer of an array
-                // receiver, before the call's shape is rewritten, so every
-                // shape below keeps it; the call is then parsed again. Three
-                // call families keep the reference as written: a call with an
-                // argument after the reference that is not a level-of-detail
-                // option (a texel offset), a call on a rectangle texture, and
-                // a one-dimensional array call (a promoted coordinate with a
-                // layer). A build that clamped them compared their texels
-                // wrongly with references inside [0, 1], where the clamp
-                // changes no value.
+                // binding's flags), the reference of a texel-offset lookup
+                // and of a rectangle lookup as every other. The reference is
+                // wrapped where it stands, after the coordinate, or after the
+                // layer of an array receiver, before the call's shape is
+                // rewritten, so every shape below keeps it; the call is then
+                // parsed again. A one-dimensional array call (a promoted
+                // coordinate with a layer) keeps the reference as written;
+                // the clamp is not measured on that family.
                 {
                     const std::size_t refIndex = receiver.array ? 3u : 2u;
-                    bool keepReference = receiver.rectangle;
-                    for (std::size_t k = refIndex + 1;
-                         !keepReference && k < args.size(); ++k) {
-                        const std::string after = trimmed(working.substr(
-                            args[k].start, args[k].end - args[k].start));
-                        keepReference =
-                            after.rfind("level(", 0) != 0 &&
-                            after.rfind("bias(", 0) != 0 &&
-                            after.rfind("gradient2d(", 0) != 0 &&
-                            after.rfind("gradientcube(", 0) != 0 &&
-                            after.rfind("min_lod_clamp(", 0) != 0;
-                    }
-                    if (!keepReference && receiver.array && !receiver.cube) {
+                    bool keepReference = false;
+                    if (receiver.array && !receiver.cube) {
                         const std::string coord = trimmed(working.substr(
                             args[1].start, args[1].end - args[1].start));
                         keepReference = coord.rfind("float2(", 0) == 0 &&
