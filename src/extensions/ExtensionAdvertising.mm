@@ -905,7 +905,7 @@ bool arbDepthClampRequested() {
 bool khrTextureCompressionAstcSliced3dRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-khr-texture-compression-astc-sliced-3d", {},
-        {"APPGL_ADVERTISE_KHR_TEXTURE_COMPRESSION_ASTC_SLICED_3D"}, false);
+        {"APPGL_ADVERTISE_KHR_TEXTURE_COMPRESSION_ASTC_SLICED_3D"}, true);
     return enabled;
 }
 

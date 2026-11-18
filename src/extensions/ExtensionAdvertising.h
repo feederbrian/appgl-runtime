@@ -100,8 +100,8 @@ bool arbDepthClampRequested();
 // GL_KHR_texture_compression_astc_sliced_3d: three-dimensional images of the
 // LDR profile's ASTC formats, each image of a level a slice of
 // two-dimensional blocks (CompressedTexImage3D with target TEXTURE_3D), on a
-// device with compressed volume textures. False unless
-// APPGL_ADVERTISE_KHR_TEXTURE_COMPRESSION_ASTC_SLICED_3D=1; while it is
+// device with compressed volume textures. True unless
+// APPGL_ADVERTISE_KHR_TEXTURE_COMPRESSION_ASTC_SLICED_3D=0; while it is
 // false the name is not advertised, its shading-language macro is undefined
 // and an ASTC image of TEXTURE_3D is refused with INVALID_OPERATION.
 bool khrTextureCompressionAstcSliced3dRequested();
