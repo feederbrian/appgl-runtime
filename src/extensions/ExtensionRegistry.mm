@@ -325,6 +325,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (intelBlackholeRenderRequested()) {
         appendExtensionIfMissing(state, "GL_INTEL_blackhole_render");
     }
+    // GL_ARB_depth_clamp, in either profile, while its flag is on: depth
+    // clamping is core from GL 3.2.
+    if (arbDepthClampRequested()) {
+        appendExtensionIfMissing(state, "GL_ARB_depth_clamp");
+    }
     // GL_NV_compute_shader_derivatives, in either profile, while its flag is
     // on: the front end honours the directive and keeps the macro exactly
     // while the name is in this list.

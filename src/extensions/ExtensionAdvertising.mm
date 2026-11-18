@@ -882,6 +882,12 @@ bool meshShaderStagesRequested() {
     return enabled;
 }
 
+bool arbDepthClampRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-arb-depth-clamp", {}, {"APPGL_ADVERTISE_ARB_DEPTH_CLAMP"}, true);
+    return enabled;
+}
+
 bool intelBlackholeRenderRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-intel-blackhole-render", {},

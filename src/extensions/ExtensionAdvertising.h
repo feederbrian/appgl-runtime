@@ -90,6 +90,13 @@ bool subgroupPartitionedRequested();
 // not advertised.
 bool meshShaderStagesRequested();
 
+// GL_ARB_depth_clamp: the name of depth clamping, core from GL 3.2 (GL 4.6
+// section 13.7; compatibility section 14.7 for the raster position), in
+// either profile. True unless APPGL_ADVERTISE_ARB_DEPTH_CLAMP=0; while it
+// is false the name is not advertised and its shading-language macro is
+// undefined. DEPTH_CLAMP is core state and is accepted either way.
+bool arbDepthClampRequested();
+
 // GL_INTEL_blackhole_render: while BLACKHOLE_RENDER_INTEL is enabled the
 // rendering commands (GL 4.6 section 2.4: the drawing commands,
 // BlitFramebuffer, Clear, ClearBuffer* and DispatchCompute*) have no
