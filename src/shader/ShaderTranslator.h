@@ -49,6 +49,18 @@ inline constexpr std::uint32_t kTextureReductionModeMask = 0x0000ffffu;
 // write can reach the geometry stage.
 inline constexpr int kMaxGeometryInputComponents = 128;
 
+// GL_EXT_shader_framebuffer_fetch: the front end reads the value a fragment
+// output declared inout holds on entry from an input attachment named this
+// prefix and the output's name, and the translator makes it a [[color(n)]]
+// input of the fragment function (spirvToMSL). A function that holds one
+// reads its colour attachments: its draws take the routes that place each
+// read at its output's colour attachment (the frame graph's
+// placeFramebufferFetchReads).
+inline constexpr std::string_view kFramebufferFetchReadPrefix = "appgl_LastFragColor_";
+inline bool fragmentMslReadsColorAttachments(const std::string& fragmentMsl) {
+    return fragmentMsl.find(kFramebufferFetchReadPrefix) != std::string::npos;
+}
+
 // Metal exposes 31 buffer slots per shader stage (indices 0..30). Vertex
 // buffers must live in the low half so they fit MTLVertexDescriptor's
 // bufferIndex range, with uniform/storage buffers stacked above them. This

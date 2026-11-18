@@ -706,10 +706,20 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                  tessProgram->tessControlSpirv.data(), tessProgram->tessControlSpirv.size()) ||
              appgl::interp::spirvDeclaresSubgroupCapability(
                  tessProgram->tessEvalSpirv.data(), tessProgram->tessEvalSpirv.size()));
+        // A fragment function that reads its colour attachments
+        // (GL_EXT_shader_framebuffer_fetch) is drawn by the routes that place
+        // each read at its output's colour attachment; the CPU route's draws
+        // do, this route's do not. It takes the CPU route when that route can
+        // run the program.
+        const bool tessFragmentReadsColorAttachments =
+            (tessProgram->tessellationEmulated || tessProgram->tessellationInterpreted) &&
+            appgl::fragmentMslReadsColorAttachments(tessProgram->fragmentMSL);
         if (rejectMetalTessSideEffects) {
             APPGL_LOG(SHADER, @"drawArrays metal-tess skipped for storage-image/SSBO/atomic side effects");
         } else if (tessStagesUseSubgroups) {
             APPGL_LOG(SHADER, @"drawArrays metal-tess skipped for sub-group operations");
+        } else if (tessFragmentReadsColorAttachments) {
+            APPGL_LOG(SHADER, @"drawArrays metal-tess skipped for a fragment function that reads its colour attachments");
         } else {
             if (impl_->tryMetalTessellationDraw(
                     *tessProgram, tessProgramName, mode, count,
@@ -958,10 +968,15 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
     bool meshGsNativeAttempted = false;
     const bool meshGsEnabled =
         appgl::appglEnvEnabledDefaultOff("APPGL_ENABLE_MESH_GS");
+    // A fragment function that reads its colour attachments takes the CPU
+    // emulator when it can run the program: its draws place each read at its
+    // output's colour attachment.
     if (meshGsEnabled &&
         emulProgram != nullptr &&
         emulProgram->metalGSTier == GLProgramObject::MetalGSTier::MeshShader &&
-        !impl_->transformFeedbackActive) {
+        !impl_->transformFeedbackActive &&
+        !(emulProgram->geometryEmulated &&
+          appgl::fragmentMslReadsColorAttachments(emulProgram->fragmentMSL))) {
         meshGsNativeAttempted = true;
         if (impl_->tryMetalMeshGSDraw(*emulProgram, emulProgramName,
                                        mode, count, first)) {

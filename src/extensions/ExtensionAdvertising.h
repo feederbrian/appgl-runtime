@@ -214,6 +214,30 @@ bool nvShaderAtomicFloatRequested();
 // directive and leaves its macro undefined.
 bool intelShaderAtomicFloatMinmaxRequested();
 
+// GL_EXT_shader_framebuffer_fetch: a fragment output declared inout holds,
+// on entry to the fragment shader, the value last written to its colour
+// attachment at the fragment's sample, coherently with every earlier
+// fragment (the extension's changes to the OpenGL ES 3.0 shader outputs,
+// which apply from GL 3.0), in either profile. False unless
+// APPGL_ADVERTISE_EXT_SHADER_FRAMEBUFFER_FETCH=1: while it is false the
+// name is not advertised and the front end refuses its directive, in an
+// ES-profile source too, and leaves its macro undefined. The extension's
+// gl_LastFragData (GLSL 1.10 / 1.20, ESSL 1.00) is not provided by either
+// name: a shader that names it is refused as for an undeclared name.
+bool extShaderFramebufferFetchRequested();
+
+// GL_EXT_shader_framebuffer_fetch_non_coherent: the same read for an output
+// declared layout(noncoherent) inout, and FramebufferFetchBarrierEXT, in
+// either profile. Every read is coherent here (the extension's issue 9), so
+// the command has nothing to do. False unless
+// APPGL_ADVERTISE_EXT_SHADER_FRAMEBUFFER_FETCH_NON_COHERENT=1: while it is
+// false the name is not advertised, the front end refuses its directive and
+// leaves its macro undefined, appglGetProcAddress resolves the command to
+// null and the command returns at once if called through its exported
+// symbol. FRAGMENT_SHADER_DISCARDS_SAMPLES_EXT is a state value while
+// either name is advertised.
+bool extShaderFramebufferFetchNonCoherentRequested();
+
 // Resolve the launch-time advertising controls once per process. The snapshot
 // is also the audit surface used by the focused probe and conformance preflight.
 const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot();

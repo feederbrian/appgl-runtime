@@ -4443,6 +4443,14 @@ static bool translatedDrawParallelStructuralReject(
         reason = ParallelEncodeBoundaryReason::RasterizerDiscard;
         return true;
     }
+    // GL_EXT_shader_framebuffer_fetch: a fragment function that reads its
+    // colour attachments is drawn by the serial encoder, which places each
+    // read at its output's colour attachment (placeFramebufferFetchReads).
+    if (info.fragmentMSL != nullptr &&
+        fragmentMslReadsColorAttachments(*info.fragmentMSL)) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
+        return true;
+    }
     // GL 4.6 section 17.3.4: the serial encoder draws a depth-tested draw
     // with depth clamping at a depth range other than [0, 1] through a
     // variant of its fragment function that returns the clamped depth; the
@@ -7672,6 +7680,275 @@ static bool rewriteFragmentMSLForColorOutputABI(
     return changed;
 }
 
+// The four-component value a read has in the shader (`readType`: float4,
+// int4 or uint4) made from `source`, a value of the type its integer output
+// field took for the attachment (`fieldType`: one to four components of
+// either signedness), with 0, 0 and 1 in the components the attachment
+// lacks; empty for a pair the colour output rewrite does not make.
+static std::string widenFramebufferFetchRead(const std::string& fieldType,
+                                             const std::string& readType,
+                                             const std::string& source) {
+    std::string base;
+    std::string zero;
+    std::string one;
+    if (readType == "int4") {
+        base = "int";
+        zero = "0";
+        one = "1";
+    } else if (readType == "uint4") {
+        base = "uint";
+        zero = "0u";
+        one = "1u";
+    } else {
+        return std::string();
+    }
+    const int components = mslIntegerVectorComponentCount(fieldType);
+    if (components < 1 || components > 4) {
+        return std::string();
+    }
+    if (components == 4) {
+        return readType + "(" + source + ")";
+    }
+    std::string value = readType + "(";
+    value += components == 1 ? base : base + std::to_string(components);
+    value += "(" + source + ")";
+    for (int c = components; c < 3; ++c) {
+        value += ", " + zero;
+    }
+    value += ", " + one + ")";
+    return value;
+}
+
+// GL_EXT_shader_framebuffer_fetch (both names). On entry to the fragment
+// shader an output declared inout holds the value last written to its
+// colour attachment at the fragment's sample. The translator reads it
+// through a [[color(n)]] input named kFramebufferFetchReadPrefix and the
+// output's name, at the output's location (spirvToMSL); Metal reads the
+// colour attachment of the input's index and refuses a function whose
+// input and output of one colour index differ in type. After
+// rewriteFragmentMSLForColorOutputABI has moved each output to the colour
+// attachment of its draw buffer and narrowed an integer output to its
+// attachment's components, each read takes its output field's index and
+// type here, and a narrowed read is widened back to the four components
+// the shader reads. A read whose output is drawn to no attachment holds
+// zero: nothing was written there (the value is undefined), and Metal
+// builds no pipeline that reads an absent attachment. An output field the
+// cross-compiler renamed is the field at the read's own colour index. A
+// read whose field is not found either way, or whose type cannot be
+// rebuilt, holds zero as well and is named on stderr once.
+// APPGL_TRACE_FRAMEBUFFER_FETCH=1 prints where each read went. Returns
+// whether the text changed; a text without a read is left as it is.
+static bool placeFramebufferFetchReads(
+    std::string& msl,
+    const std::array<MTLPixelFormat, 8>& colorFormats) {
+    const std::string prefix(kFramebufferFetchReadPrefix);
+    if (msl.find(prefix) == std::string::npos) {
+        return false;
+    }
+    static const bool trace =
+        std::getenv("APPGL_TRACE_FRAMEBUFFER_FETCH") != nullptr;
+    struct OutputField {
+        std::string name;
+        std::string type;
+        std::uint32_t index = 0;
+    };
+    std::vector<OutputField> outputs;
+    const std::size_t structPos = msl.find("struct main0_out");
+    if (structPos != std::string::npos) {
+        const std::size_t bodyBegin = msl.find('{', structPos);
+        const std::size_t bodyEnd = bodyBegin == std::string::npos
+            ? std::string::npos
+            : msl.find("};", bodyBegin);
+        std::size_t cursor = bodyBegin == std::string::npos ? 0 : bodyBegin + 1;
+        while (bodyEnd != std::string::npos && cursor < bodyEnd) {
+            const std::size_t semi = msl.find(';', cursor);
+            if (semi == std::string::npos || semi > bodyEnd) {
+                break;
+            }
+            OutputField field;
+            std::size_t typeBegin = 0;
+            std::size_t typeEnd = 0;
+            std::size_t locBegin = 0;
+            std::size_t locEnd = 0;
+            if (parseMslColorOutputField(msl, cursor, semi, field.type,
+                                         typeBegin, typeEnd, field.name,
+                                         locBegin, locEnd, field.index)) {
+                outputs.push_back(field);
+            }
+            cursor = semi + 1;
+        }
+    }
+    const std::size_t entry = msl.find("main0(");
+    if (entry == std::string::npos) {
+        return false;
+    }
+    const std::size_t paramBegin = entry + std::strlen("main0(");
+    std::size_t paramEnd = paramBegin;
+    for (int depth = 1; paramEnd < msl.size(); ++paramEnd) {
+        if (msl[paramEnd] == '(') {
+            ++depth;
+        } else if (msl[paramEnd] == ')' && --depth == 0) {
+            break;
+        }
+    }
+    const std::size_t bodyOpen = msl.find('{', paramEnd);
+    if (paramEnd >= msl.size() || bodyOpen == std::string::npos) {
+        return false;
+    }
+    // The parameters, split at the commas outside brackets.
+    std::vector<std::string> params;
+    {
+        int depth = 0;
+        std::size_t start = paramBegin;
+        for (std::size_t i = paramBegin; i < paramEnd; ++i) {
+            const char c = msl[i];
+            if (c == '(' || c == '[' || c == '<') {
+                ++depth;
+            } else if (c == ')' || c == ']' || c == '>') {
+                --depth;
+            } else if (c == ',' && depth == 0) {
+                params.push_back(msl.substr(start, i - start));
+                start = i + 1;
+            }
+        }
+        params.push_back(msl.substr(start, paramEnd - start));
+    }
+    auto identifierChar = [](char c) {
+        return std::isalnum(static_cast<unsigned char>(c)) != 0 || c == '_';
+    };
+    bool changed = false;
+    std::vector<std::string> kept;
+    std::string declarations;
+    for (const std::string& raw : params) {
+        const std::size_t first = raw.find_first_not_of(" \t\r\n");
+        const std::size_t last = raw.find_last_not_of(" \t\r\n");
+        const std::string param = first == std::string::npos
+            ? std::string()
+            : raw.substr(first, last - first + 1);
+        const std::size_t at = param.find(prefix);
+        const std::size_t attr = param.find("[[color(");
+        if (at == std::string::npos || attr == std::string::npos || attr < at) {
+            if (!param.empty()) {
+                kept.push_back(param);
+            }
+            continue;
+        }
+        // <type> <prefix><output name> [[color(<n>)]]
+        std::size_t nameEnd = at;
+        while (nameEnd < param.size() && identifierChar(param[nameEnd])) {
+            ++nameEnd;
+        }
+        std::size_t typeEnd = at;
+        while (typeEnd > 0 && (param[typeEnd - 1] == ' ' || param[typeEnd - 1] == '\t')) {
+            --typeEnd;
+        }
+        std::size_t typeBegin = typeEnd;
+        while (typeBegin > 0 && identifierChar(param[typeBegin - 1])) {
+            --typeBegin;
+        }
+        const std::string readName = param.substr(at, nameEnd - at);
+        const std::string readType = param.substr(typeBegin, typeEnd - typeBegin);
+        const std::string outputName = readName.substr(prefix.size());
+        const std::uint32_t readIndex = static_cast<std::uint32_t>(
+            std::strtoul(param.c_str() + attr + std::strlen("[[color("), nullptr, 10));
+        const OutputField* output = nullptr;
+        for (const OutputField& field : outputs) {
+            if (field.name == outputName) {
+                output = &field;
+                break;
+            }
+        }
+        if (output == nullptr) {
+            // A field the cross-compiler renamed (an output named by a
+            // word of the Metal language) keeps the read's colour index,
+            // which the colour output rewrite cannot move: the field at
+            // the read's own index, when exactly one field has it.
+            int sameIndex = 0;
+            for (const OutputField& field : outputs) {
+                if (field.index == readIndex) {
+                    output = &field;
+                    ++sameIndex;
+                }
+            }
+            if (sameIndex != 1) {
+                output = nullptr;
+            }
+        }
+        // Why the read holds zero, if it does; `unplaced` when the text is
+        // not one this placement knows (named on stderr once).
+        const char* zeroReason = nullptr;
+        bool unplaced = false;
+        std::string widened;
+        if (output == nullptr) {
+            zeroReason = "no output field of that name";
+            unplaced = true;
+        } else if (output->index >= colorFormats.size() ||
+                   colorFormats[output->index] == MTLPixelFormatInvalid) {
+            zeroReason = "no attachment at the output's colour index";
+        } else if (output->type != readType) {
+            widened = widenFramebufferFetchRead(output->type, readType,
+                                                readName + "_attachment");
+            if (widened.empty()) {
+                zeroReason = "the output's type is not one the read is rebuilt from";
+                unplaced = true;
+            }
+        }
+        if (zeroReason != nullptr) {
+            declarations += "    " + readType + " " + readName + " = " +
+                            readType + "(0);\n";
+            changed = true;
+            static bool named = false;
+            if (unplaced && !named) {
+                named = true;
+                std::fprintf(stderr,
+                    "[APPGL] framebuffer fetch: the read %s holds zero (%s)\n",
+                    readName.c_str(), zeroReason);
+            }
+            if (trace) {
+                std::fprintf(stderr,
+                    "[APPGL_FRAMEBUFFER_FETCH] %s: zero (%s)\n",
+                    readName.c_str(), zeroReason);
+            }
+            continue;
+        }
+        std::string placed;
+        const std::string index = std::to_string(output->index);
+        if (widened.empty()) {
+            placed = readType + " " + readName + " [[color(" + index + ")]]";
+        } else {
+            placed = output->type + " " + readName + "_attachment [[color(" + index + ")]]";
+            declarations += "    " + readType + " " + readName + " = " + widened + ";\n";
+        }
+        if (placed != param) {
+            changed = true;
+        }
+        if (trace) {
+            std::fprintf(stderr,
+                "[APPGL_FRAMEBUFFER_FETCH] %s: colour %s, %s%s\n",
+                readName.c_str(), index.c_str(), output->type.c_str(),
+                widened.empty() ? "" : ", widened");
+        }
+        kept.push_back(placed);
+    }
+    if (!changed) {
+        return false;
+    }
+    std::string joined;
+    for (std::size_t i = 0; i < kept.size(); ++i) {
+        if (i > 0) {
+            joined += ", ";
+        }
+        joined += kept[i];
+    }
+    std::size_t bodyInsert = bodyOpen + 1;
+    if (bodyInsert < msl.size() && msl[bodyInsert] == '\n') {
+        ++bodyInsert;
+    }
+    msl.insert(bodyInsert, declarations);
+    msl.replace(paramBegin, paramEnd - paramBegin, joined);
+    return true;
+}
+
 // Phase 8X Group 4d follow-up¹⁴ — pipeline cache key. A 64-bit hash
 // of the state tuple that drives pipeline creation. The key includes
 // the shader MSL because separable-program pipelines can splice
@@ -8491,12 +8768,15 @@ static std::size_t appglFindMatchingBrace(const std::string& text,
 }
 
 // A fragment function Metal runs once per covered sample by its own text:
-// it reads the sample id, or an input interpolated at the sample location.
+// it reads the sample id, an input interpolated at the sample location, or
+// a colour attachment (GL_EXT_shader_framebuffer_fetch: reading an inout
+// output evaluates the shader per sample).
 static bool fragmentMslRunsPerSample(const std::string& fsMsl)
 {
     return fsMsl.find("[[sample_id]]") != std::string::npos ||
            fsMsl.find(", sample_perspective") != std::string::npos ||
-           fsMsl.find(", sample_no_perspective") != std::string::npos;
+           fsMsl.find(", sample_no_perspective") != std::string::npos ||
+           fragmentMslReadsColorAttachments(fsMsl);
 }
 
 // True when `name` occurs in `text` as a whole identifier that is not a member
@@ -10196,6 +10476,37 @@ static std::string rewriteFragmentMSLForAdvancedBlend(const std::string& fsMsl,
         working.substr(paramStart, paramEnd - paramStart);
     const bool hasExistingParams =
         paramSlice.find_first_not_of(" \t\n\r") != std::string::npos;
+    // GL_EXT_shader_framebuffer_fetch: a function that reads colour
+    // attachment 0 already holds the destination in that input, and Metal
+    // refuses two inputs of one colour index: the blend takes the read,
+    // which joins the raster order group of colour 0's output as the
+    // destination input it stands for.
+    std::string fetchedDst;
+    if (framebufferFetch) {
+        const std::string readPrefix(kFramebufferFetchReadPrefix);
+        const std::string plainAttr = "[[color(0)]]";
+        std::size_t fetchedAttr = std::string::npos;
+        for (std::size_t at = paramSlice.find(readPrefix);
+             at != std::string::npos && fetchedDst.empty();
+             at = paramSlice.find(readPrefix, at + readPrefix.size())) {
+            std::size_t nameEnd = at;
+            while (nameEnd < paramSlice.size() &&
+                   appglMslIdentifierChar(paramSlice[nameEnd])) {
+                ++nameEnd;
+            }
+            const std::size_t attr = paramSlice.find_first_not_of(" \t", nameEnd);
+            if (attr != std::string::npos &&
+                paramSlice.compare(attr, plainAttr.size(), plainAttr) == 0) {
+                fetchedDst = paramSlice.substr(at, nameEnd - at);
+                fetchedAttr = attr;
+            }
+        }
+        if (!fetchedDst.empty()) {
+            const std::string groupedAttr = "[[color(0), raster_order_group(0)]]";
+            working.replace(paramStart + fetchedAttr, plainAttr.size(), groupedAttr);
+            paramEnd += groupedAttr.size() - plainAttr.size();
+        }
+    }
     std::string positionExpr = "_appglAdvancedBlendPos";
     bool addPositionParam = true;
     const std::size_t positionAttr = paramSlice.find("[[position]]");
@@ -10234,7 +10545,9 @@ static std::string rewriteFragmentMSLForAdvancedBlend(const std::string& fsMsl,
             dstParams.append(", float4 _appglAdvancedBlendPos [[position]]");
         }
     }
-    working.insert(paramEnd, (hasExistingParams ? ", " : "") + dstParams);
+    if (fetchedDst.empty()) {
+        working.insert(paramEnd, (hasExistingParams ? ", " : "") + dstParams);
+    }
 
     const std::size_t bodyStart = working.find('{', paramEnd);
     const std::size_t bodyEnd = appglFindMatchingBrace(working, bodyStart);
@@ -10264,7 +10577,7 @@ static std::string rewriteFragmentMSLForAdvancedBlend(const std::string& fsMsl,
     pixelExpr.append(positionExpr);
     pixelExpr.append(".xy)");
     const std::string dstExpr = framebufferFetch
-        ? std::string("_appglAdvancedBlendDst")
+        ? (fetchedDst.empty() ? std::string("_appglAdvancedBlendDst") : fetchedDst)
         : std::string("_appglAdvancedBlendSource.read(") + pixelExpr + ")";
     std::string colorExpr;
     colorExpr.append("_appgl_ab_eval(");
@@ -13005,6 +13318,12 @@ struct MetalFrameGraph::Impl {
             fragmentOutputAbiRewritten =
                 rewriteFragmentMSLForColorOutputABI(
                     colorOutputAbiFragmentMSL, info, drawColorFormats);
+            // GL_EXT_shader_framebuffer_fetch: each read takes its output's
+            // colour index and type.
+            fragmentOutputAbiRewritten =
+                placeFramebufferFetchReads(colorOutputAbiFragmentMSL,
+                                           drawColorFormats) ||
+                fragmentOutputAbiRewritten;
             if (fragmentOutputAbiRewritten) {
                 info.fragmentMSL = &colorOutputAbiFragmentMSL;
                 info.programMslVolatile = true;
@@ -37288,6 +37607,9 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 }
             }
             if (rewriteFragmentMSLForColorOutputABI(source, state, colorFormats)) {
+                changed = true;
+            }
+            if (placeFramebufferFetchReads(source, colorFormats)) {
                 changed = true;
             }
             const bool forcePerSample =

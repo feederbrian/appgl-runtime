@@ -12303,9 +12303,31 @@ std::string appglGlslangPreamble(std::string_view source, EShLanguage eshStage) 
     return preamble;
 }
 
+// The front end registers the names of reading the framebuffer in a
+// fragment shader for ES-profile sources too: those the extension list does
+// not hold (the depth and stencil read's name is never listed) are refused
+// there as in desktop GLSL.
+const std::vector<std::string>& appglEsUnadvertisedExtensions() {
+    static const std::vector<std::string> names = [] {
+        std::vector<std::string> unlisted;
+        for (const char* name : {"GL_EXT_shader_framebuffer_fetch",
+                                 "GL_EXT_shader_framebuffer_fetch_non_coherent",
+                                 "GL_ARM_shader_framebuffer_fetch_depth_stencil"}) {
+            if (!extensions::ExtensionRegistry::isExtensionActive(name)) {
+                unlisted.push_back(name);
+            }
+        }
+        return unlisted;
+    }();
+    return names;
+}
+
 void appglApplyExtensionSets(glslang::TShader& shader, std::string_view source) {
     if (appglSourceIsEsProfile(source)) {
-        return;  // glslang's table answers for ES-profile sources
+        // glslang's table answers for ES-profile sources, but for the names
+        // above.
+        shader.setAppGLUnadvertisedExtensions(appglEsUnadvertisedExtensions());
+        return;
     }
     const AppGLExtensionSets& sets = appglExtensionSets();
     shader.setAppGLUnadvertisedExtensions(sets.unadvertised);
@@ -13917,6 +13939,24 @@ std::string ShaderTranslator::spirvToMSL(const std::uint32_t* spirv, std::size_t
             mslOpts.set_msl_version(3, 0);
         }
         mslOpts.enable_decoration_binding = true;
+        // GL_EXT_shader_framebuffer_fetch: the front end reads the value an
+        // inout fragment output holds on entry from an input attachment whose
+        // index is the output's location. Metal reads a colour attachment in
+        // the fragment function itself, in the order the primitives are
+        // drawn: the cross-compiler's framebuffer-fetch option makes each
+        // input attachment a [[color(n)]] input at its attachment index. The
+        // input attachments take a descriptor set no other resource of the
+        // module uses, so no resource binding keyed on a set and a binding
+        // moves that index. The frame graph places each read at its output's
+        // colour attachment (placeFramebufferFetchReads).
+        if (isFragment && !shaderResourcesForOptions.subpass_inputs.empty()) {
+            mslOpts.use_framebuffer_fetch_subpasses = true;
+            constexpr std::uint32_t kFramebufferFetchDescriptorSet = 6;
+            for (const auto& input : shaderResourcesForOptions.subpass_inputs) {
+                compiler.set_decoration(input.id, spv::DecorationDescriptorSet,
+                                        kFramebufferFetchDescriptorSet);
+            }
+        }
         // Pad fragment outputs to vec4 so Metal doesn't reject pipelines
         // where the shader outputs fewer components than the render target
         // format (e.g. float → MTLPixelFormatRGBA8Unorm).

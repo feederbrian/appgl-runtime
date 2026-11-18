@@ -2269,6 +2269,14 @@ GLSLReflectionResult reflectGLSL(std::string_view source, GLenum stage) {
         if (tokens.empty()) {
             return;
         }
+        // GL_EXT_shader_framebuffer_fetch: a fragment output declared inout
+        // (the front end accepts one only while a name of reading the
+        // framebuffer is enabled) is an output as one declared out is: it
+        // takes the location a layout qualifier, glBindFragDataLocation or
+        // the linker gives it.
+        if (stage == GL_FRAGMENT_SHADER && tokens.front() == "inout") {
+            tokens.front() = "out";
+        }
         const std::string keyword = tokens.front();
         if (keyword != "uniform" && keyword != "in" && keyword != "out" &&
             keyword != "attribute" && keyword != "varying" &&

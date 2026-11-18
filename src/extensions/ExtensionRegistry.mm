@@ -348,6 +348,15 @@ void seedBaseExtensions(RegistryState& state) {
     if (intelShaderAtomicFloatMinmaxRequested()) {
         appendExtensionIfMissing(state, "GL_INTEL_shader_atomic_float_minmax");
     }
+    // Reading the colour attachments in a fragment shader, in either
+    // profile, each name while its own flag is on; the shading-language
+    // directive and macro follow the name.
+    if (extShaderFramebufferFetchRequested()) {
+        appendExtensionIfMissing(state, "GL_EXT_shader_framebuffer_fetch");
+    }
+    if (extShaderFramebufferFetchNonCoherentRequested()) {
+        appendExtensionIfMissing(state, "GL_EXT_shader_framebuffer_fetch_non_coherent");
+    }
     if (appglAdvertiseCompatProfile()) {
         state.activeExtensions.push_back("GL_ARB_compatibility");
     }

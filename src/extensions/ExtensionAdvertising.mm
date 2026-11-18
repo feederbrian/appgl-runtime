@@ -863,6 +863,20 @@ bool intelShaderAtomicFloatMinmaxRequested() {
     return enabled;
 }
 
+bool extShaderFramebufferFetchRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ext-shader-framebuffer-fetch", {},
+        {"APPGL_ADVERTISE_EXT_SHADER_FRAMEBUFFER_FETCH"}, false);
+    return enabled;
+}
+
+bool extShaderFramebufferFetchNonCoherentRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ext-shader-framebuffer-fetch-non-coherent", {},
+        {"APPGL_ADVERTISE_EXT_SHADER_FRAMEBUFFER_FETCH_NON_COHERENT"}, false);
+    return enabled;
+}
+
 bool nvFogDistanceRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-fog-distance", {}, {"APPGL_ADVERTISE_NV_FOG_DISTANCE"}, true);
