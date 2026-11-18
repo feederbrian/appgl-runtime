@@ -18645,8 +18645,13 @@ struct GLContext::Impl {
             return nullptr;
         }
         const auto& params = object.params;
-        // Pixel-coordinate Metal samplers require a common min/mag filter.
-        // Border, comparison, mixed-filter and anisotropic paths remain outside
+        // A rectangle texture is addressed in texels (GL 4.6 core section
+        // 8.14.1, equation 8.10) by a lookup that compares as by one that
+        // does not, so a comparing sampler object takes the pixel-coordinate
+        // variant too. The variant keeps the object's comparison function:
+        // rebuildSamplerState sets it before it turns the coordinates to
+        // texels. Pixel-coordinate Metal samplers require a common min/mag
+        // filter. Border, mixed-filter and anisotropic paths remain outside
         // this subset; do not coerce GL state to fit Metal's restrictions.
         const bool rectangleCoordinates =
             target == GL_TEXTURE_RECTANGLE &&
@@ -18654,7 +18659,6 @@ struct GLContext::Impl {
             (params.minFilter == GL_NEAREST || params.minFilter == GL_LINEAR) &&
             params.wrapS == GL_CLAMP_TO_EDGE &&
             params.wrapT == GL_CLAMP_TO_EDGE &&
-            params.compareMode == GL_NONE &&
             params.maxAnisotropy <= 1.0f;
         if (!rectangleCoordinates) {
             return object.metalSampler;
