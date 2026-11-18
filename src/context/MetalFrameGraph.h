@@ -378,6 +378,20 @@ struct TranslatedDrawInfo {
         GLint sampledMipLast = 0;
         std::uint32_t borderClampMask = 0;
         std::array<std::int32_t, 4> borderColor = {0, 0, 0, 0};
+        // GL 4.6 core section 8.14.2 with a border colour that a Metal
+        // sampler cannot hold: kBorderTwoSampleBit in borderClampMask asks
+        // for the two-sample lookup through the binding's sampler state with
+        // a transparent black border (borderSamplerBlack) and with an opaque
+        // white border (borderSamplerWhite), mixed by the colour a border
+        // texel takes (twoSampleBorderColor: TEXTURE_BORDER_COLOR matched to
+        // the texture's base internal format, then swizzled). A binding with
+        // both states and the colour (hasTwoSampleBorderColor) can take part
+        // in such a lookup as an element of an array of textures.
+        static constexpr std::uint32_t kBorderTwoSampleBit = 0x10u;
+        void* borderSamplerBlack = nullptr;  // id<MTLSamplerState>
+        void* borderSamplerWhite = nullptr;  // id<MTLSamplerState>
+        std::array<float, 4> twoSampleBorderColor = {0.0f, 0.0f, 0.0f, 0.0f};
+        bool hasTwoSampleBorderColor = false;
         // Per-slot shadow-compare coordinate control. Bit 0 flips the Y
         // coordinate of FBO-produced 2D depth content. Bit 1 clamps cube and
         // cube-array directions to the selected face while seamless cube

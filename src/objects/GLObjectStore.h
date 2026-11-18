@@ -457,6 +457,12 @@ struct GLTextureObject {
     //    alongside `metalTexture`. Deleting the GL texture object
     //    therefore releases both the storage and the cached sampler.
     void* metalSampler = nullptr;
+    // The sampler state above with a transparent black and with an opaque
+    // white border, made with it when a wrap mode is CLAMP_TO_BORDER: a
+    // translated lookup whose border colour a Metal sampler cannot hold
+    // samples through both (GL 4.6 core section 8.14.2).
+    void* metalSamplerBorderBlack = nullptr;
+    void* metalSamplerBorderWhite = nullptr;
     bool samplerDirty = true;
 
     // GL_TEXTURE_SWIZZLE — lazy MTLTexture view with swizzle channels.
@@ -642,6 +648,10 @@ struct GLTextureObject {
 
 struct GLSamplerObject {
     void* metalSampler = nullptr;
+    // The normalized-coordinate state above with a transparent black and
+    // with an opaque white border (see GLTextureObject).
+    void* metalSamplerBorderBlack = nullptr;
+    void* metalSamplerBorderWhite = nullptr;
     // A sampler object can be used by normalized and rectangle textures on
     // different units in the same draw. Keep their Metal states independent.
     void* metalRectangleSampler = nullptr;

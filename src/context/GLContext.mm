@@ -9212,6 +9212,162 @@ void applyMetalBorderColor(MTLSamplerDescriptor* descriptor, const GLTexturePara
     }
 }
 
+// The colour a border texel takes: TEXTURE_BORDER_COLOR matched to the
+// texture's base internal format (GL 4.6 compatibility table 8.18) and
+// swizzled (section 15.2.1); defined with the immediate route's texturing.
+std::array<GLfloat, 4> appglImmediateResolvedBorderColor(
+    GLenum internalFormat,
+    const GLTextureParameters& params);
+
+// GL 4.6 core section 8.14.2: a lookup that selects a border texel takes
+// TEXTURE_BORDER_COLOR, and a Metal sampler holds three border colours. For
+// any other colour a translated program's lookup samples twice at the same
+// coordinate and level, through the binding's sampler state with a
+// transparent black border and through the same state with an opaque white
+// border (MetalFrameGraph.mm, appglRewriteMslForTwoSampleBorder). Setting
+// APPGL_BORDER_COLOR_TWO_SAMPLES to 0 keeps the single lookup.
+bool twoSampleBorderEnabled() {
+    static const bool enabled = [] {
+        const char* value = std::getenv("APPGL_BORDER_COLOR_TWO_SAMPLES");
+        return value == nullptr || std::strcmp(value, "0") != 0;
+    }();
+    return enabled;
+}
+
+// True when the colour is one a Metal sampler holds: opaque white, opaque
+// black or transparent black, each component within the tolerance
+// metalBorderColor classifies with.
+bool borderColorHeldByMetalSampler(const GLTextureParameters& params) {
+    const auto& c = params.borderColor;
+    auto within = [](GLfloat value, GLfloat target) {
+        return std::fabs(value - target) <= 0.00001f;
+    };
+    const bool rgbWhite = within(c[0], 1.0f) && within(c[1], 1.0f) && within(c[2], 1.0f);
+    const bool rgbBlack = within(c[0], 0.0f) && within(c[1], 0.0f) && within(c[2], 0.0f);
+    return (rgbWhite && within(c[3], 1.0f)) ||
+           (rgbBlack && (within(c[3], 1.0f) || within(c[3], 0.0f)));
+}
+
+void releaseBorderTwinSamplers(void*& black, void*& white) {
+    noteArgumentBufferSamplerReleased(black);
+    releaseRetainedMetalObject(black);
+    black = nullptr;
+    noteArgumentBufferSamplerReleased(white);
+    releaseRetainedMetalObject(white);
+    white = nullptr;
+}
+
+// Makes the transparent black and the opaque white copies of a sampler
+// state from the descriptor it was made with, when one of its wrap modes
+// clamps to the border colour; the previous copies are released first and
+// the descriptor keeps its own border colour.
+void buildBorderTwinSamplers(id<MTLDevice> device,
+                             MTLSamplerDescriptor* descriptor,
+                             void*& black,
+                             void*& white) {
+    releaseBorderTwinSamplers(black, white);
+    if (@available(macOS 10.12, *)) {
+        const bool clampsToBorder =
+            descriptor.sAddressMode == MTLSamplerAddressModeClampToBorderColor ||
+            descriptor.tAddressMode == MTLSamplerAddressModeClampToBorderColor ||
+            descriptor.rAddressMode == MTLSamplerAddressModeClampToBorderColor;
+        if (device == nil || !clampsToBorder) {
+            return;
+        }
+        const MTLSamplerBorderColor kept = descriptor.borderColor;
+        descriptor.borderColor = MTLSamplerBorderColorTransparentBlack;
+        black = transferRetainedMetalObject(
+            [device newSamplerStateWithDescriptor:descriptor]);
+        (void)noteArgumentBufferSamplerCreated(black);
+        descriptor.borderColor = MTLSamplerBorderColorOpaqueWhite;
+        white = transferRetainedMetalObject(
+            [device newSamplerStateWithDescriptor:descriptor]);
+        (void)noteArgumentBufferSamplerCreated(white);
+        descriptor.borderColor = kept;
+        if (black == nullptr || white == nullptr) {
+            releaseBorderTwinSamplers(black, white);
+        }
+    }
+}
+
+// Why a lookup through this binding cannot take part in the two-sample
+// lookup, or nullptr when it can. The filter must weigh texels the same
+// way in both lookups and the border must be a colour: a floating-point or
+// normalized colour texture of a target whose coordinates clamp to a
+// border (a cube map's never do in Metal, whose cube lookups are seamless),
+// no depth comparison and no minimum or maximum reduction.
+const char* twoSampleBorderDeclined(GLenum samplerType,
+                                    GLenum internalFormat,
+                                    const GLTextureParameters& params,
+                                    GLint reductionMode,
+                                    const void* black,
+                                    const void* white) {
+    if (!twoSampleBorderEnabled()) {
+        return "switched off";
+    }
+    if (params.wrapS != GL_CLAMP_TO_BORDER && params.wrapT != GL_CLAMP_TO_BORDER &&
+        params.wrapR != GL_CLAMP_TO_BORDER) {
+        return "no clamp-to-border wrap mode";
+    }
+    if (params.borderColorIsInteger) {
+        return "an integer border colour";
+    }
+    if (params.compareMode == GL_COMPARE_REF_TO_TEXTURE) {
+        return "a depth comparison";
+    }
+    if (reductionMode != GL_WEIGHTED_AVERAGE_ARB) {
+        return "a minimum or maximum reduction";
+    }
+    switch (samplerType) {
+        case GL_SAMPLER_1D:
+        case GL_SAMPLER_1D_ARRAY:
+        case GL_SAMPLER_2D:
+        case GL_SAMPLER_2D_ARRAY:
+        case GL_SAMPLER_3D:
+        case GL_SAMPLER_2D_RECT:
+            break;
+        default:
+            return "the sampler type";
+    }
+    if (isDepthFormat(internalFormat) || isStencilFormat(internalFormat)) {
+        return "a depth or stencil format";
+    }
+    if (black == nullptr || white == nullptr) {
+        return "no fixed-border sampler states";
+    }
+    return nullptr;
+}
+
+// APPGL_TRACE_SAMPLER_BINDINGS=1: one line for every binding whose wrap
+// clamps to the border.
+void traceTwoSampleBorderBinding(const char* route,
+                                 std::uint32_t slot,
+                                 GLuint texture,
+                                 const GLTextureParameters& params,
+                                 const char* declined,
+                                 bool twoSamples,
+                                 const std::array<float, 4>& colour) {
+    static const bool trace = std::getenv("APPGL_TRACE_SAMPLER_BINDINGS") != nullptr;
+    if (!trace || (params.wrapS != GL_CLAMP_TO_BORDER &&
+                   params.wrapT != GL_CLAMP_TO_BORDER &&
+                   params.wrapR != GL_CLAMP_TO_BORDER)) {
+        return;
+    }
+    std::fprintf(stderr,
+                 "[APPGL_BORDER_TWO_SAMPLE] route=%s slot=%u texture=%u "
+                 "border=(%g,%g,%g,%g) sampled=(%g,%g,%g,%g) two-sample=%d "
+                 "declined=%s\n",
+                 route, slot, texture,
+                 static_cast<double>(params.borderColor[0]),
+                 static_cast<double>(params.borderColor[1]),
+                 static_cast<double>(params.borderColor[2]),
+                 static_cast<double>(params.borderColor[3]),
+                 static_cast<double>(colour[0]), static_cast<double>(colour[1]),
+                 static_cast<double>(colour[2]), static_cast<double>(colour[3]),
+                 twoSamples ? 1 : 0, declined == nullptr ? "-" : declined);
+    std::fflush(stderr);
+}
+
 MTLSamplerMinMagFilter metalMinMagFilter(GLint filter) {
     switch (filter) {
         case GL_NEAREST:
@@ -12518,6 +12674,8 @@ struct GLContext::Impl {
         releaseRetainedMetalObject(object.metalSampler);
         object.metalSampler = nullptr;
         object.samplerDirty = true;
+        releaseBorderTwinSamplers(object.metalSamplerBorderBlack,
+                                  object.metalSamplerBorderWhite);
         releaseRetainedMetalObject(object.metalSwizzledView);
         object.metalSwizzledView = nullptr;
         object.swizzleDirty = true;
@@ -12679,6 +12837,8 @@ struct GLContext::Impl {
     }
 
     void releaseSamplerState(GLSamplerObject& object) {
+        releaseBorderTwinSamplers(object.metalSamplerBorderBlack,
+                                  object.metalSamplerBorderWhite);
         noteArgumentBufferSamplerReleased(object.metalSampler);
         releaseRetainedMetalObject(object.metalSampler);
         object.metalSampler = nullptr;
@@ -18567,6 +18727,8 @@ struct GLContext::Impl {
             noteArgumentBufferSamplerReleased(object.metalRectangleSampler);
             releaseRetainedMetalObject(object.metalRectangleSampler);
             object.metalRectangleSampler = nullptr;
+            releaseBorderTwinSamplers(object.metalSamplerBorderBlack,
+                                      object.metalSamplerBorderWhite);
         }
         void*& cachedSampler = rectangleCoordinates
             ? object.metalRectangleSampler : object.metalSampler;
@@ -18635,6 +18797,11 @@ struct GLContext::Impl {
         }
         cachedSampler = transferRetainedMetalObject(sampler);
         (void)noteArgumentBufferSamplerCreated(cachedSampler);
+        if (!rectangleCoordinates) {
+            buildBorderTwinSamplers(device, descriptor,
+                                    object.metalSamplerBorderBlack,
+                                    object.metalSamplerBorderWhite);
+        }
         object.dirty = false;
         return true;
     }
@@ -18696,6 +18863,8 @@ struct GLContext::Impl {
         noteArgumentBufferSamplerReleased(object.metalSampler);
         releaseRetainedMetalObject(object.metalSampler);
         object.metalSampler = nullptr;
+        releaseBorderTwinSamplers(object.metalSamplerBorderBlack,
+                                  object.metalSamplerBorderWhite);
         if (device == nil) {
             object.samplerDirty = false;
             return true;
@@ -18909,6 +19078,13 @@ struct GLContext::Impl {
         object.metalSampler = transferRetainedMetalObject(sampler);
         (void)noteArgumentBufferSamplerCreated(object.metalSampler);
         object.samplerDirty = false;
+        // The glyph-atlas override above stands for the texture's own wrap
+        // and border state, so it takes no fixed-border copies.
+        if (!isCompatGlyphFormat) {
+            buildBorderTwinSamplers(device, descriptor,
+                                    object.metalSamplerBorderBlack,
+                                    object.metalSamplerBorderWhite);
+        }
 
         // Phase 8X Group 4d follow-up⁸ — first-rebuild-per-texture
         // NSLog so BAR can see whether the glyph atlases get a sampler
@@ -22943,6 +23119,45 @@ struct GLContext::Impl {
                     (collapsedDirectSamplerArray && arrayElement > 0)
                         ? nullptr
                         : metalSamplerState;
+                // GL 4.6 core section 8.14.2: the binding's part in a lookup
+                // with a border colour that a Metal sampler cannot hold
+                // (TextureBinding::kBorderTwoSampleBit).
+                {
+                    void* borderBlack = texObject->metalSamplerBorderBlack;
+                    void* borderWhite = texObject->metalSamplerBorderWhite;
+                    if (samplerName != 0) {
+                        if (GLSamplerObject* borderSampler =
+                                objects->samplers().get(samplerName)) {
+                            borderBlack = borderSampler->metalSamplerBorderBlack;
+                            borderWhite = borderSampler->metalSamplerBorderWhite;
+                        }
+                    }
+                    const char* borderDeclined = twoSampleBorderDeclined(
+                        samplerGLType, texObject->desc.internalFormat,
+                        *samplerParamsForCompleteness, effectiveReductionMode,
+                        borderBlack, borderWhite);
+                    if (borderDeclined == nullptr) {
+                        GLTextureParameters sampledBorder = *samplerParamsForCompleteness;
+                        sampledBorder.swizzle = texObject->params.swizzle;
+                        const std::array<GLfloat, 4> colour =
+                            appglImmediateResolvedBorderColor(
+                                texObject->desc.internalFormat, sampledBorder);
+                        binding.borderSamplerBlack = borderBlack;
+                        binding.borderSamplerWhite = borderWhite;
+                        binding.twoSampleBorderColor = {colour[0], colour[1], colour[2], colour[3]};
+                        binding.hasTwoSampleBorderColor = true;
+                        if (!borderColorHeldByMetalSampler(*samplerParamsForCompleteness)) {
+                            binding.borderClampMask |=
+                                TranslatedDrawInfo::TextureBinding::kBorderTwoSampleBit;
+                        }
+                    }
+                    traceTwoSampleBorderBinding(
+                        stageTag, binding.metalSlot, texName,
+                        *samplerParamsForCompleteness, borderDeclined,
+                        (binding.borderClampMask &
+                         TranslatedDrawInfo::TextureBinding::kBorderTwoSampleBit) != 0u,
+                        binding.twoSampleBorderColor);
+                }
                 if (texObject->target == GL_TEXTURE_BUFFER &&
                     texObject->desc.sourceBuffer != 0) {
                     binding.textureBufferLogicalSize =

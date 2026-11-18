@@ -3395,6 +3395,785 @@ static id<MTLTexture> firstAdditionalColorTargetTexture(
 // every element of a function that carries no cull distance; the elements
 // after them carry cull distances, which no enable governs. 0 when the
 // function needs no change.
+// GL 4.6 core section 8.14.2: a lookup that selects a border texel takes
+// TEXTURE_BORDER_COLOR, and a Metal sampler holds three border colours
+// (opaque white, opaque black, transparent black). For a binding whose
+// colour is none of them (TranslatedDrawInfo::TextureBinding::
+// kBorderTwoSampleBit), the stage is drawn through a copy of its text in
+// which each lookup of the binding's texture parameter samples twice at
+// the same coordinate, level and options: once through the binding's
+// sampler state with a transparent black border and once through the same
+// state with an opaque white border. The filter weighs the same texels in
+// both, so the second minus the first is the weight the border texels
+// take, the same on every component, and the first plus that weight times
+// the binding's colour is the value with that border colour, for nearest,
+// linear and mipmapped filters alike (appgl_border_mix). The rewrite takes
+// the sample calls of a marked texture parameter, of an element of a marked
+// array of textures, and the reduction helper calls the translator makes of
+// them (a gather keeps its one lookup); it declares two direct sampler
+// slots for each marked parameter and one buffer slot for the colours, and
+// passes them to the functions the entry point calls that sample the
+// texture under its own name. A parameter is marked when one of its texture slots is in `emulated`
+// and its first slot is in `twinned` (the binding whose sampler state the
+// parameter's sampler is); an array of textures is marked only when one
+// sampler serves every element. The text comes back unchanged, with the
+// reason, for a form the rewrite does not know.
+enum class AppGLTwoSampleBorderStage { Vertex, Fragment, Compute };
+
+struct AppGLTwoSampleBorderParam {
+    std::uint32_t textureSlot = 0;
+    std::uint32_t blackSamplerSlot = 0;
+    std::uint32_t whiteSamplerSlot = 0;
+};
+
+struct AppGLTwoSampleBorderRewrite {
+    std::string msl;
+    std::vector<AppGLTwoSampleBorderParam> params;
+    std::int32_t colourBufferSlot = -1;
+    // The colours the text indexes: the last texture slot of a marked
+    // parameter, plus one.
+    std::uint32_t colourCount = 0;
+    // nullptr when msl holds a rewritten text.
+    const char* declined = "not attempted";
+};
+
+static bool appglTsbIdentChar(char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+}
+
+static std::string appglTsbTrim(const std::string& s) {
+    const std::size_t b = s.find_first_not_of(" \t\r\n");
+    if (b == std::string::npos) {
+        return std::string();
+    }
+    const std::size_t e = s.find_last_not_of(" \t\r\n");
+    return s.substr(b, e - b + 1);
+}
+
+// The index of the bracket that closes the one at `open`, counting (, [ and
+// { together; npos when the text ends first.
+static std::size_t appglTsbClose(const std::string& s, std::size_t open) {
+    int depth = 0;
+    for (std::size_t i = open; i < s.size(); ++i) {
+        const char c = s[i];
+        if (c == '(' || c == '[' || c == '{') {
+            ++depth;
+        } else if (c == ')' || c == ']' || c == '}') {
+            if (--depth == 0) {
+                return i;
+            }
+            if (depth < 0) {
+                return std::string::npos;
+            }
+        }
+    }
+    return std::string::npos;
+}
+
+// The arguments of a call whose parentheses enclose [open + 1, close),
+// split at the commas outside (), [] and {}; a parameter list (`angles`)
+// also keeps the commas of a template argument list, as array<T, N>.
+static std::vector<std::string> appglTsbArgs(const std::string& s,
+                                             std::size_t open,
+                                             std::size_t close,
+                                             bool angles = false) {
+    std::vector<std::string> out;
+    int depth = 0;
+    std::size_t begin = open + 1;
+    for (std::size_t i = open + 1; i < close; ++i) {
+        const char c = s[i];
+        if (c == '(' || c == '[' || c == '{' || (angles && c == '<')) {
+            ++depth;
+        } else if (c == ')' || c == ']' || c == '}' || (angles && c == '>' && depth > 0)) {
+            --depth;
+        } else if (c == ',' && depth == 0) {
+            out.push_back(appglTsbTrim(s.substr(begin, i - begin)));
+            begin = i + 1;
+        }
+    }
+    const std::string last = appglTsbTrim(s.substr(begin, close - begin));
+    if (!last.empty() || !out.empty()) {
+        out.push_back(last);
+    }
+    return out;
+}
+
+struct AppGLTsbFunction {
+    std::string name;
+    std::size_t paramOpen = 0;
+    std::size_t paramClose = 0;
+    std::size_t bodyOpen = 0;
+    std::size_t bodyClose = 0;
+};
+
+// The functions defined at the top level of the text: a name, a parameter
+// list and a body. Prototypes, structures and templates are skipped.
+static std::vector<AppGLTsbFunction> appglTsbFunctions(const std::string& s) {
+    std::vector<AppGLTsbFunction> out;
+    int depth = 0;
+    for (std::size_t i = 0; i < s.size(); ++i) {
+        const char c = s[i];
+        if (c == '{') {
+            ++depth;
+            continue;
+        }
+        if (c == '}') {
+            if (depth > 0) {
+                --depth;
+            }
+            continue;
+        }
+        if (c != '(' || depth != 0) {
+            continue;
+        }
+        std::size_t nameEnd = i;
+        while (nameEnd > 0 && std::isspace(static_cast<unsigned char>(s[nameEnd - 1]))) {
+            --nameEnd;
+        }
+        std::size_t nameBegin = nameEnd;
+        while (nameBegin > 0 && appglTsbIdentChar(s[nameBegin - 1])) {
+            --nameBegin;
+        }
+        const std::size_t paramClose = appglTsbClose(s, i);
+        if (nameBegin == nameEnd || paramClose == std::string::npos) {
+            continue;
+        }
+        std::size_t after = paramClose + 1;
+        while (after < s.size() && std::isspace(static_cast<unsigned char>(s[after]))) {
+            ++after;
+        }
+        if (after >= s.size() || s[after] != '{') {
+            i = paramClose;
+            continue;
+        }
+        const std::size_t bodyClose = appglTsbClose(s, after);
+        if (bodyClose == std::string::npos) {
+            break;
+        }
+        AppGLTsbFunction fn;
+        fn.name = s.substr(nameBegin, nameEnd - nameBegin);
+        fn.paramOpen = i;
+        fn.paramClose = paramClose;
+        fn.bodyOpen = after;
+        fn.bodyClose = bodyClose;
+        out.push_back(fn);
+        i = bodyClose;
+    }
+    return out;
+}
+
+// The number after `attr` (as "[[sampler(") in a declaration; -1 if none.
+static long appglTsbAttrSlot(const std::string& decl, const char* attr) {
+    const std::size_t at = decl.find(attr);
+    if (at == std::string::npos) {
+        return -1;
+    }
+    std::size_t p = at + std::strlen(attr);
+    long value = 0;
+    bool digit = false;
+    while (p < decl.size() && std::isdigit(static_cast<unsigned char>(decl[p]))) {
+        value = value * 10 + (decl[p] - '0');
+        digit = true;
+        ++p;
+    }
+    return digit ? value : -1;
+}
+
+// "array<T, K>" -> T and K; a plain type -> itself and 1.
+static void appglTsbElementType(const std::string& type,
+                                std::string& element,
+                                std::uint32_t& count) {
+    element = appglTsbTrim(type);
+    count = 1;
+    if (element.rfind("array<", 0) != 0 || element.back() != '>') {
+        return;
+    }
+    const std::string inner = element.substr(6, element.size() - 7);
+    const std::size_t comma = inner.rfind(',');
+    if (comma == std::string::npos) {
+        return;
+    }
+    const std::string n = appglTsbTrim(inner.substr(comma + 1));
+    if (n.empty() || n.find_first_not_of("0123456789") != std::string::npos) {
+        return;
+    }
+    element = appglTsbTrim(inner.substr(0, comma));
+    count = static_cast<std::uint32_t>(std::stoul(n));
+}
+
+static AppGLTwoSampleBorderRewrite appglRewriteMslForTwoSampleBorder(
+    const std::string& msl,
+    const std::vector<std::uint32_t>& emulated,
+    const std::vector<std::uint32_t>& twinned,
+    AppGLTwoSampleBorderStage stage) {
+    AppGLTwoSampleBorderRewrite result;
+    result.msl = msl;
+    auto inSet = [](const std::vector<std::uint32_t>& set, std::uint32_t v) {
+        return std::find(set.begin(), set.end(), v) != set.end();
+    };
+    if (emulated.empty()) {
+        result.declined = "no binding needs two samples";
+        return result;
+    }
+    std::vector<AppGLTsbFunction> functions = appglTsbFunctions(msl);
+    const AppGLTsbFunction* entry = nullptr;
+    for (const auto& fn : functions) {
+        if (fn.name == "main0") {
+            entry = &fn;
+        }
+    }
+    if (entry == nullptr) {
+        result.declined = "no entry function";
+        return result;
+    }
+    if (msl.find("spvDescriptorSet") != std::string::npos) {
+        result.declined = "argument buffer form";
+        return result;
+    }
+    // The entry function's resources.
+    struct TextureParam {
+        std::string name;
+        std::uint32_t slot = 0;
+        std::uint32_t count = 1;
+        std::string kind;  // texture1d, texture1d_array, texture2d, texture2d_array, texture3d
+    };
+    std::vector<TextureParam> textures;
+    bool samplerUsed[16] = {};
+    std::vector<std::string> samplerNames;
+    std::vector<std::uint32_t> samplerCounts;
+    bool bufferUsed[31] = {};
+    const std::vector<std::string> entryParams =
+        appglTsbArgs(msl, entry->paramOpen, entry->paramClose, true);
+    for (const std::string& param : entryParams) {
+        const long bufferSlot = appglTsbAttrSlot(param, "[[buffer(");
+        if (bufferSlot >= 0 && bufferSlot <= 30) {
+            bufferUsed[bufferSlot] = true;
+        }
+        const std::size_t attr = param.find("[[");
+        if (attr == std::string::npos) {
+            continue;
+        }
+        const std::string decl = appglTsbTrim(param.substr(0, attr));
+        std::size_t nameBegin = decl.size();
+        while (nameBegin > 0 && appglTsbIdentChar(decl[nameBegin - 1])) {
+            --nameBegin;
+        }
+        const std::string name = decl.substr(nameBegin);
+        std::string element;
+        std::uint32_t count = 1;
+        appglTsbElementType(decl.substr(0, nameBegin), element, count);
+        const long samplerSlot = appglTsbAttrSlot(param, "[[sampler(");
+        if (samplerSlot >= 0) {
+            for (long s = samplerSlot; s < samplerSlot + static_cast<long>(count) && s < 16; ++s) {
+                samplerUsed[s] = true;
+            }
+            samplerNames.push_back(name);
+            samplerCounts.push_back(count);
+            continue;
+        }
+        const long textureSlot = appglTsbAttrSlot(param, "[[texture(");
+        if (textureSlot < 0) {
+            continue;
+        }
+        static const char* const kKinds[] = {
+            "texture1d<float>", "texture1d_array<float>", "texture2d<float>",
+            "texture2d_array<float>", "texture3d<float>"};
+        for (const char* kind : kKinds) {
+            if (element == kind) {
+                TextureParam tp;
+                tp.name = name;
+                tp.slot = static_cast<std::uint32_t>(textureSlot);
+                tp.count = count;
+                tp.kind = std::string(kind).substr(0, std::string(kind).find('<'));
+                textures.push_back(tp);
+            }
+        }
+    }
+    // Every texture slot below 16 that a binding of the stage may give a
+    // sampler state to stays out of the free sampler slots: a texture
+    // parameter's first slot, and every slot of an array of textures with
+    // one sampler state per element.
+    for (const std::string& param : entryParams) {
+        const long textureSlot = appglTsbAttrSlot(param, "[[texture(");
+        if (textureSlot < 0) {
+            continue;
+        }
+        const std::size_t attr = param.find("[[");
+        const std::string decl = appglTsbTrim(param.substr(0, attr));
+        std::size_t nameBegin = decl.size();
+        while (nameBegin > 0 && appglTsbIdentChar(decl[nameBegin - 1])) {
+            --nameBegin;
+        }
+        std::string element;
+        std::uint32_t count = 1;
+        appglTsbElementType(decl.substr(0, nameBegin), element, count);
+        const std::string name = decl.substr(nameBegin);
+        bool oneSamplerForAll = false;
+        for (std::size_t k = 0; k < samplerNames.size(); ++k) {
+            if (samplerNames[k] == name + "Smplr" && samplerCounts[k] == 1 && count > 1) {
+                oneSamplerForAll = true;
+            }
+        }
+        const long last = oneSamplerForAll ? textureSlot : textureSlot + static_cast<long>(count) - 1;
+        for (long s = textureSlot; s <= last && s < 16; ++s) {
+            samplerUsed[s] = true;
+        }
+    }
+    // Buffer slots the text declares anywhere (a helper's parameters too).
+    for (std::size_t at = msl.find("[[buffer("); at != std::string::npos;
+         at = msl.find("[[buffer(", at + 1)) {
+        const long slot = appglTsbAttrSlot(msl.substr(at, 16), "[[buffer(");
+        if (slot >= 0 && slot <= 30) {
+            bufferUsed[slot] = true;
+        }
+    }
+    // The marked parameters and their two sampler slots each.
+    struct Marked {
+        TextureParam texture;
+        std::string sampler;
+        std::string black;
+        std::string white;
+        AppGLTwoSampleBorderParam slots;
+    };
+    std::vector<Marked> marked;
+    for (const TextureParam& tp : textures) {
+        bool wanted = false;
+        for (std::uint32_t k = 0; k < tp.count; ++k) {
+            wanted = wanted || inSet(emulated, tp.slot + k);
+        }
+        if (!wanted || !inSet(twinned, tp.slot)) {
+            continue;
+        }
+        bool oneSampler = false;
+        for (std::size_t k = 0; k < samplerNames.size(); ++k) {
+            if (samplerNames[k] == tp.name + "Smplr" && samplerCounts[k] == 1) {
+                oneSampler = true;
+            }
+        }
+        if (!oneSampler) {
+            continue;  // a sampler state per element: one lookup, as before
+        }
+        Marked m;
+        m.texture = tp;
+        m.sampler = tp.name + "Smplr";
+        m.black = "_appgl_BorderBlack" + std::to_string(tp.slot);
+        m.white = "_appgl_BorderWhite" + std::to_string(tp.slot);
+        m.slots.textureSlot = tp.slot;
+        int found = 0;
+        for (std::uint32_t s = 0; s < 16 && found < 2; ++s) {
+            if (!samplerUsed[s]) {
+                samplerUsed[s] = true;
+                (found == 0 ? m.slots.blackSamplerSlot : m.slots.whiteSamplerSlot) = s;
+                ++found;
+            }
+        }
+        if (found < 2) {
+            break;  // no sampler slots left for this parameter or the next
+        }
+        marked.push_back(m);
+    }
+    if (marked.empty()) {
+        result.declined = "no texture parameter of a binding that needs two samples";
+        return result;
+    }
+    // The colour buffer slot: one the text does not declare, above the
+    // vertex buffers and the default uniform block of a vertex function,
+    // and clear of the slots the encoders bind on their own.
+    static const int kColourSlots[] = {27, 26, 19, 18, 17};
+    for (int slot : kColourSlots) {
+        if (!bufferUsed[slot]) {
+            result.colourBufferSlot = slot;
+            break;
+        }
+    }
+    if (result.colourBufferSlot < 0) {
+        result.declined = "no free buffer slot for the colours";
+        return result;
+    }
+    (void)stage;
+
+    // Rewrite the calls, from the last one in the text to the first, so that
+    // a call inside the arguments of another is rewritten before it.
+    std::string text = msl;
+    std::vector<std::string> touchedFunctions;
+    for (const Marked& m : marked) {
+        const std::string& tex = m.texture.name;
+        std::size_t searchEnd = text.size();
+        while (true) {
+            // The last occurrence of the texture name as a whole word.
+            std::size_t at = std::string::npos;
+            for (std::size_t p = text.rfind(tex, searchEnd); p != std::string::npos;
+                 p = (p == 0 ? std::string::npos : text.rfind(tex, p - 1))) {
+                const bool wordStart = p == 0 || !appglTsbIdentChar(text[p - 1]);
+                const bool wordEnd = p + tex.size() >= text.size() ||
+                                     !appglTsbIdentChar(text[p + tex.size()]);
+                if (wordStart && wordEnd) {
+                    at = p;
+                    break;
+                }
+                if (p == 0) {
+                    break;
+                }
+            }
+            if (at == std::string::npos) {
+                break;
+            }
+            searchEnd = at == 0 ? 0 : at - 1;
+            std::size_t callBegin = at;
+            std::size_t callOpen = std::string::npos;
+            std::size_t samplerArg = 0;
+            std::string index;
+            std::size_t cursor = at + tex.size();
+            if (cursor < text.size() && text[cursor] == '[' && m.texture.count > 1) {
+                const std::size_t close = appglTsbClose(text, cursor);
+                if (close == std::string::npos) {
+                    result.declined = "unbalanced element index";
+                    return result;
+                }
+                index = text.substr(cursor + 1, close - cursor - 1);
+                cursor = close + 1;
+            }
+            if (text.compare(cursor, 8, ".sample(") == 0) {
+                callOpen = cursor + 7;
+            } else if (text.compare(cursor, 8, ".gather(") == 0) {
+                // A gather keeps its one lookup: it takes the border colour of
+                // the sampler state as it did.
+                if (at == 0) {
+                    break;
+                }
+                continue;
+            } else {
+                // A reduction helper of the translator takes the texture first
+                // and its sampler second.
+                std::size_t q = at;
+                while (q > 0 && std::isspace(static_cast<unsigned char>(text[q - 1]))) {
+                    --q;
+                }
+                if (q > 0 && text[q - 1] == '(' && m.texture.count == 1) {
+                    std::size_t nameEnd = q - 1;
+                    std::size_t nameBegin = nameEnd;
+                    while (nameBegin > 0 && appglTsbIdentChar(text[nameBegin - 1])) {
+                        --nameBegin;
+                    }
+                    const std::string callee = text.substr(nameBegin, nameEnd - nameBegin);
+                    if (callee.rfind("appgl_texture_minmax_", 0) == 0) {
+                        callBegin = nameBegin;
+                        callOpen = q - 1;
+                        samplerArg = 1;
+                    }
+                }
+            }
+            if (callOpen == std::string::npos) {
+                if (at == 0) {
+                    break;
+                }
+                continue;  // not a lookup: a size query, a fetch, a parameter
+            }
+            const std::size_t callClose = appglTsbClose(text, callOpen);
+            if (callClose == std::string::npos) {
+                result.declined = "unbalanced call";
+                return result;
+            }
+            const std::vector<std::string> args = appglTsbArgs(text, callOpen, callClose);
+            if (args.size() <= samplerArg || args[samplerArg] != m.sampler) {
+                result.declined = "a lookup whose sampler is not the parameter's own";
+                return result;
+            }
+            if (samplerArg == 1 && args[0] != tex) {
+                result.declined = "a reduction helper of another texture";
+                return result;
+            }
+            // The two calls: the text of the call with the sampler argument
+            // replaced, the arguments otherwise as they are.
+            auto withSampler = [&](const std::string& sampler) {
+                std::string call = text.substr(callBegin, callOpen + 1 - callBegin);
+                for (std::size_t k = 0; k < args.size(); ++k) {
+                    if (k > 0) {
+                        call += ", ";
+                    }
+                    call += k == samplerArg ? sampler : args[k];
+                }
+                call += ")";
+                return call;
+            };
+            std::string slotExpr = std::to_string(m.texture.slot) + "u";
+            if (!index.empty()) {
+                slotExpr = "min(" + std::to_string(m.texture.slot) + "u + uint(" + index +
+                           "), " + std::to_string(m.texture.slot + m.texture.count - 1) + "u)";
+            }
+            const std::string colour = "_appgl_BorderColours[" + slotExpr + "]";
+            const std::string replacement = "appgl_border_mix(" + withSampler(m.black) + ", " +
+                                            withSampler(m.white) + ", " + colour + ")";
+            text.replace(callBegin, callClose + 1 - callBegin, replacement);
+            searchEnd = callBegin == 0 ? 0 : callBegin - 1;
+            if (callBegin == 0) {
+                break;
+            }
+        }
+    }
+    if (text == msl) {
+        result.declined = "no lookup of a marked texture";
+        return result;
+    }
+
+    // Pass the sampler states and the colours to every function that now
+    // reads them and to its callers, by the names the entry point declares.
+    std::vector<std::string> extraNames;
+    std::string extraParams;
+    std::string entryParamsText;
+    for (const Marked& m : marked) {
+        extraNames.push_back(m.black);
+        extraNames.push_back(m.white);
+        extraParams += ", sampler " + m.black + ", sampler " + m.white;
+        entryParamsText += ", sampler " + m.black + " [[sampler(" +
+                           std::to_string(m.slots.blackSamplerSlot) + ")]], sampler " + m.white +
+                           " [[sampler(" + std::to_string(m.slots.whiteSamplerSlot) + ")]]";
+    }
+    extraNames.push_back("_appgl_BorderColours");
+    extraParams += ", constant float4* _appgl_BorderColours";
+    entryParamsText += ", constant float4* _appgl_BorderColours [[buffer(" +
+                       std::to_string(result.colourBufferSlot) + ")]]";
+    std::string extraArgs;
+    for (std::size_t k = 0; k < extraNames.size(); ++k) {
+        extraArgs += ", " + extraNames[k];
+    }
+    functions = appglTsbFunctions(text);
+    auto bodyUses = [&](const AppGLTsbFunction& fn, const std::string& word) {
+        for (std::size_t p = text.find(word, fn.bodyOpen); p != std::string::npos && p < fn.bodyClose;
+             p = text.find(word, p + 1)) {
+            const bool ws = !appglTsbIdentChar(text[p - 1]);
+            const bool we = p + word.size() >= text.size() || !appglTsbIdentChar(text[p + word.size()]);
+            if (ws && we) {
+                return true;
+            }
+        }
+        return false;
+    };
+    std::vector<std::string> needs;
+    for (const auto& fn : functions) {
+        if (fn.name != "main0" && bodyUses(fn, "_appgl_BorderColours")) {
+            needs.push_back(fn.name);
+        }
+    }
+    for (bool changed = true; changed;) {
+        changed = false;
+        for (const auto& fn : functions) {
+            if (fn.name == "main0" || std::find(needs.begin(), needs.end(), fn.name) != needs.end()) {
+                continue;
+            }
+            for (const std::string& callee : needs) {
+                if (bodyUses(fn, callee)) {
+                    needs.push_back(fn.name);
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    }
+    // A function that samples a marked texture under the texture's name must
+    // be called with that texture and its sampler at those places.
+    for (const std::string& callee : needs) {
+        const AppGLTsbFunction* def = nullptr;
+        for (const auto& fn : functions) {
+            if (fn.name == callee) {
+                def = &fn;
+            }
+        }
+        if (def == nullptr) {
+            result.declined = "a function the rewrite cannot find";
+            return result;
+        }
+        const std::vector<std::string> params =
+            appglTsbArgs(text, def->paramOpen, def->paramClose, true);
+        std::vector<std::pair<std::size_t, std::string>> fixed;
+        for (std::size_t k = 0; k < params.size(); ++k) {
+            std::size_t e = params[k].size();
+            std::size_t b = e;
+            while (b > 0 && appglTsbIdentChar(params[k][b - 1])) {
+                --b;
+            }
+            const std::string pname = params[k].substr(b, e - b);
+            for (const Marked& m : marked) {
+                if (pname == m.texture.name || pname == m.sampler) {
+                    fixed.emplace_back(k, pname);
+                }
+            }
+        }
+        for (const auto& fn : functions) {
+            for (std::size_t p = text.find(callee, fn.bodyOpen); p != std::string::npos && p < fn.bodyClose;
+                 p = text.find(callee, p + 1)) {
+                const bool ws = !appglTsbIdentChar(text[p - 1]);
+                std::size_t q = p + callee.size();
+                if (!ws || q >= text.size() || appglTsbIdentChar(text[q])) {
+                    continue;
+                }
+                while (q < text.size() && std::isspace(static_cast<unsigned char>(text[q]))) {
+                    ++q;
+                }
+                if (q >= text.size() || text[q] != '(') {
+                    continue;
+                }
+                const std::size_t close = appglTsbClose(text, q);
+                if (close == std::string::npos || close > fn.bodyClose) {
+                    result.declined = "unbalanced helper call";
+                    return result;
+                }
+                const std::vector<std::string> callArgs = appglTsbArgs(text, q, close);
+                for (const auto& f : fixed) {
+                    if (f.first >= callArgs.size() || callArgs[f.first] != f.second) {
+                        result.declined = "a function that samples a marked texture is called with another";
+                        return result;
+                    }
+                }
+            }
+        }
+    }
+    // Insert the arguments and parameters from the end of the text back.
+    struct Insertion {
+        std::size_t at;
+        std::string text;
+    };
+    std::vector<Insertion> insertions;
+    for (const auto& fn : functions) {
+        for (const std::string& callee : needs) {
+            for (std::size_t p = text.find(callee, fn.bodyOpen); p != std::string::npos && p < fn.bodyClose;
+                 p = text.find(callee, p + 1)) {
+                const bool ws = !appglTsbIdentChar(text[p - 1]);
+                std::size_t q = p + callee.size();
+                if (!ws || q >= text.size() || appglTsbIdentChar(text[q])) {
+                    continue;
+                }
+                while (q < text.size() && std::isspace(static_cast<unsigned char>(text[q]))) {
+                    ++q;
+                }
+                if (q >= text.size() || text[q] != '(') {
+                    continue;
+                }
+                const std::size_t close = appglTsbClose(text, q);
+                const bool noArgs = appglTsbTrim(text.substr(q + 1, close - q - 1)).empty();
+                insertions.push_back({close, noArgs ? extraArgs.substr(2) : extraArgs});
+            }
+        }
+        if (fn.name == "main0") {
+            insertions.push_back({fn.paramClose, entryParamsText});
+        } else if (std::find(needs.begin(), needs.end(), fn.name) != needs.end()) {
+            const bool noParams = appglTsbTrim(text.substr(fn.paramOpen + 1, fn.paramClose - fn.paramOpen - 1)).empty();
+            insertions.push_back({fn.paramClose, noParams ? extraParams.substr(2) : extraParams});
+        }
+    }
+    std::sort(insertions.begin(), insertions.end(),
+              [](const Insertion& a, const Insertion& b) { return a.at > b.at; });
+    for (const Insertion& ins : insertions) {
+        text.insert(ins.at, ins.text);
+    }
+    static const char* const kHelper =
+        "\n"
+        "// The lookup with the border colour b from the same lookup with a\n"
+        "// transparent black border (a) and with an opaque white border (w).\n"
+        "static inline float4 appgl_border_mix(float4 a, float4 w, float4 b)\n"
+        "{\n"
+        "    return select(a + (w - a) * b, a, w == a);\n"
+        "}\n";
+    const std::string usingNeedle = "using namespace metal;\n";
+    const std::size_t usingAt = text.find(usingNeedle);
+    if (usingAt == std::string::npos) {
+        result.declined = "no metal namespace line";
+        return result;
+    }
+    text.insert(usingAt + usingNeedle.size(), kHelper);
+    result.msl = std::move(text);
+    for (const Marked& m : marked) {
+        result.params.push_back(m.slots);
+        result.colourCount = std::max<std::uint32_t>(
+            result.colourCount, m.texture.slot + m.texture.count);
+    }
+    result.declined = nullptr;
+    return result;
+}
+
+// The texture slots of a stage's bindings that ask for the two-sample
+// lookup (emulated) and of those that carry the two fixed-border sampler
+// states and a colour (twinned).
+template <typename Binding>
+static void appglTwoSampleBorderSlots(const std::vector<Binding>& bindings,
+                                      std::vector<std::uint32_t>& emulated,
+                                      std::vector<std::uint32_t>& twinned) {
+    emulated.clear();
+    twinned.clear();
+    for (const auto& binding : bindings) {
+        if ((binding.borderClampMask &
+             TranslatedDrawInfo::TextureBinding::kBorderTwoSampleBit) != 0u) {
+            emulated.push_back(binding.metalSlot);
+        }
+        if (binding.hasTwoSampleBorderColor &&
+            binding.borderSamplerBlack != nullptr &&
+            binding.borderSamplerWhite != nullptr) {
+            twinned.push_back(binding.metalSlot);
+        }
+    }
+}
+
+template <typename Binding>
+static bool appglTwoSampleBorderRequested(const std::vector<Binding>& bindings) {
+    for (const auto& binding : bindings) {
+        if ((binding.borderClampMask &
+             TranslatedDrawInfo::TextureBinding::kBorderTwoSampleBit) != 0u) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The colour every binding's border texel takes, by texture slot, for the
+// first `count` slots at least; a slot without a binding of that kind
+// reads transparent black.
+template <typename Binding>
+static void appglTwoSampleBorderColours(const std::vector<Binding>& bindings,
+                                        std::uint32_t count,
+                                        std::vector<std::array<float, 4>>& colours) {
+    std::uint32_t size = std::max<std::uint32_t>(count, 1u);
+    for (const auto& binding : bindings) {
+        size = std::max<std::uint32_t>(size, binding.metalSlot + 1u);
+    }
+    colours.assign(size, {0.0f, 0.0f, 0.0f, 0.0f});
+    for (const auto& binding : bindings) {
+        if (binding.hasTwoSampleBorderColor) {
+            colours[binding.metalSlot] = binding.twoSampleBorderColor;
+        }
+    }
+}
+
+// APPGL_TRACE_SAMPLER_BINDINGS=1: one line for every stage text the
+// two-sample rewrite was asked for, rewritten or declined with the reason.
+static void appglTraceTwoSampleBorderRewrite(const char* route,
+                                             const char* stage,
+                                             unsigned program,
+                                             const std::vector<std::uint32_t>& emulated,
+                                             const AppGLTwoSampleBorderRewrite& rewrite) {
+    static const bool trace = std::getenv("APPGL_TRACE_SAMPLER_BINDINGS") != nullptr;
+    if (!trace) {
+        return;
+    }
+    std::string slots;
+    for (std::uint32_t slot : emulated) {
+        slots += (slots.empty() ? "" : ",") + std::to_string(slot);
+    }
+    std::string params;
+    for (const auto& param : rewrite.params) {
+        params += (params.empty() ? "" : ",") + std::to_string(param.textureSlot) + ":" +
+                  std::to_string(param.blackSamplerSlot) + "/" +
+                  std::to_string(param.whiteSamplerSlot);
+    }
+    std::fprintf(stderr,
+                 "[APPGL_BORDER_TWO_SAMPLE] route=%s stage=%s program=%u slots=%s "
+                 "rewritten=%d params=%s colours=%d declined=%s\n",
+                 route, stage, program, slots.c_str(),
+                 rewrite.declined == nullptr ? 1 : 0,
+                 params.empty() ? "-" : params.c_str(), rewrite.colourBufferSlot,
+                 rewrite.declined == nullptr ? "-" : rewrite.declined);
+    std::fflush(stderr);
+}
+
 static unsigned translatedVertexMslDisabledClipDistances(
     const std::string& vertexMSL,
     std::uint8_t enabledMask)
@@ -3672,6 +4451,15 @@ static bool translatedDrawParallelStructuralReject(
             info.depthClampEnabled, info.depthTestEnabled,
             translatedDrawDepthAttachmentFormat(info) != MTLPixelFormatInvalid,
             info.depthRangeNear, info.depthRangeFar, nullptr)) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
+        return true;
+    }
+    // GL 4.6 core section 8.14.2: the serial encoder draws a stage whose
+    // bindings hold a border colour that a Metal sampler cannot hold
+    // through its two-sample text; the batched encoders draw the
+    // program's own.
+    if (appglTwoSampleBorderRequested(info.vertexTextures) ||
+        appglTwoSampleBorderRequested(info.fragmentTextures)) {
         reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return true;
     }
@@ -11748,6 +12536,36 @@ struct MetalFrameGraph::Impl {
             info.translatedPlan = nullptr;
             info.translatedPlanOut = nullptr;
         }
+        // GL 4.6 core section 8.14.2: a stage whose bindings hold a border
+        // colour that a Metal sampler cannot hold is drawn through its
+        // two-sample text (appglRewriteMslForTwoSampleBorder). The text keys
+        // its own pipeline, and no plan is kept for it.
+        std::string twoSampleBorderVertexMSL;
+        std::string twoSampleBorderFragmentMSL;
+        AppGLTwoSampleBorderRewrite twoSampleBorderVertex;
+        AppGLTwoSampleBorderRewrite twoSampleBorderFragment;
+        bool twoSampleBorderRewritten = false;
+        {
+            std::vector<std::uint32_t> emulated;
+            std::vector<std::uint32_t> twinned;
+            appglTwoSampleBorderSlots(info.vertexTextures, emulated, twinned);
+            if (!emulated.empty()) {
+                twoSampleBorderVertex = appglRewriteMslForTwoSampleBorder(
+                    *info.vertexMSL, emulated, twinned,
+                    AppGLTwoSampleBorderStage::Vertex);
+                appglTraceTwoSampleBorderRewrite("translated", "vertex", info.program,
+                                                 emulated, twoSampleBorderVertex);
+                if (twoSampleBorderVertex.declined == nullptr) {
+                    twoSampleBorderVertexMSL = std::move(twoSampleBorderVertex.msl);
+                    info.vertexMSL = &twoSampleBorderVertexMSL;
+                    info.programMslVolatile = true;
+                    info.mslPredicateCacheValid = false;
+                    info.metalVertexFunction = nullptr;
+                    info.metalVertexFunctionOut = nullptr;
+                    twoSampleBorderRewritten = true;
+                }
+            }
+        }
         // Metal leaves the size of a point undefined when the vertex function
         // does not write it, so the fixed size is spliced in at every size,
         // one included.
@@ -11876,6 +12694,27 @@ struct MetalFrameGraph::Impl {
                 info.programMslVolatile = true;
                 info.metalFragmentFunction = nullptr;
                 info.metalFragmentFunctionOut = nullptr;
+            }
+        }
+        if (hasFragmentStage && !info.rasterizerDiscard) {
+            std::vector<std::uint32_t> emulated;
+            std::vector<std::uint32_t> twinned;
+            appglTwoSampleBorderSlots(info.fragmentTextures, emulated, twinned);
+            if (!emulated.empty()) {
+                twoSampleBorderFragment = appglRewriteMslForTwoSampleBorder(
+                    *info.fragmentMSL, emulated, twinned,
+                    AppGLTwoSampleBorderStage::Fragment);
+                appglTraceTwoSampleBorderRewrite("translated", "fragment", info.program,
+                                                 emulated, twoSampleBorderFragment);
+                if (twoSampleBorderFragment.declined == nullptr) {
+                    twoSampleBorderFragmentMSL = std::move(twoSampleBorderFragment.msl);
+                    info.fragmentMSL = &twoSampleBorderFragmentMSL;
+                    info.programMslVolatile = true;
+                    info.mslPredicateCacheValid = false;
+                    info.metalFragmentFunction = nullptr;
+                    info.metalFragmentFunctionOut = nullptr;
+                    twoSampleBorderRewritten = true;
+                }
             }
         }
         std::string expandedPrimitiveIdFragmentMSL;
@@ -12392,6 +13231,8 @@ struct MetalFrameGraph::Impl {
                 rejectTranslatedPlan("fragment_depth_output");
             } else if (depthClampFragmentRewritten) {
                 rejectTranslatedPlan("depth_clamp");
+            } else if (twoSampleBorderRewritten) {
+                rejectTranslatedPlan("border_two_sample");
             } else if (hasAdditionalColorTargets) {
                 rejectTranslatedPlan("mrt_extra_color");
             } else if (forceArgBufEnv) {
@@ -12492,7 +13333,7 @@ struct MetalFrameGraph::Impl {
         if (info.translatedPlanOut != nullptr) {
             *info.translatedPlanOut = TranslatedDrawPlan{};
             if (!useArgBuf && !forceArgBufEnv && !oncePerFragmentFS &&
-                !depthClampFragmentRewritten) {
+                !depthClampFragmentRewritten && !twoSampleBorderRewritten) {
                 info.translatedPlanOut->valid = true;
                 info.translatedPlanOut->pipelineCacheKey = pipelineCacheKey;
                 info.translatedPlanOut->colorFormat =
@@ -15373,6 +16214,60 @@ struct MetalFrameGraph::Impl {
                     static_cast<NSUInteger>(
                         colors.size() * sizeof(std::array<std::int32_t, 4>)),
                     static_cast<NSUInteger>(fragmentBorderClampColorsSlot),
+                    EncodeMarshalClass::SetBytes);
+            }
+            // The fixed-border sampler states and the colours of a stage drawn
+            // through its two-sample text.
+            if (twoSampleBorderVertex.declined == nullptr) {
+                for (const auto& param : twoSampleBorderVertex.params) {
+                    for (const auto& binding : info.vertexTextures) {
+                        if (binding.metalSlot != param.textureSlot) {
+                            continue;
+                        }
+                        bindVertexSamplerStateIfNeeded(
+                            encodeSubtimeSamplePtr,
+                            (__bridge id<MTLSamplerState>)binding.borderSamplerBlack,
+                            static_cast<NSUInteger>(param.blackSamplerSlot));
+                        bindVertexSamplerStateIfNeeded(
+                            encodeSubtimeSamplePtr,
+                            (__bridge id<MTLSamplerState>)binding.borderSamplerWhite,
+                            static_cast<NSUInteger>(param.whiteSamplerSlot));
+                    }
+                }
+                std::vector<std::array<float, 4>> colours;
+                appglTwoSampleBorderColours(info.vertexTextures,
+                                            twoSampleBorderVertex.colourCount, colours);
+                bindVertexBytesIfNeeded(
+                    encodeSubtimeSamplePtr,
+                    colours.data(),
+                    static_cast<NSUInteger>(colours.size() * sizeof(colours[0])),
+                    static_cast<NSUInteger>(twoSampleBorderVertex.colourBufferSlot),
+                    EncodeMarshalClass::SetBytes);
+            }
+            if (twoSampleBorderFragment.declined == nullptr) {
+                for (const auto& param : twoSampleBorderFragment.params) {
+                    for (const auto& binding : info.fragmentTextures) {
+                        if (binding.metalSlot != param.textureSlot) {
+                            continue;
+                        }
+                        bindFragmentSamplerStateIfNeeded(
+                            encodeSubtimeSamplePtr,
+                            (__bridge id<MTLSamplerState>)binding.borderSamplerBlack,
+                            static_cast<NSUInteger>(param.blackSamplerSlot));
+                        bindFragmentSamplerStateIfNeeded(
+                            encodeSubtimeSamplePtr,
+                            (__bridge id<MTLSamplerState>)binding.borderSamplerWhite,
+                            static_cast<NSUInteger>(param.whiteSamplerSlot));
+                    }
+                }
+                std::vector<std::array<float, 4>> colours;
+                appglTwoSampleBorderColours(info.fragmentTextures,
+                                            twoSampleBorderFragment.colourCount, colours);
+                bindFragmentBytesIfNeeded(
+                    encodeSubtimeSamplePtr,
+                    colours.data(),
+                    static_cast<NSUInteger>(colours.size() * sizeof(colours[0])),
+                    static_cast<NSUInteger>(twoSampleBorderFragment.colourBufferSlot),
                     EncodeMarshalClass::SetBytes);
             }
             const NSInteger fragmentImplicitLodBiasCorrectionSlot =
