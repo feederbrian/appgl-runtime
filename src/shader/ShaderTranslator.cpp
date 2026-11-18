@@ -3824,23 +3824,27 @@ bool injectDepthCompareControl(
         }
     }
 
-    // Array compares take the texture's level-of-detail bias, and their
-    // texel offset follows a reflected coordinate. GL 4.6 core section
-    // 8.14.1 adds the TEXTURE_LOD_BIAS of the texture, or of the sampler
-    // object bound with it, to the level of detail of every lookup (equation
-    // 8.8), and the Metal sampler's own bias is not relied on: an implicit
-    // array compare gains it as a bias option, an explicit level or bias
-    // gets it added, and both gradients are scaled by two to its power,
-    // which adds it to the logarithm of the scale factor. The implicit 2D
-    // shape above takes it the same way. The offset is added once the
-    // coordinate is scaled to texels (equation 8.10), so when the wrap
-    // reflects the coordinate in y, the offset's y is reflected with it, as
-    // the colour lookups do. An array compare is recognised by its shape
-    // after the coordinate wrap above: the wrapped coordinate, then the layer
-    // that SPIRV-Cross emits as uint(...). Its control record is read back
-    // from the wrap, so a call inside a helper function keeps the helper's
-    // control parameter. A call with an option of another kind, or one that
-    // already carries the bias, is left as it is.
+    // Array compares, and 2D compares with a texel offset, take the
+    // texture's level-of-detail bias, and the texel offset of an array
+    // compare follows a reflected coordinate. GL 4.6 core section 8.14.1
+    // adds the TEXTURE_LOD_BIAS of the texture, or of the sampler object
+    // bound with it, to the level of detail of every lookup (equation 8.8),
+    // and the Metal sampler's own bias is not relied on: an implicit array
+    // compare, or an implicit 2D compare with a texel offset, gains it as a
+    // bias option, an explicit level or bias gets it added, and both
+    // gradients are scaled by two to its power, which adds it to the
+    // logarithm of the scale factor. The 2D shapes without an offset take it
+    // above. On a rectangle texture, which has a single level, the bias
+    // leaves the lookup as it was. The offset is added once the coordinate is
+    // scaled to texels (equation 8.10), so when the wrap reflects an array
+    // compare's coordinate in y, the offset's y is reflected with it, as the
+    // colour lookups do. An array compare is recognised by its shape after
+    // the coordinate wrap above: the wrapped coordinate, then the layer that
+    // SPIRV-Cross emits as uint(...); a 2D compare has its reference there.
+    // The control record is read back from the wrap, so a call inside a
+    // helper function keeps the helper's control parameter. A call with an
+    // option of another kind, or one that already carries the bias, is left
+    // as it is.
     {
         const auto splitCompareArgs = [&](const std::string& text) {
             std::vector<std::string> parts;
@@ -3908,9 +3912,10 @@ bool injectDepthCompareControl(
             const std::vector<std::string> args = splitCompareArgs(
                 working.substr(open + 1, close - open - 1));
             pos = close + 1;
-            if (args.size() < 4u || args[2].rfind("uint(", 0) != 0) {
+            if (args.size() < 4u) {
                 continue;
             }
+            const bool arrayCompare = args[2].rfind("uint(", 0) == 0;
             const std::vector<std::string> flip =
                 wholeCallArgs(args[1], "_appgl_cmpFlip2DCoord");
             if (flip.size() != 2u || flip[1].size() <= flagsLength ||
@@ -3923,7 +3928,8 @@ bool injectDepthCompareControl(
             const std::string lodBias = control + ".lodBias";
             // After the reference: at most one level-of-detail option, then
             // at most one texel offset.
-            std::size_t next = 4u;
+            const std::size_t referenceIndex = arrayCompare ? 3u : 2u;
+            std::size_t next = referenceIndex + 1u;
             std::string option;
             if (next < args.size() && args[next].rfind("int2(", 0) != 0) {
                 if (args[next].find(lodBias) != std::string::npos) {
@@ -3937,20 +3943,26 @@ bool injectDepthCompareControl(
             }
             std::string offset;
             if (next < args.size() && args[next].rfind("int2(", 0) == 0) {
-                offset = "_appgl_cmpFlip2DOffset(" + args[next] + ", " +
-                    control + ".flags)";
+                offset = arrayCompare
+                    ? "_appgl_cmpFlip2DOffset(" + args[next] + ", " +
+                          control + ".flags)"
+                    : args[next];
                 ++next;
             }
-            if (next != args.size()) {
+            if (next != args.size() || (!arrayCompare && offset.empty())) {
                 continue;
             }
-            std::string rewritten;
-            for (std::size_t i = 0; i < 4u; ++i) {
-                rewritten += args[i] + ", ";
-            }
-            rewritten += option.empty() ? "bias(" + lodBias + ")" : option;
+            std::vector<std::string> rewrittenArgs(
+                args.begin(),
+                args.begin() + static_cast<std::ptrdiff_t>(referenceIndex + 1u));
+            rewrittenArgs.push_back(
+                option.empty() ? "bias(" + lodBias + ")" : option);
             if (!offset.empty()) {
-                rewritten += ", " + offset;
+                rewrittenArgs.push_back(offset);
+            }
+            std::string rewritten;
+            for (const std::string& argument : rewrittenArgs) {
+                rewritten += (rewritten.empty() ? "" : ", ") + argument;
             }
             working.replace(open + 1, close - open - 1, rewritten);
             pos = open + 1 + rewritten.size() + 1;
