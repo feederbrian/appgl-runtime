@@ -12465,6 +12465,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 bool hasOneDShadowSampler = false;
                 bool hasTwoDShadowSampler = false;
                 bool hasOneDArrayShadowSampler = false;
+                bool hasRectShadowSampler = false;
                 bool shadowLookupReadsRQ = false;
                 for (const auto& uniform : fragmentShader->declaredUniforms) {
                     switch (uniform.type) {
@@ -12505,37 +12506,28 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                             break;
                         case GL_SAMPLER_2D_RECT_SHADOW:
                             hasShadowSampler = true;
+                            hasRectShadowSampler = true;
                             break;
                         default:
                             break;
                     }
                 }
-                // A depth comparison on a 1D or 2D shadow sampler takes its
-                // reference from the third component of the coordinate, and
-                // the projective forms divide the coordinate and the
-                // reference by the fourth (GLSL 4.60 section 8.9.2), in
-                // every level-of-detail form: implicit, bias, explicit level
-                // and gradients. Such a program's stage therefore passes
-                // three components, and all four when its source names a
-                // projective lookup. A source that also names a texel-offset
-                // lookup keeps the narrower input it had before this rule
-                // (any 2D shadow sampler; a 1D one when the source names a
-                // projective lookup as well): those lookups are not changed
-                // here.
+                // A depth comparison on a 1D, 2D or rectangle shadow sampler
+                // takes its reference from the third component of the
+                // coordinate, and the projective forms divide the coordinate
+                // and the reference by the fourth (GLSL 4.60 section 8.9.2),
+                // in every level-of-detail form (implicit, bias, explicit
+                // level and gradients) and in the texel-offset forms. Such a
+                // program's stage therefore passes three components, and all
+                // four when its source names a projective lookup.
                 const bool namesProjectiveLookup =
                     fragmentShader->source.find("Proj") !=
-                    std::string::npos;
-                const bool namesOffsetLookup =
-                    fragmentShader->source.find("Offset") !=
                     std::string::npos;
                 const std::uint32_t shadowReferenceWidth =
                     namesProjectiveLookup ? 4u : 3u;
                 std::uint32_t shadowCoordinateWidth = 0u;
-                if (hasOneDShadowSampler &&
-                    !(namesProjectiveLookup && namesOffsetLookup)) {
-                    shadowCoordinateWidth = shadowReferenceWidth;
-                }
-                if (hasTwoDShadowSampler && !namesOffsetLookup) {
+                if (hasOneDShadowSampler || hasTwoDShadowSampler ||
+                    hasRectShadowSampler) {
                     shadowCoordinateWidth = shadowReferenceWidth;
                 }
                 // A 1D array shadow lookup reads s, t and r in every form,
