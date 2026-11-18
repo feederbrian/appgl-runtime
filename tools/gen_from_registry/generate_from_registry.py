@@ -1470,6 +1470,17 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_EXT_direct_state_access",
         ("appgl::extensions", "assemblyProgramCommandsRequested"),
     ),
+    # GL_EXT_shader_framebuffer_fetch_non_coherent (its New Procedures and
+    # Functions): the boundary after which earlier writes to the framebuffer
+    # are visible to the fragment shader reads of it, behind the extension's
+    # own launch flag (src/extensions/ExtensionAdvertising.h).
+    (
+        "glFramebufferFetchBarrierEXT",
+        "void",
+        "void",
+        "GL_EXT_shader_framebuffer_fetch_non_coherent",
+        ("appgl::extensions", "extShaderFramebufferFetchNonCoherentRequested"),
+    ),
 ]
 
 EXTRA_EXTENSION_ENUMS = [

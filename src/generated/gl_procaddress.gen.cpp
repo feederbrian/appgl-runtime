@@ -1292,6 +1292,10 @@ bool extSeparateShaderObjectsRequested();
 }  // namespace appgl::extensions
 
 namespace appgl::extensions {
+bool extShaderFramebufferFetchNonCoherentRequested();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
 bool meshShaderStagesRequested();
 }  // namespace appgl::extensions
 
@@ -3244,6 +3248,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glDeleteProgramsARB", reinterpret_cast<AppGLProc>(&::glDeleteProgramsARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glDrawMeshTasksEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},
+    {"glFramebufferFetchBarrierEXT", reinterpret_cast<AppGLProc>(&::glFramebufferFetchBarrierEXT), &appgl::extensions::extShaderFramebufferFetchNonCoherentRequested},
     {"glGenProgramsARB", reinterpret_cast<AppGLProc>(&::glGenProgramsARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetAttachedObjectsARB", reinterpret_cast<AppGLProc>(&::glGetAttachedObjectsARB), &appgl::extensions::arbShaderObjectsRequested},
     {"glGetHandleARB", reinterpret_cast<AppGLProc>(&::glGetHandleARB), &appgl::extensions::arbShaderObjectsRequested},

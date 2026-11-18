@@ -13483,6 +13483,26 @@ void APIENTRY glTextureBarrier(void) {
     if (!ctx->textureBarrier()) return;
     markStateFunction(FunctionId::glTextureBarrier, "TextureBarrier no-op hint.");
 }
+// GL_EXT_shader_framebuffer_fetch_non_coherent: FramebufferFetchBarrierEXT
+// makes the framebuffer writes made before it, by any command, visible to
+// the fragment shader reads of the framebuffer that follow. A fragment
+// function reads its colour attachments in the order the primitives are
+// drawn, a render pass begins from what the earlier passes, clears and
+// copies stored, and a clear kept for a later pass is that pass's load
+// action: every read is coherent (the extension's issue 9 lets an
+// implementation make every output coherent), so the command has nothing
+// to do. appglGetProcAddress resolves it only while
+// extensions::extShaderFramebufferFetchNonCoherentRequested() is true;
+// while it is false a call through the exported symbol returns at once.
+void APIENTRY glFramebufferFetchBarrierEXT(void) {
+    if (!extensions::extShaderFramebufferFetchNonCoherentRequested()) {
+        return;
+    }
+    auto* ctx = requireCurrentContext("glFramebufferFetchBarrierEXT");
+    if (!ctx) return;
+    markStateFunction(FunctionId::glFramebufferFetchBarrierEXT,
+                      "FramebufferFetchBarrierEXT: the reads are coherent.");
+}
 void APIENTRY glGetQueryBufferObjectiv(GLuint id, GLuint buffer, GLenum pname, GLintptr offset) {
     auto* ctx = requireCurrentContext("glGetQueryBufferObjectiv");
     if (!ctx) return;

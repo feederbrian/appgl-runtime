@@ -780,6 +780,7 @@ enum class FunctionId : std::size_t {
     glGetNamedProgramLocalParameterfvEXT,
     glGetNamedProgramivEXT,
     glGetNamedProgramStringEXT,
+    glFramebufferFetchBarrierEXT,
     Count,
 };
 
@@ -1566,6 +1567,7 @@ inline constexpr GLFunctionMetadata kGLFunctionMetadata[] = {
     {FunctionId::glGetNamedProgramLocalParameterfvEXT, "glGetNamedProgramLocalParameterfvEXT", "shaders and programs", "GL_EXT_direct_state_access"},
     {FunctionId::glGetNamedProgramivEXT, "glGetNamedProgramivEXT", "shaders and programs", "GL_EXT_direct_state_access"},
     {FunctionId::glGetNamedProgramStringEXT, "glGetNamedProgramStringEXT", "shaders and programs", "GL_EXT_direct_state_access"},
+    {FunctionId::glFramebufferFetchBarrierEXT, "glFramebufferFetchBarrierEXT", "framebuffers and renderbuffers", "GL_EXT_shader_framebuffer_fetch_non_coherent"},
 };
 
 inline constexpr std::size_t kGLFunctionCount = static_cast<std::size_t>(FunctionId::Count);

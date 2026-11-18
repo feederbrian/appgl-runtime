@@ -6927,3 +6927,12 @@ extern "C" void APIENTRY glGetNamedProgramStringEXT(GLuint program, GLenum targe
     }
     appgl::unimplementedReturn<void>(appgl::FunctionId::glGetNamedProgramStringEXT, "glGetNamedProgramStringEXT");
 }
+
+extern "C" void APIENTRY glFramebufferFetchBarrierEXT(void) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferFetchBarrierEXT, "glFramebufferFetchBarrierEXT");
+    if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferFetchBarrierEXT) {
+        fn();
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glFramebufferFetchBarrierEXT, "glFramebufferFetchBarrierEXT");
+}

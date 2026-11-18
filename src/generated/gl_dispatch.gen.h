@@ -781,6 +781,7 @@ struct GLDispatchTable {
     PFNGLGETNAMEDPROGRAMLOCALPARAMETERFVEXTPROC glGetNamedProgramLocalParameterfvEXT = nullptr;
     PFNGLGETNAMEDPROGRAMIVEXTPROC glGetNamedProgramivEXT = nullptr;
     PFNGLGETNAMEDPROGRAMSTRINGEXTPROC glGetNamedProgramStringEXT = nullptr;
+    PFNGLFRAMEBUFFERFETCHBARRIEREXTPROC glFramebufferFetchBarrierEXT = nullptr;
 };
 
 }  // namespace appgl

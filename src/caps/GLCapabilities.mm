@@ -1037,6 +1037,16 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     // count is 1, and the context answers the PROGRAM_BINARY_FORMATS list
     // itself.
     integerLimits_[GL_SHADER_COMPILER] = GL_TRUE;
+    // GL_EXT_shader_framebuffer_fetch and its non-coherent form:
+    // FRAGMENT_SHADER_DISCARDS_SAMPLES_EXT, answered while either name is
+    // advertised, is TRUE: with sample shading (GL_ARB_sample_shading, core
+    // from GL 4.0) a discard at sample granularity is defined (the
+    // extension's interaction with ARB_sample_shading).
+    if (extensions::extShaderFramebufferFetchRequested() ||
+        extensions::extShaderFramebufferFetchNonCoherentRequested()) {
+        constexpr GLenum kFragmentShaderDiscardsSamplesEXT = 0x8A52;
+        integerLimits_[kFragmentShaderDiscardsSamplesEXT] = GL_TRUE;
+    }
     integerLimits_[GL_NUM_SHADER_BINARY_FORMATS] = 1;
     integerLimits_[GL_SHADER_BINARY_FORMATS] = GL_SHADER_BINARY_FORMAT_SPIR_V;
     integerLimits_[GL_NUM_PROGRAM_BINARY_FORMATS] = 1;

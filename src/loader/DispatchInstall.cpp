@@ -1135,6 +1135,13 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
         coverage.markImplemented(id, "GL_EXT_separate_shader_objects command.");
     }
 
+    // GL_EXT_shader_framebuffer_fetch_non_coherent. appglGetProcAddress
+    // resolves it only while the extension is requested at launch
+    // (extensions::extShaderFramebufferFetchNonCoherentRequested).
+    dispatch.glFramebufferFetchBarrierEXT = &impl::glFramebufferFetchBarrierEXT;
+    coverage.markImplemented(FunctionId::glFramebufferFetchBarrierEXT,
+                             "GL_EXT_shader_framebuffer_fetch_non_coherent command.");
+
     // GL_ARB_vertex_program / GL_ARB_fragment_program program objects.
     // appglGetProcAddress resolves them while either extension is requested
     // (extensions::assemblyProgramCommandsRequested).
