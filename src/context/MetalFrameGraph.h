@@ -106,6 +106,8 @@ struct MetalDrawInfo {
     GLenum cullFaceMode = GL_BACK;
     GLenum frontFace = GL_CCW;
     bool wireframe = false;
+    // GL_DEPTH_CLAMP (GL 4.6 section 13.7).
+    bool depthClampEnabled = false;
     std::uint32_t sampleMask = 0xFFFFFFFFu;
     // GL_MULTISAMPLE cap, threaded per draw. When false and the target is
     // multisample, the pass collapses every sample position to the pixel
@@ -449,6 +451,9 @@ struct TranslatedDrawInfo {
     GLenum cullFaceMode = GL_BACK;
     GLenum frontFace = GL_CCW;
     bool wireframe = false;
+    // GL_DEPTH_CLAMP (GL 4.6 sections 13.7 and 17.3.4): the clip mode of the
+    // draw's encoder.
+    bool depthClampEnabled = false;
     // GL 4.6 compatibility section 14.6.4: both faces in polygon mode POINT,
     // set for a draw of the vertex arrays whose vertex numbers the builder
     // knows. The frame graph draws the vertices that begin a boundary edge
@@ -1126,6 +1131,8 @@ struct ImmediateDrawInfo {
     GLfloat polygonOffsetFactor = 0.0f;
     GLfloat polygonOffsetUnits = 0.0f;
     GLfloat polygonOffsetClamp = 0.0f;
+    // GL_DEPTH_CLAMP (GL 4.6 section 13.7).
+    bool depthClampEnabled = false;
     bool alphaTestEnabled = false;
     GLenum alphaTestFunc = GL_ALWAYS;
     GLfloat alphaTestRef = 0.0f;
@@ -1429,6 +1436,8 @@ struct MetalTessDrawInfo {
     GLenum cullFaceMode = GL_BACK;
     GLenum frontFace = GL_CCW;
     bool wireframe = false;
+    // GL_DEPTH_CLAMP (GL 4.6 section 13.7).
+    bool depthClampEnabled = false;
     std::uint32_t sampleMask = 0xFFFFFFFFu;
     // GL_MULTISAMPLE cap, threaded per draw. When false and the target is
     // multisample, the pass collapses every sample position to the pixel
@@ -2215,6 +2224,8 @@ public:
         std::uint32_t cullFaceMode = 0;     // GLenum (GL_BACK default)
         std::uint32_t frontFace = 0;        // GLenum (GL_CCW default)
         bool wireframe = false;
+        // GL_DEPTH_CLAMP (GL 4.6 section 13.7).
+        bool depthClampEnabled = false;
         std::uint32_t sampleMask = 0xFFFFFFFFu;
         bool multisampleRasterizationEnabled = true;
         bool polygonOffsetEnabled = false;

@@ -3094,6 +3094,7 @@ struct LeanDirectTranslatedDrawDescriptor {
     GLenum cullFaceMode = GL_BACK;
     GLenum frontFace = GL_CCW;
     bool wireframe = false;
+    bool depthClampEnabled = false;
     std::uint32_t sampleMask = 0xFFFFFFFFu;
     bool multisampleRasterizationEnabled = true;
     bool polygonOffsetEnabled = false;
@@ -3235,6 +3236,7 @@ struct LeanDirectTranslatedDrawDescriptor {
         cullFaceMode = GL_BACK;
         frontFace = GL_CCW;
         wireframe = false;
+        depthClampEnabled = false;
         sampleMask = 0xFFFFFFFFu;
         multisampleRasterizationEnabled = true;
         polygonOffsetEnabled = false;
@@ -4680,6 +4682,24 @@ static float appglMetalDepthBiasForUnits(float units, MTLPixelFormat depthFormat
     const bool floatDepth = depthFormat == MTLPixelFormatDepth32Float ||
                             depthFormat == MTLPixelFormatDepth32Float_Stencil8;
     return floatDepth ? units * 2.0f : units;
+}
+
+// GL 4.6 section 13.7: while DEPTH_CLAMP is enabled the near and far planes
+// do not clip a primitive. The encoder's clamp mode keeps the geometry
+// beyond those planes instead of clipping it. The clip mode is encoder
+// state: each draw sets its own, so a draw without depth clamping clips on
+// an encoder that drew with it. APPGL_TRACE_DEPTH_CLAMP=1 names each draw
+// encoded with the clamp mode and its route.
+static void appglSetDepthClipModeForDraw(id<MTLRenderCommandEncoder> encoder,
+                                         bool depthClampEnabled,
+                                         const char* route)
+{
+    [encoder setDepthClipMode:depthClampEnabled ? MTLDepthClipModeClamp
+                                                : MTLDepthClipModeClip];
+    static const bool trace = std::getenv("APPGL_TRACE_DEPTH_CLAMP") != nullptr;
+    if (trace && depthClampEnabled) {
+        std::fprintf(stderr, "[DEPTH-CLAMP] route=%s mode=clamp\n", route);
+    }
 }
 
 static float appglHalfBitsToFloat(std::uint16_t bits) {
@@ -11063,6 +11083,7 @@ struct MetalFrameGraph::Impl {
         }
         [encoder setFrontFacingWinding:info.frontFace == GL_CW ? MTLWindingClockwise : MTLWindingCounterClockwise];
         [encoder setTriangleFillMode:info.wireframe ? MTLTriangleFillModeLines : MTLTriangleFillModeFill];
+        appglSetDepthClipModeForDraw(encoder, info.depthClampEnabled, "solid-colour");
 
         // Vertex positions are pushed as inline bytes (fits in Metal's 4KB limit
         // for every fixture we ship in Phase A). Attribute 0 lives in buffer 0.
@@ -14165,6 +14186,8 @@ struct MetalFrameGraph::Impl {
             const float clampV = info.polygonOffsetEnabled ? info.polygonOffsetClamp : 0.0f;
             [currentRenderEncoder setDepthBias:bias slopeScale:slope clamp:clampV];
         }
+        appglSetDepthClipModeForDraw(currentRenderEncoder, info.depthClampEnabled,
+                                     "translated");
         // GL 4.6 core section 17.3.6.5: the constant colour BlendColor sets is
         // what the CONSTANT_COLOR and CONSTANT_ALPHA blend factors read. Metal
         // holds it as encoder state, so each draw sets its own state's colour.
@@ -17507,6 +17530,7 @@ struct MetalFrameGraph::Impl {
         descriptor.cullFaceMode = source.cullFaceMode;
         descriptor.frontFace = source.frontFace;
         descriptor.wireframe = source.wireframe;
+        descriptor.depthClampEnabled = source.depthClampEnabled;
         descriptor.sampleMask = source.sampleMask;
         descriptor.multisampleRasterizationEnabled =
             source.multisampleRasterizationEnabled;
@@ -17748,6 +17772,7 @@ struct MetalFrameGraph::Impl {
         descriptor.cullFaceMode = source.cullFaceMode;
         descriptor.frontFace = source.frontFace;
         descriptor.wireframe = source.wireframe;
+        descriptor.depthClampEnabled = source.depthClampEnabled;
         descriptor.sampleMask = source.sampleMask;
         descriptor.multisampleRasterizationEnabled =
             source.multisampleRasterizationEnabled;
@@ -18261,6 +18286,8 @@ struct MetalFrameGraph::Impl {
                 : 0.0f;
             [encoder setDepthBias:bias slopeScale:slope clamp:clampV];
         }
+        appglSetDepthClipModeForDraw(encoder, descriptor.depthClampEnabled,
+                                     "translated-lean");
         // The constant blend colour of the described draw (section 17.3.6.5).
         [encoder setBlendColorRed:descriptor.blendColor[0]
                             green:descriptor.blendColor[1]
@@ -18949,6 +18976,8 @@ struct MetalFrameGraph::Impl {
                 info.polygonOffsetEnabled ? info.polygonOffsetClamp : 0.0f;
             [encoder setDepthBias:bias slopeScale:slope clamp:clampV];
         }
+        appglSetDepthClipModeForDraw(encoder, info.depthClampEnabled,
+                                     "translated-child");
         // The constant blend colour of the captured draw (section 17.3.6.5).
         [encoder setBlendColorRed:info.blend.color[0]
                             green:info.blend.color[1]
@@ -29211,6 +29240,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             const float clampV = info.polygonOffsetEnabled ? info.polygonOffsetClamp : 0.0f;
             [encoder setDepthBias:bias slopeScale:slope clamp:clampV];
         }
+        appglSetDepthClipModeForDraw(encoder, info.depthClampEnabled, "immediate");
         const NSUInteger rtWidth = static_cast<NSUInteger>(
             isFBODraw && info.fboWidth > 0
                 ? info.fboWidth
@@ -33819,6 +33849,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                                        : MTLWindingCounterClockwise];
         [enc setTriangleFillMode:
             info.wireframe ? MTLTriangleFillModeLines : MTLTriangleFillModeFill];
+        appglSetDepthClipModeForDraw(enc, info.depthClampEnabled, "tessellation");
         {
             const std::uint32_t sampleMask = info.sampleMask;
             [enc setFragmentBytes:&sampleMask
@@ -34518,6 +34549,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 ? info.polygonOffsetClamp : 0.0f;
             [renc setDepthBias:bias slopeScale:slope clamp:clampV];
         }
+        appglSetDepthClipModeForDraw(renc, info.depthClampEnabled, "geometry-mesh");
         // Viewport. GL bottom-up → Metal top-down conversion.
         // Sprint 17 Day 3+ BONUS-1 [clip_control]: gate Y-flip on
         // `info.clipOrigin` (mesh-GS path). See encodeTranslatedDraw
@@ -36037,8 +36069,7 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                                : 0.0f
                 slopeScale:state.polygonOffsetEnabled ? state.polygonOffsetFactor : 0.0f
                      clamp:state.polygonOffsetEnabled ? state.polygonOffsetClamp : 0.0f];
-        [renc setDepthClipMode:info.depthClampEnabled
-            ? MTLDepthClipModeClamp : MTLDepthClipModeClip];
+        appglSetDepthClipModeForDraw(renc, info.depthClampEnabled, "mesh-tasks");
         [renc setBlendColorRed:state.blend.color[0]
                          green:state.blend.color[1]
                           blue:state.blend.color[2]

@@ -4618,6 +4618,7 @@ static std::uint64_t phase2PlanBuildFixedStateSegmentHash(
     phase2PlanHashU64(hash, tdi.cullFaceMode);
     phase2PlanHashU64(hash, tdi.frontFace);
     phase2PlanHashBool(hash, tdi.wireframe);
+    phase2PlanHashBool(hash, tdi.depthClampEnabled);
     phase2PlanHashBool(hash, tdi.polygonModePoints);
     phase2PlanHashU64(hash, tdi.sampleMask);
     phase2PlanHashBool(hash, tdi.stencilTestEnabled);
@@ -4696,6 +4697,7 @@ static std::uint64_t phase2PlanBuildFixedStateReferenceSegmentHash(
     phase2PlanHashU64(hash, tdi.cullFaceMode);
     phase2PlanHashU64(hash, tdi.frontFace);
     phase2PlanHashBool(hash, tdi.wireframe);
+    phase2PlanHashBool(hash, tdi.depthClampEnabled);
     phase2PlanHashBool(hash, tdi.polygonModePoints);
     phase2PlanHashU64(hash, tdi.sampleMask);
     phase2PlanHashBool(hash, tdi.stencilTestEnabled);
@@ -5247,6 +5249,7 @@ struct Phase2PlanKeyMemoSignature {
     GLenum cullFaceMode = GL_BACK;
     GLenum frontFace = GL_CCW;
     bool wireframe = false;
+    bool depthClampEnabled = false;
     std::uint32_t sampleMask = 0xFFFFFFFFu;
     bool multisampleRasterizationEnabled = true;
     bool stencilTestEnabled = false;
@@ -5386,6 +5389,7 @@ struct Phase2PlanKeyMemoSignature {
                cullFaceMode == other.cullFaceMode &&
                frontFace == other.frontFace &&
                wireframe == other.wireframe &&
+               depthClampEnabled == other.depthClampEnabled &&
                sampleMask == other.sampleMask &&
                multisampleRasterizationEnabled ==
                    other.multisampleRasterizationEnabled &&
@@ -5698,6 +5702,7 @@ static bool phase2PlanBuildKeyMemoSignature(const TranslatedDrawInfo& tdi,
     out.cullFaceMode = tdi.cullFaceMode;
     out.frontFace = tdi.frontFace;
     out.wireframe = tdi.wireframe;
+    out.depthClampEnabled = tdi.depthClampEnabled;
     out.sampleMask = tdi.sampleMask;
     out.multisampleRasterizationEnabled = tdi.multisampleRasterizationEnabled;
     out.stencilTestEnabled = tdi.stencilTestEnabled;
@@ -57514,6 +57519,8 @@ static void populateTranslatedDrawFixedFunctionState(
     tdi.cullFaceMode = state.rasterState().cullFaceMode;
     tdi.frontFace = state.rasterState().frontFace;
     tdi.wireframe = (state.rasterState().polygonFillMode == GL_LINE);
+    // GL 4.6 section 13.7: the clip mode of the draw's encoder.
+    tdi.depthClampEnabled = state.isEnabled(GL_DEPTH_CLAMP);
     tdi.sampleMask = combinedFragmentSampleMask(state);
     tdi.multisampleRasterizationEnabled = state.isEnabled(GL_MULTISAMPLE);
     tdi.rasterizerDiscard = state.isEnabled(GL_RASTERIZER_DISCARD);
@@ -58458,6 +58465,7 @@ SolidColorDrawSetup buildSolidColorDrawSetup(GLStateTracker& state,
     setup.info.cullFaceMode = state.rasterState().cullFaceMode;
     setup.info.frontFace = state.rasterState().frontFace;
     setup.info.wireframe = (state.rasterState().polygonFillMode == GL_LINE);
+    setup.info.depthClampEnabled = state.isEnabled(GL_DEPTH_CLAMP);
     setup.info.sampleMask = combinedFragmentSampleMask(state);
     setup.info.multisampleRasterizationEnabled =
         state.isEnabled(GL_MULTISAMPLE);
@@ -61110,6 +61118,7 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
     info.cullFaceMode = state->rasterState().cullFaceMode;
     info.frontFace = state->rasterState().frontFace;
     info.wireframe = (state->rasterState().polygonFillMode == GL_LINE);
+    info.depthClampEnabled = state->isEnabled(GL_DEPTH_CLAMP);
     info.sampleMask = combinedFragmentSampleMask(*state);
     info.multisampleRasterizationEnabled = state->isEnabled(GL_MULTISAMPLE);
     // Sprint 7 Phase 1 #11 (CKPT57): tess Phase-2 render encoder
@@ -61744,6 +61753,7 @@ bool GLContext::Impl::tryMetalMeshGSDraw(GLProgramObject& program,
     info.cullFaceMode = state->rasterState().cullFaceMode;
     info.frontFace = state->rasterState().frontFace;
     info.wireframe = (state->rasterState().polygonFillMode == GL_LINE);
+    info.depthClampEnabled = state->isEnabled(GL_DEPTH_CLAMP);
     info.sampleMask = combinedFragmentSampleMask(*state);
     info.multisampleRasterizationEnabled = state->isEnabled(GL_MULTISAMPLE);
     info.polygonOffsetEnabled =

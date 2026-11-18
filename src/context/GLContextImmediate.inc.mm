@@ -1250,9 +1250,16 @@ void GLContext::setRasterPosition(float x, float y, float z, float w) {
     const float ndcX = clip[0] * invW;
     const float ndcY = clip[1] * invW;
     const float ndcZ = clip[2] * invW;
+    // GL 4.6 compatibility sections 13.7 and 14.7: the raster position is
+    // clipped as a point. While depth clamping is enabled the near and far
+    // planes do not clip it (a w at or below zero is outside the clip
+    // volume all the same) and its window z is clamped to
+    // [min(n, f), max(n, f)] below.
+    const bool depthClamped = impl_->state->isEnabled(GL_DEPTH_CLAMP);
     if (ndcX < -1.0f || ndcX > 1.0f ||
         ndcY < -1.0f || ndcY > 1.0f ||
-        ndcZ < -1.0f || ndcZ > 1.0f) {
+        (depthClamped ? clip[3] <= 0.0f
+                      : (ndcZ < -1.0f || ndcZ > 1.0f))) {
         impl_->fixedFunctionRasterPositionValid = false;
         return;
     }
@@ -1265,10 +1272,16 @@ void GLContext::setRasterPosition(float x, float y, float z, float w) {
                                 vp.y,
                                 vp.height,
                                 ndcY);
-    const float windowZ =
+    float windowZ =
         static_cast<float>(dr.nearValue) +
         (ndcZ + 1.0f) * 0.5f *
             static_cast<float>(dr.farValue - dr.nearValue);
+    if (depthClamped) {
+        windowZ = std::clamp(
+            windowZ,
+            static_cast<float>(std::min(dr.nearValue, dr.farValue)),
+            static_cast<float>(std::max(dr.nearValue, dr.farValue)));
+    }
     impl_->fixedFunctionRasterX = appglRasterIntegerCoordinate(windowX);
     impl_->fixedFunctionRasterY = appglRasterIntegerCoordinate(windowY);
     impl_->fixedFunctionRasterZ = windowZ;
@@ -2759,6 +2772,16 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
     info.rasterX = originX;
     info.rasterY = originY;
     info.rasterZ = impl_->fixedFunctionRasterPosition[2];
+    // GL 4.6 compatibility section 17.3.4: while depth clamping is enabled
+    // the window z of the rectangle's fragments, the raster position's, is
+    // clamped to the current [min(n, f), max(n, f)] before the depth test.
+    if (impl_->state->isEnabled(GL_DEPTH_CLAMP)) {
+        const auto& clampRange = impl_->state->depthRange();
+        info.rasterZ = std::clamp(
+            info.rasterZ,
+            static_cast<GLfloat>(std::min(clampRange.nearValue, clampRange.farValue)),
+            static_cast<GLfloat>(std::max(clampRange.nearValue, clampRange.farValue)));
+    }
     info.zoomX = zoomX;
     info.zoomY = zoomY;
     for (std::size_t c = 0; c < 4; ++c) {
@@ -4298,6 +4321,18 @@ bool GLContext::drawPixelsCompat(GLsizei width,
 
     const bool depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
     const bool stencilTestEnabled = impl_->state->isEnabled(GL_STENCIL_TEST);
+    // GL 4.6 compatibility section 17.3.4: while depth clamping is enabled
+    // the window z of the image's fragments, the raster position's, is
+    // clamped to the current [min(n, f), max(n, f)] before the depth test.
+    GLfloat rasterFragmentDepth =
+        std::clamp(impl_->fixedFunctionRasterPosition[2], 0.0f, 1.0f);
+    if (impl_->state->isEnabled(GL_DEPTH_CLAMP)) {
+        const auto& clampRange = impl_->state->depthRange();
+        rasterFragmentDepth = std::clamp(
+            rasterFragmentDepth,
+            static_cast<GLfloat>(std::min(clampRange.nearValue, clampRange.farValue)),
+            static_cast<GLfloat>(std::max(clampRange.nearValue, clampRange.farValue)));
+    }
     const bool colorDrawPixelsNeedsDefaultDepthStencil =
         colorDrawPixels &&
         impl_->state->boundDrawFramebuffer() == 0 &&
@@ -4581,10 +4616,7 @@ bool GLContext::drawPixelsCompat(GLsizei width,
                             noteTouched(dstX, dstY);
                             continue;
                         }
-                        const GLfloat incomingDepth = std::clamp(
-                            impl_->fixedFunctionRasterPosition[2],
-                            0.0f,
-                            1.0f);
+                        const GLfloat incomingDepth = rasterFragmentDepth;
                         const bool depthPassed =
                             !depthTestEnabled ||
                             depthPasses(
@@ -7408,10 +7440,19 @@ void GLContext::endImmediate() {
                 maxY = std::max(maxY, sv.y);
                 maxZ = std::max(maxZ, sv.z);
             }
+            // GL 4.6 section 13.7: with depth clamping enabled the near and
+            // far planes do not clip, and the hit's window depths are those
+            // of the primitive clamped to [min(n, f), max(n, f)].
+            const bool selectDepthClamped =
+                impl_->state->isEnabled(GL_DEPTH_CLAMP);
             if (minX > 1.0f || maxX < -1.0f ||
                 minY > 1.0f || maxY < -1.0f ||
-                minZ > 1.0f || maxZ < -1.0f) {
+                (!selectDepthClamped && (minZ > 1.0f || maxZ < -1.0f))) {
                 return;
+            }
+            if (selectDepthClamped) {
+                minZ = std::clamp(minZ, -1.0f, 1.0f);
+                maxZ = std::clamp(maxZ, -1.0f, 1.0f);
             }
             recordSelectHitCompat(depthToUint(minZ), depthToUint(maxZ));
         };
@@ -9466,6 +9507,18 @@ void GLContext::endImmediate() {
             const float invW = 1.0f / clip[3];
             const float ndcX = clip[0] * invW;
             const float ndcY = clip[1] * invW;
+            // GL 4.6 section 13.7: unless depth clamping is enabled the
+            // near and far planes clip the primitive. This mirror paints
+            // whole rectangles, so a vertex beyond either plane leaves the
+            // draw to the GPU, which clips it.
+            if (!impl_->state->isEnabled(GL_DEPTH_CLAMP)) {
+                const float ndcZ = clip[2] * invW;
+                const float zClipMin =
+                    impl_->state->clipDepthMode() == GL_ZERO_TO_ONE ? 0.0f : -1.0f;
+                if (ndcZ < zClipMin || ndcZ > 1.0f) {
+                    return out;
+                }
+            }
             out.x = static_cast<float>(vp.x) +
                 (ndcX + 1.0f) * 0.5f *
                 static_cast<float>(vp.width);
@@ -10540,6 +10593,7 @@ void GLContext::endImmediate() {
         info.depthRangeFar = dr.farValue;
         info.clipOrigin = impl_->state->clipOrigin();
         info.clipDepthMode = impl_->state->clipDepthMode();
+        info.depthClampEnabled = impl_->state->isEnabled(GL_DEPTH_CLAMP);
         info.depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
         info.depthFunc = impl_->state->depthState().func;
         info.depthWriteMask = (impl_->state->depthState().writeMask != GL_FALSE);
@@ -12826,10 +12880,19 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 maxY = std::max(maxY, sv.y);
                 maxZ = std::max(maxZ, sv.z);
             }
+            // GL 4.6 section 13.7: with depth clamping enabled the near and
+            // far planes do not clip, and the hit's window depths are those
+            // of the primitive clamped to [min(n, f), max(n, f)].
+            const bool selectDepthClamped =
+                impl_->state->isEnabled(GL_DEPTH_CLAMP);
             if (minX > 1.0f || maxX < -1.0f ||
                 minY > 1.0f || maxY < -1.0f ||
-                minZ > 1.0f || maxZ < -1.0f) {
+                (!selectDepthClamped && (minZ > 1.0f || maxZ < -1.0f))) {
                 return;
+            }
+            if (selectDepthClamped) {
+                minZ = std::clamp(minZ, -1.0f, 1.0f);
+                maxZ = std::clamp(maxZ, -1.0f, 1.0f);
             }
             recordSelectHitCompat(depthToUint(minZ), depthToUint(maxZ));
         };
@@ -13848,6 +13911,7 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         info.depthRangeFar = dr.farValue;
         info.clipOrigin = impl_->state->clipOrigin();
         info.clipDepthMode = impl_->state->clipDepthMode();
+        info.depthClampEnabled = impl_->state->isEnabled(GL_DEPTH_CLAMP);
         info.depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
         info.depthFunc = impl_->state->depthState().func;
         info.depthWriteMask = (impl_->state->depthState().writeMask != GL_FALSE);
@@ -14073,6 +14137,12 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             const float zClipMin =
                 clipDepthMode == GL_ZERO_TO_ONE ? 0.0f : -1.0f;
             if (ndcZ < zClipMin || ndcZ > 1.0f) {
+                // GL 4.6 section 13.7: with depth clamping enabled the near
+                // and far planes do not clip, and this mirror does not
+                // clamp the depth it would write: the draw is left to the GPU.
+                if (impl_->state->isEnabled(GL_DEPTH_CLAMP)) {
+                    return out;
+                }
                 out.clippedByDepth = true;
                 return out;
             }
