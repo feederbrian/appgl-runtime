@@ -2766,7 +2766,9 @@ bool injectDepthCompareControl(
         // An array receiver (depth2d_array, depthcube_array) takes the
         // layer between the coordinate and the reference value.
         bool array = false;
-        // A rectangle receiver keeps the reference as the call gives it.
+        // A rectangle receiver is addressed in texels: its compares reflect
+        // the coordinate by the level's height, and keep the reference as
+        // the call gives it.
         bool rectangle = false;
     };
     std::vector<CompareReceiver> receivers;
@@ -2950,10 +2952,12 @@ bool injectDepthCompareControl(
 
     // A helper's depth parameter is a rectangle receiver when a call of the
     // helper passes a rectangle texture: an entry-point one, or the parameter
-    // of a helper already marked (a helper calling a helper). Marking a
-    // parameter keeps its compares as written, so a name shared by two
-    // helpers can only keep more references unclamped, never clamp a
-    // rectangle texture's.
+    // of a helper already marked (a helper calling a helper). A marked
+    // parameter's compares keep their reference as written and reflect their
+    // coordinate in texels. GLSL gives a sampler parameter one type, so a
+    // helper's parameter receives textures of one kind; a helper whose
+    // signature holds depth parameters of both kinds would have all of them
+    // marked.
     if (!rectangleDepthNames.empty()) {
         std::unordered_set<std::string> rectangleNames = rectangleDepthNames;
         bool grew = true;
@@ -3411,9 +3415,16 @@ bool injectDepthCompareControl(
                         const std::string compareExpr = trimmed(working.substr(
                             args[2].start,
                             args[2].end - args[2].start));
+                        // A rectangle texture is addressed in texels, so its
+                        // coordinate is reflected by the level's height.
+                        const std::string flippedCoord = receiver.rectangle
+                            ? "_appgl_cmpFlipRectCoord(" + coordExpr + ", " +
+                                  controlExpr + ".flags, float(" +
+                                  receiver.name + ".get_height()))"
+                            : "_appgl_cmpFlip2DCoord(" + coordExpr + ", " +
+                                  controlExpr + ".flags)";
                         replacement = receiver.name + ".sample_compare(" +
-                            samplerExpr + ", _appgl_cmpFlip2DCoord(" +
-                            coordExpr + ", " + controlExpr + ".flags), " +
+                            samplerExpr + ", " + flippedCoord + ", " +
                             compareExpr + ", " +
                             (explicitOption.empty()
                                  ? "bias(" + controlExpr + ".lodBias)"
@@ -3561,9 +3572,14 @@ bool injectDepthCompareControl(
                             continue;
                         }
                     }
-                    replacement =
-                        " _appgl_cmpFlip2DCoord(" + coordExpr + ", " +
-                        controlExpr + ".flags)";
+                    // A rectangle compare is reflected in texels, by the
+                    // level's height; a gather keeps the normalized form.
+                    replacement = sampleCompare && receiver.rectangle
+                        ? " _appgl_cmpFlipRectCoord(" + coordExpr + ", " +
+                              controlExpr + ".flags, float(" + receiver.name +
+                              ".get_height()))"
+                        : " _appgl_cmpFlip2DCoord(" + coordExpr + ", " +
+                              controlExpr + ".flags)";
                 } else {
                     std::string helper =
                         "_appgl_cmpClampCubeImplicitCoord";
@@ -3825,26 +3841,27 @@ bool injectDepthCompareControl(
     }
 
     // Array compares, and 2D compares with a texel offset, take the
-    // texture's level-of-detail bias, and the texel offset of an array
-    // compare follows a reflected coordinate. GL 4.6 core section 8.14.1
-    // adds the TEXTURE_LOD_BIAS of the texture, or of the sampler object
-    // bound with it, to the level of detail of every lookup (equation 8.8),
-    // and the Metal sampler's own bias is not relied on: an implicit array
-    // compare, or an implicit 2D compare with a texel offset, gains it as a
-    // bias option, an explicit level or bias gets it added, and both
-    // gradients are scaled by two to its power, which adds it to the
+    // texture's level-of-detail bias, and the texel offset of a 2D,
+    // rectangle or array compare follows a reflected coordinate. GL 4.6 core
+    // section 8.14.1 adds the TEXTURE_LOD_BIAS of the texture, or of the
+    // sampler object bound with it, to the level of detail of every lookup
+    // (equation 8.8), and the Metal sampler's own bias is not relied on: an
+    // implicit array compare, or an implicit 2D compare with a texel offset,
+    // gains it as a bias option, an explicit level or bias gets it added,
+    // and both gradients are scaled by two to its power, which adds it to the
     // logarithm of the scale factor. The 2D shapes without an offset take it
     // above. On a rectangle texture, which has a single level, the bias
     // leaves the lookup as it was. The offset is added once the coordinate is
-    // scaled to texels (equation 8.10), so when the wrap reflects an array
-    // compare's coordinate in y, the offset's y is reflected with it, as the
-    // colour lookups do. An array compare is recognised by its shape after
-    // the coordinate wrap above: the wrapped coordinate, then the layer that
-    // SPIRV-Cross emits as uint(...); a 2D compare has its reference there.
-    // The control record is read back from the wrap, so a call inside a
-    // helper function keeps the helper's control parameter. A call with an
-    // option of another kind, or one that already carries the bias, is left
-    // as it is.
+    // scaled to texels (equation 8.10), so when the wrap reflects the
+    // coordinate in y, the offset's y is reflected with it, as the colour
+    // lookups do; the wrap of a rectangle compare takes the level's height.
+    // An array compare is recognised by its shape after the coordinate wrap
+    // above: the wrapped coordinate, then the layer that SPIRV-Cross emits as
+    // uint(...); a 2D or rectangle compare has its reference there. The
+    // control record is read back from the wrap, so a call inside a helper
+    // function keeps the helper's control parameter. A call with an option
+    // of another kind, or one that already carries the bias, is left as it
+    // is.
     {
         const auto splitCompareArgs = [&](const std::string& text) {
             std::vector<std::string> parts;
@@ -3916,9 +3933,18 @@ bool injectDepthCompareControl(
                 continue;
             }
             const bool arrayCompare = args[2].rfind("uint(", 0) == 0;
-            const std::vector<std::string> flip =
+            // A 2D or array compare's coordinate is wrapped in
+            // _appgl_cmpFlip2DCoord(c, flags), a rectangle compare's in
+            // _appgl_cmpFlipRectCoord(c, flags, height).
+            std::vector<std::string> flip =
                 wholeCallArgs(args[1], "_appgl_cmpFlip2DCoord");
-            if (flip.size() != 2u || flip[1].size() <= flagsLength ||
+            if (flip.size() != 2u) {
+                flip = wholeCallArgs(args[1], "_appgl_cmpFlipRectCoord");
+                if (flip.size() != 3u) {
+                    continue;
+                }
+            }
+            if (flip[1].size() <= flagsLength ||
                 flip[1].compare(flip[1].size() - flagsLength, flagsLength,
                                 kFlagsSuffix) != 0) {
                 continue;
@@ -3943,10 +3969,8 @@ bool injectDepthCompareControl(
             }
             std::string offset;
             if (next < args.size() && args[next].rfind("int2(", 0) == 0) {
-                offset = arrayCompare
-                    ? "_appgl_cmpFlip2DOffset(" + args[next] + ", " +
-                          control + ".flags)"
-                    : args[next];
+                offset = "_appgl_cmpFlip2DOffset(" + args[next] + ", " +
+                    control + ".flags)";
                 ++next;
             }
             if (next != args.size() || (!arrayCompare && offset.empty())) {
@@ -4070,11 +4094,20 @@ static inline float2 _appgl_cmpFlip2DCoord(float2 c, uint flags)
     return (flags & 1u) != 0u ? float2(c.x, 1.0f - c.y) : c;
 }
 
-// The texel offset of a compare whose coordinate _appgl_cmpFlip2DCoord
-// reflects in y (flags bit 0) is reflected with it.
+// The texel offset of a compare whose coordinate _appgl_cmpFlip2DCoord or
+// _appgl_cmpFlipRectCoord reflects in y (flags bit 0) is reflected with it.
 static inline int2 _appgl_cmpFlip2DOffset(int2 offset, uint flags)
 {
     return (flags & 1u) != 0u ? int2(offset.x, -offset.y) : offset;
+}
+
+// A rectangle texture is addressed in texels (GL 4.6 core section 8.14.1,
+// equation 8.10), so the reflection of a rectangle compare's coordinate in y
+// is the level's height h minus y, as the colour lookups of a rectangle
+// texture reflect theirs (flags bit 0, as above).
+static inline float2 _appgl_cmpFlipRectCoord(float2 c, uint flags, float h)
+{
+    return (flags & 1u) != 0u ? float2(c.x, h - c.y) : c;
 }
 
 static inline float _appgl_cmp1DRawLod(depth2d<float> tex, float2 c)
