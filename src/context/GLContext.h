@@ -138,6 +138,9 @@ public:
     /* queryFloat applies the ARB_color_buffer_float fragment clamp on top of this. */
     bool queryFloatUnclamped(GLenum pname, GLfloat* data);
     bool queryDouble(GLenum pname, GLdouble* data);
+    // The value of SAMPLES: the sample count of the framebuffer bound to
+    // DRAW_FRAMEBUFFER (GL 4.6 sections 9.2.3.1 and 9.4.5).
+    GLsizei drawFramebufferSampleCount() const;
     bool getFragmentShadingRatesEXT(GLsizei samples, GLsizei maxCount, GLsizei* count, GLenum* shadingRates);
     bool shadingRateEXT(GLenum rate);
     bool shadingRateCombinerOpsEXT(GLenum combinerOp0, GLenum combinerOp1);

@@ -3612,39 +3612,20 @@ static void APIENTRY glGetMultisamplefv(GLenum pname, GLuint index, GLfloat *val
     // MTLRenderPassDescriptor.samplePositions is left unset.
     //
     // Hardcoding here matches Apple's behaviour and keeps glGetMultisamplefv
-    // consistent with the per-sample shader's view. We resolve the active
-    // sample count from the bound FBO's color attachment via the runtime;
-    // if no MS attachment is bound, return (0.5, 0.5) (single-sample
-    // pixel center) as a safe default.
+    // consistent with the per-sample shader's view. The sample count is the
+    // value of SAMPLES (GL 4.6 core section 14.3.1): the count of the
+    // framebuffer bound for drawing, whichever attachments hold its images.
     auto* ctx = appgl::Runtime::shared().currentContext();
     if (ctx == nullptr || val == nullptr) return;
     if (pname != GL_SAMPLE_POSITION) {
         ctx->pushError(GL_INVALID_ENUM);
         return;
     }
-    // Resolve current sample count from bound DRAW framebuffer's color attachment 0.
-    GLint samples = 1;
-    {
-        const GLuint drawFbo = ctx->state().boundDrawFramebuffer();
-        if (drawFbo != 0) {
-            const auto* fbo = ctx->objects().framebuffers().get(drawFbo);
-            if (fbo != nullptr) {
-                auto it = fbo->attachments.find(GL_COLOR_ATTACHMENT0);
-                if (it != fbo->attachments.end()) {
-                    const auto& att = it->second;
-                    if (att.kind == GLFramebufferAttachment::Kind::Texture) {
-                        if (auto* tex = ctx->objects().textures().get(att.object)) {
-                            samples = std::max<GLint>(tex->desc.samples, 1);
-                        }
-                    } else if (att.kind == GLFramebufferAttachment::Kind::Renderbuffer) {
-                        if (auto* rb = ctx->objects().renderbuffers().get(att.object)) {
-                            samples = std::max<GLint>(rb->samples, 1);
-                        }
-                    }
-                }
-            }
-        }
-    }
+    // The value of SAMPLES, as glGetIntegerv(GL_SAMPLES) answers it: every
+    // attachment point counts, so a framebuffer whose only image is a
+    // multisample depth texture has sample positions too.
+    const GLint samples =
+        static_cast<GLint>(ctx->drawFramebufferSampleCount());
     // Standard MSAA sample positions (Metal default = D3D pattern).
     // Metal reports positions relative to the pixel's upper-left corner,
     // while OpenGL exposes GL window coordinates with a lower-left origin.
@@ -3666,12 +3647,17 @@ static void APIENTRY glGetMultisamplefv(GLenum pname, GLuint index, GLfloat *val
     const float (*table)[2] = nullptr;
     GLint count = 0;
     switch (samples) {
+        case 0: break;
         case 1: table = positions_1; count = 1; break;
         case 2: table = positions_2; count = 2; break;
         case 3: case 4: table = positions_4; count = 4; break;
         default: table = positions_8; count = 8; break;
     }
-    if (static_cast<GLint>(index) >= count) {
+    // INVALID_VALUE when index is greater than or equal to SAMPLES (section
+    // 14.3.1), which is every index of a single-sample framebuffer, whose
+    // SAMPLES is zero. index is unsigned, and so is the comparison.
+    if (table == nullptr ||
+        index >= static_cast<GLuint>(std::min<GLint>(count, samples))) {
         ctx->pushError(GL_INVALID_VALUE);
         return;
     }

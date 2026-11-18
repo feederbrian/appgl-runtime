@@ -1032,6 +1032,18 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
     return false;
 }
 
+// GL 4.6 sections 9.2.3.1 and 9.4.5: SAMPLES is state of the framebuffer
+// bound to DRAW_FRAMEBUFFER. A framebuffer object takes it from its attached
+// images, whichever attachment points hold them (from its default parameters
+// when it has none); the default framebuffer from its own buffers.
+// glGetIntegerv(GL_SAMPLES) and the sample position query both answer it.
+GLsizei GLContext::drawFramebufferSampleCount() const {
+    const GLuint drawName = impl_->state->boundDrawFramebuffer();
+    return drawName == 0
+        ? impl_->defaultFramebufferSampleCount()
+        : impl_->framebufferObjectSampleCount(drawName);
+}
+
 bool GLContext::queryInteger(GLenum pname, GLint* data) {
     {
         // ARB_vertex_program / ARB_fragment_program context state.
@@ -1352,10 +1364,7 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         // while a multisample FBO was bound for drawing; piglit's
         // blit-mismatched-samples sized its second framebuffer from that
         // zero and the whole test collapsed into a legal 1v1 blit.
-        const GLuint drawName = impl_->state->boundDrawFramebuffer();
-        *data = drawName == 0
-            ? impl_->defaultFramebufferSampleCount()
-            : static_cast<GLint>(impl_->framebufferObjectSampleCount(drawName));
+        *data = static_cast<GLint>(drawFramebufferSampleCount());
         return true;
     }
     if (pname == GL_DOUBLEBUFFER) {
