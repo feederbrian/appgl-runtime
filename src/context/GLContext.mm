@@ -28259,6 +28259,11 @@ struct GLContext::Impl {
         GLsizei height = 0;
         GLsizei samples = 0;
         GLenum internalFormat = 0;
+        // TEXTURE_FIXED_SAMPLE_LOCATIONS of a texture image. A renderbuffer
+        // has no such state and keeps TRUE: section 9.4.2 asks every attached
+        // texture for one value and, beside a renderbuffer, for TRUE, which
+        // is one value for every image with each renderbuffer counted TRUE.
+        GLboolean fixedSampleLocations = GL_TRUE;
     };
 
     bool framebufferAttachmentFormatRenderable(GLenum internalFormat) const {
@@ -28427,6 +28432,8 @@ struct GLContext::Impl {
             info.width = level->second.desc.width;
             info.height = texture->target == GL_TEXTURE_1D ? 1 : level->second.desc.height;
             info.samples = level->second.desc.samples;
+            info.fixedSampleLocations =
+                level->second.desc.fixedSampleLocations;
             info.internalFormat = attachedTexture->desc.internalFormat != 0
                 ? attachedTexture->desc.internalFormat
                 : level->second.desc.internalFormat;
@@ -28671,6 +28678,7 @@ struct GLContext::Impl {
         GLsizei width = 0;
         GLsizei height = 0;
         GLsizei samples = 0;
+        GLboolean fixedSampleLocations = GL_TRUE;
         for (const auto& [attachmentPoint, attachment] : framebuffer.attachments) {
             (void)attachmentPoint;
             const AttachmentInfo info = framebufferAttachmentInfo(attachment);
@@ -28707,8 +28715,16 @@ struct GLContext::Impl {
                 width = info.width;
                 height = info.height;
                 samples = info.samples;
+                fixedSampleLocations = info.fixedSampleLocations;
                 hasDimensions = true;
             } else if (samples != info.samples) {
+                return GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE;
+            } else if (fixedSampleLocations != info.fixedSampleLocations) {
+                // GL 4.6 section 9.4.2: TEXTURE_FIXED_SAMPLE_LOCATIONS is the
+                // same for all attached textures, and TRUE for each of them
+                // when renderbuffers are attached too. Every renderbuffer
+                // counts as TRUE (AttachmentInfo), so comparing every
+                // attached image with the first is that rule.
                 return GL_FRAMEBUFFER_INCOMPLETE_MULTISAMPLE;
             }
             // GL 4.6 §9.4.1: ARB_framebuffer_object (now core) drops the

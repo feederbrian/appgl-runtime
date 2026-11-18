@@ -3949,6 +3949,10 @@ bool GLContext::texStorageMultisample(
     object->desc.levels = 1;
     object->desc.samples = clampedSamples;
     object->desc.immutable = true;
+    // TEXTURE_FIXED_SAMPLE_LOCATIONS is the command's fixedsamplelocations
+    // argument (GL 4.6 core section 8.8); the base level below copies it.
+    object->desc.fixedSampleLocations =
+        fixedsamplelocations != GL_FALSE ? GL_TRUE : GL_FALSE;
     object->target = target;
     if (allocateSparse) {
         extensions::sparse_texture::setSparseLevels(

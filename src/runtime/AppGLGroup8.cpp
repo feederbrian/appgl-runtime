@@ -1144,7 +1144,9 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
             *params = desc.samples;
             break;
         case GL_TEXTURE_FIXED_SAMPLE_LOCATIONS:
-            *params = GL_TRUE;
+            // GL 4.6 core section 8.11: whether the multisample image uses
+            // fixed sample locations; the initial TRUE for any other image.
+            *params = static_cast<GLint>(desc.fixedSampleLocations);
             break;
         // R1.0-c item #12. These two were hard-coded to "not compressed,
         // zero bytes". `piglit compressedteximage` reads the size back for

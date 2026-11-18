@@ -254,6 +254,10 @@ struct GLTextureDesc {
     GLintptr bufferOffset = 0;
     GLsizeiptr bufferSize = 0;
     bool bufferWholeStorage = false;
+    // TEXTURE_FIXED_SAMPLE_LOCATIONS of the image (GL 4.6 core section 8.8):
+    // the fixedsamplelocations argument of the command that specified a
+    // multisample image, and TRUE, its initial value, for every other image.
+    GLboolean fixedSampleLocations = GL_TRUE;
 };
 
 struct GLTextureImageLevel {

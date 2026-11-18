@@ -2637,7 +2637,11 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
             return true;
         }
         case GL_TEXTURE_SAMPLES:                 *params = desc.samples; return true;
-        case GL_TEXTURE_FIXED_SAMPLE_LOCATIONS:  *params = GL_TRUE; return true;
+        // GL 4.6 core section 8.11: whether the multisample image uses fixed
+        // sample locations; the initial TRUE for any other image.
+        case GL_TEXTURE_FIXED_SAMPLE_LOCATIONS:
+            *params = static_cast<GLint>(desc.fixedSampleLocations);
+            return true;
         case GL_TEXTURE_COMPRESSED:
             *params = isCompressedInternalFormat(desc.internalFormat) ? GL_TRUE : GL_FALSE;
             return true;
