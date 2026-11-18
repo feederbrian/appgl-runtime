@@ -1273,6 +1273,32 @@ static void APIENTRY glSampleCoverage(GLfloat value, GLboolean invert) {
     ctx->state().setSampleCoverage(value, invert);
 }
 
+// GL 4.6 core section 8.19.1: once a texture has immutable storage, a
+// CompressedTexImage* command on it is INVALID_OPERATION, whatever its
+// arguments, and changes nothing. A cube map face names the texture bound
+// to TEXTURE_CUBE_MAP.
+static bool compressedImageTextureIsImmutable(appgl::GLContext* ctx, GLenum target) {
+    GLenum bindTarget = target;
+    switch (target) {
+        case GL_TEXTURE_CUBE_MAP_POSITIVE_X:
+        case GL_TEXTURE_CUBE_MAP_NEGATIVE_X:
+        case GL_TEXTURE_CUBE_MAP_POSITIVE_Y:
+        case GL_TEXTURE_CUBE_MAP_NEGATIVE_Y:
+        case GL_TEXTURE_CUBE_MAP_POSITIVE_Z:
+        case GL_TEXTURE_CUBE_MAP_NEGATIVE_Z:
+            bindTarget = GL_TEXTURE_CUBE_MAP;
+            break;
+        default:
+            break;
+    }
+    const GLuint texture = ctx->state().boundTexture(bindTarget);
+    if (texture == 0) {
+        return false;
+    }
+    const auto* object = ctx->objects().textures().get(texture);
+    return object != nullptr && object->desc.immutable;
+}
+
 static void APIENTRY glCompressedTexImage3D(GLenum target, GLint level, GLenum internalformat, GLsizei width, GLsizei height, GLsizei depth, GLint border, GLsizei imageSize, const void *data) {
     (void)border;
     auto* ctx = currentContextOrNull();
@@ -1283,6 +1309,12 @@ static void APIENTRY glCompressedTexImage3D(GLenum target, GLint level, GLenum i
     if (isLuminanceBlockCompressedFormat(internalformat) ||
         isLuminanceAlphaBlockCompressedFormat(internalformat)) {
         ctx->pushError(GL_INVALID_ENUM);
+        return;
+    }
+    // GL 4.6 core section 8.19.1: no image is specified again on a texture
+    // with immutable storage.
+    if (compressedImageTextureIsImmutable(ctx, target)) {
+        ctx->pushError(GL_INVALID_OPERATION);
         return;
     }
     if (level >= 0 && width > 0 && height > 0 && depth > 0) {
@@ -1328,6 +1360,12 @@ static void APIENTRY glCompressedTexImage2D(GLenum target, GLint level, GLenum i
             ctx->pushError(GL_INVALID_OPERATION);
             return;
         }
+    }
+    // GL 4.6 core section 8.19.1: no image is specified again on a texture
+    // with immutable storage.
+    if (compressedImageTextureIsImmutable(ctx, target)) {
+        ctx->pushError(GL_INVALID_OPERATION);
+        return;
     }
     // Sprint 17 Day 7+ Bank-Group-E: actual compressed-texture upload
     // for native Metal compressed formats. The
