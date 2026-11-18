@@ -229,8 +229,8 @@ bool extShaderFramebufferFetchRequested();
 // GL_EXT_shader_framebuffer_fetch_non_coherent: the same read for an output
 // declared layout(noncoherent) inout, and FramebufferFetchBarrierEXT, in
 // either profile. Every read is coherent here (the extension's issue 9), so
-// the command has nothing to do. False unless
-// APPGL_ADVERTISE_EXT_SHADER_FRAMEBUFFER_FETCH_NON_COHERENT=1: while it is
+// the command has nothing to do. True unless
+// APPGL_ADVERTISE_EXT_SHADER_FRAMEBUFFER_FETCH_NON_COHERENT=0: while it is
 // false the name is not advertised, the front end refuses its directive and
 // leaves its macro undefined, appglGetProcAddress resolves the command to
 // null and the command returns at once if called through its exported

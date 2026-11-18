@@ -873,7 +873,7 @@ bool extShaderFramebufferFetchRequested() {
 bool extShaderFramebufferFetchNonCoherentRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-shader-framebuffer-fetch-non-coherent", {},
-        {"APPGL_ADVERTISE_EXT_SHADER_FRAMEBUFFER_FETCH_NON_COHERENT"}, false);
+        {"APPGL_ADVERTISE_EXT_SHADER_FRAMEBUFFER_FETCH_NON_COHERENT"}, true);
     return enabled;
 }
 
