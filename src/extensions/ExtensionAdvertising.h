@@ -121,8 +121,8 @@ bool intelBlackholeRenderRequested();
 // (Enable / DisableClientState, IsEnabled, the Get commands), all over
 // the primitive restart enable and index of section 10.3.6, in a context
 // of the compatibility profile (the extension's state and Begin / End
-// are not in the core profile). False unless
-// APPGL_ADVERTISE_NV_PRIMITIVE_RESTART=1. nvPrimitiveRestartAvailable()
+// are not in the core profile). True unless
+// APPGL_ADVERTISE_NV_PRIMITIVE_RESTART=0. nvPrimitiveRestartAvailable()
 // is true while the flag is on in a context of the compatibility profile:
 // while it is false the name is not advertised and its shading-language
 // macro is undefined, appglGetProcAddress resolves the two commands to

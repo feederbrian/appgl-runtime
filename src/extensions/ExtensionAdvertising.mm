@@ -956,7 +956,7 @@ bool intelBlackholeRenderRequested() {
 bool nvPrimitiveRestartRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-primitive-restart", {},
-        {"APPGL_ADVERTISE_NV_PRIMITIVE_RESTART"}, false);
+        {"APPGL_ADVERTISE_NV_PRIMITIVE_RESTART"}, true);
     return enabled;
 }
 
