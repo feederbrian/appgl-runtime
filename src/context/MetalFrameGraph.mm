@@ -6223,6 +6223,14 @@ static MTLVertexFormat vaoTypeToMTLFormat(
     const bool norm = (normalized == GL_TRUE);
     const int  cc   = components < 1 ? 1 : (components > 4 ? 4 : components);
 
+    // GL 4.6 core section 10.3.2: an array of size BGRA holds four unsigned
+    // bytes per element, always normalized, whose first, second, third and
+    // fourth values are the third, second, first and fourth in memory; the
+    // vertex fetch reorders them.
+    if (components == static_cast<GLint>(GL_BGRA) && type == GL_UNSIGNED_BYTE) {
+        return MTLVertexFormatUChar4Normalized_BGRA;
+    }
+
     switch (type) {
         case GL_FLOAT:
             switch (cc) {
