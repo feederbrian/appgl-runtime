@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 6 Nov 2026 04:12:35 -0800
-Subject: [PATCH 75/89] MSL: select the stage-in member of an indexed
+Subject: [PATCH 75/90] MSL: select the stage-in member of an indexed
  interpolant
 
 An access chain to a fragment input read with interpolateAtCentroid,
@@ -26,15 +26,15 @@ these as the interpolant; this applies to every client.
 
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
 ---
- spirv_msl.cpp | 110 +++++++++++++++++++++++++++++++++++++-------------
+ spirv_msl.cpp | 112 ++++++++++++++++++++++++++++++++++++--------------
  spirv_msl.hpp |   3 ++
- 2 files changed, 84 insertions(+), 29 deletions(-)
+ 2 files changed, 84 insertions(+), 31 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index b9ec5906..5338a21b 100644
+index da56178d..322beff7 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -13408,59 +13408,111 @@ bool CompilerMSL::access_chain_needs_stage_io_builtin_translation(uint32_t base)
+@@ -13528,61 +13528,111 @@ bool CompilerMSL::access_chain_needs_stage_io_builtin_translation(uint32_t base)
  	return redirect_builtin;
  }
  
@@ -71,7 +71,7 @@ index b9ec5906..5338a21b 100644
 -	uint32_t interface_index;
 -	auto &var_type = get_variable_data_type(*var);
 -	auto &result_type = get<SPIRType>(ops[0]);
--	auto *type = &var_type;
+-	auto *type = &get_pointee_type(expression_type(ops[2]));
 -	if (has_extended_decoration(ops[2], SPIRVCrossDecorationInterfaceMemberIndex))
 -	{
 -		interface_index = get_extended_decoration(ops[2], SPIRVCrossDecorationInterfaceMemberIndex);
@@ -94,6 +94,8 @@ index b9ec5906..5338a21b 100644
  	}
 -	// Accumulate indices. We'll have to skip over the one for the struct, if present, because we already accounted
 -	// for that getting the base index.
+-	if (has_extended_decoration(ops[2], SPIRVCrossDecorationInterpolantComponentExpr))
+-		set_extended_decoration(ops[1], SPIRVCrossDecorationInterpolantComponentExpr, get_extended_decoration(ops[2], SPIRVCrossDecorationInterpolantComponentExpr));
  	for (uint32_t i = 3; i < length; ++i)
 +		indices.push_back(ops[i]);
 +	interpolant_chain_indices[ops[1]] = indices;
@@ -127,12 +129,12 @@ index b9ec5906..5338a21b 100644
 -		if (type->parent_type)
 +		if (is_array(*type))
 +		{
- 			type = &get<SPIRType>(type->parent_type);
++			type = &get<SPIRType>(type->parent_type);
 +			offset += index * get_interpolant_member_count(*type);
 +		}
 +		else if (is_matrix(*type))
 +		{
-+			type = &get<SPIRType>(type->parent_type);
+ 			type = &get<SPIRType>(type->parent_type);
 +			offset += index;
 +		}
  		else if (type->basetype == SPIRType::Struct)
@@ -176,10 +178,10 @@ index b9ec5906..5338a21b 100644
  
  
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 22b94bd8..95586ae8 100644
+index 7a0c43e6..e5ef7b83 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1720,6 +1720,7 @@ protected:
+@@ -1756,6 +1756,7 @@ protected:
  	bool prepare_access_chain_for_scalar_access(std::string &expr, const SPIRType &type, StorageClass storage,
  	                                            bool &is_packed) override;
  	void fix_up_interpolant_access_chain(const uint32_t *ops, uint32_t length);
@@ -187,7 +189,7 @@ index 22b94bd8..95586ae8 100644
  	bool check_physical_type_cast(std::string &expr, const SPIRType *type, uint32_t physical_type) override;
  
  	bool emit_tessellation_access_chain(const uint32_t *ops, uint32_t length);
-@@ -1869,6 +1870,8 @@ protected:
+@@ -1907,6 +1908,8 @@ protected:
  	SmallVector<uint32_t> buffer_aliases_discrete;
  	std::unordered_set<uint32_t> atomic_image_vars_emulated; // Emulate texture2D atomic operations
  	std::unordered_set<uint32_t> pull_model_inputs;

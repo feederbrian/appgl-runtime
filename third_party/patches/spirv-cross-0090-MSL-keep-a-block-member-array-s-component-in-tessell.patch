@@ -1,0 +1,37 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 19 Nov 2026 15:15:46 -0800
+Subject: [PATCH 90/90] MSL: keep a block member array's component in
+ tessellation shaders
+
+GLSL 4.60 section 4.4.1 lets an interface block member that is an
+array of scalars or vectors take the component qualifier, in every
+stage that has the block, and places each element at that component
+of its own location. The flattening of such a member refused the
+qualifier in tessellation shaders before it looked at the member. The
+refusal is removed: a tessellation stage flattens the member as the
+other stages do, and each flattened element keeps the member's
+component. A variable outside a block that takes the qualifier is
+still refused in tessellation shaders.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 2 --
+ 1 file changed, 2 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 44855836..82357e0e 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -3971,8 +3971,6 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+                                                                    uint32_t &location, uint32_t &var_mbr_idx,
+                                                                    const Bitset &interpolation_qual)
+ {
+-	if (is_tessellation_shader() && has_member_decoration(var_type.self, mbr_idx, DecorationComponent))
+-		SPIRV_CROSS_THROW("Component decoration is not supported in tessellation shaders.");
+ 	if (storage == StorageClassInput && has_member_decoration(var_type.self, mbr_idx, DecorationPerVertexKHR))
+ 		SPIRV_CROSS_THROW("PerVertexKHR decoration is not supported in MSL.");
+ 
+-- 
+2.54.0 (Apple Git-157)
+

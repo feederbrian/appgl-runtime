@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 13:10:13 -0800
-Subject: [PATCH 71/89] Do not take a local array stored twice for a lookup
+Subject: [PATCH 71/90] Do not take a local array stored twice for a lookup
  table
 
 A function-local array that is stored once with a constant in the
@@ -32,10 +32,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  1 file changed, 16 insertions(+), 1 deletion(-)
 
 diff --git a/spirv_cross.cpp b/spirv_cross.cpp
-index a6763256..66ab82e3 100644
+index c0b88649..75b8fa2d 100644
 --- a/spirv_cross.cpp
 +++ b/spirv_cross.cpp
-@@ -3920,6 +3920,18 @@ bool Compiler::StaticExpressionAccessHandler::handle(Op op, const uint32_t *args
+@@ -3941,6 +3941,18 @@ bool Compiler::StaticExpressionAccessHandler::handle(Op op, const uint32_t *args
  		}
  		break;
  
@@ -54,7 +54,7 @@ index a6763256..66ab82e3 100644
  	case OpLoad:
  	case OpCooperativeMatrixLoadKHR:
  		if (length < 3)
-@@ -3933,7 +3945,10 @@ bool Compiler::StaticExpressionAccessHandler::handle(Op op, const uint32_t *args
+@@ -3954,7 +3966,10 @@ bool Compiler::StaticExpressionAccessHandler::handle(Op op, const uint32_t *args
  	case OpPtrAccessChain:
  		if (length < 3)
  			return false;

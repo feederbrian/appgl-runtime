@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 27 Sep 2026 11:31:37 -0700
-Subject: [PATCH 46/89] MSL: read an atomically updated buffer scalar through a
+Subject: [PATCH 46/90] MSL: read an atomically updated buffer scalar through a
  zero RMW
 
 A 32-bit int or uint scalar of a storage buffer that the same entry
@@ -26,10 +26,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  2 files changed, 48 insertions(+), 4 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index cfa437e7..ab7ac18a 100644
+index 8b758cb7..43ceb9f6 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -12007,10 +12007,30 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -12350,10 +12350,30 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  			}
  			else
  			{
@@ -64,7 +64,7 @@ index cfa437e7..ab7ac18a 100644
  			}
  		}
  		break;
-@@ -15319,6 +15339,19 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
+@@ -15630,6 +15650,19 @@ void CompilerMSL::emit_atomic_func_op(uint32_t result_type, uint32_t result_id,
  	flush_all_atomic_capable_variables();
  }
  
@@ -84,7 +84,7 @@ index cfa437e7..ab7ac18a 100644
  // Metal only supports relaxed memory order for now
  const char *CompilerMSL::get_memory_order(uint32_t)
  {
-@@ -23880,13 +23913,17 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -24364,13 +24397,17 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  			self.atomic_image_vars_emulated.insert(it->second);
  		}
  		else
@@ -103,10 +103,10 @@ index cfa437e7..ab7ac18a 100644
  		if (it != image_pointers_emulated.end())
  		{
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index fa419259..c5ed5153 100644
+index 4e2a94a5..89fcf94c 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1684,6 +1684,13 @@ protected:
+@@ -1720,6 +1720,13 @@ protected:
  	// [appgl-local] texel-pointer id -> MSL residency predicate for emulated
  	// multisample storage-image atomics; consumed by emit_atomic_func_op.
  	std::unordered_map<uint32_t, std::string> appgl_image_atomic_residency;

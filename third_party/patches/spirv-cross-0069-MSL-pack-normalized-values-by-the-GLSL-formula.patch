@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 9 Oct 2026 20:53:32 -0700
-Subject: [PATCH 69/89] MSL: pack normalized values by the GLSL formula
+Subject: [PATCH 69/90] MSL: pack normalized values by the GLSL formula
 
 GLSL defines packUnorm4x8 per component as round(clamp(c, 0, +1) *
 255.0), and packSnorm4x8 and the two 2x16 forms alike, the product a
@@ -26,10 +26,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  2 files changed, 85 insertions(+), 4 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 02ecd666..148df628 100644
+index 5b8b9e53..a7fa04fe 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -9905,6 +9905,73 @@ void CompilerMSL::emit_custom_functions()
+@@ -9989,6 +9989,73 @@ void CompilerMSL::emit_custom_functions()
  			statement("");
  			break;
  
@@ -103,7 +103,7 @@ index 02ecd666..148df628 100644
  		case SPVFuncImplSSign:
  			statement("// Implementation of the GLSL sign() function for integer types");
  			statement("template<typename T, typename E = typename enable_if<is_integral<T>::value>::type>");
-@@ -17030,17 +17097,19 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -17341,17 +17408,19 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  		emit_unary_func_op_cast(result_type, id, args[0], "spvFindUMSB", uint_type, uint_type);
  		break;
  
@@ -127,7 +127,7 @@ index 02ecd666..148df628 100644
  		break;
  
  	case GLSLstd450PackHalf2x16:
-@@ -26489,6 +26558,14 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
+@@ -26986,6 +27055,14 @@ CompilerMSL::SPVFuncImpl CompilerMSL::OpCodePreprocessor::get_spv_func_impl(Op o
  				return SPVFuncImplSSign;
  			case GLSLstd450Asinh: // [appgl-local]
  				return SPVFuncImplAsinh;
@@ -143,10 +143,10 @@ index 02ecd666..148df628 100644
  			{
  				auto &type = get<SPIRType>(args[0]);
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 992e038d..d7ca5fa9 100644
+index 108fa028..d7c116ab 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1176,6 +1176,10 @@ protected:
+@@ -1195,6 +1195,10 @@ protected:
  		SPVFuncImplFindUMsb,
  		SPVFuncImplSSign,
  		SPVFuncImplAsinh, // [appgl-local]

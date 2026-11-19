@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 14 Sep 2026 04:14:01 -0700
-Subject: [PATCH 39/89] MSL: flatten arrays of arrays inside struct varyings
+Subject: [PATCH 39/90] MSL: flatten arrays of arrays inside struct varyings
 
 A stage input or output struct whose member is an array of arrays, or a
 top-level array of arrays of structs, threw "MSL cannot emit
@@ -23,10 +23,10 @@ Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
  1 file changed, 52 insertions(+), 9 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index f0a8ae12..6d6e008e 100644
+index 6489c009..07a4dd44 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -3625,6 +3625,8 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3659,6 +3659,8 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  	bool mbr_is_array_of_matrix = false;
  	uint32_t mbr_array_matrix_columns = 0;
  	uint32_t elem_cnt = 1;
@@ -35,7 +35,7 @@ index f0a8ae12..6d6e008e 100644
  	if (is_matrix(mbr_type))
  	{
  		if (is_array(mbr_type))
-@@ -3643,11 +3645,16 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3677,11 +3679,16 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  	}
  	else if (is_array(mbr_type))
  	{
@@ -56,7 +56,7 @@ index f0a8ae12..6d6e008e 100644
  	}
  
  	auto *usable_type = &mbr_type;
-@@ -3658,6 +3665,22 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3692,6 +3699,22 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  	auto member_flat_index_expr = [&](uint32_t idx) -> string {
  		if (mbr_is_array_of_matrix)
  			return join("[", idx / mbr_array_matrix_columns, "][", idx % mbr_array_matrix_columns, "]");
@@ -79,7 +79,7 @@ index f0a8ae12..6d6e008e 100644
  		return mbr_is_indexable ? join("[", idx, "]") : "";
  	};
  
-@@ -4372,6 +4395,8 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
+@@ -4396,6 +4419,8 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
  			uint32_t location = UINT32_MAX;
  			uint32_t var_mbr_idx = 0;
  			uint32_t elem_cnt = 1;
@@ -88,7 +88,7 @@ index f0a8ae12..6d6e008e 100644
  			if (is_matrix(var_type))
  			{
  				if (is_array(var_type))
-@@ -4381,10 +4406,13 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
+@@ -4405,10 +4430,13 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
  			}
  			else if (is_array(var_type))
  			{
@@ -106,7 +106,7 @@ index f0a8ae12..6d6e008e 100644
  			}
  
  			for (uint32_t elem_idx = 0; elem_idx < elem_cnt; elem_idx++)
-@@ -4477,7 +4505,22 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
+@@ -4501,7 +4529,22 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
  						if (elem_cnt > 1)
  						{
  							mbr_name_qual += join("_", elem_idx);

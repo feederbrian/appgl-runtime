@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 13:38:49 -0800
-Subject: [PATCH 73/89] MSL: keep a real call when inlined copies would be too
+Subject: [PATCH 73/90] MSL: keep a real call when inlined copies would be too
  many
 
 Every MSL helper function is emitted static and force-inline, so the
@@ -30,7 +30,7 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  2 files changed, 54 insertions(+), 1 deletion(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 5d2bd20b..cee69e86 100644
+index 039ab658..d142c057 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
 @@ -37,6 +37,8 @@ using namespace std;
@@ -42,7 +42,7 @@ index 5d2bd20b..cee69e86 100644
  
  // Whether the relative shuffles compute the lane they read from the
  // caller's lane index. The entry point must be able to declare that
-@@ -17492,6 +17494,51 @@ void CompilerMSL::emit_interface_block(uint32_t ib_var_id)
+@@ -17803,6 +17805,51 @@ void CompilerMSL::emit_interface_block(uint32_t ib_var_id)
  
  // Emits the declaration signature of the specified function.
  // If this is the entry point function, Metal-specific return value and function arguments are added.
@@ -94,7 +94,7 @@ index 5d2bd20b..cee69e86 100644
  void CompilerMSL::emit_function_prototype(SPIRFunction &func, const Bitset &)
  {
  	if (func.self != ir.default_entry_point)
-@@ -17503,8 +17550,10 @@ void CompilerMSL::emit_function_prototype(SPIRFunction &func, const Bitset &)
+@@ -17814,8 +17861,10 @@ void CompilerMSL::emit_function_prototype(SPIRFunction &func, const Bitset &)
  	processing_entry_point = func.self == ir.default_entry_point;
  
  	// Metal helper functions must be static force-inline otherwise they will cause problems when linked together in a single Metallib.
@@ -107,10 +107,10 @@ index 5d2bd20b..cee69e86 100644
  	auto &type = get<SPIRType>(func.return_type);
  
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 52a9e724..63830dc4 100644
+index 29fa25a1..3b6b8efc 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1307,6 +1307,10 @@ protected:
+@@ -1327,6 +1327,10 @@ protected:
  	void emit_header() override;
  	void emit_appgl_fp64_emulation_helpers();
  	void emit_function_prototype(SPIRFunction &func, const Bitset &return_flags) override;

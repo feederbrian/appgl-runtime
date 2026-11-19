@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 15:36:33 -0700
-Subject: [PATCH 60/89] MSL: object and mesh functions the Metal compiler
+Subject: [PATCH 60/90] MSL: object and mesh functions the Metal compiler
  accepts
 
 Three defects of the object and mesh emission made Metal refuse the
@@ -18,8 +18,8 @@ text it was given:
 - A mesh function calls the shader's own main function with the
   built-ins it uses passed by reference. The emulated draw index was
   declared unsigned while the parameter has the variable's signed
-  type, so the call matched no function. A mesh function declares
-  the local with the variable's type.
+  type, so the call matched no function. The parameter now takes
+  the built-in's unsigned type, which the local already has.
 - The copy of the outputs to the mesh after the barrier built each
   member's access from its member index alone. A member flattened
   from an array element or a matrix column lost its element index
@@ -44,25 +44,25 @@ one limit.
 
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
 ---
- spirv_msl.cpp | 66 +++++++++++++++++++++++++++++++++++++++++++++++++--
- spirv_msl.hpp |  9 +++++++
- 2 files changed, 73 insertions(+), 2 deletions(-)
+ spirv_msl.cpp | 52 +++++++++++++++++++++++++++++++++++++++++++++++++++
+ spirv_msl.hpp |  9 +++++++++
+ 2 files changed, 61 insertions(+)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 3e924f6f..9377958a 100644
+index c332431a..f6950660 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -3814,6 +3814,9 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+@@ -3833,6 +3833,9 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
  		set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
  		if (int64_transport)
  			int64_transport_member(ib_type, ib_mbr_idx, int64_src_vec, is_flat);
-+		if (meta.mesh_copy_out && !is_builtin)
++		if (meta.mesh_copy_out && !is_builtin && !words)
 +			record_mesh_output_member_access(ib_type, ib_mbr_idx, to_name(var.self),
 +			                                 join(to_name(var.self), flat_index_expr(i)));
  
  		// Only flatten/unflatten IO composites for non-tessellation cases where arrays are not stripped.
  		if (!meta.strip_array)
-@@ -4125,6 +4128,11 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -4150,6 +4153,11 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  		set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceMemberIndex, var_mbr_idx);
  		if (int64_transport)
  			int64_transport_member(ib_type, ib_mbr_idx, int64_src_vec, is_flat);
@@ -74,7 +74,7 @@ index 3e924f6f..9377958a 100644
  
  		// Unflatten or flatten from [[stage_in]] or [[stage_out]] as appropriate.
  		if (!meta.strip_array && meta.allow_local_declaration)
-@@ -4385,6 +4393,8 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
+@@ -4409,6 +4417,8 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
  
  	set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
  	set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceMemberIndex, var_mbr_idx);
@@ -83,7 +83,7 @@ index 3e924f6f..9377958a 100644
  }
  
  // In Metal, the tessellation levels are stored as tightly packed half-precision floating point values.
-@@ -5037,6 +5047,14 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
+@@ -5063,6 +5073,14 @@ uint32_t CompilerMSL::add_interface_block(StorageClass storage, bool patch)
  		if (var.storage != storage)
  			return;
  
@@ -98,7 +98,7 @@ index 3e924f6f..9377958a 100644
  		auto &type = this->get<SPIRType>(var.basetype);
  
  		bool is_builtin = is_builtin_variable(var);
-@@ -5772,6 +5790,7 @@ uint32_t CompilerMSL::add_meshlet_block(bool per_primitive)
+@@ -5798,6 +5816,7 @@ uint32_t CompilerMSL::add_meshlet_block(bool per_primitive)
  	{
  		meta.strip_array = true;
  		meta.allow_local_declaration = false;
@@ -106,28 +106,7 @@ index 3e924f6f..9377958a 100644
  		add_variable_to_interface_block(StorageClassOutput, "", type, *p_var, meta);
  	}
  
-@@ -21950,8 +21969,18 @@ void CompilerMSL::fix_up_shader_inputs_outputs()
- 				break;
- 			case BuiltInDrawIndex:
- 				entry_func.fixup_hooks_in.push_back([=]() {
--					statement(builtin_type_decl(bi_type), " ", to_expression(var_id), " = *",
--					          to_expression(draw_index_buffer_id), ";");
-+					// [appgl-local] A mesh function passes the value by reference to the
-+					// shader's own main function (emit_mesh_entry_point), whose parameter
-+					// has the variable's type, so the local takes that type too.
-+					if (get_execution_model() == ExecutionModelMeshEXT)
-+					{
-+						auto &draw_type = get_variable_data_type(get<SPIRVariable>(var_id));
-+						statement(type_to_glsl(draw_type), " ", to_expression(var_id), " = ",
-+						          type_to_glsl(draw_type), "(*", to_expression(draw_index_buffer_id), ");");
-+					}
-+					else
-+						statement(builtin_type_decl(bi_type), " ", to_expression(var_id), " = *",
-+						          to_expression(draw_index_buffer_id), ";");
- 				});
- 				break;
- 			default:
-@@ -27704,6 +27733,22 @@ void CompilerMSL::emit_mesh_entry_point()
+@@ -28233,6 +28252,22 @@ void CompilerMSL::emit_mesh_entry_point()
  	ir.default_entry_point = func_id;
  }
  
@@ -150,7 +129,7 @@ index 3e924f6f..9377958a 100644
  void CompilerMSL::emit_mesh_outputs()
  {
  	auto &mode = get_entry_point();
-@@ -27748,6 +27793,15 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -28277,6 +28312,15 @@ void CompilerMSL::emit_mesh_outputs()
  			if (orig_var == 0 && orig_id == (~0u))
  				continue;
  
@@ -166,7 +145,7 @@ index 3e924f6f..9377958a 100644
  			auto &orig = get<SPIRVariable>(orig_var);
  			auto &orig_type = get<SPIRType>(orig.basetype);
  
-@@ -27838,6 +27892,14 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -28386,6 +28430,14 @@ void CompilerMSL::emit_mesh_outputs()
  						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceOrigID);
  				uint32_t orig_id =
  						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceMemberIndex);
@@ -182,10 +161,10 @@ index 3e924f6f..9377958a 100644
  				auto &orig_type = get<SPIRType>(orig.basetype);
  
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 860c8ea9..e0af332f 100644
+index bba52253..e9d57c7a 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1482,10 +1482,16 @@ protected:
+@@ -1505,10 +1505,16 @@ protected:
  		std::unordered_map<uint32_t, LocationMeta> location_meta;
  		bool strip_array = false;
  		bool allow_local_declaration = false;
@@ -202,7 +181,7 @@ index 860c8ea9..e0af332f 100644
  	void add_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref, SPIRType &ib_type,
  	                                     SPIRVariable &var, InterfaceBlockMeta &meta);
  	void add_composite_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref,
-@@ -1655,6 +1661,9 @@ protected:
+@@ -1691,6 +1697,9 @@ protected:
  	uint32_t builtin_mesh_primitive_indices_id = 0;
  	uint32_t builtin_mesh_sizes_id = 0;
  	uint32_t builtin_task_grid_id = 0;

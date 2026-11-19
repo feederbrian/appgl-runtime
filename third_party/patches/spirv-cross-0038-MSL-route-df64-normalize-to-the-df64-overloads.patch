@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 14 Sep 2026 01:48:59 -0700
-Subject: [PATCH 38/89] MSL: route df64 normalize to the df64 overloads
+Subject: [PATCH 38/90] MSL: route df64 normalize to the df64 overloads
 
 With AppGL fp64 emulation on, emit_glsl_op's df64 intercept handled
 Sqrt, FAbs, Floor, Ceil, Round, RoundEven, Trunc, FSign, FMin, FMax,
@@ -17,10 +17,10 @@ Co-Authored-By: Claude Opus 5 (1M context) <noreply@anthropic.com>
  1 file changed, 5 insertions(+)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 5f94c575..f0a8ae12 100644
+index ed9e1c83..6489c009 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -15252,6 +15252,11 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -15563,6 +15563,11 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  			case GLSLstd450FMix:
  				emit_trinary_func_op(result_type, id, args[0], args[1], args[2], "appgl_df64_mix");
  				return;

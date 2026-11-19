@@ -37155,10 +37155,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         // (GL 4.6 sections 9.8, 13.8.1 and 14.9.2; the mesh stage is the
         // last vertex processing stage of its pipeline): the pass then spans
         // the framebuffer's layers and the draw binds every viewport.
-        const bool meshWritesLayer =
-            meshMSL->find("[[render_target_array_index]]") != std::string::npos;
-        const bool meshWritesViewportIndex =
-            meshMSL->find("[[viewport_array_index]]") != std::string::npos;
+        const bool meshWritesLayer = meshFunctionWritesLayer(*meshMSL);
+        const bool meshWritesViewportIndex = meshFunctionWritesViewportIndex(*meshMSL);
         // Metal leaves the size of a point undefined unless the mesh function
         // writes it.
         if (info.outputType == GL_POINTS &&

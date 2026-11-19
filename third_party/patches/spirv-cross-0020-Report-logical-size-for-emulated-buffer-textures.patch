@@ -1,0 +1,29 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 22 May 2026 20:44:48 -0700
+Subject: [PATCH 20/90] Report logical size for emulated buffer textures
+
+Co-Authored-By: Claude <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 3b2d48a5..8e0af327 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -12308,7 +12308,10 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 		}
+ 
+ 		string expr = type_to_glsl(rslt_type) + "(";
+-		expr += img_exp + ".get_width(" + lod + ")";
++		if (img_dim == DimBuffer && !msl_options.texture_buffer_native)
++			expr += img_exp + ".get_width() * " + img_exp + ".get_height()";
++		else
++			expr += img_exp + ".get_width(" + lod + ")";
+ 
+ 		// CKPT119 (AppGL): include DimRect (image2DRect / sampler2DRect) so
+ 		// imageSize / textureSize emit BOTH width and height. Upstream
+-- 
+2.54.0 (Apple Git-157)
+

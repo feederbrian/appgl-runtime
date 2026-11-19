@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 21 Sep 2026 22:06:23 -0700
-Subject: [PATCH 42/89] MSL: one tessellation-level record for both stages
+Subject: [PATCH 42/90] MSL: one tessellation-level record for both stages
 
 The full-precision tessellation-level buffer is written by the control
 kernel and read by the evaluation stage. The control stage is translated
@@ -18,10 +18,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  1 file changed, 14 insertions(+), 7 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index c301d7f8..3fd8be7e 100644
+index 82ab9998..7455a5f4 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -4180,7 +4180,12 @@ void CompilerMSL::add_tess_level_input(const std::string &base_ref, const std::s
+@@ -4204,7 +4204,12 @@ void CompilerMSL::add_tess_level_input(const std::string &base_ref, const std::s
  	bool isolines = get_entry_point().flags.get(ExecutionModeIsolines);
  	uint32_t outer_count = isolines ? 2u : (triangles ? 3u : 4u);
  	uint32_t inner_count = isolines ? 0u : (triangles ? 1u : 2u);
@@ -35,7 +35,7 @@ index c301d7f8..3fd8be7e 100644
  	uint32_t var_self = var.self;
  
  	if (builtin == BuiltInTessLevelOuter)
-@@ -4210,7 +4215,7 @@ void CompilerMSL::add_tess_level_input(const std::string &base_ref, const std::s
+@@ -4234,7 +4239,7 @@ void CompilerMSL::add_tess_level_input(const std::string &base_ref, const std::s
  				for (uint32_t i = 0; i < inner_count; ++i)
  					statement(var_name, "[", i, "] = spvTessLevelFull[",
  					          to_expression(builtin_primitive_id_id), " * ", stride, "u + ",
@@ -44,7 +44,7 @@ index c301d7f8..3fd8be7e 100644
  				return;
  			}
  			if (triangles)
-@@ -13208,11 +13213,13 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -13558,11 +13563,13 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  				BuiltIn bi = BuiltIn(get_decoration(target_var->self, DecorationBuiltIn));
  				if (bi == BuiltInTessLevelOuter || bi == BuiltInTessLevelInner)
  				{

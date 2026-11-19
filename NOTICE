@@ -18,11 +18,11 @@ SPIRV-Cross
     are in that project's LICENSE and LICENSES/ directory.
 
     MODIFIED BY APPGL. AppGL builds against a fork of SPIRV-Cross whose
-    changes have not been upstreamed. The fork's history contains an upstream
-    merge, so the artifact that reproduces its tree from the pinned upstream
-    revision is third_party/patches/spirv-cross-ALL-vs-upstream.diff; the
-    numbered spirv-cross-*.patch files beside it document the same changes by
-    topic. scripts/fetch_third_party.sh records the pinned revisions. AppGL's
+    changes have not been upstreamed. The fork's history is a linear series
+    on the pinned upstream revision, recorded one commit per file as the
+    numbered spirv-cross-*.patch files in third_party/patches/; those files,
+    and spirv-cross-ALL-vs-upstream.diff beside them, each reproduce its
+    tree. scripts/fetch_third_party.sh records the pinned revisions. AppGL's
     modifications are offered under the same terms as the files they modify.
 
 --------------------------------------------------------------------------------

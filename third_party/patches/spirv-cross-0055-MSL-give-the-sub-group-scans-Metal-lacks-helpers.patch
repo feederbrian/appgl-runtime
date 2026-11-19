@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 00:53:39 -0700
-Subject: [PATCH 55/89] MSL: give the sub-group scans Metal lacks helpers
+Subject: [PATCH 55/90] MSL: give the sub-group scans Metal lacks helpers
 
 GLSL defines inclusive and exclusive scans of min, max, and, or and
 xor on integers, floats and booleans. Metal has SIMD-group reductions
@@ -35,10 +35,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  2 files changed, 281 insertions(+)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 0d7fb3f9..a7b08440 100644
+index 6a6060f4..c933f096 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -9299,6 +9299,177 @@ static const char *const appgl_df64_quad_swap[] = {
+@@ -9361,6 +9361,177 @@ static const char *const appgl_df64_quad_swap[] = {
  	"",
  };
  
@@ -213,10 +213,10 @@ index 0d7fb3f9..a7b08440 100644
 +	"",
 +};
 +
- // Emits any needed custom function bodies.
- // Metal helper functions must be static force-inline, i.e. static inline __attribute__((always_inline))
- // otherwise they will cause problems when linked together in a single Metallib.
-@@ -10818,6 +10989,17 @@ void CompilerMSL::emit_custom_functions()
+ // Begins a helper function implementing NoContraction (precise) arithmetic.
+ // From MSL 3.2 the body is compiled with safe math and without contraction
+ // through the scoped fp pragmas, so every operation stays exactly as written
+@@ -10896,6 +11067,17 @@ void CompilerMSL::emit_custom_functions()
  #undef BINOP
  #undef BINFUNC
  
@@ -234,7 +234,7 @@ index 0d7fb3f9..a7b08440 100644
  		case SPVFuncImplQuadBroadcast:
  			statement("template<typename T>");
  			statement("inline T spvQuadBroadcast(T value, uint lane)");
-@@ -23512,6 +23694,13 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+@@ -23996,6 +24178,13 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
  	if (scope != ScopeSubgroup)
  		SPIRV_CROSS_THROW("Only subgroup scope is supported.");
  
@@ -248,7 +248,7 @@ index 0d7fb3f9..a7b08440 100644
  	switch (op)
  	{
  	// Inside a branch analyze_subgroup_branch_masks() chose, an elect, a broadcast
-@@ -23861,6 +24050,93 @@ void CompilerMSL::emit_subgroup_cluster_op_cast(uint32_t result_type, uint32_t r
+@@ -24345,6 +24534,93 @@ void CompilerMSL::emit_subgroup_cluster_op_cast(uint32_t result_type, uint32_t r
  	inherit_expression_dependencies(result_id, op0);
  }
  
@@ -343,10 +343,10 @@ index 0d7fb3f9..a7b08440 100644
  // for generating casts in the backend. To avoid generating illegal MSL when the canonical
  // function constant type (from deduplicated SpecId) is Boolean, fall back to value-cast in
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 2f464537..4330209b 100644
+index a06e9cd2..4de50f5c 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1268,6 +1268,9 @@ protected:
+@@ -1288,6 +1288,9 @@ protected:
  		SPVFuncImplMulExtended,
  		SPVFuncImplSetMeshOutputsEXT,
  		SPVFuncImplAssume,
@@ -356,7 +356,7 @@ index 2f464537..4330209b 100644
  	};
  
  	// If the underlying resource has been used for comparison then duplicate loads of that resource must be too
-@@ -1295,6 +1298,8 @@ protected:
+@@ -1315,6 +1318,8 @@ protected:
  	void emit_subgroup_cluster_op_cast(uint32_t result_type, uint32_t result_id, uint32_t cluster_size, uint32_t op0,
  	                                   const char *op, SPIRType::BaseType input_type,
  	                                   SPIRType::BaseType expected_result_type);

@@ -1062,4 +1062,18 @@ bool finalizeVertexAttributeBudget(std::string& msl,
                                    ShaderReflection& reflection,
                                    std::string* diagnostic);
 
+// Whether the mesh function `msl` the translator made writes gl_Layer or
+// gl_ViewportIndex. The translator declares both outputs for a mesh function
+// whose shader declares them, written or not: one the shader never writes
+// reaches the rasterizer as zero, where Metal would leave it undefined. The
+// shader's value is copied into the primitive only for an output the shader
+// writes, so the copy is what tells a writer from a function that only
+// declares the output.
+inline bool meshFunctionWritesLayer(const std::string& msl) {
+    return msl.find("spvP.gl_Layer = ") != std::string::npos;
+}
+inline bool meshFunctionWritesViewportIndex(const std::string& msl) {
+    return msl.find("spvP.gl_ViewportIndex = ") != std::string::npos;
+}
+
 }  // namespace appgl

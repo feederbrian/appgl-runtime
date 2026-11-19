@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 08:30:39 -0700
-Subject: [PATCH 58/89] MSL: flatten a stage variable that is an array of one
+Subject: [PATCH 58/90] MSL: flatten a stage variable that is an array of one
  structure
 
 GLSL gives the members of a structure input or output consecutive
@@ -31,10 +31,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  1 file changed, 6 insertions(+), 1 deletion(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 07a512e8..69836b2d 100644
+index 4b1713d9..867bd857 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -4823,7 +4823,12 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
+@@ -4847,7 +4847,12 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
  						const string var_name = to_name(var.self);
  						string mbr_name_qual = var_name;
  						string var_chain_qual = var_name;

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 06:26:29 -0700
-Subject: [PATCH 66/89] MSL: keep owned mesh outputs in thread memory past
+Subject: [PATCH 66/90] MSL: keep owned mesh outputs in thread memory past
  Metal's limits
 
 Metal counts a mesh function's threadgroup memory against a limit of
@@ -38,10 +38,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  2 files changed, 544 insertions(+), 11 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 86fd24d6..0786c5ee 100644
+index 23fe8a86..a8ac8362 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -2262,6 +2262,8 @@ string CompilerMSL::compile()
+@@ -2263,6 +2263,8 @@ string CompilerMSL::compile()
  		add_mesh_vertex_position();
  		// [appgl-local] See add_mesh_primitive_cull().
  		add_mesh_primitive_cull();
@@ -50,7 +50,7 @@ index 86fd24d6..0786c5ee 100644
  	}
  
  	// Metal vertex functions that define no output must disable rasterization and return void.
-@@ -8672,7 +8674,8 @@ void CompilerMSL::emit_header()
+@@ -8734,7 +8736,8 @@ void CompilerMSL::emit_header()
  		add_pragma_line("#pragma clang diagnostic ignored \"-Wsometimes-uninitialized\"", false);
  
  	// Disable warning about missing braces for array<T> template to make arrays a value type
@@ -60,7 +60,7 @@ index 86fd24d6..0786c5ee 100644
  		add_pragma_line("#pragma clang diagnostic ignored \"-Wmissing-braces\"", false);
  
  	// Floating point fast math compile declarations
-@@ -8807,6 +8810,25 @@ void CompilerMSL::emit_custom_templates()
+@@ -8869,6 +8872,25 @@ void CompilerMSL::emit_custom_templates()
  			statement("");
  			break;
  
@@ -86,7 +86,7 @@ index 86fd24d6..0786c5ee 100644
  		case SPVFuncImplStorageMatrix:
  			statement("template<typename T, int Cols, int Rows=Cols>");
  			statement("struct spvStorageMatrix");
-@@ -19981,9 +20003,11 @@ string CompilerMSL::get_type_address_space(const SPIRType &type, uint32_t id, bo
+@@ -20410,9 +20432,11 @@ string CompilerMSL::get_type_address_space(const SPIRType &type, uint32_t id, bo
  				addr_space = "device";
  		}
  
@@ -100,7 +100,7 @@ index 86fd24d6..0786c5ee 100644
  		break;
  
  	case StorageClassTaskPayloadWorkgroupEXT:
-@@ -23264,16 +23288,35 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
+@@ -23729,16 +23753,35 @@ string CompilerMSL::type_to_glsl(const SPIRType &type, uint32_t id, bool member)
  	}
  	else
  	{
@@ -139,7 +139,7 @@ index 86fd24d6..0786c5ee 100644
  			sizes += ">";
  		}
  
-@@ -23373,9 +23416,10 @@ bool CompilerMSL::variable_decl_is_remapped_storage(const SPIRVariable &variable
+@@ -23838,9 +23881,10 @@ bool CompilerMSL::variable_decl_is_remapped_storage(const SPIRVariable &variable
  		}
  
  		// [appgl-local] Not the outputs a mesh function keeps in thread memory
@@ -152,7 +152,7 @@ index 86fd24d6..0786c5ee 100644
  
  		return variable.storage == StorageClassOutput && is_tesc_shader() && is_stage_output_variable_masked(variable);
  	}
-@@ -27769,7 +27813,9 @@ void CompilerMSL::emit_mesh_entry_point()
+@@ -28288,7 +28332,9 @@ void CompilerMSL::emit_mesh_entry_point()
  // specialization constant can change) keeps its output variables in thread
  // memory: that invocation is their only reader and writer, so every load
  // returns what it would from threadgroup memory. Larger work groups keep the
@@ -163,7 +163,7 @@ index 86fd24d6..0786c5ee 100644
  // emit_mesh_outputs() declares, with zeros, the ones the shader never uses.
  bool CompilerMSL::mesh_outputs_in_thread_memory() const
  {
-@@ -27938,6 +27984,480 @@ void CompilerMSL::emit_mesh_primitive_cull(const SPIRType &type_prim)
+@@ -28457,6 +28503,480 @@ void CompilerMSL::emit_mesh_primitive_cull(const SPIRType &type_prim)
  	statement(member, " = ", member, planes, ";");
  }
  
@@ -644,7 +644,7 @@ index 86fd24d6..0786c5ee 100644
  // [appgl-local] emit_mesh_outputs() copies each member of the per-vertex and
  // per-primitive blocks from its output variable, by the member index the
  // interface records: an index into the variable's own structure. A member
-@@ -27964,12 +28484,13 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -28483,12 +29003,13 @@ void CompilerMSL::emit_mesh_outputs()
  	// never uses is declared here, so that the copy below finds every output,
  	// and set to zeros, so that the copy reads no memory nothing wrote (GLSL
  	// leaves the value of an output never written undefined).
@@ -661,10 +661,10 @@ index 86fd24d6..0786c5ee 100644
  				statement(variable_decl_function_local(var), " = {};");
  				var.deferred_declaration = false;
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 32e66cda..592ff917 100644
+index 370735f9..580d958f 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1285,6 +1285,8 @@ protected:
+@@ -1305,6 +1305,8 @@ protected:
  		SPVFuncImplSubgroupScanLogical,
  		// [appgl-local] The arithmetic group operations on emulated doubles.
  		SPVFuncImplSubgroupArithmeticDf64,
@@ -673,7 +673,7 @@ index 32e66cda..592ff917 100644
  	};
  
  	// If the underlying resource has been used for comparison then duplicate loads of that resource must be too
-@@ -1499,6 +1501,11 @@ protected:
+@@ -1522,6 +1524,11 @@ protected:
  	// [appgl-local] Primitives culled by the cull distances of mesh vertices.
  	void add_mesh_primitive_cull();
  	void emit_mesh_primitive_cull(const SPIRType &type_prim);
@@ -685,7 +685,7 @@ index 32e66cda..592ff917 100644
  	void add_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref, SPIRType &ib_type,
  	                                     SPIRVariable &var, InterfaceBlockMeta &meta);
  	void add_composite_variable_to_interface_block(StorageClass storage, const std::string &ib_var_ref,
-@@ -1671,6 +1678,11 @@ protected:
+@@ -1707,6 +1714,11 @@ protected:
  	// [appgl-local] (block type id << 32 | member index) -> the access after the
  	// variable name, for the mesh copy-out (record_mesh_output_member_access).
  	std::unordered_map<uint64_t, std::string> mesh_output_member_access;

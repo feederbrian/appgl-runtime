@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 06:26:28 -0700
-Subject: [PATCH 64/89] MSL: give a mesh vertex type without a position a
+Subject: [PATCH 64/90] MSL: give a mesh vertex type without a position a
  position member
 
 Metal's mesh vertex type must hold a member with the [[position]]
@@ -23,10 +23,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  2 files changed, 38 insertions(+)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index e30fb5a4..fbadab30 100644
+index 76f67563..9a6ac1e0 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -2258,6 +2258,8 @@ string CompilerMSL::compile()
+@@ -2259,6 +2259,8 @@ string CompilerMSL::compile()
  	{
  		mesh_out_per_vertex = add_meshlet_block(false);
  		mesh_out_per_primitive = add_meshlet_block(true);
@@ -35,7 +35,7 @@ index e30fb5a4..fbadab30 100644
  	}
  
  	// Metal vertex functions that define no output must disable rasterization and return void.
-@@ -27787,6 +27789,40 @@ bool CompilerMSL::mesh_outputs_in_thread_memory() const
+@@ -28306,6 +28308,40 @@ bool CompilerMSL::mesh_outputs_in_thread_memory() const
  	return mode.workgroup_size.x == 1 && mode.workgroup_size.y == 1 && mode.workgroup_size.z == 1;
  }
  
@@ -77,10 +77,10 @@ index e30fb5a4..fbadab30 100644
  // per-primitive blocks from its output variable, by the member index the
  // interface records: an index into the variable's own structure. A member
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index acf68149..aa15ce70 100644
+index 5c3439e5..8c9bf41f 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1494,6 +1494,8 @@ protected:
+@@ -1517,6 +1517,8 @@ protected:
  	                                      const std::string &var_name, const std::string &chain);
  	// [appgl-local] Whether a mesh function keeps its outputs in thread memory.
  	bool mesh_outputs_in_thread_memory() const;

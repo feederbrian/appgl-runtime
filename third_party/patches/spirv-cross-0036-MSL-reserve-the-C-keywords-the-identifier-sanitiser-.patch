@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 11 Sep 2026 17:20:43 -0700
+Subject: [PATCH 36/90] MSL: reserve the C++ keywords the identifier sanitiser
+ never covered
+
+The reserved set held Metal's own words and left every C++ keyword to
+the GLSL list, which never carried the C++-only ones. A GLSL front end
+cannot produce them, but a SPIR-V module loaded through glShaderBinary
+names its variables freely: piglit's arb_gl_spirv unordered-comparison
+declares a uniform called `operator`, the emitted MSL read
+`uint operator;` and the library failed to compile. Add the 51 words
+missing from both lists so replace_illegal_names renames them like any
+other reserved identifier.
+
+Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 55 +++++++++++++++++++++++++++++++++++++++++++++++++++
+ 1 file changed, 55 insertions(+)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 54599c5d..fb5de331 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -21478,6 +21478,61 @@ const std::unordered_set<std::string> &CompilerMSL::get_reserved_keyword_set()
+ 		"thread",
+ 		"threadgroup",
+ 		"signed",
++		// C++ keywords that neither the GLSL nor the Metal lists carried. GLSL
++		// never lets them through, but a SPIR-V module loaded through
++		// glShaderBinary names its variables freely (piglit arb_gl_spirv
++		// unordered-comparison declares a uniform called `operator`).
++		"alignas",
++		"alignof",
++		"and",
++		"and_eq",
++		"auto",
++		"bitand",
++		"bitor",
++		"catch",
++		"char",
++		"char16_t",
++		"char32_t",
++		"char8_t",
++		"co_await",
++		"co_return",
++		"co_yield",
++		"compl",
++		"concept",
++		"const_cast",
++		"consteval",
++		"constexpr",
++		"constinit",
++		"decltype",
++		"delete",
++		"dynamic_cast",
++		"explicit",
++		"export",
++		"friend",
++		"mutable",
++		"new",
++		"noexcept",
++		"not_eq",
++		"nullptr",
++		"operator",
++		"or",
++		"or_eq",
++		"private",
++		"protected",
++		"register",
++		"reinterpret_cast",
++		"requires",
++		"static_assert",
++		"static_cast",
++		"thread_local",
++		"throw",
++		"try",
++		"typeid",
++		"typename",
++		"virtual",
++		"wchar_t",
++		"xor",
++		"xor_eq",
+ 	};
+ 
+ 	return keywords;
+-- 
+2.54.0 (Apple Git-157)
+

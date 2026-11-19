@@ -272,7 +272,7 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
     // they hold more than one entry, so they are taken whole here even when
     // the entries agree.
     if (tdi.viewportArrayCount <= 1 &&
-        mesh.meshMSL.find("[[viewport_array_index]]") != std::string::npos) {
+        meshFunctionWritesViewportIndex(mesh.meshMSL)) {
         appgl::GLStateTracker::IndexedViewportEntry viewports[
             TranslatedDrawInfo::kMaxDrawViewports];
         std::size_t viewportCount = 0;
@@ -868,7 +868,7 @@ bool GLContext::encodeMeshTasksDraw(GLProgramObject& program,
     // the row order.
     const bool viewportArrayReadbackFlip =
         tdi.clipOrigin == GL_LOWER_LEFT && tdi.viewportArrayCount > 1 &&
-        mesh.meshMSL.find("[[viewport_array_index]]") != std::string::npos;
+        meshFunctionWritesViewportIndex(mesh.meshMSL);
     for (const auto& kv : fbo->attachments) {
         if (!isColorAttachment(kv.first)) {
             continue;

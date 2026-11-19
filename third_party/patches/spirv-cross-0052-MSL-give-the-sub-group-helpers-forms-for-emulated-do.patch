@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 4 Oct 2026 18:07:12 -0700
-Subject: [PATCH 52/89] MSL: give the sub-group helpers forms for emulated
+Subject: [PATCH 52/90] MSL: give the sub-group helpers forms for emulated
  doubles
 
 Under appgl_fp64_emulation a double is the struct appgl_df64, two
@@ -38,10 +38,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  1 file changed, 507 insertions(+)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index cce8c1a3..8f22f6c5 100644
+index 7e18cf60..28d614b1 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -8806,6 +8806,451 @@ void CompilerMSL::emit_custom_templates()
+@@ -8868,6 +8868,451 @@ void CompilerMSL::emit_custom_templates()
  	}
  }
  
@@ -490,10 +490,10 @@ index cce8c1a3..8f22f6c5 100644
 +	"",
 +};
 +
- // Emits any needed custom function bodies.
- // Metal helper functions must be static force-inline, i.e. static inline __attribute__((always_inline))
- // otherwise they will cause problems when linked together in a single Metallib.
-@@ -8869,6 +9314,36 @@ void CompilerMSL::emit_custom_functions()
+ // Begins a helper function implementing NoContraction (precise) arithmetic.
+ // From MSL 3.2 the body is compiled with safe math and without contraction
+ // through the scoped fp pragmas, so every operation stays exactly as written
+@@ -8953,6 +9398,36 @@ void CompilerMSL::emit_custom_functions()
  		spv_function_implementations.insert(SPVFuncImplSubgroupShuffle);
  	}
  
@@ -530,7 +530,7 @@ index cce8c1a3..8f22f6c5 100644
  	for (const auto &spv_func : spv_function_implementations)
  	{
  		switch (spv_func)
-@@ -9740,6 +10215,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -9818,6 +10293,9 @@ void CompilerMSL::emit_custom_functions()
  				statement("return (vec<bool, N>)simd_broadcast((vec<ushort, N>)value, lane);");
  			end_scope();
  			statement("");
@@ -540,7 +540,7 @@ index cce8c1a3..8f22f6c5 100644
  			break;
  
  		case SPVFuncImplSubgroupBroadcastFirst:
-@@ -9770,6 +10248,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -9848,6 +10326,9 @@ void CompilerMSL::emit_custom_functions()
  				statement("return (vec<bool, N>)simd_broadcast_first((vec<ushort, N>)value);");
  			end_scope();
  			statement("");
@@ -550,7 +550,7 @@ index cce8c1a3..8f22f6c5 100644
  			break;
  
  		case SPVFuncImplSubgroupBallot:
-@@ -9927,6 +10408,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -10005,6 +10486,9 @@ void CompilerMSL::emit_custom_functions()
  				statement("return simd_all(all(value == (vec<bool, N>)simd_broadcast_first((vec<ushort, N>)value)));");
  			end_scope();
  			statement("");
@@ -560,7 +560,7 @@ index cce8c1a3..8f22f6c5 100644
  			break;
  
  		case SPVFuncImplSubgroupShuffle:
-@@ -9991,6 +10475,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -10069,6 +10553,9 @@ void CompilerMSL::emit_custom_functions()
  				end_scope();
  				statement("");
  			}
@@ -570,7 +570,7 @@ index cce8c1a3..8f22f6c5 100644
  			break;
  
  		case SPVFuncImplSubgroupShuffleXor:
-@@ -10037,6 +10524,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -10115,6 +10602,9 @@ void CompilerMSL::emit_custom_functions()
  				statement("return (vec<bool, N>)simd_shuffle_xor((vec<ushort, N>)value, mask);");
  			end_scope();
  			statement("");
@@ -580,7 +580,7 @@ index cce8c1a3..8f22f6c5 100644
  			break;
  
  		case SPVFuncImplSubgroupShuffleUp:
-@@ -10081,6 +10571,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -10159,6 +10649,9 @@ void CompilerMSL::emit_custom_functions()
  				statement("return (vec<bool, N>)simd_shuffle_up((vec<ushort, N>)value, delta);");
  			end_scope();
  			statement("");
@@ -590,7 +590,7 @@ index cce8c1a3..8f22f6c5 100644
  			break;
  
  		case SPVFuncImplSubgroupShuffleDown:
-@@ -10125,6 +10618,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -10203,6 +10696,9 @@ void CompilerMSL::emit_custom_functions()
  				statement("return (vec<bool, N>)simd_shuffle_down((vec<ushort, N>)value, delta);");
  			end_scope();
  			statement("");
@@ -600,7 +600,7 @@ index cce8c1a3..8f22f6c5 100644
  			break;
  
  		case SPVFuncImplSubgroupRotate:
-@@ -10155,6 +10651,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -10233,6 +10729,9 @@ void CompilerMSL::emit_custom_functions()
  				statement("return (vec<bool, N>)simd_shuffle_rotate_down((vec<ushort, N>)value, delta);");
  			end_scope();
  			statement("");
@@ -610,7 +610,7 @@ index cce8c1a3..8f22f6c5 100644
  			break;
  
  			// C++ disallows partial specializations of function templates,
-@@ -10240,6 +10739,8 @@ void CompilerMSL::emit_custom_functions()
+@@ -10318,6 +10817,8 @@ void CompilerMSL::emit_custom_functions()
  			statement("return spvClustered" #spv "Detail<N, 0>::op(value, lid);"); \
  			end_scope(); \
  			statement(""); \
@@ -619,7 +619,7 @@ index cce8c1a3..8f22f6c5 100644
  			break
  #define BINOP(msl, op, l, r) l " " #op " " r
  #define BINFUNC(msl, op, l, r) #msl "(" l ", " r ")"
-@@ -10275,6 +10776,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -10353,6 +10854,9 @@ void CompilerMSL::emit_custom_functions()
  			statement("return (vec<bool, N>)quad_broadcast((vec<ushort, N>)value, lane);");
  			end_scope();
  			statement("");
@@ -629,7 +629,7 @@ index cce8c1a3..8f22f6c5 100644
  			break;
  
  		case SPVFuncImplQuadSwap:
-@@ -10306,6 +10810,9 @@ void CompilerMSL::emit_custom_functions()
+@@ -10384,6 +10888,9 @@ void CompilerMSL::emit_custom_functions()
  			statement("return (vec<bool, N>)quad_shuffle_xor((vec<ushort, N>)value, dir + 1);");
  			end_scope();
  			statement("");

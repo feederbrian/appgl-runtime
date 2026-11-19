@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 9 Oct 2026 21:13:28 -0700
-Subject: [PATCH 70/89] MSL: let signed integer sums, differences and products
+Subject: [PATCH 70/90] MSL: let signed integer sums, differences and products
  wrap
 
 GLSL defines a signed integer sum, difference or product that
@@ -22,10 +22,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  1 file changed, 44 insertions(+)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 148df628..5d2bd20b 100644
+index a7fa04fe..039ab658 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -13847,6 +13847,50 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -14190,6 +14190,50 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		break;
  	}
  

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 19 Sep 2026 06:13:58 -0700
-Subject: [PATCH 41/89] MSL: convert df64 to int and uint without a float32
+Subject: [PATCH 41/90] MSL: convert df64 to int and uint without a float32
  collapse
 
 OpConvertFToS and OpConvertFToU from an fp64-emulated source emitted
@@ -20,10 +20,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  1 file changed, 59 insertions(+), 2 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 89604dfe..c301d7f8 100644
+index 7482e11a..82ab9998 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -7358,6 +7358,56 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+@@ -7420,6 +7420,56 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
  		"                                      : appgl_df64_from_dd(float2(1.0f, 0.0f));",
  		"}",
  		"",
@@ -80,7 +80,7 @@ index 89604dfe..c301d7f8 100644
  		"// Ordered comparison of two float32 bit patterns: -1 / 0 / +1.",
  		"// Done on bits because float compare treats every denormal as zero on Apple",
  		"// GPUs, which made distinct denormal-magnitude df64 values compare EQUAL.",
-@@ -12142,8 +12192,15 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+@@ -12485,8 +12535,15 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
  		if (appgl_fp64_emulation_enabled_for_type(src_type))
  		{
  			auto &dst_type = get<SPIRType>(result_type);

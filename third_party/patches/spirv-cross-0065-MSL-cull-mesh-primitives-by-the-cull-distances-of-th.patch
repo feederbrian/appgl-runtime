@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 06:26:29 -0700
-Subject: [PATCH 65/89] MSL: cull mesh primitives by the cull distances of
+Subject: [PATCH 65/90] MSL: cull mesh primitives by the cull distances of
  their vertices
 
 GL discards a primitive when one of its enabled cull distances is
@@ -29,10 +29,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  2 files changed, 127 insertions(+), 1 deletion(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index fbadab30..86fd24d6 100644
+index 9a6ac1e0..23fe8a86 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -2260,6 +2260,8 @@ string CompilerMSL::compile()
+@@ -2261,6 +2261,8 @@ string CompilerMSL::compile()
  		mesh_out_per_primitive = add_meshlet_block(true);
  		// [appgl-local] See add_mesh_vertex_position().
  		add_mesh_vertex_position();
@@ -41,7 +41,7 @@ index fbadab30..86fd24d6 100644
  	}
  
  	// Metal vertex functions that define no output must disable rasterization and return void.
-@@ -27823,6 +27825,119 @@ void CompilerMSL::add_mesh_vertex_position()
+@@ -28342,6 +28344,119 @@ void CompilerMSL::add_mesh_vertex_position()
  	active_output_builtins.set(BuiltInPosition);
  }
  
@@ -161,7 +161,7 @@ index fbadab30..86fd24d6 100644
  // [appgl-local] emit_mesh_outputs() copies each member of the per-vertex and
  // per-primitive blocks from its output variable, by the member index the
  // interface records: an index into the variable's own structure. A member
-@@ -27941,7 +28056,10 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -28469,7 +28584,10 @@ void CompilerMSL::emit_mesh_outputs()
  					// Declare the Clip/CullDistance as [[user(clip/cullN)]].
  					const uint32_t orig_index = get_member_decoration(type_vert.self, index, DecorationIndex);
  					access += "[" + to_string(orig_index) + "]";
@@ -173,7 +173,7 @@ index fbadab30..86fd24d6 100644
  				}
  			}
  
-@@ -28012,6 +28130,9 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -28550,6 +28668,9 @@ void CompilerMSL::emit_mesh_outputs()
  						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceOrigID);
  				uint32_t orig_id =
  						get_extended_member_decoration(type_prim.self, index, SPIRVCrossDecorationInterfaceMemberIndex);
@@ -183,9 +183,9 @@ index fbadab30..86fd24d6 100644
  				// [appgl-local] See record_mesh_output_member_access().
  				auto mesh_access = mesh_output_member_access.find((uint64_t(type_prim.self) << 32) | index);
  				if (mesh_access != mesh_output_member_access.end())
-@@ -28045,6 +28166,8 @@ void CompilerMSL::emit_mesh_outputs()
- 				}
- 				statement("spvP.", to_member_name(type_prim, index), " = ", to_name(orig_var), "[spvPI]", access, ";");
+@@ -28596,6 +28717,8 @@ void CompilerMSL::emit_mesh_outputs()
+ 					             interface_word_swizzle(elem_type, part), ")");
+ 				statement("spvP.", to_member_name(type_prim, index), " = ", value, ";");
  			}
 +			// [appgl-local] See add_mesh_primitive_cull().
 +			emit_mesh_primitive_cull(type_prim);
@@ -193,10 +193,10 @@ index fbadab30..86fd24d6 100644
  		}
  
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index aa15ce70..32e66cda 100644
+index 8c9bf41f..370735f9 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1496,6 +1496,9 @@ protected:
+@@ -1519,6 +1519,9 @@ protected:
  	bool mesh_outputs_in_thread_memory() const;
  	// [appgl-local] A position member for a mesh vertex type without one.
  	void add_mesh_vertex_position();

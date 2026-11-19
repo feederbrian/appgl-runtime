@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 29 Sep 2026 22:53:31 -0700
-Subject: [PATCH 47/89] MSL: carry 64-bit integer varyings as 32-bit uint words
+Subject: [PATCH 47/90] MSL: carry 64-bit integer varyings as 32-bit uint words
 
 Metal refuses long and ulong in stage IO, so a 64-bit integer varying
 between a vertex-style stage output and the fragment stage input made
@@ -20,15 +20,15 @@ Capture-to-buffer outputs and buffer-fed tessellation inputs, where a
 Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
 ---
  spirv_glsl.hpp |   2 +-
- spirv_msl.cpp  | 180 ++++++++++++++++++++++++++++++++++++++++++++++---
- spirv_msl.hpp  |  16 +++++
- 3 files changed, 189 insertions(+), 9 deletions(-)
+ spirv_msl.cpp  | 198 ++++++++++++++++++++++++++++++++++++++++++++-----
+ spirv_msl.hpp  |  16 ++++
+ 3 files changed, 198 insertions(+), 18 deletions(-)
 
 diff --git a/spirv_glsl.hpp b/spirv_glsl.hpp
-index 41b631b1..03be4853 100644
+index e2025256..9a62ad08 100644
 --- a/spirv_glsl.hpp
 +++ b/spirv_glsl.hpp
-@@ -903,7 +903,7 @@ protected:
+@@ -904,7 +904,7 @@ protected:
  	uint32_t type_to_packed_alignment(const SPIRType &type, const Bitset &flags, BufferPackingStandard packing);
  	uint32_t type_to_packed_array_stride(const SPIRType &type, const Bitset &flags, BufferPackingStandard packing);
  	uint32_t type_to_packed_size(const SPIRType &type, const Bitset &flags, BufferPackingStandard packing);
@@ -38,10 +38,10 @@ index 41b631b1..03be4853 100644
  	std::string bitcast_glsl(const SPIRType &result_type, uint32_t arg);
  	virtual std::string bitcast_glsl_op(const SPIRType &result_type, const SPIRType &argument_type);
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index ab7ac18a..f5e1db4a 100644
+index 43ceb9f6..12c05367 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -3160,6 +3160,106 @@ bool CompilerMSL::add_component_variable_to_interface_block(StorageClass storage
+@@ -3165,6 +3165,106 @@ bool CompilerMSL::add_component_variable_to_interface_block(StorageClass storage
  		return false;
  }
  
@@ -148,7 +148,7 @@ index ab7ac18a..f5e1db4a 100644
  void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, const string &ib_var_ref,
                                                          SPIRType &ib_type, SPIRVariable &var, InterfaceBlockMeta &meta)
  {
-@@ -3191,6 +3291,11 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
+@@ -3196,6 +3296,11 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
  	if (add_component_variable_to_interface_block(storage, ib_var_ref, var, type, meta))
  		return;
  
@@ -160,7 +160,7 @@ index ab7ac18a..f5e1db4a 100644
  	bool pad_fragment_output = has_decoration(var.self, DecorationLocation) &&
  	                           msl_options.pad_fragment_output_components &&
  	                           get_entry_point().model == ExecutionModelFragment && storage == StorageClassOutput;
-@@ -3229,7 +3334,24 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
+@@ -3234,7 +3339,24 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
  			qual_var_name += ".interpolate_at_center()";
  	}
  
@@ -186,7 +186,7 @@ index ab7ac18a..f5e1db4a 100644
  	{
  		entry_func.add_local_variable(var.self);
  		vars_needing_early_declaration.push_back(var.self);
-@@ -3254,7 +3376,7 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
+@@ -3259,7 +3381,7 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
  
  	if (var.storage == StorageClassOutput && var.initializer != ID(0))
  	{
@@ -195,7 +195,7 @@ index ab7ac18a..f5e1db4a 100644
  		{
  			entry_func.fixup_hooks_in.push_back(
  			    [=, &var]() { statement(to_name(var.self), " = ", to_expression(var.initializer), ";"); });
-@@ -3352,6 +3474,9 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
+@@ -3359,6 +3481,9 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
  			set_member_decoration(ib_type.self, ib_mbr_idx, DecorationSample);
  	}
  
@@ -205,7 +205,16 @@ index ab7ac18a..f5e1db4a 100644
  	set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
  }
  
-@@ -3410,6 +3535,11 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+@@ -3404,7 +3529,7 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+ 			elem_cnt *= n;
+ 		}
+ 	}
+-	bool words = is_64bit_integer_interface(var_type);
++	bool words = !msl_options.appgl_int64_stage_transport && is_64bit_integer_interface(var_type);
+ 	if (words)
+ 		elem_cnt = (var_type.vecsize + 1) / 2;
+ 
+@@ -3420,6 +3545,11 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
  		usable_type = &get<SPIRType>(usable_type->parent_type);
  	while (is_array(*usable_type) || is_matrix(*usable_type))
  		usable_type = &get<SPIRType>(usable_type->parent_type);
@@ -217,16 +226,16 @@ index ab7ac18a..f5e1db4a 100644
  	// Maps a flattened interface-member index back onto the nested local composite.
  	// Flattening order is the GLSL declaration walk: outermost array index varies
  	// slowest, matrix column fastest — so decompose column first, then array
-@@ -3515,7 +3645,7 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+@@ -3528,7 +3658,7 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
  		// There is no qualified alias since we need to flatten the internal array on return.
  		if (get_decoration_bitset(var.self).get(DecorationLocation))
  		{
 -			uint32_t locn = get_decoration(var.self, DecorationLocation) + i;
 +			uint32_t locn = get_decoration(var.self, DecorationLocation) + i * int64_elem_span;
  			uint32_t comp = get_decoration(var.self, DecorationComponent);
- 			if (storage == StorageClassInput)
+ 			if (storage == StorageClassInput && !words)
  			{
-@@ -3570,6 +3700,8 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+@@ -3589,6 +3719,8 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
  		}
  
  		set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
@@ -235,7 +244,7 @@ index ab7ac18a..f5e1db4a 100644
  
  		// Only flatten/unflatten IO composites for non-tessellation cases where arrays are not stripped.
  		if (!meta.strip_array)
-@@ -3589,6 +3721,11 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+@@ -3608,6 +3740,11 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
  								lerp_call = ".interpolate_at_center()";
  							statement(to_name(var.self), flat_index_expr(i), " = ", ib_var_ref, ".", mbr_name, lerp_call, ";");
  						}
@@ -244,19 +253,28 @@ index ab7ac18a..f5e1db4a 100644
 +							statement(int64_transport_load(ib_var_ref, mbr_name, int64_src_base, int64_src_vec,
 +							                               join(to_name(var.self), flat_index_expr(i))));
 +						}
- 						else
+ 						else if (words)
  						{
- 							statement(to_name(var.self), flat_index_expr(i), " = ", ib_var_ref, ".", mbr_name, ";");
-@@ -3610,6 +3747,8 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+ 							auto part = var_type;
+@@ -3633,12 +3770,14 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+ 							    remap_swizzle(padded_type, usable_type->vecsize, var_ref),
+ 							    ";");
+ 						}
+-						else if (words)
+-							statement(ib_var_ref, ".", mbr_name, " = as_type<", type_to_glsl(mbr_type), ">(", to_name(var.self),
+-							          interface_word_swizzle(var_type, i), ");");
  						else if (flatten_from_ib_var)
  							statement(ib_var_ref, ".", mbr_name, " = ", ib_var_ref, ".", flatten_from_ib_mbr_name, "[", i,
  							          "];");
 +						else if (int64_transport)
 +							statement(int64_transport_store(ib_var_ref, mbr_name, int64_src_base, int64_src_vec, var_ref));
++						else if (words)
++							statement(ib_var_ref, ".", mbr_name, " = as_type<", type_to_glsl(mbr_type), ">(", to_name(var.self),
++							          interface_word_swizzle(var_type, i), ");");
  						else
  							statement(ib_var_ref, ".", mbr_name, " = ", var_ref, ";");
  					});
-@@ -3702,6 +3841,11 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3736,6 +3875,11 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  		usable_type = &get<SPIRType>(usable_type->parent_type);
  	while (is_array(*usable_type) || is_matrix(*usable_type))
  		usable_type = &get<SPIRType>(usable_type->parent_type);
@@ -268,16 +286,16 @@ index ab7ac18a..f5e1db4a 100644
  	auto member_flat_index_expr = [&](uint32_t idx) -> string {
  		if (mbr_is_array_of_matrix)
  			return join("[", idx / mbr_array_matrix_columns, "][", idx % mbr_array_matrix_columns, "]");
-@@ -3811,7 +3955,7 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
- 		// we've recursively tunnelled into structs, arrays, and matrices, and are
- 		// down to a single location for each member now.
- 		if (ir_location != UINT32_MAX && (location == UINT32_MAX || has_member_loc_decor))
+@@ -3833,7 +3977,7 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+ 		}
+ 
+ 		if (location == UINT32_MAX && ir_location != UINT32_MAX)
 -			location = ir_location + i;
 +			location = ir_location + i * int64_elem_span;
  
- 		if (storage == StorageClassInput && (has_member_loc_decor || has_var_loc_decor))
+ 		if (storage == StorageClassInput && !is_builtin && location != UINT32_MAX)
  		{
-@@ -3840,7 +3984,7 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3859,7 +4003,7 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  		{
  			set_member_decoration(ib_type.self, ib_mbr_idx, DecorationLocation, location);
  			mark_location_as_used_by_shader(location, *usable_type, storage);
@@ -286,7 +304,7 @@ index ab7ac18a..f5e1db4a 100644
  		}
  		else if (is_builtin && (builtin == BuiltInClipDistance || builtin == BuiltInCullDistance))
  		{
-@@ -3867,6 +4011,8 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3892,6 +4036,8 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  
  		set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
  		set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceMemberIndex, var_mbr_idx);
@@ -295,7 +313,7 @@ index ab7ac18a..f5e1db4a 100644
  
  		// Unflatten or flatten from [[stage_in]] or [[stage_out]] as appropriate.
  		if (!meta.strip_array && meta.allow_local_declaration)
-@@ -3889,7 +4035,10 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3914,7 +4060,10 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  					}
  					if (orig_vecsize != UINT32_MAX)
  						swizzle = vector_swizzle(orig_vecsize, 0);
@@ -307,7 +325,7 @@ index ab7ac18a..f5e1db4a 100644
  				});
  				break;
  
-@@ -3897,6 +4046,8 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -3922,6 +4071,8 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  				entry_func.fixup_hooks_out.push_back([=]() {
  					if (flatten_from_ib_var)
  						statement(ib_var_ref, ".", mbr_name, " = ", ib_var_ref, ".", flatten_from_ib_mbr_name, "[", i, "];");
@@ -316,7 +334,7 @@ index ab7ac18a..f5e1db4a 100644
  					else
  						statement(ib_var_ref, ".", mbr_name, " = ", var_chain, ";");
  				});
-@@ -3935,6 +4086,10 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
+@@ -3962,6 +4113,10 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
  	uint32_t ib_mbr_idx = uint32_t(ib_type.member_types.size());
  	mbr_type_id = ensure_correct_builtin_type(mbr_type_id, builtin);
  	var_type.member_types[mbr_idx] = mbr_type_id;
@@ -327,7 +345,7 @@ index ab7ac18a..f5e1db4a 100644
  	if (storage == StorageClassInput && pull_model_inputs.count(var.self))
  		ib_type.member_types.push_back(build_msl_interpolant_type(mbr_type_id, is_noperspective));
  	else
-@@ -4027,14 +4182,20 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
+@@ -4049,14 +4204,20 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
  				// Insert swizzle for widened interface block vector from interface matching
  				if (orig_vecsize != UINT32_MAX)
  					swizzle = vector_swizzle(orig_vecsize, 0);
@@ -350,7 +368,7 @@ index ab7ac18a..f5e1db4a 100644
  			});
  			break;
  
-@@ -4107,6 +4268,9 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
+@@ -4131,6 +4292,9 @@ void CompilerMSL::add_plain_member_variable_to_interface_block(StorageClass stor
  			set_member_decoration(ib_type.self, ib_mbr_idx, DecorationSample);
  	}
  
@@ -360,11 +378,49 @@ index ab7ac18a..f5e1db4a 100644
  	set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceOrigID, var.self);
  	set_extended_member_decoration(ib_type.self, ib_mbr_idx, SPIRVCrossDecorationInterfaceMemberIndex, var_mbr_idx);
  }
+@@ -4646,7 +4810,7 @@ void CompilerMSL::add_variable_to_interface_block(StorageClass storage, const st
+ 		{
+ 			// stripped inputs are read in place, so 64-bit words could not be put back together there.
+ 			bool is_composite_type = is_matrix(var_type) || is_array(var_type) ||
+-			                         (is_64bit_integer_interface(var_type) && !(meta.strip_array && storage == StorageClassInput));
++			                         (!msl_options.appgl_int64_stage_transport && is_64bit_integer_interface(var_type) && !(meta.strip_array && storage == StorageClassInput));
+ 			bool storage_is_stage_io = variable_storage_requires_stage_io(storage);
+ 			bool attribute_load_store = storage == StorageClassInput && get_execution_model() != ExecutionModelFragment;
+ 
+@@ -26183,12 +26347,12 @@ void CompilerMSL::emit_mesh_outputs()
+ 
+ 			auto &elem_type = get_variable_element_type(orig);
+ 			uint32_t part = get_member_decoration(type_vert.self, index, DecorationIndex);
+-			if (!is_64bit_integer_interface(elem_type) && builtin != BuiltInClipDistance &&
++			if (!(!msl_options.appgl_int64_stage_transport && is_64bit_integer_interface(elem_type)) && builtin != BuiltInClipDistance &&
+ 			    builtin != BuiltInCullDistance && has_member_decoration(type_vert.self, index, DecorationIndex))
+ 				access += join("[", part, "]");
+ 
+ 			string value = join(to_name(orig_var), "[spvVI]", access);
+-			if (is_64bit_integer_interface(elem_type))
++			if (!msl_options.appgl_int64_stage_transport && is_64bit_integer_interface(elem_type))
+ 				value = join("as_type<", type_to_glsl(get<SPIRType>(type_vert.member_types[index])), ">(", value,
+ 				             interface_word_swizzle(elem_type, part), ")");
+ 			statement("spvV.", to_member_name(type_vert, index), " = ", value, ";");
+@@ -26276,11 +26440,11 @@ void CompilerMSL::emit_mesh_outputs()
+ 				}
+ 				auto &elem_type = get_variable_element_type(orig);
+ 				uint32_t part = get_member_decoration(type_prim.self, index, DecorationIndex);
+-				if (!is_64bit_integer_interface(elem_type) && has_member_decoration(type_prim.self, index, DecorationIndex))
++				if (!(!msl_options.appgl_int64_stage_transport && is_64bit_integer_interface(elem_type)) && has_member_decoration(type_prim.self, index, DecorationIndex))
+ 					access += join("[", part, "]");
+ 
+ 				string value = join(to_name(orig_var), "[spvPI]", access);
+-				if (is_64bit_integer_interface(elem_type))
++				if (!msl_options.appgl_int64_stage_transport && is_64bit_integer_interface(elem_type))
+ 					value = join("as_type<", type_to_glsl(get<SPIRType>(type_prim.member_types[index])), ">(", value,
+ 					             interface_word_swizzle(elem_type, part), ")");
+ 				statement("spvP.", to_member_name(type_prim, index), " = ", value, ";");
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index c5ed5153..2c165775 100644
+index 89fcf94c..8afdbe4d 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -480,6 +480,14 @@ public:
+@@ -483,6 +483,14 @@ public:
  		// Runtime extension advertising remains owned by AppGL's FP64 module.
  		bool appgl_fp64_emulation = false;
  
@@ -379,7 +435,7 @@ index c5ed5153..2c165775 100644
  		// AppGL fork addition (phase-3B-metal-tess-TF): when set, a
  		// tessellation evaluation shader is translated as a compute
  		// kernel rather than a `[[patch(...)]] vertex` function.
-@@ -1496,6 +1504,14 @@ protected:
+@@ -1520,6 +1528,14 @@ protected:
  	void fix_up_shader_inputs_outputs();
  
  	bool entry_point_is_vertex() const;

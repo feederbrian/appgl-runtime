@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sun, 4 Oct 2026 18:07:12 -0700
-Subject: [PATCH 53/89] MSL: index emulated double vectors and matrices in
+Subject: [PATCH 53/90] MSL: index emulated double vectors and matrices in
  device memory
 
 The vector and matrix structs of the double emulation declare
@@ -24,10 +24,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  1 file changed, 28 insertions(+)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 8f22f6c5..8268f49a 100644
+index 28d614b1..ce743f1b 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -7136,6 +7136,12 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+@@ -7198,6 +7198,12 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
  		"    thread appgl_df64& operator[](size_t idx) thread { return idx == 0 ? x : y; }",
  		"    appgl_df64 operator[](size_t idx) const thread { return idx == 0 ? x : y; }",
  		"    appgl_df64 operator[](size_t idx) const constant { return idx == 0 ? x : y; }",
@@ -40,7 +40,7 @@ index 8f22f6c5..8268f49a 100644
  		"};",
  		"",
  		"struct appgl_df64x3 {",
-@@ -7154,6 +7160,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+@@ -7216,6 +7222,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
  		"    thread appgl_df64& operator[](size_t idx) thread { return idx == 0 ? x : (idx == 1 ? y : z); }",
  		"    appgl_df64 operator[](size_t idx) const thread { return idx == 0 ? x : (idx == 1 ? y : z); }",
  		"    appgl_df64 operator[](size_t idx) const constant { return idx == 0 ? x : (idx == 1 ? y : z); }",
@@ -49,7 +49,7 @@ index 8f22f6c5..8268f49a 100644
  		"};",
  		"",
  		"// 24-byte three-component view used for .xyz swizzle punning inside",
-@@ -7191,6 +7199,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+@@ -7253,6 +7261,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
  		"    thread appgl_df64& operator[](size_t idx) thread { return idx == 0 ? x : (idx == 1 ? y : (idx == 2 ? z : w)); }",
  		"    appgl_df64 operator[](size_t idx) const thread { return idx == 0 ? x : (idx == 1 ? y : (idx == 2 ? z : w)); }",
  		"    appgl_df64 operator[](size_t idx) const constant { return idx == 0 ? x : (idx == 1 ? y : (idx == 2 ? z : w)); }",
@@ -58,7 +58,7 @@ index 8f22f6c5..8268f49a 100644
  		"};",
  		"",
  		"struct appgl_df64mat2x2 {",
-@@ -7201,6 +7211,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+@@ -7263,6 +7273,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
  			"    thread appgl_df64x2& operator[](size_t idx) thread { return idx == 0 ? c0 : c1; }",
  			"    appgl_df64x2 operator[](size_t idx) const thread { return idx == 0 ? c0 : c1; }",
  			"    appgl_df64x2 operator[](size_t idx) const constant { return idx == 0 ? c0 : c1; }",
@@ -67,7 +67,7 @@ index 8f22f6c5..8268f49a 100644
  			"};",
  		"",
  		"struct appgl_df64mat3x3 {",
-@@ -7212,6 +7224,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+@@ -7274,6 +7286,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
  			"    thread appgl_df64x3& operator[](size_t idx) thread { return idx == 0 ? c0 : (idx == 1 ? c1 : c2); }",
  			"    appgl_df64x3 operator[](size_t idx) const thread { return idx == 0 ? c0 : (idx == 1 ? c1 : c2); }",
  			"    appgl_df64x3 operator[](size_t idx) const constant { return idx == 0 ? c0 : (idx == 1 ? c1 : c2); }",
@@ -76,7 +76,7 @@ index 8f22f6c5..8268f49a 100644
  			"};",
  		"",
  		"struct appgl_df64mat4x4 {",
-@@ -7224,6 +7238,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+@@ -7286,6 +7300,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
  			"    thread appgl_df64x4& operator[](size_t idx) thread { return idx == 0 ? c0 : (idx == 1 ? c1 : (idx == 2 ? c2 : c3)); }",
  			"    appgl_df64x4 operator[](size_t idx) const thread { return idx == 0 ? c0 : (idx == 1 ? c1 : (idx == 2 ? c2 : c3)); }",
  			"    appgl_df64x4 operator[](size_t idx) const constant { return idx == 0 ? c0 : (idx == 1 ? c1 : (idx == 2 ? c2 : c3)); }",
@@ -85,7 +85,7 @@ index 8f22f6c5..8268f49a 100644
  			"};",
  		"",
  		"struct appgl_df64mat2x3 {",
-@@ -7234,6 +7250,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+@@ -7296,6 +7312,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
  			"    thread appgl_df64x3& operator[](size_t idx) thread { return idx == 0 ? c0 : c1; }",
  			"    appgl_df64x3 operator[](size_t idx) const thread { return idx == 0 ? c0 : c1; }",
  			"    appgl_df64x3 operator[](size_t idx) const constant { return idx == 0 ? c0 : c1; }",
@@ -94,7 +94,7 @@ index 8f22f6c5..8268f49a 100644
  			"};",
  		"",
  		"struct appgl_df64mat2x4 {",
-@@ -7244,6 +7262,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+@@ -7306,6 +7324,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
  			"    thread appgl_df64x4& operator[](size_t idx) thread { return idx == 0 ? c0 : c1; }",
  			"    appgl_df64x4 operator[](size_t idx) const thread { return idx == 0 ? c0 : c1; }",
  			"    appgl_df64x4 operator[](size_t idx) const constant { return idx == 0 ? c0 : c1; }",
@@ -103,7 +103,7 @@ index 8f22f6c5..8268f49a 100644
  			"};",
  		"",
  		"struct appgl_df64mat3x2 {",
-@@ -7255,6 +7275,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+@@ -7317,6 +7337,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
  			"    thread appgl_df64x2& operator[](size_t idx) thread { return idx == 0 ? c0 : (idx == 1 ? c1 : c2); }",
  			"    appgl_df64x2 operator[](size_t idx) const thread { return idx == 0 ? c0 : (idx == 1 ? c1 : c2); }",
  			"    appgl_df64x2 operator[](size_t idx) const constant { return idx == 0 ? c0 : (idx == 1 ? c1 : c2); }",
@@ -112,7 +112,7 @@ index 8f22f6c5..8268f49a 100644
  			"};",
  		"",
  		"struct appgl_df64mat3x4 {",
-@@ -7266,6 +7288,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+@@ -7328,6 +7350,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
  			"    thread appgl_df64x4& operator[](size_t idx) thread { return idx == 0 ? c0 : (idx == 1 ? c1 : c2); }",
  			"    appgl_df64x4 operator[](size_t idx) const thread { return idx == 0 ? c0 : (idx == 1 ? c1 : c2); }",
  			"    appgl_df64x4 operator[](size_t idx) const constant { return idx == 0 ? c0 : (idx == 1 ? c1 : c2); }",
@@ -121,7 +121,7 @@ index 8f22f6c5..8268f49a 100644
  			"};",
  		"",
  		"struct appgl_df64mat4x2 {",
-@@ -7278,6 +7302,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+@@ -7340,6 +7364,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
  			"    thread appgl_df64x2& operator[](size_t idx) thread { return idx == 0 ? c0 : (idx == 1 ? c1 : (idx == 2 ? c2 : c3)); }",
  			"    appgl_df64x2 operator[](size_t idx) const thread { return idx == 0 ? c0 : (idx == 1 ? c1 : (idx == 2 ? c2 : c3)); }",
  			"    appgl_df64x2 operator[](size_t idx) const constant { return idx == 0 ? c0 : (idx == 1 ? c1 : (idx == 2 ? c2 : c3)); }",
@@ -130,7 +130,7 @@ index 8f22f6c5..8268f49a 100644
  			"};",
  		"",
  		"struct appgl_df64mat4x3 {",
-@@ -7290,6 +7316,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
+@@ -7352,6 +7378,8 @@ void CompilerMSL::emit_appgl_fp64_emulation_helpers()
  			"    thread appgl_df64x3& operator[](size_t idx) thread { return idx == 0 ? c0 : (idx == 1 ? c1 : (idx == 2 ? c2 : c3)); }",
  			"    appgl_df64x3 operator[](size_t idx) const thread { return idx == 0 ? c0 : (idx == 1 ? c1 : (idx == 2 ? c2 : c3)); }",
  			"    appgl_df64x3 operator[](size_t idx) const constant { return idx == 0 ? c0 : (idx == 1 ? c1 : (idx == 2 ? c2 : c3)); }",

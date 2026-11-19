@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 22 Sep 2026 14:23:17 -0700
-Subject: [PATCH 43/89] MSL: declare an array of arrays of textures as one
+Subject: [PATCH 43/90] MSL: declare an array of arrays of textures as one
  flattened array
 
 Metal has no arrays of arrays of textures or samplers, and the MSL
@@ -24,10 +24,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  4 files changed, 46 insertions(+), 11 deletions(-)
 
 diff --git a/spirv_glsl.cpp b/spirv_glsl.cpp
-index f3d5b157..08a096d8 100644
+index 62431d69..389c9ceb 100644
 --- a/spirv_glsl.cpp
 +++ b/spirv_glsl.cpp
-@@ -11012,7 +11012,7 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
+@@ -11112,7 +11112,7 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
  			// Pointer chains
  			// If we are flattening multidimensional arrays, only create opening bracket on first
  			// array index.
@@ -36,7 +36,7 @@ index f3d5b157..08a096d8 100644
  			{
  				dimension_flatten = type->array.size() >= 1;
  				pending_array_enclose = dimension_flatten;
-@@ -11020,7 +11020,7 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
+@@ -11120,7 +11120,7 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
  					expr += "[";
  			}
  
@@ -45,7 +45,7 @@ index f3d5b157..08a096d8 100644
  			{
  				// If we are flattening multidimensional arrays, do manual stride computation.
  				if (is_literal)
-@@ -11099,7 +11099,7 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
+@@ -11199,7 +11199,7 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
  		{
  			// If we are flattening multidimensional arrays, only create opening bracket on first
  			// array index.
@@ -54,7 +54,7 @@ index f3d5b157..08a096d8 100644
  			{
  				dimension_flatten = type->array.size() > 1;
  				pending_array_enclose = dimension_flatten;
-@@ -11171,7 +11171,7 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
+@@ -11271,7 +11271,7 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
  				else
  					expr = join("gl_MeshVerticesEXT[", to_expression(index, register_expression_read), "].", expr);
  			}
@@ -63,7 +63,7 @@ index f3d5b157..08a096d8 100644
  			{
  				// If we are flattening multidimensional arrays, do manual stride computation.
  				auto &parent_type = get<SPIRType>(type->parent_type);
-@@ -17297,6 +17297,11 @@ string CompilerGLSL::to_array_size(const SPIRType &type, uint32_t index)
+@@ -17438,6 +17438,11 @@ string CompilerGLSL::to_array_size(const SPIRType &type, uint32_t index)
  		return "";
  }
  
@@ -75,7 +75,7 @@ index f3d5b157..08a096d8 100644
  string CompilerGLSL::type_to_array_glsl(const SPIRType &type, uint32_t)
  {
  	if (type.pointer && type.storage == StorageClassPhysicalStorageBuffer && type.basetype != SPIRType::Struct)
-@@ -17308,7 +17313,7 @@ string CompilerGLSL::type_to_array_glsl(const SPIRType &type, uint32_t)
+@@ -17449,7 +17454,7 @@ string CompilerGLSL::type_to_array_glsl(const SPIRType &type, uint32_t)
  	if (type.array.empty())
  		return "";
  
@@ -85,7 +85,7 @@ index f3d5b157..08a096d8 100644
  		string res;
  		res += "[";
 diff --git a/spirv_glsl.hpp b/spirv_glsl.hpp
-index 6cb364c0..0a312e5c 100644
+index dfde6a8b..a51c3517 100644
 --- a/spirv_glsl.hpp
 +++ b/spirv_glsl.hpp
 @@ -595,6 +595,9 @@ protected:
@@ -99,7 +99,7 @@ index 6cb364c0..0a312e5c 100644
  	uint32_t to_array_size_literal(const SPIRType &type, uint32_t index) const;
  	uint32_t to_array_size_literal(const SPIRType &type) const;
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 3fd8be7e..6069dc39 100644
+index 7455a5f4..d32173c7 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
 @@ -417,9 +417,29 @@ bool CompilerMSL::is_var_runtime_size_array(const SPIRVariable &var) const
@@ -132,7 +132,7 @@ index 3fd8be7e..6069dc39 100644
  
  	if (id == 0)
  		return array_size;
-@@ -21859,12 +21879,15 @@ std::string CompilerMSL::sampler_type(const SPIRType &type, uint32_t id, bool me
+@@ -22343,12 +22363,15 @@ std::string CompilerMSL::sampler_type(const SPIRType &type, uint32_t id, bool me
  		if (!msl_options.supports_msl_version(2))
  			SPIRV_CROSS_THROW("MSL 2.0 or greater is required for arrays of samplers.");
  
@@ -151,7 +151,7 @@ index 3fd8be7e..6069dc39 100644
  		uint32_t array_size = get_resource_array_size(type, id);
  
  		if (array_size == 0)
-@@ -21914,12 +21937,15 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -22398,12 +22421,15 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  				SPIRV_CROSS_THROW("MSL 2.0 or greater is required for arrays of textures.");
  		}
  
@@ -171,10 +171,10 @@ index 3fd8be7e..6069dc39 100644
  
  		if (array_size == 0)
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 69fc036c..7556c3c1 100644
+index dd1ba3ac..84f5050e 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1298,6 +1298,7 @@ protected:
+@@ -1318,6 +1318,7 @@ protected:
  
  	// Allow Metal to use the array<T> template to make arrays a value type
  	std::string type_to_array_glsl(const SPIRType &type, uint32_t variable_id) override;

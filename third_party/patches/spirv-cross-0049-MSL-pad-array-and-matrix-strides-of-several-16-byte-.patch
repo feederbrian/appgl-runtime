@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 1 Oct 2026 06:45:54 -0700
-Subject: [PATCH 49/89] MSL: pad array and matrix strides of several 16-byte
+Subject: [PATCH 49/90] MSL: pad array and matrix strides of several 16-byte
  slots
 
 A block member whose explicit ArrayStride or MatrixStride exceeds what
@@ -24,10 +24,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  2 files changed, 51 insertions(+), 10 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 2ac842c4..0f30d436 100644
+index 067242ad..da225400 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -6463,15 +6463,23 @@ void CompilerMSL::ensure_member_packing_rules_msl(SPIRType &ib_type, uint32_t in
+@@ -6525,15 +6525,23 @@ void CompilerMSL::ensure_member_packing_rules_msl(SPIRType &ib_type, uint32_t in
  		uint32_t mbr_width_in_bytes = is_buff_ptr ? 8 : (mbr_type.width / 8);
  		uint32_t elems_per_stride = array_stride / mbr_width_in_bytes;
  
@@ -54,7 +54,7 @@ index 2ac842c4..0f30d436 100644
  			else
  				SPIRV_CROSS_THROW("Unexpected type in std140 wide array resolve.");
  		}
-@@ -6505,16 +6513,24 @@ void CompilerMSL::ensure_member_packing_rules_msl(SPIRType &ib_type, uint32_t in
+@@ -6567,16 +6575,24 @@ void CompilerMSL::ensure_member_packing_rules_msl(SPIRType &ib_type, uint32_t in
  
  		uint32_t elems_per_stride = matrix_stride / (mbr_type.width / 8);
  
@@ -83,7 +83,7 @@ index 2ac842c4..0f30d436 100644
  		}
  
  		bool row_major = has_member_decoration(ib_type.self, index, DecorationRowMajor);
-@@ -11027,6 +11043,15 @@ void CompilerMSL::emit_custom_functions()
+@@ -11105,6 +11121,15 @@ void CompilerMSL::emit_custom_functions()
  			statement("");
  			break;
  
@@ -99,7 +99,7 @@ index 2ac842c4..0f30d436 100644
  		case SPVFuncImplPaddedArrayElement:
  			// .data is used in access chain.
  			statement("template <typename T, int stride>");
-@@ -17968,7 +17993,14 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
+@@ -18375,7 +18400,14 @@ string CompilerMSL::to_struct_member(const SPIRType &type, uint32_t member_type_
  		orig_type.columns = 1;
  		decl_type = type_to_glsl(orig_type, orig_id, true);
  
@@ -115,7 +115,7 @@ index 2ac842c4..0f30d436 100644
  			decl_type = join("spvPaddedStd140Matrix<", decl_type, ", ", declared_type->columns, ">");
  		else
  			decl_type = join("spvPaddedStd140<", decl_type, ">");
-@@ -23729,8 +23761,13 @@ uint32_t CompilerMSL::get_declared_type_matrix_stride_msl(TypeID type_id, const
+@@ -24213,8 +24245,13 @@ uint32_t CompilerMSL::get_declared_type_matrix_stride_msl(TypeID type_id, const
  	// Otherwise, MatrixStride == alignment, which is the size of the underlying vector type.
  	if (packed)
  		return (type.width / 8) * ((row_major && type.columns > 1) ? type.columns : type.vecsize);
@@ -131,7 +131,7 @@ index 2ac842c4..0f30d436 100644
  }
  
  uint32_t CompilerMSL::get_declared_struct_member_matrix_stride_msl(const SPIRType &type, uint32_t index) const
-@@ -23938,6 +23975,9 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
+@@ -24422,6 +24459,9 @@ uint32_t CompilerMSL::get_declared_type_alignment_msl(TypeID type_id, const SPIR
  		{
  			// This is the general rule for MSL. Size == alignment.
  			uint32_t vecsize = (row_major && type.columns > 1) ? type.columns : type.vecsize;
@@ -142,10 +142,10 @@ index 2ac842c4..0f30d436 100644
  		}
  	}
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 2c165775..1d4589b9 100644
+index 8afdbe4d..adb65d8d 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1259,6 +1259,7 @@ protected:
+@@ -1278,6 +1278,7 @@ protected:
  		SPVFuncImplVariableSizedDescriptor,
  		SPVFuncImplVariableDescriptorArray,
  		SPVFuncImplPaddedStd140,

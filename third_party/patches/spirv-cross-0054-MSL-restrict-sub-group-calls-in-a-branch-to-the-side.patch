@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 00:45:12 -0700
-Subject: [PATCH 54/89] MSL: restrict sub-group calls in a branch to the side's
+Subject: [PATCH 54/90] MSL: restrict sub-group calls in a branch to the side's
  invocations
 
 A SIMD-group function answers for the threads that execute it, and a
@@ -44,10 +44,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  4 files changed, 222 insertions(+), 2 deletions(-)
 
 diff --git a/spirv_glsl.cpp b/spirv_glsl.cpp
-index f785f5ac..b4ac92c1 100644
+index 1f8e263d..8d3a43c6 100644
 --- a/spirv_glsl.cpp
 +++ b/spirv_glsl.cpp
-@@ -18439,6 +18439,11 @@ void CompilerGLSL::branch(BlockID from, uint32_t cond, BlockID true_block, Block
+@@ -18611,6 +18611,11 @@ void CompilerGLSL::branch(BlockID from, uint32_t cond, BlockID true_block, Block
  	if (!true_block_needs_code && !false_block_needs_code)
  		return;
  
@@ -59,7 +59,7 @@ index f785f5ac..b4ac92c1 100644
  	// We might have a loop merge here. Only consider selection flattening constructs.
  	// Loop hints are handled explicitly elsewhere.
  	if (from_block.hint == SPIRBlock::HintFlatten || from_block.hint == SPIRBlock::HintDontFlatten)
-@@ -18448,14 +18453,22 @@ void CompilerGLSL::branch(BlockID from, uint32_t cond, BlockID true_block, Block
+@@ -18620,14 +18625,22 @@ void CompilerGLSL::branch(BlockID from, uint32_t cond, BlockID true_block, Block
  	{
  		statement("if (", to_expression(cond), ")");
  		begin_scope();
@@ -82,7 +82,7 @@ index f785f5ac..b4ac92c1 100644
  			end_scope();
  		}
  	}
-@@ -18464,7 +18477,11 @@ void CompilerGLSL::branch(BlockID from, uint32_t cond, BlockID true_block, Block
+@@ -18636,7 +18649,11 @@ void CompilerGLSL::branch(BlockID from, uint32_t cond, BlockID true_block, Block
  		// Only need false path, use negative conditional.
  		statement("if (!", to_enclosed_expression(cond), ")");
  		begin_scope();
@@ -95,10 +95,10 @@ index f785f5ac..b4ac92c1 100644
  	}
  }
 diff --git a/spirv_glsl.hpp b/spirv_glsl.hpp
-index 03be4853..a36592e5 100644
+index 9a62ad08..3827478b 100644
 --- a/spirv_glsl.hpp
 +++ b/spirv_glsl.hpp
-@@ -736,6 +736,15 @@ protected:
+@@ -737,6 +737,15 @@ protected:
  	void branch(BlockID from, BlockID to);
  	void branch_to_continue(BlockID from, BlockID to);
  	void branch(BlockID from, uint32_t cond, BlockID true_block, BlockID false_block);
@@ -115,7 +115,7 @@ index 03be4853..a36592e5 100644
  	void flush_variable_declaration(uint32_t id);
  	void flush_undeclared_variables(SPIRBlock &block);
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 8268f49a..0d7fb3f9 100644
+index ce743f1b..6a6060f4 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
 @@ -68,6 +68,23 @@ static bool msl_relative_shuffles_use_lane_index(ExecutionModel model, const Com
@@ -142,7 +142,7 @@ index 8268f49a..0d7fb3f9 100644
  CompilerMSL::CompilerMSL(std::vector<uint32_t> spirv_)
      : CompilerGLSL(std::move(spirv_))
  {
-@@ -2286,6 +2303,9 @@ void CompilerMSL::preprocess_op_codes()
+@@ -2287,6 +2304,9 @@ void CompilerMSL::preprocess_op_codes()
  		needs_subgroup_invocation_id = true;
  	if (preproc.needs_subgroup_size)
  		needs_subgroup_size = true;
@@ -152,7 +152,7 @@ index 8268f49a..0d7fb3f9 100644
  	// build_implicit_builtins() hasn't run yet, and in fact, this needs to execute
  	// before then so that gl_SampleID will get added; so we also need to check if
  	// that function would add gl_FragCoord.
-@@ -10306,6 +10326,19 @@ void CompilerMSL::emit_custom_functions()
+@@ -10384,6 +10404,19 @@ void CompilerMSL::emit_custom_functions()
  			statement("");
  			break;
  
@@ -172,7 +172,7 @@ index 8268f49a..0d7fb3f9 100644
  		case SPVFuncImplSubgroupBallotBitExtract:
  			statement("inline bool spvSubgroupBallotBitExtract(uint4 ballot, uint bit)");
  			begin_scope();
-@@ -23235,6 +23268,132 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -23719,6 +23752,132 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  	return img_type_name;
  }
  
@@ -305,7 +305,7 @@ index 8268f49a..0d7fb3f9 100644
  void CompilerMSL::emit_subgroup_op(const Instruction &i)
  {
  	const uint32_t *ops = stream(i);
-@@ -23355,9 +23514,15 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+@@ -23839,9 +23998,15 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
  
  	switch (op)
  	{
@@ -321,7 +321,7 @@ index 8268f49a..0d7fb3f9 100644
  		else
  			emit_op(result_type, id, "simd_is_first()", false);
  		break;
-@@ -23369,12 +23534,33 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+@@ -23853,12 +24018,33 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
  
  	case OpGroupNonUniformBroadcastFirst:
  	case OpSubgroupFirstInvocationKHR:
@@ -358,10 +358,10 @@ index 8268f49a..0d7fb3f9 100644
  
  	case OpGroupNonUniformInverseBallot:
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 1d4589b9..2f464537 100644
+index adb65d8d..a06e9cd2 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1196,6 +1196,7 @@ protected:
+@@ -1215,6 +1215,7 @@ protected:
  		SPVFuncImplSubgroupBroadcast,
  		SPVFuncImplSubgroupBroadcastFirst,
  		SPVFuncImplSubgroupBallot,
@@ -369,7 +369,7 @@ index 1d4589b9..2f464537 100644
  		SPVFuncImplSubgroupBallotBitExtract,
  		SPVFuncImplSubgroupBallotFindLSB,
  		SPVFuncImplSubgroupBallotFindMSB,
-@@ -1285,6 +1286,10 @@ protected:
+@@ -1305,6 +1306,10 @@ protected:
  	void emit_function_prototype(SPIRFunction &func, const Bitset &return_flags) override;
  	void emit_sampled_image_op(uint32_t result_type, uint32_t result_id, uint32_t image_id, uint32_t samp_id) override;
  	void emit_subgroup_op(const Instruction &i) override;
@@ -380,7 +380,7 @@ index 1d4589b9..2f464537 100644
  	void emit_subgroup_cluster_op(uint32_t result_type, uint32_t result_id, uint32_t cluster_size, uint32_t op0,
  	                              const char *op);
  	void emit_subgroup_cluster_op_cast(uint32_t result_type, uint32_t result_id, uint32_t cluster_size, uint32_t op0,
-@@ -1762,6 +1767,9 @@ protected:
+@@ -1798,6 +1803,9 @@ protected:
  	bool needs_local_invocation_index = false;
  	bool needs_subgroup_invocation_id = false;
  	bool needs_subgroup_size = false;

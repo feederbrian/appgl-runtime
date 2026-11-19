@@ -1,0 +1,67 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 19 Nov 2026 15:15:26 -0800
+Subject: [PATCH 89/90] MSL: reach cooperative matrix operations from the
+ double emulation cases
+
+The emulated-double cases of emit_instruction for OpFConvert, OpFDiv,
+OpFNegate and OpVectorTimesScalar / OpMatrixTimesScalar emit the
+emulation for a double operand and otherwise hand the instruction to
+the GLSL back end. Upstream emits these operations on a cooperative
+matrix from the default case of emit_instruction, which tries the
+cooperative matrix lowering first, so the explicit cases took the
+instruction before that lowering was reached: the GLSL back end then
+applied the operator or the conversion to a whole simdgroup matrix,
+which the Metal compiler rejects. Each of these cases now tries the
+cooperative matrix lowering after its double check and before the GLSL
+back end, as the OpFAdd, OpFSub and OpFMul cases already do. A module
+without cooperative matrices is emitted as before.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 1dcc9191..44855836 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -15003,6 +15003,8 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 			emit_op(result_type, id, expr, should_forward(arg));
+ 			inherit_expression_dependencies(id, arg);
+ 		}
++		else if (maybe_emit_cooperative_matrix_op(instruction))
++			break;
+ 		else
+ 			CompilerGLSL::emit_instruction(instruction);
+ 		break;
+@@ -15226,6 +15228,8 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 	case OpFDiv:
+ 		if (appgl_fp64_emulation_enabled_for_type_id(ops[0]))
+ 			MSL_BFOP(appgl_df64_div);
++		else if (maybe_emit_cooperative_matrix_op(instruction))
++			break;
+ 		else
+ 			CompilerGLSL::emit_instruction(instruction);
+ 		break;
+@@ -15233,6 +15237,8 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 	case OpFNegate:
+ 		if (appgl_fp64_emulation_enabled_for_type_id(ops[0]))
+ 			MSL_UFOP(appgl_df64_neg);
++		else if (maybe_emit_cooperative_matrix_op(instruction))
++			break;
+ 		else
+ 			CompilerGLSL::emit_instruction(instruction);
+ 		break;
+@@ -15241,6 +15247,8 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 	case OpMatrixTimesScalar:
+ 		if (appgl_fp64_emulation_enabled_for_type_id(ops[0]))
+ 			MSL_BFOP(appgl_df64_mul);
++		else if (maybe_emit_cooperative_matrix_op(instruction))
++			break;
+ 		else
+ 			CompilerGLSL::emit_instruction(instruction);
+ 		break;
+-- 
+2.54.0 (Apple Git-157)
+

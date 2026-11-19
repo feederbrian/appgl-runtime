@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 06:38:09 -0700
-Subject: [PATCH 67/89] MSL: leave culled points and lines out of the mesh
+Subject: [PATCH 67/90] MSL: leave culled points and lines out of the mesh
 
 Metal states that a mesh primitive whose [[primitive_culled]] value
 is true is not rendered. For triangles that is what happens. For
@@ -34,10 +34,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  2 files changed, 87 insertions(+), 4 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 0786c5ee..0102e97e 100644
+index a8ac8362..b9c3aec8 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -27984,6 +27984,31 @@ void CompilerMSL::emit_mesh_primitive_cull(const SPIRType &type_prim)
+@@ -28503,6 +28503,31 @@ void CompilerMSL::emit_mesh_primitive_cull(const SPIRType &type_prim)
  	statement(member, " = ", member, planes, ";");
  }
  
@@ -69,7 +69,7 @@ index 0786c5ee..0102e97e 100644
  // [appgl-local] Metal counts the threadgroup memory of a mesh function
  // against its threadgroup limit (32,768 bytes on these GPUs), and that memory
  // plus the mesh output against a second limit (61,440 bytes, measured), so
-@@ -28383,6 +28408,15 @@ void CompilerMSL::analyze_mesh_output_owners()
+@@ -28902,6 +28927,15 @@ void CompilerMSL::analyze_mesh_output_owners()
  				cross_reads.insert(get_extended_member_decoration(mesh_out_per_vertex, k, SPIRVCrossDecorationInterfaceOrigID));
  		}
  	}
@@ -85,7 +85,7 @@ index 0786c5ee..0102e97e 100644
  	for (uint32_t v : outputs)
  	{
  		auto &type = get_variable_data_type(get<SPIRVariable>(v));
-@@ -28508,7 +28542,11 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -29027,7 +29061,11 @@ void CompilerMSL::emit_mesh_outputs()
  	begin_scope();
  	statement("return;");
  	end_scope();
@@ -98,7 +98,7 @@ index 0786c5ee..0102e97e 100644
  
  	statement("const uint spvThreadCount [[maybe_unused]] = (gl_WorkGroupSize.x * gl_WorkGroupSize.y * gl_WorkGroupSize.z);");
  
-@@ -28608,7 +28646,17 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -29146,7 +29184,17 @@ void CompilerMSL::emit_mesh_outputs()
  
  	if (mesh_out_per_primitive != 0 || builtin_mesh_primitive_indices_id != 0)
  	{
@@ -117,7 +117,7 @@ index 0786c5ee..0102e97e 100644
  		{
  			statement("for (uint spvPI = gl_LocalInvocationIndex; spvPI < spvMeshSizes.y; spvPI += spvThreadCount)");
  		}
-@@ -28622,7 +28670,7 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -29160,7 +29208,7 @@ void CompilerMSL::emit_mesh_outputs()
  
  		begin_scope();
  
@@ -126,7 +126,7 @@ index 0786c5ee..0102e97e 100644
  		{
  			if (mode.flags.get(ExecutionModeOutputTrianglesEXT))
  			{
-@@ -28689,10 +28737,43 @@ void CompilerMSL::emit_mesh_outputs()
+@@ -29240,10 +29288,43 @@ void CompilerMSL::emit_mesh_outputs()
  			}
  			// [appgl-local] See add_mesh_primitive_cull().
  			emit_mesh_primitive_cull(type_prim);
@@ -172,10 +172,10 @@ index 0786c5ee..0102e97e 100644
  }
  
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 592ff917..992e038d 100644
+index 580d958f..108fa028 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1501,6 +1501,8 @@ protected:
+@@ -1524,6 +1524,8 @@ protected:
  	// [appgl-local] Primitives culled by the cull distances of mesh vertices.
  	void add_mesh_primitive_cull();
  	void emit_mesh_primitive_cull(const SPIRType &type_prim);

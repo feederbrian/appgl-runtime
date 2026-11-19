@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 18:07:31 -0700
-Subject: [PATCH 62/89] MSL: map the clip-space depth of mesh vertices to
+Subject: [PATCH 62/90] MSL: map the clip-space depth of mesh vertices to
  Metal's range
 
 GL's clip volume holds -w <= z <= w; Metal keeps 0 <= z <= w and clips
@@ -29,13 +29,13 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  1 file changed, 11 insertions(+)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index af73dfed..a36e152e 100644
+index 1b8def3a..93dd1a39 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -27888,6 +27888,17 @@ void CompilerMSL::emit_mesh_outputs()
- 			}
- 
- 			statement("spvV.", to_member_name(type_vert, index), " = ", to_name(orig_var), "[spvVI]", access, ";");
+@@ -28426,6 +28426,17 @@ void CompilerMSL::emit_mesh_outputs()
+ 				value = join("as_type<", type_to_glsl(get<SPIRType>(type_vert.member_types[index])), ">(", value,
+ 				             interface_word_swizzle(elem_type, part), ")");
+ 			statement("spvV.", to_member_name(type_vert, index), " = ", value, ";");
 +			// [appgl-local] GL clips z to [-w, w] and Metal to [0, w]. Under this
 +			// option emit_fixup() maps the position of a vertex-like function, and
 +			// the geometry-as-mesh copy each vertex it copies; a mesh function's

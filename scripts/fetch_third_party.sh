@@ -55,7 +55,7 @@ SPIRV_CROSS_REPO="${APPGL_SPIRV_CROSS_REPO:-https://github.com/feederbrian/SPIRV
 # The pin has moved with every fork advance since (each bump is one commit that changes
 # only the line below); the fork branch's log between two pins is the record of what a
 # bump selected. The notes above are history, not a description of the current pin.
-SPIRV_CROSS_PIN="e601227a5c001d140fd1b4118519eff361bf3672"
+SPIRV_CROSS_PIN="05689201f959a7440b55160f1562bf0367bcab68"
 
 GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}"
 GLSLANG_PIN="dcf1aaa6fd7dc2081f17aa0a4f1590a76473d961"
@@ -72,12 +72,12 @@ GLSLANG_FORK_PIN="5a7eae692a5ac8523efab15635ff4ae80e052ee3"
 # files entirely, so a clean fetch produced a DIFFERENT tree from the one every
 # conformance number in this campaign was measured against.
 #
-#   SPIRV-Cross  fork feederbrian/SPIRV-Cross, branch appgl-int64 (off appgl-block-member-location)
-#                (off appgl-fp64-exact-transport) at SPIRV_CROSS_PIN. History is
-#                NON-LINEAR (contains an upstream merge), so the numbered
-#                per-commit patches are topic documentation and do NOT replay in
-#                isolation; the artifact that provably reproduces the tree is
-#                spirv-cross-ALL-vs-upstream.diff.
+#   SPIRV-Cross  fork feederbrian/SPIRV-Cross, branch appgl-reconcile-linear
+#                at SPIRV_CROSS_PIN. History is
+#                linear on the fork's merge-base with upstream: one numbered
+#                patch per fork commit. The numbered patches replay in order onto
+#                that base and reproduce the tree, as spirv-cross-ALL-vs-upstream.diff
+#                does in one step.
 #
 #   glslang      fork branch appgl-main at GLSLANG_FORK_PIN, a linear series on
 #                base GLSLANG_PIN, one numbered patch per fork commit. The

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 26 Sep 2026 05:59:27 -0700
-Subject: [PATCH 45/89] MSL: flatten an array of arrays of blocks only for
+Subject: [PATCH 45/90] MSL: flatten an array of arrays of blocks only for
  buffers
 
 The predicate that declares an array of arrays of resources as one
@@ -24,10 +24,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  4 files changed, 29 insertions(+), 21 deletions(-)
 
 diff --git a/spirv_glsl.cpp b/spirv_glsl.cpp
-index 5a512025..f785f5ac 100644
+index 41d08e30..1f8e263d 100644
 --- a/spirv_glsl.cpp
 +++ b/spirv_glsl.cpp
-@@ -10917,6 +10917,8 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
+@@ -11005,6 +11005,8 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
  	bool ptr_chain = (flags & ACCESS_CHAIN_PTR_CHAIN_BIT) != 0;
  	bool register_expression_read = (flags & ACCESS_CHAIN_SKIP_REGISTER_EXPRESSION_READ_BIT) == 0;
  	bool flatten_member_reference = (flags & ACCESS_CHAIN_FLATTEN_ALL_MEMBERS_BIT) != 0;
@@ -36,7 +36,7 @@ index 5a512025..f785f5ac 100644
  
  	if (!chain_only)
  	{
-@@ -11012,7 +11014,7 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
+@@ -11112,7 +11114,7 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
  			// Pointer chains
  			// If we are flattening multidimensional arrays, only create opening bracket on first
  			// array index.
@@ -45,7 +45,7 @@ index 5a512025..f785f5ac 100644
  			{
  				dimension_flatten = type->array.size() >= 1;
  				pending_array_enclose = dimension_flatten;
-@@ -11103,7 +11105,7 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
+@@ -11203,7 +11205,7 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
  			// for itself, so a stale decision never bleeds into its subscripts.
  			if (!pending_array_enclose)
  			{
@@ -54,7 +54,7 @@ index 5a512025..f785f5ac 100644
  				pending_array_enclose = dimension_flatten;
  				if (pending_array_enclose)
  					expr += "[";
-@@ -17299,12 +17301,12 @@ string CompilerGLSL::to_array_size(const SPIRType &type, uint32_t index)
+@@ -17440,12 +17442,12 @@ string CompilerGLSL::to_array_size(const SPIRType &type, uint32_t index)
  		return "";
  }
  
@@ -69,7 +69,7 @@ index 5a512025..f785f5ac 100644
  {
  	if (type.pointer && type.storage == StorageClassPhysicalStorageBuffer && type.basetype != SPIRType::Struct)
  	{
-@@ -17315,7 +17317,7 @@ string CompilerGLSL::type_to_array_glsl(const SPIRType &type, uint32_t)
+@@ -17456,7 +17458,7 @@ string CompilerGLSL::type_to_array_glsl(const SPIRType &type, uint32_t)
  	if (type.array.empty())
  		return "";
  
@@ -79,7 +79,7 @@ index 5a512025..f785f5ac 100644
  		string res;
  		res += "[";
 diff --git a/spirv_glsl.hpp b/spirv_glsl.hpp
-index 0a312e5c..41b631b1 100644
+index a51c3517..e2025256 100644
 --- a/spirv_glsl.hpp
 +++ b/spirv_glsl.hpp
 @@ -596,8 +596,9 @@ protected:
@@ -95,7 +95,7 @@ index 0a312e5c..41b631b1 100644
  	uint32_t to_array_size_literal(const SPIRType &type, uint32_t index) const;
  	uint32_t to_array_size_literal(const SPIRType &type) const;
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index c9a47f72..cfa437e7 100644
+index 89efe473..8b758cb7 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
 @@ -414,34 +414,39 @@ bool CompilerMSL::is_var_runtime_size_array(const SPIRVariable &var) const
@@ -159,10 +159,10 @@ index c9a47f72..cfa437e7 100644
  			statement(get_variable_address_space(var), " ", type_to_glsl(*element), "* ",
  			          to_restrict(var.self, true), name, "[] =");
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 8d9bbde7..fa419259 100644
+index ff9740e8..4e2a94a5 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1298,8 +1298,8 @@ protected:
+@@ -1318,8 +1318,8 @@ protected:
  
  	// Allow Metal to use the array<T> template to make arrays a value type
  	std::string type_to_array_glsl(const SPIRType &type, uint32_t variable_id) override;

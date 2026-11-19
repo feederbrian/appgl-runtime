@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 00:53:39 -0700
-Subject: [PATCH 56/89] MSL: give sub-group arithmetic on emulated doubles
+Subject: [PATCH 56/90] MSL: give sub-group arithmetic on emulated doubles
  helpers
 
 Under appgl_fp64_emulation a double is the struct appgl_df64 (and
@@ -28,10 +28,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  2 files changed, 214 insertions(+)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index a7b08440..1f5293a2 100644
+index c933f096..fb597336 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -9470,6 +9470,156 @@ static const char *const appgl_subgroup_scan_logical[] = {
+@@ -9532,6 +9532,156 @@ static const char *const appgl_subgroup_scan_logical[] = {
  	"",
  };
  
@@ -185,10 +185,10 @@ index a7b08440..1f5293a2 100644
 +	"",
 +};
 +
- // Emits any needed custom function bodies.
- // Metal helper functions must be static force-inline, i.e. static inline __attribute__((always_inline))
- // otherwise they will cause problems when linked together in a single Metallib.
-@@ -11000,6 +11150,12 @@ void CompilerMSL::emit_custom_functions()
+ // Begins a helper function implementing NoContraction (precise) arithmetic.
+ // From MSL 3.2 the body is compiled with safe math and without contraction
+ // through the scoped fp pragmas, so every operation stays exactly as written
+@@ -11078,6 +11228,12 @@ void CompilerMSL::emit_custom_functions()
  				statement(line);
  			break;
  
@@ -201,7 +201,7 @@ index a7b08440..1f5293a2 100644
  		case SPVFuncImplQuadBroadcast:
  			statement("template<typename T>");
  			statement("inline T spvQuadBroadcast(T value, uint lane)");
-@@ -23701,6 +23857,13 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+@@ -24185,6 +24341,13 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
  		return;
  	}
  
@@ -215,7 +215,7 @@ index a7b08440..1f5293a2 100644
  	switch (op)
  	{
  	// Inside a branch analyze_subgroup_branch_masks() chose, an elect, a broadcast
-@@ -24137,6 +24300,53 @@ bool CompilerMSL::emit_appgl_subgroup_scan(uint32_t result_type, uint32_t result
+@@ -24621,6 +24784,53 @@ bool CompilerMSL::emit_appgl_subgroup_scan(uint32_t result_type, uint32_t result
  	return true;
  }
  
@@ -270,10 +270,10 @@ index a7b08440..1f5293a2 100644
  // for generating casts in the backend. To avoid generating illegal MSL when the canonical
  // function constant type (from deduplicated SpecId) is Boolean, fall back to value-cast in
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 4330209b..a2850af8 100644
+index 4de50f5c..51d6bfb4 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1271,6 +1271,8 @@ protected:
+@@ -1291,6 +1291,8 @@ protected:
  		// [appgl-local] Sub-group scans Metal has no function for.
  		SPVFuncImplSubgroupScanLanes,
  		SPVFuncImplSubgroupScanLogical,
@@ -282,7 +282,7 @@ index 4330209b..a2850af8 100644
  	};
  
  	// If the underlying resource has been used for comparison then duplicate loads of that resource must be too
-@@ -1300,6 +1302,8 @@ protected:
+@@ -1320,6 +1322,8 @@ protected:
  	                                   SPIRType::BaseType expected_result_type);
  	bool emit_appgl_subgroup_scan(uint32_t result_type, uint32_t result_id, Op op, const uint32_t *ops,
  	                              uint32_t op_idx, SPIRType::BaseType int_type, SPIRType::BaseType uint_type);

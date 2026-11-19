@@ -6,23 +6,21 @@ provenance artifact, not the source of truth and not a place to author changes.
     glslang-####-<topic>.patch          git format-patch dcf1aaa..appgl-main
     glslang-ALL-vs-pinned.diff          git diff dcf1aaa..appgl-main
     spirv-cross-####-<topic>.patch      git format-patch upstream/main..HEAD
-    spirv-cross-ALL-vs-upstream.diff    git diff 9c3c8e2cefdd..HEAD   (the fork's merge-base with upstream; see below)
+    spirv-cross-ALL-vs-upstream.diff    git diff 57e4efcc8411..HEAD   (the fork's merge-base with upstream; see below)
 
 ## Which artifact actually replays
 
 `glslang` history is linear, so its 98 numbered patches replay in order onto the base
 and were verified to reproduce the fork tree exactly (identical tree object).
 
-`SPIRV-Cross` history is NOT linear -- it contains an upstream merge, and
-`format-patch` omits merge commits. Its 89 numbered patches are topic documentation
-and will fail partway if replayed in isolation. The artifact that provably reproduces
-that tree is `spirv-cross-ALL-vs-upstream.diff`, verified to yield the identical tree
-object. Linearizing would require rebasing the fork onto upstream, which rewrites
-published fork history and has not been done.
+`SPIRV-Cross` history is linear on its merge-base with upstream, so its
+90 numbered patches replay in order onto that base and were verified to reproduce the fork
+tree exactly (identical tree object), as `spirv-cross-ALL-vs-upstream.diff` does in
+one step.
 
 ## The SPIRV-Cross baseline is a pinned commit, not `upstream/main`
 
-The fork branched from upstream at `9c3c8e2cefdd` and has not merged upstream since. `upstream/main`
+The fork branched from upstream at `57e4efcc8411` and has not merged upstream since. `upstream/main`
 is a moving remote-tracking ref: a routine fetch advances it past commits the fork never took,
 and `git diff upstream/main..HEAD` then embeds REVERSE diffs of those commits (test-corpus
 files the fork never touched) into an artifact that only replays against whatever

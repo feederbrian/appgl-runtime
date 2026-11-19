@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Wed, 4 Nov 2026 13:38:49 -0800
-Subject: [PATCH 72/89] Walk each function body once in call-following analyses
+Subject: [PATCH 72/90] Walk each function body once in call-following analyses
 
 The analyses that follow function calls (traverse_all_reachable_opcodes
 with an OpcodeHandler) walked a callee's body once for every call that
@@ -37,10 +37,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  4 files changed, 283 insertions(+), 7 deletions(-)
 
 diff --git a/spirv_cross.cpp b/spirv_cross.cpp
-index 66ab82e3..b9fbe76d 100644
+index 75b8fa2d..3c3b4536 100644
 --- a/spirv_cross.cpp
 +++ b/spirv_cross.cpp
-@@ -345,25 +345,61 @@ string Compiler::to_name(uint32_t id, bool allow_alias) const
+@@ -351,25 +351,61 @@ string Compiler::to_name(uint32_t id, bool allow_alias) const
  		return alias;
  }
  
@@ -106,7 +106,7 @@ index 66ab82e3..b9fbe76d 100644
  {
  	for (auto &i : block.ops)
  	{
-@@ -375,7 +411,9 @@ void Compiler::register_global_read_dependencies(const SPIRBlock &block, uint32_
+@@ -381,7 +417,9 @@ void Compiler::register_global_read_dependencies(const SPIRBlock &block, uint32_
  		case OpFunctionCall:
  		{
  			uint32_t func = ops[2];
@@ -117,7 +117,7 @@ index 66ab82e3..b9fbe76d 100644
  			break;
  		}
  
-@@ -405,8 +443,10 @@ void Compiler::register_global_read_dependencies(const SPIRBlock &block, uint32_
+@@ -411,8 +449,10 @@ void Compiler::register_global_read_dependencies(const SPIRBlock &block, uint32_
  
  void Compiler::register_global_read_dependencies(const SPIRFunction &func, uint32_t id)
  {
@@ -129,7 +129,7 @@ index 66ab82e3..b9fbe76d 100644
  }
  
  SPIRVariable *Compiler::maybe_get_backing_variable(uint32_t chain)
-@@ -2000,7 +2040,10 @@ bool Compiler::traverse_all_reachable_opcodes(const SPIRBlock &block, OpcodeHand
+@@ -2021,7 +2061,10 @@ bool Compiler::traverse_all_reachable_opcodes(const SPIRBlock &block, OpcodeHand
  		if (op == OpFunctionCall)
  		{
  			auto &func = get<SPIRFunction>(ops[2]);
@@ -141,7 +141,7 @@ index 66ab82e3..b9fbe76d 100644
  			{
  				if (handler.enable_result_types)
  					for (auto &arg : func.arguments)
-@@ -2034,6 +2077,50 @@ bool Compiler::traverse_all_reachable_opcodes(const SPIRFunction &func, OpcodeHa
+@@ -2055,6 +2098,50 @@ bool Compiler::traverse_all_reachable_opcodes(const SPIRFunction &func, OpcodeHa
  	return true;
  }
  
@@ -192,7 +192,7 @@ index 66ab82e3..b9fbe76d 100644
  uint32_t Compiler::type_struct_member_offset(const SPIRType &type, uint32_t index) const
  {
  	auto *type_meta = ir.find_meta(type.self);
-@@ -4544,6 +4631,69 @@ bool Compiler::get_common_basic_type(const SPIRType &type, SPIRType::BaseType &b
+@@ -4565,6 +4652,69 @@ bool Compiler::get_common_basic_type(const SPIRType &type, SPIRType::BaseType &b
  	}
  }
  
@@ -262,7 +262,7 @@ index 66ab82e3..b9fbe76d 100644
  void Compiler::ActiveBuiltinHandler::handle_builtin(const SPIRType &type, BuiltIn builtin,
                                                      const Bitset &decoration_flags)
  {
-@@ -4804,6 +4954,8 @@ void Compiler::analyze_image_and_sampler_usage()
+@@ -4825,6 +4975,8 @@ void Compiler::analyze_image_and_sampler_usage()
  	// down to main().
  	// In the second pass, we can propagate up forced depth state coming from main() up into leaf functions.
  	handler.dependency_hierarchy.clear();
@@ -271,7 +271,7 @@ index 66ab82e3..b9fbe76d 100644
  	traverse_all_reachable_opcodes(get<SPIRFunction>(ir.default_entry_point), handler);
  
  	comparison_ids = std::move(handler.comparison_ids);
-@@ -4957,6 +5109,61 @@ bool Compiler::CFGBuilder::follow_function_call(const SPIRFunction &func)
+@@ -4978,6 +5130,61 @@ bool Compiler::CFGBuilder::follow_function_call(const SPIRFunction &func)
  		return false;
  }
  
@@ -334,10 +334,10 @@ index 66ab82e3..b9fbe76d 100644
  {
  	dependency_hierarchy[dst].insert(src);
 diff --git a/spirv_cross.hpp b/spirv_cross.hpp
-index d8b05169..93575885 100644
+index 2466a31b..a2c08985 100644
 --- a/spirv_cross.hpp
 +++ b/spirv_cross.hpp
-@@ -770,6 +770,9 @@ protected:
+@@ -771,6 +771,9 @@ protected:
  	void flush_all_aliased_variables();
  	void register_global_read_dependencies(const SPIRBlock &func, uint32_t id);
  	void register_global_read_dependencies(const SPIRFunction &func, uint32_t id);
@@ -347,7 +347,7 @@ index d8b05169..93575885 100644
  	std::unordered_set<uint32_t> invalid_expressions;
  
  	void update_name_cache(std::unordered_set<std::string> &cache, std::string &name);
-@@ -784,6 +787,10 @@ protected:
+@@ -785,6 +788,10 @@ protected:
  	bool block_is_pure(const SPIRBlock &block);
  	bool function_is_control_dependent(const SPIRFunction &func);
  	bool block_is_control_dependent(const SPIRBlock &block);
@@ -358,7 +358,7 @@ index d8b05169..93575885 100644
  
  	bool execution_is_branchless(const SPIRBlock &from, const SPIRBlock &to) const;
  	bool execution_is_direct_branch(const SPIRBlock &from, const SPIRBlock &to) const;
-@@ -841,6 +848,16 @@ protected:
+@@ -842,6 +849,16 @@ protected:
  			return true;
  		}
  
@@ -375,7 +375,7 @@ index d8b05169..93575885 100644
  		virtual void set_current_block(const SPIRBlock &)
  		{
  		}
-@@ -863,6 +880,8 @@ protected:
+@@ -864,6 +881,8 @@ protected:
  		}
  
  		Compiler &compiler;
@@ -384,7 +384,7 @@ index d8b05169..93575885 100644
  		std::unordered_map<uint32_t, uint32_t> result_types;
  		const SPIRType *get_expression_result_type(uint32_t id) const;
  		bool enable_result_types = false;
-@@ -894,6 +913,11 @@ protected:
+@@ -895,6 +914,11 @@ protected:
  		}
  
  		bool handle(Op opcode, const uint32_t *args, uint32_t length) override;
@@ -396,7 +396,7 @@ index d8b05169..93575885 100644
  
  		SmallVector<BufferRange> &ranges;
  		uint32_t id;
-@@ -910,6 +934,11 @@ protected:
+@@ -911,6 +935,11 @@ protected:
  		}
  
  		bool handle(Op opcode, const uint32_t *args, uint32_t length) override;
@@ -408,7 +408,7 @@ index d8b05169..93575885 100644
  
  		std::unordered_set<VariableID> &variables;
  	};
-@@ -958,10 +987,24 @@ protected:
+@@ -959,10 +988,24 @@ protected:
  		void add_if_builtin(uint32_t id);
  		void add_if_builtin_or_block(uint32_t id);
  		void add_if_builtin(uint32_t id, bool allow_blocks);
@@ -433,7 +433,7 @@ index d8b05169..93575885 100644
  	// This must be an ordered data structure so we always pick the same type aliases.
  	SmallVector<uint32_t> global_struct_cache;
  
-@@ -1011,6 +1054,11 @@ protected:
+@@ -1012,6 +1055,11 @@ protected:
  		{
  		}
  		bool handle(Op opcode, const uint32_t *args, uint32_t length) override;
@@ -445,7 +445,7 @@ index d8b05169..93575885 100644
  
  		std::unordered_set<uint32_t> dref_combined_samplers;
  	};
-@@ -1035,6 +1083,14 @@ protected:
+@@ -1036,6 +1084,14 @@ protected:
  		bool need_subpass_input = false;
  		bool need_subpass_input_ms = false;
  		void add_dependency(uint32_t dst, uint32_t src);
@@ -461,7 +461,7 @@ index d8b05169..93575885 100644
  
  	void build_function_control_flow_graphs_and_analyze();
 diff --git a/spirv_glsl.cpp b/spirv_glsl.cpp
-index b4ac92c1..978c96ef 100644
+index 8d3a43c6..54c499e5 100644
 --- a/spirv_glsl.cpp
 +++ b/spirv_glsl.cpp
 @@ -383,6 +383,9 @@ void CompilerGLSL::reset(uint32_t iteration_count)
@@ -475,10 +475,10 @@ index b4ac92c1..978c96ef 100644
  
  	ir.reset_all_of_type<SPIRExpression>();
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index d7ca5fa9..52a9e724 100644
+index d7c116ab..29fa25a1 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1944,6 +1944,11 @@ protected:
+@@ -1983,6 +1983,11 @@ protected:
  		}
  
  		bool handle(Op opcode, const uint32_t *args, uint32_t length) override;
@@ -490,7 +490,7 @@ index d7ca5fa9..52a9e724 100644
  		CompilerMSL::SPVFuncImpl get_spv_func_impl(Op opcode, const uint32_t *args, uint32_t length);
  		void check_resource_write(uint32_t var_id);
  
-@@ -1972,6 +1977,11 @@ protected:
+@@ -2011,6 +2016,11 @@ protected:
  
  		CompilerMSL &self;
  		bool handle(Op opcode, const uint32_t *args, uint32_t) override;

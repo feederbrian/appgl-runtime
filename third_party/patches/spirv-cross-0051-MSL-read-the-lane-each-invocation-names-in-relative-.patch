@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 1 Oct 2026 19:08:52 -0700
-Subject: [PATCH 51/89] MSL: read the lane each invocation names in relative
+Subject: [PATCH 51/90] MSL: read the lane each invocation names in relative
  shuffles
 
 OpGroupNonUniformShuffleXor, ShuffleUp and ShuffleDown take a mask or
@@ -574,7 +574,7 @@ index 148af117..650fc1bb 100644
      bool has_any = simd_any(true);
      bool has_equal = spvSubgroupAllEqual(0);
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 6263f8db..cce8c1a3 100644
+index 05f2697e..7e18cf60 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
 @@ -38,6 +38,36 @@ static const uint32_t k_unknown_location = ~0u;
@@ -614,7 +614,7 @@ index 6263f8db..cce8c1a3 100644
  CompilerMSL::CompilerMSL(std::vector<uint32_t> spirv_)
      : CompilerGLSL(std::move(spirv_))
  {
-@@ -2621,6 +2651,21 @@ void CompilerMSL::extract_global_variables_from_function(uint32_t func_id, std::
+@@ -2623,6 +2653,21 @@ void CompilerMSL::extract_global_variables_from_function(uint32_t func_id, std::
  				break;
  			}
  
@@ -636,7 +636,7 @@ index 6263f8db..cce8c1a3 100644
  			case OpGroupNonUniformFAdd:
  			case OpGroupNonUniformFMul:
  			case OpGroupNonUniformFMin:
-@@ -8815,6 +8860,15 @@ void CompilerMSL::emit_custom_functions()
+@@ -8899,6 +8944,15 @@ void CompilerMSL::emit_custom_functions()
  		spv_function_implementations.insert(SPVFuncImplGetSwizzle);
  	}
  
@@ -652,7 +652,7 @@ index 6263f8db..cce8c1a3 100644
  	for (const auto &spv_func : spv_function_implementations)
  	{
  		switch (spv_func)
-@@ -9940,6 +9994,22 @@ void CompilerMSL::emit_custom_functions()
+@@ -10018,6 +10072,22 @@ void CompilerMSL::emit_custom_functions()
  			break;
  
  		case SPVFuncImplSubgroupShuffleXor:
@@ -675,7 +675,7 @@ index 6263f8db..cce8c1a3 100644
  			statement("template<typename T>");
  			statement("inline T spvSubgroupShuffleXor(T value, ushort mask)");
  			begin_scope();
-@@ -9970,6 +10040,20 @@ void CompilerMSL::emit_custom_functions()
+@@ -10048,6 +10118,20 @@ void CompilerMSL::emit_custom_functions()
  			break;
  
  		case SPVFuncImplSubgroupShuffleUp:
@@ -696,7 +696,7 @@ index 6263f8db..cce8c1a3 100644
  			statement("template<typename T>");
  			statement("inline T spvSubgroupShuffleUp(T value, ushort delta)");
  			begin_scope();
-@@ -10000,6 +10084,20 @@ void CompilerMSL::emit_custom_functions()
+@@ -10078,6 +10162,20 @@ void CompilerMSL::emit_custom_functions()
  			break;
  
  		case SPVFuncImplSubgroupShuffleDown:
@@ -717,7 +717,7 @@ index 6263f8db..cce8c1a3 100644
  			statement("template<typename T>");
  			statement("inline T spvSubgroupShuffleDown(T value, ushort delta)");
  			begin_scope();
-@@ -22786,16 +22884,31 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+@@ -23270,16 +23368,31 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
  		emit_binary_func_op(result_type, id, ops[op_idx], ops[op_idx + 1], "spvSubgroupShuffle");
  		break;
  
@@ -752,7 +752,7 @@ index 6263f8db..cce8c1a3 100644
  		break;
  
  	case OpGroupNonUniformRotateKHR:
-@@ -24350,6 +24463,22 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
+@@ -24834,6 +24947,22 @@ bool CompilerMSL::OpCodePreprocessor::handle(Op opcode, const uint32_t *args, ui
  		}
  		break;
  

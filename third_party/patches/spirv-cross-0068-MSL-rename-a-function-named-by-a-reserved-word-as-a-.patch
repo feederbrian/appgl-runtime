@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 9 Oct 2026 20:44:01 -0700
-Subject: [PATCH 68/89] MSL: rename a function named by a reserved word, as a
+Subject: [PATCH 68/90] MSL: rename a function named by a reserved word, as a
  variable is
 
 The MSL backend renames a variable or a struct member whose name is in
@@ -32,10 +32,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  1 file changed, 5 insertions(+), 1 deletion(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 0102e97e..02ecd666 100644
+index b9c3aec8..5b8b9e53 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -22931,8 +22931,12 @@ void CompilerMSL::replace_illegal_names()
+@@ -23408,8 +23408,12 @@ void CompilerMSL::replace_illegal_names()
  		if (!meta)
  			return;
  

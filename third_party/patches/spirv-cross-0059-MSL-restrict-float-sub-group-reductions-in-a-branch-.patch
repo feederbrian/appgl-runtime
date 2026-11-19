@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 09:39:00 -0700
-Subject: [PATCH 59/89] MSL: restrict float sub-group reductions in a branch to
+Subject: [PATCH 59/90] MSL: restrict float sub-group reductions in a branch to
  its side
 
 A GL sub-group reduction combines the values of the active
@@ -44,10 +44,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  2 files changed, 130 insertions(+), 3 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 69836b2d..3e924f6f 100644
+index 867bd857..c332431a 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -23690,6 +23690,12 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
+@@ -24174,6 +24174,12 @@ string CompilerMSL::image_type_glsl(const SPIRType &type, uint32_t id, bool memb
  // the answer holds whether or not the branch becomes straight-line code.
  // Nested branches narrow the set of the enclosing side.
  //
@@ -60,7 +60,7 @@ index 69836b2d..3e924f6f 100644
  // Only the entry point is analysed, where the lane index and the group size
  // can be declared. Not narrowed: invocations that left through a return, a
  // discard or a loop exit before the operation, the cases of a switch, and
-@@ -23713,15 +23719,17 @@ void CompilerMSL::analyze_subgroup_branch_masks()
+@@ -24197,15 +24203,17 @@ void CompilerMSL::analyze_subgroup_branch_masks()
  	{
  		if (!cfg.is_reachable(block_id))
  			continue;
@@ -80,7 +80,7 @@ index 69836b2d..3e924f6f 100644
  		}
  		if (!found)
  			continue;
-@@ -23754,7 +23762,7 @@ void CompilerMSL::analyze_subgroup_branch_masks()
+@@ -24238,7 +24246,7 @@ void CompilerMSL::analyze_subgroup_branch_masks()
  			}
  			child_id = header_id;
  		}
@@ -89,7 +89,7 @@ index 69836b2d..3e924f6f 100644
  		needs_size = needs_size || (inside && (elect || first_lane));
  	}
  
-@@ -24139,6 +24147,14 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
+@@ -24623,6 +24631,14 @@ void CompilerMSL::emit_subgroup_op(const Instruction &i)
  		return;
  	}
  
@@ -104,7 +104,7 @@ index 69836b2d..3e924f6f 100644
  	switch (op)
  	{
  	// Inside a branch analyze_subgroup_branch_masks() chose, an elect, a broadcast
-@@ -24622,6 +24638,114 @@ bool CompilerMSL::emit_appgl_subgroup_arithmetic_df64(uint32_t result_type, uint
+@@ -25106,6 +25122,114 @@ bool CompilerMSL::emit_appgl_subgroup_arithmetic_df64(uint32_t result_type, uint
  	return true;
  }
  
@@ -220,10 +220,10 @@ index 69836b2d..3e924f6f 100644
  // for generating casts in the backend. To avoid generating illegal MSL when the canonical
  // function constant type (from deduplicated SpecId) is Boolean, fall back to value-cast in
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 3bf739d5..860c8ea9 100644
+index f8d466f7..bba52253 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1316,6 +1316,9 @@ protected:
+@@ -1336,6 +1336,9 @@ protected:
  	                              uint32_t op_idx, SPIRType::BaseType int_type, SPIRType::BaseType uint_type);
  	bool emit_appgl_subgroup_arithmetic_df64(uint32_t result_type, uint32_t result_id, Op op, const uint32_t *ops,
  	                                         uint32_t op_idx);

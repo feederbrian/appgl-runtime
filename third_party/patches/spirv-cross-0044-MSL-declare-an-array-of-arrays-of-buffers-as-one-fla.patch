@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 22 Sep 2026 22:50:51 -0700
-Subject: [PATCH 44/89] MSL: declare an array of arrays of buffers as one
+Subject: [PATCH 44/90] MSL: declare an array of arrays of buffers as one
  flattened array
 
 Metal has no arrays of arrays of buffers, and the MSL backend threw for
@@ -28,10 +28,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  3 files changed, 30 insertions(+), 18 deletions(-)
 
 diff --git a/spirv_glsl.cpp b/spirv_glsl.cpp
-index 08a096d8..5a512025 100644
+index 389c9ceb..41d08e30 100644
 --- a/spirv_glsl.cpp
 +++ b/spirv_glsl.cpp
-@@ -11098,10 +11098,12 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
+@@ -11198,10 +11198,12 @@ string CompilerGLSL::access_chain_internal(uint32_t base, const uint32_t *indice
  		else if (!type->array.empty() || type->op == OpTypeCooperativeVectorNV)
  		{
  			// If we are flattening multidimensional arrays, only create opening bracket on first
@@ -48,7 +48,7 @@ index 08a096d8..5a512025 100644
  				if (pending_array_enclose)
  					expr += "[";
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 6069dc39..c9a47f72 100644
+index d32173c7..89efe473 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
 @@ -417,25 +417,31 @@ bool CompilerMSL::is_var_runtime_size_array(const SPIRVariable &var) const
@@ -108,7 +108,7 @@ index 6069dc39..c9a47f72 100644
  			          to_restrict(var.self, true), name, "[] =");
  			begin_scope();
  			uint32_t array_size = get_resource_array_size(type, var.self);
-@@ -19337,9 +19347,8 @@ void CompilerMSL::entry_point_args_discrete_descriptors(string &ep_args)
+@@ -19788,9 +19798,8 @@ void CompilerMSL::entry_point_args_discrete_descriptors(string &ep_args)
  
  			if (!type.array.empty())
  			{
@@ -121,10 +121,10 @@ index 6069dc39..c9a47f72 100644
  				uint32_t array_size = get_resource_array_size(type, var_id);
  				for (uint32_t i = 0; i < array_size; ++i)
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 7556c3c1..8d9bbde7 100644
+index 84f5050e..ff9740e8 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1299,6 +1299,7 @@ protected:
+@@ -1319,6 +1319,7 @@ protected:
  	// Allow Metal to use the array<T> template to make arrays a value type
  	std::string type_to_array_glsl(const SPIRType &type, uint32_t variable_id) override;
  	bool flatten_multidimensional_array(const SPIRType &type) const override;

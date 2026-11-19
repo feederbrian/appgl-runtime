@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 6 Nov 2026 03:16:43 -0800
-Subject: [PATCH 74/89] MSL: keep a stage's gl_CullDistance output in a local
+Subject: [PATCH 74/90] MSL: keep a stage's gl_CullDistance output in a local
  array
 
 Metal has no cull distance attribute, so the stage-out structure of a
@@ -29,10 +29,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  2 files changed, 27 insertions(+), 1 deletion(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index cee69e86..b9ec5906 100644
+index d142c057..da56178d 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -3991,6 +3991,23 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -4025,6 +4025,23 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  		return mbr_is_indexable ? join("[", idx, "]") : "";
  	};
  
@@ -56,7 +56,7 @@ index cee69e86..b9ec5906 100644
  	bool flatten_from_ib_var = false;
  	string flatten_from_ib_mbr_name;
  
-@@ -4145,7 +4162,9 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
+@@ -4170,7 +4187,9 @@ void CompilerMSL::add_composite_member_variable_to_interface_block(StorageClass
  		// Unflatten or flatten from [[stage_in]] or [[stage_out]] as appropriate.
  		if (!meta.strip_array && meta.allow_local_declaration)
  		{
@@ -67,7 +67,7 @@ index cee69e86..b9ec5906 100644
  			switch (storage)
  			{
  			case StorageClassInput:
-@@ -25187,6 +25206,10 @@ string CompilerMSL::builtin_to_glsl(BuiltIn builtin, StorageClass storage)
+@@ -25661,6 +25680,10 @@ string CompilerMSL::builtin_to_glsl(BuiltIn builtin, StorageClass storage)
  			break;
  		if (is_mesh_shader())
  			break;
@@ -79,10 +79,10 @@ index cee69e86..b9ec5906 100644
  		    !is_stage_output_builtin_masked(builtin))
  			return stage_out_var_name + "." + CompilerGLSL::builtin_to_glsl(builtin, storage);
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 63830dc4..22b94bd8 100644
+index 3b6b8efc..7a0c43e6 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1803,6 +1803,9 @@ protected:
+@@ -1839,6 +1839,9 @@ protected:
  	VariableID mesh_out_per_vertex = 0;
  	VariableID mesh_out_per_primitive = 0;
  	VariableID stage_out_masked_builtin_type_id = 0;

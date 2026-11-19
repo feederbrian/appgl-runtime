@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 19 Sep 2026 06:13:58 -0700
-Subject: [PATCH 40/89] MSL: build df64 vector swizzles from single components
+Subject: [PATCH 40/90] MSL: build df64 vector swizzles from single components
 
 An fp64-emulated vector is a struct whose members name single
 components; only the four-component struct adds xy, zw and xyz views.
@@ -23,10 +23,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  4 files changed, 51 insertions(+), 3 deletions(-)
 
 diff --git a/spirv_glsl.cpp b/spirv_glsl.cpp
-index 422ea498..f3d5b157 100644
+index ecefcde7..62431d69 100644
 --- a/spirv_glsl.cpp
 +++ b/spirv_glsl.cpp
-@@ -12364,6 +12364,30 @@ string CompilerGLSL::build_composite_combiner(uint32_t return_type, const uint32
+@@ -12471,6 +12471,30 @@ string CompilerGLSL::build_composite_combiner(uint32_t return_type, const uint32
  	bool can_apply_swizzle_opt = type.basetype != SPIRType::Struct && type.array.empty() && type.columns == 1 &&
  	                             type.op != OpTypeCooperativeMatrixKHR;
  	bool swizzle_optimization = false;
@@ -57,7 +57,7 @@ index 422ea498..f3d5b157 100644
  
  	for (uint32_t i = 0; i < length; i++)
  	{
-@@ -12371,7 +12395,7 @@ string CompilerGLSL::build_composite_combiner(uint32_t return_type, const uint32
+@@ -12478,7 +12502,7 @@ string CompilerGLSL::build_composite_combiner(uint32_t return_type, const uint32
  
  		// If we're merging another scalar which belongs to the same base
  		// object, just merge the swizzles to avoid triggering more than 1 expression read as much as possible!
@@ -66,7 +66,7 @@ index 422ea498..f3d5b157 100644
  		{
  			// Only supposed to be used for vector swizzle -> scalar.
  			assert(!e->expression.empty() && e->expression.front() == '.');
-@@ -12401,7 +12425,9 @@ string CompilerGLSL::build_composite_combiner(uint32_t return_type, const uint32
+@@ -12508,7 +12532,9 @@ string CompilerGLSL::build_composite_combiner(uint32_t return_type, const uint32
  				// Case 2:
  				//  foo.xyz: Duplicate swizzle won't kick in.
  				//           If foo is vec3, we can remove xyz, giving just foo.
@@ -77,7 +77,7 @@ index 422ea498..f3d5b157 100644
  					remove_unity_swizzle(base, subop);
  
  				// Strips away redundant parens if we created them during component extraction.
-@@ -12418,6 +12444,7 @@ string CompilerGLSL::build_composite_combiner(uint32_t return_type, const uint32
+@@ -12525,6 +12551,7 @@ string CompilerGLSL::build_composite_combiner(uint32_t return_type, const uint32
  			bool uses_buffer_offset =
  			    type.basetype == SPIRType::Struct && has_member_decoration(type.self, i, DecorationOffset);
  			subop = to_composite_constructor_expression(type, elems[i], uses_buffer_offset);
@@ -85,7 +85,7 @@ index 422ea498..f3d5b157 100644
  		}
  
  		base = e ? e->base_expression : ID(0);
-@@ -12428,7 +12455,7 @@ string CompilerGLSL::build_composite_combiner(uint32_t return_type, const uint32
+@@ -12535,7 +12562,7 @@ string CompilerGLSL::build_composite_combiner(uint32_t return_type, const uint32
  		if (backend.swizzle_is_function)
  			subop += "()";
  
@@ -94,7 +94,7 @@ index 422ea498..f3d5b157 100644
  			remove_unity_swizzle(base, subop);
  		// Strips away redundant parens if we created them during component extraction.
  		strip_enclosed_expression(subop);
-@@ -13903,6 +13930,10 @@ void CompilerGLSL::emit_instruction(const Instruction &instruction)
+@@ -14031,6 +14058,10 @@ void CompilerGLSL::emit_instruction(const Instruction &instruction)
  		if (!shuffle && has_extended_decoration(vec0, SPIRVCrossDecorationPhysicalTypePacked))
  			shuffle = true;
  
@@ -102,10 +102,10 @@ index 422ea498..f3d5b157 100644
 +		if (!shuffle && !vector_type_can_swizzle(type0))
 +			shuffle = true;
 +
- 		string expr;
- 		bool should_fwd, trivial_forward;
- 
-@@ -17843,6 +17874,11 @@ bool CompilerGLSL::is_user_type_structured(uint32_t /*id*/) const
+ 		// Long vector, force shuffle path since we cannot use swizzles.
+ 		if (type0.vecsize > 4)
+ 			shuffle = true;
+@@ -18013,6 +18044,11 @@ bool CompilerGLSL::is_user_type_structured(uint32_t /*id*/) const
  	return false; // GLSL itself does not have structured user type, but HLSL does with StructuredBuffer and RWStructuredBuffer resources.
  }
  
@@ -118,7 +118,7 @@ index 422ea498..f3d5b157 100644
  {
  	auto &type = expression_type(id);
 diff --git a/spirv_glsl.hpp b/spirv_glsl.hpp
-index de0f61d2..6cb364c0 100644
+index 07f5e554..dfde6a8b 100644
 --- a/spirv_glsl.hpp
 +++ b/spirv_glsl.hpp
 @@ -521,6 +521,8 @@ protected:
@@ -131,7 +131,7 @@ index de0f61d2..6cb364c0 100644
  	                            SmallVector<uint32_t> chain);
  
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 6d6e008e..89604dfe 100644
+index 07a4dd44..7482e11a 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
 @@ -466,6 +466,11 @@ bool CompilerMSL::builtin_translates_to_nonarray(BuiltIn builtin) const
@@ -147,10 +147,10 @@ index 6d6e008e..89604dfe 100644
  {
  	bool need_sample_pos = active_input_builtins.get(BuiltInSamplePosition);
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 7023c86a..69fc036c 100644
+index 1e99a851..dd1ba3ac 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1329,6 +1329,11 @@ protected:
+@@ -1349,6 +1349,11 @@ protected:
  	// Returns true for BuiltInSampleMask because gl_SampleMask[] is an array in SPIR-V, but [[sample_mask]] is a scalar in Metal.
  	bool builtin_translates_to_nonarray(BuiltIn builtin) const override;
  

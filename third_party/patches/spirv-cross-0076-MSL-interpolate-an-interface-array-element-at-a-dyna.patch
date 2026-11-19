@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Fri, 6 Nov 2026 04:22:47 -0800
-Subject: [PATCH 76/89] MSL: interpolate an interface array element at a
+Subject: [PATCH 76/90] MSL: interpolate an interface array element at a
  dynamic index
 
 GLSL 4.60 section 8.14.2: arrayed inputs given to the interpolation
@@ -28,10 +28,10 @@ Co-Authored-By: Claude Fable 5.1 <noreply@anthropic.com>
  2 files changed, 111 insertions(+), 20 deletions(-)
 
 diff --git a/spirv_msl.cpp b/spirv_msl.cpp
-index 5338a21b..0d736aad 100644
+index 322beff7..f256d96b 100644
 --- a/spirv_msl.cpp
 +++ b/spirv_msl.cpp
-@@ -13430,7 +13430,9 @@ uint32_t CompilerMSL::get_interpolant_member_count(const SPIRType &type) const
+@@ -13550,7 +13550,9 @@ uint32_t CompilerMSL::get_interpolant_member_count(const SPIRType &type) const
  // Sets the interface member index for an access chain to a pull-model interpolant: the stage-in member that holds
  // the scalar or vector the chain selects. The stage-in members of an input follow its declaration, the outermost
  // array index slowest and the matrix column fastest, the members of a structure in order, so an index steps over
@@ -42,7 +42,7 @@ index 5338a21b..0d736aad 100644
  void CompilerMSL::fix_up_interpolant_access_chain(const uint32_t *ops, uint32_t length)
  {
  	auto *var = maybe_get_backing_variable(ops[2]);
-@@ -13458,6 +13460,7 @@ void CompilerMSL::fix_up_interpolant_access_chain(const uint32_t *ops, uint32_t
+@@ -13578,6 +13580,7 @@ void CompilerMSL::fix_up_interpolant_access_chain(const uint32_t *ops, uint32_t
  	uint32_t interface_index =
  	    has_index ? get_extended_decoration(var->self, SPIRVCrossDecorationInterfaceMemberIndex) : 0;
  	uint32_t offset = 0;
@@ -50,7 +50,7 @@ index 5338a21b..0d736aad 100644
  	for (uint32_t i = 0; i < uint32_t(indices.size()); ++i)
  	{
  		if (is_vector(*type) && !is_array(*type) && is_scalar(result_type))
-@@ -13469,23 +13472,32 @@ void CompilerMSL::fix_up_interpolant_access_chain(const uint32_t *ops, uint32_t
+@@ -13589,23 +13592,32 @@ void CompilerMSL::fix_up_interpolant_access_chain(const uint32_t *ops, uint32_t
  		}
  
  		auto *c = maybe_get<SPIRConstant>(indices[i]);
@@ -89,7 +89,7 @@ index 5338a21b..0d736aad 100644
  			if (!has_index)
  			{
  				// A member of the variable's own structure: the index of its first stage-in member, which is
-@@ -13513,6 +13525,75 @@ void CompilerMSL::fix_up_interpolant_access_chain(const uint32_t *ops, uint32_t
+@@ -13633,6 +13645,75 @@ void CompilerMSL::fix_up_interpolant_access_chain(const uint32_t *ops, uint32_t
  		return;
  	// Save this to the access chain itself so we can recover it later when calling an interpolation function.
  	set_extended_decoration(ops[1], SPIRVCrossDecorationInterfaceMemberIndex, interface_index + offset);
@@ -165,7 +165,7 @@ index 5338a21b..0d736aad 100644
  }
  
  
-@@ -17337,7 +17418,6 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -17646,7 +17727,6 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  		// We can't just emit the expression normally, because the qualified name contains a call to the default
  		// interpolate method, or refers to a local variable. We saved the interface index we need; use it to construct
  		// the base for the method call.
@@ -173,7 +173,7 @@ index 5338a21b..0d736aad 100644
  		string component;
  		if (has_extended_decoration(args[0], SPIRVCrossDecorationInterpolantComponentExpr))
  		{
-@@ -17348,16 +17428,14 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -17657,16 +17737,14 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  			else
  				component = join(".", index_to_swizzle(c->scalar()));
  		}
@@ -193,7 +193,7 @@ index 5338a21b..0d736aad 100644
  		string component;
  		if (has_extended_decoration(args[0], SPIRVCrossDecorationInterpolantComponentExpr))
  		{
-@@ -17369,15 +17447,15 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -17678,15 +17756,15 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  				component = join(".", index_to_swizzle(c->scalar()));
  		}
  		emit_op(result_type, id,
@@ -213,7 +213,7 @@ index 5338a21b..0d736aad 100644
  		string component;
  		if (has_extended_decoration(args[0], SPIRVCrossDecorationInterpolantComponentExpr))
  		{
-@@ -17400,9 +17478,10 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
+@@ -17709,9 +17787,10 @@ void CompilerMSL::emit_glsl_op(uint32_t result_type, uint32_t id, uint32_t eop,
  		// pixel and the comparison fails. CKPT125 (AppGL): use a clean 0.5 bias for the AppGL
  		// vendored SPIRV-Cross fork — Metal on Apple GPUs handles the boundary case correctly.
  		emit_op(result_type, id,
@@ -228,10 +228,10 @@ index 5338a21b..0d736aad 100644
  	}
  
 diff --git a/spirv_msl.hpp b/spirv_msl.hpp
-index 95586ae8..c84613be 100644
+index e5ef7b83..895c6d95 100644
 --- a/spirv_msl.hpp
 +++ b/spirv_msl.hpp
-@@ -1721,6 +1721,9 @@ protected:
+@@ -1757,6 +1757,9 @@ protected:
  	                                            bool &is_packed) override;
  	void fix_up_interpolant_access_chain(const uint32_t *ops, uint32_t length);
  	uint32_t get_interpolant_member_count(const SPIRType &type) const;
@@ -241,7 +241,7 @@ index 95586ae8..c84613be 100644
  	bool check_physical_type_cast(std::string &expr, const SPIRType *type, uint32_t physical_type) override;
  
  	bool emit_tessellation_access_chain(const uint32_t *ops, uint32_t length);
-@@ -1872,6 +1875,15 @@ protected:
+@@ -1910,6 +1913,15 @@ protected:
  	std::unordered_set<uint32_t> pull_model_inputs;
  	// The indices of each access chain into a pull-model input, counted from the variable.
  	std::unordered_map<uint32_t, SmallVector<uint32_t>> interpolant_chain_indices;
