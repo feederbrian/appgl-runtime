@@ -376,6 +376,17 @@ void seedBaseExtensions(RegistryState& state) {
     if (nvComputeShaderDerivativesRequested()) {
         appendExtensionIfMissing(state, "GL_NV_compute_shader_derivatives");
     }
+    // The sRGB R8 and RG8 internal formats and the packed float vertex
+    // type, in either profile, each name while its own flag is on.
+    if (extTextureSrgbR8Requested()) {
+        appendExtensionIfMissing(state, "GL_EXT_texture_sRGB_R8");
+    }
+    if (extTextureSrgbRG8Requested()) {
+        appendExtensionIfMissing(state, "GL_EXT_texture_sRGB_RG8");
+    }
+    if (arbVertexType10f11f11fRevRequested()) {
+        appendExtensionIfMissing(state, "GL_ARB_vertex_type_10f_11f_11f_rev");
+    }
     // The atomic memory functions on 64-bit integers and on single-precision
     // floats, in either profile, each name while its own switch is on; the
     // shading-language directive and macro follow the name.

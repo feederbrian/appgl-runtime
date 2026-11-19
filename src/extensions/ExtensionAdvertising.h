@@ -106,6 +106,26 @@ bool arbDepthClampRequested();
 // and an ASTC image of TEXTURE_3D is refused with INVALID_OPERATION.
 bool khrTextureCompressionAstcSliced3dRequested();
 
+// GL_EXT_texture_sRGB_R8 and GL_EXT_texture_sRGB_RG8: the internal formats
+// SR8_EXT and SRG8_EXT, 8-bit red and red-green components encoded in the
+// sRGB color space and decoded when sampled (GL 4.6 section 8.24), for
+// TexImage* and TexStorage*, in either profile. They are not
+// color-renderable. While a function is false its name is not advertised
+// and its internal format is refused as one the implementation does not
+// have.
+// False unless APPGL_ADVERTISE_EXT_TEXTURE_SRGB_R8=1.
+bool extTextureSrgbR8Requested();
+// False unless APPGL_ADVERTISE_EXT_TEXTURE_SRGB_RG8=1.
+bool extTextureSrgbRG8Requested();
+
+// GL_ARB_vertex_type_10f_11f_11f_rev: the packed vertex attribute type
+// UNSIGNED_INT_10F_11F_11F_REV (two 11-bit and one 10-bit unsigned float
+// in one word), under the extension's name, in either profile. While it
+// is false the name is not advertised and its shading-language macro is
+// undefined; the type is core from GL 4.4 and is accepted either way.
+// False unless APPGL_ADVERTISE_ARB_VERTEX_TYPE_10F_11F_11F_REV=1.
+bool arbVertexType10f11f11fRevRequested();
+
 // GL_INTEL_blackhole_render: while BLACKHOLE_RENDER_INTEL is enabled the
 // rendering commands (GL 4.6 section 2.4: the drawing commands,
 // BlitFramebuffer, Clear, ClearBuffer* and DispatchCompute*) have no

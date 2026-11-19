@@ -953,6 +953,27 @@ bool khrTextureCompressionAstcSliced3dRequested() {
     return enabled;
 }
 
+bool extTextureSrgbR8Requested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ext-texture-srgb-r8", {},
+        {"APPGL_ADVERTISE_EXT_TEXTURE_SRGB_R8"}, false);
+    return enabled;
+}
+
+bool extTextureSrgbRG8Requested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ext-texture-srgb-rg8", {},
+        {"APPGL_ADVERTISE_EXT_TEXTURE_SRGB_RG8"}, false);
+    return enabled;
+}
+
+bool arbVertexType10f11f11fRevRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-arb-vertex-type-10f-11f-11f-rev", {},
+        {"APPGL_ADVERTISE_ARB_VERTEX_TYPE_10F_11F_11F_REV"}, false);
+    return enabled;
+}
+
 bool intelBlackholeRenderRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-intel-blackhole-render", {},
