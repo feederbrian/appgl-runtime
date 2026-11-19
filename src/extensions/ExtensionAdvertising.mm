@@ -970,7 +970,7 @@ bool extTextureSrgbRG8Requested() {
 bool arbVertexType10f11f11fRevRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-vertex-type-10f-11f-11f-rev", {},
-        {"APPGL_ADVERTISE_ARB_VERTEX_TYPE_10F_11F_11F_REV"}, false);
+        {"APPGL_ADVERTISE_ARB_VERTEX_TYPE_10F_11F_11F_REV"}, true);
     return enabled;
 }
 

@@ -123,7 +123,7 @@ bool extTextureSrgbRG8Requested();
 // in one word), under the extension's name, in either profile. While it
 // is false the name is not advertised and its shading-language macro is
 // undefined; the type is core from GL 4.4 and is accepted either way.
-// False unless APPGL_ADVERTISE_ARB_VERTEX_TYPE_10F_11F_11F_REV=1.
+// True unless APPGL_ADVERTISE_ARB_VERTEX_TYPE_10F_11F_11F_REV=0.
 bool arbVertexType10f11f11fRevRequested();
 
 // GL_INTEL_blackhole_render: while BLACKHOLE_RENDER_INTEL is enabled the
