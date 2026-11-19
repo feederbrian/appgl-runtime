@@ -773,6 +773,42 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
                         vbo->shadowBytes.size());
                 }
                 if (startOff <= vbo->shadowBytes.size()) {
+                    // GL 4.6 core section 10.3.6 applies primitive restart
+                    // to the base-vertex element draws as to every
+                    // DrawElements command, the element compared before
+                    // basevertex is added. Metal ends a strip only at the
+                    // all-ones index of the index type, so when the restart
+                    // index occurs in the drawn elements they are drawn as
+                    // the primitives of each segment, as glDrawElements
+                    // draws them, and the element buffer is not handed to
+                    // the encoder.
+                    std::vector<std::uint32_t> restartExpandedIndices;
+                    GLenum restartExpandedMode = mode;
+                    const bool useRestartExpansion =
+                        buildPrimitiveRestartExpandedElements(
+                            mode, type, effectiveType, effectivePtr, count,
+                            *impl_->state, restartExpandedIndices,
+                            restartExpandedMode);
+                    static const bool tracePrimitiveRestart =
+                        std::getenv("APPGL_TRACE_PRIMITIVE_RESTART") != nullptr;
+                    if (tracePrimitiveRestart &&
+                        (impl_->state->isEnabled(GL_PRIMITIVE_RESTART) ||
+                         impl_->state->isEnabled(GL_PRIMITIVE_RESTART_FIXED_INDEX))) {
+                        std::fprintf(stderr,
+                            "[APPGL] primitive-restart route=base-vertex"
+                            " mode=0x%04x count=%d basevertex=%d expanded=%d"
+                            " expanded-mode=0x%04x expanded-count=%zu\n",
+                            static_cast<unsigned>(mode),
+                            static_cast<int>(count),
+                            static_cast<int>(basevertex),
+                            useRestartExpansion ? 1 : 0,
+                            static_cast<unsigned>(restartExpandedMode),
+                            restartExpandedIndices.size());
+                    }
+                    if (useRestartExpansion && restartExpandedIndices.empty()) {
+                        // Every segment is shorter than one primitive.
+                        return true;
+                    }
                     TranslatedDrawInfo& tdi = reusableTranslatedDrawInfo();
                     tdi.mode = mode;
                     tdi.vertexCount = count;
@@ -792,7 +828,15 @@ bool GLContext::drawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, 
                     tdi.indexCount = count;
                     tdi.indexType = effectiveType;
                     tdi.glIndexBuffer = elementBufferName;
-                    if (!elementIndexTypeNeedsExpansion(type) &&
+                    if (useRestartExpansion) {
+                        const GLsizei expandedCount = static_cast<GLsizei>(
+                            restartExpandedIndices.size());
+                        tdi.mode = restartExpandedMode;
+                        tdi.vertexCount = expandedCount;
+                        tdi.indices = restartExpandedIndices.data();
+                        tdi.indexCount = expandedCount;
+                        tdi.indexType = GL_UNSIGNED_INT;
+                    } else if (!elementIndexTypeNeedsExpansion(type) &&
                         elementBuffer != nullptr &&
                         elementBuffer->metalBuffer != nullptr) {
                         tdi.metalIndexBuffer = elementBuffer->metalBuffer;
