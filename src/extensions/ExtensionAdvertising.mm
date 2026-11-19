@@ -914,7 +914,7 @@ bool arbVertexArrayBgraRequested() {
 bool extVertexArrayBgraRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-vertex-array-bgra", {},
-        {"APPGL_ADVERTISE_EXT_VERTEX_ARRAY_BGRA"}, false);
+        {"APPGL_ADVERTISE_EXT_VERTEX_ARRAY_BGRA"}, true);
     return enabled;
 }
 

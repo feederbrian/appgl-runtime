@@ -234,7 +234,7 @@ bool arbVertexArrayBgraRequested();
 // GL_EXT_vertex_array_bgra: the same component ordering under the EXT name,
 // in either profile. While it is false the name is not advertised and its
 // shading-language macro is undefined; the size is accepted either way.
-// False unless APPGL_ADVERTISE_EXT_VERTEX_ARRAY_BGRA=1.
+// True unless APPGL_ADVERTISE_EXT_VERTEX_ARRAY_BGRA=0.
 bool extVertexArrayBgraRequested();
 
 // GL_NV_shader_atomic_int64: the atomic memory functions on 64-bit signed and
