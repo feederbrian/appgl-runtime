@@ -445,6 +445,12 @@
 #ifndef GL_COORD_REPLACE
 #define GL_COORD_REPLACE 0x8862
 #endif
+#ifndef GL_POINT_SMOOTH
+#define GL_POINT_SMOOTH 0x0B10
+#endif
+#ifndef GL_ALIASED_POINT_SIZE_RANGE
+#define GL_ALIASED_POINT_SIZE_RANGE 0x846D
+#endif
 #ifndef GL_COMBINE
 #define GL_COMBINE 0x8570
 #endif
@@ -43865,6 +43871,58 @@ fragment float4 appgl_bptc_readback_fs(
             }
         }
     }
+    // GL 4.6 compatibility section 14.4: the size of a point the
+    // fixed-function vertex stage processes is the PointSize state times
+    // the distance attenuation factor sqrt(1 / (a + b d + c d^2)), d the
+    // eye-coordinate distance from the eye, (0, 0, 0, 1) in eye
+    // coordinates, to the vertex, clamped to [POINT_SIZE_MIN,
+    // POINT_SIZE_MAX] and then to the implementation's point size range
+    // (the smooth range while POINT_SMOOTH is enabled and point sprites
+    // are not, else the aliased range). A factor whose denominator is not
+    // positive leaves the size as it is. The fade of a multisample point's
+    // alpha, which the section leaves to the implementation, is not done.
+    float fixedFunctionDerivedPointSize(const float objectPosition[4]) const {
+        float size = state != nullptr ? state->rasterState().pointSize : 1.0f;
+        if (!std::isfinite(size) || size <= 0.0f) {
+            size = 1.0f;
+        }
+        const float a = pointParams.distanceAttenuation[0];
+        const float b = pointParams.distanceAttenuation[1];
+        const float c = pointParams.distanceAttenuation[2];
+        if (a != 1.0f || b != 0.0f || c != 0.0f) {
+            const Matrix4 modelView = matrixState.modelView();
+            float eye[4] = {};
+            for (int row = 0; row < 4; ++row) {
+                eye[row] =
+                    modelView.m[0 * 4 + row] * objectPosition[0] +
+                    modelView.m[1 * 4 + row] * objectPosition[1] +
+                    modelView.m[2 * 4 + row] * objectPosition[2] +
+                    modelView.m[3 * 4 + row] * objectPosition[3];
+            }
+            const float invW = eye[3] != 0.0f ? 1.0f / eye[3] : 1.0f;
+            const float x = eye[0] * invW;
+            const float y = eye[1] * invW;
+            const float z = eye[2] * invW;
+            const float distance = std::sqrt(x * x + y * y + z * z);
+            const float denominator =
+                a + b * distance + c * distance * distance;
+            if (std::isfinite(denominator) && denominator > 0.0f) {
+                size *= std::sqrt(1.0f / denominator);
+            }
+        }
+        size = std::max(size, pointParams.sizeMin);
+        size = std::min(size, pointParams.sizeMax);
+        GLfloat range[2] = {1.0f, 256.0f};
+        if (capabilities != nullptr && state != nullptr) {
+            const bool smooth = state->isEnabled(GL_POINT_SMOOTH) &&
+                                !state->isEnabled(GL_POINT_SPRITE);
+            (void)capabilities->queryFloat(
+                smooth ? GL_SMOOTH_POINT_SIZE_RANGE : GL_ALIASED_POINT_SIZE_RANGE,
+                range);
+        }
+        return std::clamp(size, range[0], std::max(range[0], range[1]));
+    }
+
     struct FixedFunctionPointParameters {
         float sizeMin = 0.0f;
         // Initial value: the largest supported point size, the upper end of

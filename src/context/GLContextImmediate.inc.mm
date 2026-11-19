@@ -8792,7 +8792,9 @@ void GLContext::endImmediate() {
         auto appendSpritePointQuad = [&](const Impl::ImmediateModeVertex& src) {
             const ClipVertex c = toClip(src);
             if (!c.ok) return;
-            const float spriteSize = pointSize;
+            const float spriteSize = applicationVertexShaderActive
+                ? pointSize
+                : impl_->fixedFunctionDerivedPointSize(src.position);
             if (firstSpriteSize == 0.0f) {
                 firstSpriteSize = spriteSize;
             }
@@ -13834,7 +13836,9 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 if (!c.ok) {
                     return;
                 }
-                const float clientSpriteSize = pointSize;
+                const float clientSpriteSize = clientArrayFixedFunctionPoints
+                    ? impl_->fixedFunctionDerivedPointSize(src.position)
+                    : pointSize;
                 if (firstClientSpriteSize == 0.0f) {
                     firstClientSpriteSize = clientSpriteSize;
                 }
