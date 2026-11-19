@@ -196,7 +196,9 @@ static bool appglBuildGenericClientSnapshot(
                 state.pointer == 0 || (!floatArray && convertedBytes == 0) ||
                 state.integer || state.longData ||
                 (divisor != 0 && !convertAndInstanceArrays) ||
-                state.size < 1 || state.size > 4 || state.stride < 0) {
+                ((state.size < 1 || state.size > 4) &&
+                 !appglVertexArraySizeIsBgra(state.size)) ||
+                state.stride < 0) {
                 return false;
             }
             attribute.converted = !floatArray;
@@ -206,7 +208,9 @@ static bool appglBuildGenericClientSnapshot(
                 floatArray ? sizeof(GLfloat) : convertedBytes;
             attribute.divisor = divisor;
             attribute.sourceBytes =
-                static_cast<std::size_t>(state.size) * attribute.componentBytes;
+                static_cast<std::size_t>(
+                    appglVertexArrayComponentCount(state.size)) *
+                attribute.componentBytes;
             attribute.sourceStride = state.stride != 0
                 ? static_cast<std::size_t>(state.stride) : attribute.sourceBytes;
             hasClientArray = true;
@@ -286,8 +290,12 @@ static bool appglBuildGenericClientSnapshot(
             std::memcpy(value.data(), source, attribute.sourceBytes);
             return value;
         }
-        for (GLint c = 0; c < attribute.state->size; ++c) {
-            value[static_cast<std::size_t>(c)] = appglClientArrayComponentAsFloat(
+        // BGRA: the first value is the third in memory, the third the first.
+        const bool bgra = appglVertexArraySizeIsBgra(attribute.state->size);
+        const GLint values = appglVertexArrayComponentCount(attribute.state->size);
+        for (GLint c = 0; c < values; ++c) {
+            const GLint slot = (bgra && (c == 0 || c == 2)) ? 2 - c : c;
+            value[static_cast<std::size_t>(slot)] = appglClientArrayComponentAsFloat(
                 source + static_cast<std::size_t>(c) * attribute.componentBytes,
                 attribute.type, attribute.normalized);
         }

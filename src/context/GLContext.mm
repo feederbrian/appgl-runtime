@@ -57773,7 +57773,8 @@ static ResolvedVertexAttrib resolveVertexAttrib(
          attr.type == GL_UNSIGNED_INT_10F_11F_11F_REV)
             ? sizeof(GLuint)
             : attributeScalarBytes(attr.type) *
-                static_cast<std::size_t>(attr.size);
+                static_cast<std::size_t>(
+                    appglVertexArrayComponentCount(attr.size));
     ResolvedVertexAttrib r;
     // GL 4.3 separated vertex format: attribute[i].bindingIndex = i by
     // default (see `GLObjectStore::initializeVertexArray`), and
@@ -63408,13 +63409,15 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
         colorArray.enabled &&
         (colorArray.pointer != nullptr || colorArray.bufferName != 0) &&
         appglLegacyClientArrayTypeConvertibleToFloat(colorArray.type) &&
-        colorArray.size >= 3 && colorArray.size <= 4;
+        ((colorArray.size >= 3 && colorArray.size <= 4) ||
+         appglVertexArraySizeIsBgra(colorArray.size));
     const bool secondaryColorArrayUsable =
         secondaryColorArray.enabled &&
         (secondaryColorArray.pointer != nullptr ||
          secondaryColorArray.bufferName != 0) &&
         appglLegacyClientArrayTypeConvertibleToFloat(secondaryColorArray.type) &&
-        secondaryColorArray.size == 3;
+        (secondaryColorArray.size == 3 ||
+         appglVertexArraySizeIsBgra(secondaryColorArray.size));
     const bool texCoordArrayUsable =
         texCoordArray.enabled &&
         (texCoordArray.pointer != nullptr || texCoordArray.bufferName != 0) &&
@@ -63581,7 +63584,11 @@ bool GLContext::Impl::encodeLegacyClientArrayTranslatedProgramDraw(
                     vertex.secondaryColor)) {
                 return false;
             }
-            vertex.secondaryColor[3] = 1.0f;
+            // An array of three values gives the vertex an alpha of 1; an
+            // array of size BGRA holds four values and gives it the fourth.
+            if (!appglVertexArraySizeIsBgra(secondaryColorArray.size)) {
+                vertex.secondaryColor[3] = 1.0f;
+            }
         }
         std::memcpy(vertex.texcoord, immediate.currentTexcoord,
                     sizeof(vertex.texcoord));

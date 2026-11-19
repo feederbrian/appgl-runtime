@@ -2533,8 +2533,15 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     [&](const std::uint8_t* src,
                         const GLVertexAttributeState& attr,
                         int component) -> float {
-                    if (component >= attr.size) {
+                    if (component >= appglVertexArrayComponentCount(attr.size)) {
                         return defaultFloatComponent(component);
+                    }
+                    // BGRA: the first value is the third of the element and
+                    // the third the first (a packed word's x is in bits
+                    // 20-29).
+                    if (appglVertexArraySizeIsBgra(attr.size) &&
+                        (component == 0 || component == 2)) {
+                        component = 2 - component;
                     }
                     if (appglLegacyClientArrayTypeIsPacked(attr.type)) {
                         // One 32-bit word carries all four components.
@@ -2725,7 +2732,8 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                         const std::size_t sourceElementBytes = packedWord
                             ? sizeof(GLuint)
                             : scalarBytes *
-                                static_cast<std::size_t>(std::max(0, attr.size));
+                                static_cast<std::size_t>(std::max(
+                                    0, appglVertexArrayComponentCount(attr.size)));
                         const bool usesFloatShaderInput =
                             !shaderVertexInputIsSignedInteger(input.type) &&
                             !shaderVertexInputIsUnsignedInteger(input.type);
@@ -2737,7 +2745,9 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                             attr.longData;
                         if (!attr.enabled || attr.useSeparatedFormat ||
                             effectiveVertexAttribDivisor(attr, *vao) != 0 ||
-                            attr.size < 1 || attr.size > 4 || scalarBytes == 0 ||
+                            ((attr.size < 1 || attr.size > 4) &&
+                             !appglVertexArraySizeIsBgra(attr.size)) ||
+                            scalarBytes == 0 ||
                             sourceElementBytes == 0 ||
                             resolved.stride < sourceElementBytes ||
                             (attr.longData && !usesFloatShaderInput) ||

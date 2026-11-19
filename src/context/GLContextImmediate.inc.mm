@@ -75,6 +75,19 @@ bool appglLegacyClientArrayTypeIsPacked(GLenum type) {
            type == GL_UNSIGNED_INT_2_10_10_10_REV;
 }
 
+// BGRA as the size of an array (GL 4.6 core section 10.3.2, compatibility
+// section 10.3.3): four values per element, the first, second, third and
+// fourth taken from the third, second, first and fourth in memory; in a
+// packed word x is in bits 20-29 and z in bits 0-9 (table 10.5).
+bool appglVertexArraySizeIsBgra(GLint size) {
+    return size == static_cast<GLint>(GL_BGRA);
+}
+
+// The number of values one array element holds: its size, four for BGRA.
+GLint appglVertexArrayComponentCount(GLint size) {
+    return appglVertexArraySizeIsBgra(size) ? 4 : size;
+}
+
 // Bytes one array element occupies: a packed word, or `componentCount`
 // components of `type`. Zero for a type the reader cannot decode.
 std::size_t appglLegacyClientArrayElementSize(GLenum type,
@@ -82,7 +95,8 @@ std::size_t appglLegacyClientArrayElementSize(GLenum type,
     if (appglLegacyClientArrayTypeIsPacked(type)) {
         return sizeof(GLuint);
     }
-    return static_cast<std::size_t>(std::max<GLint>(componentCount, 0)) *
+    return static_cast<std::size_t>(std::max<GLint>(
+               appglVertexArrayComponentCount(componentCount), 0)) *
         appglLegacyClientArrayComponentSize(type);
 }
 
@@ -175,6 +189,8 @@ bool appglLegacyClientArrayReadFloatVector(const std::uint8_t* base,
         appglLegacyClientArrayComponentSize(type);
     const std::size_t need =
         appglLegacyClientArrayElementSize(type, componentCount);
+    const bool bgra = appglVertexArraySizeIsBgra(componentCount);
+    componentCount = appglVertexArrayComponentCount(componentCount);
     if (base == nullptr || need == 0 || componentCount < 1 ||
         componentCount > 4) {
         return false;
@@ -202,6 +218,11 @@ bool appglLegacyClientArrayReadFloatVector(const std::uint8_t* base,
         for (GLint component = 0; component < componentCount; ++component) {
             out[component] = unpacked[component];
         }
+        // BGRA: the first value is the third of the element, the third
+        // the first.
+        if (bgra) {
+            std::swap(out[0], out[2]);
+        }
         return true;
     }
     for (GLint component = 0; component < componentCount; ++component) {
@@ -210,6 +231,9 @@ bool appglLegacyClientArrayReadFloatVector(const std::uint8_t* base,
                 static_cast<std::size_t>(component) * componentSize,
             type,
             normalizeIntegral && type != GL_FLOAT && type != GL_DOUBLE);
+    }
+    if (bgra) {
+        std::swap(out[0], out[2]);
     }
     return true;
 }
@@ -12417,7 +12441,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         colorArray.enabled &&
         colorArrayHasSource &&
         appglLegacyClientArrayTypeConvertibleToFloat(colorArray.type) &&
-        colorArray.size >= 3 && colorArray.size <= 4;
+        ((colorArray.size >= 3 && colorArray.size <= 4) ||
+         appglVertexArraySizeIsBgra(colorArray.size));
     const bool secondaryColorArrayHasSource =
         secondaryColorArray.pointer != nullptr ||
         secondaryColorArray.bufferName != 0;
@@ -12425,7 +12450,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         secondaryColorArray.enabled &&
         secondaryColorArrayHasSource &&
         appglLegacyClientArrayTypeConvertibleToFloat(secondaryColorArray.type) &&
-        secondaryColorArray.size == 3;
+        (secondaryColorArray.size == 3 ||
+         appglVertexArraySizeIsBgra(secondaryColorArray.size));
     const bool texCoordArrayHasSource =
         texCoordArray.pointer != nullptr || texCoordArray.bufferName != 0;
     const bool texCoordArrayUsable =
@@ -12649,7 +12675,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         : appglLegacyClientArrayElementSize(colorArray.type, colorArray.size);
     const std::size_t secondaryColorStride = secondaryColorArray.stride > 0
         ? static_cast<std::size_t>(secondaryColorArray.stride)
-        : appglLegacyClientArrayElementSize(secondaryColorArray.type, 3);
+        : appglLegacyClientArrayElementSize(secondaryColorArray.type,
+                                            secondaryColorArray.size);
     const std::size_t texCoordStride = texCoordArray.stride > 0
         ? static_cast<std::size_t>(texCoordArray.stride)
         : appglLegacyClientArrayElementSize(texCoordArray.type,
