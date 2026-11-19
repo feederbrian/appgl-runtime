@@ -219,7 +219,7 @@ bool arbPointParametersRequested();
 // context of the compatibility profile. While it is false the name is
 // not advertised and its shading-language macro is undefined; the state
 // is accepted either way.
-// False unless APPGL_ADVERTISE_EXT_TEXTURE_LOD_BIAS=1.
+// True unless APPGL_ADVERTISE_EXT_TEXTURE_LOD_BIAS=0.
 bool extTextureLodBiasRequested();
 
 // GL_NV_shader_atomic_int64: the atomic memory functions on 64-bit signed and

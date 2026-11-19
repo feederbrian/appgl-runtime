@@ -900,7 +900,7 @@ bool arbPointParametersRequested() {
 bool extTextureLodBiasRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-texture-lod-bias", {},
-        {"APPGL_ADVERTISE_EXT_TEXTURE_LOD_BIAS"}, false);
+        {"APPGL_ADVERTISE_EXT_TEXTURE_LOD_BIAS"}, true);
     return enabled;
 }
 
