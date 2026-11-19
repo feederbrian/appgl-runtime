@@ -115,7 +115,7 @@ bool khrTextureCompressionAstcSliced3dRequested();
 // have.
 // True unless APPGL_ADVERTISE_EXT_TEXTURE_SRGB_R8=0.
 bool extTextureSrgbR8Requested();
-// False unless APPGL_ADVERTISE_EXT_TEXTURE_SRGB_RG8=1.
+// True unless APPGL_ADVERTISE_EXT_TEXTURE_SRGB_RG8=0.
 bool extTextureSrgbRG8Requested();
 
 // GL_ARB_vertex_type_10f_11f_11f_rev: the packed vertex attribute type

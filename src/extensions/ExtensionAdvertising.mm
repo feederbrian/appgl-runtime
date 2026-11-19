@@ -963,7 +963,7 @@ bool extTextureSrgbR8Requested() {
 bool extTextureSrgbRG8Requested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-texture-srgb-rg8", {},
-        {"APPGL_ADVERTISE_EXT_TEXTURE_SRGB_RG8"}, false);
+        {"APPGL_ADVERTISE_EXT_TEXTURE_SRGB_RG8"}, true);
     return enabled;
 }
 
