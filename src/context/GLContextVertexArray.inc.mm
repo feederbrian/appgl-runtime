@@ -125,7 +125,11 @@ bool GLContext::vertexAttribPointer(
     GLsizei stride,
     const void* pointer
 ) {
-    if (size < 1 || size > 4 || stride < 0) {
+    // GL 4.6 core section 10.3.2, table 10.3: the size of a generic array is
+    // 1, 2, 3, 4 or BGRA (four values, read in memory as blue, green, red
+    // and alpha); VertexAttribPointer takes the errors of VertexAttribFormat.
+    const bool sizeIsBgra = (size == static_cast<GLint>(GL_BGRA));
+    if ((!sizeIsBgra && (size < 1 || size > 4)) || stride < 0) {
         pushError(GL_INVALID_VALUE);
         return false;
     }
@@ -142,7 +146,16 @@ bool GLContext::vertexAttribPointer(
     }
     if ((type == GL_INT_2_10_10_10_REV ||
          type == GL_UNSIGNED_INT_2_10_10_10_REV) &&
-        size != 4) {
+        size != 4 && !sizeIsBgra) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    // BGRA takes unsigned bytes or a packed type, and its values are always
+    // normalized: INVALID_OPERATION for another type or normalized FALSE.
+    if (sizeIsBgra &&
+        ((type != GL_UNSIGNED_BYTE && type != GL_INT_2_10_10_10_REV &&
+          type != GL_UNSIGNED_INT_2_10_10_10_REV) ||
+         normalized == GL_FALSE)) {
         pushError(GL_INVALID_OPERATION);
         return false;
     }
@@ -186,7 +199,7 @@ bool GLContext::vertexAttribPointer(
                 default: return 4;
             }
         };
-        effStride = static_cast<GLsizei>(size) * byteSize(type);
+        effStride = static_cast<GLsizei>(sizeIsBgra ? 4 : size) * byteSize(type);
         // A packed element is one 32-bit word whatever its component count.
         if (type == GL_INT_2_10_10_10_REV ||
             type == GL_UNSIGNED_INT_2_10_10_10_REV ||

@@ -6518,7 +6518,12 @@ bool GLContext::setLegacyClientArrayPointer(GLenum array,
                       "array is not a supported legacy client array");
             return false;
     }
-    if (size < minSize || size > maxSize) {
+    // GL 4.6 compatibility section 10.3.3, table 10.4: the colour and
+    // secondary colour arrays also take BGRA as their size (four values,
+    // read in memory as blue, green, red and alpha).
+    const bool sizeIsBgra = size == static_cast<GLint>(GL_BGRA) &&
+        (array == GL_COLOR_ARRAY || array == GL_SECONDARY_COLOR_ARRAY);
+    if (!sizeIsBgra && (size < minSize || size > maxSize)) {
         pushError(GL_INVALID_VALUE, label, "array size is outside the supported compat range");
         return false;
     }
@@ -6570,6 +6575,15 @@ bool GLContext::setLegacyClientArrayPointer(GLenum array,
     }
     if (!typeAccepted) {
         pushError(GL_INVALID_ENUM, label, "type is not accepted by this client array");
+        return false;
+    }
+    // The errors of VertexAttribPointer (section 10.3.3): an array of size
+    // BGRA takes unsigned bytes or a packed type, INVALID_OPERATION otherwise.
+    if (sizeIsBgra && type != GL_UNSIGNED_BYTE &&
+        type != GL_INT_2_10_10_10_REV &&
+        type != GL_UNSIGNED_INT_2_10_10_10_REV) {
+        pushError(GL_INVALID_OPERATION, label,
+                  "an array of size BGRA takes unsigned bytes or a packed type");
         return false;
     }
     state->size = size;
