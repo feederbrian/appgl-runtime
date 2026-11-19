@@ -973,7 +973,13 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     integerLimits_[GL_SPARSE_TEXTURE_FULL_ARRAY_CUBE_MIPMAPS_ARB] = 0;
     integerLimits_[GL_MAX_COLOR_ATTACHMENTS] = 8;
     integerLimits_[GL_MAX_DRAW_BUFFERS] = 8;
-    integerLimits_[GL_MAX_VIEWS_OVR] = 2;
+    // GL_OVR_multiview: up to four views (the extension's minimum is two).
+    // No buffer or table is sized by this limit: a draw into a multiview
+    // framebuffer is one render pass over the attachment's layers from its
+    // base view index, as many as there are views, each view an instance
+    // of the draw whose vertex function writes its layer; a draw of a mesh
+    // pipeline is encoded once per view.
+    integerLimits_[GL_MAX_VIEWS_OVR] = 4;
     // GL 4.6 spec §23.4 floor is 16, but most desktop drivers expose 32
     // and CTS tests like cull_distance use 17+ attributes (8 clip + 8 cull
     // + 1 position). Metal supports 31 vertex attributes via
@@ -1684,7 +1690,8 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
         integerLimits_[GL_MAX_MESH_OUTPUT_COMPONENTS_EXT] = 128;
         integerLimits_[GL_MAX_MESH_OUTPUT_LAYERS_EXT] =
             integerLimits_[GL_MAX_FRAMEBUFFER_LAYERS];
-        integerLimits_[GL_MAX_MESH_MULTIVIEW_VIEW_COUNT_EXT] = 2;
+        integerLimits_[GL_MAX_MESH_MULTIVIEW_VIEW_COUNT_EXT] =
+            integerLimits_[GL_MAX_VIEWS_OVR];
         integerLimits_[GL_MESH_OUTPUT_PER_VERTEX_GRANULARITY_EXT] = 1;
         integerLimits_[GL_MESH_OUTPUT_PER_PRIMITIVE_GRANULARITY_EXT] = 1;
         integerLimits_[GL_MAX_PREFERRED_TASK_WORK_GROUP_INVOCATIONS_EXT] = 32;
