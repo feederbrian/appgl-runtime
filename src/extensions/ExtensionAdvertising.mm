@@ -907,7 +907,7 @@ bool extTextureLodBiasRequested() {
 bool arbVertexArrayBgraRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-vertex-array-bgra", {},
-        {"APPGL_ADVERTISE_ARB_VERTEX_ARRAY_BGRA"}, false);
+        {"APPGL_ADVERTISE_ARB_VERTEX_ARRAY_BGRA"}, true);
     return enabled;
 }
 

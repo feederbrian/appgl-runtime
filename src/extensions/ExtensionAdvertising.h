@@ -228,7 +228,7 @@ bool extTextureLodBiasRequested();
 // compatibility section 10.3.3), core from GL 3.2, under the extension's
 // name in either profile. While it is false the name is not advertised and
 // its shading-language macro is undefined; the size is accepted either way.
-// False unless APPGL_ADVERTISE_ARB_VERTEX_ARRAY_BGRA=1.
+// True unless APPGL_ADVERTISE_ARB_VERTEX_ARRAY_BGRA=0.
 bool arbVertexArrayBgraRequested();
 
 // GL_EXT_vertex_array_bgra: the same component ordering under the EXT name,
