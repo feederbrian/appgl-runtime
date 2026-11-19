@@ -43875,6 +43875,60 @@ fragment float4 appgl_bptc_readback_fs(
     };
     FixedFunctionPointParameters pointParams;
 
+    // The coordinate sets a point drawn as a square takes the point sprite
+    // coordinates in (GL 4.6 compatibility section 14.4.1): while
+    // POINT_SPRITE is enabled, those of the texture units whose
+    // COORD_REPLACE is TRUE, among the two units the fixed-function
+    // encoder samples (bit 0 for unit 0, bit 1 for unit 1).
+    std::uint8_t pointSpriteExpansionUnits() const {
+        if (state == nullptr || !state->isEnabled(GL_POINT_SPRITE)) {
+            return 0u;
+        }
+        std::uint8_t units = 0u;
+        for (std::size_t unit = 0; unit < 2u && unit < texEnvUnits.size(); ++unit) {
+            if (texEnvUnits[unit].coordReplace == GL_TRUE) {
+                units = static_cast<std::uint8_t>(units | (1u << unit));
+            }
+        }
+        return units;
+    }
+
+    // GL 4.6 compatibility section 14.4.1, equations 14.3 and 14.4: across
+    // a point sprite s runs from 0 at the left edge of the point's square
+    // to 1 at its right edge, and t from 0 at the top edge to 1 at the
+    // bottom edge in window coordinates under the UPPER_LEFT coordinate
+    // origin (from 0 at the bottom edge under LOWER_LEFT); r is 0 and q
+    // is 1. A corner of a point drawn as a square of its size takes those
+    // values in the coordinate sets of `units`, and the interpolation
+    // across the square gives each fragment the values the equations give
+    // at its centre. `ndcTop` names a corner on the edge of larger y in
+    // normalized device coordinates, which is the bottom edge in window
+    // coordinates under the UPPER_LEFT clip origin.
+    void applyPointSpriteCorner(ImmediateModeVertex& corner,
+                                bool right,
+                                bool ndcTop,
+                                std::uint8_t units) const {
+        if (state == nullptr || units == 0u) {
+            return;
+        }
+        const bool windowTop =
+            state->clipOrigin() == GL_UPPER_LEFT ? !ndcTop : ndcTop;
+        const bool lowerLeftOrigin =
+            state->rasterState().pointSpriteCoordOrigin == GL_LOWER_LEFT;
+        const float s = right ? 1.0f : 0.0f;
+        const float t = windowTop == lowerLeftOrigin ? 1.0f : 0.0f;
+        float* const sets[2] = {corner.texcoord, corner.texcoord1};
+        for (std::size_t unit = 0; unit < 2u; ++unit) {
+            if ((units & (1u << unit)) == 0u) {
+                continue;
+            }
+            sets[unit][0] = s;
+            sets[unit][1] = t;
+            sets[unit][2] = 0.0f;
+            sets[unit][3] = 1.0f;
+        }
+    }
+
     void fillSynthesizedFixedFunctionState(
         ::SynthesizedFixedFunctionState& out) const
     {

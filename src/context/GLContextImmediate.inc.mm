@@ -1370,6 +1370,30 @@ void GLContext::setLogicOp(GLenum opcode) {
     }
 }
 
+// APPGL_TRACE_POINT_SPRITE=1 names, for each draw of points the Begin / End
+// route or the client-array encoder makes, the route that drew them
+// (squares of the point's size, or points through the program), the number
+// of points, the coordinate sets the point sprite coordinates replace, the
+// size of the first point and whether the route drew the points.
+static void appglTracePointDraw(const char* route,
+                                const char* command,
+                                std::size_t points,
+                                unsigned int spriteUnits,
+                                float firstSize,
+                                bool drawn) {
+    static const bool enabled =
+        std::getenv("APPGL_TRACE_POINT_SPRITE") != nullptr;
+    if (!enabled) {
+        return;
+    }
+    std::fprintf(stderr,
+                 "[POINT-SPRITE] route=%s command=%s points=%zu "
+                 "sprite-units=0x%x size=%.9g drawn=%d\n",
+                 route, command, points, spriteUnits,
+                 static_cast<double>(firstSize), drawn ? 1 : 0);
+    std::fflush(stderr);
+}
+
 std::uint8_t GLContext::pointSpriteCoordReplaceMask() const {
     std::uint8_t mask = 0;
     const std::size_t units = std::min<std::size_t>(impl_->texEnvUnits.size(), 8u);
@@ -8284,6 +8308,14 @@ void GLContext::endImmediate() {
         immediateProgram != nullptr &&
         immediateProgram->hasExecutable() &&
         (immediateProgram->linkedStageBits & GL_VERTEX_SHADER_BIT) != 0;
+    // The application's own vertex shader: a vertex stage the link
+    // synthesized for a program without one is fixed-function vertex
+    // processing (GL 4.6 compatibility section 14.4 sizes and replaces the
+    // coordinates of the points it processes).
+    const bool applicationVertexShaderActive =
+        immediateProgram != nullptr &&
+        immediateProgram->hasExecutable() &&
+        (immediateProgram->applicationStageBits() & GL_VERTEX_SHADER_BIT) != 0;
     const Matrix4 compatClipModelView = impl_->matrixState.modelView();
     auto compatClipRejects = [&](const Impl::ImmediateModeVertex& v) {
         if (vertexShaderActive) {
@@ -8690,6 +8722,42 @@ void GLContext::endImmediate() {
             screenExpanded.push_back(e);
             screenExpanded.push_back(d);
         };
+        // A point is drawn as a square of its size (GL 4.6 compatibility
+        // section 14.4). While the fixed-function vertex stage processes
+        // it and POINT_SPRITE is enabled, the corners carry the point
+        // sprite coordinates (section 14.4.1) in the coordinate sets whose
+        // COORD_REPLACE is TRUE; under the application's vertex shader the
+        // square keeps the vertex's own coordinates.
+        const std::uint8_t spriteUnits = applicationVertexShaderActive
+            ? std::uint8_t{0u}
+            : impl_->pointSpriteExpansionUnits();
+        float firstSpriteSize = 0.0f;
+        auto appendSpritePointQuad = [&](const Impl::ImmediateModeVertex& src) {
+            const ClipVertex c = toClip(src);
+            if (!c.ok) return;
+            const float spriteSize = pointSize;
+            if (firstSpriteSize == 0.0f) {
+                firstSpriteSize = spriteSize;
+            }
+            const float hx = spriteSize / viewportWidth;
+            const float hy = spriteSize / viewportHeight;
+            auto a = makeClipVertex(c, c.x - hx, c.y - hy);
+            auto b = makeClipVertex(c, c.x + hx, c.y - hy);
+            auto d = makeClipVertex(c, c.x - hx, c.y + hy);
+            auto e = makeClipVertex(c, c.x + hx, c.y + hy);
+            if (spriteUnits != 0u) {
+                impl_->applyPointSpriteCorner(a, false, false, spriteUnits);
+                impl_->applyPointSpriteCorner(b, true, false, spriteUnits);
+                impl_->applyPointSpriteCorner(d, false, true, spriteUnits);
+                impl_->applyPointSpriteCorner(e, true, true, spriteUnits);
+            }
+            screenExpanded.push_back(a);
+            screenExpanded.push_back(b);
+            screenExpanded.push_back(e);
+            screenExpanded.push_back(a);
+            screenExpanded.push_back(e);
+            screenExpanded.push_back(d);
+        };
         auto appendLineQuad = [&](const Impl::ImmediateModeVertex& a,
                                   const Impl::ImmediateModeVertex& b) {
             const ClipVertex ca = toClip(a);
@@ -8720,8 +8788,10 @@ void GLContext::endImmediate() {
         if (drawMode == GL_POINTS) {
             screenExpanded.reserve(drawCount * 6);
             for (std::size_t i = 0; i < drawCount; ++i) {
-                appendPointQuad(drawVerts[i]);
+                appendSpritePointQuad(drawVerts[i]);
             }
+            appglTracePointDraw("squares", "glEnd", drawCount, spriteUnits,
+                                firstSpriteSize, !screenExpanded.empty());
         } else if (drawMode == GL_LINES) {
             if (!nativeSmoothLineCoverage) {
                 screenExpanded.reserve((drawCount / 2) * 6);
@@ -13612,6 +13682,23 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
     impl_->ensureDefaultDrawableForViewportExtent();
     impl_->encodePendingWork();
 
+    // A point the fixed-function vertex stage processes (no vertex shader
+    // of the application is current; this encoder also draws the arrays of
+    // a program another route does not take, without the program) is drawn
+    // as a square of its size with the point sprite coordinates of GL 4.6
+    // compatibility section 14.4.1 in the coordinate sets whose
+    // COORD_REPLACE is TRUE while POINT_SPRITE is enabled.
+    const bool clientArrayFixedFunctionPoints = [&]() {
+        const GLuint programName = impl_->immediateDrawProgramName();
+        const GLProgramObject* program = programName != 0
+            ? impl_->objects->programs().get(programName)
+            : nullptr;
+        return program == nullptr || !program->hasExecutable() ||
+               (program->applicationStageBits() & GL_VERTEX_SHADER_BIT) == 0;
+    }();
+    const std::uint8_t clientArraySpriteUnits = clientArrayFixedFunctionPoints
+        ? impl_->pointSpriteExpansionUnits()
+        : std::uint8_t{0u};
     auto encodeBatch = [&](GLenum batchMode,
                            const std::vector<Impl::ImmediateModeVertex>& vertices) {
         if (vertices.empty()) {
@@ -13684,6 +13771,35 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 screenExpanded.push_back(e);
                 screenExpanded.push_back(d);
             };
+            float firstClientSpriteSize = 0.0f;
+            auto appendSpritePointQuad = [&](const Impl::ImmediateModeVertex& src) {
+                const ClipVertex c = toClip(src);
+                if (!c.ok) {
+                    return;
+                }
+                const float clientSpriteSize = pointSize;
+                if (firstClientSpriteSize == 0.0f) {
+                    firstClientSpriteSize = clientSpriteSize;
+                }
+                const float hx = clientSpriteSize / viewportWidth;
+                const float hy = clientSpriteSize / viewportHeight;
+                auto a = makeClipVertex(c, c.x - hx, c.y - hy);
+                auto b = makeClipVertex(c, c.x + hx, c.y - hy);
+                auto d = makeClipVertex(c, c.x - hx, c.y + hy);
+                auto e = makeClipVertex(c, c.x + hx, c.y + hy);
+                if (clientArraySpriteUnits != 0u) {
+                    impl_->applyPointSpriteCorner(a, false, false, clientArraySpriteUnits);
+                    impl_->applyPointSpriteCorner(b, true, false, clientArraySpriteUnits);
+                    impl_->applyPointSpriteCorner(d, false, true, clientArraySpriteUnits);
+                    impl_->applyPointSpriteCorner(e, true, true, clientArraySpriteUnits);
+                }
+                screenExpanded.push_back(a);
+                screenExpanded.push_back(b);
+                screenExpanded.push_back(e);
+                screenExpanded.push_back(a);
+                screenExpanded.push_back(e);
+                screenExpanded.push_back(d);
+            };
             auto appendLineQuad = [&](const Impl::ImmediateModeVertex& a,
                                       const Impl::ImmediateModeVertex& b) {
                 const ClipVertex ca = toClip(a);
@@ -13715,8 +13831,11 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
             if (batchMode == GL_POINTS) {
                 screenExpanded.reserve(vertices.size() * 6);
                 for (const auto& src : vertices) {
-                    appendPointQuad(src);
+                    appendSpritePointQuad(src);
                 }
+                appglTracePointDraw("squares", "client-arrays", vertices.size(),
+                                    clientArraySpriteUnits, firstClientSpriteSize,
+                                    !screenExpanded.empty());
             } else {
                 screenExpanded.reserve((vertices.size() / 2) * 6);
                 for (std::size_t i = 0; i + 1 < vertices.size(); i += 2) {
