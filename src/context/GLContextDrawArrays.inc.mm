@@ -2705,6 +2705,14 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                         }
                         const auto& attr =
                             vao->attributes[input.sourceLocation];
+                        // GL 4.6 compatibility sections 10.2 and 10.4: an
+                        // input whose generic array is disabled takes the
+                        // attribute's current value. It has no element in
+                        // the record; the current-value step of the encode
+                        // gives it that value.
+                        if (!attr.enabled) {
+                            continue;
+                        }
                         const ResolvedVertexAttrib resolved =
                             resolveVertexAttrib(attr, *vao);
                         // A packed element is one 32-bit word whatever
@@ -3201,10 +3209,14 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                 thread_local std::string genericPipelineBuildError;
                 genericPipelineBuildError.clear();
                 tdi.pipelineBuildErrorOut = &genericPipelineBuildError;
+                // An input whose generic array is disabled has no element
+                // in the record: the current-value step of the encode
+                // gives it the attribute's current value (GL 4.6
+                // compatibility section 10.4).
                 const TranslatedDrawPreflightSnapshot preflight =
                     makeTranslatedDrawPreflightSnapshot(
                         vaoName, vao,
-                        /*genericVertexAttributesPrepared=*/true);
+                        /*genericVertexAttributesPrepared=*/false);
                 const bool ok = impl_->encodeTranslatedDrawAndMarkFbo(
                     tdi, &preflight);
                 if (ok) {
