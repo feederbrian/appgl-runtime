@@ -425,7 +425,7 @@ if(APPGL_VENDOR_THIRD_PARTY)
                      _appgl_gl_fork_pin "${_appgl_gl_fork_pin_line}")
               if(NOT _appgl_gl_have STREQUAL _appgl_gl_fork_pin)
                 file(STRINGS "${_appgl_fetch_script}" _appgl_gl_expect_lines
-                     REGEX "^    \"glslang/[^\"]+ +[0-9a-f]+\"")
+                     REGEX "^    \"[^\" ]+ +[0-9a-f]+\"")
                 list(LENGTH _appgl_gl_expect_lines _appgl_gl_expect_count)
                 if(_appgl_gl_expect_count EQUAL 0)
                   message(FATAL_ERROR
@@ -433,9 +433,9 @@ if(APPGL_VENDOR_THIRD_PARTY)
                     "script lists no digests to verify the patched tree against.")
                 endif()
                 foreach(_appgl_gl_expect IN LISTS _appgl_gl_expect_lines)
-                  string(REGEX REPLACE "^    \"(glslang/[^\" ]+) +([0-9a-f]+)\".*" "\\1"
+                  string(REGEX REPLACE "^    \"([^\" ]+) +([0-9a-f]+)\".*" "\\1"
                          _appgl_gl_rel "${_appgl_gl_expect}")
-                  string(REGEX REPLACE "^    \"(glslang/[^\" ]+) +([0-9a-f]+)\".*" "\\2"
+                  string(REGEX REPLACE "^    \"([^\" ]+) +([0-9a-f]+)\".*" "\\2"
                          _appgl_gl_sha_want "${_appgl_gl_expect}")
                   if(NOT EXISTS "${_appgl_gl_dir}/${_appgl_gl_rel}")
                     message(FATAL_ERROR
@@ -463,11 +463,31 @@ if(APPGL_VENDOR_THIRD_PARTY)
                   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_appgl_dep}")
                 endif()
               endforeach()
+            else()
+              message(FATAL_ERROR "AppGL: git rev-parse HEAD failed in third_party/glslang "
+                                  "(exit ${_appgl_gl_rc}); its revision cannot be checked against the pins.")
             endif()
+          else()
+            message(WARNING "AppGL: glslang pin NOT checked: third_party/glslang/.git is not a "
+                            "directory (a git worktree, or a copy made without git).")
           endif()
+        else()
+          message(FATAL_ERROR "AppGL: git rev-parse HEAD failed in third_party/SPIRV-Cross "
+                              "(exit ${_appgl_git_rc}); its revision cannot be checked against the pins.")
         endif()
+      else()
+        message(WARNING "AppGL: SPIRV-Cross and glslang pins NOT checked: git was not found.")
       endif()
+    else()
+      message(FATAL_ERROR "AppGL: scripts/fetch_third_party.sh has no line SPIRV_CROSS_PIN=\"<sha>\", "
+                          "so the pins cannot be read and the fork checkouts cannot be checked.")
     endif()
+  elseif(NOT EXISTS "${_appgl_fetch_script}")
+    message(WARNING "AppGL: SPIRV-Cross and glslang pins NOT checked: "
+                    "scripts/fetch_third_party.sh is missing.")
+  else()
+    message(WARNING "AppGL: SPIRV-Cross and glslang pins NOT checked: third_party/SPIRV-Cross/.git "
+                    "is not a directory (a git worktree, or a copy made without git).")
   endif()
 
   set(BUILD_EXTERNAL OFF CACHE BOOL "" FORCE)
@@ -495,4 +515,7 @@ if(APPGL_VENDOR_THIRD_PARTY)
       spirv-cross-msl
     )
   endforeach()
+else()
+  message(STATUS "AppGL: APPGL_VENDOR_THIRD_PARTY is OFF: glslang and SPIRV-Cross are not "
+                 "built, and their pins are not checked")
 endif()
