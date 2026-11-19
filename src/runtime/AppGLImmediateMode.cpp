@@ -4374,6 +4374,16 @@ extern "C" void APIENTRY glColor3fv(const GLfloat* v) {
     ctx->immediateColor(v[0], v[1], v[2], 1.0f);
 }
 
+// GL 4.6 compatibility section 10.7.4: ArrayElement transfers element i
+// of the enabled arrays (GLContext::arrayElementCompat).
+extern "C" void APIENTRY glArrayElement(GLint i) {
+    auto* ctx = immediateContext();
+    if (ctx == nullptr) {
+        return;
+    }
+    ctx->arrayElementCompat(i);
+}
+
 extern "C" void APIENTRY glEdgeFlag(GLboolean flag) {
     auto* ctx = immediateContext();
     if (ctx == nullptr) {

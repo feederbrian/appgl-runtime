@@ -26,12 +26,6 @@ extern "C" GLboolean APIENTRY glAreTexturesResident(GLsizei n, const GLuint *tex
     return GL_FALSE;
 }
 
-extern "C" void APIENTRY glArrayElement(GLint i) {
-    (void)i;
-    appgl::Runtime::shared().recordFixedFunctionStub("glArrayElement");
-    return;
-}
-
 extern "C" void APIENTRY glClearIndex(GLfloat c) {
     (void)c;
     appgl::Runtime::shared().recordFixedFunctionStub("glClearIndex");

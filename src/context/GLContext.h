@@ -935,6 +935,10 @@ public:
     // coordinate the NEXT glVertex* takes, and the fog coordinate every
     // vertex of a fixed-function array draw takes.
     void immediateFogCoord(float coord);
+    // GL 4.6 compatibility section 10.7.4: ArrayElement(i) transfers
+    // element i of every enabled fixed-function array through the
+    // immediate commands, the vertex last.
+    void arrayElementCompat(GLint i);
     // GL 1.1 glEdgeFlagPointer. Kept off the shared
     // `setLegacyClientArrayPointer` path because glEdgeFlagPointer has no
     // size/type arguments to validate.

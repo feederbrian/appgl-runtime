@@ -2073,6 +2073,10 @@ MANUAL_FIXED_FUNCTION_OVERRIDES = {
     "glEdgeFlag",
     "glEdgeFlagv",
     "glEdgeFlagPointer",
+    # ArrayElement transfers the element of every enabled array as the
+    # immediate commands would (GL 4.6 compatibility section 10.7.4);
+    # the definition lives in src/runtime/AppGLImmediateMode.cpp.
+    "glArrayElement",
 }
 
 IMPLEMENTED_FUNCTIONS = {

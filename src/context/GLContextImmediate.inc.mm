@@ -7130,6 +7130,117 @@ void GLContext::immediateFogCoord(float coord) {
     impl_->fixedFunctionCurrentFogCoord = coord;
 }
 
+// GL 4.6 compatibility section 10.7.4: ArrayElement(i) transfers element
+// i of each enabled array as the commands of the section's pseudocode
+// would: Normal3, Color, SecondaryColor3, FogCoord, MultiTexCoord for
+// each texture coordinate set, EdgeFlag, then Vertex, which ends the
+// vertex. An element is read from the buffer object bound to its array
+// when there is one, else from client memory, and converted as that
+// command converts its type: the integer components of normals,
+// colours and secondary colours are normalized (equations 2.1 and 2.2),
+// those of fog and texture coordinates and vertices are converted
+// directly. Between Begin and End the values go to the primitive;
+// while a display list is compiled the commands are placed in the list
+// with the values read now (section 21.4: array data is dereferenced
+// when the command is compiled). The colour index array has no effect
+// on an RGBA framebuffer, and a generic vertex attribute array is not
+// transferred here.
+void GLContext::arrayElementCompat(GLint i) {
+    if (i < 0) {
+        // "Specifying i < 0 results in undefined behavior. Generating an
+        // INVALID_VALUE error is recommended in this case."
+        pushError(GL_INVALID_VALUE, "glArrayElement",
+                  "the element index is negative");
+        return;
+    }
+    const GLuint element = static_cast<GLuint>(i);
+    auto readElement = [&](const Impl::LegacyClientArray& array,
+                           GLint componentCount,
+                           bool normalize,
+                           float out[4]) -> bool {
+        static const float kDefaults[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+        if (!array.enabled) {
+            return false;
+        }
+        const std::uint8_t* base = nullptr;
+        std::size_t availableBytes = 0;
+        if (array.bufferName != 0) {
+            GLBufferObject* buffer =
+                impl_->objects->buffers().get(array.bufferName);
+            if (buffer == nullptr || buffer->shadowBytes.empty()) {
+                return false;
+            }
+            const std::uintptr_t offset =
+                reinterpret_cast<std::uintptr_t>(array.pointer);
+            if (offset > buffer->shadowBytes.size()) {
+                return false;
+            }
+            // The storage of a persistent write mapping, else the shadow.
+            base = impl_->bufferBytesForCpuRead(*buffer) +
+                static_cast<std::size_t>(offset);
+            availableBytes = buffer->shadowBytes.size() -
+                static_cast<std::size_t>(offset);
+        } else {
+            if (array.pointer == nullptr) {
+                return false;
+            }
+            base = static_cast<const std::uint8_t*>(array.pointer);
+            availableBytes = std::numeric_limits<std::size_t>::max();
+        }
+        const std::size_t stride = array.stride > 0
+            ? static_cast<std::size_t>(array.stride)
+            : appglLegacyClientArrayElementSize(array.type, componentCount);
+        return appglLegacyClientArrayReadFloatVector(
+            base, availableBytes, element, stride, componentCount, array.type,
+            normalize, kDefaults, out);
+    };
+    float value[4] = {};
+    if (readElement(impl_->legacyNormalArray, 3, true, value)) {
+        setNormalCompat(value[0], value[1], value[2]);
+    }
+    {
+        // A colour array given the size BGRA holds its four components
+        // in the order blue, green, red, alpha.
+        const auto& colorArray = impl_->legacyColorArray;
+        const bool bgra = colorArray.size == GL_BGRA;
+        if (readElement(colorArray, bgra ? 4 : colorArray.size, true, value)) {
+            if (bgra) {
+                std::swap(value[0], value[2]);
+            }
+            immediateColor(value[0], value[1], value[2], value[3]);
+        }
+    }
+    {
+        const auto& secondaryColorArray = impl_->legacySecondaryColorArray;
+        const bool bgra = secondaryColorArray.size == GL_BGRA;
+        if (readElement(secondaryColorArray, bgra ? 4 : 3, true, value)) {
+            if (bgra) {
+                std::swap(value[0], value[2]);
+            }
+            setSecondaryColorCompat(value[0], value[1], value[2]);
+        }
+    }
+    if (readElement(impl_->legacyFogCoordArray, 1, false, value)) {
+        immediateFogCoord(value[0]);
+    }
+    for (std::size_t unit = 0; unit < impl_->legacyTexCoordArrays.size(); ++unit) {
+        const auto& texCoordArray = impl_->legacyTexCoordArrays[unit];
+        if (readElement(texCoordArray, texCoordArray.size, false, value)) {
+            immediateTexCoord(static_cast<unsigned int>(unit), value[0],
+                              value[1], value[2], value[3]);
+        }
+    }
+    if (readElement(impl_->legacyEdgeFlagArray, 1, false, value)) {
+        immediateEdgeFlag(value[0] != 0.0f);
+    }
+    {
+        const auto& vertexArray = impl_->legacyVertexArray;
+        if (readElement(vertexArray, vertexArray.size, false, value)) {
+            immediateVertex(value[0], value[1], value[2], value[3]);
+        }
+    }
+}
+
 void GLContext::immediateColor(float r, float g, float b, float a) {
     // Per GL 1.x spec, glColor* is valid outside begin/end and simply
     // updates the current color register; it's read by the next glVertex*
