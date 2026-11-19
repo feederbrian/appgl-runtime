@@ -113,7 +113,7 @@ bool khrTextureCompressionAstcSliced3dRequested();
 // color-renderable. While a function is false its name is not advertised
 // and its internal format is refused as one the implementation does not
 // have.
-// False unless APPGL_ADVERTISE_EXT_TEXTURE_SRGB_R8=1.
+// True unless APPGL_ADVERTISE_EXT_TEXTURE_SRGB_R8=0.
 bool extTextureSrgbR8Requested();
 // False unless APPGL_ADVERTISE_EXT_TEXTURE_SRGB_RG8=1.
 bool extTextureSrgbRG8Requested();

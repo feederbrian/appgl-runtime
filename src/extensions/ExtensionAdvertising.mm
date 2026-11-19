@@ -956,7 +956,7 @@ bool khrTextureCompressionAstcSliced3dRequested() {
 bool extTextureSrgbR8Requested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-texture-srgb-r8", {},
-        {"APPGL_ADVERTISE_EXT_TEXTURE_SRGB_R8"}, false);
+        {"APPGL_ADVERTISE_EXT_TEXTURE_SRGB_R8"}, true);
     return enabled;
 }
 
