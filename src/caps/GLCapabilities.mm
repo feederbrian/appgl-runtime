@@ -3,6 +3,7 @@
 #import <Metal/Metal.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 
 #include "../extensions/ExtensionAdvertising.h"
@@ -311,6 +312,17 @@ bool GLCapabilities::queryInteger(GLenum pname, GLint* out) const {
         *out = static_cast<GLint>(indexed->second[0]);
         return true;
     }
+    // GL 4.6 section 2.2.2: a floating-point value queried with a command
+    // that returns integer data is rounded to the nearest integer (and a
+    // command that returns boolean data reads it through this one). The
+    // single-valued floating-point limits (the level-of-detail bias bound,
+    // the interpolation offset bounds, the point and line width
+    // granularities) are answered so; the range pairs are answered above.
+    const auto floatValue = floatLimits_.find(pname);
+    if (floatValue != floatLimits_.end()) {
+        *out = static_cast<GLint>(std::lround(floatValue->second));
+        return true;
+    }
     return false;
 }
 
@@ -378,6 +390,12 @@ bool GLCapabilities::queryInteger64(GLenum pname, GLint64* out) const {
     const auto indexed = indexedIntegerLimits_.find(pname);
     if (indexed != indexedIntegerLimits_.end()) {
         *out = indexed->second[0];
+        return true;
+    }
+    // GL 4.6 section 2.2.2, as in queryInteger.
+    const auto floatValue = floatLimits_.find(pname);
+    if (floatValue != floatLimits_.end()) {
+        *out = static_cast<GLint64>(std::llround(floatValue->second));
         return true;
     }
     return false;
