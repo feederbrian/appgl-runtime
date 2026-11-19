@@ -6333,6 +6333,11 @@ static MTLVertexFormat vaoTypeToMTLFormat(
                 case 3: return MTLVertexFormatInt3;
                 default: return MTLVertexFormatInt4;
             }
+        // Two 11-bit and one 10-bit unsigned float in one word (GL 4.6
+        // section 10.3.2), never normalized: Metal fetches the same
+        // packed format, and the fourth component is 1.
+        case GL_UNSIGNED_INT_10F_11F_11F_REV:
+            return MTLVertexFormatFloatRG11B10;
         default:
             return MTLVertexFormatFloat4;
     }
