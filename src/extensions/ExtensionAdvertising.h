@@ -210,7 +210,7 @@ bool arbPointSpriteRequested();
 // the extension's name in a context of the compatibility profile. While
 // it is false the name is not advertised and its shading-language macro
 // is undefined; PointParameter is core and is accepted either way.
-// False unless APPGL_ADVERTISE_ARB_POINT_PARAMETERS=1.
+// True unless APPGL_ADVERTISE_ARB_POINT_PARAMETERS=0.
 bool arbPointParametersRequested();
 
 // GL_EXT_texture_lod_bias: the level-of-detail bias of a texture unit

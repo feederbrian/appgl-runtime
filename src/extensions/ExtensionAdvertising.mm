@@ -893,7 +893,7 @@ bool arbPointSpriteRequested() {
 bool arbPointParametersRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-point-parameters", {},
-        {"APPGL_ADVERTISE_ARB_POINT_PARAMETERS"}, false);
+        {"APPGL_ADVERTISE_ARB_POINT_PARAMETERS"}, true);
     return enabled;
 }
 
