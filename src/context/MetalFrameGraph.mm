@@ -10223,9 +10223,11 @@ static std::string rewriteFragmentMSLForAlphaToOneAux(const std::string& fsMsl,
 // coordinates from Metal's [[point_coord]] (origin at the top left)
 // instead, so the input is no longer read. The coordinates are taken
 // first in the function, before the function changes any parameter.
+// turnOver: the draw's t runs against Metal's y (the caller decides it
+// from the coordinate origin and the row order of the draw).
 static std::string rewriteFragmentMSLForCoordReplace(const std::string& fsMsl,
                                                      std::uint8_t unitMask,
-                                                     bool lowerLeftOrigin,
+                                                     bool turnOver,
                                                      bool* rewritten)
 {
     if (rewritten != nullptr) {
@@ -10307,7 +10309,7 @@ static std::string rewriteFragmentMSLForCoordReplace(const std::string& fsMsl,
     }
     std::string declaration = "\n    const float4 _appglCoordReplace = float4(";
     declaration.append(pointCoordExpr);
-    declaration.append(lowerLeftOrigin ? ".x, 1.0 - " : ".x, ");
+    declaration.append(turnOver ? ".x, 1.0 - " : ".x, ");
     declaration.append(pointCoordExpr);
     declaration.append(".y, 0.0, 1.0);");
     working.insert(bodyOpen + 1, declaration);
@@ -12996,9 +12998,27 @@ struct MetalFrameGraph::Impl {
             info.vertexMSL != nullptr &&
             info.vertexMSL->find("vertex void ") != std::string::npos;
         const bool rasterOnDiscard = info.rasterizerDiscard && !vertexReturnsVoid;
+        // Point sprite coordinates (GL 4.6 section 14.4.1, equation 14.4):
+        // in window coordinates t grows from the top of the point to its
+        // bottom under the UPPER_LEFT coordinate origin and from the bottom
+        // to the top under LOWER_LEFT. Metal's [[point_coord]] y grows with
+        // the row index of the target. A draw under the vertex function's
+        // Y mirror (the clipControlShaderYFixup condition below, taken for
+        // a framebuffer object whose colour targets are all renderbuffers)
+        // stores window row y in target row y: Metal's y is the LOWER_LEFT
+        // t there, and the UPPER_LEFT origin is the one that turns it over.
+        // Other draws keep taking Metal's y as the UPPER_LEFT t. Both the
+        // gl_PointCoord rewrite and the COORD_REPLACE rewrite follow this.
+        const bool pointCoordRowsFollowWindow =
+            clipControlYSignBufferSlot(info.vertexMSL) >= 0 &&
+            info.clipControlYSignFixupEnabled &&
+            !info.stencilTestEnabled;
+        const bool pointCoordTurnedOver =
+            (info.pointSpriteCoordOrigin == GL_LOWER_LEFT) !=
+            pointCoordRowsFollowWindow;
         std::string pointCoordFragmentMSL;
         if (info.mode == GL_POINTS &&
-            info.pointSpriteCoordOrigin == GL_LOWER_LEFT &&
+            pointCoordTurnedOver &&
             hasFragmentStage) {
             pointCoordFragmentMSL =
                 translatedFragmentMslWithLowerLeftPointCoord(*info.fragmentMSL);
@@ -13298,7 +13318,7 @@ struct MetalFrameGraph::Impl {
             !info.rasterizerDiscard) {
             coordReplaceFragmentMSL = rewriteFragmentMSLForCoordReplace(
                 *info.fragmentMSL, info.pointSpriteCoordReplaceMask,
-                info.pointSpriteCoordOrigin == GL_LOWER_LEFT,
+                pointCoordTurnedOver,
                 &coordReplaceFragmentRewritten);
             if (coordReplaceFragmentRewritten) {
                 info.fragmentMSL = &coordReplaceFragmentMSL;
