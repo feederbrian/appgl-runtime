@@ -2624,10 +2624,14 @@ static void APIENTRY glTexBuffer(GLenum target, GLenum internalformat, GLuint bu
     }
 }
 
+// GL 4.6 compatibility sections 10.3.6, 10.7.5 and 21.4.1: the restart
+// index; INVALID_OPERATION between the execution of Begin and End, and
+// executed at once while a display list is compiled
+// (GLContext::primitiveRestartIndexCompat).
 static void APIENTRY glPrimitiveRestartIndex(GLuint index) {
     auto* context = currentContextOrNull();
     if (context == nullptr) return;
-    context->state().setPrimitiveRestartIndex(index);
+    context->primitiveRestartIndexCompat(index, "glPrimitiveRestartIndex");
 }
 
 }  // namespace

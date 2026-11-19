@@ -5661,6 +5661,8 @@ typedef void (APIENTRYP PFNGLGETNAMEDPROGRAMLOCALPARAMETERFVEXTPROC)(GLuint prog
 typedef void (APIENTRYP PFNGLGETNAMEDPROGRAMIVEXTPROC)(GLuint program, GLenum target, GLenum pname, GLint *params);
 typedef void (APIENTRYP PFNGLGETNAMEDPROGRAMSTRINGEXTPROC)(GLuint program, GLenum target, GLenum pname, void *string);
 typedef void (APIENTRYP PFNGLFRAMEBUFFERFETCHBARRIEREXTPROC)(void);
+typedef void (APIENTRYP PFNGLPRIMITIVERESTARTNVPROC)(void);
+typedef void (APIENTRYP PFNGLPRIMITIVERESTARTINDEXNVPROC)(GLuint index);
 typedef void (APIENTRYP PFNGLPROGRAMPARAMETERIARBPROC)(GLuint program, GLenum pname, GLint value);
 typedef void (APIENTRYP PFNGLFRAMEBUFFERTEXTUREARBPROC)(GLenum target, GLenum attachment, GLuint texture, GLint level);
 
@@ -6440,6 +6442,8 @@ GLAPI void APIENTRY glGetNamedProgramLocalParameterfvEXT(GLuint program, GLenum 
 GLAPI void APIENTRY glGetNamedProgramivEXT(GLuint program, GLenum target, GLenum pname, GLint *params);
 GLAPI void APIENTRY glGetNamedProgramStringEXT(GLuint program, GLenum target, GLenum pname, void *string);
 GLAPI void APIENTRY glFramebufferFetchBarrierEXT(void);
+GLAPI void APIENTRY glPrimitiveRestartNV(void);
+GLAPI void APIENTRY glPrimitiveRestartIndexNV(GLuint index);
 GLAPI void APIENTRY glProgramParameteriARB(GLuint program, GLenum pname, GLint value);
 GLAPI void APIENTRY glFramebufferTextureARB(GLenum target, GLenum attachment, GLuint texture, GLint level);
 

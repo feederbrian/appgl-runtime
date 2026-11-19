@@ -116,6 +116,23 @@ bool khrTextureCompressionAstcSliced3dRequested();
 // INVALID_ENUM.
 bool intelBlackholeRenderRequested();
 
+// GL_NV_primitive_restart: PrimitiveRestartNV between Begin and End,
+// PrimitiveRestartIndexNV, and PRIMITIVE_RESTART_NV as client state
+// (Enable / DisableClientState, IsEnabled, the Get commands), all over
+// the primitive restart enable and index of section 10.3.6, in a context
+// of the compatibility profile (the extension's state and Begin / End
+// are not in the core profile). False unless
+// APPGL_ADVERTISE_NV_PRIMITIVE_RESTART=1. nvPrimitiveRestartAvailable()
+// is true while the flag is on in a context of the compatibility profile:
+// while it is false the name is not advertised and its shading-language
+// macro is undefined, appglGetProcAddress resolves the two commands to
+// null and each returns at once if called through its exported symbol,
+// the client state and the Get commands refuse PRIMITIVE_RESTART_NV and
+// PRIMITIVE_RESTART_INDEX_NV with INVALID_ENUM, and ArrayElement does
+// not restart a primitive.
+bool nvPrimitiveRestartRequested();
+bool nvPrimitiveRestartAvailable();
+
 // GL_MESA_pack_invert: the pixel-storage parameter PACK_INVERT_MESA, with
 // which an image is packed in top-to-bottom order (ReadPixels, the
 // texture image queries and GetPolygonStipple), in either profile. False

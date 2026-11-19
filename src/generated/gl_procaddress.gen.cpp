@@ -1299,6 +1299,10 @@ namespace appgl::extensions {
 bool meshShaderStagesRequested();
 }  // namespace appgl::extensions
 
+namespace appgl::extensions {
+bool nvPrimitiveRestartAvailable();
+}  // namespace appgl::extensions
+
 namespace {
 
 struct ProcEntry {
@@ -3283,6 +3287,8 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glNamedProgramLocalParameter4fEXT", reinterpret_cast<AppGLProc>(&::glNamedProgramLocalParameter4fEXT), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glNamedProgramLocalParameter4fvEXT", reinterpret_cast<AppGLProc>(&::glNamedProgramLocalParameter4fvEXT), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glNamedProgramStringEXT", reinterpret_cast<AppGLProc>(&::glNamedProgramStringEXT), &appgl::extensions::assemblyProgramCommandsRequested},
+    {"glPrimitiveRestartIndexNV", reinterpret_cast<AppGLProc>(&::glPrimitiveRestartIndexNV), &appgl::extensions::nvPrimitiveRestartAvailable},
+    {"glPrimitiveRestartNV", reinterpret_cast<AppGLProc>(&::glPrimitiveRestartNV), &appgl::extensions::nvPrimitiveRestartAvailable},
     {"glProgramEnvParameter4dARB", reinterpret_cast<AppGLProc>(&::glProgramEnvParameter4dARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glProgramEnvParameter4dvARB", reinterpret_cast<AppGLProc>(&::glProgramEnvParameter4dvARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glProgramEnvParameter4fARB", reinterpret_cast<AppGLProc>(&::glProgramEnvParameter4fARB), &appgl::extensions::assemblyProgramCommandsRequested},

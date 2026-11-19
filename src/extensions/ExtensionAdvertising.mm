@@ -1,5 +1,7 @@
 #include "ExtensionAdvertising.h"
 
+#include "../runtime/AppGLProfile.h"
+
 namespace appgl::extensions {
 namespace {
 
@@ -949,6 +951,17 @@ bool intelBlackholeRenderRequested() {
         "advertise-intel-blackhole-render", {},
         {"APPGL_ADVERTISE_INTEL_BLACKHOLE_RENDER"}, true);
     return enabled;
+}
+
+bool nvPrimitiveRestartRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-nv-primitive-restart", {},
+        {"APPGL_ADVERTISE_NV_PRIMITIVE_RESTART"}, false);
+    return enabled;
+}
+
+bool nvPrimitiveRestartAvailable() {
+    return nvPrimitiveRestartRequested() && appglCompatProfileEnabled();
 }
 
 bool mesaPackInvertRequested() {

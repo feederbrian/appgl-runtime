@@ -144,6 +144,15 @@ struct GLTextureUnitState {
 #define GL_PACK_INVERT_MESA 0x8758
 #endif
 
+// GL_NV_primitive_restart's client state, names of the primitive restart
+// enable and index of section 10.3.6.
+#ifndef GL_PRIMITIVE_RESTART_NV
+#define GL_PRIMITIVE_RESTART_NV 0x8558
+#endif
+#ifndef GL_PRIMITIVE_RESTART_INDEX_NV
+#define GL_PRIMITIVE_RESTART_INDEX_NV 0x8559
+#endif
+
 struct GLPixelStoreState {
     GLint packSwapBytes = GL_FALSE;
     GLint packLsbFirst = GL_FALSE;

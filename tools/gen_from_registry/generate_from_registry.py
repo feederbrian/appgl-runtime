@@ -1481,6 +1481,24 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_EXT_shader_framebuffer_fetch_non_coherent",
         ("appgl::extensions", "extShaderFramebufferFetchNonCoherentRequested"),
     ),
+    # GL_NV_primitive_restart (its New Procedures and Functions): the
+    # restart of a primitive between Begin and End and the restart index,
+    # behind the extension's own launch flag, in a context of the
+    # compatibility profile (src/extensions/ExtensionAdvertising.h).
+    (
+        "glPrimitiveRestartNV",
+        "void",
+        "void",
+        "GL_NV_primitive_restart",
+        ("appgl::extensions", "nvPrimitiveRestartAvailable"),
+    ),
+    (
+        "glPrimitiveRestartIndexNV",
+        "void",
+        "GLuint index",
+        "GL_NV_primitive_restart",
+        ("appgl::extensions", "nvPrimitiveRestartAvailable"),
+    ),
 ]
 
 EXTRA_EXTENSION_ENUMS = [
@@ -2921,7 +2939,7 @@ def classify_subsystem(name: str) -> str:
         "glIsVertexArray",
         "glMultiDraw",
         "glPatchParameter",
-        "glPrimitiveRestartIndex",
+        "glPrimitiveRestart",
         "glVertexAttrib",
         "glVertexBindingDivisor",
     )

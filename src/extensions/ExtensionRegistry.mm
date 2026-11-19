@@ -477,6 +477,12 @@ void seedBaseExtensions(RegistryState& state) {
         if (extTextureLodBiasRequested()) {
             state.activeExtensions.push_back("GL_EXT_texture_lod_bias");
         }
+        // GL_NV_primitive_restart, while its flag is on: its enable is
+        // client vertex-array state and its restart command works between
+        // Begin and End, both of the compatibility profile.
+        if (nvPrimitiveRestartRequested()) {
+            state.activeExtensions.push_back("GL_NV_primitive_restart");
+        }
     }
     if (appglCompatFeatureEnabled(AppGLCompatFeature::GpuShader4)) {
         state.activeExtensions.push_back("GL_EXT_gpu_shader4");

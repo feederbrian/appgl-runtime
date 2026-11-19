@@ -935,6 +935,14 @@ public:
     // coordinate the NEXT glVertex* takes, and the fog coordinate every
     // vertex of a fixed-function array draw takes.
     void immediateFogCoord(float coord);
+    // GL_NV_primitive_restart's PrimitiveRestartNV: between Begin and End,
+    // End followed by Begin with the same mode; INVALID_OPERATION outside
+    // them. Placed in a display list under construction.
+    void primitiveRestartCompat();
+    // The restart index of section 10.3.6, set by PrimitiveRestartIndex
+    // and PrimitiveRestartIndexNV (`name`): INVALID_OPERATION between the
+    // execution of Begin and End; never placed in a display list.
+    void primitiveRestartIndexCompat(GLuint index, const char* name);
     // GL 4.6 compatibility section 10.7.4: ArrayElement(i) transfers
     // element i of every enabled fixed-function array through the
     // immediate commands, the vertex last.

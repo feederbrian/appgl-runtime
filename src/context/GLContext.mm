@@ -46322,7 +46322,12 @@ GLenum GLContext::popErrorForGetError() {
     if ((impl_->contextFlags & GL_CONTEXT_FLAG_NO_ERROR_BIT) != 0) {
         return popError() == GL_OUT_OF_MEMORY ? GL_OUT_OF_MEMORY : GL_NO_ERROR;
     }
-    if (impl_->immediate.active) {
+    // A Begin that a display list under construction holds in GL_COMPILE
+    // mode was not executed: GetError, which is never placed in a list
+    // (section 21.4.1), runs as it does outside Begin and End.
+    if (impl_->immediate.active &&
+        !(impl_->displayLists.compiling && !impl_->displayLists.replaying &&
+          !impl_->displayLists.compileAndExecute)) {
         pushError(GL_INVALID_OPERATION, "glGetError",
                   "glGetError called inside glBegin/glEnd");
         return GL_NO_ERROR;
@@ -46461,6 +46466,12 @@ MatrixStateMirror& GLContext::matrixState() {
 const MatrixStateMirror& GLContext::matrixState() const {
     return impl_->matrixState;
 }
+
+// Defined with the drawing commands below; the display-list compile of a
+// client-array draw decides the restart value as the draw does.
+static bool primitiveRestartValueForIndexedDraw(const GLStateTracker& state,
+                                                GLenum originalIndexType,
+                                                std::uint32_t& restartValue);
 
 #define APPGL_GLCONTEXT_IMMEDIATE_MODE
 #include "GLContextImmediate.inc.mm"

@@ -805,7 +805,44 @@ static bool queryPackInvertState(const GLStateTracker& state, GLenum pname,
     return true;
 }
 
+/* The primitive restart index of section 10.3.6 (PRIMITIVE_RESTART_INDEX,
+ * an unsigned integer) in every context, and GL_NV_primitive_restart's
+ * names of the restart state (the extension's New State) while the
+ * extension is available: PRIMITIVE_RESTART_NV, the enable, a boolean;
+ * PRIMITIVE_RESTART_INDEX_NV, the index. */
+static bool queryPrimitiveRestartState(const GLStateTracker& state, GLenum pname,
+                                       GLdouble& value) {
+    switch (pname) {
+        case GL_PRIMITIVE_RESTART_INDEX:
+            value = static_cast<GLdouble>(state.primitiveRestartIndex());
+            return true;
+        case GL_PRIMITIVE_RESTART_NV:
+            if (!extensions::nvPrimitiveRestartAvailable()) {
+                return false;
+            }
+            value = state.isEnabled(GL_PRIMITIVE_RESTART) ? 1.0 : 0.0;
+            return true;
+        case GL_PRIMITIVE_RESTART_INDEX_NV:
+            if (!extensions::nvPrimitiveRestartAvailable()) {
+                return false;
+            }
+            value = static_cast<GLdouble>(state.primitiveRestartIndex());
+            return true;
+        default:
+            return false;
+    }
+}
+
 bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
+    {
+        // The primitive restart index; GL_NV_primitive_restart's state.
+        GLdouble restartState = 0.0;
+        if (data != nullptr &&
+            queryPrimitiveRestartState(*impl_->state, pname, restartState)) {
+            data[0] = restartState != 0.0 ? GL_TRUE : GL_FALSE;
+            return true;
+        }
+    }
     {
         // GL_MESA_pack_invert's pixel-storage parameter.
         GLdouble packInvert = 0.0;
@@ -1066,6 +1103,15 @@ GLsizei GLContext::drawFramebufferSampleCount() const {
 }
 
 bool GLContext::queryInteger(GLenum pname, GLint* data) {
+    {
+        // The primitive restart index; GL_NV_primitive_restart's state.
+        GLdouble restartState = 0.0;
+        if (data != nullptr &&
+            queryPrimitiveRestartState(*impl_->state, pname, restartState)) {
+            data[0] = restartState > 2147483647.0 ? 2147483647 : static_cast<GLint>(restartState);
+            return true;
+        }
+    }
     {
         // GL_MESA_pack_invert's pixel-storage parameter.
         GLdouble packInvert = 0.0;
@@ -1718,6 +1764,15 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
 
 bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
     {
+        // The primitive restart index; GL_NV_primitive_restart's state.
+        GLdouble restartState = 0.0;
+        if (data != nullptr &&
+            queryPrimitiveRestartState(*impl_->state, pname, restartState)) {
+            data[0] = static_cast<GLint64>(restartState);
+            return true;
+        }
+    }
+    {
         // GL_MESA_pack_invert's pixel-storage parameter.
         GLdouble packInvert = 0.0;
         if (data != nullptr &&
@@ -2198,6 +2253,15 @@ bool GLContext::queryFloat(GLenum pname, GLfloat* data) {
 
 bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
     {
+        // The primitive restart index; GL_NV_primitive_restart's state.
+        GLdouble restartState = 0.0;
+        if (data != nullptr &&
+            queryPrimitiveRestartState(*impl_->state, pname, restartState)) {
+            data[0] = static_cast<GLfloat>(restartState);
+            return true;
+        }
+    }
+    {
         // GL_MESA_pack_invert's pixel-storage parameter.
         GLdouble packInvert = 0.0;
         if (data != nullptr &&
@@ -2448,6 +2512,15 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
 }
 
 bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
+    {
+        // The primitive restart index; GL_NV_primitive_restart's state.
+        GLdouble restartState = 0.0;
+        if (data != nullptr &&
+            queryPrimitiveRestartState(*impl_->state, pname, restartState)) {
+            data[0] = restartState;
+            return true;
+        }
+    }
     {
         // GL_MESA_pack_invert's pixel-storage parameter.
         GLdouble packInvert = 0.0;

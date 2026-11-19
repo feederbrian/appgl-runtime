@@ -782,6 +782,8 @@ struct GLDispatchTable {
     PFNGLGETNAMEDPROGRAMIVEXTPROC glGetNamedProgramivEXT = nullptr;
     PFNGLGETNAMEDPROGRAMSTRINGEXTPROC glGetNamedProgramStringEXT = nullptr;
     PFNGLFRAMEBUFFERFETCHBARRIEREXTPROC glFramebufferFetchBarrierEXT = nullptr;
+    PFNGLPRIMITIVERESTARTNVPROC glPrimitiveRestartNV = nullptr;
+    PFNGLPRIMITIVERESTARTINDEXNVPROC glPrimitiveRestartIndexNV = nullptr;
 };
 
 }  // namespace appgl

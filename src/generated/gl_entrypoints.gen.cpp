@@ -6936,3 +6936,21 @@ extern "C" void APIENTRY glFramebufferFetchBarrierEXT(void) {
     }
     appgl::unimplementedReturn<void>(appgl::FunctionId::glFramebufferFetchBarrierEXT, "glFramebufferFetchBarrierEXT");
 }
+
+extern "C" void APIENTRY glPrimitiveRestartNV(void) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPrimitiveRestartNV, "glPrimitiveRestartNV");
+    if (auto fn = appgl::Runtime::shared().dispatch().glPrimitiveRestartNV) {
+        fn();
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glPrimitiveRestartNV, "glPrimitiveRestartNV");
+}
+
+extern "C" void APIENTRY glPrimitiveRestartIndexNV(GLuint index) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glPrimitiveRestartIndexNV, "glPrimitiveRestartIndexNV");
+    if (auto fn = appgl::Runtime::shared().dispatch().glPrimitiveRestartIndexNV) {
+        fn(index);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glPrimitiveRestartIndexNV, "glPrimitiveRestartIndexNV");
+}

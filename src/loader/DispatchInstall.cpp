@@ -1142,6 +1142,16 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
     coverage.markImplemented(FunctionId::glFramebufferFetchBarrierEXT,
                              "GL_EXT_shader_framebuffer_fetch_non_coherent command.");
 
+    // GL_NV_primitive_restart. appglGetProcAddress resolves its two
+    // commands only while the extension is available
+    // (extensions::nvPrimitiveRestartAvailable).
+    dispatch.glPrimitiveRestartNV = &impl::glPrimitiveRestartNV;
+    dispatch.glPrimitiveRestartIndexNV = &impl::glPrimitiveRestartIndexNV;
+    coverage.markImplemented(FunctionId::glPrimitiveRestartNV,
+                             "GL_NV_primitive_restart command.");
+    coverage.markImplemented(FunctionId::glPrimitiveRestartIndexNV,
+                             "GL_NV_primitive_restart command.");
+
     // GL_ARB_vertex_program / GL_ARB_fragment_program program objects.
     // appglGetProcAddress resolves them while either extension is requested
     // (extensions::assemblyProgramCommandsRequested).

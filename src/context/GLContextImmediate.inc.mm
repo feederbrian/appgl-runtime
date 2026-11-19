@@ -6657,11 +6657,26 @@ bool GLContext::setLegacyClientArrayEnabled(GLenum array, bool enabled) {
             impl_->syncCompatClientArraysToBoundVertexArray();
             return true;
         }
+        // GL_NV_primitive_restart: PRIMITIVE_RESTART_NV enables and disables
+        // primitive restart, client vertex-array state (the extension's
+        // New State), while the extension is available. It is the enable
+        // Enable and Disable set with PRIMITIVE_RESTART (section 10.3.6).
+        case GL_PRIMITIVE_RESTART_NV:
+            if (!extensions::nvPrimitiveRestartAvailable()) {
+                break;
+            }
+            if (enabled) {
+                impl_->state->enable(GL_PRIMITIVE_RESTART);
+            } else {
+                impl_->state->disable(GL_PRIMITIVE_RESTART);
+            }
+            return true;
         default:
-            pushError(GL_INVALID_ENUM, enabled ? "glEnableClientState" : "glDisableClientState",
-                      "array is not a supported legacy client array");
-            return false;
+            break;
     }
+    pushError(GL_INVALID_ENUM, enabled ? "glEnableClientState" : "glDisableClientState",
+              "array is not a supported legacy client array");
+    return false;
 }
 
 bool GLContext::isLegacyClientArrayEnabled(GLenum array) const {
@@ -7130,6 +7145,62 @@ void GLContext::immediateFogCoord(float coord) {
     impl_->fixedFunctionCurrentFogCoord = coord;
 }
 
+// GL_NV_primitive_restart: "Between the execution of a Begin and its
+// corresponding End, this command is equivalent to a call to End,
+// followed by a call to Begin where the mode argument is the same mode as
+// that used by the previous Begin. Outside the execution of a Begin and
+// its corresponding End, this command generates the error
+// INVALID_OPERATION." The extension names only PrimitiveRestartIndexNV as
+// executed at once: PrimitiveRestartNV is placed in a display list under
+// construction, and in GL_COMPILE mode nothing executes until the list
+// is called; the call restarts the primitive of the Begin it executes in.
+void GLContext::primitiveRestartCompat() {
+    if (impl_->displayLists.compiling && !impl_->displayLists.replaying) {
+        if (recordDisplayListCallback([](GLContext& replayContext) {
+                replayContext.primitiveRestartCompat();
+            })) {
+            return;
+        }
+        // GL_COMPILE_AND_EXECUTE: executed now as its replay would be,
+        // marked as a replay so that the End and the Begin are not placed
+        // in the list a second time.
+        const bool previousReplaying = impl_->displayLists.replaying;
+        impl_->displayLists.replaying = true;
+        primitiveRestartCompat();
+        impl_->displayLists.replaying = previousReplaying;
+        return;
+    }
+    if (!impl_->immediate.active) {
+        pushError(GL_INVALID_OPERATION, "glPrimitiveRestartNV",
+                  "called outside glBegin/glEnd");
+        return;
+    }
+    const GLenum mode = impl_->immediate.mode;
+    endImmediate();
+    beginImmediate(mode);
+}
+
+// The restart index (section 10.3.6), which PrimitiveRestartIndex and
+// the extension's PrimitiveRestartIndexNV both set. Neither is among the
+// commands allowed between Begin and End (section 10.7.5; the
+// extension's Errors): between the execution of Begin and End the
+// command is INVALID_OPERATION and the index is kept. Neither is placed
+// in a display list (section 21.4.1; the extension's section 5.4): the
+// command executes at once, and the Begin of a list under construction
+// in GL_COMPILE mode was not executed.
+void GLContext::primitiveRestartIndexCompat(GLuint index, const char* name) {
+    const bool betweenExecutedBeginAndEnd =
+        impl_->immediate.active &&
+        !(impl_->displayLists.compiling && !impl_->displayLists.replaying &&
+          !impl_->displayLists.compileAndExecute);
+    if (betweenExecutedBeginAndEnd) {
+        pushError(GL_INVALID_OPERATION, name,
+                  "called between glBegin and glEnd");
+        return;
+    }
+    impl_->state->setPrimitiveRestartIndex(index);
+}
+
 // GL 4.6 compatibility section 10.7.4: ArrayElement(i) transfers element
 // i of each enabled array as the commands of the section's pseudocode
 // would: Normal3, Color, SecondaryColor3, FogCoord, MultiTexCoord for
@@ -7154,6 +7225,17 @@ void GLContext::arrayElementCompat(GLint i) {
         return;
     }
     const GLuint element = static_cast<GLuint>(i);
+    // GL_NV_primitive_restart: while primitive restart is enabled, an
+    // ArrayElement of the restart index dereferences no array data and
+    // changes no current value; it is PrimitiveRestartNV (End, then Begin
+    // with the same mode), an error outside Begin and End. Compatibility
+    // section 10.7.4 states the same of ArrayElement.
+    if (extensions::nvPrimitiveRestartAvailable() &&
+        impl_->state->isEnabled(GL_PRIMITIVE_RESTART) &&
+        element == impl_->state->primitiveRestartIndex()) {
+        primitiveRestartCompat();
+        return;
+    }
     auto readElement = [&](const Impl::LegacyClientArray& array,
                            GLint componentCount,
                            bool normalize,
@@ -12206,6 +12288,8 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
     command.kind = Impl::DisplayListCommand::Kind::DrawClientArrays;
     command.enumValue = mode;
     bool legacyCaptureAttempted = false;
+    // The number of captured vertices at each primitive restart.
+    std::vector<std::size_t> captureSegmentEnds;
 
     // A patch draw is replayed through the ordinary draw path below: the
     // captured-vertex form goes through immediate mode, which has no
@@ -12389,6 +12473,15 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
                 }
             };
 
+            // Section 10.3.6 and the client state of the compile (section
+            // 21.4: array data is dereferenced when the command is
+            // compiled): an element equal to the primitive restart index
+            // transfers no vertex and ends the primitive; the elements
+            // after it begin another with the same mode.
+            std::uint32_t restartValue = 0;
+            const bool restartApplies = indexType != 0 &&
+                primitiveRestartValueForIndexedDraw(*impl_->state, indexType,
+                                                    restartValue);
             if (captureOk) {
                 command.drawVertices.reserve(static_cast<std::size_t>(count));
                 for (GLsizei i = 0; i < count; ++i) {
@@ -12396,6 +12489,10 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
                     if (!indexAt(i, srcIndex)) {
                         captureOk = false;
                         break;
+                    }
+                    if (restartApplies && srcIndex == restartValue) {
+                        captureSegmentEnds.push_back(command.drawVertices.size());
+                        continue;
                     }
                     const std::size_t vertexOffset =
                         static_cast<std::size_t>(srcIndex) * vertexStride;
@@ -12518,6 +12615,26 @@ bool GLContext::recordDisplayListClientArrayDraw(GLenum mode,
         return !impl_->displayLists.compileAndExecute;
     }
 
+    if (!captureSegmentEnds.empty() && command.drawClientArrayValid) {
+        // One command for each primitive the restart indices delimit, each
+        // replayed as its own Begin and End; a primitive with no vertex is
+        // left out.
+        captureSegmentEnds.push_back(command.drawVertices.size());
+        std::size_t segmentStart = 0;
+        for (const std::size_t segmentEnd : captureSegmentEnds) {
+            if (segmentEnd > segmentStart) {
+                Impl::DisplayListCommand segment = command;
+                segment.drawVertices.assign(
+                    command.drawVertices.begin() +
+                        static_cast<std::ptrdiff_t>(segmentStart),
+                    command.drawVertices.begin() +
+                        static_cast<std::ptrdiff_t>(segmentEnd));
+                impl_->displayLists.compileCommands.push_back(std::move(segment));
+            }
+            segmentStart = segmentEnd;
+        }
+        return !impl_->displayLists.compileAndExecute;
+    }
     impl_->displayLists.compileCommands.push_back(std::move(command));
     return !impl_->displayLists.compileAndExecute;
 }

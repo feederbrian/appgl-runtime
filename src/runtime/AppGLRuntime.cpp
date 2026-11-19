@@ -524,6 +524,9 @@ void markStateFunction(FunctionId id, std::string_view note) {
 #ifndef GL_FOG_COORD_ARRAY
 #define GL_FOG_COORD_ARRAY 0x8457
 #endif
+#ifndef GL_PRIMITIVE_RESTART_NV
+#define GL_PRIMITIVE_RESTART_NV 0x8558
+#endif
 bool isLegacyClientArrayCap(GLenum cap) {
     return cap == GL_VERTEX_ARRAY || cap == GL_COLOR_ARRAY ||
         cap == GL_TEXTURE_COORD_ARRAY || cap == GL_SECONDARY_COLOR_ARRAY;
@@ -7901,6 +7904,12 @@ GLboolean APIENTRY glIsEnabled(GLenum cap) {
         Runtime::shared().recordBootstrapTrace("glIsEnabled(" + std::to_string(cap) + ") -> legacy client array");
         return context->isLegacyClientArrayEnabled(cap) ? GL_TRUE : GL_FALSE;
     }
+    // GL_NV_primitive_restart: PRIMITIVE_RESTART_NV, the primitive restart
+    // enable (the extension's New State), while the extension is
+    // available.
+    if (cap == GL_PRIMITIVE_RESTART_NV && extensions::nvPrimitiveRestartAvailable()) {
+        return context->isEnabled(GL_PRIMITIVE_RESTART) ? GL_TRUE : GL_FALSE;
+    }
     if (isCompatNoOpEnableCap(cap)) {
         // Compat no-op caps always read as disabled — they have no
         // backing state because the underlying pipeline stage was
@@ -13509,6 +13518,34 @@ void APIENTRY glFramebufferFetchBarrierEXT(void) {
     if (!ctx) return;
     markStateFunction(FunctionId::glFramebufferFetchBarrierEXT,
                       "FramebufferFetchBarrierEXT: the reads are coherent.");
+}
+// GL_NV_primitive_restart: PrimitiveRestartNV restarts the primitive
+// between Begin and End (End, then Begin with the same mode) and is
+// INVALID_OPERATION outside them; PrimitiveRestartIndexNV sets the
+// restart index of section 10.3.6, executes at once while a display list
+// is compiled and is INVALID_OPERATION between the execution of Begin
+// and End. appglGetProcAddress resolves both only while
+// extensions::nvPrimitiveRestartAvailable() is true; while it is false a
+// call through the exported symbol returns at once.
+void APIENTRY glPrimitiveRestartNV(void) {
+    if (!extensions::nvPrimitiveRestartAvailable()) {
+        return;
+    }
+    auto* ctx = requireCurrentContext("glPrimitiveRestartNV");
+    if (!ctx) return;
+    ctx->primitiveRestartCompat();
+    markStateFunction(FunctionId::glPrimitiveRestartNV,
+                      "PrimitiveRestartNV restarts the primitive.");
+}
+void APIENTRY glPrimitiveRestartIndexNV(GLuint index) {
+    if (!extensions::nvPrimitiveRestartAvailable()) {
+        return;
+    }
+    auto* ctx = requireCurrentContext("glPrimitiveRestartIndexNV");
+    if (!ctx) return;
+    ctx->primitiveRestartIndexCompat(index, "glPrimitiveRestartIndexNV");
+    markStateFunction(FunctionId::glPrimitiveRestartIndexNV,
+                      "PrimitiveRestartIndexNV sets the restart index.");
 }
 void APIENTRY glGetQueryBufferObjectiv(GLuint id, GLuint buffer, GLenum pname, GLintptr offset) {
     auto* ctx = requireCurrentContext("glGetQueryBufferObjectiv");

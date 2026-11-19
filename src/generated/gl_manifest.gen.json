@@ -6990,6 +6990,24 @@
       "firstPassingTestId": "",
       "firstPassingBenchmarkId": "",
       "notes": ""
+    },
+    {
+      "name": "glPrimitiveRestartNV",
+      "subsystem": "vertex input and drawing",
+      "introducedVersion": "GL_NV_primitive_restart",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glPrimitiveRestartIndexNV",
+      "subsystem": "vertex input and drawing",
+      "introducedVersion": "GL_NV_primitive_restart",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
     }
   ]
 }

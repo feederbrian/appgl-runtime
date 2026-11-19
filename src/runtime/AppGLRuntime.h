@@ -646,6 +646,9 @@ void APIENTRY glActiveProgramEXT(GLuint program);
 GLuint APIENTRY glCreateShaderProgramEXT(GLenum type, const GLchar* string);
 // GL_EXT_shader_framebuffer_fetch_non_coherent (1 function)
 void APIENTRY glFramebufferFetchBarrierEXT(void);
+// GL_NV_primitive_restart (2 functions)
+void APIENTRY glPrimitiveRestartNV(void);
+void APIENTRY glPrimitiveRestartIndexNV(GLuint index);
 // GL_ARB_shader_objects generic object commands (6 functions)
 void APIENTRY glDeleteObjectARB(GLhandleARB obj);
 GLhandleARB APIENTRY glGetHandleARB(GLenum pname);
