@@ -195,6 +195,33 @@ bool nvComputeShaderDerivativesRequested();
 // INVALID_ENUM, and the distance is the eye plane absolute one.
 bool nvFogDistanceRequested();
 
+// GL_ARB_point_sprite: point sprites (GL 4.6 compatibility section
+// 14.4.1), the POINT_SPRITE enable, the COORD_REPLACE texture
+// environment of each unit and POINT_SPRITE_COORD_ORIGIN, under the
+// extension's name in a context of the compatibility profile. While it
+// is false the name is not advertised and its shading-language macro is
+// undefined; the state is the compatibility profile's own and is
+// accepted either way.
+// False unless APPGL_ADVERTISE_ARB_POINT_SPRITE=1.
+bool arbPointSpriteRequested();
+
+// GL_ARB_point_parameters: the distance attenuation, the size bounds and
+// the fade threshold of points (GL 4.6 compatibility section 14.4), under
+// the extension's name in a context of the compatibility profile. While
+// it is false the name is not advertised and its shading-language macro
+// is undefined; PointParameter is core and is accepted either way.
+// False unless APPGL_ADVERTISE_ARB_POINT_PARAMETERS=1.
+bool arbPointParametersRequested();
+
+// GL_EXT_texture_lod_bias: the level-of-detail bias of a texture unit
+// (TEXTURE_FILTER_CONTROL, GL 4.6 compatibility sections 8.14.1 and
+// 16.1) and MAX_TEXTURE_LOD_BIAS, under the extension's name in a
+// context of the compatibility profile. While it is false the name is
+// not advertised and its shading-language macro is undefined; the state
+// is accepted either way.
+// False unless APPGL_ADVERTISE_EXT_TEXTURE_LOD_BIAS=1.
+bool extTextureLodBiasRequested();
+
 // GL_NV_shader_atomic_int64: the atomic memory functions on 64-bit signed and
 // unsigned integers in buffer and shared variables. False unless
 // APPGL_ADVERTISE_NV_SHADER_ATOMIC_INT64=1: while it is false the name is not

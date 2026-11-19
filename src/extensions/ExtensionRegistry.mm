@@ -449,6 +449,20 @@ void seedBaseExtensions(RegistryState& state) {
         if (nvVertexProgram3Requested()) {
             state.activeExtensions.push_back("GL_NV_vertex_program3");
         }
+        // Point sprites (GL 4.6 compatibility section 14.4.1), the
+        // distance attenuation and size bounds of points (section 14.4)
+        // and the level-of-detail bias of a texture unit (section 16.1)
+        // under their extension names, each while its own flag is on:
+        // their state belongs to the compatibility profile.
+        if (arbPointSpriteRequested()) {
+            state.activeExtensions.push_back("GL_ARB_point_sprite");
+        }
+        if (arbPointParametersRequested()) {
+            state.activeExtensions.push_back("GL_ARB_point_parameters");
+        }
+        if (extTextureLodBiasRequested()) {
+            state.activeExtensions.push_back("GL_EXT_texture_lod_bias");
+        }
     }
     if (appglCompatFeatureEnabled(AppGLCompatFeature::GpuShader4)) {
         state.activeExtensions.push_back("GL_EXT_gpu_shader4");

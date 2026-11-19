@@ -883,6 +883,27 @@ bool nvFogDistanceRequested() {
     return enabled;
 }
 
+bool arbPointSpriteRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-arb-point-sprite", {},
+        {"APPGL_ADVERTISE_ARB_POINT_SPRITE"}, false);
+    return enabled;
+}
+
+bool arbPointParametersRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-arb-point-parameters", {},
+        {"APPGL_ADVERTISE_ARB_POINT_PARAMETERS"}, false);
+    return enabled;
+}
+
+bool extTextureLodBiasRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ext-texture-lod-bias", {},
+        {"APPGL_ADVERTISE_EXT_TEXTURE_LOD_BIAS"}, false);
+    return enabled;
+}
+
 bool nvComputeShaderDerivativesRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-compute-shader-derivatives", {},
