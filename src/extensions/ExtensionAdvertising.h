@@ -202,7 +202,7 @@ bool nvFogDistanceRequested();
 // is false the name is not advertised and its shading-language macro is
 // undefined; the state is the compatibility profile's own and is
 // accepted either way.
-// False unless APPGL_ADVERTISE_ARB_POINT_SPRITE=1.
+// True unless APPGL_ADVERTISE_ARB_POINT_SPRITE=0.
 bool arbPointSpriteRequested();
 
 // GL_ARB_point_parameters: the distance attenuation, the size bounds and
