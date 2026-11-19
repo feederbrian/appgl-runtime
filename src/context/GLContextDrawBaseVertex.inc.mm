@@ -1755,6 +1755,44 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
                         vbo->shadowBytes.size());
                 }
                 if (startOff <= vbo->shadowBytes.size()) {
+                    // GL 4.6 core section 10.3.6: in every DrawElements
+                    // command an element equal to the primitive restart
+                    // index ends the primitive and is not processed as a
+                    // vertex, the comparison made before basevertex is
+                    // added. Metal ends a strip only at the all-ones index
+                    // of the index type, so when the restart index occurs
+                    // in the drawn elements they are drawn as the
+                    // primitives of each segment, as glDrawElements draws
+                    // them, with this draw's instances, base vertex and
+                    // base instance, and the element buffer is not handed
+                    // to the encoder.
+                    std::vector<std::uint32_t> restartExpandedIndices;
+                    GLenum restartExpandedMode = mode;
+                    const bool useRestartExpansion =
+                        buildPrimitiveRestartExpandedElements(
+                            mode, type, effectiveType, effectivePtr, count,
+                            *impl_->state, restartExpandedIndices,
+                            restartExpandedMode);
+                    static const bool tracePrimitiveRestart =
+                        std::getenv("APPGL_TRACE_PRIMITIVE_RESTART") != nullptr;
+                    if (tracePrimitiveRestart &&
+                        (impl_->state->isEnabled(GL_PRIMITIVE_RESTART) ||
+                         impl_->state->isEnabled(GL_PRIMITIVE_RESTART_FIXED_INDEX))) {
+                        std::fprintf(stderr,
+                            "[APPGL] primitive-restart route=instanced"
+                            " mode=0x%04x count=%d instances=%d expanded=%d"
+                            " expanded-mode=0x%04x expanded-count=%zu\n",
+                            static_cast<unsigned>(mode),
+                            static_cast<int>(count),
+                            static_cast<int>(instancecount),
+                            useRestartExpansion ? 1 : 0,
+                            static_cast<unsigned>(restartExpandedMode),
+                            restartExpandedIndices.size());
+                    }
+                    if (useRestartExpansion && restartExpandedIndices.empty()) {
+                        // Every segment is shorter than one primitive.
+                        return true;
+                    }
                     // C51 draw-prep memo: identical generation key =>
                     // reuse the persistent tdi's prepared blocks. The
                     // SSO/subroutine hazard recomputes EVERY draw and is
@@ -1850,7 +1888,15 @@ bool GLContext::drawElementsInstancedBaseVertex(GLenum mode, GLsizei count, GLen
                     // index buffer (the basevertex 5-case sweep catch).
                     tdi.metalIndexBuffer = nullptr;
                     tdi.metalIndexBufferOffset = 0;
-                    if (!elementIndexTypeNeedsExpansion(type) &&
+                    if (useRestartExpansion) {
+                        const GLsizei expandedCount = static_cast<GLsizei>(
+                            restartExpandedIndices.size());
+                        tdi.mode = restartExpandedMode;
+                        tdi.vertexCount = expandedCount;
+                        tdi.indices = restartExpandedIndices.data();
+                        tdi.indexCount = expandedCount;
+                        tdi.indexType = GL_UNSIGNED_INT;
+                    } else if (!elementIndexTypeNeedsExpansion(type) &&
                         elementBuffer != nullptr &&
                         elementBuffer->metalBuffer != nullptr) {
                         tdi.metalIndexBuffer = elementBuffer->metalBuffer;
