@@ -8656,6 +8656,63 @@ void GLContext::endImmediate() {
         logicOpLineSource.assign(drawVerts, drawVerts + drawCount);
         logicOpLineMode = drawMode;
     }
+    // GL 4.6 compatibility section 14.4: while the application's vertex
+    // shader is active a point is rasterized as a point, of the size
+    // PointSize sets or, in program point size mode, of the size the
+    // shader writes, clamped to the implementation's point size range;
+    // its fragments read the point sprite coordinates in gl_PointCoord
+    // and, for the coordinate sets whose COORD_REPLACE is TRUE while
+    // POINT_SPRITE is enabled, in gl_TexCoord (section 14.4.1). The
+    // vertices go to the program as points, transformed by the current
+    // matrices, at the size PointSize sets. A program the translated
+    // route does not take, and a vertex shader that writes its own size,
+    // keep the squares below (of PointSize): that route passes a written
+    // size to the rasterizer as it is, and a size below one pixel draws
+    // nothing there.
+    if (drawMode == GL_POINTS && drawVerts != nullptr && drawCount > 0 &&
+        applicationVertexShaderActive &&
+        immediateProgram->hasTranslatedPipeline &&
+        !immediateProgram->hasTessellation &&
+        !immediateProgram->gsPresent &&
+        immediateProgram->vertexMSL.find("[[point_size]]") == std::string::npos) {
+        std::vector<ImmediateGenericAttribSnapshot> pointCurrentValues;
+        const ImmediateGenericAttribSnapshot* pointSnapshots = drawGenericAttribs;
+        if (pointSnapshots == nullptr &&
+            impl_->programReadsImmediateSnapshotInput(immediateProgramName)) {
+            pointCurrentValues.assign(
+                drawCount, impl_->currentImmediateGenericAttribSnapshot());
+            pointSnapshots = pointCurrentValues.data();
+        }
+        impl_->immediateTranslatedDrawHoldsNoPolygons = true;
+        const bool drawnAsPoints = impl_->encodeImmediateTranslatedProgramDraw(
+            GL_POINTS,
+            drawVerts,
+            drawCount,
+            sizeof(Impl::ImmediateModeVertex),
+            "glEnd-immediate-points",
+            nullptr,
+            0,
+            0,
+            std::numeric_limits<std::size_t>::max(),
+            1,
+            0,
+            0,
+            pointSnapshots,
+            pointSnapshots != nullptr
+                ? sizeof(ImmediateGenericAttribSnapshot)
+                : 0,
+            pointSnapshots != nullptr ? drawCount : 0,
+            nullptr,
+            false,
+            /*takeBoundPipeline=*/true);
+        impl_->immediateTranslatedDrawHoldsNoPolygons = false;
+        appglTracePointDraw("program-points", "glEnd", drawCount, 0u,
+                            impl_->state->rasterState().pointSize,
+                            drawnAsPoints);
+        if (drawnAsPoints) {
+            return;
+        }
+    }
     if ((drawMode == GL_POINTS || drawMode == GL_LINES || drawMode == GL_LINE_STRIP) &&
         drawVerts != nullptr && drawCount > 0) {
         const auto& vp = impl_->state->viewport();
