@@ -9536,6 +9536,8 @@ static bool isValidTexParameterEnumValue(GLenum pname, GLint v) {
                    v == GL_ALWAYS || v == GL_NEVER;
         case GL_TEXTURE_REDUCTION_MODE_ARB:
             return v == GL_MIN || v == GL_WEIGHTED_AVERAGE_ARB || v == GL_MAX;
+        case GL_TEXTURE_SRGB_DECODE_EXT:
+            return v == GL_DECODE_EXT || v == GL_SKIP_DECODE_EXT;
         case GL_DEPTH_STENCIL_TEXTURE_MODE:
             return v == GL_DEPTH_COMPONENT || v == GL_STENCIL_INDEX;
         case GL_DEPTH_TEXTURE_MODE:
@@ -9668,6 +9670,16 @@ bool setTextureParameterInteger(GLTextureParameters& params, GLenum pname, const
             return true;
         case GL_TEXTURE_REDUCTION_MODE_ARB:
             params.reductionMode = values[0];
+            return true;
+        // EXT_texture_sRGB_decode: a parameter of texture and sampler
+        // objects while the extension is advertised, an unknown name
+        // otherwise; the value was checked above (INVALID_ENUM for any
+        // value but DECODE_EXT and SKIP_DECODE_EXT).
+        case GL_TEXTURE_SRGB_DECODE_EXT:
+            if (!extensions::extTextureSRGBDecodeRequested()) {
+                return false;
+            }
+            params.srgbDecode = values[0];
             return true;
         default:
             return false;
@@ -9825,6 +9837,12 @@ bool getTextureParameterInteger(const GLTextureParameters& params, GLenum pname,
             return true;
         case GL_TEXTURE_REDUCTION_MODE_ARB:
             values[0] = params.reductionMode;
+            return true;
+        case GL_TEXTURE_SRGB_DECODE_EXT:
+            if (!extensions::extTextureSRGBDecodeRequested()) {
+                return false;
+            }
+            values[0] = params.srgbDecode;
             return true;
         default:
             return false;
@@ -43110,6 +43128,7 @@ fragment float4 appgl_bptc_readback_fs(
                 params.lodBias = sampler->params.lodBias;
                 params.maxAnisotropy = sampler->params.maxAnisotropy;
                 params.reductionMode = sampler->params.reductionMode;
+                params.srgbDecode = sampler->params.srgbDecode;
             }
         }
         return params;
@@ -68808,6 +68827,10 @@ static bool dsaIsSamplerStateOnMultisampleTarget(GLenum target, GLenum pname) {
         case GL_TEXTURE_MAX_ANISOTROPY:
         case GL_TEXTURE_REDUCTION_MODE_ARB:
             return true;
+        // EXT_texture_sRGB_decode adds its parameter to the sampler state
+        // of texture and sampler objects.
+        case GL_TEXTURE_SRGB_DECODE_EXT:
+            return extensions::extTextureSRGBDecodeRequested();
         default:
             return false;
     }

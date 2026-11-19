@@ -315,6 +315,15 @@ bool extShaderFramebufferFetchRequested();
 // either name is advertised.
 bool extShaderFramebufferFetchNonCoherentRequested();
 
+// GL_EXT_texture_sRGB_decode: TEXTURE_SRGB_DECODE_EXT, a parameter of
+// texture and sampler objects, in either profile: with SKIP_DECODE_EXT a
+// lookup returns the stored components of a texture of an sRGB format
+// (the view of its storage in the format without the decode). While it
+// is false the name is not advertised, the parameter is an unknown name to
+// every entry point, and SRGB_DECODE_ARB answers NONE.
+// False unless APPGL_ADVERTISE_EXT_TEXTURE_SRGB_DECODE=1.
+bool extTextureSRGBDecodeRequested();
+
 // Resolve the launch-time advertising controls once per process. The snapshot
 // is also the audit surface used by the focused probe and conformance preflight.
 const ExtensionAdvertisingSnapshot& extensionAdvertisingSnapshot();

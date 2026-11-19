@@ -17,6 +17,17 @@
 #ifndef GL_LUMINANCE
 #define GL_LUMINANCE 0x1909
 #endif
+// EXT_texture_sRGB_decode: the texture and sampler parameter and its two
+// values.
+#ifndef GL_TEXTURE_SRGB_DECODE_EXT
+#define GL_TEXTURE_SRGB_DECODE_EXT 0x8A48
+#endif
+#ifndef GL_DECODE_EXT
+#define GL_DECODE_EXT 0x8A49
+#endif
+#ifndef GL_SKIP_DECODE_EXT
+#define GL_SKIP_DECODE_EXT 0x8A4A
+#endif
 
 namespace appgl::interp {
 // Forward-declared; full definition in ../shader/ShaderInterpreter.h.
@@ -341,6 +352,13 @@ struct GLTextureParameters {
     GLfloat priority = 1.0f;
     GLfloat maxAnisotropy = 1.0f;
     GLint reductionMode = GL_WEIGHTED_AVERAGE_ARB;
+    // EXT_texture_sRGB_decode: with DECODE_EXT a lookup of a texture whose
+    // internal format is an sRGB format decodes the red, green and blue
+    // components to linear ones; with SKIP_DECODE_EXT it returns them as
+    // stored. The value is state of the texture object and of the sampler
+    // object; a lookup through a unit with a bound sampler object takes the
+    // sampler's value. Ignored for every other internal format.
+    GLint srgbDecode = GL_DECODE_EXT;
 };
 
 // The sampler state a texture object starts with depends on the target it

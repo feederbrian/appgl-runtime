@@ -899,6 +899,13 @@ bool arbPointParametersRequested() {
     return enabled;
 }
 
+bool extTextureSRGBDecodeRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ext-texture-srgb-decode", {},
+        {"APPGL_ADVERTISE_EXT_TEXTURE_SRGB_DECODE"}, false);
+    return enabled;
+}
+
 bool extTextureLodBiasRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-texture-lod-bias", {},

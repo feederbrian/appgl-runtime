@@ -4396,7 +4396,9 @@ bool GLContext::texParameterInteger(GLenum target, GLenum pname, const GLint* pa
             pname == GL_TEXTURE_MAX_LOD || pname == GL_TEXTURE_LOD_BIAS ||
             pname == GL_TEXTURE_COMPARE_MODE || pname == GL_TEXTURE_COMPARE_FUNC ||
             pname == GL_TEXTURE_BORDER_COLOR || pname == GL_TEXTURE_MAX_ANISOTROPY ||
-            pname == GL_TEXTURE_REDUCTION_MODE_ARB);
+            pname == GL_TEXTURE_REDUCTION_MODE_ARB ||
+            (pname == GL_TEXTURE_SRGB_DECODE_EXT &&
+             extensions::extTextureSRGBDecodeRequested()));
         if (isMSTarget && isSamplerPname) {
             // GL 4.6 §8.10 table 23.18 — multisample targets reject
             // every sampler-state pname with INVALID_ENUM (not
@@ -4654,7 +4656,9 @@ bool GLContext::texParameterFloat(GLenum target, GLenum pname, const GLfloat* pa
             pname == GL_TEXTURE_MAX_LOD || pname == GL_TEXTURE_LOD_BIAS ||
             pname == GL_TEXTURE_COMPARE_MODE || pname == GL_TEXTURE_COMPARE_FUNC ||
             pname == GL_TEXTURE_BORDER_COLOR || pname == GL_TEXTURE_MAX_ANISOTROPY ||
-            pname == GL_TEXTURE_REDUCTION_MODE_ARB);
+            pname == GL_TEXTURE_REDUCTION_MODE_ARB ||
+            (pname == GL_TEXTURE_SRGB_DECODE_EXT &&
+             extensions::extTextureSRGBDecodeRequested()));
         // GL 4.6 §8.10 — MS target + sampler pname is INVALID_OPERATION
         // (core spec wording). Buffer target + sampler/level pname is
         // INVALID_ENUM (buffer textures have no filter/mipmap state).

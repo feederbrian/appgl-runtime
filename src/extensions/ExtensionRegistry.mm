@@ -397,6 +397,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (extShaderFramebufferFetchNonCoherentRequested()) {
         appendExtensionIfMissing(state, "GL_EXT_shader_framebuffer_fetch_non_coherent");
     }
+    // The sRGB decode parameter of texture and sampler objects, in either
+    // profile, while its flag is on.
+    if (extTextureSRGBDecodeRequested()) {
+        appendExtensionIfMissing(state, "GL_EXT_texture_sRGB_decode");
+    }
     if (appglAdvertiseCompatProfile()) {
         state.activeExtensions.push_back("GL_ARB_compatibility");
     }

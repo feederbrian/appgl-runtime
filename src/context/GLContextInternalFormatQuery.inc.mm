@@ -611,9 +611,13 @@ bool GLContext::getInternalformativ(GLenum target, GLenum internalformat, GLenum
         case GL_SRGB_READ: params[0] = support(srgb && textureTarget); return true;
         case GL_SRGB_WRITE: params[0] = support(srgb && renderable); return true;
         case GL_SRGB_DECODE_ARB:
-            // GL_EXT_texture_sRGB_decode gates this pname. While the string is not advertised the
-            // resource is unsupported for it and the answer is NONE, whatever the format is.
-            params[0] = GL_NONE;
+            // GL_EXT_texture_sRGB_decode: TEXTURE_SRGB_DECODE_EXT applies to a texture of an sRGB
+            // format that lookups filter; a multisample or buffer texture is only fetched. While
+            // the name is not advertised the answer is NONE, whatever the format is.
+            params[0] = extensions::extTextureSRGBDecodeRequested()
+                ? support(srgb && textureTarget && target != GL_TEXTURE_BUFFER &&
+                          !ifqIsMultisampleTarget(target))
+                : GL_NONE;
             return true;
         case GL_FILTER: params[0] = support(filterable && textureTarget && target != GL_TEXTURE_BUFFER && !ifqIsMultisampleTarget(target)); return true;
         case GL_VERTEX_TEXTURE: case GL_TESS_CONTROL_TEXTURE: case GL_TESS_EVALUATION_TEXTURE: case GL_GEOMETRY_TEXTURE:

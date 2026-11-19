@@ -1948,6 +1948,10 @@ bool isValidTextureParameterPname(GLenum pname) {
             return true;
         case GL_DEPTH_TEXTURE_MODE:
             return appglCompatProfileEnabled();
+        // EXT_texture_sRGB_decode: a parameter name while the extension is
+        // advertised.
+        case GL_TEXTURE_SRGB_DECODE_EXT:
+            return extensions::extTextureSRGBDecodeRequested();
         default:
             return false;
     }
@@ -1969,6 +1973,10 @@ bool isValidSamplerParameterPname(GLenum pname) {
         case GL_TEXTURE_MAX_ANISOTROPY:
         case GL_TEXTURE_REDUCTION_MODE_ARB:
             return true;
+        // EXT_texture_sRGB_decode: a parameter of sampler objects while the
+        // extension is advertised.
+        case GL_TEXTURE_SRGB_DECODE_EXT:
+            return extensions::extTextureSRGBDecodeRequested();
         default:
             return false;
     }
@@ -2027,6 +2035,10 @@ bool validateTextureParameterValues(GLenum pname, const GLint* params) {
                     params[0] == GL_ALPHA || params[0] == GL_RED);
         case GL_GENERATE_MIPMAP:
             return params[0] == GL_FALSE || params[0] == GL_TRUE;
+        // EXT_texture_sRGB_decode: INVALID_ENUM for a value other than
+        // DECODE_EXT and SKIP_DECODE_EXT.
+        case GL_TEXTURE_SRGB_DECODE_EXT:
+            return params[0] == GL_DECODE_EXT || params[0] == GL_SKIP_DECODE_EXT;
         case GL_TEXTURE_SPARSE_ARB:
             return params[0] == GL_FALSE || params[0] == GL_TRUE;
         case GL_VIRTUAL_PAGE_SIZE_INDEX_ARB:
