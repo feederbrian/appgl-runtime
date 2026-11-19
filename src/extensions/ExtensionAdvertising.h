@@ -222,6 +222,21 @@ bool arbPointParametersRequested();
 // True unless APPGL_ADVERTISE_EXT_TEXTURE_LOD_BIAS=0.
 bool extTextureLodBiasRequested();
 
+// GL_ARB_vertex_array_bgra: BGRA as the size of a generic vertex array and of
+// the colour and secondary colour arrays (four values per element, read in
+// memory as blue, green, red and alpha: GL 4.6 core section 10.3.2,
+// compatibility section 10.3.3), core from GL 3.2, under the extension's
+// name in either profile. While it is false the name is not advertised and
+// its shading-language macro is undefined; the size is accepted either way.
+// False unless APPGL_ADVERTISE_ARB_VERTEX_ARRAY_BGRA=1.
+bool arbVertexArrayBgraRequested();
+
+// GL_EXT_vertex_array_bgra: the same component ordering under the EXT name,
+// in either profile. While it is false the name is not advertised and its
+// shading-language macro is undefined; the size is accepted either way.
+// False unless APPGL_ADVERTISE_EXT_VERTEX_ARRAY_BGRA=1.
+bool extVertexArrayBgraRequested();
+
 // GL_NV_shader_atomic_int64: the atomic memory functions on 64-bit signed and
 // unsigned integers in buffer and shared variables. False unless
 // APPGL_ADVERTISE_NV_SHADER_ATOMIC_INT64=1: while it is false the name is not

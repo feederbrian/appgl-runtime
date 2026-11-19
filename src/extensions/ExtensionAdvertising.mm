@@ -904,6 +904,20 @@ bool extTextureLodBiasRequested() {
     return enabled;
 }
 
+bool arbVertexArrayBgraRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-arb-vertex-array-bgra", {},
+        {"APPGL_ADVERTISE_ARB_VERTEX_ARRAY_BGRA"}, false);
+    return enabled;
+}
+
+bool extVertexArrayBgraRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-ext-vertex-array-bgra", {},
+        {"APPGL_ADVERTISE_EXT_VERTEX_ARRAY_BGRA"}, false);
+    return enabled;
+}
+
 bool nvComputeShaderDerivativesRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-nv-compute-shader-derivatives", {},

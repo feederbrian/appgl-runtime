@@ -356,6 +356,15 @@ void seedBaseExtensions(RegistryState& state) {
     if (arbDepthClampRequested()) {
         appendExtensionIfMissing(state, "GL_ARB_depth_clamp");
     }
+    // GL_ARB_vertex_array_bgra and GL_EXT_vertex_array_bgra, in either
+    // profile, each while its own flag is on: BGRA as the size of the
+    // generic and colour arrays is core from GL 3.2.
+    if (arbVertexArrayBgraRequested()) {
+        appendExtensionIfMissing(state, "GL_ARB_vertex_array_bgra");
+    }
+    if (extVertexArrayBgraRequested()) {
+        appendExtensionIfMissing(state, "GL_EXT_vertex_array_bgra");
+    }
     // GL_NV_compute_shader_derivatives, in either profile, while its flag is
     // on: the front end honours the directive and keeps the macro exactly
     // while the name is in this list.
