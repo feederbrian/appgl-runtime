@@ -12706,6 +12706,12 @@ struct GLContext::Impl {
         // §17.3.9 linear render-target view lives on the storage.
         releaseRetainedMetalObject(object.metalLinearRenderView);
         object.metalLinearRenderView = nullptr;
+        // The view a lookup with the sRGB decode skipped reads, and the
+        // texture it was made from.
+        releaseRetainedMetalObject(object.metalSkipDecodeView);
+        object.metalSkipDecodeView = nullptr;
+        releaseRetainedMetalObject(object.skipDecodeViewSource);
+        object.skipDecodeViewSource = nullptr;
         object.r5SwizzledViewLastUseSerial = 0;
         object.r5SwizzledViewLastUseBoundarySerial = 0;
         object.r5SwizzledViewEvicted = false;
@@ -20972,6 +20978,146 @@ struct GLContext::Impl {
             : baseTextureRaw;
     }
 
+    // EXT_texture_sRGB_decode: the pixel format in which a lookup reads the
+    // storage of a texture of an sRGB format when the decode is skipped, the
+    // format of the same texel layout without the decode. The uncompressed
+    // formats are the linear counterparts the colour attachments use while
+    // FRAMEBUFFER_SRGB is disabled (linearCounterpartForSRGBFormat, one
+    // table for both); Metal views the storage of a block-compressed format
+    // in its sRGB and its non-sRGB form. MTLPixelFormatInvalid for a format
+    // without the decode.
+    static MTLPixelFormat linearSamplingFormatForSRGBFormat(MTLPixelFormat pf) {
+        const MTLPixelFormat uncompressed = linearCounterpartForSRGBFormat(pf);
+        if (uncompressed != MTLPixelFormatInvalid) {
+            return uncompressed;
+        }
+        switch (pf) {
+            case MTLPixelFormatBC1_RGBA_sRGB: return MTLPixelFormatBC1_RGBA;
+            case MTLPixelFormatBC2_RGBA_sRGB: return MTLPixelFormatBC2_RGBA;
+            case MTLPixelFormatBC3_RGBA_sRGB: return MTLPixelFormatBC3_RGBA;
+            case MTLPixelFormatBC7_RGBAUnorm_sRGB: return MTLPixelFormatBC7_RGBAUnorm;
+            case MTLPixelFormatETC2_RGB8_sRGB: return MTLPixelFormatETC2_RGB8;
+            case MTLPixelFormatETC2_RGB8A1_sRGB: return MTLPixelFormatETC2_RGB8A1;
+            case MTLPixelFormatEAC_RGBA8_sRGB: return MTLPixelFormatEAC_RGBA8;
+            case MTLPixelFormatASTC_4x4_sRGB: return MTLPixelFormatASTC_4x4_LDR;
+            case MTLPixelFormatASTC_5x4_sRGB: return MTLPixelFormatASTC_5x4_LDR;
+            case MTLPixelFormatASTC_5x5_sRGB: return MTLPixelFormatASTC_5x5_LDR;
+            case MTLPixelFormatASTC_6x5_sRGB: return MTLPixelFormatASTC_6x5_LDR;
+            case MTLPixelFormatASTC_6x6_sRGB: return MTLPixelFormatASTC_6x6_LDR;
+            case MTLPixelFormatASTC_8x5_sRGB: return MTLPixelFormatASTC_8x5_LDR;
+            case MTLPixelFormatASTC_8x6_sRGB: return MTLPixelFormatASTC_8x6_LDR;
+            case MTLPixelFormatASTC_8x8_sRGB: return MTLPixelFormatASTC_8x8_LDR;
+            case MTLPixelFormatASTC_10x5_sRGB: return MTLPixelFormatASTC_10x5_LDR;
+            case MTLPixelFormatASTC_10x6_sRGB: return MTLPixelFormatASTC_10x6_LDR;
+            case MTLPixelFormatASTC_10x8_sRGB: return MTLPixelFormatASTC_10x8_LDR;
+            case MTLPixelFormatASTC_10x10_sRGB: return MTLPixelFormatASTC_10x10_LDR;
+            case MTLPixelFormatASTC_12x10_sRGB: return MTLPixelFormatASTC_12x10_LDR;
+            case MTLPixelFormatASTC_12x12_sRGB: return MTLPixelFormatASTC_12x12_LDR;
+            default: return MTLPixelFormatInvalid;
+        }
+    }
+
+    // EXT_texture_sRGB_decode (the sRGB conversion of GL 4.6 core section
+    // 8.24 as the extension changes it): with TEXTURE_SRGB_DECODE_EXT
+    // SKIP_DECODE_EXT in `lookupParams` (the bound sampler object's state,
+    // else the texture's) a lookup of a texture of an sRGB format returns
+    // the components as stored. Returns `decodingTexture`, the texture a
+    // lookup with the decode reads, or a view of the same storage, levels,
+    // slices and swizzle in the format without the decode. The view is the
+    // texture bound for the sampler, so a texel fetch through the same
+    // sampler reads it too. A multisample texture is read only by texel
+    // fetches, which take no sampler state (GL 4.6 core section 11.1.3.2),
+    // and its parameter cannot be set: it keeps the decode, as does every
+    // texture of a format without one.
+    void* srgbDecodeSamplingTexture(GLTextureObject& texObj,
+                                    void* decodingTexture,
+                                    const GLTextureParameters& lookupParams) {
+        if (decodingTexture == nullptr ||
+            lookupParams.srgbDecode != GL_SKIP_DECODE_EXT) {
+            return decodingTexture;
+        }
+        static const bool trace =
+            appglEnvEnabledDefaultOff("APPGL_TRACE_SRGB_DECODE");
+        const GLenum target =
+            texObj.desc.target != 0 ? texObj.desc.target : texObj.target;
+        id<MTLTexture> decoding = metalTextureFromRaw(decodingTexture);
+        const MTLPixelFormat linearFormat = decoding != nil
+            ? linearSamplingFormatForSRGBFormat(decoding.pixelFormat)
+            : MTLPixelFormatInvalid;
+        if (target == GL_TEXTURE_2D_MULTISAMPLE ||
+            target == GL_TEXTURE_2D_MULTISAMPLE_ARRAY ||
+            linearFormat == MTLPixelFormatInvalid) {
+            if (trace) {
+                std::fprintf(stderr,
+                             "[APPGL_TRACE_SRGB_DECODE] target=0x%04X format=%lu "
+                             "skip=1 view=none (%s)\n",
+                             static_cast<unsigned>(target),
+                             static_cast<unsigned long>(decoding != nil ? decoding.pixelFormat : 0),
+                             linearFormat == MTLPixelFormatInvalid
+                                 ? "no sRGB decode in this format"
+                                 : "multisample: fetched only");
+            }
+            return decodingTexture;
+        }
+        if (texObj.metalSkipDecodeView != nullptr &&
+            texObj.skipDecodeViewSource == decodingTexture) {
+            if (trace) {
+                std::fprintf(stderr,
+                             "[APPGL_TRACE_SRGB_DECODE] target=0x%04X format=%lu "
+                             "skip=1 view=kept linear=%lu\n",
+                             static_cast<unsigned>(target),
+                             static_cast<unsigned long>(decoding.pixelFormat),
+                             static_cast<unsigned long>(linearFormat));
+            }
+            return texObj.metalSkipDecodeView;
+        }
+        releaseRetainedMetalObject(texObj.metalSkipDecodeView);
+        texObj.metalSkipDecodeView = nullptr;
+        releaseRetainedMetalObject(texObj.skipDecodeViewSource);
+        texObj.skipDecodeViewSource = nullptr;
+        // A view whose pixel format differs from its texture's only in the
+        // sRGB decode needs no pixel format view usage on the texture. A
+        // decoding texture that is itself a view (a level range, a swizzle,
+        // the sRGB view of linear storage, a texture view's storage) is made
+        // again from its parent with its own type, levels, slices and
+        // swizzle, so the lookup reads the same texels in the same order.
+        id<MTLTexture> parent = decoding.parentTexture;
+        id<MTLTexture> view = nil;
+        if (parent == nil) {
+            view = [decoding newTextureViewWithPixelFormat:linearFormat];
+        } else {
+            NSUInteger slices = std::max<NSUInteger>(decoding.arrayLength, 1);
+            if (decoding.textureType == MTLTextureTypeCube) {
+                slices = 6;
+            } else if (decoding.textureType == MTLTextureTypeCubeArray) {
+                slices = 6 * std::max<NSUInteger>(decoding.arrayLength, 1);
+            }
+            view = [parent
+                newTextureViewWithPixelFormat:linearFormat
+                                  textureType:decoding.textureType
+                                       levels:NSMakeRange(decoding.parentRelativeLevel,
+                                                          nonZeroMipLevelCount(decoding.mipmapLevelCount))
+                                       slices:NSMakeRange(decoding.parentRelativeSlice, slices)
+                                      swizzle:decoding.swizzle];
+        }
+        if (trace) {
+            std::fprintf(stderr,
+                         "[APPGL_TRACE_SRGB_DECODE] target=0x%04X format=%lu "
+                         "skip=1 view=%s linear=%lu from=%s\n",
+                         static_cast<unsigned>(target),
+                         static_cast<unsigned long>(decoding.pixelFormat),
+                         view != nil ? "made" : "declined",
+                         static_cast<unsigned long>(linearFormat),
+                         parent != nil ? "parent" : "texture");
+        }
+        if (view == nil) {
+            return decodingTexture;
+        }
+        texObj.metalSkipDecodeView = transferRetainedMetalObject(view);
+        texObj.skipDecodeViewSource = const_cast<void*>(CFRetain(decodingTexture));
+        return texObj.metalSkipDecodeView;
+    }
+
     static bool samplerMinFilterRequiresMipChain(GLint minFilter) {
         switch (minFilter) {
             case GL_NEAREST_MIPMAP_NEAREST:
@@ -23110,7 +23256,9 @@ struct GLContext::Impl {
                         texObject->viewSourceTexture == 0;
                     binding.metalTexture = useDepthCompareTexture
                         ? resolveDepthCompareTexture(*texObject)
-                        : resolveSwizzledTexture(*texObject);
+                        : srgbDecodeSamplingTexture(
+                              *texObject, resolveSwizzledTexture(*texObject),
+                              *samplerParamsForCompleteness);
                 }
                 if (binding.metalTexture == nullptr) {
                     emitSamplerTrace("skip-texture-not-ready",
@@ -23947,6 +24095,17 @@ struct GLContext::Impl {
                             slot.swizzle[component] =
                                 static_cast<std::uint32_t>(
                                     texObject->params.swizzle[component]);
+                        }
+                        // EXT_texture_sRGB_decode: under SKIP_DECODE_EXT the
+                        // lookup returns the stored components of an sRGB
+                        // texture: its texels are read as the unsigned
+                        // normalized format of the same layout. A multisample
+                        // texture is only fetched and keeps the decode.
+                        if (effectiveSamplerParams->srgbDecode == GL_SKIP_DECODE_EXT &&
+                            slot.internalFormat == GL_SRGB8_ALPHA8 &&
+                            texObject->target != GL_TEXTURE_2D_MULTISAMPLE &&
+                            texObject->target != GL_TEXTURE_2D_MULTISAMPLE_ARRAY) {
+                            slot.internalFormat = GL_RGBA8;
                         }
                     };
                 auto populateTextureShadowSlot =

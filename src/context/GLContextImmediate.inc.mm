@@ -2918,7 +2918,8 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
                 isColorFormat(tex->desc.internalFormat) &&
                 impl_->fixedFunctionTextureSampleYFlip(
                     unit, *tex, corners, 4, Matrix4::identity());
-            out.metalTexture = impl_->resolveSwizzledTexture(*tex);
+            out.metalTexture = impl_->srgbDecodeSamplingTexture(
+                *tex, impl_->resolveSwizzledTexture(*tex), effectiveParams);
             return out.metalTexture != nullptr;
         }
         return false;
@@ -10715,7 +10716,8 @@ void GLContext::endImmediate() {
                 isColorFormat(tex->desc.internalFormat) &&
                 impl_->fixedFunctionTextureSampleYFlip(
                     unit, *tex, sampleVertices, sampleVertexCount, sampleMvp);
-            return impl_->resolveSwizzledTexture(*tex);
+            return impl_->srgbDecodeSamplingTexture(
+                *tex, impl_->resolveSwizzledTexture(*tex), effectiveParams);
         }
         targetOut = 0;
         paramsValid = false;
@@ -12905,7 +12907,8 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 isColorFormat(tex->desc.internalFormat) &&
                 impl_->fixedFunctionTextureSampleYFlip(
                     unit, *tex, sampleVertices, sampleVertexCount, sampleMvp);
-            return impl_->resolveSwizzledTexture(*tex);
+            return impl_->srgbDecodeSamplingTexture(
+                *tex, impl_->resolveSwizzledTexture(*tex), effectiveParams);
         }
         targetOut = 0;
         paramsValid = false;

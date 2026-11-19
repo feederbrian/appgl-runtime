@@ -509,6 +509,14 @@ struct GLTextureObject {
     // by `parentTexture` identity at every use, so a stale view left
     // behind by a storage respecification is detected and rebuilt.
     void* metalLinearRenderView = nullptr;
+    // EXT_texture_sRGB_decode: a lookup whose decode state is
+    // SKIP_DECODE_EXT reads an sRGB texture through a view of the same
+    // storage in the pixel format without the decode. The view is made
+    // from the texture a lookup with the decode reads, kept here with that
+    // texture (retained, so a texture made again is a new pointer), and
+    // made again when a lookup with the decode reads another texture.
+    void* metalSkipDecodeView = nullptr;
+    void* skipDecodeViewSource = nullptr;
     std::uint64_t r5SwizzledViewLastUseSerial = 0;
     std::uint64_t r5SwizzledViewLastUseBoundarySerial = 0;
     bool r5SwizzledViewEvicted = false;

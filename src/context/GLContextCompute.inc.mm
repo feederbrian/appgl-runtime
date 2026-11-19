@@ -769,7 +769,9 @@ bool GLContext::dispatchComputeWorkGroups(GLuint num_groups_x, GLuint num_groups
                 resolvedMetalTexture =
                     (depthCompareSampling && texObj->viewSourceTexture == 0)
                         ? impl_->resolveDepthCompareTexture(*texObj)
-                        : impl_->resolveSwizzledTexture(*texObj);
+                        : impl_->srgbDecodeSamplingTexture(
+                              *texObj, impl_->resolveSwizzledTexture(*texObj),
+                              *completenessParams);
             }
             if (resolvedMetalTexture == nullptr) {
                 resolvedMetalTexture = texObj->metalTexture;
@@ -1668,7 +1670,9 @@ bool GLContext::dispatchComputeIndirect(GLintptr indirect) {
                 resolvedMetalTexture =
                     (depthCompareSampling && texObj->viewSourceTexture == 0)
                         ? impl_->resolveDepthCompareTexture(*texObj)
-                        : impl_->resolveSwizzledTexture(*texObj);
+                        : impl_->srgbDecodeSamplingTexture(
+                              *texObj, impl_->resolveSwizzledTexture(*texObj),
+                              *completenessParams);
             }
             if (resolvedMetalTexture == nullptr) {
                 resolvedMetalTexture = texObj->metalTexture;
