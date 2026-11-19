@@ -321,7 +321,7 @@ bool extShaderFramebufferFetchNonCoherentRequested();
 // (the view of its storage in the format without the decode). While it
 // is false the name is not advertised, the parameter is an unknown name to
 // every entry point, and SRGB_DECODE_ARB answers NONE.
-// False unless APPGL_ADVERTISE_EXT_TEXTURE_SRGB_DECODE=1.
+// True unless APPGL_ADVERTISE_EXT_TEXTURE_SRGB_DECODE=0.
 bool extTextureSRGBDecodeRequested();
 
 // Resolve the launch-time advertising controls once per process. The snapshot
