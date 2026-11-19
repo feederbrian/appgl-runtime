@@ -6348,6 +6348,15 @@ void APIENTRY glVertexAttribPointer(
         recordValidationError(context, "glVertexAttribPointer", GL_INVALID_ENUM, "type is not supported for floating-point attribute arrays");
         return;
     }
+    // GL 4.6 section 10.3.2: UNSIGNED_INT_10F_11F_11F_REV packs three
+    // components; a size that the table of sizes allows (1, 2, 4 or BGRA)
+    // with it is INVALID_OPERATION. A size outside that table, or a
+    // negative stride, keeps the INVALID_VALUE the context gives it.
+    if (type == GL_UNSIGNED_INT_10F_11F_11F_REV && size != 3 && stride >= 0 &&
+        ((size >= 1 && size <= 4) || size == static_cast<GLint>(GL_BGRA))) {
+        recordValidationError(context, "glVertexAttribPointer", GL_INVALID_OPERATION, "UNSIGNED_INT_10F_11F_11F_REV takes size 3");
+        return;
+    }
     if (context->vertexAttribPointer(index, size, type, normalized, stride, pointer)) {
         markVertexInputFunction(FunctionId::glVertexAttribPointer, "Floating-point vertex attribute pointer state captures the current array buffer.");
         Runtime::shared().recordBootstrapTrace("glVertexAttribPointer(" + std::to_string(index) + ")");

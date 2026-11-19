@@ -3773,16 +3773,43 @@ static GLint APIENTRY glGetFragDataIndex(GLuint program, const GLchar *name) {
     return -1;
 }
 
-static bool validateVertexAttribPType(const char* functionName, GLenum type) {
+// GL 4.6 section 10.2.1: the VertexAttribP commands take INT_2_10_10_10_REV,
+// UNSIGNED_INT_2_10_10_10_REV or UNSIGNED_INT_10F_11F_11F_REV. The last
+// packs three components, so VertexAttribP4ui and VertexAttribP4uiv
+// refuse it with INVALID_ENUM. `components` is the number of components
+// the command consumes.
+static bool validateVertexAttribPType(const char* functionName, GLenum type,
+                                      GLint components) {
     if (type == GL_INT_2_10_10_10_REV ||
-        type == GL_UNSIGNED_INT_2_10_10_10_REV) {
+        type == GL_UNSIGNED_INT_2_10_10_10_REV ||
+        (type == GL_UNSIGNED_INT_10F_11F_11F_REV && components < 4)) {
         return true;
     }
     if (auto* ctx = currentContextOrNull()) {
         ctx->pushError(GL_INVALID_ENUM, functionName,
-                       "type must be GL_INT_2_10_10_10_REV or GL_UNSIGNED_INT_2_10_10_10_REV");
+                       type == GL_UNSIGNED_INT_10F_11F_11F_REV
+                           ? "GL_UNSIGNED_INT_10F_11F_11F_REV packs three components"
+                           : "type must be a packed vertex attribute type");
     }
     return false;
+}
+
+// An unsigned 11-bit or 10-bit floating-point value (GL 4.6 sections
+// 2.3.4.3 and 2.3.4.4): a 5-bit exponent biased by 15 above a 6-bit or a
+// 5-bit mantissa, and no sign bit.
+static GLfloat unsignedSmallFloatToFloat(GLuint bits, int mantissaBits) {
+    const GLuint mantissa = bits & ((1u << mantissaBits) - 1u);
+    const GLuint exponent = (bits >> mantissaBits) & 0x1Fu;
+    if (exponent == 0u) {
+        return static_cast<GLfloat>(mantissa) /
+               static_cast<GLfloat>(1u << (14 + mantissaBits));
+    }
+    // Exponent 31 is infinity (mantissa 0) or NaN; the others are normal.
+    GLuint word = mantissa << (23 - mantissaBits);
+    word |= exponent == 31u ? 0x7F800000u : (exponent + 112u) << 23;
+    GLfloat value = 0.0f;
+    std::memcpy(&value, &word, sizeof(value));
+    return value;
 }
 
 // GL 4.6 §10.2.1: VertexAttribP{1,2,3,4}ui[v] set the current value of a
@@ -3792,50 +3819,58 @@ static bool validateVertexAttribPType(const char* functionName, GLenum type) {
 static void setCurrentPackedAttrib(GLuint index, GLenum type, GLboolean normalized,
                                    GLuint value, GLint count) {
     GLfloat v[4] = {0.0f, 0.0f, 0.0f, 1.0f};
-    GLContext::unpackPacked2101010(type, value, normalized != GL_FALSE, v);
+    if (type == GL_UNSIGNED_INT_10F_11F_11F_REV) {
+        // Two 11-bit and one 10-bit unsigned float, x in the low bits (GL
+        // 4.6 table 10.6); normalized is ignored for floating-point data.
+        v[0] = unsignedSmallFloatToFloat(value & 0x7FFu, 6);
+        v[1] = unsignedSmallFloatToFloat((value >> 11) & 0x7FFu, 6);
+        v[2] = unsignedSmallFloatToFloat((value >> 22) & 0x3FFu, 5);
+    } else {
+        GLContext::unpackPacked2101010(type, value, normalized != GL_FALSE, v);
+    }
     setCurrentFloatAttrib(index, v[0], v[1], v[2], v[3], count);
 }
 
 static void APIENTRY glVertexAttribP1ui(GLuint index, GLenum type, GLboolean normalized, GLuint value) {
-    if (!validateVertexAttribPType("glVertexAttribP1ui", type)) return;
+    if (!validateVertexAttribPType("glVertexAttribP1ui", type, 1)) return;
     setCurrentPackedAttrib(index, type, normalized, value, 1);
 }
 
 static void APIENTRY glVertexAttribP1uiv(GLuint index, GLenum type, GLboolean normalized, const GLuint *value) {
-    if (!validateVertexAttribPType("glVertexAttribP1uiv", type)) return;
+    if (!validateVertexAttribPType("glVertexAttribP1uiv", type, 1)) return;
     if (value == nullptr) return;
     setCurrentPackedAttrib(index, type, normalized, *value, 1);
 }
 
 static void APIENTRY glVertexAttribP2ui(GLuint index, GLenum type, GLboolean normalized, GLuint value) {
-    if (!validateVertexAttribPType("glVertexAttribP2ui", type)) return;
+    if (!validateVertexAttribPType("glVertexAttribP2ui", type, 2)) return;
     setCurrentPackedAttrib(index, type, normalized, value, 2);
 }
 
 static void APIENTRY glVertexAttribP2uiv(GLuint index, GLenum type, GLboolean normalized, const GLuint *value) {
-    if (!validateVertexAttribPType("glVertexAttribP2uiv", type)) return;
+    if (!validateVertexAttribPType("glVertexAttribP2uiv", type, 2)) return;
     if (value == nullptr) return;
     setCurrentPackedAttrib(index, type, normalized, *value, 2);
 }
 
 static void APIENTRY glVertexAttribP3ui(GLuint index, GLenum type, GLboolean normalized, GLuint value) {
-    if (!validateVertexAttribPType("glVertexAttribP3ui", type)) return;
+    if (!validateVertexAttribPType("glVertexAttribP3ui", type, 3)) return;
     setCurrentPackedAttrib(index, type, normalized, value, 3);
 }
 
 static void APIENTRY glVertexAttribP3uiv(GLuint index, GLenum type, GLboolean normalized, const GLuint *value) {
-    if (!validateVertexAttribPType("glVertexAttribP3uiv", type)) return;
+    if (!validateVertexAttribPType("glVertexAttribP3uiv", type, 3)) return;
     if (value == nullptr) return;
     setCurrentPackedAttrib(index, type, normalized, *value, 3);
 }
 
 static void APIENTRY glVertexAttribP4ui(GLuint index, GLenum type, GLboolean normalized, GLuint value) {
-    if (!validateVertexAttribPType("glVertexAttribP4ui", type)) return;
+    if (!validateVertexAttribPType("glVertexAttribP4ui", type, 4)) return;
     setCurrentPackedAttrib(index, type, normalized, value, 4);
 }
 
 static void APIENTRY glVertexAttribP4uiv(GLuint index, GLenum type, GLboolean normalized, const GLuint *value) {
-    if (!validateVertexAttribPType("glVertexAttribP4uiv", type)) return;
+    if (!validateVertexAttribPType("glVertexAttribP4uiv", type, 4)) return;
     if (value == nullptr) return;
     setCurrentPackedAttrib(index, type, normalized, *value, 4);
 }
