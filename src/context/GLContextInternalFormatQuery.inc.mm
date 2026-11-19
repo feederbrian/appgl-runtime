@@ -89,6 +89,8 @@ const IfqDescriptor kIfqDescriptors[] = {
     {GL_RGBA16_SNORM,     16,16,16,16, 0, 0, 0, kSN, GL_NONE, false, false},
     {GL_SRGB8,             8, 8, 8, 0, 0, 0, 0, kUN, GL_NONE, false, true},
     {GL_SRGB8_ALPHA8,      8, 8, 8, 8, 0, 0, 0, kUN, GL_NONE, false, true},
+    {GL_SR8_EXT,           8, 0, 0, 0, 0, 0, 0, kUN, GL_NONE, false, true},
+    {GL_SRG8_EXT,          8, 8, 0, 0, 0, 0, 0, kUN, GL_NONE, false, true},
     {GL_R16F,             16, 0, 0, 0, 0, 0, 0, kF,  GL_NONE, false, false},
     {GL_RG16F,            16,16, 0, 0, 0, 0, 0, kF,  GL_NONE, false, false},
     {GL_RGB16F,           16,16,16, 0, 0, 0, 0, kF,  GL_NONE, false, false},
@@ -306,7 +308,10 @@ bool ifqSupported(const GLCapabilities* caps, GLenum target, GLenum format, cons
         case GL_TEXTURE_1D: case GL_TEXTURE_RECTANGLE:
             return !compressed;
         case GL_TEXTURE_2D_MULTISAMPLE: case GL_TEXTURE_2D_MULTISAMPLE_ARRAY:
-            return !compressed && !ifqIsUnsizedBaseFormat(format);
+            // The sRGB red and red-green formats are not color-renderable:
+            // they hold no multisample image.
+            return !compressed && !ifqIsUnsizedBaseFormat(format) &&
+                   format != GL_SR8_EXT && format != GL_SRG8_EXT;
         default: return true;
     }
 }

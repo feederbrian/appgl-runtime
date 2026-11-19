@@ -2393,7 +2393,8 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                 // Omitting them does not yield 0 — it falls to the generic tail
                 // that answers 8 on every channel, so a GL_RG texture claims
                 // blue and alpha it does not have.
-                if (match({GL_RED, GL_R8, GL_R8_SNORM, GL_RED_SNORM, GL_R8I, GL_R8UI})) {
+                if (match({GL_RED, GL_R8, GL_R8_SNORM, GL_RED_SNORM, GL_R8I, GL_R8UI,
+                           GL_SR8_EXT})) {
                     return channel == 0 ? 8 : 0;
                 }
                 if (match({GL_R16, GL_R16_SNORM, GL_R16I, GL_R16UI, GL_R16F})) {
@@ -2403,7 +2404,8 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                     return channel == 0 ? 32 : 0;
                 }
                 // Red+green formats.
-                if (match({GL_RG, GL_RG8, GL_RG8_SNORM, GL_RG_SNORM, GL_RG8I, GL_RG8UI})) {
+                if (match({GL_RG, GL_RG8, GL_RG8_SNORM, GL_RG_SNORM, GL_RG8I, GL_RG8UI,
+                           GL_SRG8_EXT})) {
                     return (channel < 2) ? 8 : 0;
                 }
                 if (match({GL_RG16, GL_RG16_SNORM, GL_RG16I, GL_RG16UI, GL_RG16F})) {
@@ -2587,11 +2589,11 @@ bool GLContext::getTextureLevelParameteriv(GLuint texture, GLint level, GLenum p
                 return true;
             }
             int nChannels = 4;  // default (RGBA)
-            if (match({GL_R8, GL_R8_SNORM, GL_R16, GL_R16_SNORM, GL_R16F, GL_R32F,
+            if (match({GL_R8, GL_SR8_EXT, GL_R8_SNORM, GL_R16, GL_R16_SNORM, GL_R16F, GL_R32F,
                        GL_R8I, GL_R8UI, GL_R16I, GL_R16UI, GL_R32I, GL_R32UI,
                        GL_COMPRESSED_RED_RGTC1, GL_COMPRESSED_SIGNED_RED_RGTC1})) {
                 nChannels = 1;
-            } else if (match({GL_RG8, GL_RG8_SNORM, GL_RG16, GL_RG16_SNORM, GL_RG16F, GL_RG32F,
+            } else if (match({GL_RG8, GL_SRG8_EXT, GL_RG8_SNORM, GL_RG16, GL_RG16_SNORM, GL_RG16F, GL_RG32F,
                               GL_RG8I, GL_RG8UI, GL_RG16I, GL_RG16UI, GL_RG32I, GL_RG32UI,
                               GL_COMPRESSED_RG_RGTC2, GL_COMPRESSED_SIGNED_RG_RGTC2})) {
                 nChannels = 2;
@@ -5847,6 +5849,7 @@ static void canonicalizeTextureReadbackRGBA8ForInternalFormat(GLenum internalFor
         case GL_R32UI:
         case GL_COMPRESSED_RED_RGTC1:
         case GL_COMPRESSED_SIGNED_RED_RGTC1:
+        case GL_SR8_EXT:
             rgba[1] = 0u;
             rgba[2] = 0u;
             rgba[3] = 255u;
@@ -5867,6 +5870,7 @@ static void canonicalizeTextureReadbackRGBA8ForInternalFormat(GLenum internalFor
         case GL_RG32UI:
         case GL_COMPRESSED_RG_RGTC2:
         case GL_COMPRESSED_SIGNED_RG_RGTC2:
+        case GL_SRG8_EXT:
             rgba[2] = 0u;
             rgba[3] = 255u;
             break;

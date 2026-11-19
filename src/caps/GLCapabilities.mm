@@ -98,6 +98,13 @@
 #ifndef GL_SLUMINANCE8_ALPHA8
 #define GL_SLUMINANCE8_ALPHA8 0x8C45
 #endif
+// EXT_texture_sRGB_R8 and EXT_texture_sRGB_RG8.
+#ifndef GL_SR8_EXT
+#define GL_SR8_EXT 0x8FBD
+#endif
+#ifndef GL_SRG8_EXT
+#define GL_SRG8_EXT 0x8FBE
+#endif
 // EXT_texture_sRGB's S3TC formats (with EXT_texture_compression_s3tc).
 #ifndef GL_COMPRESSED_SRGB_S3TC_DXT1_EXT
 #define GL_COMPRESSED_SRGB_S3TC_DXT1_EXT 0x8C4C
@@ -710,6 +717,15 @@ void GLCapabilities::initializeFormatTable(void* rawMetalDevice) {
     // with GL_INVALID_ENUM before any storage was allocated.
     add(GL_SRGB, MTLPixelFormatRGBA8Unorm_sRGB, true, true, false, true, false);
     add(GL_SRGB_ALPHA, MTLPixelFormatRGBA8Unorm_sRGB, true, true, true, true, false);
+    // The one- and two-component 8-bit formats with sRGB-encoded components
+    // (EXT_texture_sRGB_R8, EXT_texture_sRGB_RG8): texture formats only,
+    // neither color-renderable; each while its extension is offered.
+    if (extensions::extTextureSrgbR8Requested()) {
+        add(GL_SR8_EXT, MTLPixelFormatR8Unorm_sRGB, false, true, false, true, false);
+    }
+    if (extensions::extTextureSrgbRG8Requested()) {
+        add(GL_SRG8_EXT, MTLPixelFormatRG8Unorm_sRGB, false, true, false, true, false);
+    }
 
     // ------------------------------------------------------------------
     // Legacy / low-precision sized formats. Metal has no native equivalents

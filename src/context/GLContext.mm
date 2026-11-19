@@ -7125,6 +7125,10 @@ MTLPixelFormat metalRenderbufferFormat(GLenum internalFormat) {
         case GL_DEPTH24_STENCIL8:
         case GL_DEPTH32F_STENCIL8:
             return MTLPixelFormatDepth32Float_Stencil8;
+        // The sRGB-encoded one- and two-component 8-bit formats: Metal decodes
+        // the components when it samples them.
+        case GL_SR8_EXT:           return MTLPixelFormatR8Unorm_sRGB;
+        case GL_SRG8_EXT:          return MTLPixelFormatRG8Unorm_sRGB;
         // ── Sized color formats (CTS shader execution harness) ──
         case GL_RED:
         case GL_R8:                return MTLPixelFormatR8Unorm;
@@ -7344,6 +7348,10 @@ bool isSupportedRenderbufferFormat(GLenum internalFormat) {
         return false;
     }
     switch (internalFormat) {
+        // The sRGB red and red-green formats are texture formats only: no
+        // table makes them color-renderable.
+        case GL_SR8_EXT:
+        case GL_SRG8_EXT:
         // Section 9.4 names RED, RG, RGB, RGBA and, in the compatibility
         // profile, ALPHA as the unsized color-renderable formats; the
         // unsized sRGB and sRGB luminance formats are not among them.
@@ -7749,6 +7757,7 @@ std::size_t compatTextureInternalBaseComponentCount(GLenum internalFormat) {
         // RGTC1 has the RED base format (ARB_texture_compression_rgtc).
         case GL_COMPRESSED_RED_RGTC1:
         case GL_COMPRESSED_SIGNED_RED_RGTC1:
+        case GL_SR8_EXT:
             return 1;
         case 2:
         case GL_RG:
@@ -7780,6 +7789,7 @@ std::size_t compatTextureInternalBaseComponentCount(GLenum internalFormat) {
         case GL_RG_SNORM:
         case GL_COMPRESSED_LUMINANCE_ALPHA:
         case GL_COMPRESSED_SLUMINANCE_ALPHA:
+        case GL_SRG8_EXT:
             return 2;
         case 3:
         case GL_RGB:
@@ -13257,11 +13267,13 @@ struct GLContext::Impl {
             case MTLPixelFormatR8Snorm:       return {1, 1, 1, NativeFormatInfo::SNorm};
             case MTLPixelFormatR8Uint:        return {1, 1, 1, NativeFormatInfo::UInt};
             case MTLPixelFormatR8Sint:        return {1, 1, 1, NativeFormatInfo::SInt};
+            case MTLPixelFormatR8Unorm_sRGB:  return {1, 1, 1, NativeFormatInfo::UNorm};
             // ── 8-bit 2-channel ──
             case MTLPixelFormatRG8Unorm:      return {2, 1, 2, NativeFormatInfo::UNorm};
             case MTLPixelFormatRG8Snorm:      return {2, 1, 2, NativeFormatInfo::SNorm};
             case MTLPixelFormatRG8Uint:       return {2, 1, 2, NativeFormatInfo::UInt};
             case MTLPixelFormatRG8Sint:       return {2, 1, 2, NativeFormatInfo::SInt};
+            case MTLPixelFormatRG8Unorm_sRGB: return {2, 1, 2, NativeFormatInfo::UNorm};
             // ── 8-bit 4-channel ──
             case MTLPixelFormatRGBA8Unorm:    return {4, 1, 4, NativeFormatInfo::UNorm};
             case MTLPixelFormatRGBA8Snorm:    return {4, 1, 4, NativeFormatInfo::SNorm};
@@ -13821,6 +13833,7 @@ struct GLContext::Impl {
             case GL_RED_SNORM:
             case GL_COMPRESSED_RED_RGTC1:
             case GL_COMPRESSED_SIGNED_RED_RGTC1:
+            case GL_SR8_EXT:
                 return CompatUploadBase::Red;
             case GL_RG:
             case GL_RG_INTEGER:
@@ -13839,6 +13852,7 @@ struct GLContext::Impl {
             case GL_RG_SNORM:
             case GL_COMPRESSED_RG_RGTC2:
             case GL_COMPRESSED_SIGNED_RG_RGTC2:
+            case GL_SRG8_EXT:
                 return CompatUploadBase::Rg;
             case GL_RGB:
             case GL_RGB_SNORM:

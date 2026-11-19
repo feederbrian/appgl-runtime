@@ -238,6 +238,13 @@
 #ifndef GL_SLUMINANCE8_ALPHA8
 #define GL_SLUMINANCE8_ALPHA8 0x8C45
 #endif
+// EXT_texture_sRGB_R8 and EXT_texture_sRGB_RG8.
+#ifndef GL_SR8_EXT
+#define GL_SR8_EXT 0x8FBD
+#endif
+#ifndef GL_SRG8_EXT
+#define GL_SRG8_EXT 0x8FBE
+#endif
 // EXT_texture_sRGB's generic compressed sRGB luminance formats.
 #ifndef GL_COMPRESSED_SLUMINANCE
 #define GL_COMPRESSED_SLUMINANCE 0x8C4A
@@ -1248,6 +1255,13 @@ bool isValidLegacyUploadInternalFormat(GLenum internalFormat) {
     // The legacy validator previously restricted this to 8-bit unorm only;
     // widened now so CTS format/type coverage tests can reach the upload path.
     switch (internalFormat) {
+        // The sized red and red-green formats with sRGB-encoded components
+        // (EXT_texture_sRGB_R8, EXT_texture_sRGB_RG8), each while its
+        // extension is offered.
+        case GL_SR8_EXT:
+            return extensions::extTextureSrgbR8Requested();
+        case GL_SRG8_EXT:
+            return extensions::extTextureSrgbRG8Requested();
         // The LATC formats and the LUMINANCE_ALPHA 3DC format are compressed
         // luminance formats, which exist only in the compatibility profile.
         case GL_COMPRESSED_LUMINANCE_LATC1_EXT:

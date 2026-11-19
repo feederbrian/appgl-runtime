@@ -417,6 +417,8 @@ std::uint32_t appglImmediateTextureBaseClass(
         case GL_RGB32F:
         case GL_SRGB:
         case GL_SRGB8:
+        case GL_SR8_EXT:
+        case GL_SRG8_EXT:
             return kAppGLImmediateTextureBaseRGB;
         case GL_RGBA:
         case GL_RGBA2:
@@ -576,6 +578,7 @@ std::array<GLfloat, 4> appglImmediateBaseBorderColor(
         case GL_RED_SNORM:
         case GL_R8_SNORM:
         case GL_R16_SNORM:
+        case GL_SR8_EXT:
             return {border[0], 0.0f, 0.0f, 1.0f};
         case GL_RG:
         case GL_RG8:
@@ -585,6 +588,7 @@ std::array<GLfloat, 4> appglImmediateBaseBorderColor(
         case GL_RG_SNORM:
         case GL_RG8_SNORM:
         case GL_RG16_SNORM:
+        case GL_SRG8_EXT:
             return {border[0], border[1], 0.0f, 1.0f};
         default:
             break;

@@ -137,6 +137,13 @@
 #ifndef GL_SLUMINANCE8_ALPHA8
 #define GL_SLUMINANCE8_ALPHA8 0x8C45
 #endif
+// EXT_texture_sRGB_R8 and EXT_texture_sRGB_RG8.
+#ifndef GL_SR8_EXT
+#define GL_SR8_EXT 0x8FBD
+#endif
+#ifndef GL_SRG8_EXT
+#define GL_SRG8_EXT 0x8FBE
+#endif
 // EXT_texture_sRGB's S3TC formats (with EXT_texture_compression_s3tc).
 #ifndef GL_COMPRESSED_SRGB_S3TC_DXT1_EXT
 #define GL_COMPRESSED_SRGB_S3TC_DXT1_EXT 0x8C4C
@@ -816,7 +823,8 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
                 // GL_RG texture then claims blue and alpha it does not have,
                 // and callers that size their expectations from these queries
                 // test channels that are not there.
-                if (match({GL_RED, GL_R8, GL_R8_SNORM, GL_RED_SNORM, GL_R8I, GL_R8UI})) {
+                if (match({GL_RED, GL_R8, GL_R8_SNORM, GL_RED_SNORM, GL_R8I, GL_R8UI,
+                           GL_SR8_EXT})) {
                     return channel == 0 ? 8 : 0;
                 }
                 if (match({GL_R16, GL_R16_SNORM, GL_R16I, GL_R16UI, GL_R16F})) {
@@ -825,7 +833,8 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
                 if (match({GL_R32F, GL_R32I, GL_R32UI})) {
                     return channel == 0 ? 32 : 0;
                 }
-                if (match({GL_RG, GL_RG8, GL_RG8_SNORM, GL_RG_SNORM, GL_RG8I, GL_RG8UI})) {
+                if (match({GL_RG, GL_RG8, GL_RG8_SNORM, GL_RG_SNORM, GL_RG8I, GL_RG8UI,
+                           GL_SRG8_EXT})) {
                     return (channel < 2) ? 8 : 0;
                 }
                 if (match({GL_RG16, GL_RG16_SNORM, GL_RG16I, GL_RG16UI, GL_RG16F})) {
@@ -999,11 +1008,11 @@ static void APIENTRY glGetTexLevelParameteriv(GLenum target, GLint level, GLenum
                 break;
             }
             int nChannels = 4;
-            if (match({GL_R8, GL_R8_SNORM, GL_R16, GL_R16_SNORM, GL_R16F, GL_R32F,
+            if (match({GL_R8, GL_SR8_EXT, GL_R8_SNORM, GL_R16, GL_R16_SNORM, GL_R16F, GL_R32F,
                        GL_R8I, GL_R8UI, GL_R16I, GL_R16UI, GL_R32I, GL_R32UI,
                        GL_COMPRESSED_RED_RGTC1, GL_COMPRESSED_SIGNED_RED_RGTC1})) {
                 nChannels = 1;
-            } else if (match({GL_RG8, GL_RG8_SNORM, GL_RG16, GL_RG16_SNORM, GL_RG16F, GL_RG32F,
+            } else if (match({GL_RG8, GL_SRG8_EXT, GL_RG8_SNORM, GL_RG16, GL_RG16_SNORM, GL_RG16F, GL_RG32F,
                               GL_RG8I, GL_RG8UI, GL_RG16I, GL_RG16UI, GL_RG32I, GL_RG32UI,
                               GL_COMPRESSED_RG_RGTC2, GL_COMPRESSED_SIGNED_RG_RGTC2})) {
                 nChannels = 2;

@@ -289,10 +289,10 @@ bool GLContext::copyImageSubData(GLuint srcName, GLenum srcTarget, GLint srcLeve
         switch (fmt) {
             // 8-bit per channel formats.
             case GL_R8: case GL_R8I: case GL_R8UI:
-            case GL_R8_SNORM:
+            case GL_R8_SNORM: case GL_SR8_EXT:
                 return 8;
             case GL_RG8: case GL_RG8I: case GL_RG8UI:
-            case GL_RG8_SNORM:
+            case GL_RG8_SNORM: case GL_SRG8_EXT:
                 return 16;
             case GL_RGB8: case GL_RGB8I: case GL_RGB8UI:
             case GL_RGB8_SNORM: case GL_SRGB8:

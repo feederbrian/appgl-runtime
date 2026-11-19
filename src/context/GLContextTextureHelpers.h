@@ -131,6 +131,13 @@
 #ifndef GL_SLUMINANCE8_ALPHA8
 #define GL_SLUMINANCE8_ALPHA8 0x8C45
 #endif
+// EXT_texture_sRGB_R8 and EXT_texture_sRGB_RG8.
+#ifndef GL_SR8_EXT
+#define GL_SR8_EXT 0x8FBD
+#endif
+#ifndef GL_SRG8_EXT
+#define GL_SRG8_EXT 0x8FBE
+#endif
 // EXT_texture_sRGB's generic compressed sRGB luminance formats.
 #ifndef GL_COMPRESSED_SLUMINANCE
 #define GL_COMPRESSED_SLUMINANCE 0x8C4A

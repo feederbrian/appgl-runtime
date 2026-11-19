@@ -166,6 +166,8 @@ bool isSRGBTextureFormat(GLenum internalFormat) {
            internalFormat == GL_SLUMINANCE8 ||
            internalFormat == GL_SLUMINANCE_ALPHA ||
            internalFormat == GL_SLUMINANCE8_ALPHA8 ||
+           internalFormat == GL_SR8_EXT ||
+           internalFormat == GL_SRG8_EXT ||
            internalFormat == GL_COMPRESSED_SRGB ||
            internalFormat == GL_COMPRESSED_SRGB_ALPHA ||
            internalFormat == GL_COMPRESSED_SLUMINANCE ||
@@ -249,11 +251,13 @@ TextureViewClass textureViewClassForInternalFormat(GLenum internalFormat) {
         case GL_R16:
         case GL_RG8_SNORM:
         case GL_R16_SNORM:
+        case GL_SRG8_EXT:
             return TextureViewClass::Bits16;
         case GL_R8UI:
         case GL_R8I:
         case GL_R8:
         case GL_R8_SNORM:
+        case GL_SR8_EXT:
             return TextureViewClass::Bits8;
         case GL_COMPRESSED_RED_RGTC1:
         case GL_COMPRESSED_SIGNED_RED_RGTC1:

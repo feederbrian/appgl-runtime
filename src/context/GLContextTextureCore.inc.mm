@@ -3823,6 +3823,13 @@ bool GLContext::texStorageMultisample(
         pushError(GL_INVALID_ENUM);
         return false;
     }
+    // The sRGB red and red-green formats are not color-renderable, and a
+    // multisample image takes only a color-, depth- or stencil-renderable
+    // format (GL 4.6 section 8.8).
+    if (internalformat == GL_SR8_EXT || internalformat == GL_SRG8_EXT) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
     // Clamp sample count to Metal's supported sparse/MS storage shape.
     // Metal requires sampleCount > 1 for multisample texture types; GL
     // permits samples=1 on MS targets and allows implementations to choose
