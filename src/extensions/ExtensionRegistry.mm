@@ -351,6 +351,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (intelBlackholeRenderRequested()) {
         appendExtensionIfMissing(state, "GL_INTEL_blackhole_render");
     }
+    // GL_MESA_pack_invert, in either profile, while its flag is on: the
+    // pixel-storage parameter applies to every pack of an image.
+    if (mesaPackInvertRequested()) {
+        appendExtensionIfMissing(state, "GL_MESA_pack_invert");
+    }
     // GL_ARB_depth_clamp, in either profile, while its flag is on: depth
     // clamping is core from GL 3.2.
     if (arbDepthClampRequested()) {

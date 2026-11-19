@@ -2100,6 +2100,9 @@ bool isValidPixelStorePname(GLenum pname) {
         case GL_UNPACK_COMPRESSED_BLOCK_DEPTH:
         case GL_UNPACK_COMPRESSED_BLOCK_SIZE:
             return true;
+        // GL_MESA_pack_invert's parameter, while the extension is advertised.
+        case GL_PACK_INVERT_MESA:
+            return extensions::mesaPackInvertRequested();
         default:
             return false;
     }
@@ -2115,6 +2118,10 @@ bool isValidPixelStoreValue(GLenum pname, GLint value) {
         case GL_UNPACK_SWAP_BYTES:
         case GL_UNPACK_LSB_FIRST:
             return value == GL_FALSE || value == GL_TRUE;
+        // GL_MESA_pack_invert: a boolean set from any value, zero as FALSE
+        // and any other value as TRUE (section 2.2.1).
+        case GL_PACK_INVERT_MESA:
+            return true;
         default:
             return value >= 0;
     }
@@ -5734,7 +5741,7 @@ void APIENTRY glReadPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
     if (context == nullptr) {
         return;
     }
-    context->readPixels(x, y, width, height, format, type, pixels);
+    context->readPixelsClient(x, y, width, height, format, type, pixels);
     Runtime::shared().coverageStore().markSmokeTested(
         FunctionId::glReadPixels,
         "phase-a.read-pixels",

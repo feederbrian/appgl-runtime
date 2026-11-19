@@ -2687,9 +2687,97 @@ bool GLContext::getTextureLevelParameterfv(GLuint texture, GLint level, GLenum p
     return true;
 }
 
+// GetTexImage, GetnTexImage, GetTextureImage and their EXT forms. The level
+// is packed bottom to top by getTextureImageRows; while PACK_INVERT_MESA is
+// TRUE (GL_MESA_pack_invert) the rows of each image are then put in
+// top-to-bottom order, the images of a three-dimensional, array or whole
+// cube map level each on their own, as the pack laid them out.
 bool GLContext::getTextureImage(GLuint texture, GLint level, GLenum format,
                                 GLenum type, GLsizei bufSize, void* pixels,
                                 GLenum requestTarget) {
+    if (!getTextureImageRows(texture, level, format, type, bufSize, pixels,
+                             requestTarget)) {
+        return false;
+    }
+    const GLPixelStoreState& pack = impl_->state->pixelStore();
+    if (pack.packInvertMesa != GL_TRUE) {
+        return true;
+    }
+    const bool packPBOBound =
+        impl_->state->boundBuffer(GL_PIXEL_PACK_BUFFER) != 0;
+    if (pixels == nullptr && !packPBOBound) {
+        return true;
+    }
+    GLTextureObject* obj = nullptr;
+    if (texture == 0 && requestTarget != 0 && appglCompatProfileEnabled()) {
+        obj = impl_->compatDefaultTexture(requestTarget);
+    } else {
+        obj = impl_->objects->textures().get(texture);
+    }
+    if (obj == nullptr) {
+        return true;
+    }
+    const int face = Impl::cubeFaceIndexForTarget(requestTarget);
+    const bool wholeCube = obj->target == GL_TEXTURE_CUBE_MAP && face < 0;
+    const GLTextureImageLevel* image = nullptr;
+    if (obj->target == GL_TEXTURE_CUBE_MAP && !obj->sparseTexture) {
+        const auto& faceLevels =
+            obj->cubeFaceLevels[static_cast<std::size_t>(face >= 0 ? face : 0)];
+        const auto it = faceLevels.find(level);
+        if (it != faceLevels.end() && it->second.defined) {
+            image = &it->second;
+        }
+    } else {
+        const auto it = obj->levels.find(level);
+        if (it != obj->levels.end() && it->second.defined) {
+            image = &it->second;
+        }
+    }
+    if (image == nullptr) {
+        return true;
+    }
+    const std::size_t width =
+        static_cast<std::size_t>(std::max<GLsizei>(image->desc.width, 1));
+    const std::size_t height =
+        static_cast<std::size_t>(std::max<GLsizei>(image->desc.height, 1));
+    std::size_t depth = 1;
+    switch (obj->target) {
+        case GL_TEXTURE_3D:
+            depth = static_cast<std::size_t>(std::max<GLsizei>(image->desc.depth, 1));
+            break;
+        case GL_TEXTURE_2D_ARRAY:
+        case GL_TEXTURE_CUBE_MAP_ARRAY:
+            depth = static_cast<std::size_t>(std::max<GLsizei>(
+                std::max<GLsizei>(image->desc.depth, image->desc.layers), 1));
+            break;
+        case GL_TEXTURE_CUBE_MAP:
+            depth = wholeCube ? 6u : 1u;
+            break;
+        default:
+            break;
+    }
+    const std::size_t elementBytes = bytesPerPixel(format, type);
+    if (elementBytes == 0 || height < 2) {
+        return true;
+    }
+    void* destination = pixels;
+    if (packPBOBound) {
+        auto [resolved, resolvedOk] = impl_->resolvePackPBO(
+            pixels, packedImageBytes(width, height, depth, elementBytes, pack),
+            std::max<std::size_t>(bytesPerComponent(type), 1));
+        if (!resolvedOk) {
+            return true;
+        }
+        destination = resolved;
+    }
+    appglInvertPackedRows(static_cast<std::uint8_t*>(destination), width, height,
+                          depth, elementBytes, pack, true);
+    return true;
+}
+
+bool GLContext::getTextureImageRows(GLuint texture, GLint level, GLenum format,
+                                    GLenum type, GLsizei bufSize, void* pixels,
+                                    GLenum requestTarget) {
     GLTextureObject* obj = nullptr;
     if (texture == 0 && requestTarget != 0 && appglCompatProfileEnabled()) {
         obj = impl_->compatDefaultTexture(requestTarget);
@@ -6163,9 +6251,54 @@ static bool copyDepth32FTextureSubImageNativeFloat(const GLTextureObject& obj,
     return true;
 }
 
+// GetTextureSubImage: the region packed bottom to top by
+// getTextureSubImageRows, then, while PACK_INVERT_MESA is TRUE
+// (GL_MESA_pack_invert), the rows of each of its images in top-to-bottom
+// order.
 bool GLContext::getTextureSubImage(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset,
                                     GLsizei width, GLsizei height, GLsizei depth,
                                     GLenum format, GLenum type, GLsizei bufSize, void* pixels) {
+    if (!getTextureSubImageRows(texture, level, xoffset, yoffset, zoffset, width,
+                                height, depth, format, type, bufSize, pixels)) {
+        return false;
+    }
+    const GLPixelStoreState& pack = impl_->state->pixelStore();
+    if (pack.packInvertMesa != GL_TRUE || width <= 0 || height < 2 || depth <= 0) {
+        return true;
+    }
+    const bool packPBOBound =
+        impl_->state->boundBuffer(GL_PIXEL_PACK_BUFFER) != 0;
+    if (pixels == nullptr && !packPBOBound) {
+        return true;
+    }
+    const std::size_t elementBytes =
+        static_cast<std::size_t>(std::max<GLsizei>(getTextureSubImagePixelBytes(format, type), 0));
+    if (elementBytes == 0) {
+        return true;
+    }
+    void* destination = pixels;
+    if (packPBOBound) {
+        auto [resolved, resolvedOk] = impl_->resolvePackPBO(
+            pixels,
+            packedImageBytes(static_cast<std::size_t>(width),
+                             static_cast<std::size_t>(height),
+                             static_cast<std::size_t>(depth), elementBytes, pack),
+            std::max<std::size_t>(bytesPerComponent(type), 1));
+        if (!resolvedOk) {
+            return true;
+        }
+        destination = resolved;
+    }
+    appglInvertPackedRows(static_cast<std::uint8_t*>(destination),
+                          static_cast<std::size_t>(width),
+                          static_cast<std::size_t>(height),
+                          static_cast<std::size_t>(depth), elementBytes, pack, true);
+    return true;
+}
+
+bool GLContext::getTextureSubImageRows(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset,
+                                        GLsizei width, GLsizei height, GLsizei depth,
+                                        GLenum format, GLenum type, GLsizei bufSize, void* pixels) {
     auto* obj = impl_->objects->textures().get(texture);
     // GL 4.6 §8.11.4: "texture is not the name of an existing texture object". A name
     // from glGenTextures that was never bound has an entry here with target 0 and no
@@ -6349,7 +6482,7 @@ bool GLContext::getTextureSubImage(GLuint texture, GLint level, GLint xoffset, G
         st->setPixelStore(GL_PACK_SKIP_ROWS, 0); st->setPixelStore(GL_PACK_SKIP_PIXELS, 0);
         st->setPixelStore(GL_PACK_SKIP_IMAGES, 0); st->setPixelStore(GL_PACK_ALIGNMENT, 1);
         if (packPBO != 0) st->bindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-        const bool wholeLevelOk = getTextureImage(texture, level, format, type, 0, scratch.data());
+        const bool wholeLevelOk = getTextureImageRows(texture, level, format, type, 0, scratch.data(), 0);
         st->setPixelStore(GL_PACK_ROW_LENGTH, packStore.packRowLength); st->setPixelStore(GL_PACK_IMAGE_HEIGHT, packStore.packImageHeight);
         st->setPixelStore(GL_PACK_SKIP_ROWS, packStore.packSkipRows); st->setPixelStore(GL_PACK_SKIP_PIXELS, packStore.packSkipPixels);
         st->setPixelStore(GL_PACK_SKIP_IMAGES, packStore.packSkipImages); st->setPixelStore(GL_PACK_ALIGNMENT, packStore.packAlignment);

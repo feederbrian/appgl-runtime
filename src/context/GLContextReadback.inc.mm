@@ -209,6 +209,91 @@ static bool writePackedColorPixels(const std::uint8_t* rgba8,
     return true;
 }
 
+// GL_MESA_pack_invert: while PACK_INVERT_MESA is TRUE an image is packed
+// in top-to-bottom order, the first element of its Nth row at
+// p + k(H - 1) - Nk where FALSE places it at p + Nk (the extension's
+// change to the placement of a packed image in memory). `destination`
+// holds an image the pack just placed bottom to top under the PACK_*
+// state `pack`: `depth` images of `height` rows of `width` elements of
+// `elementBytes` bytes. The elements of rows N and H - 1 - N of each
+// image exchange places; the bytes a row's padding or a row length
+// beyond the width leaves are not touched, as the pack left them.
+// `skipImages` is true for the packs that place SKIP_IMAGES images
+// first (the texture image queries), false for ReadPixels.
+static void appglInvertPackedRows(std::uint8_t* destination,
+                                  std::size_t width,
+                                  std::size_t height,
+                                  std::size_t depth,
+                                  std::size_t elementBytes,
+                                  const GLPixelStoreState& pack,
+                                  bool skipImages) {
+    if (destination == nullptr || width == 0 || height < 2 || depth == 0 ||
+        elementBytes == 0) {
+        return;
+    }
+    const std::size_t rowElements = pack.packRowLength > 0
+        ? static_cast<std::size_t>(pack.packRowLength)
+        : width;
+    const std::size_t rowBytes =
+        alignByteCount(rowElements * elementBytes, pack.packAlignment);
+    const std::size_t imageRows = pack.packImageHeight > 0
+        ? static_cast<std::size_t>(pack.packImageHeight)
+        : height;
+    const std::size_t imageBytes = rowBytes * imageRows;
+    std::uint8_t* first = destination +
+        (skipImages
+             ? static_cast<std::size_t>(std::max<GLint>(pack.packSkipImages, 0)) * imageBytes
+             : 0u) +
+        static_cast<std::size_t>(std::max<GLint>(pack.packSkipRows, 0)) * rowBytes +
+        static_cast<std::size_t>(std::max<GLint>(pack.packSkipPixels, 0)) * elementBytes;
+    const std::size_t span = width * elementBytes;
+    std::vector<std::uint8_t> scratch(span);
+    for (std::size_t z = 0; z < depth; ++z) {
+        std::uint8_t* image = first + z * imageBytes;
+        for (std::size_t low = 0, high = height - 1u; low < high; ++low, --high) {
+            std::uint8_t* a = image + low * rowBytes;
+            std::uint8_t* b = image + high * rowBytes;
+            std::memcpy(scratch.data(), a, span);
+            std::memcpy(a, b, span);
+            std::memcpy(b, scratch.data(), span);
+        }
+    }
+}
+
+bool GLContext::readPixelsClient(GLint x, GLint y, GLsizei width, GLsizei height,
+                                 GLenum format, GLenum type, void* pixels) {
+    if (!readPixels(x, y, width, height, format, type, pixels)) {
+        return false;
+    }
+    const GLPixelStoreState& pack = impl_->state->pixelStore();
+    if (pack.packInvertMesa != GL_TRUE || width <= 0 || height < 2) {
+        return true;
+    }
+    const std::size_t elementBytes = bytesPerPixel(format, type);
+    if (elementBytes == 0) {
+        return true;
+    }
+    // A pack into the pixel pack buffer wrote its storage at the offset
+    // `pixels` names: the rows are reordered there.
+    void* destination = pixels;
+    if (impl_->state->boundBuffer(GL_PIXEL_PACK_BUFFER) != 0) {
+        const std::size_t packBytes = packedImageBytes(
+            static_cast<std::size_t>(width), static_cast<std::size_t>(height), 1u,
+            elementBytes, pack);
+        auto [resolved, resolvedOk] = impl_->resolvePackPBO(
+            pixels, packBytes, std::max<std::size_t>(bytesPerComponent(type), 1));
+        if (!resolvedOk) {
+            return true;
+        }
+        destination = resolved;
+    }
+    appglInvertPackedRows(static_cast<std::uint8_t*>(destination),
+                          static_cast<std::size_t>(width),
+                          static_cast<std::size_t>(height), 1u, elementBytes,
+                          pack, false);
+    return true;
+}
+
 bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void* pixels) {
     const auto integerReadPixelsFormat = [](GLenum value) -> bool {
         switch (value) {
@@ -1632,7 +1717,7 @@ bool GLContext::readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLen
 bool GLContext::readnPixels(GLint x, GLint y, GLsizei width, GLsizei height,
                             GLenum format, GLenum type, GLsizei bufSize, void* data) {
     if (bufSize < 0) { pushError(GL_INVALID_VALUE); return false; }
-    return readPixels(x, y, width, height, format, type, data);
+    return readPixelsClient(x, y, width, height, format, type, data);
 }
 
 #else

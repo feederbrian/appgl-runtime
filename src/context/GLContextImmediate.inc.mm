@@ -1582,7 +1582,11 @@ void GLContext::getPolygonStippleCompat(GLubyte* pattern,
                   layout.skipRows * layout.rowBytes;
     for (std::size_t y = 0; y < 32u; ++y) {
         std::uint8_t* row = bytes + y * layout.rowBytes;
-        const std::uint32_t bits = impl_->polygonStipple[y];
+        // GL_MESA_pack_invert: while PACK_INVERT_MESA is TRUE the pattern's
+        // rows are packed top to bottom, its row 31 - y at memory row y
+        // (the extension's placement of a packed image).
+        const std::uint32_t bits = impl_->polygonStipple[
+            store.packInvertMesa == GL_TRUE ? 31u - y : y];
         for (std::size_t x = 0; x < 32u; ++x) {
             const std::size_t element = layout.skipPixels + x;
             const unsigned shift = lsbFirst
@@ -5084,6 +5088,7 @@ void GLContext::popClientAttribCompat() {
         st->setPixelStore(GL_PACK_ALIGNMENT, store.packAlignment);
         st->setPixelStore(GL_PACK_IMAGE_HEIGHT, store.packImageHeight);
         st->setPixelStore(GL_PACK_SKIP_IMAGES, store.packSkipImages);
+        st->setPixelStore(GL_PACK_INVERT_MESA, store.packInvertMesa);
         st->bindBuffer(GL_PIXEL_PACK_BUFFER, liveBuffer(snapshot.pixelPackBuffer));
         st->bindBuffer(GL_PIXEL_UNPACK_BUFFER, liveBuffer(snapshot.pixelUnpackBuffer));
     }

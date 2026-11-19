@@ -2244,6 +2244,11 @@ void GLStateTracker::setPixelStore(GLenum pname, GLint value) {
         case GL_UNPACK_COMPRESSED_BLOCK_SIZE:
             pixelStore_.unpackCompressedBlockSize = value;
             break;
+        // GL_MESA_pack_invert: a boolean; zero is FALSE and any other value
+        // TRUE (the conversion of section 2.2.1).
+        case GL_PACK_INVERT_MESA:
+            pixelStore_.packInvertMesa = value != 0 ? GL_TRUE : GL_FALSE;
+            break;
         default:
             break;
     }

@@ -129,6 +129,11 @@ public:
     void swapBuffers();
     AppGLCommandSubmissionDebugCounters commandSubmissionDebugCounters() const;
     bool readPixels(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void* pixels);
+    // ReadPixels and ReadnPixels as the client asked for them: readPixels,
+    // then the rows in top-to-bottom order while PACK_INVERT_MESA is TRUE
+    // (GL_MESA_pack_invert). The runtime's own reads of the framebuffer
+    // call readPixels.
+    bool readPixelsClient(GLint x, GLint y, GLsizei width, GLsizei height, GLenum format, GLenum type, void* pixels);
     bool queryBoolean(GLenum pname, GLboolean* data);
     bool queryInteger(GLenum pname, GLint* data);
     bool queryInteger64(GLenum pname, GLint64* data);
@@ -624,6 +629,14 @@ public:
     bool getTextureSubImage(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset,
                             GLsizei width, GLsizei height, GLsizei depth,
                             GLenum format, GLenum type, GLsizei bufSize, void* pixels);
+    // getTextureImage and getTextureSubImage pack in bottom-to-top order
+    // through these, then reverse the rows while PACK_INVERT_MESA is TRUE.
+    bool getTextureImageRows(GLuint texture, GLint level, GLenum format,
+                             GLenum type, GLsizei bufSize, void* pixels,
+                             GLenum requestTarget);
+    bool getTextureSubImageRows(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset,
+                                GLsizei width, GLsizei height, GLsizei depth,
+                                GLenum format, GLenum type, GLsizei bufSize, void* pixels);
     bool getCompressedTextureImage(GLuint texture, GLint level, GLsizei bufSize, void* pixels);
     bool getCompressedTextureSubImage(GLuint texture, GLint level, GLint xoffset, GLint yoffset, GLint zoffset,
                                       GLsizei width, GLsizei height, GLsizei depth,

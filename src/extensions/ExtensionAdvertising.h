@@ -116,6 +116,15 @@ bool khrTextureCompressionAstcSliced3dRequested();
 // INVALID_ENUM.
 bool intelBlackholeRenderRequested();
 
+// GL_MESA_pack_invert: the pixel-storage parameter PACK_INVERT_MESA, with
+// which an image is packed in top-to-bottom order (ReadPixels, the
+// texture image queries and GetPolygonStipple), in either profile. False
+// unless APPGL_ADVERTISE_MESA_PACK_INVERT=1: while it is false the name is
+// not advertised and its shading-language macro is undefined, PixelStore
+// and the Get commands refuse PACK_INVERT_MESA with INVALID_ENUM, and every
+// image is packed bottom to top.
+bool mesaPackInvertRequested();
+
 // GL_ARB_vertex_program and GL_ARB_fragment_program: the assembly program
 // objects, their strings, parameters and queries, the two program modes and
 // the draw route that runs the bound programs. In a context of the

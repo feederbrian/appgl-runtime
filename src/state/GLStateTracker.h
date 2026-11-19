@@ -139,6 +139,11 @@ struct GLTextureUnitState {
     GLuint sampler = 0;
 };
 
+// GL_MESA_pack_invert's pixel-storage parameter.
+#ifndef GL_PACK_INVERT_MESA
+#define GL_PACK_INVERT_MESA 0x8758
+#endif
+
 struct GLPixelStoreState {
     GLint packSwapBytes = GL_FALSE;
     GLint packLsbFirst = GL_FALSE;
@@ -164,6 +169,9 @@ struct GLPixelStoreState {
     GLint unpackCompressedBlockHeight = 0;
     GLint unpackCompressedBlockDepth = 0;
     GLint unpackCompressedBlockSize = 0;
+    // PACK_INVERT_MESA (GL_MESA_pack_invert): TRUE packs an image's rows
+    // top to bottom.
+    GLint packInvertMesa = GL_FALSE;
 };
 
 struct GLTessellationState {

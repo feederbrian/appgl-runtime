@@ -793,7 +793,28 @@ static void signedColorComponents(GLenum internalFormat, GLint out[4]) {
     }
 }
 
+/* GL_MESA_pack_invert: PACK_INVERT_MESA, a boolean pixel-storage
+ * parameter (the extension's New State), while the extension is
+ * advertised; otherwise the parameter name is unknown. */
+static bool queryPackInvertState(const GLStateTracker& state, GLenum pname,
+                                 GLdouble& value) {
+    if (pname != GL_PACK_INVERT_MESA || !extensions::mesaPackInvertRequested()) {
+        return false;
+    }
+    value = state.pixelStore().packInvertMesa == GL_TRUE ? 1.0 : 0.0;
+    return true;
+}
+
 bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
+    {
+        // GL_MESA_pack_invert's pixel-storage parameter.
+        GLdouble packInvert = 0.0;
+        if (data != nullptr &&
+            queryPackInvertState(*impl_->state, pname, packInvert)) {
+            data[0] = packInvert != 0.0 ? GL_TRUE : GL_FALSE;
+            return true;
+        }
+    }
     {
         // ARB_vertex_program / ARB_fragment_program context state.
         GLdouble assemblyValues[16];
@@ -1045,6 +1066,15 @@ GLsizei GLContext::drawFramebufferSampleCount() const {
 }
 
 bool GLContext::queryInteger(GLenum pname, GLint* data) {
+    {
+        // GL_MESA_pack_invert's pixel-storage parameter.
+        GLdouble packInvert = 0.0;
+        if (data != nullptr &&
+            queryPackInvertState(*impl_->state, pname, packInvert)) {
+            data[0] = packInvert > 2147483647.0 ? 2147483647 : static_cast<GLint>(packInvert);
+            return true;
+        }
+    }
     {
         // ARB_vertex_program / ARB_fragment_program context state.
         GLdouble assemblyValues[16];
@@ -1688,6 +1718,15 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
 
 bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
     {
+        // GL_MESA_pack_invert's pixel-storage parameter.
+        GLdouble packInvert = 0.0;
+        if (data != nullptr &&
+            queryPackInvertState(*impl_->state, pname, packInvert)) {
+            data[0] = static_cast<GLint64>(packInvert);
+            return true;
+        }
+    }
+    {
         // ARB_vertex_program / ARB_fragment_program context state.
         GLdouble assemblyValues[16];
         int assemblyCount = 0;
@@ -2159,6 +2198,15 @@ bool GLContext::queryFloat(GLenum pname, GLfloat* data) {
 
 bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
     {
+        // GL_MESA_pack_invert's pixel-storage parameter.
+        GLdouble packInvert = 0.0;
+        if (data != nullptr &&
+            queryPackInvertState(*impl_->state, pname, packInvert)) {
+            data[0] = static_cast<GLfloat>(packInvert);
+            return true;
+        }
+    }
+    {
         // ARB_vertex_program / ARB_fragment_program context state.
         GLdouble assemblyValues[16];
         int assemblyCount = 0;
@@ -2400,6 +2448,15 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
 }
 
 bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
+    {
+        // GL_MESA_pack_invert's pixel-storage parameter.
+        GLdouble packInvert = 0.0;
+        if (data != nullptr &&
+            queryPackInvertState(*impl_->state, pname, packInvert)) {
+            data[0] = packInvert;
+            return true;
+        }
+    }
     {
         // ARB_vertex_program / ARB_fragment_program context state.
         GLdouble assemblyValues[16];

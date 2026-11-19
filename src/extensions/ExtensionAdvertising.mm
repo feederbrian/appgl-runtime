@@ -951,6 +951,13 @@ bool intelBlackholeRenderRequested() {
     return enabled;
 }
 
+bool mesaPackInvertRequested() {
+    static const bool enabled = feature_flags::isBooleanFlagEnabled(
+        "advertise-mesa-pack-invert", {},
+        {"APPGL_ADVERTISE_MESA_PACK_INVERT"}, false);
+    return enabled;
+}
+
 bool arbVertexProgramRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-arb-vertex-program", {},
