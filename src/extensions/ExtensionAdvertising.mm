@@ -930,7 +930,7 @@ bool extVertexArrayBgraRequested() {
 bool extBgraRequested() {
     static const bool enabled = feature_flags::isBooleanFlagEnabled(
         "advertise-ext-bgra", {},
-        {"APPGL_ADVERTISE_EXT_BGRA"}, false);
+        {"APPGL_ADVERTISE_EXT_BGRA"}, true);
     return enabled;
 }
 

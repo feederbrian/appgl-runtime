@@ -292,7 +292,7 @@ bool extVertexArrayBgraRequested();
 // only. The extension adds nothing to the shading language. While it is
 // false the name is not advertised and its shading-language macro is
 // undefined; the formats are accepted either way.
-// False unless APPGL_ADVERTISE_EXT_BGRA=1.
+// True unless APPGL_ADVERTISE_EXT_BGRA=0.
 bool extBgraRequested();
 
 // GL_NV_shader_atomic_int64: the atomic memory functions on 64-bit signed and
