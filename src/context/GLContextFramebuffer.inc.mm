@@ -1981,6 +1981,10 @@ bool GLContext::programmableSampleLocation(GLuint index, GLfloat* val) {
     return true;
 }
 
+void GLContext::drawFramebufferSampleLocations(DrawSampleLocations& out) const {
+    out = impl_->drawFramebufferSampleLocations();
+}
+
 // EvaluateDepthValuesARB (the extension's section 14.3.1.X): the depth of
 // every sample of the current depth buffer, stored as evaluated at the
 // sample locations it was drawn with. On Apple silicon a render pass stores

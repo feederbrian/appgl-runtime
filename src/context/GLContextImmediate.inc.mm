@@ -3081,6 +3081,11 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
     }
     state.clipOrigin = impl_->state->clipOrigin();
     state.clipDepthMode = impl_->state->clipDepthMode();
+    // Multisample rasterization and the draw framebuffer's programmable
+    // sample locations: the sample positions of the rectangle's pass.
+    state.multisampleRasterizationEnabled =
+        impl_->state->isEnabled(GL_MULTISAMPLE);
+    drawFramebufferSampleLocations(state.sampleLocations);
     state.depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
     state.depthFunc = impl_->state->depthState().func;
     state.depthWriteMask = impl_->state->depthState().writeMask != GL_FALSE;
@@ -11017,6 +11022,12 @@ void GLContext::endImmediate() {
         info.depthRangeFar = dr.farValue;
         info.clipOrigin = impl_->state->clipOrigin();
         info.clipDepthMode = impl_->state->clipDepthMode();
+        // Multisample rasterization and the draw framebuffer's
+        // programmable sample locations: the sample positions of the
+        // draw's pass.
+        info.multisampleRasterizationEnabled =
+            impl_->state->isEnabled(GL_MULTISAMPLE);
+        drawFramebufferSampleLocations(info.sampleLocations);
         info.depthClampEnabled = impl_->state->isEnabled(GL_DEPTH_CLAMP);
         info.depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
         info.depthFunc = impl_->state->depthState().func;
@@ -14441,6 +14452,12 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
         info.depthRangeFar = dr.farValue;
         info.clipOrigin = impl_->state->clipOrigin();
         info.clipDepthMode = impl_->state->clipDepthMode();
+        // Multisample rasterization and the draw framebuffer's
+        // programmable sample locations: the sample positions of the
+        // draw's pass.
+        info.multisampleRasterizationEnabled =
+            impl_->state->isEnabled(GL_MULTISAMPLE);
+        drawFramebufferSampleLocations(info.sampleLocations);
         info.depthClampEnabled = impl_->state->isEnabled(GL_DEPTH_CLAMP);
         info.depthTestEnabled = impl_->state->isEnabled(GL_DEPTH_TEST);
         info.depthFunc = impl_->state->depthState().func;

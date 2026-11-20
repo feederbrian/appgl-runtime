@@ -42097,6 +42097,41 @@ fragment float4 appgl_bptc_readback_fs(
             maxSamples, 1,
             static_cast<GLint>(GLSampleLocationState::kTableCapacity)));
     }
+    // The sample locations a draw into the framebuffer bound for drawing
+    // rasterizes with: its programmable table while
+    // FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB is enabled and the
+    // framebuffer is multisample (SAMPLES above zero), each coordinate
+    // rounded to the nearest sixteenth; else none, the default locations.
+    // With a grid of one pixel sample i takes entry i whether or not
+    // FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB is enabled (the
+    // extension's selection rules in section 14.3.1).
+    DrawSampleLocations drawFramebufferSampleLocations() const {
+        DrawSampleLocations out;
+        if (state == nullptr) {
+            return out;
+        }
+        const GLuint drawName = state->boundDrawFramebuffer();
+        const GLSampleLocationState* locations = sampleLocationState(drawName);
+        if (locations == nullptr || !locations->programmable) {
+            return out;
+        }
+        const GLsizei samples = drawName == 0
+            ? defaultFramebufferSampleCount()
+            : framebufferObjectSampleCount(drawName);
+        if (samples <= 0) {
+            return out;
+        }
+        const std::size_t count = std::min<std::size_t>(
+            {static_cast<std::size_t>(samples),
+             DrawSampleLocations::kMaxSamples,
+             GLSampleLocationState::kTableCapacity});
+        out.samples = static_cast<std::uint32_t>(count);
+        for (std::size_t i = 0; i < 2 * count; ++i) {
+            out.sixteenths[i] = static_cast<std::uint8_t>(std::lround(
+                std::clamp(locations->locations[i], 0.0f, 1.0f) * 16.0f));
+        }
+        return out;
+    }
     bool resolveDefaultFramebufferMsaaColorIfNeeded() {
         return frameGraph == nullptr ||
                !defaultFramebufferMsaaEnabled() ||
@@ -57959,6 +57994,10 @@ static void populateTranslatedDrawFixedFunctionState(
     tdi.depthClampEnabled = state.isEnabled(GL_DEPTH_CLAMP);
     tdi.sampleMask = combinedFragmentSampleMask(state);
     tdi.multisampleRasterizationEnabled = state.isEnabled(GL_MULTISAMPLE);
+    tdi.sampleLocations = DrawSampleLocations{};
+    if (context != nullptr) {
+        context->drawFramebufferSampleLocations(tdi.sampleLocations);
+    }
     tdi.rasterizerDiscard = state.isEnabled(GL_RASTERIZER_DISCARD);
     // Phase 6-1d: sample-shading snapshot. The Metal side uses this
     // to force per-sample FS invocation when the bound attachment
@@ -58981,6 +59020,7 @@ static void populateSolidColorFboTargetAndMaskDepthStencil(ImplT& impl,
                                                            MetalDrawInfo& info) {
     populateSolidColorFboTarget(impl, info);
     maskMissingFboDepthStencilAttachmentsForDraw(impl, info);
+    info.sampleLocations = impl.drawFramebufferSampleLocations();
 }
 
 }  // namespace
@@ -61950,6 +61990,7 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
     info.depthClampEnabled = state->isEnabled(GL_DEPTH_CLAMP);
     info.sampleMask = combinedFragmentSampleMask(*state);
     info.multisampleRasterizationEnabled = state->isEnabled(GL_MULTISAMPLE);
+    info.sampleLocations = drawFramebufferSampleLocations();
     // Sprint 7 Phase 1 #11 (CKPT57): tess Phase-2 render encoder
     // stencil state — required for primitive_coverage's two-phase
     // stencil-replace + stencil-notequal pattern. Same shape as the
@@ -62586,6 +62627,7 @@ bool GLContext::Impl::tryMetalMeshGSDraw(GLProgramObject& program,
     info.depthClampEnabled = state->isEnabled(GL_DEPTH_CLAMP);
     info.sampleMask = combinedFragmentSampleMask(*state);
     info.multisampleRasterizationEnabled = state->isEnabled(GL_MULTISAMPLE);
+    info.sampleLocations = drawFramebufferSampleLocations();
     info.polygonOffsetEnabled =
         state->isEnabled(GL_POLYGON_OFFSET_FILL) ||
         state->isEnabled(GL_POLYGON_OFFSET_LINE) ||

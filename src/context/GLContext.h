@@ -35,6 +35,7 @@ struct GLQueryObject;
 struct AssemblyProgramObject;
 struct AssemblyProgramTarget;
 struct AssemblyDrawPair;
+struct DrawSampleLocations;
 namespace assembly {
 struct StateBinding;
 }  // namespace assembly
@@ -151,6 +152,10 @@ public:
     // height (of the draw framebuffer, zero while it is incomplete) and
     // PROGRAMMABLE_SAMPLE_LOCATION_TABLE_SIZE_ARB. False for any other name.
     bool querySampleLocationState(GLenum pname, GLdouble& value) const;
+    // The sample locations a draw into the framebuffer bound for drawing
+    // rasterizes with (MetalFrameGraph.h): its programmable ones while they
+    // are enabled and the framebuffer is multisample, else the defaults.
+    void drawFramebufferSampleLocations(DrawSampleLocations& out) const;
     bool getFragmentShadingRatesEXT(GLsizei samples, GLsizei maxCount, GLsizei* count, GLenum* shadingRates);
     bool shadingRateEXT(GLenum rate);
     bool shadingRateCombinerOpsEXT(GLenum combinerOp0, GLenum combinerOp1);

@@ -4759,6 +4759,12 @@ static bool translatedDrawParallelCaptureEligible(
         reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return false;
     }
+    // And for a draw at programmed sample locations, which are the state of
+    // the render pass the serial encoder opens for it.
+    if (info.sampleLocations.samples != 0) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
+        return false;
+    }
     const TranslatedDrawPlan* translatedPlan = info.translatedPlan;
     if (translatedPlan == nullptr || !translatedPlan->valid) {
         reason = ParallelEncodeBoundaryReason::PipelineNotPrepared;
@@ -12086,6 +12092,67 @@ struct MetalFrameGraph::Impl {
         return false;
     }
 
+    // Sample positions are render pass state. Every pass a draw opens takes
+    // them here: through openCurrentRenderEncoder, and in each route that
+    // opens a pass of its own. With multisample rasterization disabled the
+    // positions are left as openCurrentRenderEncoder sets them. Otherwise a
+    // draw whose framebuffer's programmable sample locations are enabled
+    // (GL_ARB_sample_locations) rasterizes at those. Metal counts a
+    // position from the pixel's top-left corner in sixteenths from 0 to
+    // 15, GL from its bottom-left corner: a target whose rows are stored
+    // top-first takes 1 - y, one stored in window order y, and a
+    // coordinate of 1 takes Metal's last sixteenth. A Metal target with
+    // more samples than the framebuffer's SAMPLES (a multisample texture of
+    // one sample is stored with two) repeats sample 0's location in the
+    // others, so that each stored sample holds what the framebuffer's
+    // sample 0 holds. Metal programs no positions for a target of one
+    // sample, which keeps the default position. A pass stores each sample
+    // as it was evaluated whatever its positions (Metal's store action
+    // options, which would select another form of the stored data, have no
+    // effect on Apple silicon), so a later pass, copy or read at other
+    // positions reads the values drawn.
+    struct PassSampleLocations {
+        DrawSampleLocations locations;
+        bool windowOrder = false;
+        bool operator==(const PassSampleLocations& other) const {
+            return locations == other.locations &&
+                (locations.samples == 0 || windowOrder == other.windowOrder);
+        }
+    };
+    void applyPassSampleLocations(MTLRenderPassDescriptor* pass,
+                                  const PassSampleLocations& wanted,
+                                  bool msRasterizationEnabled) {
+        if (!msRasterizationEnabled || wanted.locations.samples == 0 ||
+            !device.programmableSamplePositionsSupported) {
+            return;
+        }
+        id<MTLTexture> target = nil;
+        for (NSUInteger i = 0; i < 8 && target == nil; ++i) {
+            target = pass.colorAttachments[i].texture;
+        }
+        if (target == nil) {
+            target = pass.depthAttachment.texture != nil
+                ? pass.depthAttachment.texture
+                : pass.stencilAttachment.texture;
+        }
+        const NSUInteger sampleCount =
+            target != nil ? target.sampleCount : pass.defaultRasterSampleCount;
+        if (sampleCount < 2 || sampleCount > DrawSampleLocations::kMaxSamples) {
+            return;
+        }
+        std::array<MTLSamplePosition, DrawSampleLocations::kMaxSamples> positions;
+        for (NSUInteger i = 0; i < sampleCount; ++i) {
+            const NSUInteger entry = i < wanted.locations.samples ? i : 0;
+            const unsigned x = wanted.locations.sixteenths[2 * entry];
+            const unsigned y = wanted.locations.sixteenths[2 * entry + 1];
+            const unsigned metalY = wanted.windowOrder ? y : 16u - y;
+            positions[i] = MTLSamplePositionMake(
+                static_cast<float>(std::min(x, 15u)) / 16.0f,
+                static_cast<float>(std::min(metalY, 15u)) / 16.0f);
+        }
+        [pass setSamplePositions:positions.data() count:sampleCount];
+    }
+
     bool openCurrentRenderEncoder(MTLRenderPassDescriptor* pass) {
         // GL_MULTISAMPLE off: collapse every sample position to the pixel
         // centre so a multisample target rasterizes as if single-sample.
@@ -12109,6 +12176,12 @@ struct MetalFrameGraph::Impl {
             }
         }
         activeRenderPassMsRasterizationEnabled = pendingMsRasterizationEnabled;
+        // The programmed sample locations the opening draw set, if any; a
+        // pass opened without them has the defaults.
+        applyPassSampleLocations(pass, pendingPassSampleLocations,
+                                 pendingMsRasterizationEnabled);
+        activeRenderPassSampleLocations = pendingPassSampleLocations;
+        pendingPassSampleLocations = PassSampleLocations{};
         noteDrawablePassOpenForSurvival(pass);  // S25 W2.1 survival (obs-only)
         probeTargetBindAtPassOpen(pass);  // S25 W2.1 TARGET-PROBE (obs-only)
         const NSInteger occlusionOffset = armOcclusionPass(pass);
@@ -12931,6 +13004,11 @@ struct MetalFrameGraph::Impl {
         }
 
         attachFragmentShadingRateMap(pass, info.fragmentShadingRate, colorTexture, 1);
+        // The pass's sample positions; no viewport is set, so rows run
+        // top-first.
+        applyPassSampleLocations(
+            pass, PassSampleLocations{info.sampleLocations, false},
+            info.multisampleRasterizationEnabled);
         const NSInteger occlusionOffset = armOcclusionPass(pass);
         id<MTLRenderCommandEncoder> encoder =
             [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
@@ -15520,6 +15598,19 @@ struct MetalFrameGraph::Impl {
             endRenderPass();
             resetCachedEncoderState();
         }
+        // So are programmed sample locations, whose y follows the draw's
+        // stored row order: top-first where the viewport below is converted,
+        // window order under the vertex mirror and under the UPPER_LEFT
+        // origin in a framebuffer object.
+        const PassSampleLocations drawPassSampleLocations{
+            info.sampleLocations,
+            clipControlShaderYFixup ||
+                (info.clipOrigin == GL_UPPER_LEFT && !upperLeftInClipSpace)};
+        if (currentRenderEncoder != nil &&
+            !(activeRenderPassSampleLocations == drawPassSampleLocations)) {
+            endRenderPass();
+            resetCachedEncoderState();
+        }
 
         // Ensure a render encoder is open. Subsequent draws reuse the same
         // encoder without any GPU sync.
@@ -16075,6 +16166,7 @@ struct MetalFrameGraph::Impl {
             traceDepthLoadAction = pass.depthAttachment.loadAction;
             traceStencilLoadAction = pass.stencilAttachment.loadAction;
             traceRenderTargetArrayLength = pass.renderTargetArrayLength;
+            pendingPassSampleLocations = drawPassSampleLocations;
             if (!openCurrentRenderEncoder(pass)) {
                 return false;
             }
@@ -20070,6 +20162,11 @@ struct MetalFrameGraph::Impl {
         id<MTLTexture>& passDepthStencilOut) {
         if (currentRenderEncoder != nil &&
             activeRenderPassFragmentShadingRate != fragmentShadingRate) {
+            endRenderPass();
+            resetCachedEncoderState();
+        }
+        if (currentRenderEncoder != nil &&
+            activeRenderPassSampleLocations.locations.samples != 0) {
             endRenderPass();
             resetCachedEncoderState();
         }
@@ -27460,6 +27557,7 @@ fragment AppGLImmediateDepthClampOut appgl_immediate_textured_cube_depth_clamp_f
         std::uint32_t rtalSource = 0;
         std::uint32_t fragmentShadingRate = 0;
         bool msRasterizationEnabled = true;
+        DrawSampleLocations sampleLocations;
     };
     ActiveFboPassSignature activeFboPassSignature;
     bool fboPassActive = false;
@@ -27468,6 +27566,11 @@ fragment AppGLImmediateDepthClampOut appgl_immediate_textured_cube_depth_clamp_f
     bool activeRenderPassMsRasterizationEnabled = true;
     // Desired bit for the NEXT pass open, set by each draw's preamble.
     bool pendingMsRasterizationEnabled = true;
+    // The programmed sample locations the ACTIVE render pass was opened
+    // with, and the ones the next openCurrentRenderEncoder takes, set by a
+    // draw right before it opens its pass and cleared there.
+    PassSampleLocations activeRenderPassSampleLocations;
+    PassSampleLocations pendingPassSampleLocations;
 
     static constexpr std::uint32_t kFboContinuationRejectSsbo = 1u << 0;
     static constexpr std::uint32_t kFboContinuationRejectAtomic = 1u << 1;
@@ -27565,6 +27668,9 @@ fragment AppGLImmediateDepthClampOut appgl_immediate_textured_cube_depth_clamp_f
             info.multisampleRasterizationEnabled) {
             return false;
         }
+        if (activeFboPassSignature.sampleLocations != info.sampleLocations) {
+            return false;
+        }
         for (std::size_t i = 0; i < activeFboPassSignature.extraColor.size();
              ++i) {
             const void* drawExtra =
@@ -27657,6 +27763,7 @@ fragment AppGLImmediateDepthClampOut appgl_immediate_textured_cube_depth_clamp_f
     void captureActiveFboPassSignature(const TranslatedDrawInfo& info) {
         activeFboPassSignature.msRasterizationEnabled =
             info.multisampleRasterizationEnabled;
+        activeFboPassSignature.sampleLocations = info.sampleLocations;
         activeFboPassSignature.colorTex = info.fboColorTexture;
         for (std::size_t i = 0; i < activeFboPassSignature.extraColor.size();
              ++i) {
@@ -30922,6 +31029,11 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         if (!isFBODraw) {
             hasPendingClear = false;
         }
+        // The pass's sample positions, rows top-first as for the
+        // fixed-function draws whose vertex function this route uses.
+        applyPassSampleLocations(
+            pass, PassSampleLocations{state.sampleLocations, false},
+            state.multisampleRasterizationEnabled);
         // An active occlusion query counts the samples of the fragments that
         // pass (section 17.3.5); stencil indices produce window coordinates
         // in lieu of fragments (section 18.1.4) and are not counted.
@@ -31752,6 +31864,12 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
 
         attachFragmentShadingRateMap(pass, info.fragmentShadingRate, colorTexture, 1);
+        // The pass's sample positions. The vertex function negates y under
+        // UPPER_LEFT, where the viewport of a framebuffer object is not
+        // converted: either way a pixel's rows run as in a top-first store.
+        applyPassSampleLocations(
+            pass, PassSampleLocations{info.sampleLocations, false},
+            info.multisampleRasterizationEnabled);
         const NSInteger occlusionOffset = armOcclusionPass(pass);
         id<MTLRenderCommandEncoder> encoder =
             [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
@@ -36432,6 +36550,13 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             hasPendingClear = false;
         }
 
+        // The pass's sample positions: the viewport below is converted under
+        // LOWER_LEFT only.
+        applyPassSampleLocations(
+            pass,
+            PassSampleLocations{info.sampleLocations,
+                                info.clipOrigin == GL_UPPER_LEFT},
+            info.multisampleRasterizationEnabled);
         const NSInteger occlusionOffset = armOcclusionPass(pass);
         id<MTLRenderCommandEncoder> enc =
             [currentCommandBuffer renderCommandEncoderWithDescriptor:pass];
@@ -37080,6 +37205,13 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 rpd.stencilAttachment.storeAction = MTLStoreActionStore;
             }
         }
+        // The pass's sample positions: the viewport is converted under
+        // LOWER_LEFT only.
+        applyPassSampleLocations(
+            rpd,
+            PassSampleLocations{info.sampleLocations,
+                                info.clipOrigin == GL_UPPER_LEFT},
+            info.multisampleRasterizationEnabled);
         const NSInteger occlusionOffset = armOcclusionPass(rpd);
         id<MTLRenderCommandEncoder> renc =
             [rcmd renderCommandEncoderWithDescriptor:rpd];
@@ -38746,6 +38878,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
         }
         // Sample positions are pass state (GL_MULTISAMPLE off collapses them).
         pendingMsRasterizationEnabled = state.multisampleRasterizationEnabled;
+        pendingPassSampleLocations = PassSampleLocations{
+            state.sampleLocations, state.clipOrigin == GL_UPPER_LEFT};
         if (!openCurrentRenderEncoder(pass)) {
             return refuse("no-render-target", "the render pass did not open");
         }

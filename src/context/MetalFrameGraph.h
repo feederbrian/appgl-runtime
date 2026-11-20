@@ -79,6 +79,27 @@ class GLObjectStore;
 class GLStateTracker;
 class MetalCommandSubmission;
 
+// GL_ARB_sample_locations: the locations a draw's multisample rasterization
+// uses while its framebuffer's programmable sample locations are enabled
+// (only multisample rasterization uses them: the extension's issue 3).
+// samples is the framebuffer's SAMPLES, zero when the draw takes the
+// default locations; sixteenths holds the (x, y) table entry of each of
+// samples 0 to samples - 1, rounded to sixteenths of a pixel (the precision
+// SAMPLE_LOCATION_SUBPIXEL_BITS_ARB reports), x from the pixel's left edge
+// and y from its bottom edge as in GL pixel space. Entries past samples are
+// zero, so two values compare equal exactly when they draw alike.
+struct DrawSampleLocations {
+    static constexpr std::size_t kMaxSamples = 32;
+    std::uint32_t samples = 0;
+    std::array<std::uint8_t, 2 * kMaxSamples> sixteenths{};
+    bool operator==(const DrawSampleLocations& other) const {
+        return samples == other.samples && sixteenths == other.sixteenths;
+    }
+    bool operator!=(const DrawSampleLocations& other) const {
+        return !(*this == other);
+    }
+};
+
 // Describes a single draw call. Phase A Group 7 delivers a minimal draw path:
 // one vertex attribute (vec3 position at attribute 0) and one fragment uniform
 // (vec4 color). Later groups extend this to cover the full vertex/fragment
@@ -114,6 +135,9 @@ struct MetalDrawInfo {
     // centre, which the standalone probe measured byte-identical to true
     // single-sample rendering on this device.
     bool multisampleRasterizationEnabled = true;
+    // The draw framebuffer's programmable sample locations, pass state as
+    // the cap above is.
+    DrawSampleLocations sampleLocations;
     GLenum fragmentShadingRate = GL_SHADING_RATE_1X1_PIXELS_EXT;
     // Sprint 7 Phase 1 #11 (CKPT57): GL_STENCIL_TEST + glStencilFunc /
     // glStencilOp / glStencilMask plumb-through. Default state matches
@@ -492,6 +516,9 @@ struct TranslatedDrawInfo {
     // centre, which the standalone probe measured byte-identical to true
     // single-sample rendering on this device.
     bool multisampleRasterizationEnabled = true;
+    // The draw framebuffer's programmable sample locations, pass state as
+    // the cap above is.
+    DrawSampleLocations sampleLocations;
 
     // Sprint 7 Phase 1 #11 (CKPT57): per-draw stencil state mirroring
     // GL_STENCIL_TEST + glStencil[Func|Op|Mask][Separate]. Threaded
@@ -1184,6 +1211,11 @@ struct ImmediateDrawInfo {
     // combined. A draw into a multisample target whose mask removes a
     // sample writes it as the fragment's sample mask output.
     std::uint32_t sampleMask = 0xFFFFFFFFu;
+    // GL_MULTISAMPLE (GL 4.6 compatibility section 14.3.1) and the draw
+    // framebuffer's programmable sample locations: the sample positions
+    // the draw's render pass takes.
+    bool multisampleRasterizationEnabled = true;
+    DrawSampleLocations sampleLocations;
     // Fragment colour clamping (CLAMP_FRAGMENT_COLOR; GL 4.6 compatibility
     // sections 15.2.3 and 18.1.1) is in effect: the final fragment colour
     // is clamped to [0, 1] before the per-fragment operations.
@@ -1497,6 +1529,9 @@ struct MetalTessDrawInfo {
     // centre, which the standalone probe measured byte-identical to true
     // single-sample rendering on this device.
     bool multisampleRasterizationEnabled = true;
+    // The draw framebuffer's programmable sample locations, pass state as
+    // the cap above is.
+    DrawSampleLocations sampleLocations;
 
     bool depthTestEnabled = false;
     GLenum depthFunc = GL_LESS;
@@ -2305,6 +2340,8 @@ public:
         bool depthClampEnabled = false;
         std::uint32_t sampleMask = 0xFFFFFFFFu;
         bool multisampleRasterizationEnabled = true;
+        // The draw framebuffer's programmable sample locations.
+        DrawSampleLocations sampleLocations;
         bool polygonOffsetEnabled = false;
         float polygonOffsetFactor = 0.0f;
         float polygonOffsetUnits = 0.0f;
