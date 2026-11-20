@@ -2851,6 +2851,7 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         programObject->metalTessVertexPSOCache.clear();
         programObject->metalTessVertexNeedsDescriptor = false;
         programObject->tessEvalFragmentNumbersDisagree = false;
+        programObject->tessControlEvalRecordsDisagree = false;
         // Phase 3B [metal-tess-TF] groundwork: release the retained TES-as-
         // compute PSO (populated once the SPIRV-Cross fork patch lands).
         releaseRetainedMetalObject(programObject->metalTessEvalComputePipelineState);
@@ -14396,6 +14397,16 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 programObject->tessEvalAsComputeMSL, tesComputeRefl,
                 tesComputeOpts);
             programObject->tessEvalAsComputeReflection = tesComputeRefl;
+            // The control text and both evaluation texts are final here:
+            // record whether the evaluation stage, in either form, reads the
+            // control kernel's records in another layout
+            // (tryMetalTessellationDraw declines such a draw).
+            programObject->tessControlEvalRecordsDisagree =
+                tessControlRecordsDisagreeWithEvalInputs(
+                    programObject->tessControlMSL, programObject->tessEvalMSL) ||
+                tessControlRecordsDisagreeWithEvalInputs(
+                    programObject->tessControlMSL,
+                    programObject->tessEvalAsComputeMSL);
             // Phase 3B.5 [metal-tess-TF]: reflect the TES output
             // struct layout under the same translator options so the
             // TF-capture encoder can locate each GL-declared TF

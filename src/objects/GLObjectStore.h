@@ -2130,6 +2130,12 @@ struct GLProgramObject {
     // two functions by number; GL 4.6 section 7.4.1 pairs such variables by
     // name.
     bool tessEvalFragmentNumbersDisagree = false;
+    // Set where tessControlMSL, tessEvalMSL and tessEvalAsComputeMSL are
+    // translated together (at link, and when a program pipeline's
+    // tessellation program is composed): a record the evaluation stage reads
+    // from the control kernel's buffers is laid out differently from the
+    // record the control kernel writes there.
+    bool tessControlEvalRecordsDisagree = false;
 
     // Sprint 3 [metal-mesh-GS]: which GS execution path the link
     // probe has cleared this program for. Set at link time after

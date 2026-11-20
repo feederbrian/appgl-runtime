@@ -56374,6 +56374,9 @@ static bool tessEvalOutputsDisagreeWithFragmentInputs(
     const std::string& tessEvalMSL,
     const std::string& fragmentMSL,
     const std::vector<ShaderReflection::StageOutput>& tessEvalOutputs);
+static bool tessControlRecordsDisagreeWithEvalInputs(
+    const std::string& tessControlMSL,
+    const std::string& tessEvalMSL);
 
 namespace {
 bool programHasSamplerTypeConflict(const GLProgramObject& program);
@@ -60467,6 +60470,13 @@ GLProgramObject* GLContext::Impl::ensurePipelineTessSynthesizedProgram(
             synth->tessEvalAsComputeMSL.clear();
         }
     }
+    // As at link: whether the evaluation stage, in either form, reads the
+    // control kernel's records in another layout.
+    synth->tessControlEvalRecordsDisagree =
+        tessControlRecordsDisagreeWithEvalInputs(synth->tessControlMSL,
+                                                 synth->tessEvalMSL) ||
+        tessControlRecordsDisagreeWithEvalInputs(synth->tessControlMSL,
+                                                 synth->tessEvalAsComputeMSL);
 
     // 5) FS + VS render-form MSL — copy from separable programs (already
     //    translated at separable-link time). Mirror the resolveDrawProgram
@@ -61182,6 +61192,217 @@ static bool pipelineFragmentInputsComposable(
     return true;
 }
 
+// A member of a structure a translated stage declares: its type and name as
+// the translation spells them, attributes dropped, and the offset and shape
+// layOutMslRecord gives it.
+struct MslRecordMember {
+    std::string type;
+    std::string name;
+    std::size_t offset = 0;
+    std::string shape;
+};
+
+// The members of `struct <structName>` in a translated stage, in declaration
+// order. False when the text declares no such structure.
+static bool collectMslRecordMembers(const std::string& msl,
+                                    const std::string& structName,
+                                    std::vector<MslRecordMember>& members) {
+    const std::string needle = "struct " + structName + "\n{";
+    const std::size_t structPos = msl.find(needle);
+    if (structPos == std::string::npos) return false;
+    const std::size_t bodyBegin = structPos + needle.size();
+    const std::size_t bodyEnd = msl.find("};", bodyBegin);
+    if (bodyEnd == std::string::npos) return false;
+    std::size_t cursor = bodyBegin;
+    while (cursor < bodyEnd) {
+        const std::size_t semi = msl.find(';', cursor);
+        if (semi == std::string::npos || semi > bodyEnd) break;
+        std::string decl = msl.substr(cursor, semi - cursor);
+        cursor = semi + 1;
+        const std::size_t attribute = decl.find("[[");
+        if (attribute != std::string::npos) decl.erase(attribute);
+        const std::size_t first = decl.find_first_not_of(" \t\n");
+        const std::size_t last = decl.find_last_not_of(" \t\n");
+        if (first == std::string::npos) continue;
+        decl = decl.substr(first, last - first + 1);
+        const std::size_t space = decl.rfind(' ');
+        if (space == std::string::npos) continue;
+        MslRecordMember member;
+        member.type = decl.substr(0, decl.find_last_not_of(' ', space) + 1);
+        member.name = decl.substr(space + 1);
+        members.push_back(std::move(member));
+    }
+    return true;
+}
+
+static bool layOutMslRecord(const std::string& msl,
+                            std::vector<MslRecordMember>& members,
+                            std::size_t& structSize,
+                            std::size_t& structAlignment,
+                            int depth);
+
+// The size, alignment and shape, in the Metal shading language, of a member
+// type of such a structure: a scalar, a vector (three components take the
+// space of four), a float or half matrix (an array of its columns), an
+// spvUnsafeArray of one of these, or a structure the same text declares,
+// laid out member by member. The shape names the type by what it holds, so
+// that a structure the two stages' translations name differently has one
+// shape. False for any other type.
+static bool mslRecordMemberLayout(const std::string& msl,
+                                  const std::string& type,
+                                  std::size_t& size,
+                                  std::size_t& alignment,
+                                  std::string& shape,
+                                  int depth) {
+    if (depth > 8) return false;
+    static const std::string kArray = "spvUnsafeArray<";
+    if (type.compare(0, kArray.size(), kArray) == 0 && type.back() == '>') {
+        const std::size_t comma = type.rfind(',');
+        if (comma == std::string::npos || comma < kArray.size()) return false;
+        const char* countBegin = type.c_str() + comma + 1;
+        char* countEnd = nullptr;
+        const unsigned long count = std::strtoul(countBegin, &countEnd, 10);
+        if (countEnd == countBegin ||
+            !mslRecordMemberLayout(msl, type.substr(kArray.size(), comma - kArray.size()),
+                                   size, alignment, shape, depth + 1)) {
+            return false;
+        }
+        size *= std::max<unsigned long>(count, 1);
+        shape = "array<" + shape + "," + std::to_string(count) + ">";
+        return true;
+    }
+    static const std::pair<const char*, std::size_t> kScalars[] = {
+        {"bool", 1}, {"char", 1}, {"uchar", 1}, {"short", 2}, {"ushort", 2},
+        {"half", 2}, {"int", 4}, {"uint", 4}, {"float", 4}, {"long", 8},
+        {"ulong", 8},
+    };
+    auto components = [](char c) -> std::size_t {
+        return c >= '2' && c <= '4' ? static_cast<std::size_t>(c - '0') : 0;
+    };
+    for (const auto& scalar : kScalars) {
+        const std::size_t length = std::strlen(scalar.first);
+        if (type.compare(0, length, scalar.first) != 0) continue;
+        const std::string form = type.substr(length);
+        auto vectorBytes = [&](std::size_t n) {
+            return scalar.second * (n == 3 ? 4 : n);
+        };
+        shape = type;
+        if (form.empty()) {
+            size = alignment = scalar.second;
+            return true;
+        }
+        if (form.size() == 1 && components(form[0]) != 0) {
+            size = alignment = vectorBytes(components(form[0]));
+            return true;
+        }
+        const bool floatingPoint = std::strcmp(scalar.first, "float") == 0 ||
+                                   std::strcmp(scalar.first, "half") == 0;
+        if (floatingPoint && form.size() == 3 && form[1] == 'x' &&
+            components(form[0]) != 0 && components(form[2]) != 0) {
+            alignment = vectorBytes(components(form[2]));
+            size = alignment * components(form[0]);
+            return true;
+        }
+        break;
+    }
+    std::vector<MslRecordMember> members;
+    if (!collectMslRecordMembers(msl, type, members) ||
+        !layOutMslRecord(msl, members, size, alignment, depth + 1)) {
+        return false;
+    }
+    shape = "struct{";
+    for (const MslRecordMember& member : members) {
+        shape += member.shape + ";";
+    }
+    shape += "}";
+    return true;
+}
+
+// Places each member at the first offset its alignment allows and rounds the
+// structure's size up to its largest alignment, as the Metal shading language
+// lays a structure out. False when a member is an array declared after its
+// name or has a type mslRecordMemberLayout does not lay out.
+static bool layOutMslRecord(const std::string& msl,
+                            std::vector<MslRecordMember>& members,
+                            std::size_t& structSize,
+                            std::size_t& structAlignment,
+                            int depth) {
+    std::size_t offset = 0;
+    structAlignment = 1;
+    for (MslRecordMember& member : members) {
+        std::size_t size = 0;
+        std::size_t alignment = 0;
+        if (member.name.find('[') != std::string::npos ||
+            !mslRecordMemberLayout(msl, member.type, size, alignment, member.shape, depth)) {
+            return false;
+        }
+        offset = (offset + alignment - 1) / alignment * alignment;
+        member.offset = offset;
+        offset += size;
+        structAlignment = std::max(structAlignment, alignment);
+    }
+    structSize = (offset + structAlignment - 1) / structAlignment * structAlignment;
+    return true;
+}
+
+// GL 4.6 core section 11.2.3.3: the per-vertex inputs of the evaluation
+// shader take the values of the control shader's per-vertex outputs, and its
+// per-patch inputs the per-patch outputs the control shader writes. On the
+// Metal tessellation route the control kernel writes one record per output
+// vertex and one per patch (main0_out, main0_patchOut) into buffers, and the
+// evaluation stage, translated on its own, reads those buffers through
+// records of its own (main0_in, main0_patchIn). True when the evaluation
+// stage would read a member at an offset the control kernel does not write
+// it at: a member of its record, and the control record's member of the same
+// name, lie at different offsets or have different shapes. An output the
+// evaluation shader does not read that is left in the control kernel's
+// record ahead of the ones it reads does this (one the control shader reads
+// back after barrier(), section 11.2.1.2.4), and so do the members of one
+// record declared in different orders. A member the evaluation record
+// declares under a name the control record does not use is not compared,
+// nor are the records' sizes. When a record holds a member this file does
+// not lay out, the evaluation record's member types must be the leading ones
+// of the control record, and a member of one name must take one position in
+// both.
+static bool tessControlRecordsDisagreeWithEvalInputs(
+    const std::string& tessControlMSL,
+    const std::string& tessEvalMSL) {
+    static const char* const kRecords[][2] = {
+        {"main0_out", "main0_in"},
+        {"main0_patchOut", "main0_patchIn"},
+    };
+    for (const auto& record : kRecords) {
+        std::vector<MslRecordMember> written;
+        std::vector<MslRecordMember> read;
+        if (!collectMslRecordMembers(tessEvalMSL, record[1], read) ||
+            !collectMslRecordMembers(tessControlMSL, record[0], written)) {
+            continue;
+        }
+        std::size_t size = 0;
+        std::size_t alignment = 0;
+        if (layOutMslRecord(tessControlMSL, written, size, alignment, 0) &&
+            layOutMslRecord(tessEvalMSL, read, size, alignment, 0)) {
+            for (const MslRecordMember& input : read) {
+                for (const MslRecordMember& output : written) {
+                    if (output.name == input.name &&
+                        (output.offset != input.offset || output.shape != input.shape)) {
+                        return true;
+                    }
+                }
+            }
+            continue;
+        }
+        if (read.size() > written.size()) return true;
+        for (std::size_t i = 0; i < read.size(); ++i) {
+            if (read[i].type != written[i].type) return true;
+            for (std::size_t j = 0; j < written.size(); ++j) {
+                if (j != i && written[j].name == read[i].name) return true;
+            }
+        }
+    }
+    return false;
+}
+
 bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
                                                 GLuint programName,
                                                 GLenum mode,
@@ -61215,6 +61436,20 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
     // the draw takes it when it can run the program.
     if (program.tessEvalFragmentNumbersDisagree &&
         (program.tessellationEmulated || program.tessellationInterpreted)) {
+        return false;
+    }
+    // The evaluation stage would read the control stage's outputs at offsets
+    // they were not written at (tessControlEvalRecordsDisagree, recorded with
+    // the texts). The emulated route passes each output to its input; the
+    // draw takes it when it can run the program.
+    if (program.tessControlEvalRecordsDisagree &&
+        (program.tessellationEmulated || program.tessellationInterpreted)) {
+        if (std::getenv("APPGL_TRACE_TESS")) {
+            std::fprintf(stderr,
+                "[APPGL] tess-draw declined program=%u: the evaluation stage "
+                "reads the control stage's records in another layout\n",
+                static_cast<unsigned>(programName));
+        }
         return false;
     }
     if (transformFeedbackActive &&
