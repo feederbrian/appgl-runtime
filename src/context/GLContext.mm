@@ -12056,6 +12056,52 @@ struct GLContext::Impl {
         }
     }
 
+    // A lookup without depth comparison of a combined depth-stencil
+    // texture follows its two render-order flags (resolveSwizzledTexture
+    // reads it through a reflected copy while they are set, a copy that
+    // keeps neither the depth texture mode nor the texture swizzle); a
+    // lookup of a depth-only or a stencil-only texture follows neither.
+    // Every combined depth-stencil texture is made in the one Metal format
+    // tested here (the three combined internal formats map to it).
+    static bool depthStencilLookupsFollowRowFlags(
+        const GLTextureObject& texture) {
+        id<MTLTexture> metalTex = metalTextureFromRaw(texture.metalTexture);
+        return metalTex != nil &&
+            metalTex.pixelFormat == MTLPixelFormatDepth32Float_Stencil8;
+    }
+
+    // A draw without a program stores the depth of a depth texture
+    // attachment in the row order a program's draw stores it: under the
+    // lower-left clip origin (readbackYFlip, the value the draw records for
+    // a depth renderbuffer) the texture's first Metal row holds window row
+    // height - 1. ReadPixels, GetTexImage and the depth comparison take
+    // that order from the texture's two render-order flags, which a
+    // program's draw sets (encodeTranslatedDrawAndMarkFbo), so this draw
+    // sets them too. They are left as they are under the upper-left
+    // origin, as a program's draw leaves them, and on a combined
+    // depth-stencil texture, whose lookups follow the same flags: setting
+    // them would change what a lookup of it returns.
+    void markFixedFunctionDepthTextureRows(GLTextureObject& texture,
+                                           GLuint textureName,
+                                           bool readbackYFlip) const {
+        static const bool traceRows =
+            std::getenv("APPGL_TRACE_IMMEDIATE_ROWS") != nullptr;
+        const bool lookupsFollow = depthStencilLookupsFollowRowFlags(texture);
+        if (readbackYFlip && !lookupsFollow) {
+            texture.wasFramebufferRenderedTo = true;
+            texture.wasViewportRenderedTo = true;
+        }
+        if (traceRows) {
+            std::fprintf(stderr,
+                "[APPGL_IMMEDIATE_ROWS] depth texture %u %s\n",
+                static_cast<unsigned>(textureName),
+                !readbackYFlip ? "upper-left origin: left as it is"
+                : !lookupsFollow ? "marked render order"
+                                 : "combined depth-stencil format: left as it is");
+            std::fflush(stderr);
+        }
+    }
+
     void markBoundDrawFramebufferWrites(std::uint32_t extraBits = 0,
                                         bool depthWritten = false,
                                         bool stencilWritten = false,
@@ -12087,6 +12133,10 @@ struct GLContext::Impl {
                 // the texture was made from, as a clear does.
                 markDepthStencilSamplingCopyStale(
                     *texture, attachment.object, "fixed-function-draw");
+                if (depthWritten && kv.first == GL_DEPTH_ATTACHMENT) {
+                    markFixedFunctionDepthTextureRows(
+                        *texture, attachment.object, framebufferReadbackYFlip);
+                }
             }
         }
         GpuResourceWriteSet writes;
@@ -67083,8 +67133,19 @@ bool GLContext::Impl::encodeTranslatedDrawAndMarkFbo(
                         // contents a cached sampling copy was made from.
                         markDepthStencilSamplingCopyStale(
                             *tex, it->second.object, "draw");
-                        if (tdi.clipOrigin == GL_LOWER_LEFT ||
-                            clipControlShaderYFixup) {
+                        // Under the vertex mirror (clipControlShaderYFixup)
+                        // the rows are stored in window order (the depth
+                        // renderbuffer's flag above is cleared for it), so
+                        // only a draw under the lower-left origin without
+                        // the mirror marks them render order. A combined
+                        // depth-stencil texture is marked as before: its
+                        // lookups follow the mark.
+                        const bool renderOrderRows =
+                            tdi.clipOrigin == GL_LOWER_LEFT &&
+                            !clipControlShaderYFixup;
+                        if (renderOrderRows ||
+                            (clipControlShaderYFixup &&
+                             depthStencilLookupsFollowRowFlags(*tex))) {
                             tex->wasFramebufferRenderedTo = true;
                             tex->wasViewportRenderedTo = true;
                         }
