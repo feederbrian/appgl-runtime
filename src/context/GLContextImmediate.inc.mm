@@ -8905,17 +8905,19 @@ void GLContext::endImmediate() {
     // and, for the coordinate sets whose COORD_REPLACE is TRUE while
     // POINT_SPRITE is enabled, in gl_TexCoord (section 14.4.1). The
     // vertices go to the program as points, transformed by the current
-    // matrices, at the size PointSize sets. A program the translated
-    // route does not take, and a vertex shader that writes its own size,
-    // keep the squares below (of PointSize): that route passes a written
-    // size to the rasterizer as it is, and a size below one pixel draws
-    // nothing there.
+    // matrices, at the size PointSize sets or, for a vertex shader that
+    // writes its own size in program point size mode, the size it writes
+    // (the translated vertex function clamps it to the range). A program
+    // the translated route does not take, and a vertex shader that writes
+    // its own size outside program point size mode, keep the squares
+    // below, of PointSize.
     if (drawMode == GL_POINTS && drawVerts != nullptr && drawCount > 0 &&
         applicationVertexShaderActive &&
         immediateProgram->hasTranslatedPipeline &&
         !immediateProgram->hasTessellation &&
         !immediateProgram->gsPresent &&
-        immediateProgram->vertexMSL.find("[[point_size]]") == std::string::npos) {
+        (impl_->state->isEnabled(GL_PROGRAM_POINT_SIZE) ||
+         immediateProgram->vertexMSL.find("[[point_size]]") == std::string::npos)) {
         std::vector<ImmediateGenericAttribSnapshot> pointCurrentValues;
         const ImmediateGenericAttribSnapshot* pointSnapshots = drawGenericAttribs;
         if (pointSnapshots == nullptr &&
