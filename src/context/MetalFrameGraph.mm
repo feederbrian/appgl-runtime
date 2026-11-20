@@ -8788,6 +8788,25 @@ static std::string translatedVertexMslWithoutSingleViewMultiviewLayer(
     return rewritten;
 }
 
+// The serial encoder's variants of a draw's vertex and fragment functions
+// are kept in the draw's own record: its caller reads the record's texts
+// after the encode returns, when a string of the encoder's frame no longer
+// exists. Each variant is made from the text the record names, so the one
+// it replaces is no longer needed.
+static const std::string* keepEncodedVertexVariant(TranslatedDrawInfo& info,
+                                                   std::string&& msl)
+{
+    info.encodedVertexVariantMSL = std::move(msl);
+    return &info.encodedVertexVariantMSL;
+}
+
+static const std::string* keepEncodedFragmentVariant(TranslatedDrawInfo& info,
+                                                     std::string&& msl)
+{
+    info.encodedFragmentVariantMSL = std::move(msl);
+    return &info.encodedFragmentVariantMSL;
+}
+
 // The component widths of a colour buffer the colour logical operation
 // acts on (GL 4.6 compatibility section 17.3.9), R, G, B and A eight bits
 // each; 0 for a buffer it has no effect on (floating point, sRGB-encoded)
@@ -13245,9 +13264,11 @@ struct MetalFrameGraph::Impl {
                 return true;
             }
             info.mode = GL_POINTS;
-            info.indices = polygonModePointIndices.data();
             info.indexCount =
                 static_cast<GLsizei>(polygonModePointIndices.size());
+            info.encodedPolygonModePointIndices =
+                std::move(polygonModePointIndices);
+            info.indices = info.encodedPolygonModePointIndices.data();
             info.indexType = GL_UNSIGNED_INT;
             // A plan recorded for the filled draw names another pipeline, and
             // this draw's pipeline is not recorded for the filled one.
@@ -13258,8 +13279,6 @@ struct MetalFrameGraph::Impl {
         // colour that a Metal sampler cannot hold is drawn through its
         // two-sample text (appglRewriteMslForTwoSampleBorder). The text keys
         // its own pipeline, and no plan is kept for it.
-        std::string twoSampleBorderVertexMSL;
-        std::string twoSampleBorderFragmentMSL;
         AppGLTwoSampleBorderRewrite twoSampleBorderVertex;
         AppGLTwoSampleBorderRewrite twoSampleBorderFragment;
         bool twoSampleBorderRewritten = false;
@@ -13274,8 +13293,8 @@ struct MetalFrameGraph::Impl {
                 appglTraceTwoSampleBorderRewrite("translated", "vertex", info.program,
                                                  emulated, twoSampleBorderVertex);
                 if (twoSampleBorderVertex.declined == nullptr) {
-                    twoSampleBorderVertexMSL = std::move(twoSampleBorderVertex.msl);
-                    info.vertexMSL = &twoSampleBorderVertexMSL;
+                    info.vertexMSL = keepEncodedVertexVariant(
+                        info, std::move(twoSampleBorderVertex.msl));
                     info.programMslVolatile = true;
                     info.mslPredicateCacheValid = false;
                     info.metalVertexFunction = nullptr;
@@ -13293,7 +13312,8 @@ struct MetalFrameGraph::Impl {
                 translatedVertexMslWithFixedPointSize(*info.vertexMSL,
                                                        info.fixedPointSize);
             if (!fixedPointSizeVertexMSL.empty()) {
-                info.vertexMSL = &fixedPointSizeVertexMSL;
+                info.vertexMSL = keepEncodedVertexVariant(
+                    info, std::move(fixedPointSizeVertexMSL));
                 info.programMslVolatile = true;
                 info.metalVertexFunction = nullptr;
                 info.metalVertexFunctionOut = nullptr;
@@ -13311,7 +13331,8 @@ struct MetalFrameGraph::Impl {
                 translatedVertexMslWithDisabledClipDistances(
                     *info.vertexMSL, info.clipDistanceEnableMask);
             if (!clipDistanceEnableVertexMSL.empty()) {
-                info.vertexMSL = &clipDistanceEnableVertexMSL;
+                info.vertexMSL = keepEncodedVertexVariant(
+                    info, std::move(clipDistanceEnableVertexMSL));
                 info.programMslVolatile = true;
                 info.metalVertexFunction = nullptr;
                 info.metalVertexFunctionOut = nullptr;
@@ -13327,7 +13348,8 @@ struct MetalFrameGraph::Impl {
                 translatedVertexMslWithoutSingleViewMultiviewLayer(
                     *info.vertexMSL);
             if (!singleViewMultiviewVertexMSL.empty()) {
-                info.vertexMSL = &singleViewMultiviewVertexMSL;
+                info.vertexMSL = keepEncodedVertexVariant(
+                    info, std::move(singleViewMultiviewVertexMSL));
                 info.programMslVolatile = true;
                 info.metalVertexFunction = nullptr;
                 info.metalVertexFunctionOut = nullptr;
@@ -13484,7 +13506,8 @@ struct MetalFrameGraph::Impl {
             pointCoordFragmentMSL =
                 translatedFragmentMslWithLowerLeftPointCoord(*info.fragmentMSL);
             if (!pointCoordFragmentMSL.empty()) {
-                info.fragmentMSL = &pointCoordFragmentMSL;
+                info.fragmentMSL = keepEncodedFragmentVariant(
+                    info, std::move(pointCoordFragmentMSL));
                 info.programMslVolatile = true;
                 info.metalFragmentFunction = nullptr;
                 info.metalFragmentFunctionOut = nullptr;
@@ -13501,8 +13524,8 @@ struct MetalFrameGraph::Impl {
                 appglTraceTwoSampleBorderRewrite("translated", "fragment", info.program,
                                                  emulated, twoSampleBorderFragment);
                 if (twoSampleBorderFragment.declined == nullptr) {
-                    twoSampleBorderFragmentMSL = std::move(twoSampleBorderFragment.msl);
-                    info.fragmentMSL = &twoSampleBorderFragmentMSL;
+                    info.fragmentMSL = keepEncodedFragmentVariant(
+                        info, std::move(twoSampleBorderFragment.msl));
                     info.programMslVolatile = true;
                     info.mslPredicateCacheValid = false;
                     info.metalFragmentFunction = nullptr;
@@ -13523,7 +13546,8 @@ struct MetalFrameGraph::Impl {
                                                          info.mode,
                                                          &primitiveIdRewritten);
             if (primitiveIdRewritten) {
-                info.fragmentMSL = &expandedPrimitiveIdFragmentMSL;
+                info.fragmentMSL = keepEncodedFragmentVariant(
+                    info, std::move(expandedPrimitiveIdFragmentMSL));
                 info.programMslVolatile = true;
                 info.mslPredicateCacheValid = false;
                 info.metalFragmentFunction = nullptr;
@@ -13542,11 +13566,12 @@ struct MetalFrameGraph::Impl {
                                                info.alphaTestRef,
                                                &alphaTestFragmentRewritten);
             if (alphaTestFragmentRewritten) {
-                info.fragmentMSL = &alphaTestFragmentMSL;
+                info.fragmentMSL = keepEncodedFragmentVariant(
+                    info, std::move(alphaTestFragmentMSL));
                 info.programMslVolatile = true;
                 info.mslPredicateCacheValid = false;
                 info.fragmentMslUsesArgumentBuffer =
-                    alphaTestFragmentMSL.find(
+                    info.fragmentMSL->find(
                         "spvDescriptorSetBuffer") != std::string::npos;
                 info.metalFragmentFunction = nullptr;
                 info.metalFragmentFunctionOut = nullptr;
@@ -13591,7 +13616,8 @@ struct MetalFrameGraph::Impl {
                     rewriteFragmentMSLForAlphaToOneAux(*info.fragmentMSL,
                                                        &auxRewritten);
                 if (auxRewritten) {
-                    info.fragmentMSL = &alphaToOneAuxFragmentMSL;
+                    info.fragmentMSL = keepEncodedFragmentVariant(
+                        info, std::move(alphaToOneAuxFragmentMSL));
                     info.programMslVolatile = true;
                     info.mslPredicateCacheValid = false;
                     info.metalFragmentFunction = nullptr;
@@ -13782,11 +13808,12 @@ struct MetalFrameGraph::Impl {
                 pointCoordTurnedOver,
                 &coordReplaceFragmentRewritten);
             if (coordReplaceFragmentRewritten) {
-                info.fragmentMSL = &coordReplaceFragmentMSL;
+                info.fragmentMSL = keepEncodedFragmentVariant(
+                    info, std::move(coordReplaceFragmentMSL));
                 info.programMslVolatile = true;
                 info.mslPredicateCacheValid = false;
                 info.fragmentMslUsesArgumentBuffer =
-                    coordReplaceFragmentMSL.find(
+                    info.fragmentMSL->find(
                         "spvDescriptorSetBuffer") != std::string::npos;
                 info.metalFragmentFunction = nullptr;
                 info.metalFragmentFunctionOut = nullptr;
@@ -13806,11 +13833,12 @@ struct MetalFrameGraph::Impl {
                                            drawColorFormats) ||
                 fragmentOutputAbiRewritten;
             if (fragmentOutputAbiRewritten) {
-                info.fragmentMSL = &colorOutputAbiFragmentMSL;
+                info.fragmentMSL = keepEncodedFragmentVariant(
+                    info, std::move(colorOutputAbiFragmentMSL));
                 info.programMslVolatile = true;
                 info.mslPredicateCacheValid = false;
                 info.fragmentMslUsesArgumentBuffer =
-                    colorOutputAbiFragmentMSL.find(
+                    info.fragmentMSL->find(
                         "spvDescriptorSetBuffer") != std::string::npos;
                 info.metalFragmentFunction = nullptr;
                 info.metalFragmentFunctionOut = nullptr;
@@ -13833,11 +13861,12 @@ struct MetalFrameGraph::Impl {
                 *info.fragmentMSL, info.polygonStipple,
                 &polygonStippleFragmentRewritten);
             if (polygonStippleFragmentRewritten) {
-                info.fragmentMSL = &polygonStippleFragmentMSL;
+                info.fragmentMSL = keepEncodedFragmentVariant(
+                    info, std::move(polygonStippleFragmentMSL));
                 info.programMslVolatile = true;
                 info.mslPredicateCacheValid = false;
                 info.fragmentMslUsesArgumentBuffer =
-                    polygonStippleFragmentMSL.find(
+                    info.fragmentMSL->find(
                         "spvDescriptorSetBuffer") != std::string::npos;
                 info.metalFragmentFunction = nullptr;
                 info.metalFragmentFunctionOut = nullptr;
@@ -13862,7 +13891,8 @@ struct MetalFrameGraph::Impl {
                 rewriteFragmentMSLWithoutDepthOutput(*info.fragmentMSL);
             if (withoutDepthOutputFragmentMSL != *info.fragmentMSL) {
                 fragmentDepthOutputRemoved = true;
-                info.fragmentMSL = &withoutDepthOutputFragmentMSL;
+                info.fragmentMSL = keepEncodedFragmentVariant(
+                    info, std::move(withoutDepthOutputFragmentMSL));
                 info.programMslVolatile = true;
                 info.mslPredicateCacheValid = false;
                 info.metalFragmentFunction = nullptr;
@@ -13894,7 +13924,8 @@ struct MetalFrameGraph::Impl {
             }
             if (declined == nullptr) {
                 depthClampFragmentRewritten = true;
-                info.fragmentMSL = &depthClampFragmentMSL;
+                info.fragmentMSL = keepEncodedFragmentVariant(
+                    info, std::move(depthClampFragmentMSL));
                 info.programMslVolatile = true;
                 info.mslPredicateCacheValid = false;
                 info.metalFragmentFunction = nullptr;

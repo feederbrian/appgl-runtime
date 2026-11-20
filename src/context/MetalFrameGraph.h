@@ -817,6 +817,15 @@ struct TranslatedDrawInfo {
     // Translated MSL + reflection (borrowed from GLProgramObject).
     const std::string* vertexMSL = nullptr;
     const std::string* fragmentMSL = nullptr;
+    // The variants of the vertex and fragment functions that the serial
+    // encoder makes for this one draw, and the vertex list of a polygon it
+    // draws in polygon mode POINT. When it takes one, vertexMSL, fragmentMSL
+    // or indices point here, so the texts the draw was encoded with stay
+    // valid as long as this record: the caller reads them after the encode
+    // to mark how the draw's colour attachments are read back.
+    std::string encodedVertexVariantMSL;
+    std::string encodedFragmentVariantMSL;
+    std::vector<std::uint32_t> encodedPolygonModePointIndices;
     // S25 state_resolve memo: the owning GLProgramObject's monotonic serial (the
     // absolute realloc/use-after-free guard for the MSL-FNV memo identity). 0 =
     // unset → the memo fail-safe (skip + recompute; perf-not-correctness). Set
