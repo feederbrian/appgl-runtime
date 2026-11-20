@@ -4350,6 +4350,226 @@ static std::string translatedVertexMslWithDisabledClipDistances(
     return rewritten;
 }
 
+// The statement that maps a vertex function's clip-space z from the clip
+// volume of NEGATIVE_ONE_TO_ONE (-w <= z <= w, GL 4.6 core section 13.7) onto
+// Metal's (0 <= z <= w), which also gives section 13.8.1's depth mapping of
+// that mode: the translator writes it before every return of the entry
+// function of a stage linked under that mode (the vertex and the evaluation
+// stage), and the vertex function that replays CPU-expanded primitives writes
+// it too. Its comment names it.
+static constexpr const char kClipSpaceDepthMarker[] =
+    "// Adjust clip-space for Metal";
+
+// Asked at every translated draw: the statement sits before the entry
+// function's returns, at the end of the text, where the search starts.
+static bool translatedVertexMslMapsDepthNegativeOneToOne(
+    const std::string& vertexMSL)
+{
+    return vertexMSL.rfind(kClipSpaceDepthMarker) != std::string::npos;
+}
+
+// The comment of the statement that negates a vertex function's clip-space y
+// for the UPPER_LEFT clip origin, written by
+// translatedVertexMslWithClipControlEpilogue: a text that holds it is
+// negated already, so the rewrite is the same when it is applied again.
+static constexpr const char kClipSpaceUpperLeftMarker[] =
+    "// Negate clip-space y for the upper-left origin";
+
+// The body of the entry function of a vertex text, `vertex ... main0(` or
+// `[[ patch(...) ]] vertex ... main0(`: the positions of its opening and
+// closing braces.
+static bool translatedVertexMslEntryBody(const std::string& msl,
+                                         std::size_t& bodyBegin,
+                                         std::size_t& bodyEnd)
+{
+    std::size_t entry = std::string::npos;
+    for (std::size_t at = msl.find(" main0(");
+         at != std::string::npos;
+         at = msl.find(" main0(", at + 1)) {
+        const std::size_t newline = msl.rfind('\n', at);
+        const std::size_t lineBegin =
+            newline == std::string::npos ? 0 : newline + 1;
+        const std::size_t word = msl.find("vertex ", lineBegin);
+        if (word != std::string::npos && word < at &&
+            (word == lineBegin || msl[word - 1] == ' ')) {
+            entry = at;
+            break;
+        }
+    }
+    if (entry == std::string::npos) {
+        return false;
+    }
+    int depth = 0;
+    std::size_t parametersEnd = std::string::npos;
+    for (std::size_t i = entry + 6; i < msl.size(); ++i) {
+        if (msl[i] == '(') {
+            ++depth;
+        } else if (msl[i] == ')' && --depth == 0) {
+            parametersEnd = i;
+            break;
+        }
+    }
+    if (parametersEnd == std::string::npos) {
+        return false;
+    }
+    bodyBegin = msl.find('{', parametersEnd);
+    if (bodyBegin == std::string::npos) {
+        return false;
+    }
+    depth = 0;
+    bodyEnd = std::string::npos;
+    for (std::size_t i = bodyBegin; i < msl.size(); ++i) {
+        if (msl[i] == '{') {
+            ++depth;
+        } else if (msl[i] == '}' && --depth == 0) {
+            bodyEnd = i;
+            break;
+        }
+    }
+    return bodyEnd != std::string::npos;
+}
+
+// The vertex text with the clip-space epilogue a draw's clip control asks
+// for (GL 4.6 core sections 13.7 and 13.8; ARB_clip_control issues 15, 16
+// and 19): z mapped by the NEGATIVE_ONE_TO_ONE rule when
+// mapDepthNegativeOneToOne holds and left as the shader wrote it otherwise,
+// and y negated, the UPPER_LEFT origin's yd = -yc / wc, when negateY holds.
+// The depth statement is removed from the text, or written before each
+// `return out;` of the entry function, where the negation is written too;
+// every other statement is kept. *negatedY tells whether the text that is
+// drawn negates y (written here, or already in it). An empty string when
+// nothing was changed: the text already maps what is asked, or its entry
+// function, its [[position]] output or its returns are not found.
+static std::string translatedVertexMslWithClipControlEpilogue(
+    const std::string& vertexMSL,
+    bool mapDepthNegativeOneToOne,
+    bool negateY,
+    bool* negatedY)
+{
+    if (negatedY != nullptr) {
+        *negatedY = false;
+    }
+    const bool mapsDepth =
+        translatedVertexMslMapsDepthNegativeOneToOne(vertexMSL);
+    const bool removeDepth = mapsDepth && !mapDepthNegativeOneToOne;
+    const bool writeDepth = !mapsDepth && mapDepthNegativeOneToOne;
+    if (negateY &&
+        vertexMSL.find(kClipSpaceUpperLeftMarker) != std::string::npos) {
+        if (negatedY != nullptr) {
+            *negatedY = true;
+        }
+        negateY = false;
+    }
+    if (!removeDepth && !writeDepth && !negateY) {
+        return std::string();
+    }
+    std::string text;
+    if (removeDepth) {
+        text.reserve(vertexMSL.size());
+        bool removed = false;
+        std::size_t lineBegin = 0;
+        while (lineBegin < vertexMSL.size()) {
+            const std::size_t newline = vertexMSL.find('\n', lineBegin);
+            const std::size_t next =
+                newline == std::string::npos ? vertexMSL.size() : newline + 1;
+            const std::size_t marker =
+                vertexMSL.find(kClipSpaceDepthMarker, lineBegin);
+            if (marker != std::string::npos && marker < next) {
+                removed = true;
+            } else {
+                text.append(vertexMSL, lineBegin, next - lineBegin);
+            }
+            lineBegin = next;
+        }
+        if (!removed) {
+            return std::string();
+        }
+    } else {
+        text = vertexMSL;
+    }
+    if (!writeDepth && !negateY) {
+        return text;
+    }
+    // The member that carries [[position]] (or [[position, invariant]]) in
+    // the output structure.
+    std::string position;
+    std::size_t attribute = text.find("[[position");
+    while (attribute != std::string::npos &&
+           attribute + 10 < text.size() && text[attribute + 10] != ']' &&
+           text[attribute + 10] != ',') {
+        attribute = text.find("[[position", attribute + 1);
+    }
+    if (attribute != std::string::npos && attribute + 10 < text.size()) {
+        std::size_t end = attribute;
+        while (end > 0 && text[end - 1] == ' ') {
+            --end;
+        }
+        std::size_t begin = end;
+        while (begin > 0 &&
+               (std::isalnum(static_cast<unsigned char>(text[begin - 1])) ||
+                text[begin - 1] == '_')) {
+            --begin;
+        }
+        position = text.substr(begin, end - begin);
+    }
+    std::size_t bodyBegin = std::string::npos;
+    std::size_t bodyEnd = std::string::npos;
+    if (position.empty() ||
+        !translatedVertexMslEntryBody(text, bodyBegin, bodyEnd)) {
+        return removeDepth ? text : std::string();
+    }
+    const std::string field = "out." + position;
+    std::string rewritten;
+    rewritten.reserve(text.size() + 256);
+    std::size_t copied = 0;
+    bool inserted = false;
+    for (std::size_t at = text.find("return out;", bodyBegin);
+         at != std::string::npos && at < bodyEnd;
+         at = text.find("return out;", at + 1)) {
+        const std::size_t newline = text.rfind('\n', at);
+        const std::size_t lineBegin =
+            newline == std::string::npos ? 0 : newline + 1;
+        std::string indent = text.substr(lineBegin, at - lineBegin);
+        if (indent.find_first_not_of(" \t") != std::string::npos) {
+            indent = "    ";
+        }
+        rewritten.append(text, copied, at - copied);
+        if (writeDepth) {
+            rewritten += field + ".z = (" + field + ".z + " + field +
+                         ".w) * 0.5;       " + kClipSpaceDepthMarker + "\n" +
+                         indent;
+        }
+        if (negateY) {
+            rewritten += field + ".y = -" + field + ".y;       " +
+                         kClipSpaceUpperLeftMarker + "\n" + indent;
+        }
+        copied = at;
+        inserted = true;
+    }
+    if (!inserted) {
+        return removeDepth ? text : std::string();
+    }
+    rewritten.append(text, copied, std::string::npos);
+    if (negatedY != nullptr && negateY) {
+        *negatedY = true;
+    }
+    return rewritten;
+}
+
+// Whether a translated draw takes a clip-space epilogue variant of its
+// vertex text: its clip depth mode is not the one the text maps.
+static bool translatedDrawTakesClipControlEpilogue(
+    const TranslatedDrawInfo& info)
+{
+    if (info.vertexMSL == nullptr ||
+        (info.clipDepthMode != GL_NEGATIVE_ONE_TO_ONE &&
+         info.clipDepthMode != GL_ZERO_TO_ONE)) {
+        return false;
+    }
+    return translatedVertexMslMapsDepthNegativeOneToOne(*info.vertexMSL) !=
+        (info.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE);
+}
+
 static bool translatedDrawUsesSimpleMetalPrimitive(GLenum mode) {
     switch (mode) {
         case GL_POINTS:
@@ -4502,6 +4722,12 @@ static bool translatedDrawParallelCaptureEligible(
     if (!info.vertexClipDistancesFollowEnables && info.vertexMSL != nullptr &&
         translatedVertexMslDisabledClipDistances(
             *info.vertexMSL, info.clipDistanceEnableMask) != 0u) {
+        reason = ParallelEncodeBoundaryReason::SerialPathOnly;
+        return false;
+    }
+    // The same for a draw whose clip control asks for another clip-space
+    // epilogue than its vertex text has.
+    if (translatedDrawTakesClipControlEpilogue(info)) {
         reason = ParallelEncodeBoundaryReason::SerialPathOnly;
         return false;
     }
@@ -13078,6 +13304,48 @@ struct MetalFrameGraph::Impl {
                 info.metalVertexFunction = nullptr;
                 info.metalVertexFunctionOut = nullptr;
                 singleViewMultiviewLayerRewritten = true;
+            }
+        }
+        // GL 4.6 core sections 13.7 and 13.8.1: the clip depth mode current at
+        // the draw decides the clip volume and the depth mapping. The vertex
+        // text maps z for the mode its program was linked under, so a draw
+        // under the other mode is drawn through a variant with the mapping
+        // written or removed. The variant lives in this frame: the caller's
+        // draw info is given its own text back when the encode returns.
+        std::string clipControlVertexMSL;
+        struct ClipControlVertexRestore {
+            TranslatedDrawInfo& info;
+            const std::string* vertexMSL = nullptr;
+            bool programMslVolatile = false;
+            void* metalVertexFunction = nullptr;
+            void** metalVertexFunctionOut = nullptr;
+            ~ClipControlVertexRestore() {
+                if (vertexMSL != nullptr) {
+                    info.vertexMSL = vertexMSL;
+                    info.programMslVolatile = programMslVolatile;
+                    info.metalVertexFunction = metalVertexFunction;
+                    info.metalVertexFunctionOut = metalVertexFunctionOut;
+                }
+            }
+        } clipControlVertexRestore{info};
+        if (translatedDrawTakesClipControlEpilogue(info)) {
+            clipControlVertexMSL = translatedVertexMslWithClipControlEpilogue(
+                *info.vertexMSL,
+                info.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE,
+                false,
+                nullptr);
+            if (!clipControlVertexMSL.empty()) {
+                clipControlVertexRestore.vertexMSL = info.vertexMSL;
+                clipControlVertexRestore.programMslVolatile =
+                    info.programMslVolatile;
+                clipControlVertexRestore.metalVertexFunction =
+                    info.metalVertexFunction;
+                clipControlVertexRestore.metalVertexFunctionOut =
+                    info.metalVertexFunctionOut;
+                info.vertexMSL = &clipControlVertexMSL;
+                info.programMslVolatile = true;
+                info.metalVertexFunction = nullptr;
+                info.metalVertexFunctionOut = nullptr;
             }
         }
         // C52 rider: latched — getenv was paid per draw (Stage-A d3e62ea class).
@@ -35391,6 +35659,21 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                 }
             }
         }
+        // GL 4.6 core sections 13.7 and 13.8.1: the evaluation stage's text
+        // maps z for the clip depth mode of its link; a draw under the other
+        // mode takes the variant with the mapping written or removed.
+        std::string clipControlTessEvalMSL;
+        if (info.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE ||
+            info.clipDepthMode == GL_ZERO_TO_ONE) {
+            clipControlTessEvalMSL = translatedVertexMslWithClipControlEpilogue(
+                *tessEvalSource,
+                info.clipDepthMode == GL_NEGATIVE_ONE_TO_ONE,
+                false,
+                nullptr);
+            if (!clipControlTessEvalMSL.empty()) {
+                tessEvalSource = &clipControlTessEvalMSL;
+            }
+        }
         id<MTLLibrary> tesLib = getOrCompileLibrary(*tessEvalSource);
         if (tesLib == nil) return false;
         // GL 4.6 section 17.3.4 with depth clamping at a depth range other
@@ -41290,6 +41573,11 @@ private:
         if (forceArgumentBuffersEnabled()) {
             return false;
         }
+        // A draw that takes a clip-space epilogue variant of its vertex
+        // text keeps the plan the serial encoder builds from that variant.
+        if (translatedDrawTakesClipControlEpilogue(source)) {
+            return false;
+        }
         const std::uint64_t pipelineCacheKey =
             computePipelineCacheKeyMemoized(
                 prefix, source.vertexMSL, source.fragmentMSL,
@@ -41717,6 +42005,12 @@ private:
         ParallelEncodeBoundaryReason ignore =
             ParallelEncodeBoundaryReason::SerialPathOnly;
         if (translatedDrawParallelStructuralReject(info, ignore)) {
+            return;
+        }
+        // A record plan names the pipeline of the program's own vertex text;
+        // a draw that takes a clip-space epilogue variant is drawn by the
+        // serial encoder, which keys its plan by the variant's.
+        if (translatedDrawTakesClipControlEpilogue(info)) {
             return;
         }
         const TranslatedDrawTargetState target =

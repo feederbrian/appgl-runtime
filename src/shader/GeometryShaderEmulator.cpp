@@ -18460,8 +18460,11 @@ std::string synthesisePassThroughVertexMSL(const EmulatedDraw& draw,
         src += "    out.gl_Position.y *= _appgl_ClipControlYSign;\n";
     }
     // GL→Metal depth fixup. Mirrors what SPIRV-Cross emits for every
-    // non-geometry VS today.
-    src += "    out.gl_Position.z = (out.gl_Position.z + out.gl_Position.w) * 0.5;\n";
+    // non-geometry VS today, comment included: the frame graph recognises
+    // the statement by it and removes it for a draw under the ZERO_TO_ONE
+    // clip depth mode (GL 4.6 core sections 13.7 and 13.8.1).
+    src += "    out.gl_Position.z = (out.gl_Position.z + out.gl_Position.w) * 0.5;"
+           "       // Adjust clip-space for Metal\n";
     if (draw.topology == GL_POINTS) {
         // If the GS captured a per-vertex gl_PointSize, feed it
         // through; otherwise use the fixed-function point-size state.

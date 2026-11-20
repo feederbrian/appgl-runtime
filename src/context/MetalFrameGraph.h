@@ -621,6 +621,12 @@ struct TranslatedDrawInfo {
     // so the viewport rectangle stays fixed while the clip origin flips
     // the mapping inside it.
     GLenum clipOrigin = GL_LOWER_LEFT;
+    // The clip depth mode current at the draw (GL 4.6 core sections 13.7
+    // and 13.8.1), or 0 when the caller leaves the vertex text's own
+    // mapping in force. A vertex text maps clip-space z for the mode its
+    // program was linked under; a draw under the other mode is drawn
+    // through a variant of that text.
+    GLenum clipDepthMode = 0;
     // The injected Y-sign parameter is deliberately inert unless the
     // draw target is on the renderbuffer-backed clip-control path. Texture
     // FBOs and the default framebuffer keep the legacy viewport/readback
@@ -1511,6 +1517,9 @@ struct MetalTessDrawInfo {
     TranslatedDrawInfo::ScissorEntry scissorArray[TranslatedDrawInfo::kMaxDrawViewports] = {};
     std::size_t scissorArrayCount = 0;
     GLenum clipOrigin = GL_LOWER_LEFT;
+    // The clip depth mode current at the draw, or 0 to keep the
+    // evaluation text's own mapping (see TranslatedDrawInfo).
+    GLenum clipDepthMode = 0;
 
     // Framebuffer attachments. Mirrors the FBO handling in
     // TranslatedDrawInfo. When `fboColorTexture` is non-null the render

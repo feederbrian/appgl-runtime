@@ -4657,6 +4657,7 @@ static std::uint64_t phase2PlanBuildFixedStateSegmentHash(
     phase2PlanHashU64(hash, tdi.fragmentShadingRateShaderState.combinerOp0);
     phase2PlanHashU64(hash, tdi.fragmentShadingRateShaderState.combinerOp1);
     phase2PlanHashU64(hash, tdi.clipOrigin);
+    phase2PlanHashU64(hash, tdi.clipDepthMode);
     phase2PlanHashU64(hash, tdi.provokingVertexMode);
     phase2PlanHashU64(hash, tdi.fragmentHasFlatInputs ? 1u : 0u);
     phase2PlanHashU64(hash, tdi.quadsFollowProvokingConvention ? 1u : 0u);
@@ -4736,6 +4737,7 @@ static std::uint64_t phase2PlanBuildFixedStateReferenceSegmentHash(
     phase2PlanHashU64(hash, tdi.fragmentShadingRateShaderState.combinerOp0);
     phase2PlanHashU64(hash, tdi.fragmentShadingRateShaderState.combinerOp1);
     phase2PlanHashU64(hash, tdi.clipOrigin);
+    phase2PlanHashU64(hash, tdi.clipDepthMode);
     phase2PlanHashU64(hash, tdi.provokingVertexMode);
     phase2PlanHashU64(hash, tdi.fragmentHasFlatInputs ? 1u : 0u);
     phase2PlanHashU64(hash, tdi.quadsFollowProvokingConvention ? 1u : 0u);
@@ -5289,6 +5291,7 @@ struct Phase2PlanKeyMemoSignature {
     std::uint32_t fragmentShadingRateCombinerOp0 = 0;
     std::uint32_t fragmentShadingRateCombinerOp1 = 0;
     GLenum clipOrigin = GL_LOWER_LEFT;
+    GLenum clipDepthMode = 0;
     std::uint8_t clipDistanceEnableMask = 0xFFu;
     GLenum provokingVertexMode = GL_LAST_VERTEX_CONVENTION;
     bool fragmentHasFlatInputs = false;
@@ -5437,6 +5440,7 @@ struct Phase2PlanKeyMemoSignature {
                fragmentShadingRateCombinerOp1 ==
                    other.fragmentShadingRateCombinerOp1 &&
                clipOrigin == other.clipOrigin &&
+               clipDepthMode == other.clipDepthMode &&
                clipDistanceEnableMask == other.clipDistanceEnableMask &&
            provokingVertexMode == other.provokingVertexMode &&
            fragmentHasFlatInputs == other.fragmentHasFlatInputs &&
@@ -5757,6 +5761,7 @@ static bool phase2PlanBuildKeyMemoSignature(const TranslatedDrawInfo& tdi,
     out.fragmentShadingRateCombinerOp1 =
         tdi.fragmentShadingRateShaderState.combinerOp1;
     out.clipOrigin = tdi.clipOrigin;
+    out.clipDepthMode = tdi.clipDepthMode;
     out.clipDistanceEnableMask = tdi.clipDistanceEnableMask;
     out.provokingVertexMode = tdi.provokingVertexMode;
     out.fragmentHasFlatInputs = tdi.fragmentHasFlatInputs;
@@ -58025,6 +58030,9 @@ static void populateTranslatedDrawFixedFunctionState(
     // MetalFrameGraph's viewport-Y-flip can gate on it
     // (`GL_UPPER_LEFT` → no flip, `GL_LOWER_LEFT` → flip as before).
     tdi.clipOrigin = state.clipOrigin();
+    // GL 4.6 core sections 13.7 and 13.8.1: the clip volume and the depth
+    // mapping follow the clip depth mode current at the draw.
+    tdi.clipDepthMode = state.clipDepthMode();
     // GL 4.6 core section 13.7: the client-defined clip half-spaces enabled
     // through CLIP_DISTANCEi (= CLIP_PLANEi), bit i for half-space i.
     tdi.clipDistanceEnableMask = 0u;
@@ -61947,6 +61955,7 @@ bool GLContext::Impl::tryMetalTessellationDraw(GLProgramObject& program,
     info.depthRangeNear = dr.nearValue;
     info.depthRangeFar = dr.farValue;
     info.clipOrigin = state->clipOrigin();
+    info.clipDepthMode = state->clipDepthMode();
 
     {
         appgl::GLStateTracker::IndexedViewportEntry vparr[
