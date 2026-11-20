@@ -19351,6 +19351,8 @@ constexpr const char* kReplayPackedName = "_appgl_replay_packed";
 constexpr const char* kReplayPrimitiveName = "_appgl_replay_primitive";
 constexpr const char* kReplayRasterInName = "_appgl_replay_raster_in";
 constexpr const char* kReplayInputsName = "_appgl_replay_inputs";
+constexpr const char* kReplayWeightsName = "_appgl_replay_weights";
+constexpr const char* kReplayVertexIdName = "_appgl_replay_vertex";
 // Fragment buffer indices the frame graph binds whatever the function
 // declares, or that the translator reserves for its own payloads.
 constexpr std::uint32_t kReplayReservedFragmentBuffers[] = {0, 15, 16, 21, 22, 24, 25, 29, 30};
@@ -19580,6 +19582,94 @@ bool readReplayFragmentInputs(const std::string& msl, ReplayFragmentInputs& read
     return true;
 }
 
+// The interpolation qualifier of a member declaration, as written after its
+// [[user(...)]] name ("" for the default, perspective-correct at the
+// centre).
+std::string replayInterpolationQualifier(const std::string& declaration) {
+    const std::size_t user = declaration.find("[[user(");
+    if (user == std::string::npos) return std::string();
+    const std::size_t close = declaration.find(')', user);
+    const std::size_t end = declaration.find("]]", user);
+    if (close == std::string::npos || end == std::string::npos || end < close) return std::string();
+    return declaration.substr(close + 1, end - close - 1);
+}
+
+// The interpolation qualifiers the weights can take, as the translator
+// writes them after an input's [[user(...)]] name; -1 for another list.
+int replayQualifierIndex(const std::string& qualifier) {
+    static const char* const kQualifiers[] = {
+        "", ", center_no_perspective", ", centroid_perspective", ", centroid_no_perspective",
+        ", sample_perspective", ", sample_no_perspective"};
+    for (int i = 0; i < 6; ++i) {
+        if (qualifier == kQualifiers[i]) return i;
+    }
+    return -1;
+}
+
+// The member name of the weights of an interpolation qualifier, and the
+// name of the raster slot they cross in: one of each per qualifier, so that
+// a vertex function keeps each class's weights once whatever order a later
+// fragment function lists the classes in. The slot is named like a user
+// location past any a program can use, so that a later rewrite of the
+// fragment function's user locations (per-sample shading) reaches it too.
+std::string replayWeightsName(const std::string& qualifier) {
+    return std::string(kReplayWeightsName) + std::to_string(replayQualifierIndex(qualifier));
+}
+
+std::string replayWeightsUser(const std::string& qualifier) {
+    return "locn" + std::to_string(4000 + replayQualifierIndex(qualifier));
+}
+
+// Adds to the replay's vertex function one output per interpolation class:
+// the weights of the primitive's second and third vertices (the second's on
+// a line), which interpolate to the fragment's weights of the three (two)
+// vertices in their order in the packed vertex buffer. False when the text
+// is not in the form synthesisePassThroughVertexMSL writes.
+bool addReplayVertexWeights(const std::string& vertexMSL,
+                            const std::vector<std::string>& qualifiers,
+                            std::uint32_t verticesPerPrimitive,
+                            std::string& out) {
+    out = vertexMSL;
+    const std::size_t structPos = out.find("struct VsOut {\n");
+    if (structPos == std::string::npos) return false;
+    const std::size_t structClose = out.find("\n};", structPos);
+    const std::size_t signature = out.find("vertex VsOut main0(VsIn in [[stage_in]]");
+    if (structClose == std::string::npos || signature == std::string::npos) return false;
+    const std::size_t signatureEnd = out.find("\n{\n", signature);
+    const std::size_t returnPos = out.rfind("    return out;\n}");
+    if (signatureEnd == std::string::npos || returnPos == std::string::npos ||
+        returnPos < signatureEnd) {
+        return false;
+    }
+    const std::string type = verticesPerPrimitive == 3 ? "float2" : "float";
+    std::string vertexId = out.substr(signature, signatureEnd - signature).find(
+                               "uint gs_vid [[vertex_id]]") != std::string::npos
+        ? std::string("gs_vid") : std::string(kReplayVertexIdName);
+    std::string members;
+    std::string writes;
+    for (std::size_t c = 0; c < qualifiers.size(); ++c) {
+        const std::string name = replayWeightsName(qualifiers[c]);
+        if (out.find(name + " [[user(") != std::string::npos) continue;
+        members += "\n    " + type + " " + name + " [[user(" + replayWeightsUser(qualifiers[c]) + ")" +
+                   qualifiers[c] + "]];";
+        const std::string n = std::to_string(verticesPerPrimitive) + "u";
+        writes += "    out." + name + " = " +
+                  (verticesPerPrimitive == 3
+                       ? "float2(float(" + vertexId + " % " + n + " == 1u), float(" + vertexId +
+                             " % " + n + " == 2u));\n"
+                       : "float(" + vertexId + " % " + n + " == 1u);\n");
+    }
+    if (members.empty()) return true;
+    out.insert(returnPos, writes);
+    if (vertexId == kReplayVertexIdName) {
+        const std::size_t stageIn = signature + std::strlen("vertex VsOut main0(VsIn in [[stage_in]]");
+        out.insert(stageIn, std::string(",\n                   uint ") + kReplayVertexIdName +
+                                " [[vertex_id]]");
+    }
+    out.insert(structClose, members);
+    return true;
+}
+
 }  // namespace
 
 bool replayFragmentInputsPassRasterBudget(const EmulatedDraw& draw,
@@ -19653,17 +19743,24 @@ bool readReplayInputsPastRasterBudget(const EmulatedDraw& draw,
     }
 
     // The inputs that can be read from the packed vertex: those of a slot of
-    // their own name, type and width; on lines and triangles the flat ones,
-    // which take the value of their primitive's provoking vertex; on points
-    // every one, which takes the value of the point's one vertex.
+    // their own name, type and width. A flat input takes the value of its
+    // primitive's provoking vertex, a point's input that of its one vertex,
+    // and any other input on a line or triangle the vertices' values by the
+    // fragment's weights of the vertices.
     std::vector<int> slotOf(read.inputs.size(), -1);
+    std::vector<int> classOf(read.inputs.size(), -1);
+    std::vector<std::string> qualifierOf(read.inputs.size());
     for (std::size_t f = 0; f < read.inputs.size(); ++f) {
         const ReplayFragmentInput& in = read.inputs[f];
         const std::string declaration = fragmentMSL.substr(
             in.lineBegin, in.lineEnd - in.lineBegin);
         const int baseType = replayMslBaseType(in.type);
-        const bool flat = baseType != 0 || declaration.find(", flat]]") != std::string::npos;
-        if (verticesPerPrimitive != 1 && !flat) continue;
+        qualifierOf[f] = replayInterpolationQualifier(declaration);
+        const bool flat = baseType != 0 || qualifierOf[f] == ", flat";
+        if (verticesPerPrimitive != 1 && !flat) {
+            if (replayQualifierIndex(qualifierOf[f]) < 0) continue;
+            classOf[f] = 0;
+        }
         for (std::size_t s = 0; s < layout.userNames.size(); ++s) {
             if (layout.userNames[s] != in.user) continue;
             if (layout.widths[s] == in.width && layout.scalarBytes[s] == 4 &&
@@ -19674,24 +19771,40 @@ bool readReplayInputsPastRasterBudget(const EmulatedDraw& draw,
         }
     }
     // A slot moves from the last input on. The primitive's index takes no
-    // component of the budget.
+    // component of the budget; the weights of each interpolation class take
+    // two on a triangle and one on a line.
     std::uint32_t kept = read.components;
+    std::uint32_t weights = 0;
+    std::vector<std::string> classes;
     std::vector<bool> moved(read.inputs.size(), false);
     for (std::size_t f = read.inputs.size(); f-- > 0;) {
-        if (kept + read.own + kReplayRasterMargin <= kReplayRasterComponents) break;
+        if (kept + read.own + weights + kReplayRasterMargin <= kReplayRasterComponents) break;
         if (slotOf[f] < 0) continue;
         moved[f] = true;
         kept -= read.inputs[f].width;
+        if (classOf[f] < 0) continue;
+        const auto known = std::find(classes.begin(), classes.end(), qualifierOf[f]);
+        classOf[f] = static_cast<int>(known - classes.begin());
+        if (known == classes.end()) {
+            classes.push_back(qualifierOf[f]);
+            weights += verticesPerPrimitive - 1;
+        }
     }
-    if (kept + read.own + kReplayRasterMargin > kReplayRasterComponents) {
-        note("declined: " + std::to_string(kept + read.own) +
+    if (kept + read.own + weights + kReplayRasterMargin > kReplayRasterComponents) {
+        note("declined: " + std::to_string(kept + read.own + weights) +
              " components stay on the raster interface");
+        return false;
+    }
+    std::string vertex = vertexMSL;
+    if (!classes.empty() &&
+        !addReplayVertexWeights(vertexMSL, classes, verticesPerPrimitive, vertex)) {
+        note("declined: the vertex function is not in the form the replay writes");
         return false;
     }
     if (primitive.empty()) primitive = kReplayPrimitiveName;
 
-    // The text: the stage-in structure `main0_in` holds the inputs that stay,
-    // so that what later rewrites of the structure do
+    // The text: the stage-in structure `main0_in` holds the inputs that stay
+    // (and the weights), so that what later rewrites of the structure do
     // reaches the raster interface; the structure of every input takes
     // another name and the body's own `in`, rebuilt at the top of the body
     // from the stage-in and the packed vertex, the function's two new
@@ -19740,12 +19853,31 @@ bool readReplayInputsPastRasterBudget(const EmulatedDraw& draw,
             const std::size_t f = static_cast<std::size_t>(input);
             const ReplayFragmentInput& in = read.inputs[f];
             const std::size_t s = static_cast<std::size_t>(slotOf[f]);
-            // The provoking vertex of the primitive: vertex k of its
-            // vertices, k the packed buffer's first word.
-            const std::string provoking = verticesPerPrimitive == 1
-                ? std::string("_appgl_replay_first")
-                : std::string("_appgl_replay_first + as_type<uint>(") + kReplayPackedName + "[0])";
-            rebuild += "\n    in." + in.name + " = " + packedValue(in, s, provoking) + ";";
+            if (classOf[f] < 0) {
+                // The provoking vertex of the primitive: vertex k of its
+                // vertices, k the packed buffer's first word.
+                const std::string provoking = verticesPerPrimitive == 1
+                    ? std::string("_appgl_replay_first")
+                    : std::string("_appgl_replay_first + as_type<uint>(") + kReplayPackedName + "[0])";
+                rebuild += "\n    in." + in.name + " = " + packedValue(in, s, provoking) + ";";
+                continue;
+            }
+            // v0 + w1 (v1 - v0) + w2 (v2 - v0); equal values give that value.
+            const std::string w = std::string(kReplayRasterInName) + "." +
+                                  replayWeightsName(classes[static_cast<std::size_t>(classOf[f])]);
+            rebuild += "\n    {\n        const " + in.type + " v0 = " +
+                       packedValue(in, s, "_appgl_replay_first") + ";\n        const " + in.type +
+                       " v1 = " + packedValue(in, s, "_appgl_replay_first + 1u") + ";";
+            std::string mix = "v0 + " + (verticesPerPrimitive == 3 ? w + ".x" : w) + " * (v1 - v0)";
+            std::string equal = "v1 == v0";
+            if (verticesPerPrimitive == 3) {
+                rebuild += "\n        const " + in.type + " v2 = " +
+                           packedValue(in, s, "_appgl_replay_first + 2u") + ";";
+                mix += " + " + w + ".y * (v2 - v0)";
+                equal = "(v1 == v0) & (v2 == v0)";
+            }
+            rebuild += "\n        in." + in.name + " = select(" + in.type + "(" + mix + "), v0, " +
+                       equal + ");\n    }";
             continue;
         }
         const std::string declaration = fragmentMSL.substr(lineBegin, semi + 1 - lineBegin);
@@ -19754,6 +19886,13 @@ bool readReplayInputsPastRasterBudget(const EmulatedDraw& draw,
         const std::string member = replayParameterName(
             declaration.substr(0, declaration.size() - 1));
         rebuild += "\n    in." + member + " = " + kReplayRasterInName + "." + member + ";";
+    }
+    const std::string weightType = verticesPerPrimitive == 3 ? "float2" : "float";
+    for (std::size_t c = 0; c < classes.size(); ++c) {
+        const std::string name = replayWeightsName(classes[c]);
+        rasterStruct += "    " + weightType + " " + name + " [[user(" + replayWeightsUser(classes[c]) + ")" +
+                        classes[c] + "]];\n";
+        ++keptMembers;
     }
     rasterStruct += "};\n\n";
 
@@ -19793,9 +19932,10 @@ bool readReplayInputsPastRasterBudget(const EmulatedDraw& draw,
     }
     note(std::to_string(movedCount) + " inputs (" + std::to_string(movedComponents) +
          " components) read from the packed vertex at fragment buffer " + std::to_string(slot) +
-         "; " + std::to_string(kept) + " input components and " + std::to_string(read.own) +
+         "; " + std::to_string(kept) + " input components, " + std::to_string(weights) +
+         " of weights and " + std::to_string(read.own) +
          " of the function's own on the raster interface");
-    *rewrittenVertex = vertexMSL;
+    *rewrittenVertex = std::move(vertex);
     *rewrittenFragment = std::move(fs);
     *packedBufferSlot = slot;
     return true;

@@ -1043,9 +1043,12 @@ bool replayFragmentInputsPassRasterBudget(const EmulatedDraw& draw,
 // wrote, so the inputs past the budget are read from it: the buffer is
 // bound to the fragment stage, the function takes the primitive's index,
 // and an input that leaves the raster interface takes the value of its
-// primitive's provoking vertex when it is flat, or of the point's one
-// vertex. Returns false and changes nothing when the inputs fit or a form
-// is not handled; otherwise `rewrittenVertex` and `rewrittenFragment`
+// primitive's provoking vertex when it is flat, of the point's one vertex,
+// or else the values of the line's or triangle's vertices by the
+// fragment's weights of them, which the vertex function writes for each
+// interpolation qualifier as the weights of the primitive's later
+// vertices. Returns false and changes nothing when the inputs fit or a
+// form is not handled; otherwise `rewrittenVertex` and `rewrittenFragment`
 // receive the functions to bind and `packedBufferSlot` the fragment buffer
 // index whose contents replayPackedFragmentBuffer gives.
 bool readReplayInputsPastRasterBudget(const EmulatedDraw& draw,
