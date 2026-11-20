@@ -11553,42 +11553,24 @@ bool glslQualifierListHasName(const std::string& list, std::string_view qualifie
 // function macros and #if arithmetic all resolve exactly as the real
 // compile resolves them, and make the presence decision on that text.
 // Injection, when still warranted, goes into the ORIGINAL source.
+// Both scans expand with the compile's macros, and with its default version
+// for a source without #version (appglLayoutScanPreprocess below): a scan
+// that resolved a conditional otherwise than the compile would find
+// declarations the compile never sees, or miss ones it sees.
+namespace {
+std::string appglLayoutScanPreprocess(std::string_view source, EShLanguage eshStage);
+}  // namespace
+
 std::string preprocessSourceForLayoutScan(std::string_view source) {
-    // The preprocessor does not depend on the stage; the geometry entry
+    // A source of any stage is expanded as a vertex shader, which the front
+    // end accepts at every version (the front end's stage macro, such as
+    // GL_FRAGMENT_SHADER, is then a vertex shader's); the geometry entry
     // point below keeps its name for its callers.
-    ensureGlslangInit();
-    glslang::TShader shader(EShLangVertex);
-    const char* sourcePtr = source.data();
-    int sourceLen = static_cast<int>(source.size());
-    shader.setStringsWithLengths(&sourcePtr, &sourceLen, 1);
-    const TBuiltInResource appglResources = appglBuiltInResources();
-    std::string expanded;
-    glslang::TShader::ForbidIncluder includer;
-    if (!shader.preprocess(&appglResources, 110, ENoProfile,
-                           /*forceDefaultVersionAndProfile=*/false,
-                           /*forwardCompatible=*/false, EShMsgDefault,
-                           &expanded, includer)) {
-        return {};
-    }
-    return expanded;
+    return appglLayoutScanPreprocess(source, EShLangVertex);
 }
 
 std::string preprocessGeometrySourceForLayoutScan(std::string_view source) {
-    ensureGlslangInit();
-    glslang::TShader shader(EShLangGeometry);
-    const char* sourcePtr = source.data();
-    int sourceLen = static_cast<int>(source.size());
-    shader.setStringsWithLengths(&sourcePtr, &sourceLen, 1);
-    const TBuiltInResource appglResources = appglBuiltInResources();
-    std::string expanded;
-    glslang::TShader::ForbidIncluder includer;
-    if (!shader.preprocess(&appglResources, 110, ENoProfile,
-                           /*forceDefaultVersionAndProfile=*/false,
-                           /*forwardCompatible=*/false, EShMsgDefault,
-                           &expanded, includer)) {
-        return {};
-    }
-    return expanded;
+    return appglLayoutScanPreprocess(source, EShLangGeometry);
 }
 
 GeometryStageLayoutPresence scanGeometryStageLayouts(std::string_view source) {
@@ -12634,6 +12616,42 @@ void appglApplyExtensionSets(glslang::TShader& shader, std::string_view source) 
     const AppGLExtensionSets& sets = appglExtensionSets();
     shader.setAppGLUnadvertisedExtensions(sets.unadvertised);
     shader.setAppGLAdvertisedUnknownExtensions(sets.advertisedUnknown);
+}
+
+// The version glCompileShader's compile gives a source that declares none
+// (the default version it passes to compileGLSL).
+constexpr int kCompileDefaultGlslVersion = 330;
+
+// A layout scan's expansion, with the compile's macros. The compile runs
+// the front end for SPIR-V under the relaxed Vulkan rules (compileGLSL
+// below); a scan runs it with GLSL's own rules and no target, under which a
+// source keeps the versions and directives a scan reads. The front end's own
+// macros differ between the two in two names, and the scan's preamble undoes
+// that difference first: GL_ARB_bindless_texture, defined only without a
+// SPIR-V target, is removed (the runtime's preamble defines it again while
+// the name is advertised), and VULKAN is defined as the compile's client
+// defines it, to the dialect version compileGLSL gives the input. The
+// compile's own preamble follows.
+std::string appglLayoutScanPreprocess(std::string_view source, EShLanguage eshStage) {
+    ensureGlslangInit();
+    glslang::TShader shader(eshStage);
+    const char* sourcePtr = source.data();
+    int sourceLen = static_cast<int>(source.size());
+    shader.setStringsWithLengths(&sourcePtr, &sourceLen, 1);
+    const std::string preamble = "#undef GL_ARB_bindless_texture\n#define VULKAN " +
+                                 std::to_string(static_cast<int>(glslang::EShTargetVulkan_1_0)) + "\n" +
+                                 appglGlslangPreamble(source, eshStage);
+    shader.setPreamble(preamble.c_str());
+    const TBuiltInResource appglResources = appglBuiltInResources();
+    std::string expanded;
+    glslang::TShader::ForbidIncluder includer;
+    if (!shader.preprocess(&appglResources, kCompileDefaultGlslVersion, ENoProfile,
+                           /*forceDefaultVersionAndProfile=*/false,
+                           /*forwardCompatible=*/false, EShMsgDefault,
+                           &expanded, includer)) {
+        return {};
+    }
+    return expanded;
 }
 
 // The GL type of one element of a leaf the front end kept an initial value
