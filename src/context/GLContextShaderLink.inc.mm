@@ -4870,57 +4870,90 @@ bool GLContext::linkProgramExecutable(GLuint program) {
     // MAX_<stage>_UNIFORM_COMPONENTS (table 7.4). A scalar takes one
     // component, a vector or matrix one per component, an array element as
     // many as its type, a double-precision component two. Counted per
-    // stage: the default-block uniforms the stage reads, each once however
-    // many of its shader objects declare it. Built-in uniform state and the
-    // uniforms the implementation declares in a program's source are not
-    // the program's own and are not counted; samplers, images, atomic
-    // counters and subroutine uniforms are not default-block storage. A
-    // shader object given as a SPIR-V binary, or one without a module of
-    // its own (a unit with no main), is not counted.
-    if (impl_->capabilities != nullptr) {
+    // stage, on the stage's module: the default-block uniforms its entry
+    // point reads, in whichever shader object of the stage the function
+    // that reads them is defined. Built-in uniform state and the uniforms
+    // the implementation declares in a program's source are not the
+    // program's own and are not counted; samplers, images, atomic counters
+    // and subroutine uniforms are not default-block storage. A shader
+    // object given as a SPIR-V binary is not counted. The link log of a
+    // module over its stage's space, or an empty string.
+    auto defaultBlockOverLimitLog = [&](GLenum stage,
+                                        const std::uint32_t* spirvData,
+                                        std::size_t spirvWords,
+                                        const char* module) -> std::string {
+        if (impl_->capabilities == nullptr || spirvData == nullptr ||
+            spirvWords == 0) {
+            return {};
+        }
+        const GLenum limitPname = defaultUniformComponentLimitPnameForStage(stage);
+        GLint limit = 0;
+        if (limitPname == 0 ||
+            !impl_->capabilities->queryInteger(limitPname, &limit) ||
+            limit <= 0) {
+            return {};
+        }
         ShaderTranslator uniformReflector;
-        std::unordered_map<GLenum, std::unordered_map<std::string, std::uint64_t>>
-            readUniformComponentsByStage;
+        const StageVariableComponents read =
+            uniformReflector.reflectDefaultUniformComponents(spirvData, spirvWords);
+        if (!read.valid) {
+            return {};
+        }
+        std::uint64_t total = 0;
+        for (const auto& uniform : read.variables) {
+            if (namedByImplementation(uniform.name) ||
+                uniform.name.compare(0, 3, "gl_") == 0) {
+                continue;
+            }
+            total = uniform.components > UINT64_MAX - total
+                ? UINT64_MAX
+                : total + uniform.components;
+        }
+        static const bool traceUniformSpace =
+            std::getenv("APPGL_TRACE_UNIFORM_SPACE") != nullptr;
+        if (traceUniformSpace) {
+            std::fprintf(stderr,
+                "[appgl-uniform-space] program=%u stage=%s components=%llu "
+                "limit=%d module=%s\n",
+                program, shaderStageNameForLinkLimit(stage),
+                static_cast<unsigned long long>(total), limit, module);
+        }
+        if (total <= static_cast<std::uint64_t>(limit)) {
+            return {};
+        }
+        return std::string("the ") + shaderStageNameForLinkLimit(stage) +
+            " shader's default-block uniforms take " +
+            std::to_string(total) + " components; the stage has " +
+            std::to_string(limit);
+    };
+    // A stage of one shader object is counted here, on that object's own
+    // module. A stage of several shader objects, or of one without a module
+    // of its own (a unit with no main, or one whose main calls a function
+    // another unit defines), gets its module from the same-stage link below
+    // and is counted on that module once it exists: a uniform read only in
+    // a function of another unit takes its space there, and a module that
+    // an earlier link left in one of the stage's shader objects is not
+    // counted.
+    std::unordered_set<GLenum> stagesCountedOnLinkedModule;
+    if (impl_->capabilities != nullptr) {
+        std::unordered_map<GLenum, std::size_t> sourceUnitsByStage;
         for (const GLShaderObject* unit : attachedShaderObjects) {
-            if (unit == nullptr || unit->isSpirvBinary || unit->spirv.empty()) {
-                continue;
-            }
-            const StageVariableComponents read =
-                uniformReflector.reflectDefaultUniformComponents(
-                    unit->spirv.data(), unit->spirv.size());
-            if (!read.valid) {
-                continue;
-            }
-            auto& byName = readUniformComponentsByStage[unit->stage];
-            for (const auto& uniform : read.variables) {
-                if (namedByImplementation(uniform.name) ||
-                    uniform.name.compare(0, 3, "gl_") == 0) {
-                    continue;
-                }
-                std::uint64_t& components = byName[uniform.name];
-                components = std::max(components, uniform.components);
+            if (unit != nullptr && !unit->isSpirvBinary) {
+                ++sourceUnitsByStage[unit->stage];
             }
         }
-        for (const auto& [stage, byName] : readUniformComponentsByStage) {
-            const GLenum limitPname = defaultUniformComponentLimitPnameForStage(stage);
-            GLint limit = 0;
-            if (limitPname == 0 ||
-                !impl_->capabilities->queryInteger(limitPname, &limit) ||
-                limit <= 0) {
+        for (const GLShaderObject* unit : attachedShaderObjects) {
+            if (unit == nullptr || unit->isSpirvBinary) {
                 continue;
             }
-            std::uint64_t total = 0;
-            for (const auto& entry : byName) {
-                total = entry.second > UINT64_MAX - total
-                    ? UINT64_MAX
-                    : total + entry.second;
+            if (unit->spirv.empty() || sourceUnitsByStage[unit->stage] > 1) {
+                stagesCountedOnLinkedModule.insert(unit->stage);
+                continue;
             }
-            if (total > static_cast<std::uint64_t>(limit)) {
-                programObject->linkLog =
-                    std::string("the ") + shaderStageNameForLinkLimit(stage) +
-                    " shader's default-block uniforms take " +
-                    std::to_string(total) + " components; the stage has " +
-                    std::to_string(limit);
+            std::string overLimit = defaultBlockOverLimitLog(
+                unit->stage, unit->spirv.data(), unit->spirv.size(), "own");
+            if (!overLimit.empty()) {
+                programObject->linkLog = std::move(overLimit);
                 programObject->linked = false;
                 Runtime::shared().recordShaderTranslation({
                     programTag, "link", "", "", "", programObject->linkLog, "", false
@@ -10476,6 +10509,39 @@ bool GLContext::linkProgramExecutable(GLuint program) {
         return false;
     }
 
+    // The default-block space (GL 4.6 section 7.6) of the stages that the
+    // count after the uniform locations left to their linked module: each is
+    // counted on the module the program runs, final here. The compute stage
+    // is counted where its own link produces its module.
+    {
+        const std::pair<GLenum, const GLShaderObject*> linkedStages[] = {
+            { GL_VERTEX_SHADER, vertexShader },
+            { GL_TESS_CONTROL_SHADER, tessControlShader },
+            { GL_TESS_EVALUATION_SHADER, tessEvalShader },
+            { GL_GEOMETRY_SHADER, geometryShader },
+            { GL_FRAGMENT_SHADER, fragmentShader },
+            { GL_TASK_SHADER_EXT, taskStageShader },
+            { GL_MESH_SHADER_EXT, meshStageShader },
+        };
+        for (const auto& [stage, shader] : linkedStages) {
+            if (shader == nullptr || shader->isSpirvBinary ||
+                stagesCountedOnLinkedModule.count(stage) == 0) {
+                continue;
+            }
+            std::string overLimit = defaultBlockOverLimitLog(
+                stage, shader->spirv.data(), shader->spirv.size(), "linked");
+            if (!overLimit.empty()) {
+                programObject->linkLog = std::move(overLimit);
+                programObject->linked = false;
+                Runtime::shared().recordShaderTranslation({
+                    programTag, "link", "", "", "", programObject->linkLog, "", false
+                });
+                restorePriorExecutableForFailedRelink();
+                return false;
+            }
+        }
+    }
+
     // GL 4.6 section 7.3 lists among the reasons a link fails "More active
     // uniform or active sampler variables are used in program than allowed",
     // and section 7.11 (GL 2.1 section 2.15.3) fails the link when "the count
@@ -12852,6 +12918,25 @@ bool GLContext::linkProgramExecutable(GLuint program) {
                 computeSpirvData = linkedComputeSpirv.data();
                 computeSpirvWords = linkedComputeSpirv.size();
                 computeSourceForTranslation = &linkedComputeSource;
+            }
+            // The compute stage's default-block space (GL 4.6 section 7.6)
+            // when the count after the uniform locations left it to its
+            // linked module: counted on the module the program runs.
+            if (stagesCountedOnLinkedModule.count(GL_COMPUTE_SHADER) != 0 &&
+                computeShader != nullptr && !computeShader->isSpirvBinary) {
+                std::string overLimit = defaultBlockOverLimitLog(
+                    GL_COMPUTE_SHADER, computeSpirvData, computeSpirvWords,
+                    "linked");
+                if (!overLimit.empty()) {
+                    bindings = savedBindings;
+                    programObject->linkLog = std::move(overLimit);
+                    programObject->linked = false;
+                    Runtime::shared().recordShaderTranslation({
+                        programTag, "link", "", "", "", programObject->linkLog, "", false
+                    });
+                    restorePriorExecutableForFailedRelink();
+                    return false;
+                }
             }
             // The compute stage's active samplers against
             // MAX_COMPUTE_TEXTURE_IMAGE_UNITS (GL 4.6 sections 7.11 and
