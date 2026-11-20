@@ -7037,6 +7037,40 @@ static void configurePipelineColorAttachmentBlend(
     colorDesc.writeMask = writeMask;
 }
 
+// The compareState word of a fixed-function texture slot
+// (AppGLImmediateStage, GL 4.6 compatibility section 8.23.1): the
+// comparison function; bit 16 for a fixed-point depth format; in bits 17
+// and 18 the component of the bound texture that holds the depth value,
+// the first its swizzle reads from red (the single-component copy a
+// lookup of a depth texture reads holds it in red); bit 19 when the bound
+// texture has a depth format, whose lookup compares through a depth view
+// of it. 0 while the slot does not compare.
+static std::uint32_t immediateTextureCompareState(GLenum compareFunc,
+                                                  bool fixedPoint,
+                                                  id<MTLTexture> texture) {
+    if (compareFunc == 0 || texture == nil) {
+        return 0u;
+    }
+    const MTLTextureSwizzleChannels swizzle = texture.swizzle;
+    std::uint32_t component = 0u;
+    if (swizzle.red == MTLTextureSwizzleRed) {
+        component = 0u;
+    } else if (swizzle.green == MTLTextureSwizzleRed) {
+        component = 1u;
+    } else if (swizzle.blue == MTLTextureSwizzleRed) {
+        component = 2u;
+    } else if (swizzle.alpha == MTLTextureSwizzleRed) {
+        component = 3u;
+    }
+    const MTLPixelFormat format = texture.pixelFormat;
+    const bool depthFormat = format == MTLPixelFormatDepth16Unorm ||
+        format == MTLPixelFormatDepth32Float ||
+        format == MTLPixelFormatDepth32Float_Stencil8;
+    return (static_cast<std::uint32_t>(compareFunc) & 0xFFFFu) |
+        (fixedPoint ? (1u << 16) : 0u) | (component << 17) |
+        (depthFormat ? (1u << 19) : 0u);
+}
+
 // The pixel-rectangle functions appended to the fixed-function library
 // (MetalFrameGraph::Impl::pixelRectangleLibrary).
 static NSString* pixelRectangleShaderSource() {
@@ -25152,10 +25186,17 @@ struct AppGLImmediateStage {
     uint wrapR;
     // Nonzero when a cube map lookup keeps to the selected face.
     uint cubeFaceClamp;
-    // Unused words that keep the structure a whole number of 16-byte
-    // blocks.
-    uint stagePad1;
-    uint stagePad2;
+    // The depth texture comparison of the slot's lookups (GL 4.6
+    // compatibility section 8.23.1), in what were two padding words: same
+    // size and offsets. compareState is 0 while the lookups do not compare;
+    // otherwise its low 16 bits hold TEXTURE_COMPARE_FUNC, bit 16 is set
+    // for a fixed-point depth format (the reference and the texel are then
+    // clamped to [0, 1]) and bits 17 and 18 name the component of the bound
+    // texture that holds the depth value. compareBorderDepth is the depth
+    // of a border texel: the first component of TEXTURE_BORDER_COLOR
+    // (section 8.14.2).
+    uint compareState;
+    float compareBorderDepth;
 };
 
 struct AppGLImmediateTextureState {
@@ -25733,11 +25774,250 @@ static float4 appgl_immediate_apply_border_3d(float4 sample,
     return mix(sample, stage.borderColor, borderFactor);
 }
 
+// GL 4.6 compatibility section 8.23.1: the depth texture comparison of a
+// fixed-function lookup of a texture whose base internal format is
+// DEPTH_COMPONENT while TEXTURE_COMPARE_MODE is COMPARE_R_TO_TEXTURE. The
+// reference Dref is the interpolated r divided by q, or q for a cube map.
+// The result r of table 8.31 is returned in every component; the slot's
+// base class (its DEPTH_TEXTURE_MODE) then assigns it as it assigns a
+// depth value. Where the bound texture holds the depth values in a colour
+// component (the single-component copy a lookup of a depth texture
+// reads), r is computed here: under NEAREST filtering
+// (NEAREST_MIPMAP_NEAREST when minified) it compares the texel the lookup
+// selects; otherwise it compares each of the four texels of the base
+// level that LINEAR filtering weighs at the lookup's coordinate and
+// weighs the results as that filtering weighs the texels, a value in
+// [0, 1] proportional to the comparisons that pass. Where the bound
+// texture has a depth format (compareState bit 19), the lookup compares
+// through a depth view of it with the sampler's comparison function, which
+// the texture's or the sampler object's TEXTURE_COMPARE_FUNC sets.
+static bool appgl_immediate_compares(AppGLImmediateStage stage) {
+    return (stage.compareState & 0xFFFFu) != 0u;
+}
+
+static bool appgl_immediate_compares_in_sampler(AppGLImmediateStage stage) {
+    return (stage.compareState & 0x80000u) != 0u;
+}
+
+// The reference as the sampler's comparison takes it: clamped to [0, 1]
+// for a fixed-point depth format.
+static float appgl_immediate_compare_reference(float reference,
+                                               AppGLImmediateStage stage) {
+    return (stage.compareState & 0x10000u) != 0u ? saturate(reference)
+                                                 : reference;
+}
+
+static bool appgl_immediate_compares_nearest(AppGLImmediateStage stage) {
+    constexpr uint kFilterNearest = 0x2600u;
+    constexpr uint kNearestMipmapNearest = 0x2700u;
+    return stage.magFilter == kFilterNearest &&
+        (stage.minFilter == kFilterNearest ||
+         stage.minFilter == kNearestMipmapNearest);
+}
+
+// Table 8.31; for a fixed-point depth format Dt and Dref are clamped to
+// [0, 1] first.
+static float appgl_immediate_compare_depth(float reference,
+                                           float depth,
+                                           AppGLImmediateStage stage) {
+    constexpr uint kLess = 0x0201u;
+    constexpr uint kEqual = 0x0202u;
+    constexpr uint kLEqual = 0x0203u;
+    constexpr uint kGreater = 0x0204u;
+    constexpr uint kNotEqual = 0x0205u;
+    constexpr uint kGEqual = 0x0206u;
+    constexpr uint kAlways = 0x0207u;
+    if ((stage.compareState & 0x10000u) != 0u) {
+        reference = saturate(reference);
+        depth = saturate(depth);
+    }
+    bool passes = false;
+    switch (stage.compareState & 0xFFFFu) {
+        case kLEqual: passes = reference <= depth; break;
+        case kGEqual: passes = reference >= depth; break;
+        case kLess: passes = reference < depth; break;
+        case kGreater: passes = reference > depth; break;
+        case kEqual: passes = reference == depth; break;
+        case kNotEqual: passes = reference != depth; break;
+        case kAlways: passes = true; break;
+        default: passes = false; break;
+    }
+    return passes ? 1.0f : 0.0f;
+}
+
+// The depth value of a texel of the bound texture: the component that
+// compareState names.
+static float appgl_immediate_texel_depth(float4 texel,
+                                         AppGLImmediateStage stage) {
+    return texel[(stage.compareState >> 17u) & 3u];
+}
+
+// The comparisons of the four texels LINEAR filtering weighs, weighed as
+// it weighs them: `depths` holds the texels in gather order, (i0, j1),
+// (i1, j1), (i1, j0) and (i0, j0), and `f` is the coordinate's place
+// between their centres.
+static float appgl_immediate_compare_weighed(float reference,
+                                             float4 depths,
+                                             float2 f,
+                                             AppGLImmediateStage stage) {
+    const float c00 = appgl_immediate_compare_depth(reference, depths.w, stage);
+    const float c10 = appgl_immediate_compare_depth(reference, depths.z, stage);
+    const float c01 = appgl_immediate_compare_depth(reference, depths.x, stage);
+    const float c11 = appgl_immediate_compare_depth(reference, depths.y, stage);
+    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
+}
+
+// The base level's texel whose centre is at `coord`, with the sampler's
+// wrap modes.
+static float appgl_immediate_base_texel_depth(texture2d<float> tex,
+                                              sampler samp,
+                                              float2 coord,
+                                              AppGLImmediateStage stage) {
+    return appgl_immediate_texel_depth(tex.sample(samp, coord, level(0.0f)),
+                                       stage);
+}
+
+// A wrap mode under which a texel outside the texture is a border texel
+// among the four of a LINEAR lookup (section 8.14.2).
+static bool appgl_immediate_wrap_takes_border(uint wrap) {
+    constexpr uint kWrapClamp = 0x2900u;
+    constexpr uint kWrapClampToBorder = 0x812Du;
+    return wrap == kWrapClamp || wrap == kWrapClampToBorder;
+}
+
+// The coordinate as CLAMP and CLAMP_TO_BORDER clamp it before LINEAR
+// filtering selects its texels (section 8.14.2): to [0, 1], and to
+// [-1/(2N), 1 + 1/(2N)] for a size of N texels.
+static float appgl_immediate_border_clamped(float coord,
+                                            uint wrap,
+                                            float size) {
+    constexpr uint kWrapClamp = 0x2900u;
+    constexpr uint kWrapClampToBorder = 0x812Du;
+    if (wrap == kWrapClamp) {
+        return saturate(coord);
+    }
+    if (wrap == kWrapClampToBorder) {
+        const float halfTexel = 0.5f / size;
+        return clamp(coord, -halfTexel, 1.0f + halfTexel);
+    }
+    return coord;
+}
+
+// A rectangle texture's texel (x, y), its address clamped to the texture.
+static float appgl_immediate_rectangle_texel_depth(texture2d<float> tex,
+                                                   int x,
+                                                   int y,
+                                                   AppGLImmediateStage stage) {
+    const int w = int(tex.get_width());
+    const int h = int(tex.get_height());
+    const uint2 address = uint2(uint(clamp(x, 0, max(w - 1, 0))),
+                                uint(clamp(y, 0, max(h - 1, 0))));
+    return appgl_immediate_texel_depth(tex.read(address), stage);
+}
+
+// The comparison of a two-dimensional, one-dimensional or rectangle
+// lookup, at the coordinates appgl_immediate_sample_2d_texture takes. A
+// texel outside the texture has the border depth under CLAMP_TO_BORDER,
+// and under CLAMP as well among the four texels of a LINEAR lookup.
+static float4 appgl_immediate_compare_2d_texture(
+    float4 texcoord,
+    texture2d<float> tex,
+    sampler samp,
+    AppGLImmediateStage stage) {
+    constexpr uint kTargetTexture1D = 0x0DE0u;
+    constexpr uint kTargetTextureRectangle = 0x84F5u;
+    constexpr uint kWrapClampToBorder = 0x812Du;
+    const bool rectangle = stage.target == kTargetTextureRectangle;
+    const bool useT = stage.target != kTargetTexture1D;
+    const float reference = appgl_immediate_projected_str(texcoord).z;
+    const float2 st = appgl_immediate_projected_st(texcoord);
+    const uint width = tex.get_width();
+    const uint height = tex.get_height();
+    const float2 extent =
+        float2(float(max(width, 1u)), float(max(height, 1u)));
+    // The coordinate in [0, 1] units: a rectangle texture's is divided by
+    // its size, as the border rules see it.
+    float2 coord = rectangle ? st / extent : (useT ? st : float2(st.x, 0.5f));
+    if (!rectangle && useT && stage.sampleYFlip != 0u) {
+        coord.y = 1.0f - coord.y;
+    }
+    if (appgl_immediate_compares_in_sampler(stage) && !rectangle) {
+        const depth2d<float> depthTexture =
+            reinterpret_cast<thread const depth2d<float> &>(tex);
+        return float4(depthTexture.sample_compare(
+            samp, coord, appgl_immediate_compare_reference(reference, stage),
+            bias(stage.lodBias)));
+    }
+    if (appgl_immediate_compares_nearest(stage)) {
+        float depth;
+        if ((stage.wrapS == kWrapClampToBorder &&
+             appgl_immediate_coord_oob(coord.x)) ||
+            (useT && stage.wrapT == kWrapClampToBorder &&
+             appgl_immediate_coord_oob(coord.y))) {
+            depth = stage.compareBorderDepth;
+        } else if (rectangle) {
+            depth = appgl_immediate_rectangle_texel_depth(
+                tex, int(floor(st.x)), int(floor(st.y)), stage);
+        } else {
+            depth = appgl_immediate_texel_depth(
+                tex.sample(samp, coord, bias(stage.lodBias)), stage);
+        }
+        return float4(appgl_immediate_compare_depth(reference, depth, stage));
+    }
+    float2 clamped = coord;
+    clamped.x = appgl_immediate_border_clamped(coord.x, stage.wrapS, extent.x);
+    if (useT) {
+        clamped.y =
+            appgl_immediate_border_clamped(coord.y, stage.wrapT, extent.y);
+    }
+    const float2 p = clamped * extent - 0.5f;
+    const float2 cell = floor(p);
+    const float2 f = useT ? p - cell : float2(p.x - cell.x, 0.0f);
+    const int i0 = int(cell.x);
+    const int j0 = int(cell.y);
+    const int w = int(width);
+    const int h = int(height);
+    const bool borderS = appgl_immediate_wrap_takes_border(stage.wrapS);
+    const bool borderT = useT && appgl_immediate_wrap_takes_border(stage.wrapT);
+    const bool outI0 = borderS && (i0 < 0 || i0 >= w);
+    const bool outI1 = borderS && (i0 + 1 < 0 || i0 + 1 >= w);
+    const bool outJ0 = borderT && (j0 < 0 || j0 >= h);
+    const bool outJ1 = borderT && (j0 + 1 < 0 || j0 + 1 >= h);
+    float4 depths;
+    if (rectangle) {
+        depths = float4(
+            appgl_immediate_rectangle_texel_depth(tex, i0, j0 + 1, stage),
+            appgl_immediate_rectangle_texel_depth(tex, i0 + 1, j0 + 1, stage),
+            appgl_immediate_rectangle_texel_depth(tex, i0 + 1, j0, stage),
+            appgl_immediate_rectangle_texel_depth(tex, i0, j0, stage));
+    } else {
+        // The four texels' centres; a one-dimensional texture's one row.
+        const float u0 = (cell.x + 0.5f) / extent.x;
+        const float u1 = (cell.x + 1.5f) / extent.x;
+        const float v0 = useT ? (cell.y + 0.5f) / extent.y : coord.y;
+        const float v1 = useT ? (cell.y + 1.5f) / extent.y : coord.y;
+        depths = float4(
+            appgl_immediate_base_texel_depth(tex, samp, float2(u0, v1), stage),
+            appgl_immediate_base_texel_depth(tex, samp, float2(u1, v1), stage),
+            appgl_immediate_base_texel_depth(tex, samp, float2(u1, v0), stage),
+            appgl_immediate_base_texel_depth(tex, samp, float2(u0, v0), stage));
+    }
+    const float border = stage.compareBorderDepth;
+    depths.x = (outI0 || outJ1) ? border : depths.x;
+    depths.y = (outI1 || outJ1) ? border : depths.y;
+    depths.z = (outI1 || outJ0) ? border : depths.z;
+    depths.w = (outI0 || outJ0) ? border : depths.w;
+    return float4(appgl_immediate_compare_weighed(reference, depths, f, stage));
+}
+
 static float4 appgl_immediate_sample_2d_texture(
     float4 texcoord,
     texture2d<float> tex,
     sampler samp,
     AppGLImmediateStage stage) {
+    if (appgl_immediate_compares(stage)) {
+        return appgl_immediate_compare_2d_texture(texcoord, tex, samp, stage);
+    }
     constexpr uint kTargetTexture1D = 0x0DE0u;
     constexpr uint kTargetTextureRectangle = 0x84F5u;
     const uint target = stage.target;
@@ -25879,6 +26159,76 @@ static float4 appgl_immediate_sample_cube(texturecube<float> tex,
     const float scale = exp2(stage.lodBias);
     return tex.sample(samp, clamped,
                       gradientcube(dPdx * scale, dPdy * scale));
+}
+
+// The comparison of a cube map lookup, whose reference is q. A cube map of
+// a depth format compares through a depth view of it, the direction kept
+// on its face as appgl_immediate_sample_cube keeps it. Otherwise (a colour
+// copy is bound) the value appgl_immediate_sample_cube returns is compared.
+static float4 appgl_immediate_compare_cube(texturecube<float> tex,
+                                           sampler samp,
+                                           float4 texcoord,
+                                           AppGLImmediateStage stage) {
+    const float3 c = appgl_immediate_projected_str(texcoord);
+    if (!appgl_immediate_compares_in_sampler(stage)) {
+        const float depth = appgl_immediate_texel_depth(
+            appgl_immediate_sample_cube(tex, samp, c, stage), stage);
+        return float4(appgl_immediate_compare_depth(texcoord.w, depth, stage));
+    }
+    const depthcube<float> depthTexture =
+        reinterpret_cast<thread const depthcube<float> &>(tex);
+    const float reference = appgl_immediate_compare_reference(texcoord.w, stage);
+    if (stage.cubeFaceClamp == 0u) {
+        return float4(depthTexture.sample_compare(
+            samp, c, reference, bias(stage.lodBias)));
+    }
+    constexpr uint kNearestMipmapNearest = 0x2700u;
+    constexpr uint kLinearMipmapNearest = 0x2701u;
+    constexpr uint kNearestMipmapLinear = 0x2702u;
+    constexpr uint kLinearMipmapLinear = 0x2703u;
+    const float3 dPdx = dfdx(c);
+    const float3 dPdy = dfdy(c);
+    const uint levels = max(tex.get_num_mip_levels(), 1u);
+    const bool mipNearest = stage.minFilter == kNearestMipmapNearest ||
+        stage.minFilter == kLinearMipmapNearest;
+    const bool mipLinear = stage.minFilter == kNearestMipmapLinear ||
+        stage.minFilter == kLinearMipmapLinear;
+    uint lookupLevel = 0u;
+    if ((mipNearest || mipLinear) && levels > 1u) {
+        const float lod = clamp(
+            appgl_immediate_cube_raw_lod(
+                c, dPdx, dPdy, float(tex.get_width())) + stage.lodBias,
+            0.0f, float(levels - 1u));
+        lookupLevel = uint(mipLinear ? ceil(lod) : rint(lod));
+    }
+    const float width = float(max(tex.get_width(lookupLevel), 1u));
+    const float3 a = abs(c);
+    const float major = max(a.x, max(a.y, a.z));
+    const float edge = major * max(0.0f, 1.0f - 1.0f / width);
+    float3 clamped = clamp(c, float3(-edge), float3(edge));
+    if (a.x >= a.y && a.x >= a.z) {
+        clamped.x = c.x;
+    } else if (a.y >= a.z) {
+        clamped.y = c.y;
+    } else {
+        clamped.z = c.z;
+    }
+    const float scale = exp2(stage.lodBias);
+    return float4(depthTexture.sample_compare(
+        samp, clamped, reference, gradientcube(dPdx * scale, dPdy * scale)));
+}
+
+// A cube map slot's lookup with its unit's coordinate set: the texture
+// value, or the comparison's result while the slot compares.
+static float4 appgl_immediate_sample_cube_unit(texturecube<float> tex,
+                                               sampler samp,
+                                               float4 texcoord,
+                                               AppGLImmediateStage stage) {
+    if (appgl_immediate_compares(stage)) {
+        return appgl_immediate_compare_cube(tex, samp, texcoord, stage);
+    }
+    return appgl_immediate_sample_cube(
+        tex, samp, appgl_immediate_projected_str(texcoord), stage);
 }
 
 vertex AppGLImmediateOut appgl_immediate_vs(
@@ -26088,10 +26438,9 @@ fragment float4 appgl_immediate_textured_cube_fs(
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
     APPGL_IMMEDIATE_LOGIC_OP_PARAMS
 ) {
-    const float3 coord = appgl_immediate_projected_str(
-        appgl_immediate_stage_texcoord(in, textureState.stage[0]));
-    const float4 sample = appgl_immediate_sample_cube(
-        tex, samp, coord, textureState.stage[0]);
+    const float4 sample = appgl_immediate_sample_cube_unit(
+        tex, samp, appgl_immediate_stage_texcoord(in, textureState.stage[0]),
+        textureState.stage[0]);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
@@ -26106,10 +26455,9 @@ fragment AppGLImmediateMRT2Out appgl_immediate_textured_cube_mrt2_fs(
     constant AppGLImmediateTextureState& textureState [[buffer(0)]]
     APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS
 ) {
-    const float3 coord = appgl_immediate_projected_str(
-        appgl_immediate_stage_texcoord(in, textureState.stage[0]));
-    const float4 sample = appgl_immediate_sample_cube(
-        tex, samp, coord, textureState.stage[0]);
+    const float4 sample = appgl_immediate_sample_cube_unit(
+        tex, samp, appgl_immediate_stage_texcoord(in, textureState.stage[0]),
+        textureState.stage[0]);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
@@ -26320,10 +26668,9 @@ fragment AppGLImmediateMaskedOut appgl_immediate_textured_cube_masked_fs(
     constant uint& sampleMask [[buffer(1)]]
     APPGL_IMMEDIATE_LOGIC_OP_PARAMS
 ) {
-    const float3 coord = appgl_immediate_projected_str(
-        appgl_immediate_stage_texcoord(in, textureState.stage[0]));
-    const float4 sample = appgl_immediate_sample_cube(
-        tex, samp, coord, textureState.stage[0]);
+    const float4 sample = appgl_immediate_sample_cube_unit(
+        tex, samp, appgl_immediate_stage_texcoord(in, textureState.stage[0]),
+        textureState.stage[0]);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
@@ -26339,10 +26686,9 @@ fragment AppGLImmediateMaskedMRT2Out appgl_immediate_textured_cube_mrt2_masked_f
     constant uint& sampleMask [[buffer(1)]]
     APPGL_IMMEDIATE_LOGIC_OP_MRT2_PARAMS
 ) {
-    const float3 coord = appgl_immediate_projected_str(
-        appgl_immediate_stage_texcoord(in, textureState.stage[0]));
-    const float4 sample = appgl_immediate_sample_cube(
-        tex, samp, coord, textureState.stage[0]);
+    const float4 sample = appgl_immediate_sample_cube_unit(
+        tex, samp, appgl_immediate_stage_texcoord(in, textureState.stage[0]),
+        textureState.stage[0]);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
@@ -26472,10 +26818,9 @@ static float4 appgl_immediate_textured_cube_color(
     texturecube<float> tex,
     sampler samp,
     constant AppGLImmediateTextureState& textureState) {
-    const float3 coord = appgl_immediate_projected_str(
-        appgl_immediate_stage_texcoord(in, textureState.stage[0]));
-    const float4 sample = appgl_immediate_sample_cube(
-        tex, samp, coord, textureState.stage[0]);
+    const float4 sample = appgl_immediate_sample_cube_unit(
+        tex, samp, appgl_immediate_stage_texcoord(in, textureState.stage[0]),
+        textureState.stage[0]);
     const float4 color = appgl_immediate_apply_stages(
         in.color, sample, float4(0.0f),
         textureState.stage[0], textureState.stage[1]);
@@ -30805,7 +31150,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             std::uint32_t operandAlpha[3];
             std::uint32_t wrapR;
             std::uint32_t cubeFaceClamp;
-            std::uint32_t stagePad[2];
+            std::uint32_t compareState;
+            float compareBorderDepth;
         };
         // The polygon stipple words stay zero: the stipple applies to
         // polygons, not to the fragments of a pixel rectangle (section
@@ -30904,6 +31250,25 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
                       state.textureSourceRGB1, state.textureSourceAlpha1,
                       state.textureOperandRGB1, state.textureOperandAlpha1,
                       state.textureLodBias1);
+            // The depth texture comparison of each slot (GL 4.6
+            // compatibility section 8.23.1), with the raster position's
+            // coordinates as the reference.
+            if (textured) {
+                textureState.stage[0].compareState =
+                    immediateTextureCompareState(state.textureCompareFunc,
+                                                 state.textureCompareClamp,
+                                                 userTexture);
+                textureState.stage[0].compareBorderDepth =
+                    state.textureCompareBorderDepth;
+            }
+            if (textured1) {
+                textureState.stage[1].compareState =
+                    immediateTextureCompareState(state.textureCompareFunc1,
+                                                 state.textureCompareClamp1,
+                                                 userTexture1);
+                textureState.stage[1].compareBorderDepth =
+                    state.textureCompareBorderDepth1;
+            }
             textureState.alphaTestEnabled =
                 (appglCompatFeatureEnabled(AppGLCompatFeature::AlphaTest) &&
                  state.alphaTestEnabled && state.alphaTestFunc != GL_ALWAYS)
@@ -31690,7 +32055,8 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             std::uint32_t operandAlpha[3];
             std::uint32_t wrapR;
             std::uint32_t cubeFaceClamp;
-            std::uint32_t stagePad[2];
+            std::uint32_t compareState;
+            float compareBorderDepth;
         };
         struct ImmediateTextureState {
             ImmediateStageState stage[2];
@@ -31846,6 +32212,18 @@ fragment AppGLDSRegionStencilOut appgl_ds_region_stencil_fs(
             static_cast<std::uint32_t>(info.textureWrapR1);
         textureState.stage[0].cubeFaceClamp =
             info.textureCubeFaceClamp ? 1u : 0u;
+        // The depth texture comparison of each slot (GL 4.6 compatibility
+        // section 8.23.1).
+        textureState.stage[0].compareState = immediateTextureCompareState(
+            info.textureCompareFunc, info.textureCompareClamp, immediateTexture);
+        textureState.stage[0].compareBorderDepth = info.textureCompareBorderDepth;
+        if (immediateTexture1Usable) {
+            textureState.stage[1].compareState = immediateTextureCompareState(
+                info.textureCompareFunc1, info.textureCompareClamp1,
+                immediateTexture1);
+            textureState.stage[1].compareBorderDepth =
+                info.textureCompareBorderDepth1;
+        }
         textureState.alphaTestEnabled = compatAlphaTestState ? 1u : 0u;
         textureState.alphaTestFunc =
             static_cast<std::uint32_t>(info.alphaTestFunc);

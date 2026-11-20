@@ -262,6 +262,20 @@ bool appglImmediateTextureFormatIsDepth(GLenum internalFormat) {
     }
 }
 
+// The comparison function of a fixed-function lookup (GL 4.6
+// compatibility section 8.23.1): TEXTURE_COMPARE_FUNC while the texture's
+// base internal format is DEPTH_COMPONENT and TEXTURE_COMPARE_MODE is
+// COMPARE_R_TO_TEXTURE, else 0. `params` is the lookup's state: the bound
+// sampler object's where one is bound (section 8.2).
+GLenum appglImmediateTextureCompareFunc(GLenum internalFormat,
+                                        const GLTextureParameters& params) {
+    if (!appglImmediateTextureFormatIsDepth(internalFormat) ||
+        params.compareMode != GL_COMPARE_REF_TO_TEXTURE) {
+        return 0;
+    }
+    return static_cast<GLenum>(params.compareFunc);
+}
+
 std::uint32_t appglImmediateDepthTextureBaseClass(GLint depthTextureMode) {
     switch (depthTextureMode) {
         case GL_ALPHA:
@@ -2952,6 +2966,10 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
             impl_->fixedFunctionLodBias(unitTexture.unit, unitTexture.params);
         const bool isDepth =
             appglImmediateTextureFormatIsDepth(unitTexture.internalFormat);
+        const GLenum compareFunc = appglImmediateTextureCompareFunc(
+            unitTexture.internalFormat, unitTexture.params);
+        const bool compareClamp =
+            unitTexture.internalFormat != GL_DEPTH_COMPONENT32F;
         if (!second) {
             state.metalTexture = unitTexture.metalTexture;
             state.metalSamplerState = unitTexture.samplerState;
@@ -2968,6 +2986,9 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
                 state.textureEnvMode = env.mode;
                 state.textureBaseClass = baseClass;
                 state.textureSampleIsDepth = isDepth;
+                state.textureCompareFunc = compareFunc;
+                state.textureCompareClamp = compareClamp;
+                state.textureCompareBorderDepth = unitTexture.params.borderColor[0];
                 state.textureEnvColor = envColor;
                 state.textureCombineRGB = env.combineRGB;
                 state.textureCombineAlpha = env.combineAlpha;
@@ -2995,6 +3016,9 @@ bool GLContext::drawPixelRectangleOnGpu(std::uint32_t kind,
             state.textureEnvMode1 = env.mode;
             state.textureBaseClass1 = baseClass;
             state.textureSampleIsDepth1 = isDepth;
+            state.textureCompareFunc1 = compareFunc;
+            state.textureCompareClamp1 = compareClamp;
+            state.textureCompareBorderDepth1 = unitTexture.params.borderColor[0];
             state.textureEnvColor1 = envColor;
             state.textureCombineRGB1 = env.combineRGB;
             state.textureCombineAlpha1 = env.combineAlpha;
@@ -10872,6 +10896,14 @@ void GLContext::endImmediate() {
             info.textureBaseClass = textureBaseClass;
             info.textureSampleIsDepth =
                 appglImmediateTextureFormatIsDepth(fixedFunctionTextureInternalFormat);
+            if (fixedFunctionTextureParamsValid) {
+                info.textureCompareFunc = appglImmediateTextureCompareFunc(
+                    fixedFunctionTextureInternalFormat, fixedFunctionTextureParams);
+                info.textureCompareClamp =
+                    fixedFunctionTextureInternalFormat != GL_DEPTH_COMPONENT32F;
+                info.textureCompareBorderDepth =
+                    fixedFunctionTextureParams.borderColor[0];
+            }
             info.textureEnvColor = {
                 env.color[0],
                 env.color[1],
@@ -10895,6 +10927,12 @@ void GLContext::endImmediate() {
             info.textureSampleIsDepth1 =
                 appglImmediateTextureFormatIsDepth(
                     fixedFunctionTextureInternalFormat1);
+            info.textureCompareFunc1 = appglImmediateTextureCompareFunc(
+                fixedFunctionTextureInternalFormat1, fixedFunctionTextureParams1);
+            info.textureCompareClamp1 =
+                fixedFunctionTextureInternalFormat1 != GL_DEPTH_COMPONENT32F;
+            info.textureCompareBorderDepth1 =
+                fixedFunctionTextureParams1.borderColor[0];
             if (info.textureBaseClass1 != 0u) {
                 const auto& env1 = impl_->texEnvUnits[info.textureUnit1];
                 info.textureEnvMode1 = env1.mode;
@@ -14281,6 +14319,15 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 info.textureBaseClass = textureBaseClass;
                 info.textureSampleIsDepth =
                     appglImmediateTextureFormatIsDepth(fixedFunctionTextureInternalFormat);
+                if (fixedFunctionTextureParamsValid) {
+                    info.textureCompareFunc = appglImmediateTextureCompareFunc(
+                        fixedFunctionTextureInternalFormat,
+                        fixedFunctionTextureParams);
+                    info.textureCompareClamp =
+                        fixedFunctionTextureInternalFormat != GL_DEPTH_COMPONENT32F;
+                    info.textureCompareBorderDepth =
+                        fixedFunctionTextureParams.borderColor[0];
+                }
                 info.textureEnvColor = {
                     env.color[0],
                     env.color[1],
@@ -14304,6 +14351,13 @@ bool GLContext::encodeLegacyClientArrayDraw(GLenum mode,
                 info.textureSampleIsDepth1 =
                     appglImmediateTextureFormatIsDepth(
                         fixedFunctionTextureInternalFormat1);
+                info.textureCompareFunc1 = appglImmediateTextureCompareFunc(
+                    fixedFunctionTextureInternalFormat1,
+                    fixedFunctionTextureParams1);
+                info.textureCompareClamp1 =
+                    fixedFunctionTextureInternalFormat1 != GL_DEPTH_COMPONENT32F;
+                info.textureCompareBorderDepth1 =
+                    fixedFunctionTextureParams1.borderColor[0];
                 if (info.textureBaseClass1 != 0u) {
                     const auto& env1 = impl_->texEnvUnits[info.textureUnit1];
                     info.textureEnvMode1 = env1.mode;

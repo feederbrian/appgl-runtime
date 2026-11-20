@@ -1057,6 +1057,19 @@ struct ImmediateDrawInfo {
     std::uint32_t textureBaseClass = 0;
     bool textureSampleIsDepth = false;
     bool textureSampleIsDepth1 = false;
+    // The depth texture comparison of each slot's lookups (GL 4.6
+    // compatibility section 8.23.1): TEXTURE_COMPARE_FUNC while the slot's
+    // texture has the base internal format DEPTH_COMPONENT and
+    // TEXTURE_COMPARE_MODE is COMPARE_R_TO_TEXTURE, else 0; whether its
+    // depth format is fixed-point (the reference and the texel are then
+    // clamped to [0, 1]); and the depth of a border texel, the first
+    // component of TEXTURE_BORDER_COLOR (section 8.14.2).
+    GLenum textureCompareFunc = 0;
+    GLenum textureCompareFunc1 = 0;
+    bool textureCompareClamp = false;
+    bool textureCompareClamp1 = false;
+    GLfloat textureCompareBorderDepth = 0.0f;
+    GLfloat textureCompareBorderDepth1 = 0.0f;
     bool textureSampleYFlip = false;
     bool textureSampleYFlip1 = false;
     std::uint32_t textureBaseClass1 = 0;
