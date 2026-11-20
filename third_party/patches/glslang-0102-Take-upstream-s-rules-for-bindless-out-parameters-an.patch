@@ -1,0 +1,93 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 20 Nov 2026 12:45:52 -0800
+Subject: [PATCH 102/102] Take upstream's rules for bindless out parameters and
+ assignment
+
+GL_ARB_bindless_texture makes samplers and images l-values: they may
+be assigned into and used as out and inout function parameters
+(sections 4.1.7 and 4.1.X as the extension edits GLSL). Upstream
+grants both to every sampler and image type once the unit has
+requested the extension. Under the relaxed rules that compile desktop
+OpenGL GLSL the fork kept conditions of its own in their place:
+combined samplers and images only, and for a parameter any opaque
+type once a bindless construct had been parsed in the unit.
+
+Take upstream's conditions on that client as well, and keep one term
+of the fork's for parameters: the behavior in force. After
+"#extension GL_ARB_bindless_texture : disable" a source behaves as if
+the extension were not part of the language (GLSL 4.60 section 3.3),
+so a sampler or image declared there as an out or inout parameter is
+refused again. Nothing can be assigned there either: a sampler
+variable outside a uniform or a parameter, and an assignment into a
+sampler, are refused by checks that ask for the behavior in force.
+
+Under those rules a shader sees these changes. An atomic counter is
+never an out or inout parameter, and a sampler or image parameter
+declared after the extension was disabled is refused, where a bindless
+construct earlier in the unit let both through. "#extension all :
+warn" alone no longer makes a sampler an out parameter, as it already
+did not make one assignable. The separate texture and sampler types
+that the relaxed rules declare may be assigned and passed out while
+the extension is enabled, as upstream allows. Every other client keeps
+upstream's rules.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ glslang/MachineIndependent/Intermediate.cpp |  9 ++-------
+ glslang/MachineIndependent/ParseHelper.cpp  | 15 +++++++--------
+ 2 files changed, 9 insertions(+), 15 deletions(-)
+
+diff --git a/glslang/MachineIndependent/Intermediate.cpp b/glslang/MachineIndependent/Intermediate.cpp
+index 620aa4f..bb1637e 100644
+--- a/glslang/MachineIndependent/Intermediate.cpp
++++ b/glslang/MachineIndependent/Intermediate.cpp
+@@ -614,15 +614,10 @@ bool TIntermediate::isConversionAllowed(TOperator op, TIntermTyped* node) const
+             node->getAsOperator() != nullptr && node->getAsOperator()->getOp() == EOpConstructTextureSampler)
+             break;
+ 
+-        // [appgl-local] GL_ARB_bindless_texture section 4.1.7 as it edits GLSL: "Samplers can be used as l-values,
+-        // so can be assigned into" (and images likewise, section 4.1.X): the value assigned is a handle.
+         // ARB_bindless_texture makes samplers and images l-values, so they can be
+         // initialized and assigned, which is what carries them in and out of functions.
+-        if ((spvVersion.vulkan > 0 && spvVersion.vulkanRelaxed && profile != EEsProfile)
+-                ? (node->getBasicType() == EbtSampler && op == EOpAssign && appglBindlessUnit() &&
+-                   (node->getType().getSampler().isCombined() || node->getType().getSampler().isImage()))
+-                : (op == EOpAssign && node->getBasicType() == EbtSampler &&
+-                   IsRequestedExtension(E_GL_ARB_bindless_texture)))
++        if (op == EOpAssign && node->getBasicType() == EbtSampler &&
++            IsRequestedExtension(E_GL_ARB_bindless_texture))
+             break;
+ 
+         // otherwise, opaque types can't even be operated on, let alone converted
+diff --git a/glslang/MachineIndependent/ParseHelper.cpp b/glslang/MachineIndependent/ParseHelper.cpp
+index c53b48d..31ec14e 100644
+--- a/glslang/MachineIndependent/ParseHelper.cpp
++++ b/glslang/MachineIndependent/ParseHelper.cpp
+@@ -6419,16 +6419,15 @@ void TParseContext::precisionQualifierCheck(const TSourceLoc& loc, TBasicType ba
+ 
+ void TParseContext::parameterTypeCheck(const TSourceLoc& loc, TStorageQualifier qualifier, const TType& type)
+ {
+-    // [appgl-local] GL_ARB_bindless_texture section 4.1.7 as it edits GLSL: samplers (and images, section 4.1.X)
+-    // "can be used as l-values, so can be assigned into and used as "out" and "inout" function parameters", in every
+-    // unit that enables the extension, wherever the parameter comes in the source.
+     // getBindlessMode() is only set once a bindless construct has been parsed, so it is
+     // still false for a function declared above the first one. Ask the extension instead.
+-    const bool bindlessHandle = appglBindlessClient()
+-        ? (intermediate.getBindlessMode() ||
+-           (appglBindlessOn() && type.getBasicType() == EbtSampler &&
+-            (type.getSampler().isCombined() || type.getSampler().isImage())))
+-        : (type.getBasicType() == EbtSampler && intermediate.IsRequestedExtension(E_GL_ARB_bindless_texture));
++    // [appgl-local] Under the relaxed rules that compile desktop OpenGL GLSL, ask for the behavior in force as well:
++    // after "#extension GL_ARB_bindless_texture : disable" the source behaves "as if the extension extension_name is
++    // not part of the language definition" (GLSL 4.60 section 3.3), so a sampler or image is no out or inout
++    // parameter there again.
++    const bool bindlessHandle =
++        type.getBasicType() == EbtSampler && intermediate.IsRequestedExtension(E_GL_ARB_bindless_texture) &&
++        (! appglBindlessClient() || appglBindlessOn());
+     if ((qualifier == EvqOut || qualifier == EvqInOut) && type.isOpaque() && !bindlessHandle)
+         error(loc, "samplers and atomic_uints cannot be output parameters", type.getBasicTypeString().c_str(), "");
+     // [appgl-local] An out or inout argument is an l-value copied back to the caller when the function returns
+-- 
+2.50.1 (Apple Git-155)
+

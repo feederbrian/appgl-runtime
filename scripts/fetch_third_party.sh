@@ -61,7 +61,7 @@ GLSLANG_REPO="${APPGL_GLSLANG_REPO:-https://github.com/KhronosGroup/glslang.git}
 GLSLANG_PIN="5d525ee305af66b9e2434178358b9d7f789cfd6f"
 # Fork tip that reproduces the gated tree: GLSLANG_PIN plus every patch in
 # GLSLANG_PATCHES. Fetched directly once the fork remote is attached.
-GLSLANG_FORK_PIN="b40ab6a2c7ad3de8814c02cf599bb292c531fd3f"
+GLSLANG_FORK_PIN="5e74b2837c6b7494b5876da1f05a1bf68aa62c52"
 
 # The two dependencies are handled the SAME way now: each is a fork branch whose
 # tip commit IS the record. third_party/patches/ is DERIVED from those branches
@@ -188,6 +188,7 @@ GLSLANG_PATCHES=(
     "glslang-0099-Check-a-derivative-group-s-workgroup-size-on-the-who.patch"
     "glslang-0100-Keep-a-uniform-s-folded-initializer-for-the-client.patch"
     "glslang-0101-Read-the-framebuffer-in-fragment-shaders-on-the-rela.patch"
+    "glslang-0102-Take-upstream-s-rules-for-bindless-out-parameters-an.patch"
 )
 
 # sha256 of every file the fork changes between GLSLANG_PIN and GLSLANG_FORK_PIN, at
@@ -200,9 +201,9 @@ GLSLANG_EXPECT=(
     "glslang/MachineIndependent/Constant.cpp               a57f80831b869cb2d724ab62e589fdb212ec7f8ed9821397bb89174802841911"
     "glslang/MachineIndependent/Initialize.cpp             36f34e56c05a8038c7b524a31f0dbb99eece489e1994b41e973d0b0716fe126d"
     "glslang/MachineIndependent/Initialize.h               a139ad6e89a96a76e2b82dbe9cd85d1f862a2333fe0a3bc73d3a8a8ad889ddfa"
-    "glslang/MachineIndependent/Intermediate.cpp           bb1ca39bdbdae362ee99ed099be58ba12e621cdcbda43420e8bc994f982aaab3"
+    "glslang/MachineIndependent/Intermediate.cpp           7f7467efd6a29082870f1cac4dee1c634a2cee8aac67c3d535f61d2c3b6bd5a9"
     "glslang/MachineIndependent/ParseContextBase.cpp       28f0e63b32456f1fdcc5a9dcfdf34870c0f0d54005e080b387f7e4f78eacadf0"
-    "glslang/MachineIndependent/ParseHelper.cpp            66b9e156c6f7e5f19d7628a9a1e02baae0e29da4c0576102313d24aac69621fb"
+    "glslang/MachineIndependent/ParseHelper.cpp            01bcb2503aabd1f43e7d39527e46efe4f962be55ee6a3e3565b00e7111775659"
     "glslang/MachineIndependent/ParseHelper.h              55188b7d4b8baaee0a6f0b0dbd57b768b00898b4032b4ae239bed55e6c9debc0"
     "glslang/MachineIndependent/Scan.cpp                   3f5c0e8f1c067c1ca0b8ec398f81438232abf087722742aa17e3ba038b2f3584"
     "glslang/MachineIndependent/ScanContext.h              4076d18be80ad243e0ecbb351835a00c6c77885cc18dcff1b88f693aa008d5eb"

@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 19 Nov 2026 16:54:42 -0800
-Subject: [PATCH 003/101] Ignore an unknown STDGL pragma on the relaxed client
+Subject: [PATCH 003/102] Ignore an unknown STDGL pragma on the relaxed client
 
 When it generates SPIR-V, glslang now handles every #pragma STDGL and
 refuses one whose declaration it does not know; only invariant(all)

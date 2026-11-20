@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Thu, 5 Nov 2026 15:12:26 -0800
-Subject: [PATCH 083/101] Accept binding and offset in a default uniform
+Subject: [PATCH 083/102] Accept binding and offset in a default uniform
  declaration
 
 GLSL 4.60 section 4.4 does not list binding or offset as qualifiers
