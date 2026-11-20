@@ -7008,6 +7008,33 @@
       "firstPassingTestId": "",
       "firstPassingBenchmarkId": "",
       "notes": ""
+    },
+    {
+      "name": "glFramebufferSampleLocationsfvARB",
+      "subsystem": "framebuffers and renderbuffers",
+      "introducedVersion": "GL_ARB_sample_locations",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glNamedFramebufferSampleLocationsfvARB",
+      "subsystem": "direct state access",
+      "introducedVersion": "GL_ARB_sample_locations",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
+    },
+    {
+      "name": "glEvaluateDepthValuesARB",
+      "subsystem": "framebuffers and renderbuffers",
+      "introducedVersion": "GL_ARB_sample_locations",
+      "state": "Unimplemented",
+      "firstPassingTestId": "",
+      "firstPassingBenchmarkId": "",
+      "notes": ""
     }
   ]
 }

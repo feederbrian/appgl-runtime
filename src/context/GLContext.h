@@ -146,6 +146,11 @@ public:
     // The value of SAMPLES: the sample count of the framebuffer bound to
     // DRAW_FRAMEBUFFER (GL 4.6 sections 9.2.3.1 and 9.4.5).
     GLsizei drawFramebufferSampleCount() const;
+    // GL_ARB_sample_locations' state values, while the extension is
+    // advertised: SAMPLE_LOCATION_SUBPIXEL_BITS_ARB and the grid's width and
+    // height (of the draw framebuffer, zero while it is incomplete) and
+    // PROGRAMMABLE_SAMPLE_LOCATION_TABLE_SIZE_ARB. False for any other name.
+    bool querySampleLocationState(GLenum pname, GLdouble& value) const;
     bool getFragmentShadingRatesEXT(GLsizei samples, GLsizei maxCount, GLsizei* count, GLenum* shadingRates);
     bool shadingRateEXT(GLenum rate);
     bool shadingRateCombinerOpsEXT(GLenum combinerOp0, GLenum combinerOp1);
@@ -494,6 +499,14 @@ public:
     // GL 4.3 — framebuffer parameters.
     bool framebufferParameteri(GLenum target, GLenum pname, GLint param);
     bool getFramebufferParameteriv(GLenum target, GLenum pname, GLint* params);
+    // GL_ARB_sample_locations: the programmable sample locations of the
+    // framebuffer bound at target, or of framebuffer (zero names the default
+    // framebuffer); GetMultisamplefv's PROGRAMMABLE_SAMPLE_LOCATION_ARB of
+    // the draw framebuffer; EvaluateDepthValuesARB.
+    bool framebufferSampleLocationsfv(GLenum target, GLuint start, GLsizei count, const GLfloat* v);
+    bool namedFramebufferSampleLocationsfv(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat* v);
+    bool programmableSampleLocation(GLuint index, GLfloat* val);
+    bool evaluateDepthValues();
 
     // GL 4.3 — invalidation hints.
     bool invalidateFramebuffer(GLenum target, GLsizei numAttachments, const GLenum* attachments);

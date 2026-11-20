@@ -767,6 +767,22 @@ struct GLFramebufferAttachment {
     GLsizei numViews = 1;
 };
 
+// GL_ARB_sample_locations: the programmable sample locations of one
+// framebuffer (the extension's additions to section 14.3.1). Every
+// framebuffer object holds its own and the default framebuffer one more.
+// The table holds kTableCapacity (x, y) pairs in GL pixel space, x from the
+// pixel's left edge and y from its bottom edge, initially all (0.5, 0.5);
+// PROGRAMMABLE_SAMPLE_LOCATION_TABLE_SIZE_ARB entries of it are used.
+struct GLSampleLocationState {
+    static constexpr std::size_t kTableCapacity = 32;
+    // FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB, initially FALSE.
+    bool programmable = false;
+    // FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB, initially FALSE.
+    bool pixelGrid = false;
+    std::array<GLfloat, 2 * kTableCapacity> locations{};
+    GLSampleLocationState() { locations.fill(0.5f); }
+};
+
 struct GLFramebufferObject {
     std::unordered_map<GLenum, GLFramebufferAttachment> attachments;
     std::array<GLenum, 8> drawBuffers = {GL_COLOR_ATTACHMENT0, GL_NONE, GL_NONE, GL_NONE, GL_NONE, GL_NONE, GL_NONE, GL_NONE};
@@ -782,6 +798,8 @@ struct GLFramebufferObject {
     GLint defaultLayers = 0;
     GLint defaultSamples = 0;
     GLboolean defaultFixedSampleLocations = GL_FALSE;
+    // GL_ARB_sample_locations: this object's programmable sample locations.
+    GLSampleLocationState sampleLocations;
 };
 
 struct GLVertexAttributeState {

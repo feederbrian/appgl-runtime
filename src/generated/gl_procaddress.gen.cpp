@@ -1276,6 +1276,10 @@ void APIENTRY glGetMultiTexLevelParameterivEXT(GLenum texunit, GLenum target, GL
 }  // extern "C"
 
 namespace appgl::extensions {
+bool arbSampleLocationsRequested();
+}  // namespace appgl::extensions
+
+namespace appgl::extensions {
 bool arbShaderObjectsRequested();
 }  // namespace appgl::extensions
 
@@ -3252,7 +3256,9 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glDeleteProgramsARB", reinterpret_cast<AppGLProc>(&::glDeleteProgramsARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glDrawMeshTasksEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},
+    {"glEvaluateDepthValuesARB", reinterpret_cast<AppGLProc>(&::glEvaluateDepthValuesARB), &appgl::extensions::arbSampleLocationsRequested},
     {"glFramebufferFetchBarrierEXT", reinterpret_cast<AppGLProc>(&::glFramebufferFetchBarrierEXT), &appgl::extensions::extShaderFramebufferFetchNonCoherentRequested},
+    {"glFramebufferSampleLocationsfvARB", reinterpret_cast<AppGLProc>(&::glFramebufferSampleLocationsfvARB), &appgl::extensions::arbSampleLocationsRequested},
     {"glGenProgramsARB", reinterpret_cast<AppGLProc>(&::glGenProgramsARB), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glGetAttachedObjectsARB", reinterpret_cast<AppGLProc>(&::glGetAttachedObjectsARB), &appgl::extensions::arbShaderObjectsRequested},
     {"glGetHandleARB", reinterpret_cast<AppGLProc>(&::glGetHandleARB), &appgl::extensions::arbShaderObjectsRequested},
@@ -3282,6 +3288,7 @@ const SwitchedProcEntry kSwitchedProcTable[] = {
     {"glMakeTextureHandleResidentARB", reinterpret_cast<AppGLProc>(&::glMakeTextureHandleResidentARB), &appgl::extensions::bindlessTextureRequested},
     {"glMultiDrawMeshTasksIndirectCountEXT", reinterpret_cast<AppGLProc>(&::glMultiDrawMeshTasksIndirectCountEXT), &appgl::extensions::meshShaderStagesRequested},
     {"glMultiDrawMeshTasksIndirectEXT", reinterpret_cast<AppGLProc>(&::glMultiDrawMeshTasksIndirectEXT), &appgl::extensions::meshShaderStagesRequested},
+    {"glNamedFramebufferSampleLocationsfvARB", reinterpret_cast<AppGLProc>(&::glNamedFramebufferSampleLocationsfvARB), &appgl::extensions::arbSampleLocationsRequested},
     {"glNamedProgramLocalParameter4dEXT", reinterpret_cast<AppGLProc>(&::glNamedProgramLocalParameter4dEXT), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glNamedProgramLocalParameter4dvEXT", reinterpret_cast<AppGLProc>(&::glNamedProgramLocalParameter4dvEXT), &appgl::extensions::assemblyProgramCommandsRequested},
     {"glNamedProgramLocalParameter4fEXT", reinterpret_cast<AppGLProc>(&::glNamedProgramLocalParameter4fEXT), &appgl::extensions::assemblyProgramCommandsRequested},

@@ -783,6 +783,9 @@ enum class FunctionId : std::size_t {
     glFramebufferFetchBarrierEXT,
     glPrimitiveRestartNV,
     glPrimitiveRestartIndexNV,
+    glFramebufferSampleLocationsfvARB,
+    glNamedFramebufferSampleLocationsfvARB,
+    glEvaluateDepthValuesARB,
     Count,
 };
 
@@ -1572,6 +1575,9 @@ inline constexpr GLFunctionMetadata kGLFunctionMetadata[] = {
     {FunctionId::glFramebufferFetchBarrierEXT, "glFramebufferFetchBarrierEXT", "framebuffers and renderbuffers", "GL_EXT_shader_framebuffer_fetch_non_coherent"},
     {FunctionId::glPrimitiveRestartNV, "glPrimitiveRestartNV", "vertex input and drawing", "GL_NV_primitive_restart"},
     {FunctionId::glPrimitiveRestartIndexNV, "glPrimitiveRestartIndexNV", "vertex input and drawing", "GL_NV_primitive_restart"},
+    {FunctionId::glFramebufferSampleLocationsfvARB, "glFramebufferSampleLocationsfvARB", "framebuffers and renderbuffers", "GL_ARB_sample_locations"},
+    {FunctionId::glNamedFramebufferSampleLocationsfvARB, "glNamedFramebufferSampleLocationsfvARB", "direct state access", "GL_ARB_sample_locations"},
+    {FunctionId::glEvaluateDepthValuesARB, "glEvaluateDepthValuesARB", "framebuffers and renderbuffers", "GL_ARB_sample_locations"},
 };
 
 inline constexpr std::size_t kGLFunctionCount = static_cast<std::size_t>(FunctionId::Count);

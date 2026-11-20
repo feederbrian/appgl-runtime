@@ -4830,6 +4830,30 @@ typedef void(APIENTRY *GLVULKANPROCNV)(void);
 #ifndef GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_TASK_SHADER_EXT
 #define GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_TASK_SHADER_EXT 0x959F
 #endif
+#ifndef GL_SAMPLE_LOCATION_SUBPIXEL_BITS_ARB
+#define GL_SAMPLE_LOCATION_SUBPIXEL_BITS_ARB 0x933D
+#endif
+#ifndef GL_SAMPLE_LOCATION_PIXEL_GRID_WIDTH_ARB
+#define GL_SAMPLE_LOCATION_PIXEL_GRID_WIDTH_ARB 0x933E
+#endif
+#ifndef GL_SAMPLE_LOCATION_PIXEL_GRID_HEIGHT_ARB
+#define GL_SAMPLE_LOCATION_PIXEL_GRID_HEIGHT_ARB 0x933F
+#endif
+#ifndef GL_PROGRAMMABLE_SAMPLE_LOCATION_TABLE_SIZE_ARB
+#define GL_PROGRAMMABLE_SAMPLE_LOCATION_TABLE_SIZE_ARB 0x9340
+#endif
+#ifndef GL_SAMPLE_LOCATION_ARB
+#define GL_SAMPLE_LOCATION_ARB 0x8E50
+#endif
+#ifndef GL_PROGRAMMABLE_SAMPLE_LOCATION_ARB
+#define GL_PROGRAMMABLE_SAMPLE_LOCATION_ARB 0x9341
+#endif
+#ifndef GL_FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB
+#define GL_FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB 0x9342
+#endif
+#ifndef GL_FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB
+#define GL_FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB 0x9343
+#endif
 #ifndef GL_LINES_ADJACENCY_ARB
 #define GL_LINES_ADJACENCY_ARB 0x000A
 #endif
@@ -5663,6 +5687,9 @@ typedef void (APIENTRYP PFNGLGETNAMEDPROGRAMSTRINGEXTPROC)(GLuint program, GLenu
 typedef void (APIENTRYP PFNGLFRAMEBUFFERFETCHBARRIEREXTPROC)(void);
 typedef void (APIENTRYP PFNGLPRIMITIVERESTARTNVPROC)(void);
 typedef void (APIENTRYP PFNGLPRIMITIVERESTARTINDEXNVPROC)(GLuint index);
+typedef void (APIENTRYP PFNGLFRAMEBUFFERSAMPLELOCATIONSFVARBPROC)(GLenum target, GLuint start, GLsizei count, const GLfloat *v);
+typedef void (APIENTRYP PFNGLNAMEDFRAMEBUFFERSAMPLELOCATIONSFVARBPROC)(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat *v);
+typedef void (APIENTRYP PFNGLEVALUATEDEPTHVALUESARBPROC)(void);
 typedef void (APIENTRYP PFNGLPROGRAMPARAMETERIARBPROC)(GLuint program, GLenum pname, GLint value);
 typedef void (APIENTRYP PFNGLFRAMEBUFFERTEXTUREARBPROC)(GLenum target, GLenum attachment, GLuint texture, GLint level);
 
@@ -6444,6 +6471,9 @@ GLAPI void APIENTRY glGetNamedProgramStringEXT(GLuint program, GLenum target, GL
 GLAPI void APIENTRY glFramebufferFetchBarrierEXT(void);
 GLAPI void APIENTRY glPrimitiveRestartNV(void);
 GLAPI void APIENTRY glPrimitiveRestartIndexNV(GLuint index);
+GLAPI void APIENTRY glFramebufferSampleLocationsfvARB(GLenum target, GLuint start, GLsizei count, const GLfloat *v);
+GLAPI void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat *v);
+GLAPI void APIENTRY glEvaluateDepthValuesARB(void);
 GLAPI void APIENTRY glProgramParameteriARB(GLuint program, GLenum pname, GLint value);
 GLAPI void APIENTRY glFramebufferTextureARB(GLenum target, GLenum attachment, GLuint texture, GLint level);
 

@@ -359,6 +359,22 @@ bool extShaderFramebufferFetchRequested();
 // either name is advertised.
 bool extShaderFramebufferFetchNonCoherentRequested();
 
+// GL_ARB_sample_locations: the programmable sample locations of every
+// framebuffer (FramebufferSampleLocationsfvARB and its named form, the
+// FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB and
+// FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB parameters, which the default
+// framebuffer takes too), the queries of the grid, the table and the
+// subpixel precision, the programmable locations of GetMultisamplefv, and
+// EvaluateDepthValuesARB, in either profile. Metal rasterizes a render pass
+// at positions on a grid of sixteenths, so the precision is 4 bits and the
+// grid is one pixel. While it is false the name is not advertised, the
+// parameter and query names are unknown to every entry point,
+// appglGetProcAddress resolves the three commands to null and each returns
+// at once if called through its exported symbol. The extension adds
+// nothing to the shading language.
+// False unless APPGL_ADVERTISE_ARB_SAMPLE_LOCATIONS=1.
+bool arbSampleLocationsRequested();
+
 // GL_EXT_texture_sRGB_decode: TEXTURE_SRGB_DECODE_EXT, a parameter of
 // texture and sampler objects, in either profile: with SKIP_DECODE_EXT a
 // lookup returns the stored components of a texture of an sRGB format

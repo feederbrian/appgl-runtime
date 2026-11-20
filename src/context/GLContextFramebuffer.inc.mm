@@ -1688,6 +1688,33 @@ bool GLContext::framebufferParameteri(GLenum target, GLenum pname, GLint param) 
     const GLuint fbName = target == GL_READ_FRAMEBUFFER
         ? impl_->state->boundReadFramebuffer()
         : impl_->state->boundDrawFramebuffer();
+    // GL_ARB_sample_locations: whether the programmable sample locations
+    // are used, and whether they vary over the pixel grid, are parameters
+    // of the default framebuffer too (the extension's change to the error
+    // of section 9.2.1). A nonzero param enables either. They decide where
+    // later draws rasterize: a change is a framebuffer state change.
+    if (extensions::arbSampleLocationsRequested() &&
+        (pname == GL_FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB ||
+         pname == GL_FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB)) {
+        const GLFramebufferObject* object =
+            fbName != 0 ? impl_->objects->framebuffers().get(fbName) : nullptr;
+        GLSampleLocationState* locations =
+            (fbName == 0 || (object != nullptr && object->instantiated))
+                ? impl_->sampleLocationState(fbName)
+                : nullptr;
+        if (locations == nullptr) {
+            pushError(GL_INVALID_OPERATION);
+            return false;
+        }
+        bool& flag = pname == GL_FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB
+            ? locations->programmable
+            : locations->pixelGrid;
+        if (flag != (param != 0)) {
+            flag = param != 0;
+            impl_->state->bumpDomain(appgl::GLStateTracker::kDomainFramebuffer);
+        }
+        return true;
+    }
     if (fbName == 0) {
         pushError(GL_INVALID_OPERATION);
         return false;
@@ -1755,6 +1782,21 @@ bool GLContext::getFramebufferParameteriv(GLenum target, GLenum pname, GLint* pa
         ? impl_->state->boundReadFramebuffer()
         : impl_->state->boundDrawFramebuffer();
     const bool isDefaultFb = (fbName == 0);
+    // GL_ARB_sample_locations: the two parameters of every framebuffer,
+    // the default framebuffer's included (the extension's change to the
+    // error of section 9.2.3).
+    if (extensions::arbSampleLocationsRequested() &&
+        (pname == GL_FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB ||
+         pname == GL_FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB)) {
+        const GLSampleLocationState* locations =
+            impl_->sampleLocationState(fbName);
+        const bool enabled = locations != nullptr &&
+            (pname == GL_FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB
+                 ? locations->programmable
+                 : locations->pixelGrid);
+        *params = enabled ? GL_TRUE : GL_FALSE;
+        return true;
+    }
     if (isDefaultFb) {
         switch (pname) {
             case GL_READ_BUFFER:
@@ -1839,6 +1881,116 @@ bool GLContext::getFramebufferParameteriv(GLenum target, GLenum pname, GLint* pa
             pushError(GL_INVALID_ENUM);
             return false;
     }
+}
+
+// GL_ARB_sample_locations (the extension's additions to section 14.3.1):
+// locations start to start + count - 1 of a framebuffer's table, from the
+// count pairs in v. The extension leaves a location outside [0, 1]
+// undefined; it is kept clamped to [0, 1], and a NaN coordinate as the
+// pixel's centre. Returns the error the command generates, or GL_NO_ERROR;
+// changed is set when a stored location changed.
+static GLenum appglStoreSampleLocations(GLSampleLocationState& state,
+                                        GLsizei tableSize, GLuint start,
+                                        GLsizei count, const GLfloat* v,
+                                        bool& changed) {
+    if (count < 0 ||
+        static_cast<std::uint64_t>(start) + static_cast<std::uint64_t>(count) >
+            static_cast<std::uint64_t>(tableSize)) {
+        return GL_INVALID_VALUE;
+    }
+    if (v == nullptr) {
+        return GL_NO_ERROR;
+    }
+    for (GLsizei i = 0; i < 2 * count; ++i) {
+        const GLfloat value = v[i];
+        const GLfloat stored =
+            std::isnan(value) ? 0.5f : std::clamp(value, 0.0f, 1.0f);
+        GLfloat& slot = state.locations[2 * static_cast<std::size_t>(start) +
+                                        static_cast<std::size_t>(i)];
+        if (slot != stored) {
+            slot = stored;
+            changed = true;
+        }
+    }
+    return GL_NO_ERROR;
+}
+
+bool GLContext::framebufferSampleLocationsfv(GLenum target, GLuint start, GLsizei count, const GLfloat* v) {
+    if (target != GL_DRAW_FRAMEBUFFER && target != GL_READ_FRAMEBUFFER && target != GL_FRAMEBUFFER) {
+        pushError(GL_INVALID_ENUM);
+        return false;
+    }
+    const GLuint fbName = target == GL_READ_FRAMEBUFFER
+        ? impl_->state->boundReadFramebuffer()
+        : impl_->state->boundDrawFramebuffer();
+    GLSampleLocationState* locations = impl_->sampleLocationState(fbName);
+    if (locations == nullptr) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    bool changed = false;
+    const GLenum error = appglStoreSampleLocations(
+        *locations, impl_->sampleLocationTableSize(), start, count, v, changed);
+    if (error != GL_NO_ERROR) {
+        pushError(error);
+        return false;
+    }
+    // Where later draws rasterize: a framebuffer state change.
+    if (changed) {
+        impl_->state->bumpDomain(appgl::GLStateTracker::kDomainFramebuffer);
+    }
+    return true;
+}
+
+// framebuffer is zero or the name of a framebuffer object, as for the other
+// named framebuffer commands (GL 4.6 section 9.2.1); INVALID_OPERATION
+// otherwise.
+bool GLContext::namedFramebufferSampleLocationsfv(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat* v) {
+    GLSampleLocationState* locations = impl_->sampleLocationState(framebuffer);
+    if (locations == nullptr) {
+        pushError(GL_INVALID_OPERATION);
+        return false;
+    }
+    bool changed = false;
+    const GLenum error = appglStoreSampleLocations(
+        *locations, impl_->sampleLocationTableSize(), start, count, v, changed);
+    if (error != GL_NO_ERROR) {
+        pushError(error);
+        return false;
+    }
+    // Where later draws rasterize: a framebuffer state change.
+    if (changed) {
+        impl_->state->bumpDomain(appgl::GLStateTracker::kDomainFramebuffer);
+    }
+    return true;
+}
+
+// GetMultisamplefv(PROGRAMMABLE_SAMPLE_LOCATION_ARB, index): the
+// programmable location of the framebuffer bound for drawing, whose
+// SAMPLES the sample position query reads too; INVALID_VALUE for an index
+// at or past PROGRAMMABLE_SAMPLE_LOCATION_TABLE_SIZE_ARB.
+bool GLContext::programmableSampleLocation(GLuint index, GLfloat* val) {
+    if (index >= static_cast<GLuint>(impl_->sampleLocationTableSize())) {
+        pushError(GL_INVALID_VALUE);
+        return false;
+    }
+    const GLSampleLocationState* locations =
+        impl_->sampleLocationState(impl_->state->boundDrawFramebuffer());
+    val[0] = locations != nullptr ? locations->locations[2 * index] : 0.5f;
+    val[1] = locations != nullptr ? locations->locations[2 * index + 1] : 0.5f;
+    return true;
+}
+
+// EvaluateDepthValuesARB (the extension's section 14.3.1.X): the depth of
+// every sample of the current depth buffer, stored as evaluated at the
+// sample locations it was drawn with. On Apple silicon a render pass stores
+// each sample's depth as it was evaluated, whatever positions the pass
+// rasterized with (Metal's store action options, which would select another
+// form of the stored data, have no effect there), and every later access
+// reads the stored values: the command has nothing to do. Without a depth
+// buffer it has no effect in any case.
+bool GLContext::evaluateDepthValues() {
+    return true;
 }
 
 #elif defined(APPGL_GLCONTEXT_FRAMEBUFFER_INVALIDATE)

@@ -1152,6 +1152,18 @@ void installBootstrapDispatch(GLDispatchTable& dispatch, CoverageStore& coverage
     coverage.markImplemented(FunctionId::glPrimitiveRestartIndexNV,
                              "GL_NV_primitive_restart command.");
 
+    // GL_ARB_sample_locations. appglGetProcAddress resolves its three
+    // commands only while the extension is requested at launch
+    // (extensions::arbSampleLocationsRequested).
+    dispatch.glFramebufferSampleLocationsfvARB = &impl::glFramebufferSampleLocationsfvARB;
+    dispatch.glNamedFramebufferSampleLocationsfvARB = &impl::glNamedFramebufferSampleLocationsfvARB;
+    dispatch.glEvaluateDepthValuesARB = &impl::glEvaluateDepthValuesARB;
+    for (auto id : {FunctionId::glFramebufferSampleLocationsfvARB,
+                    FunctionId::glNamedFramebufferSampleLocationsfvARB,
+                    FunctionId::glEvaluateDepthValuesARB}) {
+        coverage.markImplemented(id, "GL_ARB_sample_locations command.");
+    }
+
     // GL_ARB_vertex_program / GL_ARB_fragment_program program objects.
     // appglGetProcAddress resolves them while either extension is requested
     // (extensions::assemblyProgramCommandsRequested).

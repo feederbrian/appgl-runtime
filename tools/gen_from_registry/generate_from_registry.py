@@ -1499,6 +1499,31 @@ SWITCHED_EXTENSION_COMMANDS = [
         "GL_NV_primitive_restart",
         ("appgl::extensions", "nvPrimitiveRestartAvailable"),
     ),
+    # GL_ARB_sample_locations (its New Procedures and Functions): a
+    # framebuffer's programmable sample locations and the evaluation of its
+    # depth values at them, behind the extension's own launch flag
+    # (src/extensions/ExtensionAdvertising.h).
+    (
+        "glFramebufferSampleLocationsfvARB",
+        "void",
+        "GLenum target, GLuint start, GLsizei count, const GLfloat *v",
+        "GL_ARB_sample_locations",
+        ("appgl::extensions", "arbSampleLocationsRequested"),
+    ),
+    (
+        "glNamedFramebufferSampleLocationsfvARB",
+        "void",
+        "GLuint framebuffer, GLuint start, GLsizei count, const GLfloat *v",
+        "GL_ARB_sample_locations",
+        ("appgl::extensions", "arbSampleLocationsRequested"),
+    ),
+    (
+        "glEvaluateDepthValuesARB",
+        "void",
+        "void",
+        "GL_ARB_sample_locations",
+        ("appgl::extensions", "arbSampleLocationsRequested"),
+    ),
 ]
 
 EXTRA_EXTENSION_ENUMS = [
@@ -1690,6 +1715,17 @@ EXTRA_EXTENSION_ENUMS = [
     ("GL_TASK_SUBROUTINE_UNIFORM_EXT", "0x957F"),
     ("GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_MESH_SHADER_EXT", "0x959E"),
     ("GL_ATOMIC_COUNTER_BUFFER_REFERENCED_BY_TASK_SHADER_EXT", "0x959F"),
+    # GL_ARB_sample_locations: the queries of the sample location grid and
+    # table, the programmable location of GetMultisamplefv (SAMPLE_LOCATION_ARB
+    # is SAMPLE_POSITION) and the two framebuffer parameters.
+    ("GL_SAMPLE_LOCATION_SUBPIXEL_BITS_ARB", "0x933D"),
+    ("GL_SAMPLE_LOCATION_PIXEL_GRID_WIDTH_ARB", "0x933E"),
+    ("GL_SAMPLE_LOCATION_PIXEL_GRID_HEIGHT_ARB", "0x933F"),
+    ("GL_PROGRAMMABLE_SAMPLE_LOCATION_TABLE_SIZE_ARB", "0x9340"),
+    ("GL_SAMPLE_LOCATION_ARB", "0x8E50"),
+    ("GL_PROGRAMMABLE_SAMPLE_LOCATION_ARB", "0x9341"),
+    ("GL_FRAMEBUFFER_PROGRAMMABLE_SAMPLE_LOCATIONS_ARB", "0x9342"),
+    ("GL_FRAMEBUFFER_SAMPLE_LOCATION_PIXEL_GRID_ARB", "0x9343"),
 ]
 
 # Fixed-function entry points whose silent-stub bodies in
@@ -2799,6 +2835,7 @@ def classify_subsystem(name: str) -> str:
         "glClearBuffer",
         "glDeleteFramebuffers",
         "glDeleteRenderbuffers",
+        "glEvaluateDepthValues",
         "glFramebuffer",
         "glGenFramebuffers",
         "glGenRenderbuffers",

@@ -13582,6 +13582,44 @@ void APIENTRY glPrimitiveRestartIndexNV(GLuint index) {
     markStateFunction(FunctionId::glPrimitiveRestartIndexNV,
                       "PrimitiveRestartIndexNV sets the restart index.");
 }
+// GL_ARB_sample_locations: the programmable sample locations of a
+// framebuffer (GLContextFramebuffer.inc.mm) and the evaluation of the depth
+// buffer's values at them. appglGetProcAddress resolves the three only while
+// extensions::arbSampleLocationsRequested() is true; while it is false a
+// call through the exported symbol returns at once.
+void APIENTRY glFramebufferSampleLocationsfvARB(GLenum target, GLuint start, GLsizei count, const GLfloat* v) {
+    if (!extensions::arbSampleLocationsRequested()) {
+        return;
+    }
+    auto* ctx = requireCurrentContext("glFramebufferSampleLocationsfvARB");
+    if (!ctx) return;
+    if (ctx->framebufferSampleLocationsfv(target, start, count, v)) {
+        markStateFunction(FunctionId::glFramebufferSampleLocationsfvARB,
+                          "FramebufferSampleLocationsfvARB sets programmable sample locations.");
+    }
+}
+void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat* v) {
+    if (!extensions::arbSampleLocationsRequested()) {
+        return;
+    }
+    auto* ctx = requireCurrentContext("glNamedFramebufferSampleLocationsfvARB");
+    if (!ctx) return;
+    if (ctx->namedFramebufferSampleLocationsfv(framebuffer, start, count, v)) {
+        markStateFunction(FunctionId::glNamedFramebufferSampleLocationsfvARB,
+                          "NamedFramebufferSampleLocationsfvARB sets programmable sample locations.");
+    }
+}
+void APIENTRY glEvaluateDepthValuesARB(void) {
+    if (!extensions::arbSampleLocationsRequested()) {
+        return;
+    }
+    auto* ctx = requireCurrentContext("glEvaluateDepthValuesARB");
+    if (!ctx) return;
+    if (ctx->evaluateDepthValues()) {
+        markStateFunction(FunctionId::glEvaluateDepthValuesARB,
+                          "EvaluateDepthValuesARB: stored depth values are per sample.");
+    }
+}
 void APIENTRY glGetQueryBufferObjectiv(GLuint id, GLuint buffer, GLenum pname, GLintptr offset) {
     auto* ctx = requireCurrentContext("glGetQueryBufferObjectiv");
     if (!ctx) return;

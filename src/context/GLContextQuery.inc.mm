@@ -805,6 +805,34 @@ static bool queryPackInvertState(const GLStateTracker& state, GLenum pname,
     return true;
 }
 
+/* GL_ARB_sample_locations' implementation-dependent and framebuffer state
+ * (the extension's New State), while the extension is advertised; otherwise
+ * the names are unknown. Locations are rounded to sixteenths of a pixel, the
+ * grid of positions Metal rasterizes at, over a grid of one pixel; the
+ * precision and the grid size read zero while the draw framebuffer is
+ * incomplete (issue 2). */
+bool GLContext::querySampleLocationState(GLenum pname, GLdouble& value) const {
+    if (!extensions::arbSampleLocationsRequested()) {
+        return false;
+    }
+    switch (pname) {
+        case GL_SAMPLE_LOCATION_SUBPIXEL_BITS_ARB:
+        case GL_SAMPLE_LOCATION_PIXEL_GRID_WIDTH_ARB:
+        case GL_SAMPLE_LOCATION_PIXEL_GRID_HEIGHT_ARB: {
+            const bool complete =
+                checkFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+            value = !complete ? 0.0
+                : (pname == GL_SAMPLE_LOCATION_SUBPIXEL_BITS_ARB ? 4.0 : 1.0);
+            return true;
+        }
+        case GL_PROGRAMMABLE_SAMPLE_LOCATION_TABLE_SIZE_ARB:
+            value = static_cast<GLdouble>(impl_->sampleLocationTableSize());
+            return true;
+        default:
+            return false;
+    }
+}
+
 /* The primitive restart index of section 10.3.6 (PRIMITIVE_RESTART_INDEX,
  * an unsigned integer) in every context, and GL_NV_primitive_restart's
  * names of the restart state (the extension's New State) while the
@@ -849,6 +877,15 @@ bool GLContext::queryBoolean(GLenum pname, GLboolean* data) {
         if (data != nullptr &&
             queryPackInvertState(*impl_->state, pname, packInvert)) {
             data[0] = packInvert != 0.0 ? GL_TRUE : GL_FALSE;
+            return true;
+        }
+    }
+    {
+        // GL_ARB_sample_locations' state values.
+        GLdouble sampleLocationState = 0.0;
+        if (data != nullptr &&
+            querySampleLocationState(pname, sampleLocationState)) {
+            data[0] = sampleLocationState != 0.0 ? GL_TRUE : GL_FALSE;
             return true;
         }
     }
@@ -1118,6 +1155,15 @@ bool GLContext::queryInteger(GLenum pname, GLint* data) {
         if (data != nullptr &&
             queryPackInvertState(*impl_->state, pname, packInvert)) {
             data[0] = packInvert > 2147483647.0 ? 2147483647 : static_cast<GLint>(packInvert);
+            return true;
+        }
+    }
+    {
+        // GL_ARB_sample_locations' state values.
+        GLdouble sampleLocationState = 0.0;
+        if (data != nullptr &&
+            querySampleLocationState(pname, sampleLocationState)) {
+            data[0] = static_cast<GLint>(sampleLocationState);
             return true;
         }
     }
@@ -1782,6 +1828,15 @@ bool GLContext::queryInteger64(GLenum pname, GLint64* data) {
         }
     }
     {
+        // GL_ARB_sample_locations' state values.
+        GLdouble sampleLocationState = 0.0;
+        if (data != nullptr &&
+            querySampleLocationState(pname, sampleLocationState)) {
+            data[0] = static_cast<GLint64>(sampleLocationState);
+            return true;
+        }
+    }
+    {
         // ARB_vertex_program / ARB_fragment_program context state.
         GLdouble assemblyValues[16];
         int assemblyCount = 0;
@@ -2271,6 +2326,15 @@ bool GLContext::queryFloatUnclamped(GLenum pname, GLfloat* data) {
         }
     }
     {
+        // GL_ARB_sample_locations' state values.
+        GLdouble sampleLocationState = 0.0;
+        if (data != nullptr &&
+            querySampleLocationState(pname, sampleLocationState)) {
+            data[0] = static_cast<GLfloat>(sampleLocationState);
+            return true;
+        }
+    }
+    {
         // ARB_vertex_program / ARB_fragment_program context state.
         GLdouble assemblyValues[16];
         int assemblyCount = 0;
@@ -2527,6 +2591,15 @@ bool GLContext::queryDouble(GLenum pname, GLdouble* data) {
         if (data != nullptr &&
             queryPackInvertState(*impl_->state, pname, packInvert)) {
             data[0] = packInvert;
+            return true;
+        }
+    }
+    {
+        // GL_ARB_sample_locations' state values.
+        GLdouble sampleLocationState = 0.0;
+        if (data != nullptr &&
+            querySampleLocationState(pname, sampleLocationState)) {
+            data[0] = sampleLocationState;
             return true;
         }
     }

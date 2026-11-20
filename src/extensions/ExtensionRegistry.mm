@@ -413,6 +413,11 @@ void seedBaseExtensions(RegistryState& state) {
     if (extShaderFramebufferFetchNonCoherentRequested()) {
         appendExtensionIfMissing(state, "GL_EXT_shader_framebuffer_fetch_non_coherent");
     }
+    // The programmable sample locations of every framebuffer, in either
+    // profile, while the flag is on.
+    if (arbSampleLocationsRequested()) {
+        appendExtensionIfMissing(state, "GL_ARB_sample_locations");
+    }
     // The sRGB decode parameter of texture and sampler objects, in either
     // profile, while its flag is on.
     if (extTextureSRGBDecodeRequested()) {

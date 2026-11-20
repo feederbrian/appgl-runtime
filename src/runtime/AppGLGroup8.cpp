@@ -9,6 +9,7 @@
 
 #include "../caps/GLCapabilities.h"
 #include "../context/GLContext.h"
+#include "../extensions/ExtensionAdvertising.h"
 #include "../extensions/ExtensionRegistry.h"
 #include "../runtime/AppGLProfile.h"
 #include "../state/GLStateTracker.h"
@@ -3668,6 +3669,13 @@ static void APIENTRY glGetMultisamplefv(GLenum pname, GLuint index, GLfloat *val
     // framebuffer bound for drawing, whichever attachments hold its images.
     auto* ctx = appgl::Runtime::shared().currentContext();
     if (ctx == nullptr || val == nullptr) return;
+    // GL_ARB_sample_locations: the programmable location of a table entry
+    // (SAMPLE_LOCATION_ARB is SAMPLE_POSITION, the default location below).
+    if (pname == GL_PROGRAMMABLE_SAMPLE_LOCATION_ARB &&
+        appgl::extensions::arbSampleLocationsRequested()) {
+        ctx->programmableSampleLocation(index, val);
+        return;
+    }
     if (pname != GL_SAMPLE_POSITION) {
         ctx->pushError(GL_INVALID_ENUM);
         return;

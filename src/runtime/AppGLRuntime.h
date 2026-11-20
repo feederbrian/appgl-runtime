@@ -649,6 +649,10 @@ void APIENTRY glFramebufferFetchBarrierEXT(void);
 // GL_NV_primitive_restart (2 functions)
 void APIENTRY glPrimitiveRestartNV(void);
 void APIENTRY glPrimitiveRestartIndexNV(GLuint index);
+// GL_ARB_sample_locations (3 functions)
+void APIENTRY glFramebufferSampleLocationsfvARB(GLenum target, GLuint start, GLsizei count, const GLfloat* v);
+void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat* v);
+void APIENTRY glEvaluateDepthValuesARB(void);
 // GL_ARB_shader_objects generic object commands (6 functions)
 void APIENTRY glDeleteObjectARB(GLhandleARB obj);
 GLhandleARB APIENTRY glGetHandleARB(GLenum pname);

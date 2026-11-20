@@ -42070,6 +42070,33 @@ fragment float4 appgl_bptc_readback_fs(
             ? defaultFramebufferMsaaSamples
             : 0;
     }
+    // GL_ARB_sample_locations: the default framebuffer's programmable
+    // sample locations, kept apart from each framebuffer object's (the
+    // extension's issue 4).
+    GLSampleLocationState defaultFramebufferSampleLocations;
+    // The programmable sample locations of framebuffer `name`, zero the
+    // default framebuffer; null for a name that is no framebuffer object.
+    GLSampleLocationState* sampleLocationState(GLuint name) const {
+        if (name == 0) {
+            return const_cast<GLSampleLocationState*>(
+                &defaultFramebufferSampleLocations);
+        }
+        GLFramebufferObject* framebuffer =
+            objects != nullptr ? objects->framebuffers().get(name) : nullptr;
+        return framebuffer != nullptr ? &framebuffer->sampleLocations : nullptr;
+    }
+    // PROGRAMMABLE_SAMPLE_LOCATION_TABLE_SIZE_ARB: with a grid of one pixel
+    // the table holds one location for each sample of the largest sample
+    // count a framebuffer can have (the extension's issue 5).
+    GLsizei sampleLocationTableSize() const {
+        GLint maxSamples = 0;
+        if (capabilities != nullptr) {
+            capabilities->queryInteger(GL_MAX_SAMPLES, &maxSamples);
+        }
+        return static_cast<GLsizei>(std::clamp<GLint>(
+            maxSamples, 1,
+            static_cast<GLint>(GLSampleLocationState::kTableCapacity)));
+    }
     bool resolveDefaultFramebufferMsaaColorIfNeeded() {
         return frameGraph == nullptr ||
                !defaultFramebufferMsaaEnabled() ||

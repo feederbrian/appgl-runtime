@@ -6954,3 +6954,30 @@ extern "C" void APIENTRY glPrimitiveRestartIndexNV(GLuint index) {
     }
     appgl::unimplementedReturn<void>(appgl::FunctionId::glPrimitiveRestartIndexNV, "glPrimitiveRestartIndexNV");
 }
+
+extern "C" void APIENTRY glFramebufferSampleLocationsfvARB(GLenum target, GLuint start, GLsizei count, const GLfloat *v) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glFramebufferSampleLocationsfvARB, "glFramebufferSampleLocationsfvARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glFramebufferSampleLocationsfvARB) {
+        fn(target, start, count, v);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glFramebufferSampleLocationsfvARB, "glFramebufferSampleLocationsfvARB");
+}
+
+extern "C" void APIENTRY glNamedFramebufferSampleLocationsfvARB(GLuint framebuffer, GLuint start, GLsizei count, const GLfloat *v) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glNamedFramebufferSampleLocationsfvARB, "glNamedFramebufferSampleLocationsfvARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glNamedFramebufferSampleLocationsfvARB) {
+        fn(framebuffer, start, count, v);
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glNamedFramebufferSampleLocationsfvARB, "glNamedFramebufferSampleLocationsfvARB");
+}
+
+extern "C" void APIENTRY glEvaluateDepthValuesARB(void) {
+    appgl::Runtime::shared().recordFunctionInvocation(appgl::FunctionId::glEvaluateDepthValuesARB, "glEvaluateDepthValuesARB");
+    if (auto fn = appgl::Runtime::shared().dispatch().glEvaluateDepthValuesARB) {
+        fn();
+        return;
+    }
+    appgl::unimplementedReturn<void>(appgl::FunctionId::glEvaluateDepthValuesARB, "glEvaluateDepthValuesARB");
+}
