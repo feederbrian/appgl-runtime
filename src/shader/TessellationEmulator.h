@@ -388,10 +388,8 @@ TessBodyInterpretabilityCheck classifyTessEvalInterpretable(
 // that only read gl_PrimitiveID / gl_InvocationID / gl_PatchVerticesIn
 // (no gl_in[] reads; no per-patch varyings). SSBO writes land
 // through the interpreter's byte-level path, same as the TES case.
-// The body's gl_TessLevel* writes are not captured — the CE
-// tess_control tests always write the default 1.0 levels, which is
-// also what `glPatchParameterfv` seeds emulateTessellationDraw with,
-// so dropping them is benign for the current target set.
+// The gl_TessLevel* values the invocations of a patch write are that
+// patch's levels; emulateTessellationDraw reads them per patch.
 TessBodyInterpretabilityCheck classifyTessControlInterpretable(
     const std::uint32_t* tcsSpirv,
     std::size_t tcsWordCount);
@@ -406,9 +404,10 @@ TessBodyInterpretabilityCheck classifyTessControlInterpretable(
 void* metalBufferContents(void* metalBuffer);
 
 // Generate the tessellation domain coords + indices for one patch.
-// All outer / inner levels are pre-clamped by the caller to
-// [1, GL_MAX_TESS_GEN_LEVEL]. Called once per patch per draw after
-// the TCS runs (or, when TCS is absent, with the default levels from
+// Levels are clamped and rounded here (segmentCount); the caller has
+// already discarded a patch whose relevant outer levels are not all
+// above zero. Called for each level set of a draw after the TCS runs
+// (or, when TCS is absent, with the default levels from
 // `glPatchParameterfv`).
 //
 // outerLevels: 4-element array indexed by domain:

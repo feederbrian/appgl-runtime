@@ -299,8 +299,9 @@ struct EmulatedDraw {
     // matches the vertex's stream tag.
     std::vector<std::uint32_t> varyingStreams;
     // Tessellation-emulator metadata. Populated only by
-    // emulateTessellationDraw: the expanded vertex count of one patch,
-    // nonzero only for a draw the CPU tessellator expanded.
+    // emulateTessellationDraw: the largest expanded vertex count of the
+    // draw's patches (a discarded patch has none), nonzero only for a draw
+    // the CPU tessellator expanded into at least one primitive.
     std::size_t tessOutputVerticesPerPatch = 0;
     // CKPT162 (Sprint 14 Day 9): captured imageStore() writes from the
     // GS interpreter. Appended by the OpImageWrite handler. The runtime
@@ -829,9 +830,10 @@ bool runTesForVertex(
     // F58-c-3: Locations parallel to inVaryingNames / outVaryingNames.
     const std::vector<std::uint32_t>* inVaryingLocations = nullptr,
     const std::vector<std::uint32_t>* outVaryingLocations = nullptr,
-    // The draw's tessellation levels (the control shader's values, or
-    // the patch defaults without one), read by the evaluation shader
-    // as gl_TessLevelOuter / gl_TessLevelInner. Null leaves them zero.
+    // The tessellation levels of the vertex's patch (the values its
+    // control shader invocations wrote, or the patch defaults without
+    // one), read by the evaluation shader as gl_TessLevelOuter /
+    // gl_TessLevelInner. Null leaves them zero.
     const float* tessLevelOuter = nullptr,
     const float* tessLevelInner = nullptr,
     // As runVsForVertex's.

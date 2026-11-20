@@ -2345,90 +2345,43 @@ EmulatedDraw emulateTessellationDraw(
     const TessSpacing spacing = tessSpacingFromGenSpacing(program.tessGenSpacing);
     const bool pointMode = (program.tessGenPointMode == GL_TRUE);
 
-    // Resolve tessellation levels. Precedence (low → high):
-    //   1. glPatchParameterfv(GL_PATCH_DEFAULT_*_LEVEL) defaults
-    //   2. Compile-time constants written by the TCS body
-    //      (scanTessControlConstantLevels)
-    //   3. Phase 3f-8: runtime-computed tess levels captured by
-    //      running the TCS interpreter for patch 0 invocation 0
-    //      and reading back BuiltInTessLevel{Outer,Inner} storage.
-    //      This handles shaders that compute levels from uniforms
-    //      or gl_PrimitiveID (typical in CTS vertex_spacing,
-    //      tessellation_invariance, etc.).
-    float outerLevels[4];
-    float innerLevels[2];
+    // Tessellation levels. GL 4.6 core section 11.2.2 subdivides each patch
+    // by its own levels: the per-patch outputs gl_TessLevelOuter and
+    // gl_TessLevelInner its control shader invocations wrote, or the
+    // default patch levels (PatchParameterfv) when no control shader is
+    // active. Every patch starts from the defaults below; the control
+    // shader pre-pass replaces them with what each patch's invocations
+    // wrote. A synthesized control shader only exists to satisfy the Metal
+    // route and is not run, so the defaults stand for it; for a control
+    // shader the interpreter does not run, the levels it stores as
+    // constants are used for every patch.
+    float defaultOuterLevels[4];
+    float defaultInnerLevels[2];
     const auto& tessState = state.tessellationState();
-    for (int i = 0; i < 4; ++i) outerLevels[i] = tessState.defaultOuterLevel[i];
-    for (int i = 0; i < 2; ++i) innerLevels[i] = tessState.defaultInnerLevel[i];
-    // A synthesized control shader only exists to satisfy the Metal route;
-    // without a real one the levels are the glPatchParameter defaults.
+    for (int i = 0; i < 4; ++i) defaultOuterLevels[i] = tessState.defaultOuterLevel[i];
+    for (int i = 0; i < 2; ++i) defaultInnerLevels[i] = tessState.defaultInnerLevel[i];
     if (!program.tessControlSpirv.empty() && !program.tessControlSynthesized) {
         (void)scanTessControlConstantLevels(
             program.tessControlSpirv.data(),
             program.tessControlSpirv.size(),
-            outerLevels, innerLevels);
+            defaultOuterLevels, defaultInnerLevels);
     }
+    // patchLevels[p] = outer[0..3], inner[0..1] of patch p, as written:
+    // the evaluation shader reads them before clamping and rounding
+    // (section 11.2.3.3).
+    std::array<float, 6> defaultPatchLevels{};
+    for (int i = 0; i < 4; ++i) defaultPatchLevels[i] = defaultOuterLevels[i];
+    for (int i = 0; i < 2; ++i) defaultPatchLevels[4 + i] = defaultInnerLevels[i];
+    std::vector<std::array<float, 6>> patchLevels(numPatches, defaultPatchLevels);
 
-    // Phase 3f-8: TCS runtime tess-level capture. When the TCS is
-    // interpretable, run invocation 0 of patch 0 for its side
-    // effect on the tess-level outputs. SSBO writes the invocation
-    // performs are intentional — we'll run the remaining
-    // (patch × invocation) pairs in the full pre-pass below. This
-    // first run is only for getting correct tess levels before we
-    // compute the domain.
-    // A synthesized control shader writes constant 1.0 levels; it is not
-    // interpreted here either, so the state defaults stand for it.
-    bool tcsLevelsCaptured = false;
-    if (program.tessControlInterpreted && !program.tessControlSpirv.empty() &&
-        !program.tessControlSynthesized && numPatches > 0) {
-        std::string diag;
-        EmulatedVertex scratchOut;
-        scratchOut.position[0] = scratchOut.position[1] = 0.0f;
-        scratchOut.position[2] = 0.0f; scratchOut.position[3] = 1.0f;
-        const std::vector<EmulatedVertex> emptyPatchInputs;
-        const bool ok = runTcsForVertex(
-            program.tessControlSpirv.data(),
-            program.tessControlSpirv.size(),
-            program,
-            /*primitiveID=*/0, /*invocationID=*/0,
-            patchVertices,
-            /*ssboMap=*/nullptr,   // side-effect-free capture pass
-            emptyPatchInputs,       // VS hasn't run yet; gl_in[] = zeros
-            scratchOut,
-            outerLevels, innerLevels,
-            /*precomputedUniforms=*/nullptr,  // pre-map; not built yet
-            /*patchVaryingsOut=*/nullptr,    // phase 3f-14 — early capture
-                                             // discards per-patch outputs;
-                                             // the full pre-pass rebuilds
-                                             // them below.
-            &diag,
-            /*inVaryingNames=*/nullptr,
-            /*inVaryingWidths=*/nullptr,
-            /*outVaryingNames=*/nullptr,
-            /*outVaryingWidths=*/nullptr,
-            /*sampledTextures=*/tcsSampledTextures,
-            /*storageImages=*/tcsStorageImages);
-        tcsLevelsCaptured = ok;
-    }
-
-    // Generate the domain coord set for ONE patch. Every patch in this
-    // draw shares the same levels for now — per-patch level variation
-    // (gl_PrimitiveID-dependent TCS) would need per-patch domain
-    // regeneration, which is phase 3f-9+ infrastructure.
-    //
     // Phase 3f-9: honour the TES's `layout(..., cw/ccw)` qualifier.
     // Default GL winding is CCW per §11.2.2; CW flips the indices
     // of each emitted triangle. Only affects the triangle/quad
     // output topology (isolines/points have no winding).
     const bool flipWinding = (program.tessGenVertexOrder == GL_CW);
-    TessDomainOutput domainOut =
-        generateTessDomain(domain, spacing, outerLevels, innerLevels, pointMode,
-                           flipWinding);
-    const std::size_t coordsPerPatch = domainOut.coords.size() / 3;
-    if (coordsPerPatch == 0) {
-        d.diagnostic = "tess-emul: domain produced zero vertices";
-        return d;
-    }
+    const GLenum drawTopology = pointMode
+        ? GL_POINTS
+        : (domain == TessDomain::Isolines ? GL_LINES : GL_TRIANGLES);
 
     // Phase-2a: build an EmulatedDraw whose positions come straight
     // from the tess-domain coords. Each output vertex's position is
@@ -2442,7 +2395,6 @@ EmulatedDraw emulateTessellationDraw(
     // path — `.ok` stays false until phase 2b enables a narrow
     // allowlist (TES body that writes exactly
     // `gl_Position = gl_TessCoord` shape).
-    const std::size_t totalVerts = coordsPerPatch * numPatches;
     constexpr std::size_t kPosFloats = 4;
 
     // Phase-3e-2: varying layout. Each user varying adds
@@ -2546,7 +2498,7 @@ EmulatedDraw emulateTessellationDraw(
     const std::size_t pidBase = layerBase + layerSlot;
     const std::size_t viBase = pidBase + pidSlot;
     const std::size_t floatsPerVertex = viBase + viSlot;
-    d.vertexCount = totalVerts;
+    d.vertexCount = 0;
     d.floatsPerVertex = floatsPerVertex;
     d.clipDistanceLen = tessClipLen;
     d.cullDistanceLen = tessCullLen;
@@ -2562,26 +2514,19 @@ EmulatedDraw emulateTessellationDraw(
         d.primitiveIDLocation = locs.empty() ? 0u : (maxLoc + 1u);
     }
     d.hasViewportIndex = tessWritesViewportIndex;
-    d.expandedVertexData.assign(totalVerts * floatsPerVertex, 0.0f);
-    d.topology = domainOut.topology;
-
-    // Fill in position data. For GL_POINTS/GL_LINES/GL_TRIANGLES the
-    // emitter's ordering is index-dependent — the caller's Metal
-    // encoder consumes expandedVertexData as a flat vertex buffer
-    // indexed by gl_VertexIndex, so we need to expand the index list
-    // into a de-indexed vertex stream. (GSE follows the same pattern
-    // — no index buffer in the EmulatedDraw output.)
-    const std::vector<float>& coords = domainOut.coords;
-    const std::vector<std::uint32_t>& indices = domainOut.indices;
-    const bool isPoints = (domainOut.topology == GL_POINTS);
-    const std::size_t expandPerPatch = isPoints ? coordsPerPatch : indices.size();
-    d.tessOutputVerticesPerPatch = expandPerPatch;
-    // Recompute if point-mode path was chosen — indices empty, walk coords.
-    d.vertexCount = expandPerPatch * numPatches;
-    d.expandedVertexData.assign(d.vertexCount * floatsPerVertex, 0.0f);
-    // The binary64 values of the evaluation stage's outputs, in the same
+    d.topology = drawTopology;
+    // The vertex stream grows patch by patch in the emit loop below (each
+    // patch has its own domain, a discarded patch none). For GL_POINTS /
+    // GL_LINES / GL_TRIANGLES the caller's Metal encoder consumes
+    // expandedVertexData as a flat vertex buffer indexed by
+    // gl_VertexIndex, so each patch's index list is expanded into a
+    // de-indexed run of vertices (GSE follows the same pattern: no index
+    // buffer in the EmulatedDraw output). expandedVertexDoubleData holds
+    // the binary64 values of the evaluation stage's outputs in the same
     // layout (the capture writer and the replay read them).
-    d.expandedVertexDoubleData.assign(d.vertexCount * floatsPerVertex, 0.0);
+    d.expandedVertexData.clear();
+    d.expandedVertexDoubleData.clear();
+    const bool isPoints = (drawTopology == GL_POINTS);
 
     // Phase-3c/3d/3e-2: apply position mapping AND varying mappings to
     // each generated domain coord. Non-emulated path sticks with the
@@ -2926,11 +2871,12 @@ EmulatedDraw emulateTessellationDraw(
 
     // Phase-3f-4: TCS pre-pass. Runs once per (patch, invocationID)
     // where invocationID ∈ [0, layout(vertices=N)). SSBO writes land
-    // through the same binding map; gl_TessLevel* writes are ignored
-    // (emulateTessellationDraw is already using the TCS constant-
-    // level extractor's output or the glPatchParameterfv defaults).
-    // TCS-INTERPRETED branch: the SSBO side effects are the whole
-    // point of running the TCS for the CE tess_control cluster.
+    // through the same binding map. The invocations of one patch share
+    // their outputs (sharedOutputStorage), so after the last invocation of
+    // the final pass the per-patch outputs hold what any invocation of
+    // the patch wrote: the patch's levels are read there, into
+    // patchLevels[p] (a level output the shader does not declare keeps
+    // its default).
     if (program.tessControlInterpreted && controlShaderCarriesVaryings) {
         const std::int32_t outputVertices =
             program.tessControlOutputVertices > 0
@@ -3012,6 +2958,10 @@ EmulatedDraw emulateTessellationDraw(
                         finalPass ? &tcsPatchVaryings[p] : nullptr;
                     std::vector<PendingImageWrite>* pendingWrites =
                         finalPass ? &d.pendingImageWrites : nullptr;
+                    float* patchOuterLevelsOut =
+                        finalPass ? patchLevels[p].data() : nullptr;
+                    float* patchInnerLevelsOut =
+                        finalPass ? patchLevels[p].data() + 4 : nullptr;
                     const bool ok = runTcsForVertex(
                         program.tessControlSpirv.data(),
                         program.tessControlSpirv.size(),
@@ -3022,8 +2972,8 @@ EmulatedDraw emulateTessellationDraw(
                         passStorage,
                         thisPatchInputs,
                         slot,
-                        /*outerLevelsOut=*/nullptr,
-                        /*innerLevelsOut=*/nullptr,
+                        patchOuterLevelsOut,
+                        patchInnerLevelsOut,
                         tcsUniformMapPtr,
                         patchVaryingsOut,
                         &diag,
@@ -3152,8 +3102,8 @@ EmulatedDraw emulateTessellationDraw(
             /*pendingImageWrites=*/&d.pendingImageWrites,
             /*inVaryingLocations=*/ &crossStageTcsToTesLocations,
             /*outVaryingLocations=*/&interpVaryingLocations,
-            /*tessLevelOuter=*/outerLevels,   // the draw-wide set (patch 0's
-            /*tessLevelInner=*/innerLevels,   // capture or the state defaults)
+            /*tessLevelOuter=*/patchLevels[patchIdx].data(),      // this patch's,
+            /*tessLevelInner=*/patchLevels[patchIdx].data() + 4,  // as written
             &tesStopOpcode);
         if (!ok) {
             // The emulated tessellation of the draw is given up.
@@ -3239,12 +3189,76 @@ EmulatedDraw emulateTessellationDraw(
     // TCS's gl_in[] reads see real VS outputs. `vsFailures` was
     // computed up there.
 
+    // Each patch is subdivided by its own levels (section 11.2.2). A patch
+    // with a relevant outer level that is not above zero (less than or
+    // equal to zero, or NaN, which compares false) is discarded: it makes
+    // no primitives and the evaluation shader is not run for it. All four
+    // outer levels are relevant for quads, the first three for triangles,
+    // the first two for isolines. The patches that remain keep their
+    // number: gl_PrimitiveID counts every patch the draw sent, discarded
+    // ones included (sections 11.2.1.2.2 and 11.2.3.3).
+    const std::size_t relevantOuterLevels =
+        domain == TessDomain::Quads ? 4u
+                                    : (domain == TessDomain::Triangles ? 3u : 2u);
+    // The domain of a level set, generated once and kept for the patches
+    // that follow with the same levels. The levels a domain ignores are
+    // zeroed in the key; the cache holds a bounded number of domains, so a
+    // draw whose patches all differ regenerates each one.
+    struct CachedTessDomain {
+        std::array<std::uint32_t, 6> key{};
+        TessDomainOutput output;
+    };
+    constexpr std::size_t kTessDomainCacheEntries = 16;
+    std::vector<CachedTessDomain> domainCache;
+    std::size_t domainsGenerated = 0;
+    auto domainIndexFor = [&](const std::array<float, 6>& levels) -> std::size_t {
+        std::array<float, 6> used{};
+        for (std::size_t k = 0; k < relevantOuterLevels; ++k) used[k] = levels[k];
+        if (domain == TessDomain::Triangles) {
+            used[4] = levels[4];
+        } else if (domain == TessDomain::Quads) {
+            used[4] = levels[4];
+            used[5] = levels[5];
+        }
+        CachedTessDomain entry;
+        std::memcpy(entry.key.data(), used.data(), sizeof(entry.key));
+        for (std::size_t i = 0; i < domainCache.size(); ++i) {
+            if (domainCache[i].key == entry.key) return i;
+        }
+        if (domainCache.size() == kTessDomainCacheEntries) {
+            domainCache.erase(domainCache.begin());
+        }
+        entry.output = generateTessDomain(domain, spacing, used.data(), used.data() + 4,
+                                          pointMode, flipWinding);
+        ++domainsGenerated;
+        domainCache.push_back(std::move(entry));
+        return domainCache.size() - 1;
+    };
+
     // The evaluation shader runs once per tessellated vertex; the primitives
     // that share a vertex share its outputs.
     constexpr std::size_t kNotEmitted = static_cast<std::size_t>(-1);
     std::vector<std::size_t> firstEmitOfCoord;
+    std::size_t patchesKept = 0;
+    std::size_t largestPatchExpansion = 0;
     for (std::size_t p = 0; p < numPatches; ++p) {
-        const std::size_t dstPatchBase = p * expandPerPatch;
+        bool discarded = false;
+        for (std::size_t k = 0; k < relevantOuterLevels; ++k) {
+            if (!(patchLevels[p][k] > 0.0f)) discarded = true;
+        }
+        if (discarded) continue;
+        ++patchesKept;
+        const TessDomainOutput& patchDomain =
+            domainCache[domainIndexFor(patchLevels[p])].output;
+        const std::vector<float>& coords = patchDomain.coords;
+        const std::vector<std::uint32_t>& indices = patchDomain.indices;
+        const std::size_t coordsPerPatch = coords.size() / 3;
+        const std::size_t expandPerPatch = isPoints ? coordsPerPatch : indices.size();
+        largestPatchExpansion = std::max(largestPatchExpansion, expandPerPatch);
+        const std::size_t dstPatchBase = d.vertexCount;
+        d.vertexCount += expandPerPatch;
+        d.expandedVertexData.resize(d.vertexCount * floatsPerVertex, 0.0f);
+        d.expandedVertexDoubleData.resize(d.vertexCount * floatsPerVertex, 0.0);
         firstEmitOfCoord.assign(coordsPerPatch, kNotEmitted);
         if (isPoints) {
             for (std::size_t i = 0; i < coordsPerPatch; ++i) {
@@ -3294,6 +3308,7 @@ EmulatedDraw emulateTessellationDraw(
             }
         }
     }
+    d.tessOutputVerticesPerPatch = largestPatchExpansion;
 
     if (useInterpreter && d.cullDistanceLen > 0 && d.vertexCount > 0) {
         std::size_t primSize = 0;
@@ -3418,19 +3433,26 @@ EmulatedDraw emulateTessellationDraw(
         d.ok = true;
         const char* mode = program.tessellationEmulated ? "passthrough" : "interpreter";
         d.diagnostic = std::string("tess-emul phase-3f-2 (") + mode + "): " +
-                       std::to_string(numPatches) +
-                       " patches × " + std::to_string(expandPerPatch) +
-                       " verts = " + std::to_string(d.vertexCount) +
+                       std::to_string(patchesKept) + " of " +
+                       std::to_string(numPatches) + " patches kept, " +
+                       std::to_string(domainsGenerated) + " domains, " +
+                       std::to_string(d.vertexCount) + " verts" +
                        " (topology=0x" +
-                       std::to_string(static_cast<unsigned>(domainOut.topology)) +
+                       std::to_string(static_cast<unsigned>(drawTopology)) +
                        "), VS failures=" + std::to_string(vsFailures);
+        if (std::getenv("APPGL_TRACE_TESS") != nullptr) {
+            std::fprintf(stderr,
+                         "[APPGL] tess-emul draw: %zu of %zu patches tessellated, "
+                         "%zu domains, %zu vertices\n",
+                         patchesKept, numPatches, domainsGenerated, d.vertexCount);
+        }
         return d;
     }
-    d.diagnostic = "tess-emul phase-2a: " + std::to_string(numPatches) +
-                   " patches × " + std::to_string(expandPerPatch) +
-                   " output verts = " + std::to_string(d.vertexCount) +
+    d.diagnostic = "tess-emul phase-2a: " + std::to_string(patchesKept) + " of " +
+                   std::to_string(numPatches) + " patches kept, " +
+                   std::to_string(d.vertexCount) + " output verts" +
                    " (topology=0x" +
-                   std::to_string(static_cast<unsigned>(domainOut.topology)) +
+                   std::to_string(static_cast<unsigned>(drawTopology)) +
                    ") — phase-2c disabled (APPGL_ENABLE_TESS_EMUL=0)";
     return d;
 }

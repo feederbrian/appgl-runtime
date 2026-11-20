@@ -1397,8 +1397,8 @@ public:
         tesPatchVertices_ = patchVertices;
     }
     // The levels the evaluation shader reads as gl_TessLevelOuter /
-    // gl_TessLevelInner: the draw-wide set the caller captured from the
-    // control shader's first patch, or the patch defaults when there is
+    // gl_TessLevelInner: those of the vertex's patch, as its control
+    // shader invocations wrote them, or the patch defaults when there is
     // no control shader.
     void setTesLevels(const float outer[4], const float inner[2]) {
         for (std::size_t k = 0; k < 4; ++k) tesLevelOuter_[k] = outer[k];
