@@ -17,7 +17,65 @@ struct AppGLGenericClientSnapshot {
     // another type, arrays stepped per instance.
     std::size_t convertedArrays = 0;
     std::size_t instancedArrays = 0;
+    std::size_t bufferArrays = 0;
 };
+
+// GL 4.6 compatibility section 10.3.9: the arrays of one drawing command may
+// be sourced from any combination of client memory and buffer objects, an
+// array from its buffer while its buffer binding is non-zero. A snapshot given
+// these sources reads such an array from the buffer's storage, through the
+// CPU reader of buffer objects the client-array routes use, beside the client
+// arrays of the draw.
+struct AppGLGenericArraySources {
+    GLObjectStore* objects = nullptr;
+    std::function<const std::uint8_t*(GLBufferObject&)> bufferBytes;
+};
+
+template <typename ImplT>
+static AppGLGenericArraySources appglGenericArraySourcesOf(ImplT& impl)
+{
+    AppGLGenericArraySources sources;
+    sources.objects = impl.objects.get();
+    sources.bufferBytes = [&impl](GLBufferObject& buffer) {
+        return impl.bufferBytesForCpuRead(buffer);
+    };
+    return sources;
+}
+
+// Whether an input of the program reads an enabled generic array sourced from
+// client memory: an array given by VertexAttribPointer with no buffer bound,
+// which only a compatibility context draws from.
+static bool appglProgramReadsEnabledClientArray(const GLProgramObject& program,
+                                                const GLVertexArrayObject& vao)
+{
+    if (!appglCompatProfileEnabled()) {
+        return false;
+    }
+    for (const auto& input : program.vertexReflection.vertexInputs) {
+        if (input.sourceLocation >= vao.attributes.size()) {
+            continue;
+        }
+        const GLVertexAttributeState& attr = vao.attributes[input.sourceLocation];
+        if (attr.enabled && !attr.useSeparatedFormat && attr.pointer != 0 &&
+            resolveVertexAttrib(attr, vao).bufferName == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// The inputs the compatibility rewrite gives the conventional attributes
+// (gl_Color, gl_MultiTexCoord0 and the others) are not generic attributes: the
+// current value of a generic attribute is not theirs (GL 4.6 compatibility
+// section 10.2).
+static bool appglInputIsConventionalRewrite(const ShaderReflection::VertexInput& input)
+{
+    std::string_view name(input.name);
+    if (!name.empty() && name.front() == '_') {
+        name.remove_prefix(1);
+    }
+    return name.rfind("appgl_", 0) == 0;
+}
 
 // With APPGL_TRACE_CLIENT_ARRAYS set, a draw whose generic arrays are read
 // through a snapshot prints the drawing command and what the snapshot holds.
@@ -29,9 +87,10 @@ static void appglTraceGenericClientSnapshotDraw(
     }
     std::fprintf(stderr,
                  "[APPGL_CLIENT_ARRAYS] command=%s route=snapshot inputs=%zu "
-                 "converted=%zu instanced=%zu\n",
+                 "converted=%zu instanced=%zu buffers=%zu\n",
                  command, snapshot.layouts.size() + snapshot.instancedArrays,
-                 snapshot.convertedArrays, snapshot.instancedArrays);
+                 snapshot.convertedArrays, snapshot.instancedArrays,
+                 snapshot.bufferArrays);
     std::fflush(stderr);
 }
 
@@ -47,7 +106,8 @@ static bool appglBuildGenericClientSnapshot(
     AppGLGenericClientSnapshot& out,
     GLsizei instanceCount = 1,
     GLuint baseInstance = 0,
-    bool convertAndInstanceArrays = false)
+    bool convertAndInstanceArrays = false,
+    const AppGLGenericArraySources* sources = nullptr)
 {
     if (!appglCompatProfileEnabled() || count <= 0 || first < 0 ||
         program.vertexReflection.vertexInputs.empty()) {
@@ -96,6 +156,12 @@ static bool appglBuildGenericClientSnapshot(
     struct Attribute {
         const GLVertexAttributeState* state = nullptr;
         std::array<GLfloat, 4> current = {0.0f, 0.0f, 0.0f, 1.0f};
+        // The first element: client memory, or a buffer's storage at the
+        // array's offset (bounded: every element read is checked against
+        // the bytes the buffer holds from there).
+        const std::uint8_t* base = nullptr;
+        bool bounded = false;
+        std::size_t availableBytes = 0;
         std::size_t sourceStride = 0;
         std::size_t sourceBytes = 0;
         // A float array is copied as it is; another type is converted.
@@ -141,8 +207,36 @@ static bool appglBuildGenericClientSnapshot(
                 convertAndInstanceArrays && !floatArray
                     ? appglLegacyClientArrayElementSize(state.type, state.size)
                     : 0u;
-            if (state.useSeparatedFormat || state.buffer != 0 ||
-                state.pointer == 0 || (!floatArray && convertedBytes == 0) ||
+            // With sources, an array whose buffer binding is non-zero is read
+            // from that buffer, at the offset and stride its binding gives
+            // (section 10.3.9). A store the GPU has written since the CPU
+            // last did, or one a GPU write is pending into, is not read here:
+            // the draw keeps its other routes.
+            GLBufferObject* buffer = nullptr;
+            ResolvedVertexAttrib resolved;
+            if (sources == nullptr) {
+                if (state.useSeparatedFormat || state.buffer != 0 ||
+                    state.pointer == 0) {
+                    return false;
+                }
+            } else {
+                resolved = resolveVertexAttrib(state, vao);
+                if (resolved.bufferName != 0) {
+                    buffer = sources->objects != nullptr && sources->bufferBytes
+                        ? sources->objects->buffers().get(resolved.bufferName)
+                        : nullptr;
+                    if (buffer == nullptr || buffer->shadowBytes.empty() ||
+                        resolved.offset > buffer->shadowBytes.size() ||
+                        resolved.stride == 0 ||
+                        buffer->producerPending.hasAny(kProducerAll) ||
+                        buffer->gpuAuthoredSinceCpuWrite) {
+                        return false;
+                    }
+                } else if (state.useSeparatedFormat || state.pointer == 0) {
+                    return false;
+                }
+            }
+            if ((!floatArray && convertedBytes == 0) ||
                 state.integer || state.longData ||
                 (divisor != 0 && !convertAndInstanceArrays) ||
                 ((state.size < 1 || state.size > 4) &&
@@ -162,9 +256,21 @@ static bool appglBuildGenericClientSnapshot(
             if (attribute.converted) {
                 ++candidate.convertedArrays;
             }
-            attribute.sourceStride = state.stride != 0
-                ? static_cast<std::size_t>(state.stride) : attribute.sourceBytes;
-            hasClientArray = true;
+            if (buffer != nullptr) {
+                attribute.base = sources->bufferBytes(*buffer) + resolved.offset;
+                attribute.bounded = true;
+                attribute.availableBytes =
+                    buffer->shadowBytes.size() - resolved.offset;
+                attribute.sourceStride = resolved.stride;
+                ++candidate.bufferArrays;
+            } else {
+                attribute.base =
+                    reinterpret_cast<const std::uint8_t*>(state.pointer);
+                attribute.sourceStride = state.stride != 0
+                    ? static_cast<std::size_t>(state.stride)
+                    : attribute.sourceBytes;
+                hasClientArray = true;
+            }
             if (divisor != 0) {
                 instanced.push_back(attribute);
                 ++candidate.instancedArrays;
@@ -176,7 +282,8 @@ static bool appglBuildGenericClientSnapshot(
             // The downstream alias expander erases disabled aliased layouts,
             // so do not admit those until it can preserve prepared constants.
             if (input.location != input.sourceLocation || currentValues == nullptr ||
-                input.sourceLocation >= currentValueCount) {
+                input.sourceLocation >= currentValueCount ||
+                (sources != nullptr && appglInputIsConventionalRewrite(input))) {
                 return false;
             }
             for (std::size_t c = 0; c < 4; ++c) {
@@ -219,12 +326,13 @@ static bool appglBuildGenericClientSnapshot(
     // deliberately not a bounds check -- a GL client array is a bare pointer with
     // no length, so the driver cannot know its extent, and no check here can make
     // an over-long draw safe. Only referenced indices are later read; unused
-    // prefix and holes stay zero.
+    // prefix and holes stay zero. A buffer's elements are checked as they are
+    // read, against the bytes its storage holds.
     for (const auto& attribute : attributes) {
-        if (!attribute.state->enabled) {
+        if (!attribute.state->enabled || attribute.bounded) {
             continue;
         }
-        const std::uintptr_t base = attribute.state->pointer;
+        const std::uintptr_t base = reinterpret_cast<std::uintptr_t>(attribute.base);
         if (maxIndex > std::numeric_limits<std::size_t>::max() / attribute.sourceStride) {
             return false;
         }
@@ -234,13 +342,21 @@ static bool appglBuildGenericClientSnapshot(
             return false;
         }
     }
-    auto readValue = [](const Attribute& attribute, std::size_t element) {
-        std::array<GLfloat, 4> value = attribute.current;
-        const auto* source = reinterpret_cast<const std::uint8_t*>(
-            attribute.state->pointer) + element * attribute.sourceStride;
+    // An element past the end of a buffer's storage refuses the draw.
+    auto readValue = [](const Attribute& attribute, std::size_t element,
+                        std::array<GLfloat, 4>& value) {
+        value = attribute.current;
+        if (attribute.bounded &&
+            (element > std::numeric_limits<std::size_t>::max() / attribute.sourceStride ||
+             element * attribute.sourceStride > attribute.availableBytes ||
+             attribute.sourceBytes >
+                 attribute.availableBytes - element * attribute.sourceStride)) {
+            return false;
+        }
+        const auto* source = attribute.base + element * attribute.sourceStride;
         if (!attribute.converted) {
             std::memcpy(value.data(), source, attribute.sourceBytes);
-            return value;
+            return true;
         }
         // The components the array does not supply keep (0, 0, 0, 1); for
         // BGRA the first value is the third in memory, the third the first.
@@ -249,7 +365,7 @@ static bool appglBuildGenericClientSnapshot(
             source, attribute.sourceBytes, 0, 0, attribute.state->size,
             attribute.type, attribute.normalized, value.data(), converted);
         std::memcpy(value.data(), converted, sizeof(converted));
-        return value;
+        return true;
     };
     if (candidate.vertexStride != 0) {
         candidate.vertexBytes.assign(
@@ -258,8 +374,11 @@ static bool appglBuildGenericClientSnapshot(
             const std::size_t logicalIndex = indexAt(i);
             for (std::size_t a = 0; a < attributes.size(); ++a) {
                 const auto& attribute = attributes[a];
-                const std::array<GLfloat, 4> value = attribute.state->enabled
-                    ? readValue(attribute, logicalIndex) : attribute.current;
+                std::array<GLfloat, 4> value = attribute.current;
+                if (attribute.state->enabled &&
+                    !readValue(attribute, logicalIndex, value)) {
+                    return false;
+                }
                 auto* destination = candidate.vertexBytes.data() +
                     logicalIndex * candidate.vertexStride + candidate.layouts[a].offset;
                 std::memcpy(destination, value.data(), sizeof(value));
@@ -311,7 +430,11 @@ static bool appglBuildGenericClientSnapshot(
             return false;
         }
         for (const Attribute* attribute : members) {
-            const std::uintptr_t base = attribute->state->pointer;
+            if (attribute->bounded) {
+                continue;
+            }
+            const std::uintptr_t base =
+                reinterpret_cast<std::uintptr_t>(attribute->base);
             const std::uint64_t last = records - 1u;
             if (last > std::numeric_limits<std::size_t>::max() / attribute->sourceStride ||
                 static_cast<std::size_t>(last) * attribute->sourceStride >
@@ -326,8 +449,11 @@ static bool appglBuildGenericClientSnapshot(
         copiedBytes += buffer.byteCount;
         for (std::uint64_t element = baseInstance; element < records; ++element) {
             for (std::size_t m = 0; m < members.size(); ++m) {
-                const std::array<GLfloat, 4> value =
-                    readValue(*members[m], static_cast<std::size_t>(element));
+                std::array<GLfloat, 4> value = members[m]->current;
+                if (!readValue(*members[m], static_cast<std::size_t>(element),
+                               value)) {
+                    return false;
+                }
                 std::memcpy(buffer.ownedData.data() +
                                 static_cast<std::size_t>(element) * recordBytes +
                                 m * sizeof(GLfloat) * 4u,

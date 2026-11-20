@@ -3484,16 +3484,20 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
             // inputs are copied into one record per vertex number, as the
             // instanced draw does, each converted to floating point by its
             // type (table 10.3), and an instanced array into a buffer stepped
-            // per instance; the vertex numbers stay those of the draw.
+            // per instance; the vertex numbers stay those of the draw. A draw
+            // that reads a client array beside arrays in buffer objects
+            // (section 10.3.9) reads every array from its own source: the
+            // snapshot copies the buffer arrays from their storage too.
             AppGLGenericClientSnapshot clientSnapshot;
-            const bool useClientSnapshot =
-                vbo == nullptr &&
+            const bool clientSnapshotEligible =
                 !program->gsPresent && !program->hasTessellation &&
                 !program->geometryEmulated &&
                 !program->tessellationEmulated &&
                 !program->tessellationInterpreted &&
                 !program->needsCullDistancePrepass &&
-                !isTransformFeedbackActive() &&
+                !isTransformFeedbackActive();
+            bool useClientSnapshot =
+                clientSnapshotEligible && vbo == nullptr &&
                 appglBuildGenericClientSnapshot(
                     *program, *vao,
                     impl_->immediateDoubleAttribs.data(),
@@ -3501,6 +3505,18 @@ bool GLContext::drawArrays(GLenum mode, GLint first, GLsizei count, GLuint drawI
                     first, count, nullptr, 0, clientSnapshot,
                     /*instanceCount=*/1, /*baseInstance=*/0,
                     /*convertAndInstanceArrays=*/true);
+            if (clientSnapshotEligible && !useClientSnapshot &&
+                appglProgramReadsEnabledClientArray(*program, *vao)) {
+                const AppGLGenericArraySources arraySources =
+                    appglGenericArraySourcesOf(*impl_);
+                useClientSnapshot = appglBuildGenericClientSnapshot(
+                    *program, *vao,
+                    impl_->immediateDoubleAttribs.data(),
+                    impl_->immediateDoubleAttribs.size(),
+                    first, count, nullptr, 0, clientSnapshot,
+                    /*instanceCount=*/1, /*baseInstance=*/0,
+                    /*convertAndInstanceArrays=*/true, &arraySources);
+            }
             if (vbo == nullptr && !useClientSnapshot) {
                 reportTranslatedFallbackOnce(program, programName,
                     TranslatedFallbackGate::NullVBO, "drawArrays",
@@ -4396,13 +4412,17 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
         if (clientVao == nullptr && appglCompatProfileEnabled()) {
             clientVao = impl_->currentVertexArrayOrDefault();
         }
-        const bool useClientSnapshot =
+        // A client array read beside arrays in buffer objects: every array
+        // from its own source (GL 4.6 compatibility section 10.3.9).
+        const bool clientSnapshotEligible =
             clientVao != nullptr &&
             !program->gsPresent && !program->hasTessellation &&
             !program->geometryEmulated && !program->tessellationEmulated &&
             !program->tessellationInterpreted &&
             !program->needsCullDistancePrepass &&
-            !isTransformFeedbackActive() &&
+            !isTransformFeedbackActive();
+        bool useClientSnapshot =
+            clientSnapshotEligible &&
             appglBuildGenericClientSnapshot(
                 *program, *clientVao,
                 impl_->immediateDoubleAttribs.data(),
@@ -4410,6 +4430,18 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                 first, count, nullptr, 0, clientSnapshot,
                 instancecount, baseinstance,
                 /*convertAndInstanceArrays=*/true);
+        if (clientSnapshotEligible && !useClientSnapshot &&
+            appglProgramReadsEnabledClientArray(*program, *clientVao)) {
+            const AppGLGenericArraySources arraySources =
+                appglGenericArraySourcesOf(*impl_);
+            useClientSnapshot = appglBuildGenericClientSnapshot(
+                *program, *clientVao,
+                impl_->immediateDoubleAttribs.data(),
+                impl_->immediateDoubleAttribs.size(),
+                first, count, nullptr, 0, clientSnapshot,
+                instancecount, baseinstance,
+                /*convertAndInstanceArrays=*/true, &arraySources);
+        }
         if (useClientSnapshot) {
             vao = clientVao;
         } else if (vao == nullptr && clientVao != nullptr &&
@@ -4662,6 +4694,8 @@ bool GLContext::drawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLs
                         program->pipelineEmulationFragmentProgram;
 
                     if (useClientSnapshot) {
+                        appglTraceGenericClientSnapshotDraw(
+                            "glDrawArraysInstanced", clientSnapshot);
                         tdi.vertexAttributeLayouts = std::move(clientSnapshot.layouts);
                         for (auto& buffer : clientSnapshot.instancedBuffers) {
                             tdi.extraVertexBuffers.push_back(std::move(buffer));

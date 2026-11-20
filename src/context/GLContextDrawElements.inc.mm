@@ -1351,12 +1351,18 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                 }
                 return true;
             };
-            const bool useClientSnapshot = vbo == nullptr &&
+            // GL 4.6 compatibility section 10.3.9: a draw that reads a client
+            // array beside arrays in buffer objects reads every array from
+            // its own source; the snapshot copies the buffer arrays from
+            // their storage too.
+            const bool clientSnapshotEligible =
                 !program->gsPresent && !program->hasTessellation &&
                 !program->geometryEmulated && !program->tessellationEmulated &&
                 !program->tessellationInterpreted &&
                 !program->needsCullDistancePrepass &&
-                !isTransformFeedbackActive() &&
+                !isTransformFeedbackActive();
+            bool useClientSnapshot = clientSnapshotEligible &&
+                vbo == nullptr &&
                 clientSnapshotIndicesReady() &&
                 appglBuildGenericClientSnapshot(
                     *program, *vao,
@@ -1366,6 +1372,20 @@ bool GLContext::drawElements(GLenum mode, GLsizei count, GLenum type, const void
                     drawElementsIndexType, clientSnapshot,
                     /*instanceCount=*/1, /*baseInstance=*/0,
                     /*convertAndInstanceArrays=*/true);
+            if (clientSnapshotEligible && !useClientSnapshot &&
+                appglProgramReadsEnabledClientArray(*program, *vao) &&
+                clientSnapshotIndicesReady()) {
+                const AppGLGenericArraySources arraySources =
+                    appglGenericArraySourcesOf(*impl_);
+                useClientSnapshot = appglBuildGenericClientSnapshot(
+                    *program, *vao,
+                    impl_->immediateDoubleAttribs.data(),
+                    impl_->immediateDoubleAttribs.size(),
+                    0, drawElementsCount, drawElementsIndexPtr,
+                    drawElementsIndexType, clientSnapshot,
+                    /*instanceCount=*/1, /*baseInstance=*/0,
+                    /*convertAndInstanceArrays=*/true, &arraySources);
+            }
             if (vbo == nullptr && !useClientSnapshot) {
                 reportTranslatedFallbackOnce(program, programName,
                     TranslatedFallbackGate::NullVBO, "drawElements",
