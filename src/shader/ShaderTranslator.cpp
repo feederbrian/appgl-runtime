@@ -10533,9 +10533,10 @@ static TBuiltInResource makeAppGLBuiltInResources() {
     r.maxVertexAtomicCounters = 20;
     r.maxVertexAtomicCounterBuffers = 8;
     r.maxVertexImageUniforms = 16;
-    // Fragment stage.
-    r.maxFragmentUniformComponents = 4096;
-    r.maxFragmentUniformVectors = 1024;
+    // Fragment stage. The default-block space is the value the glGet
+    // table reads (ShaderTranslator.h, kMaxFragmentUniformComponents).
+    r.maxFragmentUniformComponents = kMaxFragmentUniformComponents;
+    r.maxFragmentUniformVectors = kMaxFragmentUniformComponents / 4;
     r.maxFragmentInputComponents = 128;
     r.maxFragmentInputVectors = 32;
     r.maxFragmentAtomicCounters = 20;

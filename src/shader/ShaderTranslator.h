@@ -34,6 +34,22 @@ inline constexpr std::uint32_t kTextureReductionModeFetchLevelCount = 14u;
 inline constexpr std::uint32_t kTextureReductionModeFetchLevelMask = 0x3fff0000u;
 inline constexpr std::uint32_t kTextureReductionModeMask = 0x0000ffffu;
 
+// GL_MAX_FRAGMENT_UNIFORM_COMPONENTS: the space for the fragment stage's
+// default-block uniforms (GL 4.6 core section 7.6, table 7.4; table 23.61
+// sets the minimum at 1,024), and a quarter of it
+// GL_MAX_FRAGMENT_UNIFORM_VECTORS. Both places that publish it read this
+// one value: the glGet table (GLCapabilities.mm) and the front end's
+// resource table (ShaderTranslator.cpp), from which the front end declares
+// gl_MaxFragmentUniformComponents and gl_MaxFragmentUniformVectors (GLSL
+// 4.60 section 7.3). A fragment function reads the default block from
+// Metal's constant address space: up to 4 KB the draw passes it inline,
+// above that from a buffer, whose size only the device's buffer length
+// bounds. A fragment default block of 8,192 components, a vec4 array
+// filling it, reads back every element. With the vertex stage's 4,096
+// components, a program filling both stages with vec4 arrays takes 3,072
+// of the 4,095 uniform locations.
+inline constexpr int kMaxFragmentUniformComponents = 8192;
+
 // GL_MAX_GEOMETRY_INPUT_COMPONENTS: the number of components of input
 // variables a geometry shader can read (GL 4.6 core section 11.3.4.4;
 // table 23.60 sets the minimum at 64). Both places that publish it read

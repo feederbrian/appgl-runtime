@@ -1048,7 +1048,8 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     // cap and rounds its own offsets up accordingly.
     integerLimits_[GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT] = 32;
     integerLimits_[GL_MAX_VERTEX_UNIFORM_COMPONENTS] = 4096;
-    integerLimits_[GL_MAX_FRAGMENT_UNIFORM_COMPONENTS] = 4096;
+    // ShaderTranslator.h, kMaxFragmentUniformComponents.
+    integerLimits_[GL_MAX_FRAGMENT_UNIFORM_COMPONENTS] = kMaxFragmentUniformComponents;
     integerLimits_[GL_MAX_SAMPLES] = maxSamples;
     integerLimits_[GL_MAX_RENDERBUFFER_SIZE] = maxTextureSize;
     integerLimits_[GL_MAX_VIEWPORT_DIMS] = maxViewportDimension;
@@ -1206,7 +1207,7 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     // tooling (GLAD in particular). Equivalent to the component forms
     // divided by 4.
     integerLimits_[GL_MAX_VERTEX_UNIFORM_VECTORS] = 1024;
-    integerLimits_[GL_MAX_FRAGMENT_UNIFORM_VECTORS] = 1024;
+    integerLimits_[GL_MAX_FRAGMENT_UNIFORM_VECTORS] = kMaxFragmentUniformComponents / 4;
     integerLimits_[GL_MAX_VARYING_VECTORS] = 31;
     // NOTE: GL_MAX_VARYING_COMPONENTS and GL_MAX_VARYING_FLOATS are the SAME
     // enum (0x8B4B) — see gl_enums.gen.h:1143 and :1395. The second assignment
@@ -1427,9 +1428,9 @@ void GLCapabilities::initializeLimits(void* rawMetalDevice) {
     // placed after the program's own at link and do not count against it.
     // The floor of 1,024 is less than a program can use while each of its
     // stages stays within its own default-block space (4,096 components in
-    // the vertex and in the fragment stage: a vec4 array filling each of
-    // the two takes more than 2,000 locations). 4,095 is the largest value
-    // the front end takes: it keeps a location in 12 bits with the
+    // the vertex stage and 8,192 in the fragment stage: a vec4 array
+    // filling each of the two takes 3,072 locations). 4,095 is the largest
+    // value the front end takes: it keeps a location in 12 bits with the
     // all-ones value meaning "none", so 4,094 is the highest explicit
     // location it compiles. The link checks each stage's default-block
     // space itself, and a default block above Metal's 4 KB inline limit is
