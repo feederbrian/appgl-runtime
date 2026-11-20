@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 9 Nov 2026 11:36:42 -0800
-Subject: [PATCH 80/92] MSL: use the accurate double-word sum for emulated
+Subject: [PATCH 80/93] MSL: use the accurate double-word sum for emulated
  doubles
 
 The helpers that emulate doubles added two double-word values with the

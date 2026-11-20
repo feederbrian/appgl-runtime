@@ -5,7 +5,7 @@ These source drops are vendored under `appgl-runtime/third_party/` so the runtim
 | Dependency | Upstream | Pinned commit | License |
 | --- | --- | --- | --- |
 | `glslang` | fork branch `appgl-main` (base: `https://github.com/KhronosGroup/glslang`) | base `5d525ee305af66b9e2434178358b9d7f789cfd6f`, fork tip `b40ab6a2c7ad3de8814c02cf599bb292c531fd3f` | BSD-style Khronos license, see `glslang/LICENSE.txt` |
-| `SPIRV-Cross` | fork `https://github.com/feederbrian/SPIRV-Cross`, branch `appgl-main` | `bdd7ee2f91af80143490ad222421d8d2193e429a` (92 fork commits above the pinned merge-base `57e4efcc8411`) | Apache-2.0 or MIT, see `SPIRV-Cross/LICENSE` and `SPIRV-Cross/LICENSES/` |
+| `SPIRV-Cross` | fork `https://github.com/feederbrian/SPIRV-Cross`, branch `appgl-main` | `ffdefea6964fbe7bf9e327c87e774477a84cad0e` (93 fork commits above the pinned merge-base `57e4efcc8411`) | Apache-2.0 or MIT, see `SPIRV-Cross/LICENSE` and `SPIRV-Cross/LICENSES/` |
 | `stb_image` / `stb_image_write` | `https://github.com/nothings/stb` | `28d546d5eb77d4585506a20480f4de2e706dff4c` | MIT or public domain, see license footer in each header |
 
 **Pins above are derived from `scripts/fetch_third_party.sh`, which is the sole authority** (`SPIRV_CROSS_PIN`, `GLSLANG_PIN`, `GLSLANG_FORK_PIN`). If this table and the script disagree, the script is right: on 2026-09-10 this table named a glslang tip orphaned by a history rewrite and a SPIRV-Cross commit on a *different* branch that fetches successfully and produces the wrong tree.

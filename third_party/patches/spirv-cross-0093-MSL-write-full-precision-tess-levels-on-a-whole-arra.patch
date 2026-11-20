@@ -1,0 +1,84 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Thu, 19 Nov 2026 22:46:25 -0800
+Subject: [PATCH 93/93] MSL: write full-precision tess levels on a whole-array
+ store
+
+With use_full_precision_tess_level_buffer, a tessellation control
+shader writes each level twice: as a half-precision factor, and as a
+float in spvTessLevelFull, a record of four outer then two inner
+levels per patch. The float store found the level's index by parsing
+the left-hand expression of the store, which only an element store
+has.
+
+A store of the whole array (gl_TessLevelOuter = float[4](...), a copy
+of another array, or OpCopyMemory, which is emitted as a load and a
+store) has no index there. For the outer levels no float store was
+written at all, so an evaluation stage reading the record got levels
+that were never written. For the inner levels the expression matched
+the triangle scalar form, and the whole array was stored into one
+float, which Metal refuses to compile:
+
+  assigning to 'float' from incompatible type
+  'const constant spvUnsafeArray<float, 2>'
+
+Unroll a whole-array store in the entry point into one float store
+per level, for the levels the half-precision store writes (four outer
+and two inner, or three and one when the shader tessellates
+triangles), in the form an element store writes. In any other
+function the levels are a parameter and the float buffer is not in
+scope; there, as for an element store, no float store is written.
+Element stores are unchanged.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 26 ++++++++++++++++++++++++--
+ 1 file changed, 24 insertions(+), 2 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 14a03345..db74e546 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -16201,7 +16201,7 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 		// `spvTessLevel[<primId>].edgeTessellationFactor[<idx>]`,
+ 		// `spvTessLevel[<primId>].insideTessellationFactor[<idx>]`,
+ 		// or `spvTessLevel[<primId>].insideTessellationFactor` (triangle
+-		// inner scalar)).
++		// inner scalar)). A store of the whole array is unrolled instead.
+ 		if (msl_options.use_full_precision_tess_level_buffer && is_tesc_shader())
+ 		{
+ 			auto *target_var = maybe_get_backing_variable(ops[0]);
+@@ -16223,7 +16223,29 @@ void CompilerMSL::emit_instruction(const Instruction &instruction)
+ 					std::string lhs = to_expression(ops[0]);
+ 					std::string idx_expr;
+ 					std::string base_offset_expr;
+-					if (bi == BuiltInTessLevelOuter)
++					if (is_array(get_pointee_type(expression_type(ops[0]))))
++					{
++						// A store of the whole array has no element index in
++						// its expression (and for the inner levels it looks
++						// like the triangle scalar below). Write each level
++						// the half-precision store unrolled above writes, in
++						// the form an element store writes it. Only the entry
++						// point has the buffer in scope; elsewhere the levels
++						// are a parameter, and as for an element store there,
++						// nothing is written.
++						if (current_function && current_function->self == ir.default_entry_point)
++						{
++							const uint32_t count = get_physical_tess_level_array_size(bi);
++							const std::string base =
++							    bi == BuiltInTessLevelOuter ? std::string() : join(outer_count, "u + ");
++							for (uint32_t i = 0; i < count; i++)
++							{
++								statement("spvTessLevelFull[", to_expression(builtin_primitive_id_id), " * ", stride,
++								          "u + ", base, i, "] = ", to_expression(ops[1]), "[", i, "];");
++							}
++						}
++					}
++					else if (bi == BuiltInTessLevelOuter)
+ 					{
+ 						const std::string marker = ".edgeTessellationFactor[";
+ 						size_t pos = lhs.find(marker);
+-- 
+2.54.0 (Apple Git-157)
+
