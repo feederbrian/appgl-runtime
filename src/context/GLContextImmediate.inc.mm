@@ -9801,6 +9801,13 @@ void GLContext::endImmediate() {
             }
             const auto& textureParams = texture->params;
             const auto& samplerParams = effectiveSamplerParams(0, *texture);
+            // A depth texture in compare mode returns the result of the
+            // comparison (GL 4.6 compatibility section 8.23.1), which this
+            // mirror does not compute: the GPU draw holds it.
+            if (appglImmediateTextureCompareFunc(texture->desc.internalFormat,
+                                                 samplerParams) != 0) {
+                return false;
+            }
             const bool identitySwizzle =
                 textureParams.swizzle[0] == GL_RED &&
                 textureParams.swizzle[1] == GL_GREEN &&
@@ -10107,6 +10114,12 @@ void GLContext::endImmediate() {
                     effectiveSamplerParams(unit, *texture);
                 if (samplerParams.minFilter != GL_NEAREST ||
                     samplerParams.magFilter != GL_NEAREST) {
+                    return false;
+                }
+                // The comparison of a depth texture in compare mode is the
+                // GPU draw's (as for the two-dimensional texture above).
+                if (appglImmediateTextureCompareFunc(
+                        texture->desc.internalFormat, samplerParams) != 0) {
                     return false;
                 }
                 const GLint level = std::max<GLint>(texture->params.baseLevel, 0);
