@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Mon, 5 Oct 2026 17:28:33 -0700
-Subject: [PATCH 61/95] MSL: one-invocation mesh functions keep every output in
+Subject: [PATCH 61/96] MSL: one-invocation mesh functions keep every output in
  thread memory
 
 Metal counts the threadgroup memory of a mesh function and the size

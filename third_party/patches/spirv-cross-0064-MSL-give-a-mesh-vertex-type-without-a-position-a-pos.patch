@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Tue, 6 Oct 2026 06:26:28 -0700
-Subject: [PATCH 64/95] MSL: give a mesh vertex type without a position a
+Subject: [PATCH 64/96] MSL: give a mesh vertex type without a position a
  position member
 
 Metal's mesh vertex type must hold a member with the [[position]]

@@ -1,0 +1,123 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Brian Soria <brian.m.soria@gmail.com>
+Date: Fri, 20 Nov 2026 08:03:18 -0800
+Subject: [PATCH 96/96] MSL: carry 64-bit integer arrays and members without
+ the option
+
+SPIRV-Cross lowers a 64-bit integer stage input or output to 32-bit
+words itself only when the variable is neither an array nor a member
+of a structure or block. An array of 64-bit integers, or a 64-bit
+integer member, still reaches the interface as long or ulong, which
+Metal refuses in stage IO, so the vertex or fragment function does not
+compile. The fork's own word transport carries all of these between a
+vertex-style stage output and the fragment stage input, but only while
+appgl_int64_stage_transport is set.
+
+The fork's transport now carries arrays and members whether the option
+is set or not, and a 3- or 4-component 64-bit integer vector counts two
+locations in every case, as the GL and Vulkan location rules count it.
+The option is left with the plain variable alone: set, the fork's
+transport carries it as before; clear, SPIRV-Cross's own lowering does.
+With the option set, every output is the one before this change.
+
+Co-Authored-By: Claude Fable 5.2 <noreply@anthropic.com>
+---
+ spirv_msl.cpp | 33 +++++++++++++++++----------------
+ spirv_msl.hpp | 11 +++++------
+ 2 files changed, 22 insertions(+), 22 deletions(-)
+
+diff --git a/spirv_msl.cpp b/spirv_msl.cpp
+index 16910a39..72e44d10 100644
+--- a/spirv_msl.cpp
++++ b/spirv_msl.cpp
+@@ -3334,28 +3334,27 @@ bool CompilerMSL::add_component_variable_to_interface_block(StorageClass storage
+ 		return false;
+ }
+ 
+-// AppGL fork: 64-bit integer varyings ride as 32-bit uint words between a
+-// vertex-style stage output and the fragment stage input, because Metal
+-// refuses long/ulong in stage IO. A scalar travels as uint2, a 2-vector as
+-// uint4, a 3- or 4-vector as a uint4 plus a uint2 / uint4 secondary member
+-// named <m>_apw1 at the next location. The entry point keeps a local of the
+-// original type and the fixup hooks bit-cast on store and load, so
+-// component-wise stores never touch the interface member. A wide 64-bit
+-// integer vector therefore spans two locations, as it does under the GL
+-// location rules.
++// AppGL fork: Metal refuses long/ulong in stage IO. SPIRV-Cross lowers a
++// 64-bit integer stage variable to 32-bit words when it is neither an array
++// nor a structure member; the fork carries the other forms between a
++// vertex-style stage output and the fragment stage input (and a plain
++// variable too while appgl_int64_stage_transport is set). A scalar travels
++// as uint2, a 2-vector as uint4, a 3- or 4-vector as a uint4 plus a uint2 /
++// uint4 secondary member named <m>_apw1 at the next location. The entry
++// point keeps a local of the original type and the fixup hooks bit-cast on
++// store and load, so component-wise stores never touch the interface
++// member. A 3- or 4-component 64-bit integer vector spans two locations,
++// as it does under the GL and Vulkan location rules.
+ uint32_t CompilerMSL::type_to_location_count(const SPIRType &type) const
+ {
+ 	uint32_t count = CompilerGLSL::type_to_location_count(type);
+-	if (msl_options.appgl_int64_stage_transport &&
+-	    (type.basetype == SPIRType::Int64 || type.basetype == SPIRType::UInt64) && type.vecsize > 2)
++	if ((type.basetype == SPIRType::Int64 || type.basetype == SPIRType::UInt64) && type.vecsize > 2)
+ 		count *= 2;
+ 	return count;
+ }
+ 
+ bool CompilerMSL::int64_stage_transport_applies(StorageClass storage, const SPIRType &type) const
+ {
+-	if (!msl_options.appgl_int64_stage_transport)
+-		return false;
+ 	if (type.basetype != SPIRType::Int64 && type.basetype != SPIRType::UInt64)
+ 		return false;
+ 	if (type.columns > 1 || type.vecsize > 4 || !type.array.empty())
+@@ -3465,7 +3464,8 @@ void CompilerMSL::add_plain_variable_to_interface_block(StorageClass storage, co
+ 	if (add_component_variable_to_interface_block(storage, ib_var_ref, var, type, meta))
+ 		return;
+ 
+-	const bool int64_transport = int64_stage_transport_applies(storage, type) &&
++	const bool int64_transport = msl_options.appgl_int64_stage_transport &&
++	                             int64_stage_transport_applies(storage, type) &&
+ 	                             !(storage == StorageClassInput && pull_model_inputs.count(var.self));
+ 	const SPIRType::BaseType int64_src_base = type.basetype;
+ 	const uint32_t int64_src_vec = type.vecsize;
+@@ -3714,11 +3714,12 @@ void CompilerMSL::add_composite_variable_to_interface_block(StorageClass storage
+ 		usable_type = &get<SPIRType>(usable_type->parent_type);
+ 	while (is_array(*usable_type) || is_matrix(*usable_type))
+ 		usable_type = &get<SPIRType>(usable_type->parent_type);
+-	const bool int64_transport = int64_stage_transport_applies(storage, *usable_type) &&
++	const bool int64_transport = !words && int64_stage_transport_applies(storage, *usable_type) &&
+ 	                             !(storage == StorageClassInput && pull_model_inputs.count(var.self));
+ 	const SPIRType::BaseType int64_src_base = usable_type->basetype;
+ 	const uint32_t int64_src_vec = usable_type->vecsize;
+-	const uint32_t int64_elem_span = type_to_location_count(*usable_type);
++	// Each word member of a plain 64-bit variable lowered to words takes one location.
++	const uint32_t int64_elem_span = words ? 1u : type_to_location_count(*usable_type);
+ 	// Maps a flattened interface-member index back onto the nested local composite.
+ 	// Flattening order is the GLSL declaration walk: outermost array index varies
+ 	// slowest, matrix column fastest — so decompose column first, then array
+diff --git a/spirv_msl.hpp b/spirv_msl.hpp
+index ac96ad12..134f11e0 100644
+--- a/spirv_msl.hpp
++++ b/spirv_msl.hpp
+@@ -483,12 +483,11 @@ public:
+ 		// Runtime extension advertising remains owned by AppGL's FP64 module.
+ 		bool appgl_fp64_emulation = false;
+ 
+-		// AppGL fork: carry 64-bit integer varyings between a vertex-style
+-		// stage output and the fragment stage input as 32-bit uint words
+-		// (uint2 per scalar, uint4 per 2-vector, a uint4 + uint2 / uint4 pair
+-		// at two consecutive locations per 3- / 4-vector). Metal refuses
+-		// long/ulong in stage IO; the words are bit-cast back in the fixup
+-		// hooks, and a wide 64-bit integer vector spans two locations.
++		// AppGL fork: when true, the fork's own word transport also carries
++		// a 64-bit integer stage variable that is neither an array nor a
++		// structure member, in place of the 32-bit words SPIRV-Cross lowers
++		// it to. Arrays of 64-bit integers and 64-bit integer structure
++		// members take the fork's transport either way.
+ 		bool appgl_int64_stage_transport = false;
+ 
+ 		// AppGL fork: each sub-group has one active invocation, invocation 0 of a
+-- 
+2.54.0 (Apple Git-157)
+

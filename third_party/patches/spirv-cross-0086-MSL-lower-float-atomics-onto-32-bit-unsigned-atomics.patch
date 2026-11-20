@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Brian Soria <brian.m.soria@gmail.com>
 Date: Sat, 14 Nov 2026 19:31:16 -0800
-Subject: [PATCH 86/95] MSL: lower float atomics onto 32-bit unsigned atomics
+Subject: [PATCH 86/96] MSL: lower float atomics onto 32-bit unsigned atomics
 
 An atomic memory function on a 32-bit float that Metal has no
 function for in that memory, or whose compare the GL defines as a
